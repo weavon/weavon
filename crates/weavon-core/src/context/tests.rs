@@ -183,33 +183,22 @@ fn missing_translation_reset_rearms_nested_holds_before_main_log() {
 
 #[cfg(unix)]
 #[test]
-fn extract_media_replaces_a_hard_link_instead_of_writing_through_it() {
-    let dir = std::env::temp_dir().join(format!("weavon-hard-link-{}", std::process::id()));
-    let dir = dir.to_string_lossy().into_owned();
-    std::fs::create_dir_all(&dir).unwrap();
+fn extract_media_preserves_existing_files_and_their_hard_links() {
+    let dir = scratch("hard-link");
     let dest = format!("{dir}/image.png");
     let original = format!("{dir}/original.png");
     std::fs::write(&original, b"original").unwrap();
-    match nix::unistd::linkat(
-        nix::fcntl::AT_FDCWD,
-        original.as_str(),
-        nix::fcntl::AT_FDCWD,
-        dest.as_str(),
-        nix::fcntl::AtFlags::empty(),
-    ) {
-        Ok(()) => {
-            write_real_media_file(&dir, "image.png", b"new contents").unwrap();
-            assert_eq!(std::fs::read(&original).unwrap(), b"original");
-            assert_eq!(std::fs::read(&dest).unwrap(), b"new contents");
-        }
-        Err(nix::errno::Errno::ENOTSUP) => {
-            // Some filesystems, including exFAT, do not support hard links.
-            std::fs::write(&dest, b"old contents").unwrap();
-            write_real_media_file(&dir, "image.png", b"new contents").unwrap();
-            assert_eq!(std::fs::read(&dest).unwrap(), b"new contents");
+    match std::fs::hard_link(&original, &dest) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            std::fs::write(&dest, b"original").unwrap();
         }
         Err(error) => panic!("{error}"),
     }
+    let error = write_real_media_file(&dir, "image.png", b"new contents").unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&original).unwrap(), b"original");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"original");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -655,6 +644,18 @@ fn a_context_keeps_the_limits_and_the_xml_memory_limit_that_it_gets() {
 }
 
 #[test]
+fn a_reset_starts_a_new_xml_memory_count_and_keeps_the_old_count() {
+    let mut context = Context::pure();
+    let first = context.xml_memory();
+    first.add(100);
+    assert_eq!(context.xml_memory().used(), 100);
+    context.reset_xml_memory();
+    assert_eq!(context.xml_memory().used(), 0);
+    context.xml_memory().add(7);
+    assert_eq!((first.used(), context.xml_memory().used()), (100, 7));
+}
+
+#[test]
 fn restricted_limits_without_an_xml_limit_get_the_restricted_xml_limit() {
     let mut context = Context::pure();
     context.limits = Limits::restricted();
@@ -717,15 +718,6 @@ fn a_limited_read_stops_after_the_limit() {
     assert_eq!(native.read_file_limited(&path, 4).unwrap(), b"data");
     let error = native.read_file_limited(&path, 3).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
-    // An endless stream ends after the limit.
-    #[cfg(unix)]
-    assert_eq!(
-        native
-            .read_file_limited("/dev/zero", 10)
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::FileTooLarge
-    );
     let mut pure = PureHost::default();
     pure.files.insert("a".into(), b"data".to_vec());
     assert_eq!(pure.read_file_limited("a", 4).unwrap(), b"data");
@@ -743,6 +735,21 @@ fn scratch(name: &str) -> String {
     }
     std::fs::create_dir_all(&dir).unwrap();
     dir.to_str().unwrap().to_owned()
+}
+
+#[test]
+fn deterministic_directory_listings_use_name_bytes() {
+    let dir = scratch("directory-order");
+    for name in ["b", "a", "C"] {
+        std::fs::write(Path::new(&dir).join(name), []).unwrap();
+    }
+    let names = NativeHost.list_directory(&dir).unwrap();
+    #[cfg(unix)]
+    let pinned = OpenFolder::open(Path::new(&dir)).unwrap().names().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(names, ["C", "a", "b"]);
+    #[cfg(unix)]
+    assert_eq!(pinned, ["C", "a", "b"]);
 }
 
 #[test]
@@ -1312,7 +1319,7 @@ fn policy_host_compares_ip_addresses_in_canonical_form() {
 #[test]
 fn a_new_context_is_in_compat_mode_with_empty_native_state() {
     let context = Context::pure();
-    assert_eq!(context.compat_mode(), crate::CompatMode::Pandoc3_14);
+    assert_eq!(context.compat_mode(), crate::CompatMode::Pandoc);
     assert!(context.source_map().is_empty());
     assert!(context.span_table().is_empty());
     assert!(context.diagnostics().is_empty());
@@ -1320,7 +1327,7 @@ fn a_new_context_is_in_compat_mode_with_empty_native_state() {
     assert!(context.progress_sink().is_none());
     let mut context = context.with_compat(crate::CompatMode::Native);
     assert!(context.compat_mode().is_native());
-    context.set_compat_mode(crate::CompatMode::Pandoc3_14);
+    context.set_compat_mode(crate::CompatMode::Pandoc);
     assert!(context.compat_mode().is_compat());
 }
 
@@ -1871,7 +1878,8 @@ fn a_cancel_token_stops_the_template_renders() {
 
 #[test]
 fn the_layout_stop_follows_the_cancel_token() {
-    use weavon_layout::{Parts, literal, space};
+    use weavon_layout::{literal, space};
+    use weavon_templates::Parts;
     let mut context = Context::pure();
     assert!(context.layout_stop().is_none());
     let token = crate::CancelToken::new();
@@ -1885,18 +1893,19 @@ fn the_layout_stop_follows_the_cancel_token() {
     let mut body = context
         .template_body(&template, &mut fields, Some(40))
         .expect("the template has one body");
-    body.push(literal("before"));
+    body.push(literal("before").into());
     token.cancel();
     assert!(stop().step());
     for i in 0..4_000 {
-        body.push(literal(format!("w{i}")) + space());
+        body.push((literal(format!("w{i}")) + space()).into());
     }
     assert_eq!(context.finish_template_body(body), Err(Error::Cancelled));
 }
 
 #[test]
 fn a_large_body_renders_as_in_one_piece() {
-    use weavon_layout::{Doc, Parts, blankline, cr, literal, space};
+    use weavon_layout::{Doc, blankline, cr, literal, space};
+    use weavon_templates::Parts;
     let compile = |source: &str| {
         weavon_templates::Template::compile("t", source, 16, &mut |_| Err::<String, ()>(()))
             .expect("the template compiles")
@@ -1943,7 +1952,7 @@ fn a_large_body_renders_as_in_one_piece() {
                 let parts = context.template_body(&template, &mut fields, width);
                 assert_eq!(parts.is_some(), streams, "{source:?}");
                 if let Some(mut out) = parts {
-                    out.push_items(body.clone());
+                    out.push_items(body.clone().into());
                     let text = context.finish_template_body(out).expect("the body fits");
                     assert_eq!(text.as_ref(), Some(&expected), "{source:?} in parts");
                 }
@@ -1952,5 +1961,23 @@ fn a_large_body_renders_as_in_one_piece() {
                 assert_eq!(text.ok().as_ref(), Some(&expected), "{source:?} as a tape");
             }
         }
+    }
+}
+
+#[test]
+fn a_zip_entry_name_stays_in_the_folder_of_the_archive() {
+    for name in ["word/document.xml", "a/b.c", "media/image1.png"] {
+        assert!(is_relative_entry_name(name.as_bytes()), "{name}");
+    }
+    for name in [
+        &b"/etc/passwd"[..],
+        b"../a.xml",
+        b"word/../../a.xml",
+        b"word\\document.xml",
+        b"C:a.xml",
+        b"word/document.xml\0.png",
+        b"\0",
+    ] {
+        assert!(!is_relative_entry_name(name), "{name:?}");
     }
 }

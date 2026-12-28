@@ -1,33 +1,16 @@
 //! Babel language names for BCP 47 language tags.
 //!
-//! The table comes from black-box tests of the oracle: each tag in
-//! `conformance/cases/latex-writer/lang.toml` was written as a span with a
-//! `lang` attribute.
+//! The table comes from black-box tests of the oracle, which wrote a span with
+//! a `lang` attribute for each tag.
 
 /// Returns the Babel name for a BCP 47 language tag, or `None` when Babel has
 /// no name for the language.
 pub(crate) fn babel_name(tag: &str) -> Option<&'static str> {
-    let mut parts = tag.split('-');
-    let language = parts.next()?.to_ascii_lowercase();
-    let mut region = String::new();
-    let mut script = String::new();
-    let mut variants: Vec<String> = Vec::new();
-    for part in parts {
-        if part.eq_ignore_ascii_case("x") {
-            break;
-        }
-        if part.len() == 4 && part.chars().all(|c| c.is_ascii_alphabetic()) {
-            script = part.to_ascii_lowercase();
-        } else if (part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
-            || (part.len() == 3 && part.chars().all(|c| c.is_ascii_digit()))
-        {
-            region = part.to_ascii_uppercase();
-        } else {
-            variants.push(part.to_ascii_lowercase());
-        }
-    }
-    let variant = |name: &str| variants.iter().any(|v| v == name);
-    let name = match (language.as_str(), region.as_str()) {
+    let lang = weavon_citeproc::parse_lang(tag).ok()?;
+    let region = lang.region.as_deref().unwrap_or_default();
+    let script = lang.script.as_deref().unwrap_or_default();
+    let variant = |name: &str| lang.variants.iter().any(|v| v == name);
+    let name = match (lang.language.as_str(), region) {
         ("de", "AT") if variant("1901") => "austrian",
         ("de", "AT") => "naustrian",
         ("de", "CH") if variant("1901") => "swissgerman",
@@ -41,154 +24,52 @@ pub(crate) fn babel_name(tag: &str) -> Option<&'static str> {
         ("en", "US") => "american",
         ("pt", "BR") => "brazilian",
         ("el", _) if variant("polyton") => "polytonicgreek",
-        ("sr", _) if script == "cyrl" => "serbianc",
-        ("zh", _) if script == "hans" => "chinese-hans",
-        ("zh", _) if script == "hant" => "chinese-hant",
+        ("sr", _) if script == "Cyrl" => "serbianc",
+        ("zh", "HK") if script == "Hans" => "chinese-hans-hk",
+        ("zh", "MO") if script == "Hans" => "chinese-hans-mo",
+        ("zh", _) if script == "Hans" => "chinese-hans",
+        ("zh", "HK") if script == "Hant" => "chinese-hant-hk",
+        ("zh", "MO") if script == "Hant" => "chinese-hant-mo",
+        ("zh", _) if script == "Hant" => "chinese-hant",
         (language, _) => return base_name(language),
     };
     Some(name)
 }
 
-fn base_name(language: &str) -> Option<&'static str> {
-    let name = match language {
-        "af" => "afrikaans",
-        "am" => "amharic",
-        "ar" => "arabic",
-        "as" => "assamese",
-        "ast" => "asturian",
-        "bg" => "bulgarian",
-        "bn" => "bengali",
-        "bo" => "tibetan",
-        "br" => "breton",
-        "ca" => "catalan",
-        "cop" => "coptic",
-        "cs" => "czech",
-        "cy" => "welsh",
-        "da" => "danish",
-        "dsb" => "lowersorbian",
-        "dv" => "divehi",
-        "el" => "greek",
-        "en" => "english",
-        "eo" => "esperanto",
-        "es" => "spanish",
-        "et" => "estonian",
-        "eu" => "basque",
-        "fa" => "persian",
-        "fi" => "finnish",
-        "fr" => "french",
-        "fur" => "friulan",
-        "ga" => "irish",
-        "gd" => "scottish",
-        "gl" => "galician",
-        "grc" => "ancientgreek",
-        "gu" => "gujarati",
-        "he" => "hebrew",
-        "hi" => "hindi",
-        "hr" => "croatian",
-        "hsb" => "uppersorbian",
-        "hu" => "magyar",
-        "hy" => "armenian",
-        "ia" => "interlingua",
-        "id" => "indonesian",
-        "ie" => "interlingua",
-        "is" => "icelandic",
-        "it" => "italian",
-        "ja" => "japanese",
-        "km" => "khmer",
-        "kmr" => "kurmanji",
-        "kn" => "kannada",
-        "ko" => "korean",
-        "la" => "latin",
-        "lo" => "lao",
-        "lt" => "lithuanian",
-        "lv" => "latvian",
-        "ml" => "malayalam",
-        "mn" => "mongolian",
-        "mr" => "marathi",
-        "nb" | "no" => "norsk",
-        "nl" => "dutch",
-        "nn" => "nynorsk",
-        "nqo" => "nko",
-        "oc" => "occitan",
-        "or" => "oriya",
-        "pa" => "punjabi",
-        "pl" => "polish",
-        "pms" => "piedmontese",
-        "pt" => "portuguese",
-        "rm" => "romansh",
-        "ro" => "romanian",
-        "ru" => "russian",
-        "sa" => "sanskrit",
-        "se" => "samin",
-        "sk" => "slovak",
-        "sl" => "slovene",
-        "sq" => "albanian",
-        "sr" => "serbian",
-        "sv" => "swedish",
-        "syr" => "syriac",
-        "ta" => "tamil",
-        "te" => "telugu",
-        "th" => "thai",
-        "ti" => "ethiopic",
-        "tk" => "turkmen",
-        "tr" => "turkish",
-        "uk" => "ukrainian",
-        "ur" => "urdu",
-        "vi" => "vietnamese",
-        "zh" => "chinese",
-        _ => return None,
-    };
-    Some(name)
+/// Each language with its Babel name. A `+` marks a name that Babel loads
+/// with `provide=*`.
+const BASE_NAMES: &str = "\
+    af=afrikaans am=+amharic ar=+arabic as=+assamese ast=+asturian bg=bulgarian bn=+bengali \
+    bo=+tibetan br=breton ca=catalan cop=+coptic cs=czech cy=welsh da=danish \
+    dsb=+lowersorbian dv=+divehi el=greek en=english eo=esperanto es=spanish et=estonian \
+    eu=basque fa=+persian fi=finnish fr=french fur=friulan ga=irish gd=scottish gl=galician \
+    grc=+ancientgreek gu=+gujarati he=+hebrew hi=hindi hr=croatian hsb=+uppersorbian \
+    hu=magyar hy=+armenian ia=interlingua id=+indonesian ie=interlingua is=icelandic \
+    it=italian ja=+japanese km=+khmer kmr=+kurmanji kn=+kannada ko=+korean la=latin lo=+lao \
+    lt=lithuanian lv=latvian ml=+malayalam mn=+mongolian mr=+marathi nb=norsk no=norsk \
+    nl=dutch nn=nynorsk nqo=+nko oc=occitan or=+oriya pa=+punjabi pl=polish pms=piedmontese \
+    pt=portuguese rm=romansh ro=romanian ru=+russian sa=+sanskrit se=samin sk=slovak \
+    sl=slovene sq=albanian sr=serbian sv=swedish syr=+syriac ta=+tamil te=+telugu th=+thai \
+    ti=+ethiopic gez=+ethiopic tk=+turkmen tr=turkish uk=+ukrainian ur=+urdu vi=vietnamese \
+    zh=+chinese";
+
+fn base_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BASE_NAMES.split(' ').filter_map(|row| row.split_once('='))
 }
 
-/// Reports whether <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> loads this Babel language via `provide=*`
+fn base_name(language: &str) -> Option<&'static str> {
+    base_names()
+        .find(|(known, _)| *known == language)
+        .map(|(_, name)| name.trim_start_matches('+'))
+}
+
+/// Reports whether <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> loads this Babel language via `provide=*`
 /// (setting `babeloptions` to `provide=*` when it is the main document
 /// language and omitting it from `babel-otherlangs`).
 pub(crate) fn babel_needs_provide(babel_name: &str) -> bool {
-    matches!(
-        babel_name,
-        "amharic"
-            | "ancientgreek"
-            | "arabic"
-            | "assamese"
-            | "asturian"
-            | "bengali"
-            | "chinese"
-            | "chinese-hans"
-            | "chinese-hant"
-            | "coptic"
-            | "divehi"
-            | "ethiopic"
-            | "gujarati"
-            | "hebrew"
-            | "indonesian"
-            | "japanese"
-            | "kannada"
-            | "khmer"
-            | "korean"
-            | "kurmanji"
-            | "lao"
-            | "lowersorbian"
-            | "malayalam"
-            | "marathi"
-            | "mongolian"
-            | "nko"
-            | "oriya"
-            | "persian"
-            | "polytonicgreek"
-            | "punjabi"
-            | "russian"
-            | "sanskrit"
-            | "syriac"
-            | "tamil"
-            | "telugu"
-            | "thai"
-            | "tibetan"
-            | "turkmen"
-            | "ukrainian"
-            | "uppersorbian"
-            | "urdu"
-    )
+    babel_name == "polytonicgreek"
+        || babel_name.starts_with("chinese-")
+        || base_names().any(|(_, name)| name.strip_prefix('+') == Some(babel_name))
 }
 
 #[cfg(test)]
@@ -207,8 +88,52 @@ mod tests {
         assert_eq!(babel_name("zh-Hant"), Some("chinese-hant"));
         assert_eq!(babel_name("el-polyton"), Some("polytonicgreek"));
         assert_eq!(babel_name("pt-BR"), Some("brazilian"));
+        assert_eq!(babel_name("zh-Hans-HK"), Some("chinese-hans-hk"));
+        assert_eq!(babel_name("zh-Hant-MO"), Some("chinese-hant-mo"));
         assert_eq!(babel_name("xx"), None);
         assert_eq!(babel_name("gsw-CH"), None);
         assert_eq!(babel_name(""), None);
+    }
+
+    #[test]
+    fn a_marked_name_needs_provide() {
+        for (tag, needs) in [
+            ("am", true),
+            ("grc", true),
+            ("el-polyton", true),
+            ("zh", true),
+            ("zh-Hans-HK", true),
+            ("de", false),
+            ("el", false),
+            ("sr-Cyrl", false),
+        ] {
+            assert_eq!(
+                babel_name(tag).map(babel_needs_provide),
+                Some(needs),
+                "{tag}"
+            );
+        }
+    }
+
+    /// The names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for tags whose subtags are not in order.
+    #[test]
+    fn a_tag_ends_at_the_first_subtag_that_is_not_in_order() {
+        for (tag, name) in [
+            ("en_GB", Some("british")),
+            ("en-GB x", Some("british")),
+            ("en-US-GB", Some("american")),
+            ("en-US-419", Some("american")),
+            ("en-US-u-co-phonebk", Some("american")),
+            ("en-419-US", Some("english")),
+            ("en--US", Some("english")),
+            ("en-a-US", Some("english")),
+            ("en-abcde-US", Some("english")),
+            ("en-Latn-Cyrl-GB", Some("english")),
+            ("zh-Hant-latn", Some("chinese-hant")),
+            ("zh-min-nan", None),
+            ("en-abc", None),
+        ] {
+            assert_eq!(babel_name(tag), name, "{tag}");
+        }
     }
 }

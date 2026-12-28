@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::io::Write as _;
 
 use weavon_core::{Context, Password, Result};
 
-use super::document::Document;
+use super::document::{Document, Page};
 use super::parser::{Dict, Object, find, parse_error};
 use crate::pdf_err;
 
@@ -40,7 +41,7 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         .checked_sub(1)
         .and_then(|index| pages.get(index))
     else {
-        return Err(pdf_err(format!("The PDF file has no page {page_number}.")).into());
+        return Err(pdf_err(say!("The PDF file has no page {}.", page_number)).into());
     };
     let max = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     let mut file = PageFile::default();
@@ -82,8 +83,9 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
             Object::Stream(stream) => {
                 let filters = document.stream_filters(&stream.dict)?;
                 let Some(data) = document.decrypted(&stream, filters.crypt.as_deref())? else {
-                    return Err(parse_error(format!(
-                        "object {id} has encrypted stream data that is not valid"
+                    return Err(parse_error(say!(
+                        "object {} has encrypted stream data that is not valid",
+                        id
                     ))
                     .into());
                 };
@@ -123,7 +125,7 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         }
         file.out.extend_from_slice(b"\nendobj\n");
         if file.out.len() > max {
-            return Err(pdf_err(format!("The one-page PDF file exceeds {max} bytes.")).into());
+            return Err(pdf_err(say!("The one-page PDF file exceeds {} bytes.", max)).into());
         }
     }
     let start = file.out.len();
@@ -137,6 +139,60 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         "trailer\n<</Size {size}/Root {CATALOG} 0 R>>\nstartxref\n{start}\n%%EOF\n"
     );
     Ok(file.out)
+}
+
+pub(super) fn check_streams(
+    document: &mut Document<'_>,
+    page: &Page,
+    checked: &mut HashSet<u32>,
+) -> crate::PdfResult<()> {
+    fn collect(object: &Object, checked: &mut HashSet<u32>, ids: &mut Vec<u32>) {
+        match object {
+            Object::Ref(id, _) if checked.insert(*id) => ids.push(*id),
+            Object::Array(items) => {
+                for item in items.iter() {
+                    collect(item, checked, ids);
+                }
+            }
+            Object::Dict(dict) => {
+                for value in dict.values() {
+                    collect(value, checked, ids);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut ids = Vec::new();
+    collect(&Object::Dict(page.resources.clone()), checked, &mut ids);
+    for key in ["Contents", "Group", "UserUnit"] {
+        if let Some(value) = page.dict.get(key) {
+            collect(value, checked, &mut ids);
+        }
+    }
+    let mut next = 0;
+    while let Some(&id) = ids.get(next) {
+        next += 1;
+        document.check_deadline()?;
+        match document.get(id).unwrap_or(Object::Null) {
+            Object::Stream(stream) => {
+                if document.encoded_stream_bytes(&stream)?.is_none() {
+                    return Err(parse_error(say!(
+                        "object {} has encrypted stream data that is not valid",
+                        id
+                    )));
+                }
+                for (key, value) in stream.dict.iter() {
+                    if key != "Length" {
+                        collect(value, checked, &mut ids);
+                    }
+                }
+            }
+            Object::Dict(dict) if is_page_tree_node(&dict) => {}
+            value => collect(&value, checked, &mut ids),
+        }
+    }
+    Ok(())
 }
 
 fn version(bytes: &[u8]) -> &[u8] {

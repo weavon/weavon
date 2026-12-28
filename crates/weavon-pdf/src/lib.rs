@@ -3,8 +3,15 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use]
+mod messages;
+mod assembly;
 pub mod compliance;
 mod driver;
+#[expect(
+    unreachable_pub,
+    reason = "assembly.rs wraps three functions of the engine"
+)]
 mod embedded;
 mod media;
 mod plan;
@@ -36,29 +43,25 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use weavon_ast::Pandoc;
-use weavon_core::{Context, Error, Output, Reader, Result, Text, Writer, WriterOptions};
+use weavon_core::{Context, Output, Reader, Result, Text, Writer, WriterOptions};
 
 pub(crate) use weavon_core::error::BoxError;
+pub(crate) use weavon_typeset::{PdfResult, pdf_err};
 
-pub(crate) type PdfResult<T> = std::result::Result<T, BoxError>;
-
-#[cold]
-#[inline(never)]
-pub(crate) fn pdf_err(message: impl Into<Text>) -> BoxError {
-    BoxError(Box::new(Error::Pdf(message.into())))
-}
-
+pub use assembly::{
+    write_embedded_pdf, write_embedded_pdf_from_writer_options,
+    write_embedded_pdf_from_writer_options_with_assembly,
+};
 pub use compliance::{
     ComplianceCheck, ComplianceReport, ComplianceStandard, PdfAuditSurface, check_pdf_compliance,
-    extract_pdf_audit_surface, pdf_page_count,
+    check_pdfa_2a, extract_pdf_audit_surface, pdf_page_count,
 };
 pub use embedded::{
     BatesSpec, DEFAULT_EMBEDDED_MAX_PAGES, EMBEDDED_FONT_FIELDS, EmbeddedPdfOptions,
     FRAGMENT_ENGINES, HtmlCoverage, MAX_ASSEMBLY_BYTES, MAX_EMBEDDED_MAX_PAGES,
     PDF_FALLBACK_DOCUMENT_CODE, PageSize, PdfFallbackMode, PdfPreset, PdfStandard,
-    embedded_font_meta_text, embedded_font_pack_paths, embedded_font_path, visit_embedded_html,
-    write_embedded_pdf, write_embedded_pdf_from_writer_options,
-    write_embedded_pdf_from_writer_options_with_assembly,
+    embedded_font_meta_text, embedded_font_pack_paths, embedded_font_path, system_font_covering,
+    visit_embedded_html,
 };
 pub use plan::{PDF_ENGINES, PdfPlan, resolve_pdf_plan, validate_pdf_engine};
 pub use reader::{
@@ -104,9 +107,7 @@ pub fn make_pdf(
     render: impl FnOnce(&Pandoc, &WriterOptions, &mut Context) -> Result<Output>,
 ) -> Result<Vec<u8>> {
     if host.is_sandboxed() {
-        return Err(Error::Pdf(
-            "The sandbox does not permit PDF engine execution.".into(),
-        ));
+        return Err(pdf_err(cold!("The sandbox does not permit PDF engine execution.")).into());
     }
 
     let mut staging = Staging::new(host, plan.engine, context.start_guard())?;
@@ -121,19 +122,30 @@ pub fn make_pdf(
     )?;
     let output = render(&prepared, writer_options, context)?;
     let input = driver::intermediate_bytes(plan.engine, output, context, staging.host)?;
-    check_size(input.len(), limits.max_input_size, "Intermediate document")?;
-    driver::run(plan, doc, &input, &mut staging, &mut options, limits)
+    check_size(
+        input.len(),
+        limits.max_input_size,
+        cold!("Intermediate document"),
+    )?;
+    Ok(driver::run(
+        plan,
+        doc,
+        &input,
+        &mut staging,
+        &mut options,
+        limits,
+    )?)
 }
 
-fn check_size(size: usize, limit: u64, label: &str) -> Result<()> {
+fn check_size(size: usize, limit: u64, label: &str) -> PdfResult<()> {
     if size as u64 > limit {
-        return Err(Error::Pdf(format!("{label} exceeds {limit} bytes.").into()));
+        return Err(pdf_err(say!("{} exceeds {} bytes.", label, limit)));
     }
     Ok(())
 }
 
-fn file_error(path: &str, error: io::Error) -> Error {
-    Error::Pdf(format!("{path}: {error}").into())
+fn file_error(path: &str, error: io::Error) -> BoxError {
+    pdf_err(weavon_ast::join_text!(path, ": ", error))
 }
 
 /// Returns a reader for the requested format, if available.

@@ -13,7 +13,7 @@ pub enum IndexError {
     UnsupportedVersion(u16),
     /// The file sets flags that this crate does not know.
     UnsupportedFlags(u16),
-    /// The SHA-256 checksum of the file does not match its content.
+    /// The CRC-32 checksum of the file does not match its content.
     ChecksumMismatch,
     /// A section of the file has a value that is not valid.
     Corrupt {
@@ -103,7 +103,8 @@ impl fmt::Display for IndexError {
             IndexError::NotAnIndex => f.write_str("The file is not a Weavon index."),
             IndexError::UnsupportedVersion(version) => write!(
                 f,
-                "The index has format version {version}, and this build reads version 1."
+                "The index has format version {version}, and this build reads version {}.",
+                crate::codec::VERSION
             ),
             IndexError::UnsupportedFlags(flags) => {
                 write!(f, "The index sets the unknown flags {flags:#06x}.")
@@ -167,6 +168,33 @@ impl std::error::Error for IndexError {
             IndexError::Io(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BoxedError(Box<IndexError>);
+
+pub(crate) type Result<T, E = BoxedError> = std::result::Result<T, E>;
+
+impl From<IndexError> for BoxedError {
+    #[cold]
+    #[inline(never)]
+    fn from(error: IndexError) -> Self {
+        BoxedError(Box::new(error))
+    }
+}
+
+impl From<BoxedError> for IndexError {
+    #[cold]
+    #[inline(never)]
+    fn from(error: BoxedError) -> Self {
+        *error.0
+    }
+}
+
+impl From<io::Error> for BoxedError {
+    fn from(error: io::Error) -> Self {
+        IndexError::from(error).into()
     }
 }
 

@@ -2,6 +2,7 @@
 
 use super::output_plan::{AssetCopyGuard, AssetReservation};
 use super::*;
+use weavon::shared::IntoText;
 
 fn is_non_local_href(url: &str) -> bool {
     let trimmed = url.trim();
@@ -28,7 +29,7 @@ fn is_markdown_extension(path: &str) -> Option<usize> {
 
 fn split_url_suffix(url: &str) -> (&str, &str) {
     match url.find(['?', '#']) {
-        Some(idx) => (&url[..idx], &url[idx..]),
+        Some(idx) => (url.at(..idx), url.at(idx..)),
         None => (url, ""),
     }
 }
@@ -46,7 +47,7 @@ pub(super) fn rewrite_folder_markdown_links(doc: &mut Pandoc) {
         let (path_part, suffix) = split_url_suffix(url);
         if let Some(stem_len) = is_markdown_extension(path_part) {
             let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
-            target.url = rewritten.into();
+            target.url = rewritten.into_text();
         }
     });
 }
@@ -81,7 +82,7 @@ pub(super) fn next_unique_heading_id(
     let mut id = base.clone();
     let mut suffix = 1usize;
     while !used_ids.insert(id.clone()) {
-        id = format!("{base}-{suffix}");
+        id = weavon::ast::join_text!(base, "-", suffix);
         suffix += 1;
     }
     (base, id)
@@ -111,7 +112,8 @@ pub(super) fn collect_chapter_anchor(
     }
     ChapterAnchor {
         key: normalize_rel_key(chapter_path, project_dir),
-        anchor: first_heading.unwrap_or_else(|| format!("chapter-{}", chapter_idx + 1)),
+        anchor: first_heading
+            .unwrap_or_else(|| weavon::ast::join_text!("chapter-", chapter_idx + 1)),
         heading_ids,
     }
 }
@@ -139,20 +141,20 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
                 if let Some(hash_pos) = suffix.find('#')
                     && hash_pos + 1 < suffix.len()
                 {
-                    let frag = &suffix[hash_pos + 1..];
+                    let frag = suffix.at(hash_pos + 1..);
                     if let Some((_, resolved_id)) =
                         ch.heading_ids.iter().find(|(orig, _)| *orig == frag)
                     {
-                        target.url = format!("#{resolved_id}").into();
+                        target.url = weavon::ast::join_text!("#", resolved_id).into_text();
                     } else {
-                        target.url = suffix[hash_pos..].into();
+                        target.url = suffix.at(hash_pos..).into_text();
                     }
                 } else {
-                    target.url = format!("#{}", ch.anchor).into();
+                    target.url = weavon::ast::join_text!("#", ch.anchor).into_text();
                 }
             } else {
                 let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
-                target.url = rewritten.into();
+                target.url = rewritten.into_text();
             }
         }
     });
@@ -186,9 +188,16 @@ pub(super) fn normalize_chapter_image_urls(
             && let Ok(rel) = resolved.strip_prefix(canonical_project_root)
         {
             let slash = slash_path(rel);
-            target.url = format!("{slash}{suffix}").into();
+            target.url = weavon::ast::join_text!(slash, suffix).into_text();
         }
     });
+}
+
+fn is_media(path: &Path) -> bool {
+    let media = ["image/", "audio/", "video/"];
+    path.to_str()
+        .and_then(weavon_archive::mime::by_path)
+        .is_some_and(|mime| media.iter().any(|kind| mime.starts_with(kind)))
 }
 
 pub(super) fn copy_referenced_local_assets(
@@ -198,6 +207,26 @@ pub(super) fn copy_referenced_local_assets(
     approved_output_root: &Path,
     allowed_input_roots: &[PathBuf],
     reservations: &Mutex<OutputPlanner>,
+) -> Result<()> {
+    copy_assets(
+        doc,
+        source_dir,
+        out_dir,
+        approved_output_root,
+        allowed_input_roots,
+        reservations,
+        None,
+    )
+}
+
+pub(super) fn copy_assets(
+    doc: &mut Pandoc,
+    source_dir: &Path,
+    out_dir: &Path,
+    approved_output_root: &Path,
+    allowed_input_roots: &[PathBuf],
+    reservations: &Mutex<OutputPlanner>,
+    mut files: Option<&mut super::folder::receipts::Files>,
 ) -> Result<()> {
     const MAX_COPY_BYTES: u64 = 64 << 20;
     let mut first_error: Option<Error> = None;
@@ -219,10 +248,13 @@ pub(super) fn copy_referenced_local_assets(
             return;
         }
         let candidate = source_dir.join(path_part);
+        if let Some(files) = &mut files {
+            files.read_asset(&candidate, allowed_input_roots);
+        }
         let Ok(real_src) = std::fs::canonicalize(&candidate) else {
             return;
         };
-        if !real_src.is_file() {
+        if !real_src.is_file() || !is_media(&real_src) {
             return;
         }
         if !allowed_input_roots
@@ -258,12 +290,15 @@ pub(super) fn copy_referenced_local_assets(
                     return;
                 }
                 let rel_url = relative_url_between(out_dir, &real_fallback);
-                (real_fallback, Some(format!("{rel_url}{suffix}")))
+                (
+                    real_fallback,
+                    Some(weavon::ast::join_text!(rel_url, suffix)),
+                )
             }
         };
         if dest == real_src {
             if let Some(new_url) = rewritten {
-                target.url = new_url.into();
+                target.url = new_url.into_text();
             }
             return;
         }
@@ -278,52 +313,59 @@ pub(super) fn copy_referenced_local_assets(
                 let guard = AssetCopyGuard::new(tracker);
                 match std::fs::read(&real_src) {
                     Ok(bytes) => {
-                        if let Err(err) = write_bytes_atomic(&dest, &bytes) {
+                        if let Err(err) = write_output(&dest, &bytes) {
                             let msg = err.to_string();
                             guard.finish(Err(msg));
-                            first_error = Some(err);
+                            first_error = Some(err.into());
                             return;
                         }
                         guard.finish(Ok(()));
                     }
                     Err(err) => {
                         let io_err =
-                            weavon::error::io_error(&real_src.to_string_lossy(), "readAsset", &err);
+                            crate::io_error(&real_src.to_string_lossy(), "readAsset", &err);
                         let msg = io_err.to_string();
                         guard.finish(Err(msg));
-                        first_error = Some(io_err);
+                        first_error = Some(io_err.into());
                         return;
                     }
                 }
             }
             Ok(AssetReservation::Wait(tracker)) => {
                 if let Err(msg) = tracker.wait() {
-                    first_error = Some(crate::app_err_fmt(format_args!(
-                        "weavon build: failed to copy shared asset '{}': {msg}",
-                        dest.display()
-                    )));
+                    first_error = Some(
+                        app_err!(
+                            "weavon build: failed to copy shared asset '{}': {}",
+                            display: dest.display(),
+                            msg
+                        )
+                        .into(),
+                    );
                     return;
                 }
             }
             Err(err) => {
-                first_error = Some(err);
+                first_error = Some(err.into());
                 return;
             }
         }
+        if let Some(files) = &mut files {
+            files.product(&dest, hash_file_content(&dest), Some(&real_src));
+        }
         if let Some(new_url) = rewritten {
-            target.url = new_url.into();
+            target.url = new_url.into_text();
         }
     });
 
     match first_error {
-        Some(err) => Err(err),
+        Some(err) => Err(err.into()),
         None => Ok(()),
     }
 }
 
 fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
-    let from_parts: Vec<_> = from_dir.components().collect();
-    let to_parts: Vec<_> = to_file.components().collect();
+    let from_parts: Vec<_> = from_dir.components().collect_vec();
+    let to_parts: Vec<_> = to_file.components().collect_vec();
     let common = from_parts
         .iter()
         .zip(&to_parts)
@@ -333,7 +375,7 @@ fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
     for _ in common..from_parts.len() {
         rel.push("..".to_owned());
     }
-    for comp in &to_parts[common..] {
+    for comp in to_parts.at(common..) {
         rel.push(comp.as_os_str().to_string_lossy().into_owned());
     }
     rel.join("/")

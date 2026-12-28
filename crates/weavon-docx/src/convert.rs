@@ -1,27 +1,33 @@
 //! Main DOCX-to-Pandoc AST conversion pipeline.
 
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
+use weavon_core::shared::{IntoText, text_from};
+use weavon_scene::SceneContext as _;
 mod blocks;
 mod body_stream;
 mod document;
 mod fast;
 mod fields;
 mod formatting;
+mod join;
 mod package;
 mod parts;
 mod runs;
 mod scene;
 mod tables;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_ast::SortCold as _;
 
+use crate::Result;
 use weavon_archive::opc::resolve_target;
 use weavon_archive::xml::{XmlBudget, XmlError, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveOpenError};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Table, Target, Text};
 use weavon_core::{
-    Context, Error, Extension, OfficeFamily, OfficeShadow, ReaderOptions, Result, SourcePackage,
+    Context, Error, Extension, OfficeFamily, OfficeShadow, ReaderOptions, SourcePackage,
     TrackChanges,
 };
 use weavon_scene::tree::PandocCell;
@@ -33,7 +39,9 @@ use self::document::{
     join_change_spans, nest_comment_ends,
 };
 use self::fields::is_caption_label;
-use self::formatting::{flatten_code_inlines, push_text_tokens, trim_para_edges_in_place};
+use self::formatting::{
+    flatten_code_inlines, push_run_text, push_text_tokens, trim_para_edges_in_place,
+};
 use self::package::{
     DocParts, PartSource, has_revisions, main_part_path, map_open_error, map_read_error,
     map_xml_error, optional_part, record_shadow, snapshot_package,
@@ -55,16 +63,19 @@ use crate::xml::{
     stream_docx_body,
 };
 
-const DOC_ERROR: &str = "couldn't parse docx file: DocxError";
+fn doc_error() -> &'static str {
+    crate::cold::get(crate::cold::ERR_DOCX_PARSE)
+}
+
 const DEFAULT_PAGE_WIDTH: f64 = 9360.0;
 
 fn relationship_base(main_part: &str, native: bool) -> String {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the relationships of the main part from `word/_rels/`
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the relationships of the main part from `word/_rels/`
     // and resolves their targets against `word/`, wherever the main part is.
     if native {
         main_part.to_owned()
     } else {
-        format!("word/{}", main_part.rsplit('/').next().unwrap_or(main_part))
+        weavon_ast::join_text!("word/", main_part.rsplit('/').next().unwrap_or(main_part))
     }
 }
 
@@ -73,15 +84,17 @@ pub(crate) fn read_docx(
     bytes: &[u8],
     options: &ReaderOptions,
     context: &mut Context,
-) -> Result<Pandoc> {
+) -> weavon_core::Result<Pandoc> {
     if bytes.len() as u64 > context.limits.max_input_size {
         return Err(Error::Parse(
-            format!(
-                "DOCX input size {} exceeds limit of {} bytes",
+            weavon_ast::join_text!(
+                "DOCX input size ",
                 bytes.len(),
-                context.limits.max_input_size
+                " exceeds limit of ",
+                context.limits.max_input_size,
+                " bytes"
             )
-            .into(),
+            .into_text(),
         ));
     }
 
@@ -108,7 +121,7 @@ pub(crate) fn read_docx(
     let main_bytes = archive
         .read(&main_part)
         .map_err(map_read_error)?
-        .ok_or_else(|| Error::Some(DOC_ERROR.into()))?;
+        .ok_or_else(|| Error::Some(doc_error().into_text()))?;
 
     let native_features = native || options.native_features;
     // Accept and reject modes must regenerate revision-bearing documents.
@@ -152,7 +165,7 @@ pub(crate) fn read_docx(
         } else {
             Vec::with_capacity(capacity)
         },
-        list_counters: ListCounters::new(),
+        list_counters: ListCounters::default(),
         raw_xml: replay.then(Vec::new),
         scene,
         doc_rels: &doc_rels,
@@ -166,7 +179,7 @@ pub(crate) fn read_docx(
     )
     .map_err(|err| match err {
         StreamError::Xml(xml_err) => map_xml_error(xml_err),
-        StreamError::App(app_err) => app_err,
+        StreamError::App(app_err) => app_err.into(),
     })?;
     let BodyStream {
         mut raw_items,
@@ -177,7 +190,7 @@ pub(crate) fn read_docx(
         ..
     } = stream;
     if !found_body {
-        return Err(Error::Some(DOC_ERROR.into()));
+        return Err(Error::Some(doc_error().into_text()));
     }
     drop(doc_rels);
     let mut provenance = collect.then(Vec::new);
@@ -202,12 +215,14 @@ pub(crate) fn read_docx(
         loose_added = true;
     }
     if let Some(scene) = scene.as_mut() {
-        scene.fill_parts(conv.archive, &xml_budget);
+        scene.fill_parts(&mut conv, &xml_budget);
     }
     let facts = conv.take_facts();
     let needs_post_trim =
         facts.needs_post_trim || facts.has_meta_divs || facts.has_tracked_changes || loose_added;
-    let references: Vec<MetaValue> = conv.references.into_values().collect();
+    let mut ref_pairs = conv.references;
+    ref_pairs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    let references: Vec<MetaValue> = ref_pairs.into_iter().map(|(_, v)| v).collect();
     let shadow = conv.shadow.take();
 
     let pre_metadata_len = blocks.len();
@@ -223,9 +238,12 @@ pub(crate) fn read_docx(
     if !references.is_empty() {
         meta.insert("references", MetaValue::MetaList(references));
     }
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> joins the parts of a change before it removes the
-    // bookmarks that no link uses.
-    if facts.has_tracked_changes {
+    if meta.0.len() > 1 {
+        let mut entries: Vec<_> = meta.0.into_iter().collect();
+        entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        meta.0 = entries.into_iter().collect();
+    }
+    if native && facts.has_tracked_changes {
         join_change_spans(&mut blocks);
     }
     if facts.has_headings
@@ -241,49 +259,25 @@ pub(crate) fn read_docx(
         if native_features {
             drop_unmatched_comment_ends(&mut doc);
         }
-        nest_comment_ends(&mut doc, context.limits.max_nesting_depth);
+        let max_depth = context.limits.max_nesting_depth;
+        nest_comment_ends(&mut doc, max_depth.saturating_sub(facts.max_inline_depth));
     }
 
     if let (Some(scene), Some(origins)) = (scene, provenance.as_deref()) {
         let top = origins.get(meta_blocks..).unwrap_or_default();
-        context.scene = scene.finish(&doc, top).map(Arc::new);
+        context.set_scene(scene.finish(&doc, top).map(Arc::new));
     }
     if let (Some(shadow), Some(raw), Some(origins)) = (shadow, raw_xml, provenance) {
-        context.office_shadow = Some(record_shadow(
+        context.set_office_shadow(Some(record_shadow(
             shadow,
             &raw,
             origins,
             &doc,
             meta_blocks,
             bytes,
-        ));
+        )));
     }
     Ok(doc)
-}
-
-/// Removes the separator after a caption label, as in `Figure 1: Text`,
-/// in native mode. The reader drops the label, and the DOCX writer writes
-/// the label and the separator again. Empty bookmark spans before the
-/// separator stay.
-fn strip_caption_separator(inlines: &mut Vec<Inline>) {
-    let start = inlines
-        .iter()
-        .position(|inline| !matches!(inline, Inline::Span(b) if b.1.is_empty()))
-        .unwrap_or(inlines.len());
-    let Some(Inline::Str(text)) = inlines.get_mut(start) else {
-        return;
-    };
-    let Some(rest) = text.strip_prefix(':') else {
-        return;
-    };
-    if rest.is_empty() {
-        inlines.remove(start);
-        if matches!(inlines.get(start), Some(Inline::Space)) {
-            inlines.remove(start);
-        }
-    } else {
-        *text = rest.into();
-    }
 }
 
 fn extract_page_width_from_sect(sect: ElemRef<'_>, ns: &DocxNs) -> f64 {
@@ -347,9 +341,6 @@ struct ParsedPara {
     /// content, or it is a VML rule. At the start of the body Pandoc keeps
     /// such a rule and drops the rule of an empty paragraph with content.
     only_rule: bool,
-    /// `true` when lifting edge spaces modified the inline list and could have
-    /// exposed newly adjacent mergeable inlines (e.g. after dropping an empty wrapper).
-    needs_normalize: bool,
     /// The inlines start with text moved from a paragraph whose mark is
     /// removed. Pandoc trims the two texts before it joins them, and does
     /// not trim the result.
@@ -369,8 +360,17 @@ impl ParsedPara {
             is_bibl_end: false,
             rule: true,
             only_rule: true,
-            needs_normalize: false,
             holds_moved_text: false,
+        }
+    }
+
+    fn moved_text(inlines: Vec<Inline>) -> Self {
+        Self {
+            inlines,
+            rule: false,
+            only_rule: false,
+            holds_moved_text: true,
+            ..Self::rule_only()
         }
     }
 
@@ -423,7 +423,7 @@ enum BodyItem {
 /// `w:tc` in the table.
 type CellSources = Vec<(PandocCell, u32)>;
 
-type ListCounters = BTreeMap<i64, HashMap<Text, i64>>;
+use blocks::ListCounters;
 
 /// Returns true when `last` is an empty paragraph equal to `before`. The
 /// blocks skip each empty paragraph, so the second one changes no output.
@@ -443,18 +443,6 @@ fn repeats_empty_paragraph(before: &BodyItem, last: &BodyItem) -> bool {
     plain(a) && plain(b) && a.props == b.props && a.style_names == b.style_names
 }
 
-#[inline]
-fn reset_deeper_lists(counters: &mut ListCounters, level: i64) {
-    if counters
-        .keys()
-        .next_back()
-        .is_some_and(|&max_lvl| max_lvl > level)
-        && let Some(deeper_level) = level.checked_add(1)
-    {
-        counters.split_off(&deeper_level);
-    }
-}
-
 struct BodyFacts {
     anchor_count: usize,
     has_anchors: bool,
@@ -463,6 +451,7 @@ struct BodyFacts {
     has_notes: bool,
     has_tracked_changes: bool,
     has_comments: bool,
+    max_inline_depth: usize,
     has_meta_divs: bool,
     has_headings: bool,
     has_nested_headings: bool,
@@ -484,8 +473,11 @@ struct Converter<'a, 'b> {
     expanded_nodes_used: usize,
     max_expanded_nodes: usize,
     expanded_text_bytes_used: u64,
+    expanded_link_bytes_used: u64,
     max_expanded_text_bytes: u64,
-    media_cache: HashMap<String, Option<Text>>,
+    media_index: HashMap<String, usize>,
+    media_cache: Vec<Option<Text>>,
+    body_images: Vec<(String, Text)>,
     raw_scratch: Vec<RawInline>,
     // Runs hold indices into these buffers. A nested paragraph uses only their tails.
     run_atoms: Vec<RunAtom>,
@@ -494,7 +486,8 @@ struct Converter<'a, 'b> {
     table_cells_used: usize,
     depth: usize,
     page_width: f64,
-    references: BTreeMap<Text, MetaValue>,
+    reference_index: HashMap<Text, usize>,
+    references: Vec<(Text, MetaValue)>,
     /// Native mode only: the comment marks that are direct children of the
     /// body, a table cell or a content control, as Google Docs writes them.
     /// The next paragraph gets them at its start. Compat mode drops these
@@ -517,8 +510,7 @@ struct Converter<'a, 'b> {
     /// `true` if any paragraph has a drop-cap or mergeable paragraph-mark change.
     has_mergeable_para: bool,
     moved_mark_text: Vec<Inline>,
-    /// `true` if any paragraph set `needs_normalize`.
-    has_needs_normalize: bool,
+    max_inline_depth: usize,
     /// `true` if any `__docx_meta` wrapper div was emitted.
     has_meta_divs: bool,
     /// `true` if any `Block::Header` was emitted.
@@ -543,8 +535,13 @@ impl<'a, 'b> Converter<'a, 'b> {
         parts: &'a DocParts,
         native_features: bool,
     ) -> Self {
+        const DEFAULT_MAX_EXPANDED_BYTES: u64 = 32 * 1024 * 1024;
         let max_expanded_nodes = context.limits.max_table_cells.saturating_mul(2).max(50_000);
-        let max_expanded_text_bytes = context.limits.max_archive_size;
+        let max_expanded_text_bytes = context
+            .limits
+            .max_archive_size
+            .min(context.conversion_limits().max_xml_memory)
+            .min(DEFAULT_MAX_EXPANDED_BYTES);
         Converter {
             archive,
             shadow,
@@ -560,8 +557,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             expanded_nodes_used: 0,
             max_expanded_nodes,
             expanded_text_bytes_used: 0,
+            expanded_link_bytes_used: 0,
             max_expanded_text_bytes,
-            media_cache: HashMap::new(),
+            media_index: HashMap::new(),
+            media_cache: Vec::new(),
+            body_images: Vec::new(),
             raw_scratch: Vec::new(),
             run_atoms: Vec::new(),
             run_text_buf: String::with_capacity(512),
@@ -569,7 +569,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             table_cells_used: 0,
             depth: 0,
             page_width: DEFAULT_PAGE_WIDTH,
-            references: BTreeMap::new(),
+            reference_index: HashMap::new(),
+            references: Vec::new(),
             loose_comments: native_features.then(Vec::new),
             has_anchors: false,
             anchor_count: 0,
@@ -580,7 +581,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_comments: false,
             has_mergeable_para: false,
             moved_mark_text: Vec::new(),
-            has_needs_normalize: false,
+            max_inline_depth: 0,
             has_meta_divs: false,
             has_headings: false,
             has_nested_headings: false,
@@ -599,6 +600,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_notes: self.has_notes,
             has_tracked_changes: self.has_tracked_changes,
             has_comments: self.has_comments,
+            max_inline_depth: self.max_inline_depth,
             has_meta_divs: self.has_meta_divs,
             has_headings: self.has_headings,
             has_nested_headings: self.has_nested_headings,
@@ -627,7 +629,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Returns true when the reader keeps the spaces and line breaks at the
     /// start and end of a heading and of a leading metadata paragraph
     /// (`Title`, `Author` and so on), and keeps such a paragraph when it has
-    /// nothing else. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does this; it trims only body paragraphs.
+    /// nothing else. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does this; it trims only body paragraphs.
     /// Native mode trims all of them.
     fn keep_heading_edges(&self) -> bool {
         !self.context.compat_mode().is_native()
@@ -644,14 +646,19 @@ impl<'a, 'b> Converter<'a, 'b> {
         part_path: &str,
         rels: PartRels<'_>,
     ) -> Result<Vec<BodyItem>> {
+        self.parse_body_children_with_skipped(parent, ns, part_path, rels, false)
+    }
+
+    fn parse_body_children_with_skipped(
+        &mut self,
+        parent: ElemRef<'_>,
+        ns: &DocxNs,
+        part_path: &str,
+        rels: PartRels<'_>,
+        report_skipped: bool,
+    ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
-            return Err(Error::Parse(
-                format!(
-                    "DOCX nesting exceeded limit of {} levels",
-                    self.context.limits.max_nesting_depth
-                )
-                .into(),
-            ));
+            return Err(self.nesting_error().into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;
@@ -660,7 +667,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         // Most child elements give one item.
         let mut items = Vec::with_capacity(parent.elements().count());
         for child in parent.elements() {
-            self.parse_body_element(child, ns, part_path, rels, &mut items)?;
+            self.parse_body_element(child, ns, part_path, rels, report_skipped, &mut items)?;
         }
         self.depth -= 1;
         Ok(items)
@@ -672,6 +679,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         ns: &DocxNs,
         part_path: &str,
         rels: PartRels<'_>,
+        report_skipped: bool,
         out: &mut Vec<BodyItem>,
     ) -> Result<()> {
         if self.in_expanded_note_or_comment() {
@@ -686,16 +694,18 @@ impl<'a, 'b> Converter<'a, 'b> {
                         .as_mut()
                         .filter(|loose| !loose.is_empty())
                     {
-                        p.inlines.splice(0..0, loose.drain(..));
+                        let mut combined = std::mem::take(loose);
+                        combined.append(&mut p.inlines);
+                        p.inlines = combined;
                     }
                     out.push(BodyItem::Para(p));
                 }
                 KnownTag::CommentRangeStart if self.loose_comments.is_some() => {
-                    if let Some(span) = self.comment_start(el, ns)?
+                    if let Some(start) = self.comment_start(el, ns)?
                         && let Some(loose) = self.loose_comments.as_mut()
                     {
                         self.has_comments = true;
-                        loose.push(span);
+                        loose.extend(start.into_inlines());
                     }
                 }
                 KnownTag::CommentRangeEnd if self.loose_comments.is_some() => {
@@ -708,38 +718,55 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Tbl => {
-                    let (table, list_level, sources) = self.parse_table(el, ns, part_path, rels)?;
-                    out.push(BodyItem::Table(table, list_level, sources));
+                    if let Some((table, list_level, sources)) =
+                        self.parse_table(el, ns, part_path, rels)?
+                    {
+                        out.push(BodyItem::Table(table, list_level, sources));
+                    }
                 }
                 KnownTag::Sdt => {
                     if let Some(content) = ns.w_child_tag(el, KnownTag::SdtContent) {
-                        let inner = self.parse_body_children(content, ns, part_path, rels)?;
-                        out.extend(inner);
+                        out.extend(self.parse_body_children_with_skipped(
+                            content,
+                            ns,
+                            part_path,
+                            rels,
+                            report_skipped,
+                        )?);
                     }
                 }
-                KnownTag::SmartTag | KnownTag::CustomXml => {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
-                    out.extend(inner);
-                }
-                KnownTag::Ins | KnownTag::MoveTo
-                    if self.options.track_changes != TrackChanges::RejectChanges =>
+                tag @ (KnownTag::SmartTag
+                | KnownTag::CustomXml
+                | KnownTag::Ins
+                | KnownTag::MoveTo
+                | KnownTag::Del
+                | KnownTag::MoveFrom)
+                    if matches!(tag, KnownTag::SmartTag | KnownTag::CustomXml)
+                        || (matches!(tag, KnownTag::Ins | KnownTag::MoveTo)
+                            && self.options.track_changes != TrackChanges::RejectChanges)
+                        || (matches!(tag, KnownTag::Del | KnownTag::MoveFrom)
+                            && self.options.track_changes != TrackChanges::AcceptChanges) =>
                 {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
-                    out.extend(inner);
+                    out.extend(self.parse_body_children_with_skipped(
+                        el,
+                        ns,
+                        part_path,
+                        rels,
+                        report_skipped,
+                    )?);
                 }
-                KnownTag::Del | KnownTag::MoveFrom
-                    if self.options.track_changes != TrackChanges::AcceptChanges =>
-                {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
-                    out.extend(inner);
-                }
+                KnownTag::TcPr | KnownTag::SectPr | KnownTag::BookmarkStart => {}
+                _ if report_skipped => self.report_skipped_element(el, ns),
                 _ => {}
             }
         } else if ns.is_mc(el, "AlternateContent")
             && let Some(chosen) = choose_alternate_content(el, ns)
         {
-            let inner = self.parse_body_children(chosen, ns, part_path, rels)?;
+            let inner =
+                self.parse_body_children_with_skipped(chosen, ns, part_path, rels, report_skipped)?;
             out.extend(inner);
+        } else if report_skipped {
+            self.report_skipped_element(el, ns);
         }
         Ok(())
     }
@@ -760,7 +787,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some((nid, ilvl)) = self.numbering.by_style_id(sid)
         {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(nid),
+                num_id: text_from(nid),
                 ilvl,
             });
         }
@@ -801,6 +828,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             None
         };
 
+        let anchors_before = self.anchor_count;
         let atom_start = self.run_atoms.len();
         let text_start = self.run_text_buf.len();
         let mut raw_inlines = std::mem::take(&mut self.raw_scratch);
@@ -849,23 +877,20 @@ impl<'a, 'b> Converter<'a, 'b> {
         if seq_info.is_bibl_start {
             self.has_bibl = true;
         }
-        let (mut inlines, needs_normalize) = if is_code_para {
-            (
-                flatten_code_inlines(&resolved, &self.run_atoms, &self.run_text_buf),
-                false,
-            )
+        let mut inlines = if is_code_para {
+            flatten_code_inlines(&resolved, &self.run_atoms, &self.run_text_buf)
         } else {
-            self.render_raw_inlines_tracked(&mut resolved)
+            self.render_raw_inlines(&mut resolved)?.into_inlines()
         };
-        if needs_normalize {
-            self.has_needs_normalize = true;
+        if !native && self.anchor_count > anchors_before {
+            join::release_bookmarks(&mut inlines);
         }
         resolved.clear();
         self.raw_scratch = resolved;
         self.run_atoms.truncate(atom_start);
-        self.run_text_buf.truncate(text_start);
+        self.run_text_buf.truncate_at(text_start);
         if label_end.is_some() && native {
-            strip_caption_separator(&mut inlines);
+            document::strip_caption_separator(&mut inlines);
         }
         let holds_moved_text = !native
             && !style_names.is_heading()
@@ -898,6 +923,16 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else {
             Some(Box::new(extra))
         };
+        if self.context.capture_scene()
+            && !props.drop_cap
+            && p_pr_el.is_some_and(|p_pr| ns.w_child_tag(p_pr, KnownTag::FramePr).is_some())
+        {
+            self.layout_unsupported(
+                weavon_ast::join_text!(part_path, "#framePr-", el.id()),
+                &weavon_core::shared::stringify(&inlines),
+                crate::cold::get(crate::cold::WARN_FRAMED_PARA),
+            );
+        }
         let vml_rule = p_pr_el.is_none() && is_vml_rule(el, ns);
         Ok(ParsedPara {
             props,
@@ -910,7 +945,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             is_bibl_end: seq_info.is_bibl_end,
             rule: p_pr_extras.bottom_border || vml_rule,
             only_rule: vml_rule || el.elements().all(|child| ns.is_w(child, "pPr")),
-            needs_normalize,
             holds_moved_text,
         })
     }
@@ -920,6 +954,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// The paragraph stays, empty, so a list item stays as an empty item.
     /// Returns `true` when `inlines` now hold moved text.
     fn move_removed_mark_text(&mut self, mark_removed: bool, inlines: &mut Vec<Inline>) -> bool {
+        let joiner = self.joiner();
         let moved = &mut self.moved_mark_text;
         if !mark_removed && moved.is_empty() {
             return false;
@@ -928,9 +963,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !moved.is_empty() && !moved.last().is_some_and(formatting::is_space) {
             moved.push(Inline::Space);
         }
-        for inline in inlines.drain(..) {
-            formatting::push_normalized_inline(moved, inline);
-        }
+        joiner.join_inlines(moved, std::mem::take(inlines));
         if mark_removed {
             return false;
         }

@@ -33,11 +33,7 @@ pub(super) fn table_parts(text: &str) -> Option<Vec<(usize, &str)>> {
         }
         cursor += 1;
     }
-    if start == body.len() && !out.is_empty() {
-        Some(out)
-    } else {
-        None
-    }
+    if start == body.len() { Some(out) } else { None }
 }
 
 fn alignment(text: &str) -> Option<Alignment> {
@@ -71,22 +67,18 @@ impl<'s> State<'_, 's> {
                 .table_cells
                 .checked_sub(parts.len())
                 .ok_or_else(size_error)?;
-            let mut alignments = Some(Vec::with_capacity(parts.len()));
+            let mut alignments = Vec::with_capacity(parts.len());
             for (_, part) in &parts {
-                let Some(a) = alignment(part.trim()) else {
-                    alignments = None;
+                let Some(alignment) = alignment(part.trim()) else {
                     break;
                 };
-                if let Some(vec) = &mut alignments {
-                    vec.push(a);
-                }
+                alignments.push(alignment);
             }
-            if let Some(alignments) = alignments {
-                if table.col_specs.is_empty()
-                    || table
-                        .col_specs
-                        .iter()
-                        .all(|spec| spec.align == Alignment::AlignDefault)
+            if alignments.len() == parts.len() {
+                if table
+                    .col_specs
+                    .iter()
+                    .all(|spec| spec.align == Alignment::AlignDefault)
                 {
                     table.col_specs = alignments
                         .iter()
@@ -135,7 +127,7 @@ impl<'s> State<'_, 's> {
                         ..line
                     };
                     cells.push(Cell {
-                        align: table.col_specs[index].align,
+                        align: table.col_specs.at(index).align,
                         content: vec![Block::Plain(self.inline_content(
                             &[cell],
                             depth + 1,
@@ -153,11 +145,15 @@ impl<'s> State<'_, 's> {
         }
         if let Some(body) = table.bodies.last_mut().filter(|body| !body.head.is_empty()) {
             body.body = rows;
-        } else {
+        } else if !rows.is_empty() {
             table.bodies.push(TableBody {
                 body: rows,
                 ..TableBody::default()
             });
+        }
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives each table a head row.
+        if table.head.rows.is_empty() && self.context.compat_mode().is_compat() {
+            table.head.rows.push(Row::default());
         }
         let cap_start = cursor
             + usize::from(

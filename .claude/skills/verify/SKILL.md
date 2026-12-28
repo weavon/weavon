@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive and verify Weavon end to end across its CLI, embedded PDF engine, DOCX writer and diff, HTTP server, MCP server, LSP server, live preview, C ABI, Python package, and Node.js WebAssembly package. Use when proving a change against real compiled artifacts instead of unit tests alone.
+description: Drive and verify Weavon end to end across its CLI, embedded PDF engine, DOCX writer and diff, Office and PDF edits, folder search, HTTP server, MCP server, LSP server, live preview, C ABI, Python package, and Node.js WebAssembly package. Use when proving a change against real compiled artifacts instead of unit tests alone.
 ---
 
 # Verify Weavon
@@ -11,12 +11,13 @@ All verification runs go through the executable helper `.claude/skills/verify/sc
 
 ## Launch
 
-Point the driver at compiled artifacts before running checks. If you have prebuilt artifacts, set their paths through environment variables or flags.
+The driver finds the build folder through `CARGO_TARGET_DIR`, or uses `target/` when that variable is unset. It takes the first `weavon` program that exists in `dist/`, `release/`, and `debug/`, in this order. Set `WEAVON_BIN`, `WEAVON_LIB_PATH`, or `WEAVON_WASM_PATH` only for an artifact in a different place.
+
+When the build folder has no `weavon` program, the driver uses the one on your `PATH`, which can be an older release. Run `doctor` and confirm that `path` and `version_line` name the program that you built.
+
+Give each run its own folders.
 
 ```sh
-export WEAVON_BIN="$PWD/target/dist/weavon"
-export WEAVON_LIB_PATH="$PWD/target/dist-lib/libweavon_c.dylib"
-export WEAVON_WASM_PATH="$PWD/target/wasm32-unknown-unknown/dist/weavon_wasm.wasm"
 export WEAVON_VERIFY_WORK_DIR="/tmp/weavon-verify-work/my-run"
 export WEAVON_VERIFY_EVIDENCE_DIR="/tmp/weavon-verify-evidence/my-run"
 ```
@@ -29,7 +30,7 @@ cargo build --profile dist-lib -p weavon-c
 cargo build --profile dist -p weavon-wasm --target wasm32-unknown-unknown --features pdf
 ```
 
-CLI commands (`convert`, `lint`, `fmt`, `audit`, `chunk`, `extract`, `redact`, `diff`, `build`, `merge`) are short-lived processes with no server to keep alive. Each run isolates temporary files under `--work-dir` and persists proof artifacts under `--evidence-dir`.
+CLI commands (`convert`, `lint`, `fmt`, `check`, `audit`, `chunk`, `extract`, `redact`, `diff`, `build`, `merge`, `edit`, `pdf`, `index`, `grep`, `read`) are short-lived processes with no server to keep alive. Each run isolates temporary files under `--work-dir` and persists proof artifacts under `--evidence-dir`.
 
 To start a long-lived service (`server`, `mcp-http`, or `preview`) for manual or scripted driving, run `launch`. Each call picks a free loopback port on `127.0.0.1`, waits until a real functional request returns HTTP 200, and records its PID under `<work-dir>/services/<name>.json`.
 
@@ -58,10 +59,10 @@ Run `doctor` first whenever an artifact path, runtime version, or leftover proce
 
 `doctor` reports five facts as JSON.
 
-1. Resolved paths and file existence for `WEAVON_BIN`, `WEAVON_LIB_PATH`, and `WEAVON_WASM_PATH`.
+1. The path of the `weavon` program, the C library, and the WebAssembly module, and whether each file exists.
 2. `weavon --version` and `weavon doctor --json` output, confirming `mode`, `lua`, `server`, and the built-in PDF engine.
 3. `weavon_version()` loaded directly from `libweavon_c` via `ctypes`.
-4. Local runtime versions for `python3`, `node` (major version 22 or newer required for `bindings/node`), and `cc`.
+4. Local runtime versions for `python3`, `node` (major version 22 or newer required for `bindings/node`), and `cc`, and the path of `pdftoppm` (from Poppler, required for the `pdf` and `pdf-edit` suites).
 5. Live or stale PIDs currently recorded in `<work-dir>/services/`.
 
 ## Drive
@@ -72,6 +73,9 @@ Run one suite matching the feature you changed, or run `all` to verify every use
 .claude/skills/verify/scripts/verify-weavon drive cli
 .claude/skills/verify/scripts/verify-weavon drive pdf
 .claude/skills/verify/scripts/verify-weavon drive docx
+.claude/skills/verify/scripts/verify-weavon drive office-edit
+.claude/skills/verify/scripts/verify-weavon drive search
+.claude/skills/verify/scripts/verify-weavon drive pdf-edit
 .claude/skills/verify/scripts/verify-weavon drive server
 .claude/skills/verify/scripts/verify-weavon drive mcp
 .claude/skills/verify/scripts/verify-weavon drive lsp
@@ -84,9 +88,20 @@ Run one suite matching the feature you changed, or run `all` to verify every use
 
 Every suite launches any needed server on a free loopback port, exercises real user inputs and error paths, writes proof artifacts into `<evidence-dir>/<suite>/`, and tears down every process it started before returning.
 
+### Look at the pages
+
+The `pdf` and `pdf-edit` suites render pages with `pdftoppm` and write one PNG file for each page to the evidence folder. The checks find a blank page, a wrong page size, or a missing stamp. They do not find clipped or overlapping text.
+
+After a change that can move something on a page, do these steps.
+
+1. Render your own test document with `pdftoppm -r 100 -png out.pdf page`.
+2. Open each PNG file, and also the PNG files of the suites.
+3. Report the page, what you looked for, and what you saw.
+4. Compare the validation corpus with the base program through `tools/validate/visual_gate.py`. The section "Checks" of [`AGENTS.md`](../../../AGENTS.md#checks) has the commands.
+
 ## Evidence
 
-Proof artifacts go to `--evidence-dir` (default `/tmp/weavon-verify-evidence/run-<pid>`). Each suite writes `<evidence-dir>/<suite>/result.json` plus raw outputs (HTML, PDF, DOCX XML, JSON-RPC transcripts, HTTP responses, and CLI transcripts). `drive` also writes `<evidence-dir>/summary.json`.
+Proof artifacts go to `--evidence-dir` (default `/tmp/weavon-verify-evidence/run-<pid>`). Each suite writes `<evidence-dir>/<suite>/result.json` plus raw outputs (HTML, PDF, page PNG files, DOCX XML, JSON-RPC transcripts, HTTP responses, and CLI transcripts). `drive` also writes `<evidence-dir>/summary.json`.
 
 Every check follows four proof rules.
 

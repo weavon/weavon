@@ -1,0 +1,36 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Clock", "version": "2", "description": "Gives the time."},
+  "paths": {
+    "/time": {
+      "get": {
+        "summary": "Read the time",
+        "parameters": [
+          {"name": "zone", "in": "query", "schema": {"type": "string", "nullable": true}, "example": "UTC"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The time.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Time"},
+                "examples": {"noon": {"summary": "Noon", "value": {"hour": 12, "minute": 0}}}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Time": {
+        "type": "object",
+        "properties": {
+          "hour": {"type": "integer", "minimum": 0, "maximum": 24, "exclusiveMaximum": true},
+          "minute": {"type": "integer"}
+        }
+      }
+    }
+  }
+}

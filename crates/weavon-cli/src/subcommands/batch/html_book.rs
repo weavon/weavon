@@ -2,6 +2,10 @@
 
 use super::links::next_unique_heading_id;
 use super::*;
+use crate::Result;
+use crate::lists::PushAll as _;
+use weavon::config::{is_inline_css, names_css_file};
+use weavon::shared::IntoText;
 
 pub(super) fn load_cached_template(
     custom_path: Option<&str>,
@@ -9,11 +13,11 @@ pub(super) fn load_cached_template(
     cache: &Arc<BatchCache>,
     max_depth: usize,
 ) -> Result<weavon_templates::Template> {
-    let mut no_partials = |name: &str| -> Result<String> {
+    let mut no_partials = |name: &str| -> weavon::Result<String> {
         let data_key = weavon_data::concat2("templates/", name.rsplit('/').next().unwrap_or(name));
         weavon_data::data_file(&data_key)
             .map(|b| String::from_utf8_lossy(b).into_owned())
-            .ok_or_else(|| crate::data_file_err(&data_key))
+            .ok_or_else(|| crate::data_file_err(&data_key).into())
     };
     if let Some(path) = custom_path {
         let arc = cache.get_or_compile_template(path, max_depth, &mut no_partials)?;
@@ -32,21 +36,27 @@ pub(super) fn load_cached_template(
     Ok((*arc).clone())
 }
 
+/// Returns the `css` items of the target, or of the project when the target
+/// has none.
+pub(super) fn css_items<'a>(target: &'a TargetConfig, config: &'a ResolvedConfig) -> &'a [String] {
+    if target.css.is_empty() {
+        &config.css
+    } else {
+        &target.css
+    }
+}
+
 pub(super) fn apply_writer_css(
     opts: &mut WriterOptions,
     target: &TargetConfig,
     config: &ResolvedConfig,
 ) {
-    let css = if !target.css.is_empty() {
-        &target.css
-    } else {
-        &config.css
-    };
+    let css = css_items(target, config);
     if !css.is_empty() {
         let vals = css
             .iter()
             .map(|c| weavon_templates::Val::text(c.as_str()))
-            .collect();
+            .collect_vec();
         opts.variables
             .insert("css", weavon_templates::Val::List(vals));
     }
@@ -56,6 +66,10 @@ const BOOK_COLUMNS_CSS: &str = "\
 .columns{display:flex;gap:1.5rem;align-items:flex-start}\n\
 .column{flex:1 1 0;min-width:0}\n\
 @media(max-width:800px){.columns{flex-direction:column}.column{width:100%!important}}\n";
+
+/// Scrolls highlighted code inside the `<pre>`, which holds the background.
+const BOOK_CODE_SCROLL_CSS: &str =
+    "div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n";
 
 pub(super) fn load_book_syntax_definitions(
     target: &TargetConfig,
@@ -85,7 +99,7 @@ fn section_numbers(
     max_depth: usize,
 ) -> Result<HashMap<weavon::ast::Text, weavon::ast::Text>> {
     let sections = weavon::shared::sections::make_sections(blocks.to_vec(), true, None, max_depth)?;
-    let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into(), max_depth)?;
+    let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into_text(), max_depth)?;
     let mut numbers = HashMap::new();
     while let Some(entry) = entries.pop() {
         if let Some(number) = entry.number.filter(|number| !number.is_empty()) {
@@ -122,6 +136,65 @@ fn sidebar_list(
     html
 }
 
+/// Undoes the smart punctuation of the Markdown reader in a language tag.
+fn plain_lang(lang: &str) -> String {
+    let mut plain = String::with_capacity(lang.len());
+    for c in lang.chars() {
+        match c {
+            '\u{2018}' | '\u{2019}' => plain.push('\''),
+            '\u{201C}' | '\u{201D}' => plain.push('"'),
+            '\u{2013}' => plain.push_str("--"),
+            '\u{2014}' => plain.push_str("---"),
+            '\u{2026}' => plain.push_str("..."),
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
+/// Returns the `toc-title` metadata, or the `Contents` label of the book language.
+fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
+    if let Some(title) = meta
+        .get("toc-title")
+        .map(|v| stringify_meta(v).into_string())
+        .filter(|title| !title.is_empty())
+    {
+        return title;
+    }
+    let base = lang.split(['-', '_']).next().unwrap_or(lang);
+    [lang, base, "en"]
+        .into_iter()
+        .find_map(|tag| {
+            weavon_data::terms::term_table(tag)?
+                .iter()
+                .find(|(term, value)| *term == "Contents" && !value.is_empty())
+                .map(|(_, value)| *value)
+        })
+        .unwrap_or("Contents")
+        .to_owned()
+}
+
+/// Returns the built-in book styles followed by the user styles, so the user styles win.
+fn book_template_css(highlighting_css: &str, custom_css: &str) -> String {
+    let mut combined = String::with_capacity(
+        BOOK_COLUMNS_CSS.len()
+            + highlighting_css.len()
+            + BOOK_CODE_SCROLL_CSS.len()
+            + custom_css.len()
+            + 1,
+    );
+    combined.push_str(BOOK_COLUMNS_CSS);
+    if !highlighting_css.is_empty() {
+        combined.push_str(highlighting_css);
+        if !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(BOOK_CODE_SCROLL_CSS);
+    }
+    combined.push_str(custom_css);
+    combined
+}
+
 pub(super) fn render_html_book(
     doc: &mut Pandoc,
     config: &ResolvedConfig,
@@ -129,6 +202,7 @@ pub(super) fn render_html_book(
     cache: &Arc<BatchCache>,
     syntax_definitions: Vec<weavon::LoadedFile>,
     ctx: &mut Context,
+    journal: &Journal,
 ) -> Result<()> {
     let target = &plan.target;
     // Ensure every heading has a unique non-empty anchor id.
@@ -139,7 +213,7 @@ pub(super) fn render_html_book(
             let (level, attr, inlines) = &mut **h;
             let text = stringify(inlines).into_string();
             let (_, id) = next_unique_heading_id(&attr.id, &text, &mut used_ids);
-            attr.id = id.as_str().into();
+            attr.id = id.as_str().into_text();
             if *level <= 3 {
                 toc_entries.push((*level, id, text));
             }
@@ -174,13 +248,14 @@ pub(super) fn render_html_book(
     let mut book_blocks = Vec::with_capacity(doc.blocks.len() + chapter_slices.len() * 2);
     for (idx, slice) in chapter_slices.iter().enumerate() {
         book_blocks.push(Block::RawBlock(Box::new((
-            weavon::ast::Format("html".into()),
-            format!("<section class=\"chapter\" id=\"chapter-{}\">", idx + 1).into(),
+            weavon::ast::Format("html".into_text()),
+            weavon::ast::join_text!("<section class=\"chapter\" id=\"chapter-", idx + 1, "\">")
+                .into_text(),
         ))));
-        book_blocks.extend(slice.iter().cloned());
+        book_blocks.push_all(slice.iter().cloned());
         book_blocks.push(Block::RawBlock(Box::new((
-            weavon::ast::Format("html".into()),
-            "</section>".into(),
+            weavon::ast::Format("html".into_text()),
+            "</section>".into_text(),
         ))));
     }
     let assembled_book = Pandoc {
@@ -192,9 +267,7 @@ pub(super) fn render_html_book(
         Output::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
     };
     if body_html.len() as u64 > ctx.limits.max_output_size {
-        return Err(crate::app_err(
-            "The HTML book body exceeds the output limit.",
-        ));
+        return Err(app_err!("The HTML book body exceeds the output limit."));
     }
 
     let include_toc = target.toc.or(config.toc).unwrap_or(true);
@@ -232,7 +305,7 @@ pub(super) fn render_html_book(
             MetaValue::MetaList(items) => items
                 .iter()
                 .map(|item| stringify_meta(item).into_string())
-                .collect::<Vec<_>>()
+                .collect_vec()
                 .join(", "),
             other => stringify_meta(other).into_string(),
         })
@@ -240,7 +313,7 @@ pub(super) fn render_html_book(
     let lang = doc
         .meta
         .get("lang")
-        .map(|v| stringify_meta(v).into_string())
+        .map(|v| plain_lang(&stringify_meta(v)))
         .unwrap_or_else(|| "en".to_owned());
     let dir = resolve_book_dir(&doc.meta, &lang);
 
@@ -252,7 +325,8 @@ pub(super) fn render_html_book(
             ctx.limits.max_nesting_depth,
         )?
     } else {
-        let mut no_partials = |name: &str| -> Result<String> { Err(crate::data_file_err(name)) };
+        let mut no_partials =
+            |name: &str| -> weavon::Result<String> { Err(crate::data_file_err(name).into()) };
         let arc = cache.get_or_compile_template_source(
             "weavon-book.html",
             crate::cold_text::get(crate::cold_text::BATCH_BOOK_HTML),
@@ -269,6 +343,7 @@ pub(super) fn render_html_book(
         vars.insert("author", escaped(&author));
     }
     vars.insert("lang", escaped(&lang));
+    vars.insert("toc-title", escaped(&sidebar_label(&doc.meta, &lang)));
     if let Some(dir) = dir {
         vars.insert("dir", escaped(&dir));
     }
@@ -293,18 +368,7 @@ pub(super) fn render_html_book(
     let effective_custom_css = if is_custom_template {
         custom_css
     } else {
-        let mut combined = String::with_capacity(
-            BOOK_COLUMNS_CSS.len() + highlighting_css.len() + custom_css.len() + 2,
-        );
-        combined.push_str(BOOK_COLUMNS_CSS);
-        if !highlighting_css.is_empty() {
-            combined.push_str(&highlighting_css);
-            if !combined.ends_with('\n') {
-                combined.push('\n');
-            }
-        }
-        combined.push_str(&custom_css);
-        combined
+        book_template_css(&highlighting_css, &custom_css)
     };
     vars.insert(
         "custom-css",
@@ -312,10 +376,10 @@ pub(super) fn render_html_book(
     );
 
     let rendered = ctx.render_template_owned(&tpl, vars, None)?;
-    if let (Some(search_path), Some(json)) = (&plan.search_path, &search_json) {
-        write_bytes_atomic(search_path, json.as_bytes())?;
+    if let (Some(path), Some(json)) = (&plan.search_path, &search_json) {
+        journal.write(path, None, json.as_bytes())?;
     }
-    write_bytes_atomic(&plan.output_path, rendered.as_bytes())
+    journal.write(&plan.output_path, None, rendered.as_bytes())
 }
 
 /// Escapes every case-insensitive `</style` sequence so inline CSS injected
@@ -326,8 +390,8 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
     let mut i = 0usize;
     let mut copied = 0usize;
     while i + 7 <= bytes.len() {
-        if &bytes[i..i + 2] == b"</" && bytes[i + 2..i + 7].eq_ignore_ascii_case(b"style") {
-            out.push_str(&css[copied..i]);
+        if bytes.at(i..i + 2) == b"</" && bytes.at(i + 2..i + 7).eq_ignore_ascii_case(b"style") {
+            out.push_str(css.at(copied..i));
             out.push_str("<\\/");
             i += 2;
             copied = i;
@@ -335,7 +399,7 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
             i += 1;
         }
     }
-    out.push_str(&css[copied..]);
+    out.push_str(css.at(copied..));
     out
 }
 
@@ -361,14 +425,9 @@ pub(super) fn load_inline_css(
     config: &ResolvedConfig,
     ctx: &mut Context,
 ) -> String {
-    let sources = if !target.css.is_empty() {
-        &target.css
-    } else {
-        &config.css
-    };
     let mut out = String::new();
-    for src in sources {
-        if src.contains('{') {
+    for src in css_items(target, config) {
+        if is_inline_css(src) {
             out.push_str(src);
             out.push('\n');
         } else if let Ok(bytes) = ctx.host().read_file_limited(src, 1 << 20) {
@@ -379,19 +438,64 @@ pub(super) fn load_inline_css(
     out
 }
 
+/// Returns the `pdf-css` value for the PDF engine. The engine reads a value
+/// with no brace that ends with `.css` as a file. This function reads the
+/// file itself, so that only a file that the build checked is open.
+pub(super) fn load_pdf_css(
+    meta: &mut weavon::ast::Meta,
+    target: &TargetConfig,
+    config: &ResolvedConfig,
+    ctx: &mut Context,
+) -> Option<String> {
+    let mut text = load_inline_css(target, config, ctx);
+    if text.trim().is_empty() {
+        let from_meta;
+        let css = match css_items(target, config)
+            .first()
+            .or_else(|| config.variables.get("pdf-css"))
+        {
+            Some(css) => css.trim(),
+            None => {
+                from_meta = stringify_meta(normalized_css(meta, "pdf-css").first()?);
+                from_meta.trim()
+            }
+        };
+        if !names_css_file(css) {
+            return Some(css.to_owned());
+        }
+        text = match ctx.read_file_limited(css, 1 << 20) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(_) => {
+                ctx.emit_diagnostic(weavon::Diagnostic::warning(
+                    "W_PDF_CSS_UNAVAILABLE",
+                    say!(
+                        "The embedded PDF engine cannot read the style sheet {}.",
+                        css
+                    ),
+                ));
+                String::new()
+            }
+        };
+    }
+    if names_css_file(&text) {
+        text.push_str("/**/");
+    }
+    Some(text)
+}
+
 fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
     let starts: Vec<usize> = blocks
         .iter()
         .enumerate()
         .filter_map(|(idx, block)| matches!(block, Block::Header(h) if h.0 == 1).then_some(idx))
-        .collect();
+        .collect_vec();
     if starts.len() <= 1 {
         return vec![blocks];
     }
     let mut slices = Vec::with_capacity(starts.len());
     let mut prev = 0usize;
     for &start in &starts[1..] {
-        slices.push(&blocks[prev..start]);
+        slices.push(blocks.at(prev..start));
         prev = start;
     }
     slices.push(&blocks[prev..]);
@@ -539,7 +643,7 @@ pub(super) fn text_words(text: &str) -> Vec<Inline> {
         if !out.is_empty() {
             out.push(Inline::Space);
         }
-        out.push(Inline::Str(word.into()));
+        out.push(Inline::Str(word.into_text()));
     }
     out
 }
@@ -562,7 +666,7 @@ fn bcp47_script(lang: &str) -> Option<&str> {
 }
 
 fn is_rtl_script(script: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         script.to_ascii_lowercase().as_str(),
         "arab"
             | "aran"
@@ -607,7 +711,7 @@ pub(super) fn is_rtl_language(lang: &str) -> bool {
         return is_rtl_script(script);
     }
     let primary = lang.split(['-', '_']).next().unwrap_or("");
-    matches!(
+    weavon::ast::is_name!(
         primary.to_ascii_lowercase().as_str(),
         "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "yi" | "dv" | "ug" | "syr"
     )

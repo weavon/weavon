@@ -1,5 +1,7 @@
 //! Section-based document chunks and links between chunks.
 
+use weavon_ast::slicing::EditExt as _;
+
 mod tree;
 
 use std::cmp::Ordering;
@@ -113,7 +115,11 @@ pub fn split_into_chunked_doc(
         options.base_heading_level,
         depth,
     )?;
-    let mut toc = toc::toc_entries(&sections, &|id| super::text_owned(format!("#{id}")), depth)?;
+    let mut toc = toc::toc_entries(
+        &sections,
+        &|id| super::text_owned(weavon_ast::join_text!("#", id)),
+        depth,
+    )?;
     let level = (options.level > 0).then_some(options.level);
     let mut chunks = split_sections(sections, level, options.path_template);
     let paths = rewrite_links(chunk_blocks(&mut chunks), super::text_from);
@@ -284,14 +290,21 @@ fn rewrite_links<'a>(
     chunks: impl IntoIterator<Item = (&'a str, &'a mut Vec<Block>)>,
     fragment: impl Fn(&str) -> Text,
 ) -> Vec<(Text, &'a str)> {
-    let mut chunks: Vec<_> = chunks.into_iter().collect();
+    rewrite_links_dyn(chunks.into_iter().collect(), &fragment)
+}
+
+#[inline(never)]
+fn rewrite_links_dyn<'a>(
+    mut chunks: Vec<(&'a str, &'a mut Vec<Block>)>,
+    fragment: &dyn Fn(&str) -> Text,
+) -> Vec<(Text, &'a str)> {
     let mut paths: Vec<(Text, &'a str)> = Vec::new();
     for (path, blocks) in &mut chunks {
         let mut record = |attr: &weavon_ast::Attr| {
             if !attr.id.is_empty()
                 && let Err(idx) = paths.binary_search_by(|(k, _)| k.as_str().cmp(attr.id.as_str()))
             {
-                paths.insert(idx, (attr.id.clone(), *path));
+                paths.insert_at(idx, (attr.id.clone(), *path));
             }
         };
         walk_blocks_mut(*blocks, |block| block_attrs(block, |attr| record(attr)));
@@ -318,7 +331,7 @@ fn rewrite_links<'a>(
                 && let Ok(idx) = paths.binary_search_by(|(k, _)| k.as_str().cmp(id))
                 && let Some(&(_, path)) = paths.get(idx)
             {
-                b.2.url = super::text_owned(format!("{path}#{}", fragment(id)));
+                b.2.url = super::text_owned(weavon_ast::join_text!(path, "#", fragment(id)));
             }
         });
     }

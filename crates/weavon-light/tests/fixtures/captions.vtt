@@ -1,0 +1,20 @@
+WEBVTT - Harbor tour
+Kind: captions
+Language: en
+
+STYLE
+::cue { color: white }
+
+NOTE This note is not a caption.
+
+intro
+00:01.000 --> 00:04.500 line:85% align:center region:low
+<v.loud Ana Moreau>Welcome to the <i>old</i> harbor.</v>
+<v Li>Thank you &amp; hello.
+
+00:00:05.000 --> 00:00:08.250
+The boat is <c.name>Aurora</c>, or <lang fr>Aurore</lang>.
+<00:00:06.500>It leaves at <b>9 <u>sharp</u></b>.
+
+01:02:03.004 --> 01:02:05.000
+<ruby>漢<rt>kan</rt></ruby> 1 &lt; 2&nbsp;km

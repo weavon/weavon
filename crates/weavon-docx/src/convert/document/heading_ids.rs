@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 struct DocxIdSet {
     used: HashSet<Text>,
@@ -15,7 +17,7 @@ impl DocxIdSet {
 
     fn unique(&mut self, base: &str) -> Text {
         let base = if base.is_empty() { "section" } else { base };
-        let key = Text::new(base);
+        let key = text_from(base);
         if self.used.insert(key.clone()) {
             return key;
         }
@@ -34,13 +36,13 @@ impl DocxIdSet {
             let mut pos = digits.len();
             loop {
                 pos -= 1;
-                digits[pos] = b'0' + (n % 10) as u8;
+                *digits.at_mut(pos) = b'0' + (n % 10) as u8;
                 n /= 10;
                 if n == 0 {
                     break;
                 }
             }
-            if let Ok(s) = std::str::from_utf8(&digits[pos..]) {
+            if let Ok(s) = std::str::from_utf8(digits.at(pos..)) {
                 candidate.push_str(s);
             }
             if self.used.insert(candidate.clone()) {
@@ -79,7 +81,7 @@ pub(in crate::convert) fn apply_identifiers_and_bookmarks(
         meta_blocks,
         bookmark_cursor: 0,
         id_set: DocxIdSet::with_capacity(est_headings),
-        retarget: HashMap::new(),
+        retarget: RetargetMap::default(),
         scratch: Text::default(),
         stripped: 0,
     };
@@ -103,7 +105,7 @@ pub(in crate::convert) fn apply_identifiers_and_bookmarks(
 
     // One walk collapses the anchors and collects the link fragments. A
     // retargeted link refers to the end of its retarget chain.
-    let (fragments, remaining_anchors, collapsed_any) =
+    let (fragments, remaining_anchors) =
         collapse_adjacent_anchors(blocks, &mut retarget, has_hash_links);
     let referenced = if retarget.is_empty() || fragments.is_empty() {
         fragments
@@ -111,17 +113,11 @@ pub(in crate::convert) fn apply_identifiers_and_bookmarks(
         retarget_links(blocks, &retarget);
         fragments
             .iter()
-            .map(|frag| Text::from(retarget_chain_end(&retarget, frag)))
+            .map(|frag| text_from(retarget_chain_end(&retarget, frag)))
             .collect()
     };
-    let pruned_any = if remaining_anchors > 0 {
-        prune_unreferenced_anchors(blocks, &referenced)
-    } else {
-        false
-    };
-    if collapsed_any || pruned_any {
-        // Only <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode prunes anchors, and Pandoc keeps heading edges.
-        trim_all_block_edges(blocks, true);
+    if remaining_anchors > 0 {
+        prune_unreferenced_anchors(blocks, &referenced);
     }
 }
 
@@ -134,7 +130,7 @@ struct HeadingIds<'o> {
     meta_blocks: usize,
     bookmark_cursor: usize,
     id_set: DocxIdSet,
-    retarget: HashMap<Text, Text>,
+    retarget: RetargetMap,
     scratch: Text,
     stripped: usize,
 }
@@ -271,7 +267,7 @@ impl HeadingIds<'_> {
         // Pandoc keeps the spaces that were next to the anchors.
         let mut found_anchors = Vec::new();
         if self.has_anchors {
-            strip_anchors_recursive(inlines, &mut found_anchors);
+            strip_anchors(inlines, None, &mut found_anchors);
             self.stripped += found_anchors.len();
         }
 
@@ -300,28 +296,25 @@ impl HeadingIds<'_> {
         }
     }
 
+    fn table_rows(&mut self, rows: &mut [weavon_ast::Row], walk_inlines: bool) {
+        for row in rows {
+            for cell in &mut row.cells {
+                self.blocks(&mut cell.content, walk_inlines);
+            }
+        }
+    }
+
     fn table(&mut self, table: &mut Table, walk_inlines: bool) {
         if walk_inlines && let Some(short) = &mut table.caption.short {
             self.inlines(short);
         }
         self.blocks(&mut table.caption.long, walk_inlines);
-        for row in &mut table.head.rows {
-            for cell in &mut row.cells {
-                self.blocks(&mut cell.content, walk_inlines);
-            }
-        }
+        self.table_rows(&mut table.head.rows, walk_inlines);
         for body in &mut table.bodies {
-            for row in body.head.iter_mut().chain(body.body.iter_mut()) {
-                for cell in &mut row.cells {
-                    self.blocks(&mut cell.content, walk_inlines);
-                }
-            }
+            self.table_rows(&mut body.head, walk_inlines);
+            self.table_rows(&mut body.body, walk_inlines);
         }
-        for row in &mut table.foot.rows {
-            for cell in &mut row.cells {
-                self.blocks(&mut cell.content, walk_inlines);
-            }
-        }
+        self.table_rows(&mut table.foot.rows, walk_inlines);
     }
 
     fn inlines(&mut self, inlines: &mut [Inline]) {
@@ -380,7 +373,7 @@ fn try_fast_ascii_identifier(inlines: &[Inline], extensions: Extensions, out: &m
 
     fn flush(buf: &[u8], len: &mut usize, out: &mut Text) {
         if *len > 0 {
-            if let Ok(chunk) = std::str::from_utf8(&buf[..*len]) {
+            if let Ok(chunk) = std::str::from_utf8(buf.at(..*len)) {
                 out.push_str(chunk);
             }
             *len = 0;
@@ -411,14 +404,14 @@ fn try_fast_ascii_identifier(inlines: &[Inline], extensions: Extensions, out: &m
                         if *len == buf.len() {
                             flush(buf, len, out);
                         }
-                        buf[*len] = b'-';
+                        *buf.at_mut(*len) = b'-';
                         *len += 1;
                         *need_dash = false;
                     }
                     if *len == buf.len() {
                         flush(buf, len, out);
                     }
-                    buf[*len] = lb;
+                    *buf.at_mut(*len) = lb;
                     *len += 1;
                     *in_word = true;
                 }
@@ -488,9 +481,9 @@ fn try_fast_ascii_identifier(inlines: &[Inline], extensions: Extensions, out: &m
         return false;
     }
     if out.is_empty() {
-        let slice = &buf[..len];
+        let slice = buf.at(..len);
         if let Some(start) = slice.iter().position(u8::is_ascii_lowercase)
-            && let Ok(chunk) = std::str::from_utf8(&slice[start..])
+            && let Ok(chunk) = std::str::from_utf8(slice.at(start..))
         {
             out.push_str(chunk);
         }

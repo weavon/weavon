@@ -1130,4 +1130,5 @@ fn a_label_depth_of_u32_max_is_invalid() {
     );
 }
 
+mod bounds;
 mod plugin;

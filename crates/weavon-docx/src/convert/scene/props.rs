@@ -5,10 +5,12 @@ use weavon_scene::{
     Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, Length,
     LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel, PageMargins,
     PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat, SectionStart,
-    Shading, SignedLength, Space, Strike, Underline, UnderlineStyle, VerticalAlign, WordSection,
+    Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop, TabStops, Underline,
+    UnderlineStyle, VerticalAlign, WordSection,
 };
 
-use super::table::{self, BOTTOM, END, START, Sides, TOP, TableProps};
+use super::table::{self, BOTTOM, END, INSIDE_H, START, Sides, TOP};
+use super::table_style::TableStyle;
 use crate::ns::DocxNs;
 use crate::xml::{CompactDoc, ElemRef};
 
@@ -32,6 +34,9 @@ pub(super) struct ParaProps {
     outline_level: Option<Option<OutlineLevel>>,
     borders: Sides,
     shading: Option<Option<Shading>>,
+    /// The stops of `w:tabs`. A [`TabAlign::Clear`] stop removes the stop of
+    /// a lower style at its position.
+    tabs: Vec<TabStop>,
     num: Option<u32>,
     level: Option<u8>,
 }
@@ -114,6 +119,7 @@ impl ParaProps {
             level
         );
         table::over_sides(&mut self.borders, &top.borders);
+        self.tabs.extend_from_slice(&top.tabs);
     }
 
     /// The `w:numId` and the `w:ilvl` of a paragraph with these style
@@ -123,6 +129,12 @@ impl ParaProps {
     pub(super) fn list(&self, direct: &Self) -> Option<(u32, u8)> {
         let num = direct.num.or(self.num)?;
         Some((num, direct.level.or(self.level).unwrap_or(0)))
+    }
+
+    /// The properties set a `w:numId`, so a list level applies after the
+    /// style (ECMA-376 17.7.2).
+    pub(super) fn numbered(&self) -> bool {
+        self.num.is_some()
     }
 
     pub(super) fn format(&self) -> ParaFormat {
@@ -153,10 +165,14 @@ impl ParaProps {
         if self.rtl == Some(true) {
             f.direction = Direction::Rtl;
         }
+        let mut tabs = TabStops::from_source(self.tabs.clone()).get().to_vec();
+        tabs.retain(|stop| stop.align != TabAlign::Clear);
+        f.tabs = TabStops::from_source(tabs);
         let side = |at: usize| self.borders[at].flatten();
         let borders = &mut f.borders;
         (borders.top, borders.start) = (side(TOP), side(START));
         (borders.bottom, borders.end) = (side(BOTTOM), side(END));
+        borders.between = side(INSIDE_H);
         f
     }
 
@@ -164,12 +180,12 @@ impl ParaProps {
         let mut p = Self::default();
         for child in ppr.elements().filter(|c| ns.in_w(*c)) {
             let w = |name: &str| child.attr_w(ns.w_uri, name);
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "spacing" => {
                     p.space_before = space(w("before"), w("beforeLines"), w("beforeAutospacing"));
                     p.space_after = space(w("after"), w("afterLines"), w("afterAutospacing"));
                     p.line = w("line").and_then(|line| line_spacing(line, w("lineRule")));
-                }
+                },
                 "ind" => {
                     p.start = indent(w("start").or(w("left")), w("startChars").or(w("leftChars")));
                     p.end = indent(w("end").or(w("right")), w("endChars").or(w("rightChars")));
@@ -178,14 +194,24 @@ impl ParaProps {
                         Some(n) => Some(signed_indent(n)),
                         None => indent(w("firstLine"), w("firstLineChars")),
                     };
-                }
+                },
                 "jc" => p.align = w("val").map(align),
+                "tabs" => {
+                    p.tabs.clear();
+                    for t in child.elements() {
+                        if ns.is_w(t, "tab")
+                            && let Some(stop) = tab_stop(ns, t)
+                        {
+                            p.tabs.push(stop);
+                        }
+                    }
+                },
                 "pBdr" => p.borders = table::sides(ns, child),
                 "numPr" => {
                     let val = |name| decimal(ns.w_attr_val(ns.w_child(child, name)?));
                     p.num = val("numId");
                     p.level = val("ilvl").and_then(|level| level.try_into().ok());
-                }
+                },
                 "shd" => p.shading = Some(table::shading(ns, child)),
                 "contextualSpacing" => p.contextual_spacing = Some(on(ns, child)),
                 "bidi" => p.rtl = Some(on(ns, child)),
@@ -197,7 +223,7 @@ impl ParaProps {
                     p.outline_level = w("val")
                         .and_then(|v| v.trim().parse::<u8>().ok())
                         .map(OutlineLevel::new);
-                }
+                },
                 _ => {}
             }
         }
@@ -247,7 +273,7 @@ impl RunProps {
         let mut r = Self::default();
         for child in rpr.elements().filter(|c| ns.in_w(*c)) {
             let val = child.attr_w(ns.w_uri, "val");
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "sz" => r.size = val.and_then(half_points),
                 "szCs" => r.size_cs = val.and_then(half_points),
                 "color" => r.color = val.and_then(color),
@@ -261,12 +287,12 @@ impl RunProps {
                     } else {
                         Strike::None
                     });
-                }
+                },
                 "dstrike" => {
                     if on(ns, child) {
                         r.strike = Some(Strike::Double);
                     }
-                }
+                },
                 "u" => r.underline = Some(val.and_then(underline)),
                 "vertAlign" => {
                     r.baseline = Some(match val {
@@ -274,13 +300,13 @@ impl RunProps {
                         Some("subscript") => Baseline::Sub,
                         _ => Baseline::Normal,
                     });
-                }
+                },
                 "vanish" => r.hidden = Some(on(ns, child)),
                 "rFonts" => {
                     let w = |name: &str| child.attr_w(ns.w_uri, name);
                     r.font = font_ref(w("asciiTheme"), w("ascii"))
                         .or_else(|| font_ref(w("hAnsiTheme"), w("hAnsi")));
-                }
+                },
                 _ => {}
             }
         }
@@ -293,17 +319,19 @@ struct StyleDef {
     based_on: Option<String>,
     para: ParaProps,
     run: RunProps,
-    /// The table properties of a table style. `None` for other styles.
-    table: Option<TableProps>,
+    /// The formats of a table style. `None` for other styles.
+    table: Option<TableStyle>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct StyleTable {
     pub(super) para: ParaProps,
     pub(super) run: RunProps,
-    styles: HashMap<String, StyleDef>,
+    style_index: HashMap<String, usize>,
+    style_defs: Vec<StyleDef>,
     default_para: Option<String>,
-    resolved: HashMap<String, (ParaProps, RunProps)>,
+    resolved_index: HashMap<String, usize>,
+    resolved_vals: Vec<(ParaProps, RunProps)>,
     default_table: Option<String>,
 }
 
@@ -339,55 +367,51 @@ impl StyleTable {
                 .and_then(|b| b.attr_w(ns.w_uri, "val"))
                 .map(str::to_owned);
             let default = style.attr_w(ns.w_uri, "default").is_some_and(truthy);
-            let def = match kind {
-                "table" => {
-                    if default && table.default_table.is_none() {
-                        table.default_table = Some(id.to_owned());
-                    }
-                    StyleDef {
-                        based_on,
-                        para: ParaProps::default(),
-                        run: RunProps::default(),
-                        table: Some(
-                            ns.w_child(style, "tblPr")
-                                .map(|pr| TableProps::read(&ns, pr))
-                                .unwrap_or_default(),
-                        ),
-                    }
-                }
-                "paragraph" | "character" => {
-                    if kind == "paragraph" && default && table.default_para.is_none() {
-                        table.default_para = Some(id.to_owned());
-                    }
-                    StyleDef {
-                        based_on,
-                        para: ns
-                            .w_child(style, "pPr")
-                            .map(|ppr| ParaProps::read(&ns, ppr))
-                            .unwrap_or_default(),
-                        run: ns
-                            .w_child(style, "rPr")
-                            .map(|rpr| RunProps::read(&ns, rpr))
-                            .unwrap_or_default(),
-                        table: None,
-                    }
-                }
+            let default_id = weavon_ast::match_name! { kind,
+                "table" => Some(&mut table.default_table),
+                "paragraph" => Some(&mut table.default_para),
+                "character" => None,
                 _ => continue,
             };
-            table.styles.entry(id.to_owned()).or_insert(def);
+            if let Some(slot @ None) = default_id.filter(|_| default) {
+                *slot = Some(id.to_owned());
+            }
+            let def = StyleDef {
+                based_on,
+                para: ns
+                    .w_child(style, "pPr")
+                    .map(|ppr| ParaProps::read(&ns, ppr))
+                    .unwrap_or_default(),
+                run: ns
+                    .w_child(style, "rPr")
+                    .map(|rpr| RunProps::read(&ns, rpr))
+                    .unwrap_or_default(),
+                table: (kind == "table").then(|| TableStyle::read(&ns, style)),
+            };
+            if let Some(&idx) = table.style_index.get(id) {
+                table.style_defs[idx] = def;
+            } else {
+                let idx = table.style_defs.len();
+                table.style_defs.push(def);
+                table.style_index.insert(id.to_owned(), idx);
+            }
         }
         table
     }
 
+    fn style(&self, id: &str) -> Option<&StyleDef> {
+        self.style_defs.get(*self.style_index.get(id)?)
+    }
+
     pub(super) fn para_style<'a>(&'a self, pstyle: Option<&'a str>) -> Option<&'a str> {
         pstyle
-            .filter(|id| self.styles.get(*id).is_some_and(|def| def.table.is_none()))
+            .filter(|id| self.style(id).is_some_and(|def| def.table.is_none()))
             .or(self.default_para.as_deref())
     }
 
     pub(super) fn resolve(&mut self, id: &str) -> (ParaProps, RunProps) {
-        if let Some(hit) = self.resolved.get(id) {
-            return hit.clone();
+        if let Some(&idx) = self.resolved_index.get(id) {
+            return self.resolved_vals[idx].clone();
         }
         let mut chain = Vec::new();
         let mut next = Some(id);
@@ -395,7 +419,7 @@ impl StyleTable {
             if chain.len() >= MAX_BASED_ON_CHAIN || chain.contains(&at) {
                 break;
             }
-            let Some(def) = self.styles.get(at).filter(|def| def.table.is_none()) else {
+            let Some(def) = self.style(at).filter(|def| def.table.is_none()) else {
                 break;
             };
             chain.push(at);
@@ -404,37 +428,39 @@ impl StyleTable {
         let mut para = ParaProps::default();
         let mut run = RunProps::default();
         for at in chain.iter().rev() {
-            if let Some(def) = self.styles.get(*at) {
+            if let Some(def) = self.style(at) {
                 para.over(&def.para);
                 run.over(&def.run);
             }
         }
         let out = (para, run);
-        self.resolved.insert(id.to_owned(), out.clone());
+        let idx = self.resolved_vals.len();
+        self.resolved_vals.push(out.clone());
+        self.resolved_index.insert(id.to_owned(), idx);
         out
     }
 
-    /// The table properties of the table style `id`, or of the default table
-    /// style, with the styles that it is based on.
-    pub(super) fn table(&self, id: Option<&str>) -> TableProps {
+    /// The formats of the table style `id`, or of the default table style,
+    /// with the styles that it is based on.
+    pub(super) fn table(&self, id: Option<&str>) -> TableStyle {
         let table = |at: &str| {
-            let def = self.styles.get(at)?;
+            let def = self.style(at)?;
             Some((def.based_on.as_deref(), def.table.as_ref()?))
         };
         let mut chain = Vec::new();
         let mut next = id
             .filter(|id| table(id).is_some())
             .or(self.default_table.as_deref());
-        while let Some((based_on, props)) = next.and_then(table) {
+        while let Some((based_on, style)) = next.and_then(table) {
             if chain.len() >= MAX_BASED_ON_CHAIN {
                 break;
             }
-            chain.push(props);
+            chain.push(style);
             next = based_on;
         }
-        let mut out = TableProps::default();
-        for props in chain.iter().rev() {
-            out.over(props);
+        let mut out = TableStyle::default();
+        for style in chain.iter().rev() {
+            out.over(style);
         }
         out
     }
@@ -463,7 +489,7 @@ impl SectionProps {
         let mut footers = Vec::new();
         for child in sect.elements().filter(|c| ns.in_w(*c)) {
             let w = |name: &str| child.attr_w(ns.w_uri, name);
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "pgSz" => {
                     if let Some(width) = w("w").and_then(positive) {
                         size.width = width;
@@ -474,7 +500,7 @@ impl SectionProps {
                     if w("orient") == Some("landscape") {
                         orientation = Orientation::Landscape;
                     }
-                }
+                },
                 "pgMar" => {
                     let signed = |v: Option<&str>| v.and_then(twips).map(signed_length);
                     let unsigned = |v: Option<&str>| v.and_then(twips).map(length);
@@ -499,7 +525,7 @@ impl SectionProps {
                     if let Some(v) = unsigned(w("gutter")) {
                         margins.gutter = v;
                     }
-                }
+                },
                 "cols" => section.columns = columns(ns, child),
                 "type" => {
                     section.start = match w("val") {
@@ -509,14 +535,14 @@ impl SectionProps {
                         Some("nextColumn") => SectionStart::NextColumn,
                         _ => SectionStart::NextPage,
                     };
-                }
+                },
                 "titlePg" => section.title_page = on(ns, child),
                 "pgNumType" => {
                     let mut numbering = PageNumbering::default();
                     numbering.start = w("start").and_then(|v| v.trim().parse().ok());
                     numbering.format = w("fmt").map(Into::into);
                     section.numbering = numbering;
-                }
+                },
                 "vAlign" => {
                     section.vertical_align = match w("val") {
                         Some("center") => VerticalAlign::Center,
@@ -524,7 +550,7 @@ impl SectionProps {
                         Some("bottom") => VerticalAlign::Bottom,
                         _ => VerticalAlign::Top,
                     };
-                }
+                },
                 "headerReference" | "footerReference" => {
                     let kind = match w("type") {
                         Some("first") => HeaderKind::First,
@@ -542,7 +568,7 @@ impl SectionProps {
                         };
                         list.push((kind, rid.to_owned()));
                     }
-                }
+                },
                 _ => {}
             }
         }
@@ -562,21 +588,20 @@ fn columns(ns: &DocxNs, cols: ElemRef<'_>) -> ColumnLayout {
     let gap = w("space")
         .and_then(twips)
         .map_or(Length::twips(720), length);
-    let custom: Vec<Column> = if w("equalWidth").is_some_and(|v| !truthy(v)) {
-        cols.elements()
-            .filter(|c| ns.is_w(*c, "col"))
-            .filter_map(|c| {
-                let width = c.attr_w(ns.w_uri, "w").and_then(positive)?;
+    let mut custom: Vec<Column> = Vec::new();
+    if w("equalWidth").is_some_and(|v| !truthy(v)) {
+        for c in cols.elements() {
+            if ns.is_w(c, "col")
+                && let Some(width) = c.attr_w(ns.w_uri, "w").and_then(positive)
+            {
                 let after = c
                     .attr_w(ns.w_uri, "space")
                     .and_then(twips)
                     .map_or(Length::ZERO, length);
-                Some(Column::new(width, after))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+                custom.push(Column::new(width, after));
+            }
+        }
+    }
     layout.columns = match NonEmpty::new(custom) {
         Some(columns) => Columns::Custom { columns },
         None => {
@@ -600,8 +625,8 @@ pub(super) fn on(ns: &DocxNs, el: ElemRef<'_>) -> bool {
     el.attr_w(ns.w_uri, "val").is_none_or(truthy)
 }
 
-fn truthy(value: &str) -> bool {
-    !matches!(value.trim(), "0" | "false" | "off" | "none")
+pub(super) fn truthy(value: &str) -> bool {
+    !weavon_ast::is_name!(value.trim(), "0" | "false" | "off" | "none")
 }
 
 pub(super) fn twips(value: &str) -> Option<i64> {
@@ -611,7 +636,7 @@ pub(super) fn twips(value: &str) -> Option<i64> {
         .unwrap_or(value.len());
     let (number, unit) = value.split_at(split);
     let number: f64 = number.trim().parse().ok()?;
-    let per_unit = match unit {
+    let per_unit = weavon_ast::match_name! { unit,
         "" => 1.0,
         "pt" => 20.0,
         "in" => 1440.0,
@@ -628,7 +653,7 @@ pub(super) fn length(twips: i64) -> Length {
     u32::try_from(twips).map_or(Length::ZERO, Length::twips)
 }
 
-fn signed_length(twips: i64) -> SignedLength {
+pub(super) fn signed_length(twips: i64) -> SignedLength {
     i32::try_from(twips).map_or(SignedLength::ZERO, SignedLength::twips)
 }
 
@@ -691,14 +716,40 @@ fn signed_indent(twips: i64) -> Indent {
 }
 
 fn align(value: &str) -> Align {
-    match value {
+    weavon_ast::match_name! { value,
         "center" => Align::Center,
         "right" | "end" => Align::End,
         "both" | "justify" | "lowKashida" | "mediumKashida" | "highKashida" | "thaiDistribute" => {
             Align::Both
-        }
+        },
         "distribute" => Align::Distribute,
         _ => Align::Start,
+    }
+}
+
+fn tab_stop(ns: &DocxNs, tab: ElemRef<'_>) -> Option<TabStop> {
+    let w = |name: &str| tab.attr_w(ns.w_uri, name);
+    let align = weavon_ast::match_name! { w("val")?,
+        "center" => TabAlign::Center,
+        "right" | "end" => TabAlign::End,
+        "decimal" => TabAlign::Decimal,
+        "bar" => TabAlign::Bar,
+        "clear" => TabAlign::Clear,
+        _ => TabAlign::Start,
+    };
+    let mut stop = TabStop::new(signed_length(twips(w("pos")?)?), align);
+    stop.leader = tab_leader(w("leader"));
+    Some(stop)
+}
+
+pub(super) fn tab_leader(value: Option<&str>) -> TabLeader {
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "dot" => TabLeader::Dot,
+        "hyphen" => TabLeader::Hyphen,
+        "underscore" => TabLeader::Underscore,
+        "heavy" => TabLeader::Heavy,
+        "middleDot" => TabLeader::MiddleDot,
+        _ => TabLeader::None,
     }
 }
 

@@ -24,25 +24,10 @@ pub(super) const EXTENSIONS: &[&str] = &["*.cjs", "*.js", "*.julius", "*.kwinscr
 #[cold]
 pub(crate) fn syntax() -> Syntax {
     let lang = Lang::new(super::JAVASCRIPT)
-        .list(
-            "builtins",
-            &[
-                CLASS_BUILTIN,
-                CLASS_DOM,
-                CLASS_NODE,
-                DOM_VARIABLE,
-                NODE_VARIABLE,
-            ]
-            .concat(),
-        )
         .list("class_builtin", CLASS_BUILTIN)
         .list("class_dom", CLASS_DOM)
         .list("class_node", CLASS_NODE)
         .list("console_functions", CONSOLE_FUNCTIONS)
-        .list(
-            "constants",
-            &[MATH_CONSTANT, NUMBER_CONSTANT, DOM_CONSTANT].concat(),
-        )
         .list("controlflow", CONTROLFLOW)
         .list("dom_constant", DOM_CONSTANT)
         .list("dom_functions", DOM_FUNCTIONS)
@@ -64,7 +49,7 @@ pub(crate) fn syntax() -> Syntax {
         // names, so no word is known to belong to them.
         .list("dom_property", &[])
         .list("eventhandler_property", &[])
-        .list("functions", FUNCTION_COMMON)
+        .list_include("functions", "JavaScript", "function_common")
         .list("process_property", &[])
         .list("variable_property", &[])
         // Only the first line can hold a `#!` line.
@@ -89,7 +74,9 @@ pub(crate) fn syntax() -> Syntax {
             c.include("JSBaseSomeSymboles")
                 .include("FindKeywords")
                 .include("FindObjectMembersAndFunctions")
-                .rule(M::Kw("constants"), Constant, Push("NoRegExp"))
+                .rule(M::Kw("math_constant"), Constant, Push("NoRegExp"))
+                .rule(M::Kw("number_constant"), Constant, Push("NoRegExp"))
+                .rule(M::Kw("dom_constant"), Constant, Push("NoRegExp"))
                 .rule(M::Re(IDENT), Normal, Push("NoRegExp"))
                 .rule(M::Char('{'), Normal, Push("Object"))
                 .include("FindSomeSymbols")
@@ -249,14 +236,27 @@ fn number_and_keyword_contexts(lang: Lang) -> Lang {
     })
     .context("FindKeywords", Normal, |c| {
         c.rule(M::Re(r"default(?=\s*:)"), ControlFlow, Stay)
+            .rule(
+                M::Re(FUNCTION_DEFINITION),
+                Keyword,
+                Push("Function Definition"),
+            )
             .rule(M::Kw("controlflow"), ControlFlow, Stay)
             .rule(M::Kw("module"), Import, Stay)
             .rule(M::Kw("primitives"), Keyword, Push("NoRegExp"))
             .rule(M::Kw("keywords"), Keyword, Stay)
             .rule(M::Kw("reserved"), Keyword, Stay)
     })
+    .context("Function Definition", Function, |c| {
+        c.rule(M::Spaces, Normal, Stay)
+            .rule(M::Re(IDENT), Function, Pop(1))
+    })
     .context("FindBuiltins", Normal, |c| {
-        c.rule(M::Kw("builtins"), BuiltIn, Push("NoRegExp"))
+        c.rule(M::Kw("class_builtin"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("class_dom"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("class_node"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("dom_variable"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("node_variable"), BuiltIn, Push("NoRegExp"))
     })
 }
 
@@ -354,7 +354,24 @@ fn object_member_contexts(lang: Lang) -> Lang {
             .rule(M::Re(r"default(?=\s*:)"), ControlFlow, Stay)
             .rule(M::Kw("object keywords"), Keyword, Stay)
             .rule(M::Re(MEMBER), DataType, Stay)
+            .rule_with(
+                M::Re(r"\?[.?]"),
+                Normal,
+                Push("Optional Value"),
+                opts().lookahead(),
+            )
             .include("Normal")
+    })
+    // After `?.` or `??`, the word before the next `:` on the line is not a
+    // member name.
+    .context("Optional Value", Normal, |c| {
+        c.rule_with(M::AnyOf(":}"), Normal, Pop(1), opts().lookahead())
+            .rule(M::Char('{'), Normal, PopPush(1, "Object"))
+            .rule(M::Str("?."), Operator, Push("MemberName"))
+            .rule(M::Str("??"), Operator, Stay)
+            .rule(M::Char('?'), Operator, PopPush(1, "ConditionalExpression"))
+            .include("Normal")
+            .line_end(Pop(1))
     })
     // The `:` ends the expression, and the includer then handles it:
     // JavaScript React starts an element after `: `.
@@ -372,6 +389,9 @@ fn object_dot(c: super::Ctx, member: &'static str) -> super::Ctx {
 
 /// An identifier: ASCII letters, `_`, `$` and each character above ASCII.
 const IDENT: &str = r"[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*";
+
+const FUNCTION_DEFINITION: &str =
+    r"\bfunction(?=\s+[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*\s*\()";
 
 /// An identifier before a call or a tagged template.
 const CALL: &str = r"[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*(?=\s*[(`])";

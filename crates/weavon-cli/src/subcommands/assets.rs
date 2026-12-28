@@ -15,25 +15,28 @@
 //! Strict image-dimension (`MAX_IMAGE_DIM`, `MAX_IMAGE_PIXELS`) and byte-size
 //! (`MAX_ASSET_INPUT_BYTES`) budgets protect against image bombs and OOMs.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::{IntoText, text_from};
 mod image;
 
-use std::collections::HashSet;
-use std::io::{Read as _, Write as _};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use flate2::Compression;
 use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
 use image::{MAX_IMAGE_DIM, detect_verified_image, optimize_image_bytes};
 use weavon::ast::walk::walk_inlines_mut;
 use weavon::ast::{Inline, Pandoc, Text};
 use weavon::shared::is_non_local_url;
+use weavon::shared::png::unfilter;
 use weavon::shared::sha256_hex;
-use weavon::{Context, Error, MediaItem, Result};
+use weavon::{Context, Error, MediaItem};
 use weavon_archive::image::{ImageType, image_type};
 use weavon_archive::media::image_size_and_mime;
-use weavon_vector::png::paeth_predictor;
+use weavon_vector::png::read_chunk as read_png_chunk;
 
 /// Default maximum width (in pixels) before raster images are downscaled.
 pub(crate) const DEFAULT_MAX_IMAGE_WIDTH: u32 = 1_600;
@@ -70,21 +73,21 @@ impl AssetOptStats {
         } else {
             0.0
         };
-        Some(format!(
-            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {:.1}%)",
-            self.unique,
+        Some(say!(
+            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {}%)",
+            display: self.unique,
             self.deduplicated,
             self.resized,
             self.bytes_before,
             self.bytes_after,
             saved,
-            pct
+            format_args!("{:.1}", pct)
         ))
     }
 }
 
 /// One emitted deduplicated asset on disk and in memory.
-#[derive(Clone)]
+#[derive(Debug)]
 struct EmittedAsset {
     /// Filename inside `<output_dir>/assets/`, e.g. `0123456789abcdef.png`.
     file_name: String,
@@ -92,10 +95,13 @@ struct EmittedAsset {
     mime: &'static str,
     /// Optimized bytes (retained for embedding in PDF/EPUB/DOCX targets).
     bytes: Vec<u8>,
+    resized: bool,
 }
 
+type AssetSlot = Arc<OnceLock<Result<Arc<EmittedAsset>>>>;
+
 struct OptimizerState {
-    by_hash: Vec<(String, EmittedAsset)>,
+    by_hash: HashMap<String, AssetSlot>,
     stats: AssetOptStats,
 }
 
@@ -134,7 +140,7 @@ impl AssetOptimizer {
             read_policy,
             max_image_width: max_image_width.clamp(1, MAX_IMAGE_DIM),
             state: Mutex::new(OptimizerState {
-                by_hash: Vec::new(),
+                by_hash: HashMap::new(),
                 stats: AssetOptStats::default(),
             }),
         }
@@ -151,8 +157,9 @@ impl AssetOptimizer {
             .lock()
             .map(|s| {
                 s.by_hash
-                    .iter()
-                    .map(|(_, asset)| weavon_data::concat2("assets/", &(asset.file_name)))
+                    .values()
+                    .filter_map(|slot| slot.get()?.as_ref().ok())
+                    .map(|asset| weavon_data::concat2("assets/", &asset.file_name))
                     .collect()
             })
             .unwrap_or_default()
@@ -190,12 +197,12 @@ impl AssetOptimizer {
                     target.url = Text::from(rewritten_url);
                 }
                 Ok(None) => {}
-                Err(err) => first_error = Some(err),
+                Err(err) => first_error = Some(err.into()),
             }
         });
 
         match first_error {
-            Some(err) => Err(err),
+            Some(err) => Err(err.into()),
             None => Ok(()),
         }
     }
@@ -212,64 +219,30 @@ impl AssetOptimizer {
             return Ok(None);
         }
 
-        // Load original bytes from context.media or safely from disk (never via std::fs in sandbox).
-        let original_bytes = if let Some(item) = context.media.get(clean_ref) {
-            item.contents.clone()
+        let original = if let Some(item) = context.media.get(clean_ref) {
+            Cow::Borrowed(item.contents.as_slice())
         } else {
             let Some(bytes) = self.read_local_asset(clean_ref, source_dir)? else {
                 return Ok(None);
             };
-            bytes
+            Cow::Owned(bytes)
         };
-
-        // Never copy unrecognized or non-image file bytes into `assets/`.
-        if detect_verified_image(&original_bytes).is_none() {
+        let Some(image) = detect_verified_image(&original) else {
             return Ok(None);
-        }
-
-        let before_len = original_bytes.len() as u64;
-        let digest = sha256_hex(&original_bytes);
-
-        let emitted = {
-            let mut guard = self
-                .state
-                .lock()
-                .map_err(|_| Error::ShouldNeverHappen("asset optimizer lock poisoned".into()))?;
-            guard.stats.references += 1;
-            guard.stats.bytes_before = guard.stats.bytes_before.saturating_add(before_len);
-
-            if let Some((_, existing)) = guard.by_hash.iter().find(|(k, _)| *k == digest) {
-                let existing = existing.clone();
-                guard.stats.deduplicated += 1;
-                existing
-            } else {
-                let Some((optimized, out_ext, mime, did_resize)) =
-                    optimize_image_bytes(&original_bytes, self.max_image_width)
-                else {
-                    return Ok(None);
-                };
-                let short_hash = &digest[..16.min(digest.len())];
-                let file_name = weavon_data::concat3(short_hash, ".", out_ext);
-                self.emit_asset_confined(&file_name, &optimized)?;
-
-                guard.stats.unique += 1;
-                if did_resize {
-                    guard.stats.resized += 1;
-                }
-                guard.stats.bytes_after = guard
-                    .stats
-                    .bytes_after
-                    .saturating_add(optimized.len() as u64);
-
-                let asset = EmittedAsset {
-                    file_name,
-                    mime,
-                    bytes: optimized,
-                };
-                guard.by_hash.push((digest, asset.clone()));
-                asset
-            }
         };
+        let digest = sha256_hex(&original);
+        let emitted = self.get_or_emit(&digest, original.len() as u64, || {
+            let (bytes, ext, mime, resized) =
+                optimize_image_bytes(original, self.max_image_width, image);
+            let file_name = weavon_data::concat3(digest.at(..16), ".", ext);
+            self.emit_asset_confined(&file_name, &bytes)?;
+            Ok(EmittedAsset {
+                file_name,
+                mime,
+                bytes,
+                resized,
+            })
+        })?;
 
         let resolved_out_dir = super::batch::resolve_real_path(output_file_dir)
             .unwrap_or_else(|_| output_file_dir.to_path_buf());
@@ -277,14 +250,53 @@ impl AssetOptimizer {
             .unwrap_or_else(|_| self.assets_dir.clone());
         let full_asset_path = resolved_assets_dir.join(&emitted.file_name);
         let rel_url = relative_posix_path(&resolved_out_dir, &full_asset_path);
-        context.media.insert(
-            Text::from(rel_url.as_str()),
-            MediaItem {
-                mime_type: Text::from(emitted.mime),
-                contents: emitted.bytes,
-            },
-        );
+        if context.media.get(&rel_url).is_none_or(|item| {
+            item.mime_type.as_str() != emitted.mime || item.contents != emitted.bytes
+        }) {
+            context.media.insert(
+                text_from(rel_url.as_str()),
+                MediaItem {
+                    mime_type: text_from(emitted.mime),
+                    contents: emitted.bytes.clone(),
+                },
+            );
+        }
         Ok(Some(rel_url))
+    }
+
+    fn get_or_emit(
+        &self,
+        digest: &str,
+        size: u64,
+        emit: impl FnOnce() -> Result<EmittedAsset>,
+    ) -> Result<Arc<EmittedAsset>> {
+        let lock_error =
+            |_| Error::ShouldNeverHappen(cold!("asset optimizer lock poisoned").into_text());
+        let slot = {
+            let mut state = self.state.lock().map_err(lock_error)?;
+            state.stats.references += 1;
+            state.stats.bytes_before = state.stats.bytes_before.saturating_add(size);
+            Arc::clone(state.by_hash.entry(digest.to_owned()).or_default())
+        };
+        let mut unique = false;
+        let asset = slot
+            .get_or_init(|| {
+                unique = true;
+                emit().map(Arc::new)
+            })
+            .clone()?;
+        let mut state = self.state.lock().map_err(lock_error)?;
+        if unique {
+            state.stats.unique += 1;
+            state.stats.resized += usize::from(asset.resized);
+            state.stats.bytes_after = state
+                .stats
+                .bytes_after
+                .saturating_add(asset.bytes.len() as u64);
+        } else {
+            state.stats.deduplicated += 1;
+        }
+        Ok(asset)
     }
 
     /// Verifies symlink-safe confinement inside `approved_output_root` before
@@ -295,14 +307,15 @@ impl AssetOptimizer {
             && name_comps.next().is_none()
             && !file_name.contains(['/', '\\', '\0']);
         if !valid_name {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: invalid optimized asset filename '{file_name}'"
-            )));
+            return Err(opt_err!(
+                "weavon build: invalid optimized asset filename '{}'",
+                file_name
+            ));
         }
 
         let canonical_root =
             super::batch::resolve_real_path(&self.approved_output_root).map_err(|error| {
-                weavon::error::io_error(
+                crate::io_error(
                     &self.approved_output_root.to_string_lossy(),
                     "canonicalize",
                     &error,
@@ -324,11 +337,11 @@ impl AssetOptimizer {
             .strip_prefix(&self.approved_output_root)
             .or_else(|_| self.assets_dir.strip_prefix(&canonical_root))
             .map_err(|_| {
-                crate::opt_err_fmt(format_args!(
+                opt_err!(
                     "weavon build: assets directory '{}' escapes output directory '{}'",
-                    self.assets_dir.display(),
+                    display: self.assets_dir.display(),
                     canonical_root.display()
-                ))
+                )
             })?;
         let mut probe = canonical_root.clone();
         for comp in rel_assets.components() {
@@ -338,25 +351,25 @@ impl AssetOptimizer {
                     if let Ok(meta) = std::fs::symlink_metadata(&probe)
                         && meta.file_type().is_symlink()
                     {
-                        return Err(crate::opt_err_fmt(format_args!(
+                        return Err(opt_err!(
                             "weavon build: assets directory '{}' traverses symlink '{}'",
-                            self.assets_dir.display(),
+                            display: self.assets_dir.display(),
                             probe.display()
-                        )));
+                        ));
                     }
                 }
                 Component::CurDir => {}
                 _ => {
-                    return Err(crate::opt_err_fmt(format_args!(
+                    return Err(opt_err!(
                         "weavon build: assets directory '{}' escapes output directory",
-                        self.assets_dir.display()
-                    )));
+                        display: self.assets_dir.display()
+                    ));
                 }
             }
         }
 
         std::fs::create_dir_all(&resolved_assets).map_err(|error| {
-            weavon::error::io_error(
+            crate::io_error(
                 &resolved_assets.to_string_lossy(),
                 "createDirectory",
                 &error,
@@ -364,27 +377,27 @@ impl AssetOptimizer {
         })?;
 
         let canon_root_after = std::fs::canonicalize(&canonical_root).map_err(|error| {
-            weavon::error::io_error(&canonical_root.to_string_lossy(), "canonicalize", &error)
+            crate::io_error(&canonical_root.to_string_lossy(), "canonicalize", &error)
         })?;
         let canon_assets = std::fs::canonicalize(&resolved_assets).map_err(|error| {
-            weavon::error::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
+            crate::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
         })?;
         if !canon_assets.starts_with(&canon_root_after) {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: assets directory '{}' escapes output directory '{}'",
-                canon_assets.display(),
+                display: canon_assets.display(),
                 canon_root_after.display()
-            )));
+            ));
         }
 
         let dest_path = canon_assets.join(file_name);
         if let Ok(meta) = std::fs::symlink_metadata(&dest_path)
             && meta.file_type().is_symlink()
         {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: refusing to overwrite symlink asset '{}'",
-                dest_path.display()
-            )));
+                display: dest_path.display()
+            ));
         }
         super::batch::ensure_within_root(
             &canon_root_after,
@@ -392,7 +405,7 @@ impl AssetOptimizer {
             "optimized asset",
             &dest_path.to_string_lossy(),
         )?;
-        super::batch::write_bytes_atomic(&dest_path, bytes)
+        super::batch::write_output(&dest_path, bytes)
     }
 
     fn read_local_asset(&self, rel_path: &str, source_dir: &Path) -> Result<Option<Vec<u8>>> {
@@ -427,9 +440,8 @@ impl AssetOptimizer {
         if !meta.is_file() || meta.len() > MAX_ASSET_INPUT_BYTES as u64 {
             return Ok(None);
         }
-        let bytes = std::fs::read(&canonical).map_err(|err| {
-            weavon::error::io_error(&canonical.to_string_lossy(), "withBinaryFile", &err)
-        })?;
+        let bytes = std::fs::read(&canonical)
+            .map_err(|err| crate::io_error(&canonical.to_string_lossy(), "withBinaryFile", &err))?;
         Ok(Some(bytes))
     }
 }
@@ -467,20 +479,20 @@ pub(crate) fn rebase_asset_urls(
 
 /// Computes a POSIX relative path from `from_dir` to `to_file`.
 fn relative_posix_path(from_dir: &Path, to_file: &Path) -> String {
-    let from_comps: Vec<_> = from_dir.components().collect();
-    let to_comps: Vec<_> = to_file.components().collect();
+    let from_comps: Vec<_> = from_dir.components().collect_vec();
+    let to_comps: Vec<_> = to_file.components().collect_vec();
     let common = from_comps
         .iter()
         .zip(&to_comps)
         .take_while(|(a, b)| a == b)
         .count();
     let mut parts: Vec<String> = Vec::new();
-    for comp in &from_comps[common..] {
+    for comp in from_comps.at(common..) {
         if matches!(comp, Component::Normal(_)) {
             parts.push("..".to_owned());
         }
     }
-    for comp in &to_comps[common..] {
+    for comp in to_comps.at(common..) {
         if let Component::Normal(seg) = comp {
             parts.push(seg.to_string_lossy().into_owned());
         }
@@ -505,6 +517,9 @@ mod tests {
         encode_png_best, write_png_chunk,
     };
     use super::*;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write as _;
 
     fn synthetic_gradient_png(width: u32, height: u32) -> Vec<u8> {
         let mut data = Vec::with_capacity((width * height * 4) as usize);
@@ -524,12 +539,111 @@ mod tests {
         .unwrap_or_default()
     }
 
+    fn optimizer() -> AssetOptimizer {
+        AssetOptimizer::new(
+            PathBuf::new(),
+            PathBuf::new(),
+            AssetReadPolicy::MediaOnly,
+            16,
+        )
+    }
+
+    fn resize(bytes: &[u8]) -> EmittedAsset {
+        let image = detect_verified_image(bytes).unwrap();
+        let (bytes, _, mime, resized) = optimize_image_bytes(Cow::Borrowed(bytes), 16, image);
+        EmittedAsset {
+            file_name: "test.png".into(),
+            mime,
+            bytes,
+            resized,
+        }
+    }
+
+    #[test]
+    fn distinct_images_can_resize_at_the_same_time() {
+        use std::sync::mpsc::channel;
+        let optimizer = optimizer();
+        let (tx, rx) = channel();
+        let (other_tx, other_rx) = channel();
+        std::thread::scope(|scope| {
+            let worker =
+                |width, tx: std::sync::mpsc::Sender<()>, rx: std::sync::mpsc::Receiver<()>| {
+                    let bytes = synthetic_gradient_png(width, 32);
+                    optimizer
+                        .get_or_emit(&sha256_hex(&bytes), bytes.len() as u64, || {
+                            tx.send(()).unwrap();
+                            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                            Ok(resize(&bytes))
+                        })
+                        .unwrap()
+                };
+            let first = scope.spawn(move || worker(64, tx, other_rx));
+            let second = worker(96, other_tx, rx);
+            assert_ne!(first.join().unwrap().bytes, second.bytes);
+        });
+        let stats = optimizer.stats();
+        assert_eq!((stats.unique, stats.resized), (2, 2));
+    }
+
+    #[test]
+    fn concurrent_requests_share_the_same_image_or_write_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let bytes = synthetic_gradient_png(64, 32);
+        let digest = sha256_hex(&bytes);
+        for fail in [false, true] {
+            let optimizer = optimizer();
+            let starts = AtomicUsize::new(0);
+            let ready = std::sync::Barrier::new(8);
+            let results = std::thread::scope(|scope| {
+                let mut threads = Vec::new();
+                for _ in 0..8 {
+                    threads.push(scope.spawn(|| {
+                        ready.wait();
+                        optimizer.get_or_emit(&digest, bytes.len() as u64, || {
+                            starts.fetch_add(1, Ordering::Relaxed);
+                            let asset = resize(&bytes);
+                            if fail {
+                                return Err(Error::Io("write failed".into()).into());
+                            }
+                            Ok(asset)
+                        })
+                    }));
+                }
+                threads
+                    .into_iter()
+                    .map(|thread| thread.join().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(starts.load(Ordering::Relaxed), 1);
+            let stats = optimizer.stats();
+            assert_eq!(stats.references, 8);
+            if fail {
+                for result in results {
+                    assert_eq!(*result.unwrap_err(), Error::Io("write failed".into()));
+                }
+                assert_eq!(stats.unique, 0);
+                assert!(optimizer.emitted_root_urls().is_empty());
+            } else {
+                let first = results[0].as_ref().unwrap();
+                assert!(
+                    results
+                        .iter()
+                        .all(|r| Arc::ptr_eq(first, r.as_ref().unwrap()))
+                );
+                assert_eq!((stats.unique, stats.resized, stats.deduplicated), (1, 1, 7));
+                assert_eq!(stats.bytes_after, first.bytes.len() as u64);
+            }
+        }
+    }
+
     #[test]
     fn downscales_oversized_png_and_roundtrips_valid_dimensions() {
         let big = synthetic_gradient_png(2400, 1200);
-        let Some((opt, ext, mime, resized)) = optimize_image_bytes(&big, 1200) else {
-            panic!("expected verified PNG optimization");
-        };
+        let (opt, ext, mime, resized) = optimize_image_bytes(
+            Cow::Borrowed(&big),
+            1200,
+            detect_verified_image(&big).unwrap(),
+        );
         assert!(resized);
         assert_eq!(ext, "png");
         assert_eq!(mime, "image/png");
@@ -545,17 +659,19 @@ mod tests {
     #[test]
     fn keeps_non_png_formats_byte_exact_and_rejects_non_images() {
         let svg = br#"<svg width="2000" height="1000" xmlns="http://www.w3.org/2000/svg"></svg>"#;
-        let Some((opt, ext, mime, resized)) = optimize_image_bytes(svg, 1600) else {
-            panic!("expected verified SVG");
-        };
+        let (opt, ext, mime, resized) = optimize_image_bytes(
+            Cow::Borrowed(svg),
+            1600,
+            detect_verified_image(svg).unwrap(),
+        );
         assert!(!resized);
         assert_eq!(opt, svg);
         assert_eq!(ext, "svg");
         assert_eq!(mime, "image/svg+xml");
 
         // Unrecognized/non-image bytes must never be emitted into assets/.
-        assert!(optimize_image_bytes(b"root:x:0:0:root:/root:/bin/sh", 1600).is_none());
-        assert!(optimize_image_bytes(b"<html><body>not an image</body></html>", 1600).is_none());
+        assert!(detect_verified_image(b"root:x:0:0:root:/root:/bin/sh").is_none());
+        assert!(detect_verified_image(b"<html><body>not an image</body></html>").is_none());
     }
 
     #[test]
@@ -568,9 +684,11 @@ mod tests {
         write_png_chunk(&mut apng, *b"acTL", &actl_data);
         apng.extend_from_slice(&base[33..]);
 
-        let Some((opt, ext, mime, resized)) = optimize_image_bytes(&apng, 50) else {
-            panic!("expected verified APNG");
-        };
+        let (opt, ext, mime, resized) = optimize_image_bytes(
+            Cow::Borrowed(&apng),
+            50,
+            detect_verified_image(&apng).unwrap(),
+        );
         assert!(!resized, "APNG must not be resized or re-encoded");
         assert_eq!(ext, "png");
         assert_eq!(mime, "image/png");

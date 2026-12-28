@@ -3,6 +3,7 @@ abnf
 actionscript
 ada
 agda
+alert
 apache
 asciidoc
 asn1

@@ -30,9 +30,8 @@
 //! value, for `--print-config`.
 
 use std::collections::BTreeMap;
-
-use weavon_core::shared::is_scheme_url as is_url;
-use weavon_core::{Error, Host, PathKind, did_you_mean};
+use weavon_core::shared::{IntoText, is_data_uri, is_scheme_url};
+use weavon_core::{CompatMode, Error, Host, LocalResource, PathKind, did_you_mean};
 use weavon_yaml::{Kind, Node, Value};
 
 use crate::lint::RuleLevel;
@@ -118,8 +117,10 @@ impl ProjectFile {
             .read_regular_file(path, Some(MAX_CONFIG_BYTES))
             .map_err(|error| {
                 let text = error.to_string();
-                let reason = text.strip_prefix(&format!("{path}: ")).unwrap_or(&text);
-                Error::Option(format!("{path}: {reason}").into())
+                let reason = text
+                    .strip_prefix(&weavon_ast::join_text!(path, ": "))
+                    .unwrap_or(&text);
+                Error::Option(weavon_ast::join_text!(path, ": ", reason).into_text())
             })?;
         Ok(ProjectFile {
             path: path.to_owned(),
@@ -141,14 +142,14 @@ impl ProjectFile {
     ) -> weavon_core::Result<ExtendedConfig> {
         let path = self.path.as_str();
         let mut config = parse_project_text(path, &self.bytes, profile)?;
-        resolve_paths(&mut config.base, &parent_dir(path), host);
+        resolve_paths(&mut config, &parent_dir(path), host);
         Ok(config)
     }
 }
 
 /// The top-level keys of a project file for the "did you mean?" warning.
 /// The list has the native keys and the keys of a Pandoc defaults file.
-const KNOWN_KEYS: &str = "from reader to writer standalone output-file output-dir title author chapters targets search pdf-preset pdf-standard pdf-fallback docx-live-fields columns wrap clean main-content base-url diagnostics filter-api jobs keep-going emit-llms-txt optimize-assets optimize_assets max-image-width max_image_width csl reference-doc bibliography filters lua-filters metadata variables profiles input-file input-files template toc table-of-contents toc-depth number-sections number-offset citeproc cite-method data-dir metadata-file metadata-files file-scope sandbox shift-heading-level-by indented-code-classes default-image-extension preserve-tabs tab-stop track-changes extract-media resource-path abbreviations include-in-header include-before-body include-after-body highlight-style syntax-highlighting syntax-definition syntax-definitions syntax_definitions html-math-method top-level-division eol dpi ascii self-contained embed-resources pdf-engine pdf-engine-opts verbosity log-file fail-if-warnings reference-links reference-location markdown-headings list-tables epub-cover-image epub-metadata epub-fonts epub-chapter-level epub-subdirectory ipynb-output request-headers no-check-certificate strip-comments split-level chunk-template email-obfuscation identifier-prefix title-prefix section-divs html-q-tags css incremental slide-level lint";
+const KNOWN_KEYS: &str = "from reader to writer standalone output-file output-dir title author chapters targets search pdf-preset pdf-standard pdf-fallback docx-live-fields columns wrap clean main-content base-url diagnostics filter-api jobs keep-going emit-llms-txt optimize-assets optimize_assets max-image-width max_image_width csl reference-doc bibliography filters lua-filters metadata variables profiles input-file input-files template toc table-of-contents toc-depth number-sections number-offset citeproc cite-method data-dir metadata-file metadata-files file-scope sandbox shift-heading-level-by indented-code-classes default-image-extension preserve-tabs tab-stop track-changes extract-media resource-path abbreviations include-in-header include-before-body include-after-body highlight-style syntax-highlighting syntax-definition syntax-definitions syntax_definitions html-math-method top-level-division eol dpi ascii self-contained embed-resources pdf-engine pdf-engine-opts verbosity log-file fail-if-warnings reference-links reference-location markdown-headings list-tables epub-cover-image epub-metadata epub-fonts epub-embed-font epub-chapter-level epub-subdirectory ipynb-output request-headers no-check-certificate strip-comments split-level chunk-template email-obfuscation identifier-prefix title-prefix section-divs html-q-tags css incremental slide-level lint";
 
 /// The source of one setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,7 +267,7 @@ pub struct ResolvedConfig {
     pub diagnostics: Option<String>,
     /// The JSON filter API version: `1.22` or `1.23` (`filter-api`).
     pub filter_api: Option<String>,
-    /// The conversion mode: `native` or `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->` (`compat`).
+    /// The conversion mode: `native` or `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->` (`compat`).
     pub compat: Option<String>,
     /// The number of batch workers (`jobs`).
     pub jobs: Option<usize>,
@@ -302,8 +303,7 @@ pub struct ResolvedConfig {
     pub config_path: Option<String>,
     /// The profile names of the project file, in name order.
     pub available_profiles: Vec<String>,
-    /// A warning for each unknown key, with a "did you mean?" hint when a
-    /// known key is near.
+    /// Warnings for unknown keys and keys that only defaults files support.
     pub unknown_key_warnings: Vec<String>,
 }
 
@@ -406,6 +406,12 @@ impl ResolvedConfig {
 pub struct ExtendedConfig {
     /// The settings of the 0.3.0 API.
     pub base: ResolvedConfig,
+    /// Conversion inputs when the command supplies none (`input-files`).
+    pub input_files: Vec<String>,
+    /// The cover image of an EPUB (`epub-cover-image`).
+    pub epub_cover_image: Option<String>,
+    /// Fonts to embed in an EPUB (`epub-fonts`).
+    pub epub_fonts: Vec<String>,
     /// The layout preset of the embedded PDF engine (`pdf-preset`), as the
     /// file gives it.
     pub pdf_preset: Option<String>,
@@ -431,6 +437,22 @@ impl From<ResolvedConfig> for ExtendedConfig {
             ..ExtendedConfig::default()
         }
     }
+}
+
+/// Returns `true` when a `css` or `pdf-css` value ends with `.css`, so that
+/// it is the name of a file and not CSS text. The name can have a brace, for
+/// example `theme{1}.css`.
+pub fn names_css_file(value: &str) -> bool {
+    value
+        .trim()
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("css"))
+}
+
+/// Returns `true` when an item of a `css` list has a `{` and does not end
+/// with `.css`, for example `p { color: teal }`.
+pub fn is_inline_css(value: &str) -> bool {
+    value.contains('{') && !names_css_file(value)
 }
 
 /// Returns `true` when a format specification turns on `x_include`, for
@@ -553,7 +575,7 @@ pub fn discover_config(start_dir: &str, host: &mut dyn Host) -> Discovery {
             host.path_kind(&git, false),
             Ok(PathKind::Directory | PathKind::File | PathKind::SymbolicLink)
         ) || home.as_deref() == Some(join_path("", &dir).as_str())
-            || matches!(dir.as_str(), "/" | "" | "." | "..")
+            || weavon_ast::is_name!(dir.as_str(), "/" | "" | "." | "..")
             || dir.ends_with("/..")
         {
             break None;
@@ -612,17 +634,18 @@ fn parse_project_text(
     bytes: &[u8],
     profile: Option<&str>,
 ) -> weavon_core::Result<ExtendedConfig> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| Error::Option(format!("{path}: the file is not valid UTF-8").into()))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        Error::Option(weavon_ast::join_text!(path, ": the file is not valid UTF-8").into_text())
+    })?;
     let root = weavon_yaml::parse_single(text, weavon_yaml::Limits::default())
-        .map_err(|error| Error::Option(error.in_file(path).into()))?;
+        .map_err(|error| Error::Option(error.in_file(path).into_text()))?;
     if let Some((line, control)) = control_character(&root, false) {
         return Err(Error::Option(
             format!(
                 "{path}: line {line}: the file has the control character U+{:04X}",
                 u32::from(control)
             )
-            .into(),
+            .into_text(),
         ));
     }
     let mut config = ExtendedConfig::from(ResolvedConfig {
@@ -634,7 +657,8 @@ fn parse_project_text(
         Kind::Scalar { text, .. } if text.trim().is_empty() => &[],
         _ => {
             return Err(Error::Option(
-                format!("{path}: the project file must be a YAML mapping").into(),
+                weavon_ast::join_text!(path, ": the project file must be a YAML mapping")
+                    .into_text(),
             ));
         }
     };
@@ -664,16 +688,16 @@ fn parse_project_text(
             .ok()
             .map(|idx| &profiles[idx])
         else {
-            let mut message = format!("{path}: unknown profile '{name}'");
+            let mut message = weavon_ast::join_text!(path, ": unknown profile '", name, "'");
             if let Some(near) = did_you_mean(name, profiles.iter().map(|(k, _)| k.as_str())) {
-                message.push_str(&format!(". Did you mean '{near}'?"));
+                message.push_str(&weavon_ast::join_text!(". Did you mean '", near, "'?"));
             } else if !profiles.is_empty() {
-                message.push_str(&format!(
-                    ". The profiles are: {}",
+                message.push_str(&weavon_ast::join_text!(
+                    ". The profiles are: ",
                     config.base.available_profiles.join(", ")
                 ));
             }
-            return Err(Error::Option(message.into()));
+            return Err(Error::Option(message.into_text()));
         };
         let origin = ConfigOrigin::Profile {
             file: path.to_owned(),
@@ -693,9 +717,13 @@ fn parse_project_text(
             }
             Kind::Scalar { text, .. } if text.trim().is_empty() => {}
             _ => {
-                return Err(
-                    type_error(path, &format!("profiles.{name}"), body, "a mapping").into(),
-                );
+                return Err(type_error(
+                    path,
+                    &weavon_ast::join_text!("profiles.", name),
+                    body,
+                    "a mapping",
+                )
+                .into());
             }
         }
     }
@@ -703,9 +731,28 @@ fn parse_project_text(
 }
 
 /// Makes each relative path of the file start at the folder of the file.
-fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
+fn resolve_paths(extended: &mut ExtendedConfig, dir: &str, host: &mut dyn Host) {
+    let config = &mut extended.base;
     let resolve = |value: &mut String| {
-        if !value.is_empty() && value != "-" && !is_absolute_path(value) && !is_url(value) {
+        if value.is_empty()
+            || value == "-"
+            || is_absolute_path(value)
+            || is_scheme_url(value)
+            || is_data_uri(value)
+        {
+            return;
+        }
+        let data_file = value
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("data:"));
+        if data_file && (dir.is_empty() || dir == ".") {
+            value.insert_str(0, "./");
+        } else if data_file
+            || matches!(
+                weavon_core::local_resource(value, CompatMode::Native),
+                LocalResource::Path(_)
+            )
+        {
             *value = join_path(dir, value);
         }
     };
@@ -713,7 +760,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
         if value.contains(['/', '\\']) {
             resolve(value);
             if !value.contains(['/', '\\']) {
-                *value = format!("./{value}");
+                *value = weavon_ast::join_text!("./", value);
             }
         } else if !value.is_empty() && host.file_exists(&join_path(dir, value)) {
             *value = join_path(dir, value);
@@ -725,7 +772,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
             let (name, changes) = spec.split_at(name_len);
             let mut name = name.to_owned();
             script(&mut name);
-            *spec = format!("{name}{changes}");
+            *spec = weavon_ast::join_text!(name, changes);
         }
     }
     if let Some(program) = &mut config.pdf_engine
@@ -735,7 +782,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
     }
     config.filters.iter_mut().for_each(&mut script);
     let resolve_css = |value: &mut String| {
-        if !value.contains('{') {
+        if !is_inline_css(value) {
             resolve(value);
         }
     };
@@ -745,6 +792,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
         &mut config.csl,
         &mut config.reference_doc,
         &mut config.template,
+        &mut extended.epub_cover_image,
     ]
     .into_iter()
     .flatten()
@@ -758,15 +806,13 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
         .chain(config.syntax_definitions.iter_mut())
         .chain(config.lua_filters.iter_mut())
         .chain(config.chapters.iter_mut())
+        .chain(&mut extended.input_files)
+        .chain(&mut extended.epub_fonts)
         .for_each(resolve);
     config.css.iter_mut().for_each(resolve_css);
     for target in &mut config.targets {
-        if let Some(tpl) = &mut target.template {
-            resolve(tpl);
-        }
-        if let Some(ref_doc) = &mut target.reference_doc {
-            resolve(ref_doc);
-        }
+        target.template.iter_mut().for_each(resolve);
+        target.reference_doc.iter_mut().for_each(resolve);
         target.css.iter_mut().for_each(resolve_css);
         target.syntax_definitions.iter_mut().for_each(resolve);
     }
@@ -785,13 +831,14 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
     let cfg = &extended.base;
     let mut out = String::new();
     match &cfg.config_path {
-        Some(path) => out.push_str(&format!("# project file: {path}\n")),
+        Some(path) => out.push_str(&weavon_ast::join_text!("# project file: ", path, "\n")),
         None => out.push_str("# project file: none\n"),
     }
     if !cfg.available_profiles.is_empty() {
-        out.push_str(&format!(
-            "# profiles: {}\n",
-            cfg.available_profiles.join(", ")
+        out.push_str(&weavon_ast::join_text!(
+            "# profiles: ",
+            cfg.available_profiles.join(", "),
+            "\n"
         ));
     }
     let origin = |key: &str| {
@@ -804,70 +851,70 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
             })
             .map_or_else(|| ConfigOrigin::BuiltIn.to_string(), ToString::to_string)
     };
-    // A typed value (a flag or a number) is written as it is. A text
-    // value gets quotes when YAML would read it as another type.
-    let scalar = |out: &mut String, key: &str, value: Option<String>, typed: bool| {
+    /// A setting with one value. YAML reads a flag or a number as it is. A
+    /// text value gets quotes when YAML would read it as another type.
+    enum Shown<'a> {
+        Text(&'a Option<String>),
+        Word(&'a str),
+        Flag(Option<bool>),
+        Number(Option<usize>),
+    }
+    let settings = [
+        ("from", Shown::Text(&cfg.from)),
+        ("to", Shown::Text(&cfg.to)),
+        ("standalone", Shown::Flag(cfg.standalone)),
+        ("output-file", Shown::Text(&cfg.output_file)),
+        ("output-dir", Shown::Text(&cfg.output_dir)),
+        ("title", Shown::Text(&cfg.title)),
+        ("search", Shown::Flag(cfg.search)),
+        ("toc", Shown::Flag(cfg.toc)),
+        ("number-sections", Shown::Flag(cfg.number_sections)),
+        ("pdf-engine", Shown::Text(&cfg.pdf_engine)),
+        ("pdf-preset", Shown::Text(&extended.pdf_preset)),
+        ("pdf-standard", Shown::Text(&extended.pdf_standard)),
+        (
+            "pdf-fallback",
+            extended
+                .pdf_fallback
+                .map_or(Shown::Flag(None), |fallback| Shown::Word(fallback.as_str())),
+        ),
+        ("docx-live-fields", Shown::Flag(extended.docx_live_fields)),
+        ("columns", Shown::Number(cfg.columns)),
+        ("wrap", Shown::Text(&cfg.wrap)),
+        ("clean", Shown::Flag(cfg.clean)),
+        ("main-content", Shown::Flag(cfg.main_content)),
+        ("base-url", Shown::Text(&cfg.base_url)),
+        ("diagnostics", Shown::Text(&cfg.diagnostics)),
+        ("filter-api", Shown::Text(&cfg.filter_api)),
+        ("compat", Shown::Text(&cfg.compat)),
+        ("jobs", Shown::Number(cfg.jobs)),
+        ("keep-going", Shown::Flag(cfg.keep_going)),
+        ("emit-llms-txt", Shown::Flag(cfg.emit_llms_txt)),
+        ("optimize-assets", Shown::Flag(cfg.optimize_assets)),
+        (
+            "max-image-width",
+            Shown::Number(cfg.max_image_width.map(|width| width as usize)),
+        ),
+        ("csl", Shown::Text(&cfg.csl)),
+        ("reference-doc", Shown::Text(&cfg.reference_doc)),
+        ("epub-cover-image", Shown::Text(&extended.epub_cover_image)),
+    ];
+    for (key, value) in settings {
+        let value = match value {
+            Shown::Text(value) => value.as_deref().map(yaml_text),
+            Shown::Word(value) => Some(yaml_text(value)),
+            Shown::Flag(value) => value.map(|value| value.to_string()),
+            Shown::Number(value) => value.map(|value| value.to_string()),
+        };
         if let Some(value) = value {
-            let value = if typed { value } else { yaml_text(&value) };
             out.push_str(&format!("{key}: {value}  # {}\n", origin(key)));
         }
-    };
-    let flag = |value: Option<bool>| value.map(|v| v.to_string());
-    let number = |value: Option<usize>| value.map(|v| v.to_string());
-    scalar(&mut out, "from", cfg.from.clone(), false);
-    scalar(&mut out, "to", cfg.to.clone(), false);
-    scalar(&mut out, "standalone", flag(cfg.standalone), true);
-    scalar(&mut out, "output-file", cfg.output_file.clone(), false);
-    scalar(&mut out, "output-dir", cfg.output_dir.clone(), false);
-    scalar(&mut out, "title", cfg.title.clone(), false);
-    scalar(&mut out, "search", flag(cfg.search), true);
-    scalar(&mut out, "toc", flag(cfg.toc), true);
-    scalar(&mut out, "number-sections", flag(cfg.number_sections), true);
-    scalar(&mut out, "pdf-engine", cfg.pdf_engine.clone(), false);
-    scalar(&mut out, "pdf-preset", extended.pdf_preset.clone(), false);
-    scalar(
-        &mut out,
-        "pdf-standard",
-        extended.pdf_standard.clone(),
-        false,
-    );
-    scalar(
-        &mut out,
-        "pdf-fallback",
-        extended
-            .pdf_fallback
-            .map(|fallback| fallback.as_str().to_owned()),
-        false,
-    );
-    scalar(
-        &mut out,
-        "docx-live-fields",
-        flag(extended.docx_live_fields),
-        true,
-    );
-    scalar(&mut out, "columns", number(cfg.columns), true);
-    scalar(&mut out, "wrap", cfg.wrap.clone(), false);
-    scalar(&mut out, "clean", flag(cfg.clean), true);
-    scalar(&mut out, "main-content", flag(cfg.main_content), true);
-    scalar(&mut out, "base-url", cfg.base_url.clone(), false);
-    scalar(&mut out, "diagnostics", cfg.diagnostics.clone(), false);
-    scalar(&mut out, "filter-api", cfg.filter_api.clone(), false);
-    scalar(&mut out, "compat", cfg.compat.clone(), false);
-    scalar(&mut out, "jobs", number(cfg.jobs), true);
-    scalar(&mut out, "keep-going", flag(cfg.keep_going), true);
-    scalar(&mut out, "emit-llms-txt", flag(cfg.emit_llms_txt), true);
-    scalar(&mut out, "optimize-assets", flag(cfg.optimize_assets), true);
-    scalar(
-        &mut out,
-        "max-image-width",
-        cfg.max_image_width.map(|v| v.to_string()),
-        true,
-    );
-    scalar(&mut out, "csl", cfg.csl.clone(), false);
-    scalar(&mut out, "reference-doc", cfg.reference_doc.clone(), false);
+    }
     for (key, items) in [
         ("author", &cfg.author),
         ("chapters", &cfg.chapters),
+        ("input-files", &extended.input_files),
+        ("epub-fonts", &extended.epub_fonts),
         ("bibliography", &cfg.bibliography),
         ("include-in-header", &cfg.include_in_header),
         ("syntax-definitions", &cfg.syntax_definitions),
@@ -875,27 +922,35 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
         ("lua-filters", &cfg.lua_filters),
     ] {
         if !items.is_empty() {
-            out.push_str(&format!("{key}:  # {}\n", origin(key)));
+            out.push_str(&weavon_ast::join_text!(key, ":  # ", origin(key), "\n"));
             for item in items {
-                out.push_str(&format!("  - {}\n", yaml_text(item)));
+                out.push_str(&weavon_ast::join_text!("  - ", yaml_text(item), "\n"));
             }
         }
     }
     if !cfg.targets.is_empty() {
-        out.push_str(&format!("targets:  # {}\n", origin("targets")));
+        out.push_str(&weavon_ast::join_text!(
+            "targets:  # ",
+            origin("targets"),
+            "\n"
+        ));
         for target in &cfg.targets {
-            out.push_str(&format!("  - {}\n", yaml_text(&target.format)));
+            out.push_str(&weavon_ast::join_text!(
+                "  - ",
+                yaml_text(&target.format),
+                "\n"
+            ));
         }
     }
     for (key, map) in [("metadata", &cfg.metadata), ("variables", &cfg.variables)] {
         if !map.is_empty() {
-            out.push_str(&format!("{key}:\n"));
+            out.push_str(&weavon_ast::join_text!(key, ":\n"));
             for (name, value) in map {
                 out.push_str(&format!(
                     "  {}: {}  # {}\n",
                     yaml_text(name),
                     yaml_text(value),
-                    origin(&format!("{key}.{name}"))
+                    origin(&weavon_ast::join_text!(key, ".", name))
                 ));
             }
         }

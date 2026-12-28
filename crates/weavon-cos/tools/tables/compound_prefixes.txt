@@ -1,0 +1,30 @@
+# Common compound prefixes whose hyphen stays intact across line breaks.
+# Non-comment lines are joined with a single space.
+cross
+self
+well
+non
+twenty
+thirty
+forty
+fifty
+sixty
+seventy
+eighty
+ninety
+zero
+vice
+quasi
+pseudo
+utf
+pdf
+cmyk
+srgb
+ascii
+html
+css
+xml
+json
+api
+cli
+url

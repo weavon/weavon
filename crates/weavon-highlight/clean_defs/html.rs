@@ -19,7 +19,7 @@ macro_rules! end {
 /// A name of an element.
 macro_rules! name {
     () => {
-        r"[A-Za-z_:][\w.-]*"
+        r"[A-Za-z_:][\w.:-]*"
     };
 }
 
@@ -91,7 +91,8 @@ pub(crate) fn syntax() -> Syntax {
         })
         .context("Bang", Comment, |c| c.rule(M::Char('>'), Comment, Pop(1)))
         .context("Tag", Keyword, |c| {
-            c.rule(M::Re(name!()), Keyword, PopPush(1, "Attributes"))
+            c.rule(M::Re(NAMES_TO_WORD_END), Keyword, PopPush(1, "Attributes"))
+                .rule(M::Re(name!()), Keyword, PopPush(1, "Attributes"))
         })
         .context("Attributes", Other, |c| attributes(c, Pop(1)))
         .context("Attribute Value", Normal, |c| {
@@ -108,9 +109,9 @@ pub(crate) fn syntax() -> Syntax {
         })
         // In a value, `<` is an error.
         .context("Unquoted", String, |c| {
-            c.rule(M::Char('<'), Error, Stay)
+            c.rule(M::AnyOf("<\"'`="), Error, Stay)
                 .include("Entity References")
-                .rule(M::Re(r"[^\s<>&]+"), String, Stay)
+                .rule(M::Re(r#"[^\s<>&"'`=]+"#), String, Stay)
                 .fallthrough(Pop(1))
                 .line_end(Pop(1))
         })
@@ -229,7 +230,9 @@ pub(crate) fn syntax() -> Syntax {
 fn attributes(c: Ctx, close: super::Switch) -> Ctx {
     c.rule(M::Re("/?>"), DataType, close)
         .rule(M::Char('='), Operator, Push("Attribute Value"))
-        .rule(M::Re(r#"["<&;]|/(?!>)"#), Error, Stay)
+        .rule(M::Spaces, Other, Stay)
+        .rule(M::Re(r"[A-Za-z_:*#(\[][\w.:*#()\[\]-]*"), Other, Stay)
+        .rule(M::Re(r"[0-9]\w*|\S"), Error, Stay)
 }
 
 /// The end tag of a script.
@@ -241,6 +244,11 @@ fn script_end(c: Ctx) -> Ctx {
         PopPush(1, "End Tag"),
     )
 }
+
+const NAMES_TO_WORD_END: &str = concat!(
+    r"(?i:article|aside|details|div|dl|figure|footer|header|main|math|nav|ol|pre|section|svg",
+    r"|table|ul)\b"
+);
 
 /// The names that the oracle accepts without `;`.
 const LEGACY_ENTITIES: &[&str] = &[

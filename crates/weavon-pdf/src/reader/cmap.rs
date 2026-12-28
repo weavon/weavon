@@ -8,28 +8,22 @@
 
 use std::rc::Rc;
 
+use weavon_cos::read::{CmapEvent, MAX_CMAP_ENTRIES, visit_cmap};
+use weavon_cos::{BaseEncoding, glyph_text};
+
 use crate::PdfResult as Result;
 
 use super::budget::Steps;
 use super::document::Document;
-use super::encoding::{BaseEncoding, glyph_text};
-use super::parser::{Dict, Lexer, Object, Token};
-use crate::embedded::font::Font as StandardFont;
+use super::parser::{Dict, Object};
+use weavon_typeset::font::Font as StandardFont;
 
-/// The largest number of entries that the reader processes in one CMap.
-/// Each entry of a `bfrange` counts, a duplicate entry too.
-const MAX_CMAP_ENTRIES: usize = 65_536;
 /// The largest number of entries that the reader processes in one `/W`
 /// or `/Differences` array. Each entry of a range counts, a duplicate
 /// entry too.
 const MAX_WIDTH_ENTRIES: usize = 65_536;
-/// The largest number of operands that a CMap section keeps.
-const MAX_CMAP_OPERANDS: usize = 3 * MAX_CMAP_ENTRIES;
-/// The largest destination of one CMap code, in bytes of UTF-16 data. The
-/// reader cuts a longer destination. Real ligatures use a few code units.
-const MAX_CMAP_DESTINATION: usize = 64;
 /// The largest number of bytes of text that one CMap keeps.
-const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
+pub(crate) const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
 /// The number of CIDs, which is the largest number of entries of a
 /// `/CIDToGIDMap`.
 const CIDS: usize = 1 << 16;
@@ -52,8 +46,43 @@ pub(crate) struct CMap {
     codespaces: Vec<Codespace>,
     map: Vec<(u32, String)>,
     /// The bytes of text in `map`, replaced entries included.
-    text: usize,
+    pub(crate) text: usize,
     vertical: bool,
+    /// `true` when a work or text limit dropped a part of the CMap.
+    pub(crate) truncated: bool,
+}
+
+/// Parses the CMap of a font. The work takes from the font work of the
+/// document.
+pub(super) fn font_cmap(document: &mut Document<'_>, data: &[u8]) -> Result<CMap> {
+    let mut steps = document.font_steps(MAX_CMAP_ENTRIES);
+    let max_text = document.cmap_text.min(MAX_CMAP_TEXT_PER_CMAP);
+    let cmap = parse_cmap(data, &mut steps, max_text)?;
+    document.spend_font_steps(&steps);
+    document.cmap_text = document.cmap_text.saturating_sub(cmap.text);
+    document.cmap_truncated |= cmap.truncated;
+    Ok(cmap)
+}
+
+pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) -> Result<CMap> {
+    let mut cmap = CMap::default();
+    let complete = visit_cmap(data, &mut |event| {
+        match event {
+            CmapEvent::Step => return steps.step(),
+            CmapEvent::CheckDeadline => steps.check_deadline()?,
+            CmapEvent::Truncated => cmap.truncated = true,
+            CmapEvent::Vertical(vertical) => cmap.vertical = vertical,
+            CmapEvent::Space { len, low, high } => {
+                cmap.codespaces.push(Codespace { len, low, high })
+            }
+            CmapEvent::Text(code, text) => return Ok(cmap.insert(code, text, max_text)),
+            _ => {}
+        }
+        Ok(true)
+    })?;
+    cmap.truncated |= !complete;
+    cmap.finish();
+    Ok(cmap)
 }
 
 impl CMap {
@@ -73,17 +102,17 @@ impl CMap {
                     break;
                 };
                 let code = slice.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b));
-                let in_codespace = self.codespaces.is_empty()
-                    || self
-                        .codespaces
-                        .iter()
-                        .any(|cs| cs.len == len && code >= cs.low && code <= cs.high);
+                let in_codespace =
+                    self.codespaces.is_empty() || in_codespaces(&self.codespaces, code, len);
                 if in_codespace && let Some(text) = self.get(code) {
                     matched = Some((len, text));
                     break;
                 }
             }
             let (used, text) = matched?;
+            if out.len() + text.len() > MAX_CMAP_TEXT_PER_CMAP {
+                return None;
+            }
             out.push_str(text);
             pos += used;
         }
@@ -106,6 +135,15 @@ impl CMap {
             } else {
                 false
             }
+        });
+        let spaces = &mut self.codespaces;
+        weavon_ast::SortCold::sort_cold_by_key(spaces.as_mut_slice(), |s| (s.len, s.low));
+        spaces.dedup_by(|later, earlier| {
+            let joined = later.len == earlier.len && later.low <= earlier.high;
+            if joined {
+                earlier.high = earlier.high.max(later.high);
+            }
+            joined
         });
     }
 
@@ -181,7 +219,11 @@ pub(crate) struct Vertical {
 pub(crate) struct Font {
     composite: bool,
     to_unicode: Option<CMap>,
-    identity_unicode: bool,
+    /// How a code gives its text when the `/ToUnicode` CMap has no entry.
+    unicode: Option<UnicodeCodes>,
+    /// The `/Encoding` is a predefined Unicode CMap, so a code is not a CID
+    /// of the `/W` array.
+    predefined: bool,
     /// The text of each code of a simple font.
     simple: Vec<Option<String>>,
     /// The code spaces of a composite font.
@@ -196,6 +238,7 @@ pub(crate) struct Font {
     pub(crate) italic: bool,
     pub(crate) monospace: bool,
     pub(crate) name: Rc<str>,
+    pub(crate) needs_substitute: bool,
     pub(crate) ascent: f64,
     pub(crate) descent: f64,
 }
@@ -221,7 +264,8 @@ impl Font {
         Font {
             composite: false,
             to_unicode: None,
-            identity_unicode: false,
+            unicode: None,
+            predefined: false,
             simple: simple_table(BaseEncoding::WinAnsi, &[]),
             codespaces: Vec::new(),
             cid_to_gid: None,
@@ -232,6 +276,7 @@ impl Font {
             italic: false,
             monospace: false,
             name: Rc::from("Helvetica"),
+            needs_substitute: true,
             ascent: EM_ASCENT,
             descent: EM_DESCENT,
         }
@@ -240,12 +285,8 @@ impl Font {
     /// Loads a font dictionary. Damaged parts fall back to defaults; only
     /// limits and the deadline are errors.
     pub(crate) fn load(document: &mut Document<'_>, dict: &Dict) -> Result<Font> {
-        let subtype = dict.get("Subtype").and_then(Object::as_name).unwrap_or("");
-        let base_font = dict
-            .get("BaseFont")
-            .and_then(Object::as_name)
-            .unwrap_or("")
-            .to_owned();
+        let subtype = dict.get_name("Subtype").unwrap_or("");
+        let base_font = dict.get_name("BaseFont").unwrap_or("");
         let composite = subtype == "Type0";
         let descendant = if composite {
             match document.lookup(dict, "DescendantFonts")? {
@@ -260,34 +301,22 @@ impl Font {
         };
         let metrics_dict = descendant.as_ref().unwrap_or(dict);
         let descriptor = document.lookup_dict(metrics_dict, "FontDescriptor")?;
-        let flags = descriptor
-            .get("Flags")
-            .and_then(Object::as_i64)
-            .unwrap_or(0);
-        let weight = descriptor
-            .get("FontWeight")
-            .and_then(Object::as_f64)
-            .unwrap_or(0.0);
-        let angle = descriptor
-            .get("ItalicAngle")
-            .and_then(Object::as_f64)
-            .unwrap_or(0.0);
-        let name = strip_subset(&base_font).to_ascii_lowercase();
-        let bold = ["bold", "black", "heavy", "semibold", "demi"]
-            .iter()
-            .any(|word| name.contains(word))
+        let flags = descriptor.get_i64("Flags").unwrap_or(0);
+        let weight = descriptor.get_f64("FontWeight").unwrap_or(0.0);
+        let angle = descriptor.get_f64("ItalicAngle").unwrap_or(0.0);
+        let name = strip_subset(base_font).to_ascii_lowercase();
+        let bold = has_word(&name, &["bold", "black", "heavy", "semibold", "demi"])
             || weight >= 600.0
             || flags & 0x40000 != 0;
-        let italic = ["italic", "oblique"].iter().any(|word| name.contains(word))
-            || angle.abs() > 0.5
-            || flags & 0x40 != 0;
+        let italic =
+            has_word(&name, &["italic", "oblique"]) || angle.abs() > 0.5 || flags & 0x40 != 0;
         let name_without_unicode = name.replace("unicode", "");
-        let monospace = [
-            "courier", "mono", "code", "consol", "menlo", "cousine", "monaco",
-        ]
-        .iter()
-        .any(|word| name_without_unicode.contains(word))
-            || flags & 1 != 0;
+        let monospace = has_word(
+            &name_without_unicode,
+            &[
+                "courier", "mono", "code", "consol", "menlo", "cousine", "monaco",
+            ],
+        ) || flags & 1 != 0;
 
         let (to_unicode, identity_unicode) = match document.lookup(dict, "ToUnicode")? {
             Object::Stream(stream) => match document.decode_stream(&stream)? {
@@ -297,11 +326,20 @@ impl Font {
             Object::Name(name) => (None, name.starts_with("Identity")),
             _ => (None, false),
         };
+        let encoding = match composite {
+            true => document.lookup(dict, "Encoding")?,
+            false => Object::Null,
+        };
+        let predefined = encoding.as_name().and_then(unicode_cmap);
 
         let mut font = Font {
             composite,
             to_unicode,
-            identity_unicode,
+            unicode: match predefined {
+                Some((codes, _)) => Some(codes),
+                None => identity_unicode.then_some(UnicodeCodes::Scalar),
+            },
+            predefined: predefined.is_some(),
             simple: Vec::new(),
             codespaces: Vec::new(),
             cid_to_gid: None,
@@ -311,6 +349,14 @@ impl Font {
             bold,
             italic,
             monospace,
+            needs_substitute: subtype != "Type3"
+                && !["FontFile", "FontFile2", "FontFile3"]
+                    .iter()
+                    .any(|key| descriptor.get(key).is_some())
+                && !weavon_ast::is_name!(
+                    base_font.split('-').next().unwrap_or_default(),
+                    "Helvetica" | "Times" | "Courier" | "Symbol" | "ZapfDingbats"
+                ),
             name: Rc::from(
                 dict.get("BaseFont")
                     .or_else(|| dict.get("Name"))
@@ -321,9 +367,9 @@ impl Font {
             descent: EM_DESCENT,
         };
         if composite {
-            let (codespaces, vertical) = match document.lookup(dict, "Encoding")? {
+            let (codespaces, vertical) = match encoding {
                 Object::Stream(stream) => {
-                    let mode = stream.dict.get("WMode").and_then(Object::as_i64) == Some(1);
+                    let mode = stream.dict.get_i64("WMode") == Some(1);
                     match document.decode_stream(&stream)? {
                         Ok(data) => {
                             let cmap = font_cmap(document, &data)?;
@@ -332,7 +378,10 @@ impl Font {
                         Err(_) => (Vec::new(), mode),
                     }
                 }
-                Object::Name(name) => (Vec::new(), &*name == "V" || name.ends_with("-V")),
+                Object::Name(name) => (
+                    predefined.map_or_else(Vec::new, |(_, spaces)| spaces.to_vec()),
+                    &*name == "V" || name.ends_with("-V"),
+                ),
                 _ => (Vec::new(), false),
             };
             font.codespaces = codespaces;
@@ -348,27 +397,26 @@ impl Font {
                     high: 0xFFFF,
                 });
             }
-            let default = metrics_dict
-                .get("DW")
-                .and_then(Object::as_f64)
-                .unwrap_or(1000.0);
-            let widths = cid_metrics(document, metrics_dict, "W")?;
-            let widths = widths.into_iter().map(|(cid, [width])| (cid, width));
+            let default = metrics_dict.get_f64("DW").unwrap_or(1000.0);
+            let widths = cid_metrics(document, metrics_dict, "W", 1)?;
+            let widths = widths.into_iter().map(|(cid, [width, ..])| (cid, width));
             font.widths = Widths::Composite {
                 default,
                 widths: widths.collect(),
             };
             if vertical {
                 let default = match document.lookup(metrics_dict, "DW2")? {
-                    Object::Array(items) => numbers(&items).unwrap_or(DEFAULT_DW2),
+                    Object::Array(items) if items.len() == 2 => {
+                        numbers(&items).map_or(DEFAULT_DW2, |[vy, w1y, _]| [vy, w1y])
+                    }
                     _ => DEFAULT_DW2,
                 };
                 font.vertical = Some(VerticalMetrics {
                     default,
-                    metrics: cid_metrics(document, metrics_dict, "W2")?,
+                    metrics: cid_metrics(document, metrics_dict, "W2", 3)?,
                 });
             }
-            if metrics_dict.get("Subtype").and_then(Object::as_name) == Some("CIDFontType2")
+            if metrics_dict.get_name("Subtype") == Some("CIDFontType2")
                 && let Object::Stream(map) = document.lookup(metrics_dict, "CIDToGIDMap")?
                 && let Ok(map) = document.decode_stream(&map)?
             {
@@ -391,7 +439,7 @@ impl Font {
             }
             font.widths = simple_widths(document, dict, &descriptor, &name, bold)?;
         }
-        let metric = |key| descriptor.get(key).and_then(Object::as_f64);
+        let metric = |key| descriptor.get_f64(key);
         if let (Some(ascent), Some(descent)) = (metric("Ascent"), metric("Descent"))
             && ascent > descent
         {
@@ -399,6 +447,13 @@ impl Font {
             font.descent = descent * font.scale;
         }
         Ok(font)
+    }
+
+    pub(crate) fn can_give(&self, is_match: fn(&str) -> bool) -> bool {
+        let mapped = self.to_unicode.iter().flat_map(|cmap| &cmap.map);
+        self.unicode.is_some()
+            || mapped.map(|(_, text)| text).any(|text| is_match(text))
+            || self.simple.iter().flatten().any(|text| is_match(text))
     }
 
     /// Calls `each` for each glyph of a string, stopping when it returns `false`.
@@ -411,7 +466,10 @@ impl Font {
                 (u32::from(b), 1)
             };
             position += len;
-            let units = self.width(code);
+            let units = match self.unicode.filter(|_| self.predefined) {
+                Some(codes) => unicode_width(codes.text(code, len), &self.widths),
+                None => self.width(code),
+            };
             let vertical = self
                 .vertical
                 .as_ref()
@@ -421,15 +479,18 @@ impl Font {
             let mut buffer = [0u8; 4];
             let text: &str = match mapped {
                 Some(text) => text,
-                None if self.identity_unicode => char::from_u32(code)
-                    .unwrap_or(char::REPLACEMENT_CHARACTER)
-                    .encode_utf8(&mut buffer),
-                None if !self.composite => self
-                    .simple
-                    .get(code as usize)
-                    .and_then(Option::as_deref)
-                    .unwrap_or("\u{FFFD}"),
-                None => "\u{FFFD}",
+                None => match self.unicode {
+                    Some(codes) => codes
+                        .text(code, len)
+                        .unwrap_or(char::REPLACEMENT_CHARACTER)
+                        .encode_utf8(&mut buffer),
+                    None if !self.composite => self
+                        .simple
+                        .get(code as usize)
+                        .and_then(Option::as_deref)
+                        .unwrap_or("\u{FFFD}"),
+                    None => "\u{FFFD}",
+                },
             };
             if !each(Glyph {
                 code,
@@ -462,11 +523,7 @@ impl Font {
     fn next_code(&self, bytes: &[u8]) -> (u32, usize) {
         for len in 1..=4usize.min(bytes.len()) {
             let code = be(bytes.get(..len).unwrap_or_default());
-            if self
-                .codespaces
-                .iter()
-                .any(|space| space.len == len && (space.low..=space.high).contains(&code))
-            {
+            if in_codespaces(&self.codespaces, code, len) {
                 return (code, len);
             }
         }
@@ -497,10 +554,97 @@ impl Font {
     }
 }
 
+/// How the code of a Unicode CMap gives its character.
+#[derive(Clone, Copy, Debug)]
+enum UnicodeCodes {
+    /// The code is the Unicode scalar value: UCS-2, UTF-32 and an
+    /// `Identity` `/ToUnicode`.
+    Scalar,
+    /// A code of 4 bytes is a UTF-16 surrogate pair.
+    Utf16,
+    /// The bytes of the code are UTF-8.
+    Utf8,
+}
+
+impl UnicodeCodes {
+    fn text(self, code: u32, len: usize) -> Option<char> {
+        match (self, len) {
+            (UnicodeCodes::Utf16, 4) => char::decode_utf16([(code >> 16) as u16, code as u16])
+                .next()?
+                .ok(),
+            (UnicodeCodes::Utf8, _) => {
+                let bytes = code.to_be_bytes();
+                let text = std::str::from_utf8(bytes.get(4 - len.min(4)..)?).ok()?;
+                text.chars().next()
+            }
+            _ => char::from_u32(code),
+        }
+    }
+}
+
+const UCS2: [Codespace; 1] = [space(2, 0, 0xFFFF)];
+const UTF16: [Codespace; 3] = [
+    space(2, 0, 0xD7FF),
+    space(2, 0xE000, 0xFFFF),
+    space(4, 0xD800_DC00, 0xDBFF_DFFF),
+];
+const UTF32: [Codespace; 1] = [space(4, 0, 0x10_FFFF)];
+const UTF8: [Codespace; 4] = [
+    space(1, 0, 0x7F),
+    space(2, 0xC280, 0xDFBF),
+    space(3, 0xE0_A080, 0xEF_BFBF),
+    space(4, 0xF090_8080, 0xF48F_BFBF),
+];
+
+const fn space(len: usize, low: u32, high: u32) -> Codespace {
+    Codespace { len, low, high }
+}
+
+/// Reads the name of a predefined Unicode CMap, such as `UniGB-UCS2-H` or
+/// `UniJIS-UTF16-V` (ISO 32000-1, Table 118). Its codes are UCS-2, UTF-16,
+/// UTF-32 or UTF-8 bytes, so the text needs no table.
+fn unicode_cmap(name: &str) -> Option<(UnicodeCodes, &'static [Codespace])> {
+    let form = name.strip_prefix("Uni")?.split('-').nth(1)?;
+    Some(weavon_ast::match_name! { form,
+        "UCS2" => (UnicodeCodes::Scalar, &UCS2[..]),
+        "UTF16" => (UnicodeCodes::Utf16, &UTF16[..]),
+        "UTF32" => (UnicodeCodes::Scalar, &UTF32[..]),
+        "UTF8" => (UnicodeCodes::Utf8, &UTF8[..]),
+        _ => return None,
+    })
+}
+
+/// The advance of a code of a predefined Unicode CMap: half of an em for a
+/// narrow Latin or half-width character, and the default width for the
+/// rest.
+fn unicode_width(c: Option<char>, widths: &Widths) -> f64 {
+    let narrow = c.is_some_and(
+        |c| matches!(c, '\0'..='\u{24F}' | '\u{FF61}'..='\u{FFDC}' | '\u{FFE8}'..='\u{FFEE}'),
+    );
+    match widths {
+        _ if narrow => 500.0,
+        Widths::Composite { default, .. } => *default,
+        _ => 1000.0,
+    }
+}
+
+/// Returns `true` when a range has `code` of `len` bytes. `CMap::finish` puts
+/// the ranges in order and joins the ranges that overlap.
+fn in_codespaces(spaces: &[Codespace], code: u32, len: usize) -> bool {
+    let index = spaces.partition_point(|space| (space.len, space.high) < (len, code));
+    spaces
+        .get(index)
+        .is_some_and(|space| space.len == len && space.low <= code)
+}
+
 fn be(bytes: &[u8]) -> u32 {
     bytes
         .iter()
         .fold(0u32, |value, &byte| value << 8 | u32::from(byte))
+}
+
+fn has_word(name: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| name.contains(word))
 }
 
 /// Removes a subset prefix such as `ABCDEF+`.
@@ -533,7 +677,7 @@ fn simple_encoding(
     subtype: &str,
     name: &str,
 ) -> Result<Vec<Option<String>>> {
-    let symbolic = name.contains("symbol") || name.contains("dingbats");
+    let symbolic = has_word(name, &["symbol", "dingbats"]);
     let default = if subtype == "TrueType" || symbolic {
         BaseEncoding::WinAnsi
     } else {
@@ -541,19 +685,18 @@ fn simple_encoding(
     };
     let (base, differences) = match document.lookup(dict, "Encoding")? {
         Object::Name(name) => (
-            BaseEncoding::from_name(&name).unwrap_or(default),
+            BaseEncoding::from_name(name.as_bytes()).unwrap_or(default),
             Vec::new(),
         ),
         Object::Dict(encoding) => {
             let base = encoding
-                .get("BaseEncoding")
-                .and_then(Object::as_name)
-                .and_then(BaseEncoding::from_name)
+                .get_name("BaseEncoding")
+                .and_then(|name| BaseEncoding::from_name(name.as_bytes()))
                 .unwrap_or(default);
             let differences = match document.lookup(&encoding, "Differences")? {
                 Object::Array(items) => {
                     let mut steps = document.font_steps(MAX_WIDTH_ENTRIES);
-                    let table = differences(&items, &mut steps)?;
+                    let table = differences(&items, &mut steps, &mut document.cmap_text)?;
                     document.spend_font_steps(&steps);
                     table
                 }
@@ -568,19 +711,30 @@ fn simple_encoding(
 
 /// Reads a `/Differences` array: a code followed by glyph names for the
 /// codes that follow. Each item takes one step.
-fn differences(items: &[Object], steps: &mut Steps<'_>) -> Result<Vec<(u8, String)>> {
+fn differences(
+    items: &[Object],
+    steps: &mut Steps<'_>,
+    text_left: &mut usize,
+) -> Result<Vec<(u8, String)>> {
     let mut out = Vec::new();
     let mut code: Option<u32> = None;
     for item in items {
-        if !steps.step()? {
+        if *text_left == 0 || !steps.step()? {
             break;
         }
         match item {
             Object::Int(value) => code = u32::try_from(*value).ok(),
             Object::Name(name) => {
                 if let Some(current) = code {
-                    if let (Ok(byte), Some(text)) = (u8::try_from(current), glyph_text(name)) {
-                        out.push((byte, text));
+                    if let Ok(byte) = u8::try_from(current) {
+                        let text = glyph_text(name);
+                        let size = text.as_deref().unwrap_or(name).len();
+                        if size > *text_left {
+                            *text_left = 0;
+                            break;
+                        }
+                        *text_left -= size;
+                        out.extend(text.map(|text| (byte, text)));
                     }
                     code = Some(current.saturating_add(1));
                 }
@@ -598,11 +752,8 @@ fn simple_widths(
     name: &str,
     bold: bool,
 ) -> Result<Widths> {
-    let first = dict.get("FirstChar").and_then(Object::as_i64).unwrap_or(0);
-    let missing = descriptor
-        .get("MissingWidth")
-        .and_then(Object::as_f64)
-        .unwrap_or(0.0);
+    let first = dict.get_i64("FirstChar").unwrap_or(0);
+    let missing = descriptor.get_f64("MissingWidth").unwrap_or(0.0);
     if let Object::Array(items) = document.lookup(dict, "Widths")? {
         let mut widths = Vec::new();
         for item in items.iter().take(256) {
@@ -616,9 +767,7 @@ fn simple_widths(
             });
         }
     }
-    let fixed = ["courier", "mono", "code", "consol", "menlo"]
-        .iter()
-        .any(|word| name.contains(word));
+    let fixed = has_word(name, &["courier", "mono", "code", "consol", "menlo"]);
     Ok(if fixed {
         Widths::Fixed(0.6)
     } else if bold {
@@ -632,12 +781,13 @@ fn simple_widths(
 /// vertical metrics for each CID. A group is `c [v1 v2 ...]` with `N`
 /// values for each CID from `c`, or `c_first c_last v` with the `N`
 /// values `v` for each CID of the range (ISO 32000-1, 9.7.4.3).
-fn cid_metrics<const N: usize>(
+fn cid_metrics(
     document: &mut Document<'_>,
     dict: &Dict,
     key: &str,
-) -> Result<Vec<(u32, [f64; N])>> {
-    let mut out: Vec<(u32, [f64; N])> = Vec::new();
+    size: usize,
+) -> Result<Vec<(u32, [f64; 3])>> {
+    let mut out: Vec<(u32, [f64; 3])> = Vec::new();
     let Object::Array(items) = document.lookup(dict, key)? else {
         return Ok(out);
     };
@@ -655,7 +805,7 @@ fn cid_metrics<const N: usize>(
             .transpose()?
         {
             Some(Object::Array(values)) => {
-                for (offset, values) in values.as_chunks::<N>().0.iter().enumerate() {
+                for (offset, values) in values.chunks_exact(size).enumerate() {
                     if !steps.step()? {
                         break 'groups;
                     }
@@ -668,7 +818,7 @@ fn cid_metrics<const N: usize>(
             Some(last) => {
                 let (Some(last), Some(values)) = (
                     last.as_i64().and_then(|v| u32::try_from(v).ok()),
-                    items.get(index + 2..index + 2 + N).and_then(numbers),
+                    items.get(index + 2..index + 2 + size).and_then(numbers),
                 ) else {
                     break;
                 };
@@ -683,7 +833,7 @@ fn cid_metrics<const N: usize>(
                         None => break,
                     };
                 }
-                index += 2 + N;
+                index += 2 + size;
             }
             None => break,
         }
@@ -701,237 +851,13 @@ fn cid_metrics<const N: usize>(
     Ok(out)
 }
 
-fn numbers<const N: usize>(items: &[Object]) -> Option<[f64; N]> {
-    if items.len() != N {
-        return None;
-    }
-    let mut out = [0.0; N];
+/// The numbers of at most three objects.
+fn numbers(items: &[Object]) -> Option<[f64; 3]> {
+    let mut out = [0.0; 3];
     for (value, item) in out.iter_mut().zip(items) {
         *value = item.as_f64()?;
     }
     Some(out)
-}
-
-// CMaps.
-
-fn utf16_text(bytes: &[u8]) -> String {
-    let units = bytes.chunks(2).map(|pair| {
-        u16::from_be_bytes([
-            pair.first().copied().unwrap_or(0),
-            pair.get(1).copied().unwrap_or(0),
-        ])
-    });
-    char::decode_utf16(units)
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
-}
-
-/// Returns the first [`MAX_CMAP_DESTINATION`] bytes of a destination.
-fn destination(bytes: &[u8]) -> &[u8] {
-    bytes
-        .get(..bytes.len().min(MAX_CMAP_DESTINATION))
-        .unwrap_or(bytes)
-}
-
-/// Returns the destination bytes plus `offset`, added to the last code
-/// unit.
-fn increment(bytes: &[u8], offset: u32) -> String {
-    if bytes.is_empty() {
-        return String::new();
-    }
-    if bytes.len() < 2 {
-        let value = bytes.first().copied().map_or(0, u32::from) + offset;
-        return char::from_u32(value).map(String::from).unwrap_or_default();
-    }
-    let mut owned = bytes.to_vec();
-    let end = owned.len() - owned.len() % 2;
-    if let Some(tail) = owned.get_mut(end - 2..end) {
-        let last = u16::from_be_bytes([tail[0], tail[1]]);
-        tail.copy_from_slice(&last.wrapping_add(offset as u16).to_be_bytes());
-    }
-    utf16_text(&owned)
-}
-
-/// Parses the CMap of a font. The work takes from the font work of the
-/// document.
-fn font_cmap(document: &mut Document<'_>, data: &[u8]) -> Result<CMap> {
-    let mut steps = document.font_steps(MAX_CMAP_ENTRIES);
-    let max_text = document.cmap_text.min(MAX_CMAP_TEXT_PER_CMAP);
-    let cmap = parse_cmap(data, &mut steps, max_text)?;
-    document.spend_font_steps(&steps);
-    document.cmap_text = document.cmap_text.saturating_sub(cmap.text);
-    Ok(cmap)
-}
-
-/// One operand of a CMap section.
-#[derive(Debug)]
-enum Operand {
-    Str(Vec<u8>),
-    Array(Vec<Vec<u8>>),
-}
-
-/// The kinds of CMap sections that the reader uses.
-#[derive(Clone, Copy)]
-enum Section {
-    Codespace,
-    Char,
-    Range,
-}
-
-/// Each code space, each `bfchar` pair and each code of a `bfrange` takes
-/// one step, a duplicate code too. So a range such as `<0000> <FFFF>`
-/// that repeats many times cannot do unlimited work. Each destination is
-/// at most [`MAX_CMAP_DESTINATION`] bytes, and the CMap keeps at most
-/// `max_text` bytes of text. The parse stops when no step or no text is
-/// left. The error is the deadline.
-pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) -> Result<CMap> {
-    let mut cmap = CMap::default();
-    let mut lexer = Lexer::new(data, 0);
-    let mut operands: Vec<Operand> = Vec::new();
-    let mut array: Option<Vec<Vec<u8>>> = None;
-    let mut section: Option<Section> = None;
-    let mut wmode = false;
-    while let Ok(Some(token)) = lexer.next() {
-        let after_wmode = std::mem::replace(
-            &mut wmode,
-            matches!(&token, Token::Name(name) if name == "WMode"),
-        );
-        if lexer.tokens.is_multiple_of(4096) {
-            steps.check_deadline()?;
-        }
-        let keep = operands.len() < MAX_CMAP_OPERANDS;
-        match token {
-            Token::Str(bytes) => match &mut array {
-                Some(items) if items.len() < MAX_CMAP_ENTRIES => items.push(bytes),
-                Some(_) => {}
-                None if keep => operands.push(Operand::Str(bytes)),
-                None => {}
-            },
-            Token::Int(mode) if after_wmode => cmap.vertical = mode == 1,
-            Token::ArrayOpen => array = Some(Vec::new()),
-            Token::ArrayClose => {
-                if let Some(items) = array.take()
-                    && keep
-                {
-                    operands.push(Operand::Array(items));
-                }
-            }
-            Token::Keyword(word) => {
-                match word {
-                    b"begincodespacerange" => section = Some(Section::Codespace),
-                    b"beginbfchar" => section = Some(Section::Char),
-                    b"beginbfrange" => section = Some(Section::Range),
-                    b"endcodespacerange" | b"endbfchar" | b"endbfrange" => {
-                        if let Some(kind) = section.take()
-                            && !apply(&mut cmap, kind, &operands, steps, max_text)?
-                        {
-                            cmap.finish();
-                            return Ok(cmap);
-                        }
-                    }
-                    _ => {}
-                }
-                operands.clear();
-                array = None;
-            }
-            _ => {}
-        }
-    }
-    cmap.finish();
-    Ok(cmap)
-}
-
-/// Applies one CMap section. Returns `false` when no step or no text is
-/// left.
-fn apply(
-    cmap: &mut CMap,
-    kind: Section,
-    operands: &[Operand],
-    steps: &mut Steps<'_>,
-    max_text: usize,
-) -> Result<bool> {
-    match kind {
-        Section::Codespace => {
-            for pair in operands.chunks(2) {
-                if !steps.step()? {
-                    return Ok(false);
-                }
-                if let [Operand::Str(low), Operand::Str(high)] = pair
-                    && !low.is_empty()
-                    && low.len() <= 4
-                    && low.len() == high.len()
-                {
-                    cmap.codespaces.push(Codespace {
-                        len: low.len(),
-                        low: be(low),
-                        high: be(high),
-                    });
-                }
-            }
-        }
-        Section::Char => {
-            for pair in operands.chunks(2) {
-                if !steps.step()? {
-                    return Ok(false);
-                }
-                if let [Operand::Str(source), Operand::Str(target)] = pair
-                    && !source.is_empty()
-                    && source.len() <= 4
-                    && !cmap.insert(be(source), utf16_text(destination(target)), max_text)
-                {
-                    return Ok(false);
-                }
-            }
-        }
-        Section::Range => {
-            for triple in operands.chunks(3) {
-                let [Operand::Str(low), Operand::Str(high), target] = triple else {
-                    if !steps.step()? {
-                        return Ok(false);
-                    }
-                    continue;
-                };
-                if low.is_empty() || low.len() > 4 || high.len() != low.len() {
-                    if !steps.step()? {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                let (low, high) = (be(low), be(high));
-                if high < low {
-                    if !steps.step()? {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                let mut code = low;
-                let mut offset = 0u32;
-                loop {
-                    if !steps.step()? {
-                        return Ok(false);
-                    }
-                    let text = match target {
-                        Operand::Array(items) => match items.get(offset as usize) {
-                            Some(item) => utf16_text(destination(item)),
-                            None => break,
-                        },
-                        // An empty string is a valid destination: the
-                        // code has no text.
-                        Operand::Str(target) => increment(destination(target), offset),
-                    };
-                    if !cmap.insert(code, text, max_text) {
-                        return Ok(false);
-                    }
-                    if code == high {
-                        break;
-                    }
-                    code += 1;
-                    offset += 1;
-                }
-            }
-        }
-    }
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -960,6 +886,44 @@ mod tests {
         assert_eq!(cmap.get(0x12), Some("C"));
         assert_eq!(cmap.get(0x20), Some("é"));
         assert_eq!(cmap.get(0x21), Some("fi"));
+        assert!(!cmap.truncated);
+    }
+
+    #[test]
+    fn completed_sections_apply_in_source_order() {
+        let cmap = parse(
+            b"/WMode 1 def begincodespacerange <00> <FF> <0000> <FFFF> endcodespacerange
+            beginbfchar <01> <0058> <0102> <0059> endbfchar
+            beginbfrange <01> <03> <0041> <02> <03> <0044> endbfrange
+            beginbfchar <02> <005A> <04> /A endbfchar
+            beginbfchar <03> <0046> (",
+        );
+        assert!(cmap.vertical);
+        assert_eq!(cmap.decode_bytes(&[1, 2, 3]).as_deref(), Some("AZE"));
+        assert_eq!(cmap.get(4), None);
+        assert_eq!(cmap.text, 8);
+        assert!(!cmap.truncated);
+    }
+
+    #[test]
+    fn odd_destinations_and_short_arrays_keep_their_charges() {
+        let data = b"beginbfchar <01> <41> <02> <D800> <03> <> endbfchar
+            beginbfrange <04> <05> <0041FF> <06> <08> [<D83DDE00> <41>]
+            <09> <0A> <41> <0B> <0C> <FFFF> <11> <0012> <> <20> <10> <> <30> endbfrange";
+        let mut steps = Steps::new(15, None);
+        let cmap = parse_cmap(data, &mut steps, 100).unwrap();
+        assert_eq!(steps.done(), 15);
+        assert!(!cmap.truncated);
+        assert_eq!(
+            cmap.decode_bytes(&[1, 2, 3, 4, 5, 6, 7]).as_deref(),
+            Some("\u{4100}�A\u{ff00}B\u{ff00}😀\u{4100}")
+        );
+        assert_eq!(cmap.get(8), None);
+        assert_eq!(
+            cmap.decode_bytes(&[9, 10, 11, 12]).as_deref(),
+            Some("AB\u{ffff}\0")
+        );
+        assert_eq!(cmap.get(17), None);
     }
 
     #[test]
@@ -985,6 +949,7 @@ mod tests {
         let cmap = parse_cmap(&data, &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
         assert_eq!(steps.done(), MAX_CMAP_ENTRIES);
         assert_eq!(cmap.map.len(), 65_535);
+        assert!(cmap.truncated);
         if std::env::var_os("WEAVON_TIMING").is_some() {
             assert!(start.elapsed() < std::time::Duration::from_secs(2));
         }
@@ -1000,6 +965,45 @@ mod tests {
     }
 
     #[test]
+    fn array_operands_count_to_the_operand_limit() {
+        let arrays: String = (0..4)
+            .map(|high| {
+                let items = "<41>".repeat(MAX_CMAP_ENTRIES);
+                format!("<{high:02X}0000> <{high:02X}FFFF> [{items}]")
+            })
+            .collect();
+        let data = format!("4 beginbfrange {arrays} endbfrange");
+        let max_operands = 3 * MAX_CMAP_ENTRIES;
+        let mut steps = Steps::new(2 * max_operands, None);
+        let cmap = parse_cmap(data.as_bytes(), &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
+        assert_eq!(cmap.get(0), Some("\u{4100}"));
+        assert!(cmap.map.len() <= max_operands, "{}", cmap.map.len());
+        assert!(cmap.truncated);
+    }
+
+    #[test]
+    fn decoded_text_stops_at_the_text_limit() {
+        let data = format!("1 beginbfchar <31> <{}> endbfchar", "0031".repeat(32));
+        let cmap = parse(data.as_bytes());
+        assert_eq!(cmap.decode_bytes(b"11").map(|text| text.len()), Some(64));
+        assert!(!cmap.truncated);
+        assert_eq!(
+            cmap.decode_bytes(&b"1".repeat(MAX_CMAP_TEXT_PER_CMAP / 16)),
+            None
+        );
+
+        let over = format!(
+            "2 beginbfchar <31> <{0}> <32> <{0}> endbfchar",
+            "0031".repeat(32)
+        );
+        let mut steps = Steps::new(MAX_CMAP_ENTRIES, None);
+        let cut = parse_cmap(over.as_bytes(), &mut steps, 32).unwrap();
+        assert_eq!(cut.get(0x31).map(str::len), Some(32));
+        assert_eq!(cut.get(0x32), None);
+        assert!(cut.truncated);
+    }
+
+    #[test]
     fn differences_follow_codes() {
         let items = vec![
             Object::Int(65),
@@ -1008,7 +1012,8 @@ mod tests {
             Object::Int(1),
             Object::Name("alpha".into()),
         ];
-        let table = differences(&items, &mut Steps::new(MAX_WIDTH_ENTRIES, None)).unwrap();
+        let mut steps = Steps::new(MAX_WIDTH_ENTRIES, None);
+        let table = differences(&items, &mut steps, &mut 64).unwrap();
         assert_eq!(
             table,
             vec![
@@ -1017,6 +1022,30 @@ mod tests {
                 (1, "α".to_owned())
             ]
         );
+        let cut = differences(&items, &mut steps, &mut 5).unwrap();
+        assert_eq!(cut, table[..2]);
+    }
+
+    #[test]
+    fn code_spaces_that_overlap_keep_the_code_lengths() {
+        let cmap = parse(
+            b"4 begincodespacerange <8140> <9FFC> <00> <40> <30> <80> <9000> <A0FF> endcodespacerange",
+        );
+        let font = Font {
+            composite: true,
+            codespaces: cmap.codespaces,
+            ..Font::fallback()
+        };
+        let codes = [
+            (&b"\x00\x41"[..], (0x00, 1)),
+            (b"\x80\x41", (0x80, 1)),
+            (b"\x81\x40", (0x8140, 2)),
+            (b"\xA0\xFF", (0xA0FF, 2)),
+            (b"\xA1\x00", (0xA100, 2)),
+        ];
+        for (bytes, code) in codes {
+            assert_eq!(font.next_code(bytes), code);
+        }
     }
 
     #[test]

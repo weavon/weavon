@@ -1,6 +1,6 @@
 [package]
 name = "weavon-ast-core"
-description = "Hot Pandoc AST types, traversal, Unicode categories, and fast JSON codec for Weavon (internal crate of Weavon; no semver stability guarantee)"
+description = "Hot Pandoc AST types, traversal, Unicode categories, and fast JSON codec for Weavon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

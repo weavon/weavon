@@ -4,7 +4,13 @@ use super::*;
 pub(super) enum NumFmtKind {
     #[default]
     General,
+    ZeroPadded {
+        width: usize,
+    },
     Date,
+    Percent {
+        decimals: usize,
+    },
     Time {
         seconds: bool,
     },
@@ -35,7 +41,7 @@ pub(super) struct Font {
 fn elapsed_format(code: &str) -> Option<NumFmtKind> {
     let section = code.split(';').next()?.trim().to_ascii_lowercase();
     let (unit, suffix) = section.strip_prefix('[')?.split_once(']')?;
-    let fields = match suffix {
+    let fields = weavon_ast::match_name! { suffix,
         "" => 0,
         ":mm" | ":ss" => 1,
         ":mm:ss" => 2,
@@ -55,6 +61,9 @@ fn elapsed_format(code: &str) -> Option<NumFmtKind> {
 }
 
 fn classify_format_code(code: &str) -> NumFmtKind {
+    if (1..=255).contains(&code.len()) && code.bytes().all(|byte| byte == b'0') {
+        return NumFmtKind::ZeroPadded { width: code.len() };
+    }
     if let Some(duration) = elapsed_format(code) {
         return duration;
     }
@@ -101,11 +110,10 @@ fn classify_format_code(code: &str) -> NumFmtKind {
     }
 }
 
-fn classify_num_fmt_id(id: usize, custom: &[(usize, String)]) -> NumFmtKind {
-    if let Some((_, code)) = custom.iter().find(|&&(k, _)| k == id) {
-        return classify_format_code(code);
-    }
+fn built_in_format(id: usize) -> NumFmtKind {
     match id {
+        9 => NumFmtKind::Percent { decimals: 0 },
+        10 => NumFmtKind::Percent { decimals: 2 },
         14..=17 => NumFmtKind::Date,
         18 | 20 => NumFmtKind::Time { seconds: false },
         19 | 21 | 45 | 47 => NumFmtKind::Time { seconds: true },
@@ -120,20 +128,18 @@ fn classify_num_fmt_id(id: usize, custom: &[(usize, String)]) -> NumFmtKind {
 }
 
 pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
-    let mut custom_fmts: Vec<(usize, String)> = Vec::new();
-    if let Some(fmts) = root.child(ns, "numFmts") {
-        for fmt in fmts.children_ns(ns, "numFmt") {
-            if let (Some(id), Some(code)) =
-                (index(fmt, "numFmtId"), fmt.attr_unqualified("formatCode"))
-            {
-                if let Some((_, slot)) = custom_fmts.iter_mut().find(|(k, _)| *k == id) {
-                    *slot = code.to_owned();
-                } else {
-                    custom_fmts.push((id, code.to_owned()));
-                }
+    let mut custom_formats: Vec<(usize, NumFmtKind)> = Vec::new();
+    if let Some(formats) = root.child(ns, "numFmts") {
+        for format in formats.children_ns(ns, "numFmt") {
+            if let (Some(id), Some(code)) = (
+                index(format, "numFmtId"),
+                format.attr_unqualified("formatCode"),
+            ) {
+                custom_formats.push((id, classify_format_code(code)));
             }
         }
     }
+    custom_formats.sort_cold_by_key(|&(id, _)| id);
     let mut fonts: Vec<(bool, bool)> = Vec::new();
     if let Some(font_list) = root.child(ns, "fonts") {
         for font in font_list.children_ns(ns, "font") {
@@ -153,8 +159,14 @@ pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
                 .and_then(|id| fonts.get(id).copied())
                 .unwrap_or((false, false));
             let num_fmt = index(xf, "numFmtId")
-                .map(|id| classify_num_fmt_id(id, &custom_fmts))
-                .unwrap_or(NumFmtKind::General);
+                .map(|id| {
+                    let end = custom_formats.partition_point(|&(other, _)| other <= id);
+                    match custom_formats.at(..end).last() {
+                        Some(&(last, kind)) if last == id => kind,
+                        _ => built_in_format(id),
+                    }
+                })
+                .unwrap_or_default();
             xfs.push(Font {
                 bold,
                 italic,
@@ -176,15 +188,50 @@ pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
     }
 }
 
-pub(super) fn format_excel_date_time(
+pub(super) fn format_excel_styled_number(
     serial: f64,
     kind: NumFmtKind,
     date1904: bool,
     native: bool,
 ) -> Option<String> {
+    if let NumFmtKind::ZeroPadded { width } = kind {
+        return (native && serial.is_finite()).then(|| {
+            let rounded = serial.round() + 0.0;
+            let width = width + usize::from(rounded < 0.0);
+            format!("{rounded:0width$.0}")
+        });
+    }
+    if let NumFmtKind::Percent { decimals } = kind {
+        let precision = if decimals == 0 { 1.0 } else { 100.0 };
+        let factor = 100.0 * precision;
+        let scaled = serial.abs() * factor;
+        if !native || !scaled.is_finite() {
+            return None;
+        }
+        let lower = scaled.floor();
+        // Compare in the original scale so a decimal midpoint does not round down.
+        let rounded = if serial.abs() >= (lower + 0.5) / factor {
+            scaled.ceil()
+        } else {
+            lower
+        };
+        let percent = if rounded == 0.0 {
+            0.0
+        } else {
+            (rounded / precision).copysign(serial)
+        };
+        return Some(format!("{percent:.decimals$}%"));
+    }
+    // The last day is 9999-12-31. Pandoc has no last day, so compat mode stops
+    // at the largest integer that `f64` holds exactly.
+    let last_day = if native {
+        2_958_465.0
+    } else {
+        9_007_199_254_740_992.0
+    };
     if matches!(kind, NumFmtKind::General)
         || !serial.is_finite()
-        || !(0.0..=2_958_465.0).contains(&serial)
+        || !(0.0..=last_day).contains(&serial)
     {
         return None;
     }
@@ -204,6 +251,14 @@ pub(super) fn format_excel_date_time(
     let mm = (total_secs % 3600) / 60;
     let ss = total_secs % 60;
     let days = whole_days + extra_days;
+    // Pandoc keeps the number of a day that the 1900 calendar does not have.
+    if !native
+        && !date1904
+        && matches!(days, 0 | 60)
+        && matches!(kind, NumFmtKind::Date | NumFmtKind::DateTime { .. })
+    {
+        return None;
+    }
     // Unix epoch (1970-01-01) is serial 25569 in 1900 system and 24107 in 1904 system.
     let unix_days = if date1904 {
         days - 24_107
@@ -227,7 +282,12 @@ pub(super) fn format_excel_date_time(
             out.push_str(&weavon_data::iso_hms(hms_secs, seconds));
             out
         }
-        NumFmtKind::General | NumFmtKind::Elapsed { .. } => return None,
+        NumFmtKind::General
+        | NumFmtKind::ZeroPadded { .. }
+        | NumFmtKind::Percent { .. }
+        | NumFmtKind::Elapsed { .. } => {
+            return None;
+        }
     })
 }
 
@@ -251,6 +311,8 @@ fn format_elapsed(serial: f64, unit: ElapsedUnit, width: usize, fields: u8) -> S
     out
 }
 
+/// Formats a number as the `General` format of a spreadsheet program does, with
+/// at most 15 significant digits.
 pub(super) fn format_excel_general(number: f64) -> String {
     if !number.is_finite() {
         return show_double(number);
@@ -258,29 +320,51 @@ pub(super) fn format_excel_general(number: f64) -> String {
     if number == 0.0 {
         return "0".to_owned();
     }
-    let abs = number.abs();
-    if !(1e-9..1e11).contains(&abs) {
-        let raw = format!("{number:.10E}");
-        if let Some((mantissa, exp)) = raw.split_once('E') {
-            let trimmed = mantissa.trim_end_matches('0').trim_end_matches('.');
-            let exp_val = weavon_data::parse_i32(exp).unwrap_or(0);
-            let mut out = weavon_data::concat2(trimmed, if exp_val >= 0 { "E+" } else { "E-" });
-            weavon_data::push_u64_padded(&mut out, u64::from(exp_val.unsigned_abs()), 2);
-            return out;
+    let shortest = format!("{:e}", number.abs());
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let mut exponent = weavon_data::parse_i32(exponent).unwrap_or(0);
+    let mut digits: u64 = 0;
+    for byte in mantissa.bytes().filter(u8::is_ascii_digit) {
+        digits = digits * 10 + u64::from(byte - b'0');
+    }
+    let count = mantissa.len() - usize::from(mantissa.len() > 1);
+    if count > 15 {
+        let unit = 10u64.pow(count as u32 - 15);
+        digits = (digits + unit / 2) / unit;
+        exponent += i32::from(digits == 1_000_000_000_000_000);
+    }
+    while digits.is_multiple_of(10) {
+        digits /= 10;
+    }
+    let digits = weavon_data::u64_str(digits);
+    let mut out = String::with_capacity(24);
+    if number < 0.0 {
+        out.push('-');
+    }
+    if (-9..11).contains(&exponent) {
+        let whole = exponent + 1;
+        if whole <= 0 {
+            out.push_str("0.");
+            out.extend(std::iter::repeat_n('0', whole.unsigned_abs() as usize));
+            out.push_str(&digits);
+        } else if digits.len() <= whole as usize {
+            out.push_str(&digits);
+            out.extend(std::iter::repeat_n('0', whole as usize - digits.len()));
+        } else {
+            let (whole, fraction) = digits.split_at(whole as usize);
+            out.push_str(whole);
+            out.push('.');
+            out.push_str(fraction);
         }
-        return raw;
+        return out;
     }
-    if number.fract() == 0.0 {
-        return weavon_data::i64_str(number as i64);
+    let (first, rest) = digits.split_at(1);
+    out.push_str(first);
+    if !rest.is_empty() {
+        out.push('.');
+        out.push_str(rest);
     }
-    // Use plain decimal without scientific notation for values in [1e-9, 1e11).
-    let s = format!("{number}");
-    if !s.contains(['e', 'E']) {
-        return s;
-    }
-    let formatted = format!("{number:.15}");
-    formatted
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_owned()
+    out.push_str(if exponent >= 0 { "E+" } else { "E-" });
+    weavon_data::push_u64_padded(&mut out, u64::from(exponent.unsigned_abs()), 2);
+    out
 }

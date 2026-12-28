@@ -1,9 +1,13 @@
 //! JSON filters: external programs that read the document as JSON on
 //! standard input and write the changed document as JSON on standard output.
 
+use crate::BoxError;
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use weavon::ast::Pandoc;
 use weavon::search_path::Platform;
-use weavon::{Context, Error, LogMessage, ReaderOptions, Result, Text, TrackChanges, Verbosity};
+use weavon::shared::{IntoText, text_from};
+use weavon::{Context, Error, LogMessage, ReaderOptions, Text, TrackChanges, Verbosity};
 
 use crate::convert::data_file;
 use crate::native::FilterApiVersion;
@@ -20,7 +24,7 @@ mod scoped_api {
     use crate::native::FilterApiVersion;
 
     thread_local! {
-        static CURRENT: Cell<FilterApiVersion> = const { Cell::new(FilterApiVersion::V1_23) };
+        static CURRENT: Cell<FilterApiVersion> = const { Cell::new(FilterApiVersion::V1_24) };
     }
 
     pub(crate) struct Guard(FilterApiVersion);
@@ -58,7 +62,7 @@ pub(crate) const ENVIRONMENT_VARIABLES: [&str; 4] = [
 /// that is not executable.
 pub(crate) fn interpreter(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.').map(|(_, e)| e)?;
-    Some(match extension {
+    Some(weavon::ast::match_name! { extension,
         "py" => "python",
         "hs" => "runhaskell",
         "pl" => "perl",
@@ -87,8 +91,9 @@ pub(crate) fn candidates_with_extra(
 ) -> Vec<String> {
     let mut out = script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs);
     if !path.contains(['/', '\\']) {
-        out.extend(
-            path_folders(path_variable, Platform::current()).map(|dir| format!("{dir}/{path}")),
+        out.push_all(
+            path_folders(path_variable, Platform::current())
+                .map(|dir| weavon::ast::join_text!(dir, "/", path)),
         );
     }
     out
@@ -169,9 +174,9 @@ fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
             if candidate.starts_with('/') || std::path::Path::new(&candidate).is_absolute() {
                 candidate.clone()
             } else if cfg!(windows) {
-                format!(".\\{}", candidate.replace('/', "\\"))
+                weavon::ast::join_text!(".\\", candidate.replace('/', "\\"))
             } else {
-                format!("./{candidate}")
+                weavon::ast::join_text!("./", candidate)
             };
         Found {
             label: candidate.clone(),
@@ -202,11 +207,11 @@ fn find_in<'a>(
     host: &mut dyn weavon::Host,
 ) -> Option<String> {
     folders.find_map(|dir| {
-        let file = format!("{dir}/{name}");
+        let file = weavon::ast::join_text!(dir, "/", name);
         if host.file_exists(&file) {
             return Some(file);
         }
-        let exe = format!("{file}.exe");
+        let exe = weavon::ast::join_text!(file, ".exe");
         (cfg!(windows) && host.file_exists(&exe)).then_some(exe)
     })
 }
@@ -236,11 +241,11 @@ pub(crate) fn run(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let Some(found) = find(path, data_dir, context) else {
-        report_progress(context, LogMessage::RunningFilter(path.into()));
-        return Err(failure(path, format!("Could not find executable {path}")));
+        report_progress(context, LogMessage::RunningFilter(path.into_text()));
+        return Err(failure(path, say!("Could not find executable {}", path)));
     };
     let label = found.label.as_str();
-    report_progress(context, LogMessage::RunningFilter(label.into()));
+    report_progress(context, LogMessage::RunningFilter(label.into_text()));
     let started = std::time::Instant::now();
     let use_v1_22 = context.compat_mode().is_native() && filter_api.is_v1_22();
     let input = if use_v1_22 {
@@ -268,12 +273,12 @@ pub(crate) fn run(
         let api_version = if use_v1_22 {
             weavon::ast::json::show_version(&weavon::ast::json::LEGACY_API_VERSION_1_22)
         } else {
-            weavon::ast::json::show_version(&weavon::ast::API_VERSION)
+            weavon::ast::json::show_version(weavon::ast::PANDOC_API_VERSION)
         };
         variables.push(("PANDOC_API_VERSION", api_version));
     }
     // Native mode runs a WebAssembly filter in the sandboxed interpreter.
-    // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+    // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
     let output = if context.compat_mode().is_native() && is_wasm(path) {
         wasm::run(&found, args, &input, &variables, context)?
     } else {
@@ -282,15 +287,15 @@ pub(crate) fn run(
     // The filter shares the standard error of Pandoc.
     crate::stderr::child(&output.stderr);
     if output.exit_code != 0 {
-        let mut message = format!("Filter returned error status {}", output.exit_code);
+        let mut message = say!("Filter returned error status {}", display: output.exit_code);
         if context.compat_mode().is_native()
             && !use_v1_22
             && stderr_mentions_api_version(&output.stderr)
         {
-            message.push_str(
+            message.push_str(cold!(
                 "\nThis filter may expect Pandoc 2 JSON (pandoc-api-version 1.22). \
-                 Pass --filter-api=1.22 to send version 1.22.2.1 JSON to filters.",
-            );
+                 Pass --filter-api=1.22 to send version 1.22.2.1 JSON to filters."
+            ));
         }
         return Err(failure(label, message));
     }
@@ -303,7 +308,7 @@ pub(crate) fn run(
                 if error.stops_scientific() {
                     weavon::json_format::scientific_stop()
                 } else {
-                    failure(label, error.to_string())
+                    failure(label, error.to_string()).into()
                 }
             },
         )?
@@ -314,14 +319,16 @@ pub(crate) fn run(
     if std::str::from_utf8(&output.stdout).is_err() {
         return Err(failure(
             label,
-            "Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
-                .to_owned(),
+            cold!(
+                "Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
+            )
+            .to_owned(),
         ));
     }
     let milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     report_progress(
         context,
-        LogMessage::FilterCompleted(label.into(), milliseconds),
+        LogMessage::FilterCompleted(label.into_text(), milliseconds),
     );
     if let Some(depfile) = depfile {
         depfile.record(&found.file);
@@ -335,6 +342,7 @@ fn stderr_mentions_api_version(stderr: &[u8]) -> bool {
     text.contains("pandoc-api-version")
         || text.contains("1.22")
         || text.contains("1.23")
+        || text.contains("1.24")
         || (text.contains("figure")
             && [
                 "unknown tag",
@@ -349,12 +357,16 @@ fn stderr_mentions_api_version(stderr: &[u8]) -> bool {
 }
 
 /// The help of an API version error.
-const API_HELP: &str = "Update the filter, or its library (for example pandoc-types, \
+fn api_help() -> &'static str {
+    cold!(
+        "Update the filter, or its library (for example pandoc-types, \
 pandocfilters or panflute), to a version for Pandoc 3, or pass --filter-api=1.22 \
-to send pandoc-api-version 1.22.2.1 JSON to legacy filters.";
+to send pandoc-api-version 1.22.2.1 JSON to legacy filters."
+    )
+}
 
 /// Reads the output of a filter in native mode. A document of API version
-/// 1.22 changes to version 1.23 (see [`weavon::ast::json::from_json_compat`]).
+/// 1.22 changes to the current version (see [`weavon::ast::json::from_json_compat`]).
 /// A document of another version gives an error that names the version of
 /// the filter and the versions of Weavon.
 fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) -> Result<Pandoc> {
@@ -363,7 +375,7 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
         from_json_with_limit, show_version,
     };
     let depth = context.limits.max_nesting_depth;
-    let ours = show_version(&weavon::ast::API_VERSION);
+    let ours = show_version(weavon::ast::PANDOC_API_VERSION);
     let sent = if use_v1_22 {
         show_version(&LEGACY_API_VERSION_1_22)
     } else {
@@ -378,9 +390,12 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
             let doc = from_json_compat(text, depth).map_err(|error| {
                 failure(
                     label,
-                    format!(
-                        "{error}\nThe filter wrote pandoc-api-version {version}, which Weavon \
-                         reads with a change to version {ours}."
+                    say!(
+                        "{}\nThe filter wrote pandoc-api-version {}, which Weavon \
+                         reads with a change to version {}.",
+                        display: error,
+                        version,
+                        ours
                     ),
                 )
             })?;
@@ -388,30 +403,39 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
                 context.emit_diagnostic(
                     weavon::Diagnostic::info(
                         "I_FILTER_API",
-                        format!(
-                            "the filter {label} wrote pandoc-api-version {version}; Weavon changed \
-                             the document to version {ours}"
+                        say!(
+                            "the filter {} wrote pandoc-api-version {}; Weavon changed \
+                             the document to version {}",
+                            label,
+                            version,
+                            ours
                         ),
                     )
-                    .with_help(API_HELP),
+                    .with_help(api_help()),
                 );
             }
             Ok(doc)
         }
         ApiCompatibility::Malformed(found) => Err(failure(
             label,
-            format!(
-                "The filter wrote pandoc-api-version {found}, which is not a list of version \
-                 numbers.\nWeavon writes pandoc-api-version {sent} to filters.\n{API_HELP}"
+            say!(
+                "The filter wrote pandoc-api-version {}, which is not a list of version \
+                 numbers.\nWeavon writes pandoc-api-version {} to filters.\n{}",
+                found,
+                sent,
+                api_help()
             ),
         )),
         ApiCompatibility::Unsupported(found) => Err(failure(
             label,
-            format!(
+            say!(
                 "The filter wrote pandoc-api-version {}, which Weavon cannot read.\n\
-                 Weavon writes pandoc-api-version {sent} to filters. It reads versions 1.23.x, \
-                 and 1.22.x with a change to version {ours}.\n{API_HELP}",
-                show_version(&found)
+                 Weavon writes pandoc-api-version {} to filters. It reads versions 1.24.x and \
+                 1.23.x, and 1.22.x with a change to version {}.\n{}",
+                show_version(&found),
+                sent,
+                ours,
+                api_help()
             ),
         )),
     }
@@ -456,8 +480,11 @@ fn is_wasm(path: &str) -> bool {
 mod wasm {
     use std::time::{Duration, Instant};
 
+    use crate::lists::{CollectVec as _, PushAll as _};
+
     use super::{Found, failure, on_path};
-    use weavon::{Context, ProcessOutput, ProcessRequest, Result, Text};
+    use crate::Result;
+    use weavon::{Context, ProcessOutput, ProcessRequest, Text};
     use weavon_wasm_filter::{WasmError, WasmFilterLimits};
 
     /// The largest standard error text of the fallback runtime.
@@ -490,12 +517,17 @@ mod wasm {
         context
             .check_contents(&found.program, &bytes)
             .map_err(|error| failure(label, error.to_string()))?;
-        let wasi_args: Vec<Text> = std::iter::once(Text::from(label))
+        let wasi_args: Vec<Text> = std::iter::once(weavon::shared::text_from(label))
             .chain(args.iter().cloned())
             .collect();
         let env: Vec<(Text, Text)> = variables
             .iter()
-            .map(|(name, value)| (Text::from(*name), Text::from(value.as_str())))
+            .map(|(name, value)| {
+                (
+                    weavon::shared::text_from(name),
+                    weavon::shared::text_from(value.as_str()),
+                )
+            })
             .collect();
         let output =
             weavon_wasm_filter::run_module(&bytes, input, &wasi_args, &env, &limits, context);
@@ -511,14 +543,15 @@ mod wasm {
                 } else {
                     Err(failure(
                         label,
-                        format!(
-                            "unsupported WebAssembly feature: {feature}. \
-                             Install wasmtime to run this filter."
+                        say!(
+                            "unsupported WebAssembly feature: {}. \
+                             Install wasmtime to run this filter.",
+                            feature
                         ),
                     ))
                 }
             }
-            Err(WasmError::Interrupted(error)) => Err(error),
+            Err(WasmError::Interrupted(error)) => Err(error.into()),
             Err(error) => {
                 crate::stderr::child(&output.stderr);
                 Err(failure(label, error.to_string()))
@@ -550,22 +583,22 @@ mod wasm {
         let mut arguments: Vec<Text> = vec!["run".into()];
         for (name, value) in variables {
             arguments.push("--env".into());
-            arguments.push(format!("{name}={value}").into());
+            arguments.push(weavon::ast::join_text!(name, "=", value).into());
         }
         for limit in [
-            format!("max-memory-size={max_memory_bytes}"),
+            weavon::ast::join_text!("max-memory-size=", max_memory_bytes),
             "max-memories=1".to_owned(),
             "max-tables=64".to_owned(),
-            format!("max-table-elements={max_table_elements}"),
-            format!("max-wasm-stack={MAX_WASM_STACK}"),
-            format!("timeout={}ms", timeout.as_millis()),
+            weavon::ast::join_text!("max-table-elements=", max_table_elements),
+            weavon::ast::join_text!("max-wasm-stack=", MAX_WASM_STACK),
+            weavon::ast::join_text!("timeout=", timeout.as_millis(), "ms"),
         ] {
             arguments.push("-W".into());
             arguments.push(limit.into());
         }
         arguments.push("--".into());
         arguments.push(file.into());
-        arguments.extend(args.iter().cloned());
+        arguments.push_all(args.iter().cloned());
         arguments
     }
 
@@ -579,9 +612,9 @@ mod wasm {
                 super::ENVIRONMENT_VARIABLES
                     .iter()
                     .filter(|name| !KEPT_VARIABLES.contains(name))
-                    .map(|name| (Text::from(*name), None)),
+                    .map(|name| (weavon::shared::text_from(name), None)),
             )
-            .collect()
+            .collect_vec()
     }
 
     /// Runs the filter in `wasmtime`. The guest gets no directory and only
@@ -646,7 +679,7 @@ fn start(
                 Some(interpreter) => {
                     return Err(failure(
                         label,
-                        format!("Could not find executable {interpreter}"),
+                        say!("Could not find executable {}", interpreter),
                     ));
                 }
                 None => Err(error),
@@ -669,9 +702,9 @@ fn start_script(
     context: &mut Context,
 ) -> std::io::Result<weavon::ProcessOutput> {
     context.check_program(&found.program)?;
-    let arguments: Vec<Text> = std::iter::once(Text::from(found.program.as_str()))
+    let arguments: Vec<Text> = std::iter::once(text_from(found.program.as_str()))
         .chain(args.iter().cloned())
-        .collect();
+        .collect_vec();
     context.host().run_process(program, &arguments, input)
 }
 
@@ -683,18 +716,19 @@ pub(crate) fn report_progress(context: &mut Context, message: LogMessage) {
     }
 }
 
-fn failure(label: &str, message: String) -> Error {
+fn failure(label: &str, message: String) -> BoxError {
     Error::Filter {
-        filter: label.into(),
-        message: message.into(),
+        filter: label.into_text(),
+        message: message.into_text(),
     }
+    .into()
 }
 
 /// The JSON form of the reader options that a filter gets in
 /// `PANDOC_READER_OPTIONS`, with the fields in the order of Pandoc. The
 /// `--typst-input` pairs come last first, as in Pandoc.
 fn reader_options_json(options: &ReaderOptions, typst_inputs: &[(Text, Text)]) -> String {
-    let mut extensions: Vec<&str> = options.extensions.iter().map(|e| e.name()).collect();
+    let mut extensions: Vec<&str> = options.extensions.iter().map(|e| e.name()).collect_vec();
     crate::info::sort_extensions(&mut extensions);
     let track_changes = match options.track_changes {
         TrackChanges::AcceptChanges => "accept-changes",
@@ -999,7 +1033,7 @@ mod tests {
              \"abbreviations\":[\"Dr.\",\"Mr.\"],\"default-image-extension\":\"\",\
              \"track-changes\":\"accept-changes\",\"strip-comments\":false,\"typst-inputs\":[]}"
         );
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--typst-input=b=1 --typst-input=a=2 --typst-input=b=3`.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--typst-input=b=1 --typst-input=a=2 --typst-input=b=3`.
         let pairs = [("b", "1"), ("a", "2"), ("b", "3")].map(|(k, v)| (k.into(), v.into()));
         assert!(
             reader_options_json(&options, &pairs)

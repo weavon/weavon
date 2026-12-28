@@ -8,27 +8,34 @@ use std::process::ExitCode;
 use weavon_ocr::backend::{OcrBackend, ReferenceBackend};
 use weavon_ocr::ctc::Dictionary;
 use weavon_ocr::error::{Failure, Result};
+use weavon_ocr::onnx::Device;
 use weavon_ocr::pack::{self, CheckedPack};
-use weavon_ocr::{read_page, selftest};
+use weavon_ocr::{read_batch, read_page, selftest};
 
 const USAGE: &str = "\
 Usage:
-  weavon-ocr --pack DIR [--lang TAG] < PAGE
-  weavon-ocr --runtime reference --dict FILE < PAGE
+  weavon-ocr --pack DIR [--lang TAG] [--device auto|cpu|metal|coreml] [--batch] < PAGE
+  weavon-ocr --runtime reference --dict FILE [--batch] < PAGE
   weavon-ocr pack-check DIR
   weavon-ocr pack-check FILE.wvpk --root-key HEX --index FILE --index-sig FILE
   weavon-ocr self-test
 
 PAGE is a one-page PDF file, a PNG image, a JPEG image or a binary PNM image.
 The program writes the page as Pandoc JSON. WEAVON_OCR_PAGE picks the page of
-a PDF file with more than one page.
+a PDF file with more than one page. --device overrides WEAVON_OCR_DEVICE.
+With --batch, give a scanned PDF or pages with little-endian u32 byte counts.
+The program writes one JSON document per line.
+The default is auto. An unavailable accelerator selects the CPU.
 
 Exit codes: 0 success, 2 usage, 3 input, 4 limit, 5 pack, 6 backend.";
 
 const MAX_INPUT_BYTES: u64 = 256 << 20;
 
 enum Command {
-    Read(Runtime),
+    Read {
+        runtime: Runtime,
+        batch: bool,
+    },
     PackCheck {
         path: PathBuf,
         signed: Option<[String; 3]>,
@@ -42,6 +49,7 @@ enum Runtime {
     Onnx {
         pack: PathBuf,
         language: Option<String>,
+        device: Option<Device>,
     },
     Reference(PathBuf),
 }
@@ -54,9 +62,14 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
     });
     let mut options: Vec<(String, String)> = Vec::new();
     let mut words = Vec::new();
+    let mut batch = false;
     while let Some(arg) = args.next() {
         let arg = arg?;
         match arg.as_str() {
+            "--batch" if !batch => {
+                batch = true;
+                continue;
+            }
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             _ => {}
@@ -80,6 +93,7 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
             "pack",
             "dict",
             "lang",
+            "device",
             "root-key",
             "index",
             "index-sig",
@@ -99,12 +113,17 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
             .position(|(known, _)| known == name)
             .map(|index| options.remove(index).1)
     };
+    if batch && !words.is_empty() {
+        return Err(usage("Use --batch when you read pages.".to_owned()));
+    }
     let command = match words.as_slice() {
-        [] => Command::Read(
-            match (take("runtime").as_deref(), take("pack"), take("dict")) {
+        [] => Command::Read {
+            batch,
+            runtime: match (take("runtime").as_deref(), take("pack"), take("dict")) {
                 (None | Some("onnx"), Some(pack), None) => Runtime::Onnx {
                     pack: pack.into(),
                     language: take("lang"),
+                    device: device_option(take("device"))?,
                 },
                 (Some("reference"), None, Some(dict)) => Runtime::Reference(dict.into()),
                 _ => {
@@ -113,7 +132,7 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
                     ));
                 }
             },
-        ),
+        },
         [word, path] if word == "pack-check" => {
             let signed = match (take("root-key"), take("index"), take("index-sig")) {
                 (Some(key), Some(index), Some(signature)) => Some([key, index, signature]),
@@ -135,6 +154,21 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
     match options.first() {
         Some((name, _)) => Err(usage(format!("The option --{name} does not apply here."))),
         None => Ok(command),
+    }
+}
+
+fn device_option(option: Option<String>) -> Result<Option<Device>> {
+    let value = match option {
+        Some(value) => value,
+        None => match std::env::var("WEAVON_OCR_DEVICE") {
+            Ok(value) => value,
+            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(_) => return Err(Failure::Usage("WEAVON_OCR_DEVICE is not UTF-8.".to_owned())),
+        },
+    };
+    match value.as_str() {
+        "auto" => Ok(None),
+        name => name.parse().map(Some).map_err(Failure::Usage),
     }
 }
 
@@ -202,11 +236,25 @@ fn run() -> Result<()> {
             };
             print(&summary(&checked))
         }
-        Command::Read(runtime) => {
-            let page = page_number()?;
+        Command::Read { runtime, batch } => {
+            let page = if batch { 1 } else { page_number()? };
             let mut backend: Box<dyn OcrBackend> = match runtime {
-                Runtime::Onnx { pack, language } => {
-                    Box::new(pack::check_dir(&pack)?.backend(language.as_deref())?)
+                Runtime::Onnx {
+                    pack,
+                    language,
+                    device,
+                } => {
+                    let backend =
+                        pack::check_dir(&pack)?.backend_on(language.as_deref(), device)?;
+                    if let Some(requested) = device
+                        && requested != backend.device()
+                    {
+                        eprintln!(
+                            "weavon-ocr: {} is unavailable. Using the CPU.",
+                            requested.name()
+                        );
+                    }
+                    Box::new(backend)
                 }
                 Runtime::Reference(path) => {
                     let bytes = std::fs::read(&path)
@@ -216,7 +264,13 @@ fn run() -> Result<()> {
                     Box::new(ReferenceBackend::new(dictionary))
                 }
             };
-            let document = read_page(&read_input()?, page, backend.as_mut())?;
+            let input = read_input()?;
+            if batch {
+                return read_batch(&input, backend.as_mut(), |doc| {
+                    print(&weavon_ast::json::to_json(&doc))
+                });
+            }
+            let document = read_page(&input, page, backend.as_mut())?;
             print(&weavon_ast::json::to_json(&document))
         }
     }

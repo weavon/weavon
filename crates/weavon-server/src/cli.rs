@@ -1,4 +1,5 @@
 use std::fmt;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::ServerConfig;
 
@@ -42,6 +43,7 @@ enum OptionValue<'a> {
     Port(&'a str),
     Timeout(&'a str),
     Host(&'a str),
+    Ui(&'a str),
     MaxMemory(&'a str),
     CorsAllowOrigin(&'a str),
     Help,
@@ -55,6 +57,7 @@ fn long_option(name: &str, native: bool) -> Option<&'static str> {
         "timeout",
         "host",
         "bind",
+        "ui",
         "max-memory",
         "cors-allow-origin",
         "help",
@@ -78,11 +81,13 @@ fn push_option<'a>(
     options: &mut Vec<OptionValue<'a>>,
     errors: &mut String,
 ) {
-    let value = match name {
-        "port" | "timeout" | "host" | "bind" | "max-memory" | "cors-allow-origin" => {
+    let value = weavon_ast::match_name! { name,
+        "port" | "timeout" | "host" | "bind" | "ui" | "max-memory" | "cors-allow-origin" => {
             let Some(value) = attached.or_else(|| args.next()) else {
                 let argument = if matches!(name, "host" | "bind") {
                     "ADDR"
+                } else if name == "ui" {
+                    "DIR"
                 } else if name == "max-memory" {
                     "MIB"
                 } else if name == "cors-allow-origin" {
@@ -90,19 +95,22 @@ fn push_option<'a>(
                 } else {
                     "NUMBER"
                 };
-                errors.push_str(&format!(
-                    "option `{spelling}' requires an argument {argument}\n"
+                errors.push_str(&say!(
+                    "option `{}' requires an argument {}\n",
+                    spelling,
+                    argument
                 ));
                 return;
             };
-            match name {
+            weavon_ast::match_name! { name,
+                "ui" => OptionValue::Ui(value),
                 "port" => OptionValue::Port(value),
                 "timeout" => OptionValue::Timeout(value),
                 "max-memory" => OptionValue::MaxMemory(value),
                 "cors-allow-origin" => OptionValue::CorsAllowOrigin(value),
                 _ => OptionValue::Host(value),
             }
-        }
+        },
         _ => {
             if attached.is_some() {
                 errors.push_str(&weavon_data::concat3(
@@ -176,16 +184,16 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                     'h' => "help",
                     'v' => "version",
                     _ => {
-                        errors.push_str(&format!("Unknown option: -{key}\n"));
+                        errors.push_str(&weavon_ast::join_text!("Unknown option: -", key, "\n"));
                         continue;
                     }
                 };
                 let takes_value = matches!(key, 'p' | 't');
-                let attached = &short[index + key.len_utf8()..];
+                let attached = short.at(index + key.len_utf8()..);
                 let attached = (takes_value && !attached.is_empty()).then_some(attached);
                 push_option(
                     option,
-                    &format!("-{key}"),
+                    &weavon_ast::join_text!("-", key),
                     attached,
                     &mut args,
                     &mut options,
@@ -205,9 +213,10 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
         return Err(ServerArgError(errors));
     }
     if !positionals.is_empty() {
-        return Err(ServerArgError(format!(
-            "Unknown arguments: {}\n",
-            positionals.join(" ")
+        return Err(ServerArgError(weavon_ast::join_text!(
+            "Unknown arguments: ",
+            positionals.join(" "),
+            "\n"
         )));
     }
 
@@ -232,24 +241,34 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                 return Ok(ServerCliAction::Help(help));
             }
             OptionValue::Version => {
-                return Ok(ServerCliAction::Version(format!(
-                    "weavon {} (compatible with Pandoc {})\nFeatures: +server\n",
+                return Ok(ServerCliAction::Version(weavon_ast::join_text!(
+                    "weavon ",
                     weavon::WEAVON_VERSION,
+                    " (compatible with Pandoc ",
                     weavon::PANDOC_VERSION,
+                    ")\nFeatures: +server\n"
                 )));
             }
             OptionValue::Port(value) => config.port = number(value)?,
             OptionValue::Timeout(value) => config.timeout_secs = number(value)?,
             OptionValue::MaxMemory(value) => {
                 let limit = weavon::memory::MemoryLimit::parse_mib(value)
-                    .map_err(|message| ServerArgError(format!("{message}\n")))?;
+                    .map_err(|message| ServerArgError(weavon_ast::join_text!(message, "\n")))?;
                 config.max_memory = Some(limit);
+            }
+            OptionValue::Ui(value) => {
+                let Some(dir) = std::fs::canonicalize(value).ok().filter(|dir| dir.is_dir()) else {
+                    return Err(ServerArgError(
+                        "The --ui option requires an existing directory.\n".into(),
+                    ));
+                };
+                config.ui = Some(dir);
             }
             OptionValue::Host(value) => {
                 let value = value.trim();
                 if value.is_empty() {
                     return Err(ServerArgError(
-                        "option `--host' requires an address, for example 127.0.0.1 or 0.0.0.0\n"
+                        cold!("option `--host' requires an address, for example 127.0.0.1 or 0.0.0.0\n")
                             .into(),
                     ));
                 }
@@ -258,15 +277,16 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
             OptionValue::CorsAllowOrigin(value) => {
                 if value.trim().is_empty() {
                     return Err(ServerArgError(
-                        "option `--cors-allow-origin' requires an origin, for example https://app.example or *\n"
+                        cold!("option `--cors-allow-origin' requires an origin, for example https://app.example or *\n")
                             .into(),
                     ));
                 }
                 for entry in value.split(',') {
                     let origin = entry.trim();
                     if !crate::http::is_valid_cors_origin(origin) {
-                        return Err(ServerArgError(format!(
-                            "Invalid origin `{origin}' for `--cors-allow-origin'. Use an http:// or https:// origin, or *.\n"
+                        return Err(ServerArgError(say!(
+                            "Invalid origin `{}' for `--cors-allow-origin'. Use an http:// or https:// origin, or *.\n",
+                            origin
                         )));
                     }
                     config.cors_allow_origins.push(origin.into());

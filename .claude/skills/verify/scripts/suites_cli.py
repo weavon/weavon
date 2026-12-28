@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from pathlib import Path
 from typing import Any
 
-from verify_lib import SAMPLE_MD, SAMPLE_MD_V2, SuiteRecorder, run_cmd
+from verify_lib import SAMPLE_MD, SAMPLE_MD_V2, SuiteRecorder, render_pages, run_cmd
 
 
 def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path) -> dict[str, Any]:
@@ -44,17 +45,21 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
     pandoc_link.symlink_to(bin_path)
     pv = run_cmd([str(pandoc_link), "--version"])
     pc = run_cmd([str(pandoc_link), "-f", "markdown", "-t", "html"], stdin_text="*compat*\n")
+    help_texts = [run_cmd([str(bin_path), flag]) for flag in ("--help", "--help-all")]
+    help_versions = [set(re.findall(r"(?i)\bpandoc (\d+\.\d+)", h.stdout)) for h in help_texts]
     ev_pv = rec.save_text("pandoc-compat.txt", pv.stdout + "\n---\n" + pc.stdout)
     ok = (
         pv.returncode == 0
-        and pv.stdout.startswith("pandoc 3.14\n")
+        and pv.stdout.startswith("pandoc 3.15\n")
+        and all(h.returncode == 0 for h in help_texts)
+        and help_versions == [{"3.15"}, {"3.15"}]
         and pc.returncode == 0
         and pc.stdout.strip() == "<p><em>compat</em></p>"
     )
     rec.check(
         "compat-pandoc-argv0",
         ok,
-        f"version_first_line={pv.stdout.splitlines()[0] if pv.stdout else ''!r}, html={pc.stdout.strip()!r}",
+        f"version_first_line={pv.stdout.splitlines()[0] if pv.stdout else ''!r}, help_versions={help_versions}, html={pc.stdout.strip()!r}",
         command="pandoc --version && printf '*compat*\\n' | pandoc -f markdown -t html",
         evidence=[ev_pv],
     )
@@ -78,6 +83,19 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         f"clean_exit={lc.returncode}, bad_exit={lb.returncode}, codes={codes}",
         command="weavon lint --diagnostics json --fail-on warning",
         evidence=[ev_lint],
+    )
+
+    skipped = rec.work_dir / "skipped.md"
+    skipped.write_text("# Top\n\n### Skipped\n", encoding="utf-8")
+    kc = run_cmd([str(bin_path), "check", str(sample), "--checks", "lint,injection", "--fail-on", "any"])
+    kb = run_cmd([str(bin_path), "check", str(skipped), "--checks", "lint", "--fail-on", "any", "--format", "json"])
+    check_codes = [f["code"] for f in json.loads(kb.stdout)] if kb.stdout.startswith("[") else []
+    rec.check(
+        "check-clean-and-findings",
+        kc.returncode == 0 and kb.returncode == 1 and check_codes == ["W001"],
+        f"clean_exit={kc.returncode}, bad_exit={kb.returncode}, codes={check_codes}",
+        command="weavon check skipped.md --checks lint --fail-on any --format json",
+        evidence=[rec.save_text("check.json", kb.stdout)],
     )
 
     rf = run_cmd([str(bin_path), "fmt"], stdin_text="#  Title\n\n*   one\n*   two\n")
@@ -291,6 +309,17 @@ def suite_pdf(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         command="weavon sample.md --pdf-watermark=DRAFT --pdf-bates=EX-0001 --pdf-standard=pdfua-1 --pdf-check=pdfua-1 -o stamped-ua1.pdf",
         evidence=[ev3],
     )
+
+    for name, pdf in (("basic", pdf_basic), ("stamped-ua1", pdf_ua1)):
+        pages, pngs, note = render_pages(rec, pdf, name)
+        ink = [sum(value < 128 for value in page.pixels) for page in pages]
+        rec.check(
+            f"render-{name}",
+            bool(pngs) and all(ink),
+            f"pages={len(pages)}, dark_pixels={ink} {note}",
+            command=f"pdftoppm -r 100 -png {pdf.name} {name}",
+            evidence=pngs,
+        )
 
     pdf_compat = rec.work_dir / "compat.pdf"
     r4 = run_cmd(

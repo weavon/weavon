@@ -4,12 +4,16 @@ use std::ops::Range;
 use weavon_archive::xml::{first_invalid_xml_char, is_valid_xml_char};
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
-const WORD_URIS: [&str; 2] = [
-    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-    "http://purl.oclc.org/ooxml/wordprocessingml/main",
-];
+use super::output::{concat_parts, push_u64};
+
+pub(super) const WORD_URI: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const STRICT_WORD_URI: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const WORD_2010_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+
+/// The largest `w:id` that an edit writes. Office reads the `ST_DecimalNumber`
+/// of a `w:id` as an `xsd:int`, a signed 32-bit number (MS-OE376).
+pub(super) const MAX_ANNOTATION_ID: u32 = 0x7FFF_FFFF;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Namespace {
@@ -22,7 +26,7 @@ enum Namespace {
 impl Namespace {
     fn of_uri(uri: &str) -> Self {
         match uri {
-            _ if WORD_URIS.contains(&uri) => Namespace::Word,
+            WORD_URI | STRICT_WORD_URI => Namespace::Word,
             COMPATIBILITY_URI => Namespace::Compatibility,
             WORD_2010_URI => Namespace::Word2010,
             _ => Namespace::Other,
@@ -74,9 +78,95 @@ pub(super) struct Node {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct PartTree {
     pub(super) nodes: Vec<Node>,
+    pub(super) annotation_ids: Vec<u32>,
+    pub(super) strict: bool,
+    scopes: Vec<Scope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Scope {
+    start: usize,
+    end: usize,
+    parent: Option<usize>,
+    declarations: Vec<(String, String)>,
+}
+
+pub(super) struct WordPrefix {
+    pub(super) prefix: String,
+    pub(super) declaration: String,
 }
 
 impl PartTree {
+    pub(super) fn word_prefix(&self, at: usize, preferred: &str) -> WordPrefix {
+        let bindings = self.bindings(at);
+        let resolve = |prefix: &str| {
+            bindings
+                .iter()
+                .rev()
+                .find(|(p, _)| *p == prefix)
+                .map(|pair| pair.1)
+        };
+        let preferred = preferred.trim_end_matches(':');
+        let uri = match resolve(preferred) {
+            Some(uri @ (WORD_URI | STRICT_WORD_URI)) => uri,
+            _ if self.strict => STRICT_WORD_URI,
+            _ => WORD_URI,
+        };
+        let bound = std::iter::once(preferred)
+            .chain(
+                bindings
+                    .iter()
+                    .rev()
+                    .filter(|pair| pair.1 == uri)
+                    .map(|pair| pair.0),
+            )
+            .find(|p| !p.is_empty() && resolve(p) == Some(uri));
+        match bound {
+            Some(prefix) => WordPrefix {
+                prefix: concat_parts(&[prefix, ":"]),
+                declaration: String::new(),
+            },
+            None => {
+                let mut prefix = "w".to_owned();
+                let mut number = 0u64;
+                while resolve(&prefix).is_some() {
+                    number += 1;
+                    prefix.clear();
+                    prefix.push('w');
+                    push_u64(&mut prefix, number);
+                }
+                let declaration = concat_parts(&[" xmlns:", &prefix, "=\"", uri, "\""]);
+                prefix.push(':');
+                WordPrefix {
+                    declaration,
+                    prefix,
+                }
+            }
+        }
+    }
+
+    pub(super) fn bindings(&self, at: usize) -> Vec<(&str, &str)> {
+        let mut next = self
+            .scopes
+            .partition_point(|scope| scope.start < at)
+            .checked_sub(1);
+        let mut result = Vec::new();
+        while let Some(scope) = next.and_then(|idx| self.scopes.get(idx)) {
+            if at < scope.end {
+                result.extend(
+                    scope
+                        .declarations
+                        .iter()
+                        .rev()
+                        .map(|(p, uri)| (p.as_str(), uri.as_str())),
+                );
+            }
+            next = scope.parent;
+        }
+        result.reverse();
+        result
+    }
+
     pub(super) fn paragraphs(&self) -> impl Iterator<Item = &Node> {
         self.nodes
             .iter()
@@ -107,6 +197,7 @@ struct Open<'s> {
     start: usize,
     start_tag_end: usize,
     bindings: usize,
+    scope: Option<usize>,
     node: Option<usize>,
     skipped: bool,
 }
@@ -117,7 +208,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
         detail: "the bytes are not UTF-8",
     })?;
     if let Some((at, _)) = first_invalid_xml_char(source) {
-        return Err(fault(at, "the character is not allowed in XML 1.0"));
+        return Err(fault_cold(at, crate::cold::SCAN_INVALID_CHAR));
     }
     let mut tree = PartTree::default();
     let mut stack: Vec<Open<'_>> = Vec::new();
@@ -139,12 +230,42 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
             Kind::Eof => break,
             Kind::Start | Kind::Empty => {
                 if outside && root_seen {
-                    return Err(fault(start, "the part has a second root element"));
+                    return Err(fault_cold(start, crate::cold::SCAN_SECOND_ROOT));
                 }
                 root_seen = true;
                 let (qname, _) = xml_scan::split_name(body);
                 let outer = bindings.len();
                 let attributes = bind(body, body_start, qname, &mut bindings)?;
+                let mut scope = stack.last().and_then(|open| open.scope);
+                if bindings.len() > outer {
+                    tree.scopes.push(Scope {
+                        start,
+                        end,
+                        parent: scope,
+                        declarations: bindings
+                            .get(outer..)
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|(p, uri)| ((*p).to_owned(), uri.to_string()))
+                            .collect(),
+                    });
+                    scope = Some(tree.scopes.len() - 1);
+                }
+                tree.strict |= bindings
+                    .get(outer..)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(_, uri)| uri == STRICT_WORD_URI);
+                tree.annotation_ids.extend(
+                    attributes
+                        .iter()
+                        .filter(|attribute| {
+                            attribute.name.contains(':')
+                                && resolve(&bindings, attribute.name) == (Namespace::Word, "id")
+                        })
+                        .filter_map(|attribute| attribute.value.parse::<u32>().ok())
+                        .filter(|&id| id <= MAX_ANNOTATION_ID),
+                );
                 let (namespace, local) = resolve(&bindings, qname);
                 let skipped = matches!(
                     (namespace, local),
@@ -181,6 +302,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     start,
                     start_tag_end: end,
                     bindings: outer,
+                    scope,
                     node,
                     skipped,
                 };
@@ -195,21 +317,18 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                 let open = match stack.pop() {
                     Some(open) if open.name == name => open,
                     Some(_) => {
-                        return Err(fault(start, "the end tag does not match the start tag"));
+                        return Err(fault_cold(start, crate::cold::SCAN_END_MISMATCH));
                     }
-                    None => return Err(fault(start, "the end tag has no start tag")),
+                    None => return Err(fault_cold(start, crate::cold::SCAN_END_NO_START)),
                 };
                 close(&mut tree, &mut bindings, &mut skip_depth, open, start..end);
             }
             Kind::Text => check_text(body, start, outside)?,
             Kind::Reference if outside || reference(body).is_none() => {
-                return Err(fault(start, "the reference is not valid here"));
+                return Err(fault_cold(start, crate::cold::SCAN_INVALID_REF));
             }
             Kind::CData if outside => {
-                return Err(fault(
-                    start,
-                    "the part has character data outside the root element",
-                ));
+                return Err(fault_cold(start, crate::cold::SCAN_CDATA_OUTSIDE));
             }
             Kind::Reference
             | Kind::CData
@@ -220,24 +339,21 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
         }
     }
     match stack.last() {
-        Some(open) => Err(fault(open.start, "the element does not end in the part")),
-        None if !root_seen => Err(fault(0, "the part has no root element")),
+        Some(open) => Err(fault_cold(open.start, crate::cold::SCAN_UNCLOSED_ELEM)),
+        None if !root_seen => Err(fault_cold(0, crate::cold::SCAN_NO_ROOT)),
         None => Ok(tree),
     }
 }
 
 fn check_text(text: &str, start: usize, outside: bool) -> Result<(), ScanError> {
     if let Some(at) = text.find('&') {
-        return Err(fault(start + at, "the & does not start a reference"));
+        return Err(fault_cold(start + at, crate::cold::SCAN_STRAY_AMP));
     }
     if let Some(at) = text.find("]]>") {
-        return Err(fault(
-            start + at,
-            "the text has ]]> outside a CDATA section",
-        ));
+        return Err(fault_cold(start + at, crate::cold::SCAN_CDATA_CLOSE));
     }
     if outside && !text.bytes().all(xml_scan::is_space) {
-        return Err(fault(start, "the part has text outside the root element"));
+        return Err(fault_cold(start, crate::cold::SCAN_TEXT_OUTSIDE));
     }
     Ok(())
 }
@@ -249,6 +365,11 @@ fn close(
     open: Open<'_>,
     end_tag: Range<usize>,
 ) {
+    if bindings.len() > open.bindings
+        && let Some(scope) = open.scope.and_then(|idx| tree.scopes.get_mut(idx))
+    {
+        scope.end = end_tag.end;
+    }
     bindings.truncate(open.bindings);
     *skip_depth = skip_depth.saturating_sub(usize::from(open.skipped));
     if let Some(node) = open.node.and_then(|node| tree.nodes.get_mut(node)) {
@@ -257,8 +378,13 @@ fn close(
     }
 }
 
-fn fault(offset: usize, detail: &'static str) -> ScanError {
-    ScanError { offset, detail }
+#[cold]
+#[inline(never)]
+fn fault_cold(offset: usize, slot: usize) -> ScanError {
+    ScanError {
+        offset,
+        detail: crate::cold::get(slot),
+    }
 }
 
 struct Attr<'s> {
@@ -277,7 +403,7 @@ fn bind<'s>(
     let mut others = Vec::new();
     while let Some(attribute) = attributes
         .read()
-        .map_err(|error| fault(body_start + error.at, "the attribute is not valid"))?
+        .map_err(|error| fault_cold(body_start + error.at, crate::cold::SCAN_INVALID_ATTR))?
     {
         let after_name = attribute.at + attribute.name.len();
         let quote = body
@@ -286,7 +412,7 @@ fn bind<'s>(
             .unwrap_or_default();
         let value_start = body_start + after_name + quote + 1;
         let value = decode(attribute.value)
-            .ok_or_else(|| fault(value_start, "the attribute value is not valid"))?;
+            .ok_or_else(|| fault_cold(value_start, crate::cold::SCAN_INVALID_ATTR_VAL))?;
         match attribute.name.split_once(':') {
             None if attribute.name == "xmlns" => bindings.push(("", value)),
             Some(("xmlns", prefix)) => bindings.push((prefix, value)),

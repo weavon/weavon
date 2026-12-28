@@ -1,16 +1,23 @@
 //! The conversion: read the inputs, call the reader, change the document,
 //! call the writer and write the output.
 
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 mod ast_cache;
 pub(crate) mod clipper;
 mod depfile;
 mod input;
+mod join;
 mod metadata;
 pub(crate) mod native_steps;
-mod office_fonts;
 mod output;
 mod pdf_output;
 mod pipeline;
+mod plugin;
+mod read_policy;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
@@ -24,17 +31,25 @@ pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]
 pub(crate) use depfile::active as active_depfile;
-pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
+pub(crate) use input::{
+    check_utf8, input_files, native_format_spec, read_stdin_limited, utf8_decoding_error,
+};
 pub use input::{decode, expand_tabs};
+pub use join::JoinInputs;
+pub(crate) use join::image_document;
 pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
 pub(crate) use output::replace_atomically;
 pub(crate) use pipeline::apply_filters;
-pub(crate) use resources::read_syntax_definition_paths;
+pub(crate) use read_policy::{build_read_policy, local_candidates};
 pub use resources::{
     SandboxHost, check_highlight_style, data_file, data_path, print_highlight_style,
     resource_candidates,
+};
+pub(crate) use resources::{
+    caller_font_files, doc_has_classified_code, read_outside_as_missing,
+    read_syntax_definition_paths, resource_name,
 };
 pub(crate) use tracks::outputs;
 pub use tracks::{OutputFile, Step};
@@ -45,12 +60,12 @@ pub(crate) use weavon::formats::is_http_url;
 use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::Path;
 
+use crate::envelope::{Facts, scan_reads};
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
-use weavon::revision::Sha256Digest;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
-    ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
+    ReaderOptions, Stage, Verbosity, WrapOption, WriterOptions, formats,
 };
 
 use crate::lua::ScriptKind;
@@ -60,8 +75,8 @@ use crate::subsystem::Subsystem;
 use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use ast_cache::read_cached_document;
 use input::{
-    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files,
-    read_inputs, reader_options,
+    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_path, read_inputs,
+    reader_options,
 };
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
@@ -86,21 +101,26 @@ const KEPT_LAYOUT_BYTES: usize = 1 << 20;
 /// Returns the error of Pandoc for a failed write of a file. The system
 /// refuses to open a folder for a write, so GHC gives the system text
 /// `Is a directory`; for a read, GHC gives its own text `is a directory`.
-fn write_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
+fn write_error(path: &str, operation: &str, error: &std::io::Error) -> BoxError {
     if error.kind() == std::io::ErrorKind::IsADirectory
         || (cfg!(windows) && Path::new(path).is_dir())
     {
-        Error::Io(
-            weavon_data::concat4(
+        let name = crate::display_path(path);
+        let path = name.as_ref();
+        Error::file(
+            path,
+            weavon::error::FileFailure::Output,
+            &std::io::ErrorKind::IsADirectory.into(),
+            say!(
+                "{}: {}: inappropriate type (Is a directory)",
                 path,
-                ": ",
-                operation,
-                ": inappropriate type (Is a directory)",
+                operation
             )
-            .into(),
+            .into_text(),
         )
+        .into()
     } else {
-        io_error(path, operation, error)
+        io_error(path, operation, error).into()
     }
 }
 
@@ -120,14 +140,14 @@ fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
                     matches!(inlines[i], Inline::SoftBreak)
                         && i > 0
                         && inlines.get(i + 1).is_some_and(|next| {
-                            wide(text(&inlines[i - 1]).chars().next_back())
+                            wide(text(inlines.at(i - 1)).chars().next_back())
                                 && wide(text(next).chars().next())
                         })
                 })
-                .collect();
+                .collect_vec();
             let mut index = 0;
             inlines.retain(|_| {
-                let keep = !remove[index];
+                let keep = !remove.copy_at(index);
                 index += 1;
                 keep
             });
@@ -201,7 +221,7 @@ fn writer_options(settings: &Settings, extensions: weavon::Extensions) -> Writer
     options.wrap_text = settings.wrap;
     options.columns = settings.columns;
     options.email_obfuscation = settings.email_obfuscation;
-    options.identifier_prefix = settings.identifier_prefix.as_str().into();
+    options.identifier_prefix = settings.identifier_prefix.as_str().into_text();
     options.cite_method = settings.cite_method;
     options.html_q_tags = settings.html_q_tags;
     options.slide_level = settings.slide_level;
@@ -210,25 +230,25 @@ fn writer_options(settings: &Settings, extensions: weavon::Extensions) -> Writer
         "default" => HighlightMethod::Default,
         "idiomatic" => HighlightMethod::Idiomatic,
         "none" => HighlightMethod::None,
-        style => HighlightMethod::Style(style.into()),
+        style => HighlightMethod::Style(style.into_text()),
     };
     options.listings = settings.syntax_highlighting == "idiomatic";
     options.highlight_style = match settings.syntax_highlighting.as_str() {
         "none" | "idiomatic" => None,
-        "default" => Some("pygments".into()),
-        style => Some(style.into()),
+        "default" => Some("pygments".into_text()),
+        style => Some(style.into_text()),
     };
     options.setext_headers = settings.setext_headings;
     options.list_tables = settings.list_tables;
-    options.epub_subdirectory = settings.epub_subdirectory.as_str().into();
+    options.epub_subdirectory = settings.epub_subdirectory.as_str().into_text();
     options.epub_fonts = settings
         .epub_fonts
         .iter()
-        .map(|s| s.as_str().into())
-        .collect();
+        .map(|s| s.as_str().into_text())
+        .collect_vec();
     options.epub_title_page = settings.epub_title_page;
     options.split_level = settings.split_level;
-    options.chunk_template = settings.chunk_template.as_str().into();
+    options.chunk_template = settings.chunk_template.as_str().into_text();
     options.toc_depth = settings.toc_depth;
     options.reference_doc = settings.reference_doc.as_deref().map(Into::into);
     options.reference_location = settings.reference_location;
@@ -257,7 +277,7 @@ pub fn log_text(messages: &[LogMessage]) -> String {
 /// Returns the folders of the image check of `--loss-report`: the resource
 /// path, then the folder of the first input file.
 fn media_dirs(settings: &Settings, inputs: &[String]) -> Vec<String> {
-    let mut dirs: Vec<String> = settings.resource_path.iter().cloned().collect();
+    let mut dirs: Vec<String> = settings.resource_path.iter().cloned().collect_vec();
     if let Some(input) = inputs
         .first()
         .filter(|input| *input != "-" && !is_http_url(input))
@@ -315,34 +335,29 @@ fn is_binary_format(name: &str) -> bool {
 
 #[cold]
 #[inline(never)]
-fn terminal_output_error(format: &str) -> Error {
-    Error::App(
-        weavon_data::concat3(
-            "Cannot write ",
-            format,
-            " output to terminal.\n\
+fn terminal_output_error(format: &str) -> BoxError {
+    app_err!(
+        "Cannot write {} output to terminal.\n\
          Specify an output file using the -o option, or use '-o -' to force output to stdout.",
-        )
-        .into(),
+        format
     )
 }
 
 /// Runs the conversion with the settings and the input files of the command
 /// line. The conversion runs on its own thread with the stack that the
 /// nesting limit of the program needs, so the stack of the caller is safe.
-pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
+pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
     std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || run_with(settings, positional, RunHooks::default()))
         .map_err(|error| {
-            Error::ShouldNeverHappen(format!("The conversion thread: {error}").into())
+            Error::ShouldNeverHappen(say!("The conversion thread: {}", display: error).into())
         })?
         .join()
         .unwrap_or_else(|_| {
-            Err(Error::ShouldNeverHappen(
-                "The conversion thread stopped.".into(),
-            ))
-        })
+            Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())
+        })?;
+    Ok(())
 }
 
 /// Runs the one native conversion of a `weavon` process under its memory
@@ -350,10 +365,14 @@ pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
 pub(crate) fn run_native(settings: Box<Settings>, positional: Vec<String>) -> Result<i32> {
     let inputs = input_files(&settings, positional.clone());
     let progress = crate::terminal::convert_progress(&settings, &inputs);
-    let result = match crate::memory::limit_conversion(settings.native.max_memory)? {
-        Some(code) => Ok(code),
-        None => run_once(*settings, positional).map(|()| 0),
-    };
+    let result =
+        match crate::memory::limit_conversion(settings.native.max_memory, settings.native.json)? {
+            Some(code) => Ok(code),
+            None if crate::subcommands::check::preflight::wants_png(&settings) => {
+                crate::subcommands::check::preflight::png(*settings, positional)
+            }
+            None => run_once(*settings, positional).map(|()| 0),
+        };
     if let Some(progress) = progress {
         progress.finish(matches!(result, Ok(0)));
     }
@@ -390,6 +409,7 @@ pub(crate) type PostProcessHook<'a> = &'a mut dyn FnMut(&mut Pandoc, &mut Contex
 /// The extra parts of a run for the native subcommands `build` and `watch`.
 #[derive(Default)]
 pub(crate) struct RunHooks<'a> {
+    pub preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it, after the filters and the
     /// native steps.
     pub capture: Option<&'a mut Option<Pandoc>>,
@@ -410,7 +430,7 @@ pub(crate) struct RunHooks<'a> {
     pub loss_report: Option<&'a mut Option<weavon::audit::LossReport>>,
     /// Collects all structured diagnostics emitted during conversion (used by
     /// `weavon check`).
-    pub diagnostics: Option<&'a mut Vec<weavon::Diagnostic>>,
+    pub diagnostics: Option<(&'a mut Vec<weavon::Diagnostic>, &'a mut weavon::SourceMap)>,
     /// Optional content-addressed persistent build cache (used by `weavon build`).
     pub persistent_cache: Option<std::sync::Arc<weavon::cache::PersistentCache>>,
     /// Optional composite SHA-256 hash of build-level dependencies (config, CSS,
@@ -421,13 +441,14 @@ pub(crate) struct RunHooks<'a> {
 /// What [`convert`] collects for the caller besides the output.
 #[derive(Default)]
 struct Captures<'a> {
+    preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it.
     doc: Option<&'a mut Option<Pandoc>>,
     /// Gets the loss events of the reader and the document tree, and the
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
     shared: Option<&'a mut pipeline::SharedRead>,
-    input_digest: Option<&'a mut Option<Sha256Digest>>,
+    envelope_facts: Option<&'a mut Option<Facts>>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -452,6 +473,7 @@ pub(crate) fn run_with(
     hooks: RunHooks<'_>,
 ) -> Result<()> {
     let RunHooks {
+        preloaded,
         capture,
         post_process,
         output,
@@ -467,7 +489,7 @@ pub(crate) fn run_with(
         .clone()
         .unwrap_or_else(crate::default_user_data_dir);
     if settings.dump_args {
-        return dump_args(settings.output_file.as_deref(), positional);
+        return dump_args(&settings, positional);
     }
     let inputs = input_files(&settings, positional);
     targets::check(&settings, &inputs)?;
@@ -475,10 +497,17 @@ pub(crate) fn run_with(
 
     let mut context = new_context(&settings, &inputs, &data_dir, host);
 
-    let can_stream_json = output.is_none()
+    let can_stream_json = !settings.native.json.enabled()
+        && output.is_none()
         && settings.native.outputs.is_empty()
         && rule.is_none()
-        && !settings.native.envelope;
+        && !settings.native.envelope
+        && !(settings.native.mode.is_native()
+            && settings
+                .output_file
+                .as_deref()
+                .is_none_or(|path| path == "-")
+            && std::io::stdout().is_terminal());
     // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
@@ -502,12 +531,13 @@ pub(crate) fn run_with(
     }
     let mut loss = LossCapture::default();
     let mut single = pipeline::SharedRead::single(&context);
-    let mut input_digest = None;
+    let mut envelope_facts = None;
     let captures = Captures {
+        preloaded,
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
-        input_digest: settings.native.envelope.then_some(&mut input_digest),
+        envelope_facts: settings.native.envelope.then_some(&mut envelope_facts),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -530,7 +560,7 @@ pub(crate) fn run_with(
                 &data_dir,
                 context,
                 process_exits,
-                captures.input_digest,
+                captures.envelope_facts,
             )
         }
     };
@@ -538,6 +568,15 @@ pub(crate) fn run_with(
         Some(rule) => rule.run(&settings, &mut context, convert),
         None => convert(&mut context),
     };
+    if result.is_ok()
+        && settings.native.json.enabled()
+        && context
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
+    {
+        return Err(weavon::Error::ocr_pack_missing().into());
+    }
     if result.is_ok()
         && let Some(format) = loss_format
     {
@@ -547,14 +586,11 @@ pub(crate) fn run_with(
             None => emit_loss_report(&report, format, &settings.native)?,
         }
     }
-    if let Some(slot) = diagnostics {
-        slot.extend(context.diagnostics().iter().cloned());
-    }
     match result {
         Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
             let enveloped = if settings.native.envelope {
-                output::envelope(converted, input_digest, &inputs)
+                output::envelope(converted, envelope_facts, &inputs)
             } else {
                 Ok(converted)
             };
@@ -562,21 +598,23 @@ pub(crate) fn run_with(
             let finalized = enveloped.and_then(|converted| {
                 finalize_log_and_warnings(&settings, &context).map(|()| converted)
             });
-            if settings.native.mode.is_native() {
+            if settings.native.mode.is_native() && !settings.native.json.enabled() {
                 native_steps::print_diagnostics(
                     &settings.native,
                     &context,
-                    finalized.as_ref().err(),
+                    finalized.as_ref().err().map(|error| &**error),
                 );
-            } else if context.state.verbosity >= Verbosity::Warning {
+            } else if settings.native.mode.is_compat()
+                && context.state.verbosity >= Verbosity::Warning
+            {
                 // Missing glyphs in the embedded PDF engine must never be
                 // silent, even in Pandoc-compat mode.
-                let missing: Vec<_> = context
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
-                    .cloned()
-                    .collect();
+                let mut missing = Vec::new();
+                for diagnostic in context.diagnostics() {
+                    if diagnostic.code == "W_PDF_GLYPH_MISSING" {
+                        missing.push(diagnostic.clone());
+                    }
+                }
                 if !missing.is_empty() {
                     let text = weavon::render_terminal(
                         &missing,
@@ -587,8 +625,15 @@ pub(crate) fn run_with(
                 }
             }
             let mut converted = finalized?;
+            if let Some((slot, sources)) = diagnostics {
+                slot.extend(context.diagnostics().iter().cloned());
+                *sources = std::mem::take(context.source_map_mut());
+            }
             if let Some(slot) = output {
-                if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
+                if let Converted::Bytes(bytes)
+                | Converted::Ansi(bytes)
+                | Converted::ChunkedHtml(bytes) = converted
+                {
                     *slot = Some(bytes);
                 }
                 return Ok(());
@@ -604,20 +649,30 @@ pub(crate) fn run_with(
                 (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
                     write_chunked_html_dir(dir, &bytes)
                 }
-                (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
-                    write_output(path, &bytes)
-                }
+                (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
+                (
+                    path,
+                    Converted::Bytes(bytes)
+                    | Converted::Ansi(bytes)
+                    | Converted::ChunkedHtml(bytes),
+                ) => write_output(settings.native.mode, path, &bytes),
                 (_, Converted::Streamed) => Ok(()),
             }
-            .map_err(|error| error.uncaught_io(settings.native.mode))
         }
         Err(error) => {
-            if settings.native.mode.is_native() {
+            if settings.native.mode.is_native() && !settings.native.json.enabled() {
                 native_steps::print_diagnostics(&settings.native, &context, Some(&error));
             }
             Err(error)
         }
     }
+}
+
+fn texts(items: &[String]) -> Vec<weavon::Text> {
+    items
+        .iter()
+        .map(|item| item.as_str().into_text())
+        .collect_vec()
 }
 
 fn new_context(
@@ -642,40 +697,38 @@ fn new_context(
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.state.verbosity = settings.verbosity;
     context.state.trace = settings.trace;
-    context.state.input_files = inputs.iter().map(|s| s.as_str().into()).collect();
+    context.state.input_files = texts(inputs);
     context.state.output_file = settings.output_file.as_deref().map(Into::into);
-    context.state.user_data_dir = Some(data_dir.into());
-    context.state.data_dirs = crate::pandoc_data_dirs()
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    context.state.user_data_dir = Some(data_dir.into_text());
+    context.state.data_dirs = texts(&crate::pandoc_data_dirs());
     context.state.resource_path = settings
         .resource_path
         .iter()
-        .map(|s| s.as_str().into())
-        .collect();
+        .map(|s| s.as_str().into_text())
+        .collect_vec();
     context.state.request_headers = settings
         .request_headers
         .iter()
-        .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
-        .collect();
+        .map(|(k, v)| (k.as_str().into_text(), v.as_str().into_text()))
+        .collect_vec();
     context.state.no_check_certificate = settings.no_check_certificate;
     context.set_compat_mode(settings.native.mode);
     // `--diagnostics=json` and `sarif` write each log message in the one
     // document of `native_steps::print_diagnostics`, not as text.
-    if settings.native.mode.is_native()
-        && matches!(
-            settings.native.diagnostics,
-            Some(weavon::DiagnosticFormat::Json | weavon::DiagnosticFormat::Sarif)
-        )
+    if settings.native.json.enabled()
+        || settings.native.mode.is_native()
+            && matches!(
+                settings.native.diagnostics,
+                Some(weavon::DiagnosticFormat::Json | weavon::DiagnosticFormat::Sarif)
+            )
     {
         context.set_show_messages(false);
     }
     context
 }
 
-fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
-    let mut text = output_file.unwrap_or("-").to_owned();
+fn dump_args(settings: &Settings, positional: Vec<String>) -> Result<()> {
+    let mut text = crate::display_path(settings.output_file.as_deref().unwrap_or("-")).into_owned();
     text.push('\n');
     let inputs = if positional.is_empty() {
         vec!["-".to_owned()]
@@ -683,10 +736,10 @@ fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
         positional
     };
     for input in inputs {
-        text.push_str(&input);
+        text.push_str(&crate::display_path(&input));
         text.push('\n');
     }
-    crate::write_stdout(text.as_bytes())
+    write_output(settings.native.mode, None, text.as_bytes())
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -719,7 +772,9 @@ fn check_written_file(
     let inputs = inputs
         .iter()
         .filter(|input| *input != "-" && !is_http_url(input))
-        .map(|input| ("an input", input));
+        .map(|input| input_path(input, settings.native.mode).into_owned())
+        .collect_vec();
+    let inputs = inputs.iter().map(|input| ("an input", input));
     let outputs = settings
         .native
         .outputs
@@ -740,7 +795,7 @@ fn check_written_file(
         .filter(|_| flag != "--loss-report-file")
         .map(|report| ("the --loss-report-file", report));
     for (role, path) in inputs.chain(outputs).chain(log).chain(report) {
-        if same_file(Path::new(file), Path::new(path)) {
+        if same_file(Path::new(file), &weavon::os_path::decode(path)) {
             return Err(overwrite_error(flag, file, role));
         }
     }
@@ -749,25 +804,23 @@ fn check_written_file(
 
 #[cold]
 #[inline(never)]
-fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
+fn overwrite_error(flag: &str, file: &str, role: &str) -> BoxError {
     let what = if flag == "--depfile" {
-        "the dependency file"
+        cold!("the dependency file")
     } else {
         "the report"
     };
     let mut message = weavon_data::concat5(flag, " ", file, " is ", role);
-    message.push_str(&weavon_data::concat5(
-        " file, so ",
+    message.push_str(&say!(
+        " file, so {} would overwrite it. Give {} another file name.",
         what,
-        " would overwrite it. Give ",
-        what,
-        " another file name.",
+        what
     ));
-    Error::Option(message.into())
+    crate::opt_err(&message)
 }
 
 /// Returns `true` when two paths name the same file.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -781,7 +834,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
             && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+const MAX_LINKS: u8 = 40;
+
+pub(crate) fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+    follow_links(path, &mut if resolve_links { MAX_LINKS } else { 0 })
+}
+
+fn follow_links(path: &Path, links: &mut u8) -> std::path::PathBuf {
     let mut real = std::path::PathBuf::new();
     for part in std::path::absolute(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -794,11 +853,15 @@ fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
             }
             part => {
                 real.push(part);
-                if resolve_links
-                    && matches!(part, std::path::Component::Normal(_))
-                    && let Ok(resolved) = real.canonicalize()
-                {
+                if *links == 0 || !matches!(part, std::path::Component::Normal(_)) {
+                    continue;
+                }
+                if let Ok(resolved) = real.canonicalize() {
                     real = resolved;
+                } else if let Ok(target) = std::fs::read_link(&real) {
+                    *links -= 1;
+                    real.pop();
+                    real = follow_links(&real.join(target), links);
                 }
             }
         }
@@ -840,6 +903,7 @@ fn emit_loss_report(
 /// the output sink.
 enum Converted {
     Bytes(Vec<u8>),
+    Ansi(Vec<u8>),
     /// The ZIP archive of `chunkedhtml`. As in Pandoc, an output path
     /// without the `.zip` extension gets a folder with the files.
     ChunkedHtml(Vec<u8>),
@@ -854,7 +918,9 @@ enum Converted {
 impl Converted {
     fn into_bytes(self) -> Vec<u8> {
         match self {
-            Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => bytes,
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
+                bytes
+            }
             Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }
@@ -929,7 +995,6 @@ fn can_passthrough_json(
         || !settings.bibliography.is_empty()
         || settings.csl.is_some()
         || settings.citation_abbreviations.is_some()
-        || !settings.citation_abbreviations_options.is_empty()
         || !settings.variables.is_empty()
         || settings.shift_heading_level_by != 0
         || settings.strip_comments
@@ -1006,7 +1071,7 @@ mod json_passthrough_tests {
 
     #[test]
     fn canonical_json_passthrough_matches_decode_encode_with_and_without_newline() {
-        let canonical = br#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true},"b":{"t":"MetaString","c":"hi"}},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Str","c":"Hello"},{"t":"Space"},{"t":"Str","c":"world!"}]}]}"#;
+        let canonical = br#"{"pandoc-api-version":[1,24],"meta":{"a":{"t":"MetaBool","c":true},"b":{"t":"MetaString","c":"hi"}},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Str","c":"Hello"},{"t":"Space"},{"t":"Str","c":"world!"}]}]}"#;
         let mut with_nl = canonical.to_vec();
         with_nl.push(b'\n');
 
@@ -1022,32 +1087,32 @@ mod json_passthrough_tests {
             // Extra whitespace
             (
                 br#" { "pandoc-api-version" : [1, 23, 1, 2], "meta" : {}, "blocks" : [] } "#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
             ),
-            // Unsorted MetaMap keys
+            // The keys of the metadata keep their order
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{"b":{"t":"MetaBool","c":true},"a":{"t":"MetaBool","c":false}},"blocks":[]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false},\"b\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{\"b\":{\"t\":\"MetaBool\",\"c\":true},\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
             ),
-            // Duplicate MetaMap keys (first wins as in Pandoc)
+            // Duplicate MetaMap keys (last wins as in Pandoc)
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true},"a":{"t":"MetaBool","c":false}},"blocks":[]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
             ),
-            // Older compatible 1.23 API version rewritten to 1.23.1.2
+            // An older API version changes to the current one
             (
                 br#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
             ),
             // Escaped solidus normalized to raw '/'
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a\/b"}]}]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a/b\"}]}]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a/b\"}]}]}\n",
             ),
             // Non-canonical float normalized by show_double
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignDefault"},{"t":"ColWidth","c":1.00}]],[["",[],[]],[]],[],[["",[],[]],[]]]}]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1.0}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1.0}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}\n",
             ),
         ];
         for &(input, expected) in cases {
@@ -1062,7 +1127,7 @@ mod json_passthrough_tests {
         let err = run_json_to_json(&[("in.json", old)], &["in.json"], |_| {}).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22,2] but attempted to decode with [1,23,1,2]."
+            "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22,2] but attempted to decode with [1,24]."
         );
 
         let bad = br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Nonsense"}]}"#;
@@ -1076,7 +1141,7 @@ mod json_passthrough_tests {
 
     #[test]
     fn metadata_transform_standalone_and_crlf_bypass_passthrough() {
-        let canonical = br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"H"}]]}]}"#;
+        let canonical = br#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"H"}]]}]}"#;
 
         // -M override
         let out = run_json_to_json(&[("in.json", canonical)], &["in.json"], |s| {
@@ -1137,7 +1202,7 @@ mod json_passthrough_tests {
         .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[]}]}\n"
+            "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[]}]}\n"
         );
 
         // Filters (--filter / --lua-filter / --citeproc) bypass pass-through

@@ -36,11 +36,105 @@ pub(super) fn transform_area(matrix: Matrix, area: Area) -> Area {
         apply(matrix, area[0], area[3]),
         apply(matrix, area[2], area[3]),
     ];
-    corners
-        .iter()
-        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |out, &(x, y)| {
-            [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)]
-        })
+    let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for corner in corners {
+        include(&mut out, corner);
+    }
+    out
+}
+
+#[inline(never)]
+fn include(area: &mut Area, (x, y): (f64, f64)) {
+    let [x1, y1, x2, y2] = *area;
+    *area = [x1.min(x), y1.min(y), x2.max(x), y2.max(y)];
+}
+
+#[inline(never)]
+pub(super) fn intersect(first: Area, second: Area) -> Area {
+    [
+        first[0].max(second[0]),
+        first[1].max(second[1]),
+        first[2].min(second[2]),
+        first[3].min(second[3]),
+    ]
+}
+
+/// The subpaths of a path as the box around them. A subpath with almost no
+/// area, such as a diagonal line, does not count, because its box is large.
+#[derive(Clone, Copy)]
+pub(super) struct Path {
+    filled: Option<Area>,
+    subpath: Subpath,
+}
+
+#[derive(Clone, Copy)]
+struct Subpath {
+    area: Area,
+    first: (f64, f64),
+    last: (f64, f64),
+    /// The integrals of the winding number, and of the winding number times
+    /// the distance from `first` along each axis. The first one alone is zero
+    /// for two loops that turn in opposite directions.
+    integrals: [f64; 3],
+}
+
+impl Path {
+    pub(super) fn start((x, y): (f64, f64)) -> Self {
+        Path {
+            filled: None,
+            subpath: Subpath {
+                area: [x, y, x, y],
+                first: (x, y),
+                last: (x, y),
+                integrals: [0.0; 3],
+            },
+        }
+    }
+
+    pub(super) fn move_to(&mut self, point: (f64, f64)) {
+        *self = Path {
+            filled: self.area(),
+            ..Path::start(point)
+        };
+    }
+
+    pub(super) fn line_to(&mut self, (x, y): (f64, f64)) {
+        let path = &mut self.subpath;
+        let start = (path.last.0 - path.first.0, path.last.1 - path.first.1);
+        let end = (x - path.first.0, y - path.first.1);
+        let triangle = (start.0 * end.1 - end.0 * start.1) / 2.0;
+        path.integrals[0] += triangle;
+        path.integrals[1] += triangle * (start.0 + end.0) / 3.0;
+        path.integrals[2] += triangle * (start.1 + end.1) / 3.0;
+        include(&mut path.area, (x, y));
+        path.last = (x, y);
+    }
+
+    /// Returns the box around the subpaths that have an area.
+    pub(super) fn area(&self) -> Option<Area> {
+        if !self.subpath.is_filled() {
+            return self.filled;
+        }
+        let mut area = self.subpath.area;
+        if let Some([x1, y1, x2, y2]) = self.filled {
+            include(&mut area, (x1, y1));
+            include(&mut area, (x2, y2));
+        }
+        Some(area)
+    }
+}
+
+impl Subpath {
+    /// Tells if the subpath fills a part of its box that is not tiny.
+    fn is_filled(&self) -> bool {
+        let [x1, y1, x2, y2] = self.area;
+        let (width, height) = (x2 - x1, y2 - y1);
+        let [total, across, up] = self.integrals;
+        let across = across - total * ((x1 + x2) / 2.0 - self.first.0);
+        let up = up - total * ((y1 + y2) / 2.0 - self.first.1);
+        let part = 0.02 * width * height;
+        total.abs() > part || across.abs() > part * width || up.abs() > part * height
+    }
 }
 
 /// Returns five points at equal steps from `start` to `end`.

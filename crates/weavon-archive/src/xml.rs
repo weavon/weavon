@@ -6,6 +6,8 @@
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::Text;
 use weavon_core::{Context, ConversionLimits, Error, Limits, XmlMemory};
@@ -52,11 +54,6 @@ const MAX_ENTITY_DEPTH: usize = 64;
 
 /// The largest attribute count for a linear check of resolved names.
 const LINEAR_ATTR_CHECK_MAX: usize = 32;
-
-/// Cap on the initial `Vec` capacity pre-reserved for non-`xmlns` attributes
-/// on a single start tag so attacker-controlled inputs cannot over-allocate
-/// ahead of DOM budget enforcement.
-const INITIAL_ATTR_RESERVE_MAX: usize = 16;
 
 const XML_NS_URI: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS_URI: &str = "http://www.w3.org/2000/xmlns/";
@@ -113,8 +110,7 @@ impl Default for XmlLimits {
 /// resource. The parser never loads the resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExternalEntities {
-    /// The declaration binds nothing, so a reference to its name is an
-    /// unknown entity. Pandoc does this.
+    /// A reference to the name is an [`XmlError::Syntax`], as in Pandoc.
     #[default]
     Ignore,
     /// The declaration binds its name, and a reference to the name is an
@@ -196,12 +192,34 @@ impl XmlBudget {
         options: XmlOptions,
         default_namespaces: &[(&str, &str)],
     ) -> Result<XmlDoc, XmlParseError> {
+        self.parse_document(input, options, default_namespaces).0
+    }
+
+    /// Parses an XML document string as [`XmlBudget::parse`] does. Also
+    /// returns the bytes that the parse counts against
+    /// [`XmlLimits::max_entity_bytes`], up to the error when it fails.
+    pub fn parse_with_entity_bytes(
+        &self,
+        input: &str,
+        options: XmlOptions,
+    ) -> (Result<XmlDoc, XmlParseError>, usize) {
+        self.parse_document(input, options, &[])
+    }
+
+    fn parse_document(
+        &self,
+        input: &str,
+        options: XmlOptions,
+        default_namespaces: &[(&str, &str)],
+    ) -> (Result<XmlDoc, XmlParseError>, usize) {
         let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-        let mut nodes = parse_nodes(input, self, options, false, None, default_namespaces)?;
-        match nodes.pop() {
+        let (nodes, entity_bytes) =
+            parse_nodes(input, self, options, false, None, default_namespaces);
+        let doc = nodes.and_then(|mut nodes| match nodes.pop() {
             Some(XmlNode::Element(root)) => Ok(XmlDoc { root }),
             _ => Err(syntax_at(input, input.len()..input.len(), "missing root element").into()),
-        }
+        });
+        (doc, entity_bytes)
     }
 
     /// Parses zero or more top-level text and element nodes within the budget.
@@ -210,7 +228,8 @@ impl XmlBudget {
         input: &str,
         options: XmlOptions,
     ) -> Result<XmlFragment, XmlParseError> {
-        parse_nodes(input, self, options, true, None, &[]).map(|nodes| XmlFragment { nodes })
+        let (nodes, _) = parse_nodes(input, self, options, true, None, &[]);
+        nodes.map(|nodes| XmlFragment { nodes })
     }
 
     /// Parses zero or more top-level text and element nodes within the
@@ -229,8 +248,8 @@ impl XmlBudget {
     where
         F: FnMut(Option<usize>, &str, &str),
     {
-        parse_nodes(input, self, options, true, Some(&mut on_pi), &[])
-            .map(|nodes| XmlFragment { nodes })
+        let (nodes, _) = parse_nodes(input, self, options, true, Some(&mut on_pi), &[]);
+        nodes.map(|nodes| XmlFragment { nodes })
     }
 }
 
@@ -379,7 +398,7 @@ impl XmlPos {
     /// Returns the position of `byte_offset` in `input`. An offset inside a
     /// character counts as the start of that character.
     pub fn at(input: &str, byte_offset: usize) -> Self {
-        let prefix = &input[..floor_char_boundary(input, byte_offset)];
+        let prefix = input.at(..floor_char_boundary(input, byte_offset));
         let mut pos = Self {
             line: 1,
             column: 1,
@@ -444,19 +463,23 @@ impl XmlError {
     /// Formats the error with Pandoc-style positions.
     pub fn format_pandoc(&self) -> Text {
         match self {
-            XmlError::Syntax { start, end, detail } => format!("{start}-{end}: {detail}").into(),
-            XmlError::UnknownEntity { start, end, name } => {
-                format!("{start}-{end}: Unresolved entity &{name};").into()
+            // An error at one position has the form of Pandoc.
+            XmlError::Syntax { start, end, detail } if start == end => {
+                format!("{}:{}: {detail}", end.line, end.column).into_text()
+            }
+            XmlError::Syntax { start, end, detail } => format!("{start}-{end}: {detail}").into_text(),
+            XmlError::UnknownEntity { end, name, .. } => {
+                format!("{}:{}: undeclared entity '{name}'", end.line, end.column).into_text()
             }
             XmlError::Depth(limit) => {
-                format!("XML nesting exceeded limit of {limit} levels").into()
+                weavon_ast::join_text!("XML nesting exceeded limit of ", limit, " levels").into_text()
             }
-            XmlError::EntityBudget => "XML entity expansion exceeded limit".into(),
-            XmlError::DomBudget => "XML DOM allocation exceeded limit".into(),
+            XmlError::EntityBudget => "XML entity expansion exceeded limit".into_text(),
+            XmlError::DomBudget => "XML DOM allocation exceeded limit".into_text(),
             XmlError::NotUtf8 { byte, .. } => {
                 format!(
                     "Cannot decode byte '\\x{byte:02x}': Data.Text.Internal.Encoding: Invalid UTF-8 stream"
-                ).into()
+                ).into_text()
             }
         }
     }
@@ -476,9 +499,20 @@ const MAX_SHOWN_SYSTEM_ID: usize = 200;
 /// or `%name;` for a parameter entity.
 fn reference(name: &str) -> String {
     if name.starts_with('%') {
-        format!("{name};")
+        weavon_ast::join_text!(name, ";")
     } else {
-        format!("&{name};")
+        weavon_ast::join_text!("&", name, ";")
+    }
+}
+
+/// Returns the error for a reference to an external entity, which the parser
+/// never loads.
+fn external_entity_error(at: XmlPos, name: &str) -> XmlError {
+    XmlError::Syntax {
+        start: at,
+        end: at,
+        detail: format!("reference to external entity '{name}' (external entities are not loaded)")
+            .into_text(),
     }
 }
 
@@ -508,9 +542,9 @@ impl XmlParseError {
     pub fn format_pandoc(&self) -> Text {
         match self {
             XmlParseError::Xml(error) => error.format_pandoc(),
-            XmlParseError::ExternalEntity {
-                start, end, name, ..
-            } => format!("{start}-{end}: Unresolved entity {}", reference(name)).into(),
+            XmlParseError::ExternalEntity { end, name, .. } => {
+                external_entity_error(*end, name).format_pandoc()
+            }
         }
     }
 
@@ -532,7 +566,7 @@ impl XmlParseError {
             format!(
                 "The {format} file uses the external entity {reference} (system identifier {shown:?}) in its XML. Weavon does not load external entities, so it refuses the file. Remove the DOCTYPE declaration and the entity reference from the XML."
             )
-            .into(),
+            .into_text(),
         ))
     }
 }
@@ -579,10 +613,15 @@ pub fn decode_utf8(bytes: &[u8]) -> Result<&str, XmlError> {
 
 /// Releases a tree of [`XmlNode`] values iteratively without overflowing the
 /// call stack on deeply nested XML documents.
-pub fn drop_nodes(mut nodes: Vec<XmlNode>) {
-    while let Some(node) = nodes.pop() {
-        if let XmlNode::Element(mut element) = node {
-            nodes.append(&mut element.children);
+pub fn drop_nodes(nodes: Vec<XmlNode>) {
+    let mut lists = vec![nodes];
+    while let Some(mut list) = lists.pop() {
+        for node in &mut list {
+            if let XmlNode::Element(element) = node
+                && !element.children.is_empty()
+            {
+                lists.push(std::mem::take(&mut element.children));
+            }
         }
     }
 }
@@ -677,33 +716,74 @@ fn syntax_at(input: &str, span: Range<usize>, detail: impl Into<Text>) -> XmlErr
     }
 }
 
-/// Counts `=` bytes outside quoted attribute values so values containing many
-/// `=` characters do not inflate attribute-count estimates.
-fn count_unquoted_eq(bytes: &[u8]) -> usize {
-    let mut count = 0usize;
-    let mut quote: Option<u8> = None;
-    for &b in bytes {
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = Some(b);
-        } else if b == b'=' {
-            count += 1;
-        }
-    }
-    count
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn native() -> XmlBudget {
         XmlBudget {
             external_entities: ExternalEntities::Refuse,
             ..XmlBudget::default()
+        }
+    }
+
+    #[test]
+    fn a_parse_returns_the_entity_bytes_that_it_adds() {
+        let subset = r#"<!DOCTYPE r [<!ENTITY a "1234"><!ENTITY b "&a;&a;">]>"#;
+        for (body, bytes) in [
+            ("<r/>", 0),
+            ("<r>&a;&amp;&#65;</r>", 4),
+            (r#"<r t="&b;">&b;</r>"#, 28),
+            ("<r>&a;</p>&b;", 4),
+            (r#"<r s="&a;" t="&none;" u="&b;"/>"#, 4),
+            (r#"<r s="&a;" bad u="&b;"/>"#, 4),
+            (r#"<r s="&a;" s="2" u="&b;"/>"#, 4),
+        ] {
+            let input = format!("{subset}{body}");
+            let (doc, added) =
+                XmlBudget::default().parse_with_entity_bytes(&input, XmlOptions::default());
+            assert_eq!(added, bytes, "{body}");
+            assert_eq!(
+                doc,
+                XmlBudget::default().parse(&input, XmlOptions::default())
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_references_are_checked_in_linear_time() {
+        let parse = |references: &str| {
+            let input = format!(
+                "<!DOCTYPE r [<!ENTITY % x SYSTEM 'x.txt'><!ENTITY a '1'>{references}]><r>&a;</r>"
+            );
+            native().parse(&input, XmlOptions::default())
+        };
+        for references in ["%x;", "%%x;", "%a%none;%x;", "%x%x;"] {
+            assert!(
+                matches!(
+                    parse(references),
+                    Err(XmlParseError::ExternalEntity { ref name, .. }) if &**name == "%x"
+                ),
+                "{references}"
+            );
+        }
+        for end in ["", ";"] {
+            let run = |count| {
+                let references = "%".repeat(count) + end;
+                let start = Instant::now();
+                assert!(parse(&references).is_ok());
+                start.elapsed()
+            };
+            let small = run(8_000);
+            let large = run(128_000);
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                assert!(
+                    large < small * 32 + Duration::from_millis(150),
+                    "{end:?}: {small:?} for the small input, {large:?} for the large input"
+                );
+            }
         }
     }
 
@@ -734,7 +814,12 @@ mod tests {
                     .as_ref()
                     .map(XmlParseError::format_pandoc)
                     .unwrap_or_default();
-                assert!(pandoc.ends_with(": Unresolved entity &x;"), "{pandoc}");
+                assert!(
+                    pandoc.ends_with(
+                        ": reference to external entity 'x' (external entities are not loaded)"
+                    ),
+                    "{pandoc}"
+                );
             }
         }
     }
@@ -767,7 +852,10 @@ mod tests {
         ));
         let pandoc = XmlBudget::default();
         assert_eq!(text(internal, external, &pandoc), Ok("in".into()));
-        assert_eq!(text(external, internal, &pandoc), Ok("in".into()));
+        assert!(matches!(
+            text(external, internal, &pandoc),
+            Err(XmlParseError::Xml(XmlError::Syntax { .. }))
+        ));
     }
 
     #[test]
@@ -833,9 +921,9 @@ mod tests {
         let Err(pandoc) = parse(input, &XmlLimits::default(), XmlOptions::default()) else {
             unreachable!("a used external entity is an error");
         };
-        assert!(
-            matches!(pandoc, XmlError::UnknownEntity { .. }),
-            "{pandoc:?}"
+        assert_eq!(
+            pandoc.format_pandoc(),
+            "1:60: reference to external entity 'x' (external entities are not loaded)"
         );
         assert_eq!(XmlParseError::from(pandoc).native_refusal("ODT"), None);
         let Err(err) = native().parse(input, XmlOptions::default()) else {
@@ -904,17 +992,11 @@ mod tests {
                 "<package>       <p></package>",
                 "1:20 (19)-1:30 (29): Unexpected close tag package",
             ),
-            (
-                "<a>&hellip;</a>",
-                "1:4 (3)-1:12 (11): Unresolved entity &hellip;",
-            ),
-            (
-                "<a>é😀\n&hellip;</a>",
-                "2:1 (6)-2:9 (14): Unresolved entity &hellip;",
-            ),
+            ("<a>&hellip;</a>", "1:12: undeclared entity 'hellip'"),
+            ("<a>é😀\n&hellip;</a>", "2:9: undeclared entity 'hellip'"),
             (
                 r#"<a b="&hellip;">x</a>"#,
-                "1:1 (0)-1:17 (16): Unresolved entity &hellip;",
+                "1:15: undeclared entity 'hellip'",
             ),
             ("</what>", "1:1 (0)-1:8 (7): Unexpected close tag what"),
         ] {
@@ -1358,11 +1440,10 @@ mod tests {
             .expect("single attribute with many equals");
         assert_eq!(doc.root.attrs.len(), 1);
         assert!(
-            doc.root.attrs.capacity() <= INITIAL_ATTR_RESERVE_MAX,
+            doc.root.attrs.capacity() <= 16,
             "unexpected attr capacity: {}",
             doc.root.attrs.capacity()
         );
-        assert_eq!(count_unquoted_eq(br#" a="====" b='===='"#), 2);
     }
 
     #[test]
@@ -1400,6 +1481,100 @@ mod tests {
             parse(&unquoted, &limits, options),
             Err(XmlError::Syntax { .. })
         ));
+    }
+
+    #[test]
+    fn space_in_a_tag_does_not_change_the_tree() {
+        let limits = XmlLimits::default();
+        let options = XmlOptions::default();
+        let short = r#"<w:r xmlns:w="u" xmlns="d"><p w:a="1" b='x &amp; "y"'>t<e/>u</p>v</w:r>"#;
+        let long = "<w:r\n xmlns:w = \"u\"\txmlns\n=\n'd'\r\n><p  w:a= \"1\" b ='x &amp; \"y\"' >t<e />u</p >v</w:r\n>";
+        let expected = parse(short, &limits, options).expect("tags without extra space");
+        assert_eq!(parse(long, &limits, options), Ok(expected.clone()));
+        let many: String = (0..20).map(|i| format!(" a{i}='{i}'")).collect();
+        let doc = parse(
+            &format!("<r{many}><é{many}/></r>"),
+            &limits,
+            XmlOptions::default(),
+        )
+        .expect("many attributes and a name that is not ASCII");
+        assert_eq!(doc.root.attrs.len(), 20);
+        let [XmlNode::Element(child)] = doc.root.children.as_slice() else {
+            panic!("one child element");
+        };
+        assert_eq!(child.attrs, doc.root.attrs);
+    }
+
+    #[test]
+    fn a_syntax_error_in_a_tag_names_its_position_and_cause() {
+        for (xml, line, column, cause) in [
+            (
+                "<r>\n<a x='1' y='2' x='3'/></r>",
+                2,
+                1,
+                "position 14: duplicated attribute, previous declaration at position 2",
+            ),
+            ("<r><a x='<'/></r>", 1, 4, "unescaped '<' in attribute"),
+            ("<r><a></b></r>", 1, 7, "Unexpected close tag b"),
+            ("<r><p:a/></r>", 1, 4, "undeclared namespace prefix 'p'"),
+            ("<r/><s/>", 1, 5, "multiple root elements"),
+            ("<r/>text", 1, 5, "character data outside root element"),
+        ] {
+            let error = parse(xml, &XmlLimits::default(), XmlOptions::default())
+                .expect_err("a syntax error");
+            let XmlError::Syntax { start, detail, .. } = error else {
+                panic!("{xml}: {error:?}");
+            };
+            assert_eq!(
+                (start.line, start.column, detail.as_str()),
+                (line, column, cause),
+                "{xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_default_namespaces_does_not_change_the_charge() {
+        let xml = "<w:r><x:a/><w:b/><x:c xmlns:x='urn:x'/><x:d/></w:r>";
+        let used = |namespaces: &[(&str, &str)]| {
+            let budget = XmlBudget::new(XmlLimits::default());
+            budget
+                .parse_with_namespaces(xml, XmlOptions::default(), namespaces)
+                .expect("declared prefixes");
+            budget.memory.used()
+        };
+        let (w, x) = (("w", "urn:w"), ("x", "urn:x"));
+        assert_eq!(used(&[w, x]), used(&[x, w]));
+    }
+
+    #[test]
+    fn a_forbidden_character_is_found_and_stripped_at_each_position() {
+        let characters = ('\0'..=' ').chain([
+            '\u{7f}',
+            '\u{ef}',
+            '\u{efff}',
+            '\u{f000}',
+            '\u{ffbe}',
+            '\u{ffef}',
+            '\u{fffd}',
+            '\u{fffe}',
+            '\u{ffff}',
+            '\u{1fffe}',
+        ]);
+        for ch in characters {
+            let forbidden = is_illegal_xml_1_0_char(ch);
+            for at in 0..70 {
+                let (before, after) = ("a".repeat(at), "é&\n".repeat(20));
+                let text = format!("{before}{ch}{after}");
+                let expected = forbidden.then_some((at, ch));
+                assert_eq!(first_invalid_xml_char(&text), expected, "{ch:?} at {at}");
+                let mut escaped = String::new();
+                escape_xml_text(&text, &mut escaped);
+                let kept = if forbidden { String::new() } else { ch.into() };
+                let after = after.replace('&', "&amp;");
+                assert_eq!(escaped, format!("{before}{kept}{after}"));
+            }
+        }
     }
 
     #[test]

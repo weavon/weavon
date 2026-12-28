@@ -6,7 +6,7 @@ Status. Accepted. Recorded on 2026-12-09, accepted on 2026-12-10. It binds the l
 
 A locator is a short text that names one part of a document. The `read`, `grep`, `extract` and `index` commands of [0001](0001-commands.md) print locators and take them as input. Each chunk that `extract` writes holds one locator. One grammar must serve each of these places, so that a locator that one command prints works as input to a different command.
 
-Today, on `origin/main`, no command prints or reads a locator. `weavon chunk` and `weavon extract` write chunks with no address. Each rule of this record is the target.
+When this record was written, on 2026-12-09, no command on `origin/main` printed or read a locator. `weavon chunk` and `weavon extract` wrote chunks with no address. Each rule of this record was the target. [`NATIVE_FEATURES.md`](../NATIVE_FEATURES.md) tells which commands print and read locators now.
 
 ## Decision
 
@@ -240,3 +240,4 @@ Today, on `origin/main`, no command prints or reads a locator. `weavon chunk` an
 
 - A later record can add `pN` for a DOCX file that holds the page breaks that Word recorded (`w:lastRenderedPageBreak`).
 - A later record decides a short form for one cell and for a whole sheet. It must not change the result of a row in the test vectors. For example, `SHEET/CELL` for one cell and `SHEET/` for a whole sheet fit the grammar. A cell starts with an upper-case letter, a block starts with `b`, and no form of this record ends with `/`.
+- Since 2026-12-21, the parser reads `SHEET/CELL` as the range `SHEET/CELL:CELL` of one cell and prints the range form. For example, `book.xlsx#Sheet1/C2` prints as `book.xlsx#Sheet1/C2:C2`. No row of the test vectors changes. `SHEET/` for a whole sheet is still open.

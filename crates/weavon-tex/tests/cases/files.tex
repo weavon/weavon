@@ -1,0 +1,48 @@
+\input setup.inc
+\immediate\openout3=data
+\immediate\write3{first line}
+\lccode`\*=`\{ \lowercase{\def\leftbrace{*}}\lccode`\*=`\} \lowercase{\def\rightbrace{*}}
+\immediate\write3{\leftbrace second }
+\immediate\write3{line\rightbrace\space end}
+\immediate\write3{\string\a\space\space b \string# \string\%c}
+\immediate\write3{}
+\immediate\write3{ last }
+\immediate\closeout3
+\openin5=data
+\say{\ifeof5 closed\else open\fi,\ifeof6 closed\else open\fi}
+\read5 to\a \mean\a
+\read5 to\a \mean\a
+\read5 to\a \mean\a
+\read5 to\a \mean\a
+\say{\ifeof5 closed\else open\fi}
+\read5 to\a \mean\a
+\say{\ifeof5 closed\else open\fi}
+\read5 to\a \mean\a
+\say{\ifeof5 closed\else open\fi}
+\closein5
+\openin5 data.tex
+{\catcode`\%=12 \readline5 to\a \mean\a \readline5 to\a \mean\a
+\readline5 to\a \readline5 to\a \mean\a}
+\begingroup\endlinechar=-1 \global\readline5 to\a\endgroup \mean\a
+\closein5 \say{\ifeof5 closed\else open\fi}
+\openin5=missing \say{\ifeof5 closed\else open\fi}
+\openin5=data.tex
+{\endlinechar=-1 \global\read5 to\b}\mean\b
+{\global\long\outer\read5 to\b}
+\closein5
+% The text of \write expands when TeX writes it.
+\def\a{one}
+\toks0={\a#}
+\immediate\write16{>>\a\the\toks0\string\a}
+\immediate\write-1{log only}
+\immediate\write16{>>a^^Jb}
+{\newlinechar=`|\immediate\write16{>>a|b^^J^^Ac\string\^^M\string\^^?}}
+\immediate\write16{>>\noexpand\a\space\noexpand\foo1\noexpand\%x}
+\immediate\openout4 \jobname.aux
+\immediate\write4{\relax}
+\immediate\closeout4
+\input files.aux
+\say{\jobname}
+% The braces of a file name.
+\input{data}
+\end

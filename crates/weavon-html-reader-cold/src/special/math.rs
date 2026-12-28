@@ -1,12 +1,9 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 /// The math delimiter kinds: `$`, `$$`, then `(` and `[` with one and with two
 /// backslashes.
 pub(super) const MATH_KINDS: usize = 6;
-
-/// The `\text` groups that can fail in one text before the math search of a
-/// kind stops: a failed group cannot be skipped by a later search.
-pub(super) const MAX_GROUP_FAILURES: usize = 16;
 
 /// The result of a search for the end of math content.
 #[derive(Clone, Copy)]
@@ -46,19 +43,35 @@ pub(super) const MATH_ENVIRONMENTS: &[&str] = &[
     "subequations",
 ];
 
-/// Removes the white space at both ends of math content. A space that a
-/// backslash escapes stays.
+/// Trims outer ASCII spaces, tabs and newlines from math content, keeping a
+/// single outer newline when one was present and padding a trailing backslash
+/// with one space when no trailing newline was present.
 fn trim_math(body: &str) -> Text {
-    let body = body.trim_start();
-    let mut end = body.len();
-    while let Some(c) = body[..end].chars().next_back() {
-        let before = body[..end - c.len_utf8()].chars().next_back();
-        if !c.is_whitespace() || before == Some('\\') {
-            break;
-        }
-        end -= c.len_utf8();
+    let is_trim = |c: char| matches!(c, ' ' | '\t' | '\n');
+    let trimmed_start = body.trim_start_matches(is_trim);
+    let lead_nl = body.at(..body.len() - trimmed_start.len()).contains('\n');
+    if trimmed_start.is_empty() {
+        return text_from(if lead_nl { "\n" } else { "" });
     }
-    Text::new(&body[..end])
+    let middle = trimmed_start.trim_end_matches(is_trim);
+    let trail_nl = trimmed_start.at(middle.len()..).contains('\n');
+    let pad_backslash = !trail_nl && middle.ends_with('\\');
+    if !lead_nl && !trail_nl && !pad_backslash {
+        return text_from(middle);
+    }
+    let mut out = String::with_capacity(
+        middle.len() + usize::from(lead_nl) + usize::from(trail_nl || pad_backslash),
+    );
+    if lead_nl {
+        out.push('\n');
+    }
+    out.push_str(middle);
+    if trail_nl {
+        out.push('\n');
+    } else if pad_backslash {
+        out.push(' ');
+    }
+    out.into()
 }
 
 impl Special {
@@ -73,7 +86,7 @@ impl Special {
             return None;
         }
         let (body, next) = self.math_content(chars, index + 1, &['$'], 0)?;
-        Some((Inline::Math(MathType::InlineMath, body), next))
+        Some((Inline::Math(MathType::InlineMath, trim_math(&body)), next))
     }
 
     /// `\(x\)` and `\[x\]`, with `slashes` backslashes before each bracket.
@@ -101,8 +114,8 @@ impl Special {
     /// Returns the math content from `start` to `closer`, and the index after
     /// the closer. `kind` is the delimiter kind. The content has at least one
     /// character, no blank line and no carriage return. A backslash escapes
-    /// the next character. `\text` with letters takes a balanced brace group,
-    /// in which a closer is text.
+    /// the next character, also a carriage return. A balanced brace group is
+    /// one unit, in which a closer and a carriage return are text.
     fn math_content(
         &mut self,
         chars: &[char],
@@ -121,15 +134,6 @@ impl Special {
             MathEnd::Found(end, next) => Some((collect(chars, start, end), next)),
             MathEnd::Rejected => None,
             MathEnd::FailedUntil(until) => {
-                let in_group = until < chars.len() && chars.get(until) == Some(&'\\');
-                if in_group {
-                    self.group_failures += 1;
-                }
-                let until = if self.group_failures > MAX_GROUP_FAILURES {
-                    usize::MAX
-                } else {
-                    until
-                };
                 if let Some(slot) = self.math_failed_until.get_mut(kind) {
                     *slot = until;
                 }
@@ -152,6 +156,9 @@ impl Special {
         let mut at = start;
         let mut escaped = false;
         let mut visited = Vec::new();
+        // A start inside a skipped brace group can still find its content, so
+        // a failure after the group fails only the states before it.
+        let mut states_before_group = None;
         let end = loop {
             // The start has its own rule (a closer there is no content), so
             // only a later state has an end that other searches share.
@@ -190,14 +197,15 @@ impl Special {
                     }
                     at += 1;
                 }
-                '\\' if chars.get(at + 1..at + 5) == Some(&['t', 'e', 'x', 't']) => {
-                    match self.text_group_end(chars, at + 5) {
-                        Some(end) => at = end,
-                        None => break MathEnd::FailedUntil(at),
+                '{' => match self.math_group_end(chars, at) {
+                    Some(end) => {
+                        at = end;
+                        states_before_group = Some(visited.len());
                     }
-                }
+                    None => break MathEnd::FailedUntil(at),
+                },
                 '\\' => {
-                    if chars.get(at + 1).is_none_or(|c| *c == '\r') {
+                    if at + 1 == chars.len() {
                         break MathEnd::FailedUntil(at);
                     }
                     at += 2;
@@ -206,9 +214,17 @@ impl Special {
                 _ => at += 1,
             }
         };
-        for (at, escaped) in visited {
+        let skipped = |index: usize| states_before_group.is_some_and(|before| index < before);
+        for (index, (at, escaped)) in visited.into_iter().enumerate() {
+            let end = match end {
+                MathEnd::FailedUntil(_) if skipped(index) => MathEnd::Rejected,
+                end => end,
+            };
             self.math_ends.insert((kind, at, escaped), end);
         }
-        end
+        match end {
+            MathEnd::FailedUntil(_) if states_before_group.is_some() => MathEnd::Rejected,
+            end => end,
+        }
     }
 }

@@ -6,9 +6,9 @@ Status. Accepted. Recorded on 2026-12-09, accepted on 2026-12-10. Each rule in i
 
 Programs read the structured output of Weavon. Examples are the JSON output of the commands, the chunks and the `bbox` values of [0002](0002-locators.md), and the results of the `weavon mcp` tools. A program that reads this output breaks when a field changes its meaning, or when the program must guess the coordinate system of a box.
 
-Today, on `origin/main`, the outputs have these forms.
+When this record was written, on 2026-12-09, the outputs on `origin/main` had these forms.
 
-| Output | Root today | Version today |
+| Output | Root on 2026-12-09 | Version on 2026-12-09 |
 | --- | --- | --- |
 | `weavon chunk`, `weavon extract` with chunks | One JSON object on each line, with the keys `index`, `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, `block_end` and `metadata` | None |
 | `weavon lint --diagnostics json`, `weavon check --format json`, `--diagnostics=json` | A JSON array of diagnostics | None |
@@ -68,7 +68,7 @@ No output has a box, `coord_origin` or a page height yet. Each rule below is the
    | `char_count` | Removed. Count the characters of `text` |
    | `block_start`, `block_end` | Removed. See `address` |
 
-7. From version `"1.0"` of a schema, an optional new field with no value is absent. It is never `null`. For example, a chunk of a format with no fixed pages has no `page` field. A field that prints `null` on `origin/main` today keeps that form until the next major version of its schema. These fields are:
+7. From version `"1.0"` of a schema, an optional new field with no value is absent. It is never `null`. For example, a chunk of a format with no fixed pages has no `page` field. A field that printed `null` on `origin/main` on 2026-12-09 keeps that form until the next major version of its schema. These fields are:
    - `location`, `help` and `suggestion` of a diagnostic, and `location` of each item of its `secondary` list
    - `subject`, `node_path`, `node_kind` and `location` of an event of `weavon audit`
    - `config` and `sniffed` of `weavon inspect --json`

@@ -46,7 +46,7 @@ use weavon_core::shared::Sha256Hasher;
 
 use crate::ctc::Dictionary;
 use crate::error::{Failure, Result};
-use crate::onnx::OnnxBackend;
+use crate::onnx::{Device, OnnxBackend};
 
 /// The manifest of a pack folder.
 pub const MANIFEST: &str = "manifest.json";
@@ -76,6 +76,8 @@ pub struct PackFile {
 /// One recognition model and its languages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recognizer {
+    /// The model accepts different padding widths without changes to the text.
+    pub width_buckets: bool,
     /// The BCP 47 tags of the languages that the model reads.
     pub languages: Vec<String>,
     /// The path of the model in the pack.
@@ -87,8 +89,12 @@ pub struct Recognizer {
 /// The parts of an OCR pack, from `ocr.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OcrConfig {
+    /// The runner accepts the dual-model session protocol.
+    pub session: bool,
     /// The path of the ONNX runner in the pack.
     pub runtime: String,
+    /// Devices that the pack supports in addition to the CPU, in preference order.
+    pub accelerators: Vec<Device>,
     /// The path of the detection model in the pack.
     pub detector: String,
     /// The recognition models.
@@ -166,7 +172,20 @@ pub fn check_dir(dir: &Path) -> Result<CheckedPack> {
                 file.path
             )));
         }
-        verify_file(dir, file)?;
+    }
+    let verify = |group: &[PackFile]| group.iter().try_for_each(|file| verify_file(dir, file));
+    if files.len() > 1 && files.iter().any(|file| file.size >= 4 << 20) {
+        let (left, right) = files.split_at(files.len() / 2);
+        std::thread::scope(|scope| {
+            let Ok(job) = std::thread::Builder::new().spawn_scoped(scope, || verify(right)) else {
+                return verify(&files);
+            };
+            let first = verify(left);
+            let second = job.join().map_err(|_| refused("The pack check stopped."))?;
+            first.and(second)
+        })?;
+    } else {
+        verify(&files)?;
     }
     let source = Folder(dir.to_owned());
     let (config, dictionaries) = check_contents(&files, &source)?;
@@ -259,6 +278,20 @@ impl CheckedPack {
     /// [`Failure::Pack`] for a pack file with no folder, a pack for a
     /// different machine, or a language that no recognizer reads.
     pub fn backend(&self, language: Option<&str>) -> Result<OnnxBackend> {
+        self.backend_on(language, None)
+    }
+
+    /// Selects the requested device or the first accelerator of the pack.
+    /// Uses the CPU if the pack or machine lacks the selected accelerator.
+    ///
+    /// # Errors
+    ///
+    /// The same pack errors as [`Self::backend`].
+    pub fn backend_on(
+        &self,
+        language: Option<&str>,
+        requested: Option<Device>,
+    ) -> Result<OnnxBackend> {
         let root = self
             .root
             .as_ref()
@@ -289,12 +322,24 @@ impl CheckedPack {
             .get(&recognizer.dictionary)
             .cloned()
             .ok_or_else(|| refused("The pack has no dictionary of its recognizer."))?;
-        Ok(OnnxBackend::new(
+        let mut backend = OnnxBackend::new(
             root.join(&self.config.runtime),
             root.join(&self.config.detector),
             root.join(&recognizer.model),
             dictionary,
-        ))
+        );
+        let devices = &self.config.accelerators;
+        if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && let Some(device) = requested.or_else(|| devices.first().copied())
+            && devices.contains(&device)
+        {
+            backend.device = device;
+        }
+        backend.width_buckets = recognizer.width_buckets;
+        if self.config.session {
+            backend.start_session()?;
+        }
+        Ok(backend)
     }
 }
 
@@ -380,26 +425,45 @@ fn verify_file(dir: &Path, file: &PackFile) -> Result<()> {
             file.size
         )));
     }
-    let mut reader =
-        File::open(&path).map_err(|error| refused(format!("{}: {error}", file.path)))?;
-    let mut hasher = Sha256Hasher::new();
-    let mut buffer = vec![0u8; 1 << 16];
-    loop {
-        let count = reader
-            .read(&mut buffer)
-            .map_err(|error| refused(format!("{}: {error}", file.path)))?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-    if Sha256Digest::from_bytes(hasher.finish()) != file.sha256 {
+    let digest = File::open(&path)
+        .and_then(file_digest)
+        .map_err(|error| refused(format!("{}: {error}", file.path)))?;
+    if digest != file.sha256 {
         return Err(refused(format!(
             "The SHA-256 of {} differs from the manifest.",
             file.path
         )));
     }
     Ok(())
+}
+
+fn file_digest(mut reader: File) -> std::io::Result<Sha256Digest> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if reader.metadata()?.len() >= 4 << 20 {
+        if let Ok(input) = reader.try_clone()
+            && let Ok(output) = std::process::Command::new("/usr/bin/openssl")
+                .env_clear()
+                .args(["dgst", "-sha256", "-binary"])
+                .stdin(input)
+                .output()
+            && output.status.success()
+            && reader.stream_position()? == reader.metadata()?.len()
+            && let Ok(bytes) = output.stdout.try_into()
+        {
+            return Ok(Sha256Digest::from_bytes(bytes));
+        }
+        reader.rewind()?;
+    }
+    let mut hasher = Sha256Hasher::new();
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(Sha256Digest::from_bytes(hasher.finish()))
 }
 
 fn check_contents(
@@ -461,6 +525,15 @@ fn check_contents(
     Ok((config, dictionaries))
 }
 
+fn flag(object: JsonValue<'_>, name: &str) -> Result<bool> {
+    match object.lookup(name) {
+        None => Ok(false),
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| refused(format!("{CONFIG}: {name} must be a boolean."))),
+    }
+}
+
 fn parse_config(bytes: &[u8]) -> Result<OcrConfig> {
     let text_of =
         std::str::from_utf8(bytes).map_err(|_| refused(format!("{CONFIG} is not UTF-8.")))?;
@@ -489,13 +562,30 @@ fn parse_config(bytes: &[u8]) -> Result<OcrConfig> {
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok(Recognizer {
+                width_buckets: flag(item, "width_buckets")?,
                 languages,
                 model: text(item, "model", CONFIG)?.to_owned(),
                 dictionary: text(item, "dictionary", CONFIG)?.to_owned(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut accelerators = Vec::new();
+    if let Some(list) = root.lookup("accelerators") {
+        if list.kind() != JsonKind::Array {
+            return Err(refused("The accelerators field must be an array."));
+        }
+        for value in list.items() {
+            let device = value
+                .as_str()
+                .and_then(|s| s.parse::<Device>().ok())
+                .filter(|d| *d != Device::Cpu && !accelerators.contains(d))
+                .ok_or_else(|| refused("List each accelerator once. Use metal or coreml."))?;
+            accelerators.push(device);
+        }
+    }
     Ok(OcrConfig {
+        session: flag(root, "session")?,
+        accelerators,
         runtime: text(root, "runtime", CONFIG)?.to_owned(),
         detector: text(root, "detector", CONFIG)?.to_owned(),
         recognizers,

@@ -1,30 +1,41 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::text_from;
 
 /// Removes the closing hashes of an ATX heading and the spaces before them.
-fn strip_closing_hashes(text: &str) -> &str {
-    trim_end_unescaped(trim_end_unescaped(text, &['#']), &SPACE)
+#[inline]
+pub fn strip_closing_hashes(text: &str) -> &str {
+    trim_end_unescaped_space(trim_end_unescaped_byte(text, b'#'))
 }
 
 /// Tells whether `s` is a line of `=` or of `-` with only spaces after it.
+#[inline]
 pub fn is_setext_underline(s: &str) -> bool {
-    let u = s.trim_end_matches(SPACE);
-    !u.is_empty() && (u.chars().all(|c| c == '=') || u.chars().all(|c| c == '-'))
+    let bytes = Parser::trim_end_space(s).as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    (first == b'=' || first == b'-') && bytes.iter().all(|&b| b == first)
 }
 
 impl Parser {
     pub fn atx<'a>(&self, s: &'a str) -> Option<(i64, &'a str)> {
-        let t = trim_end_unescaped(s, &SPACE);
-        let level = t.len() - t.trim_start_matches('#').len();
-        if level == 0 || indent(s) > 0 {
+        let bytes = s.as_bytes();
+        if bytes.first() != Some(&b'#') {
             return None;
         }
+        let mut level = 1;
+        while level < bytes.len() && bytes[level] == b'#' {
+            level += 1;
+        }
+        let t = trim_end_unescaped_space(s);
         let rest = t.get(level..)?;
         if self.ext(Extension::SpaceInAtxHeader) && !rest.is_empty() && !rest.starts_with(' ') {
             return None;
         }
         Some((
             i64::try_from(level).unwrap_or(1),
-            rest.trim_start_matches(SPACE),
+            Self::trim_start_space(rest),
         ))
     }
 
@@ -44,14 +55,17 @@ impl Parser {
         let (level, content, used, atx) = if let Some((level, content)) = self.atx(first.t()) {
             // A block tag in the text makes the line a paragraph.
             if (first.has_lt() || first.has_bslash())
-                && (self.cold.inline_block_tag)(self, content).is_some()
+                && (self.cold.inline_block_tag)(self, content, 0).is_some()
             {
                 return None;
             }
             // A code span that opens in the heading and closes on a later
             // line of the same block holds those lines too.
             let extra = if first.has_token_start() {
-                fences.tokens.reach(all, at, self.token_rules(true)) - at
+                fences
+                    .tokens
+                    .reach(all, at, self.token_rules(true), self.cold)
+                    - at
             } else {
                 0
             };
@@ -64,7 +78,7 @@ impl Parser {
                     text.push_str(line.t().trim_start_matches(SPACE));
                 }
                 let trimmed_len = text.trim_end_matches(SPACE).len();
-                text.truncate(trimmed_len);
+                text.truncate_at(trimmed_len);
                 (level, Cow::Owned(text), 1 + extra, true)
             }
         } else {
@@ -80,15 +94,13 @@ impl Parser {
             if first.indent() >= 4 {
                 return None;
             }
-            (
-                level,
-                Cow::Borrowed(trim_end_unescaped(
-                    first.t().trim_start_matches(SPACE),
-                    &SPACE,
-                )),
-                2,
-                false,
-            )
+            let content = trim_end_unescaped_space(Self::trim_start_space(first.t()));
+            if (first.has_lt() || first.has_bslash())
+                && (self.cold.inline_block_tag)(self, content, 0).is_some()
+            {
+                return None;
+            }
+            (level, Cow::Borrowed(content), 2, false)
         };
         let (text, attr, label) = self.header_attr(&content, atx);
         let text = if atx {
@@ -100,27 +112,32 @@ impl Parser {
         while lines.get(j).is_some_and(|l| l.is_blank()) {
             j += 1;
         }
-        let next_line = lines.get(j).map_or(self.end_line, |l| l.n);
+        let next_line = match lines.get(j) {
+            Some(line) => line.n,
+            None => self.last_line(),
+        };
         let src_base = first.src.as_ptr() as usize;
         let text_ptr = text.as_ptr() as usize;
         let raw_text =
             if text_ptr >= src_base && text_ptr + text.len() <= src_base + first.src.len() {
                 let start = text_ptr - src_base;
-                HeaderRaw::Shared(Rc::clone(&first.src), start, start + text.len())
+                HeaderRaw::Shared(Arc::clone(&first.src), start, start + text.len())
             } else {
-                HeaderRaw::Owned(Text::new(text))
+                HeaderRaw::Owned(text_from(text))
             };
         if self.has_spans {
             (self.cold.span_expect_slice)(self, text);
         }
-        let inlines = self.inline_or_placeholder(text);
+        let may_block_eager = used > 1 || (first.flags() & LN_HAS_EAGER_BLOCKER) != 0;
+        let may_be_plain = used > 1 || !attr.is_empty() || !first.has_plain_bail();
+        let inlines = self.resolve_or_defer_text(text, None, may_block_eager, may_be_plain);
         let has_lbracket = if used == 1 {
             first.has_lbracket()
         } else {
             text.as_bytes().contains(&b'[')
         };
-        let pending_idx = self.pending_headers.len();
-        self.pending_headers.push(PendingHeader {
+        let pending_idx = self.pending_base + self.pending.headers.len();
+        self.pending.headers.push(PendingHeader {
             level,
             line: next_line,
             raw_text,
@@ -154,50 +171,16 @@ impl Parser {
             && !self.inline_takes_attr(content.get(..open).unwrap_or(""))
             && let Some(attr) = self.parse_attr(content.get(open..).unwrap_or(""))
         {
-            let text = trim_end_unescaped(content.get(..open).unwrap_or(""), &SPACE);
+            let text = trim_end_unescaped_space(content.get(..open).unwrap_or(""));
             return (Cow::Borrowed(text), attr, None);
         }
-        let mmd = if atx {
-            strip_closing_hashes(content)
-        } else {
-            content
-        };
-        if self.ext(Extension::MmdHeaderIdentifiers)
-            && let Some((before, label)) = mmd_label(mmd)
-            && !self.label_joins_link(before)
-        {
-            // Oracle probes: `[Chapter 1]` gives the identifier `chapter1`,
-            // and `[ΟΣ]` gives `οσ` (per-character `toLower`, not final sigma).
-            // An empty identifier gives an automatic one.
-            let id: Text = label
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .flat_map(char::to_lowercase)
-                .collect();
-            let attr = Attr::new(id, vec![], vec![]);
-            return (
-                Cow::Borrowed(before.trim_end_matches(SPACE)),
-                attr,
-                Some(Text::new(label)),
-            );
+        if self.ext(Extension::MmdHeaderIdentifiers) {
+            return (self.cold.mmd_header_attr)(self, content, atx);
         }
         (Cow::Borrowed(content), Attr::default(), None)
     }
 
-    /// Tells whether a heading label after `before` is the second part of a
-    /// reference link or of an image (`[a][b]`, `[a] [b]`, `![b]`), which
-    /// the inline parse reads first.
-    fn label_joins_link(&self, before: &str) -> bool {
-        before.ends_with(']')
-            || before.strip_suffix('!').is_some_and(|text| {
-                // An odd number of backslashes escapes the `!`.
-                text.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0
-            })
-            || (self.ext(Extension::SpacedReferenceLinks)
-                && before.trim_end_matches(SPACE).ends_with(']'))
-    }
-
-    /// Gives a heading its identifier and restores its true level from `pending_headers`.
+    /// Gives a heading its identifier and restores its true level from its [`PendingHeader`].
     pub fn finish_header(&mut self, level: &mut i64, attr: &mut Attr, inlines: &[Inline]) {
         if *level >= 0 {
             return;
@@ -205,7 +188,9 @@ impl Parser {
         let Ok(idx) = usize::try_from(-(*level) - 1) else {
             return;
         };
-        let Some(pending) = self.pending_headers.get(idx) else {
+        let Some(pending) = self.defs.pending_header(idx) else {
+            // Only the parser of the document gives identifiers.
+            self.doubt();
             return;
         };
         *level = pending.level;
@@ -235,112 +220,9 @@ impl Parser {
             let pos = self.pos(line);
             self.warn(LogMessage::DuplicateIdentifier(attr.id.clone(), pos));
         }
-        if self.ext(Extension::ImplicitHeaderReferences)
-            && let Some(pending) = self.pending_headers.get(idx)
-        {
-            let record_first =
-                |s: &str, mask: &mut u128, non_ascii: &mut bool, longest: &mut usize| {
-                    let trimmed = s.trim_start();
-                    if let Some(&b) = trimmed.as_bytes().first() {
-                        *longest = (*longest).max(trimmed.len());
-                        if b < 128 {
-                            *mask |= 1u128 << b.to_ascii_lowercase();
-                        } else {
-                            *non_ascii = true;
-                        }
-                    }
-                };
-            record_first(
-                pending.raw_text.as_str(),
-                &mut self.header_first_bytes,
-                &mut self.header_has_non_ascii,
-                &mut self.longest_key,
-            );
-            if let Some(label) = pending.label.as_deref() {
-                record_first(
-                    label,
-                    &mut self.header_first_bytes,
-                    &mut self.header_has_non_ascii,
-                    &mut self.longest_key,
-                );
-            }
-            if self.header_refs_ready {
-                let mut scratch = std::mem::take(&mut self.scratch);
-                let mut insert_key = |raw: &str, id: &Text, scratch: &mut Text| {
-                    normalize_key_into(raw, scratch);
-                    if !scratch.is_empty() && !self.header_refs.contains_key(scratch.as_str()) {
-                        let mut url = Text::with_capacity(1 + id.len());
-                        url.push('#');
-                        url.push_str(id);
-                        self.header_refs
-                            .insert(scratch.clone(), Target::new(url, ""));
-                    }
-                };
-                if let Some(pending) = self.pending_headers.get(idx) {
-                    let raw = pending.raw_text.as_str();
-                    insert_key(raw, &attr.id, &mut scratch);
-                    if let Some(label) = pending.label.as_deref() {
-                        insert_key(label, &attr.id, &mut scratch);
-                    }
-                }
-                self.scratch = scratch;
-            } else {
-                self.pending_header_refs.push((idx, attr.id.clone()));
-            }
+        if self.ext(Extension::ImplicitHeaderReferences) {
+            self.defs.add_header_ref(idx, &attr.id);
         }
-    }
-
-    /// Looks up an implicit header reference, materializing `header_refs`
-    /// lazily on the first miss whose leading byte matches a heading.
-    pub fn lookup_header_ref(&mut self, key: &str) -> Option<&Target> {
-        if !self.header_refs_ready {
-            if self.pending_header_refs.is_empty() {
-                return None;
-            }
-            if let Some(&b) = key.as_bytes().first()
-                && b < 128
-                && (self.header_first_bytes & (1u128 << b)) == 0
-            {
-                return None;
-            }
-            self.materialize_header_refs();
-        }
-        self.header_refs.get(key)
-    }
-
-    #[cold]
-    fn materialize_header_refs(&mut self) {
-        self.header_refs_ready = true;
-        let pending_refs = std::mem::take(&mut self.pending_header_refs);
-        if pending_refs.is_empty() {
-            return;
-        }
-        self.header_refs.reserve(pending_refs.len());
-        let mut scratch = std::mem::take(&mut self.scratch);
-        for (idx, id) in pending_refs {
-            let Some(pending) = self.pending_headers.get(idx) else {
-                continue;
-            };
-            normalize_key_into(pending.raw_text.as_str(), &mut scratch);
-            if !scratch.is_empty() && !self.header_refs.contains_key(scratch.as_str()) {
-                let mut url = Text::with_capacity(1 + id.len());
-                url.push('#');
-                url.push_str(&id);
-                self.header_refs
-                    .insert(scratch.clone(), Target::new(url, ""));
-            }
-            if let Some(label) = pending.label.as_deref() {
-                normalize_key_into(label, &mut scratch);
-                if !scratch.is_empty() && !self.header_refs.contains_key(scratch.as_str()) {
-                    let mut url = Text::with_capacity(1 + id.len());
-                    url.push('#');
-                    url.push_str(&id);
-                    self.header_refs
-                        .insert(scratch.clone(), Target::new(url, ""));
-                }
-            }
-        }
-        self.scratch = scratch;
     }
 
     pub fn assign_meta_header_ids(&mut self, value: &mut MetaValue) {
@@ -354,24 +236,24 @@ impl Parser {
         }
     }
 
+    /// Returns `false` when the document has no heading.
+    fn reserve_header_ids(&mut self) -> bool {
+        let count = self.defs.header_count();
+        if self.idset.is_empty() && count > 16 {
+            self.idset.reserve(count);
+        }
+        count > 0
+    }
+
     pub fn assign_header_ids(&mut self, blocks: &mut [Block]) {
-        if self.pending_headers.is_empty() {
-            return;
+        if self.reserve_header_ids() {
+            self.assign_header_ids_inner(blocks);
         }
-        let pending = self.pending_headers.len();
-        if self.idset.is_empty() && pending > 16 {
-            self.idset.reserve(pending);
-        }
-        self.assign_header_ids_inner(blocks);
     }
 
     pub fn assign_top_header_ids(&mut self, blocks: &mut [Block], indices: &[usize]) {
-        if self.pending_headers.is_empty() || indices.is_empty() {
+        if !self.reserve_header_ids() {
             return;
-        }
-        let pending = self.pending_headers.len();
-        if self.idset.is_empty() && pending > 16 {
-            self.idset.reserve(pending);
         }
         for &idx in indices {
             if let Some(block) = blocks.get_mut(idx..idx + 1) {
@@ -389,6 +271,7 @@ impl Parser {
                 Block::Header(b) => {
                     let (level, attr, inlines) = &mut **b;
                     if *level < 0 {
+                        self.finished_headers += 1;
                         let has_raw = inlines.iter().any(|x| matches!(x, Inline::RawInline(..)));
                         if has_raw {
                             let resolved =

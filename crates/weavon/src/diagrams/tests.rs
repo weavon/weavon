@@ -4,19 +4,22 @@ use weavon_core::{Context, PureHost};
 use super::svg::{FONT_SIZE, LINE_HEIGHT, text_width};
 use super::*;
 
+mod budget_cases;
 mod config_cases;
 mod dot_cases;
+mod flowchart_cases;
 mod gantt_cases;
+mod neo_cases;
 mod span_cases;
 mod style_cases;
 
-fn render(kind: &str, source: &str) -> String {
+pub(super) fn render(kind: &str, source: &str) -> String {
     render_diagram_svg(kind, source, &DiagramOptions::default())
         .unwrap_or_else(|message| panic!("{kind} failed: {message}"))
 }
 
 /// Checks the frame of an SVG document and that the tags are balanced.
-fn assert_svg(svg: &str) {
+pub(super) fn assert_svg(svg: &str) {
     assert!(
         svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""),
         "{svg}"
@@ -47,115 +50,7 @@ fn code_block(class: &str, text: &str) -> Block {
     )
 }
 
-#[test]
-fn flowchart_top_down_draws_each_shape_and_edge_label() {
-    let svg = render(
-        "mermaid",
-        "flowchart TD\n\
-         A[Box] --> B(Rounded)\n\
-         B --> C([Stadium])\n\
-         C -->|yes| D{Diamond}\n\
-         D -- no --> E((Circle))\n\
-         E -.-> F[(Database)]\n\
-         F ==> G[\"Label with [chars]\"]\n\
-         G --- A2\n",
-    );
-    assert_svg(&svg);
-    for label in [
-        "Box",
-        "Rounded",
-        "Stadium",
-        "Diamond",
-        "Circle",
-        "Database",
-        "Label with [chars]",
-        ">yes<",
-        ">no<",
-    ] {
-        assert!(svg.contains(label), "{label}: {svg}");
-    }
-    assert!(svg.contains("-arrow\" viewBox="));
-    assert!(svg.contains("marker-end=\"url(#rd-"));
-    assert!(svg.contains("<polygon"), "diamond");
-    assert!(svg.contains("<ellipse"), "circle");
-    assert!(svg.contains("stroke-dasharray=\"5 4\""), "dotted edge");
-    assert!(svg.contains("stroke-width=\"3\""), "thick edge");
-    // `---` has no arrowhead: 7 edges, 6 arrowheads.
-    assert_eq!(svg.matches("marker-end=").count(), 6);
-}
-
-#[test]
-fn flowchart_cross_and_circle_arrowheads_use_their_marker() {
-    let svg = render("mermaid", "flowchart LR\n A --x B\n B --o C\n");
-    assert_svg(&svg);
-    assert!(svg.contains("-cross\""), "{svg}");
-    assert!(svg.contains("-circle\""), "{svg}");
-    assert!(svg.contains("marker-end=\"url(#rd-"), "{svg}");
-}
-
-#[test]
-fn flowchart_directions_change_the_axis() {
-    let down = render("mermaid", "graph TD\nA --> B");
-    let right = render("mermaid", "graph LR\nA --> B");
-    let view = |svg: &str| -> (f64, f64) {
-        let start = svg.find("viewBox=\"").unwrap() + 9;
-        let parts: Vec<f64> = svg[start..]
-            .split('"')
-            .next()
-            .unwrap()
-            .split(' ')
-            .map(|p| p.parse().unwrap())
-            .collect();
-        (parts[2], parts[3])
-    };
-    let (down_w, down_h) = view(&down);
-    let (right_w, right_h) = view(&right);
-    assert!(down_h > down_w, "{down}");
-    assert!(right_w > right_h, "{right}");
-    for direction in ["TB", "BT", "RL"] {
-        assert_svg(&render(
-            "mermaid",
-            &format!("flowchart {direction}\nA --> B --> C"),
-        ));
-    }
-    assert!(
-        render_diagram_svg("mermaid", "flowchart XY\nA-->B", &DiagramOptions::default()).is_err()
-    );
-}
-
-#[test]
-fn flowchart_chains_lists_and_subgraphs() {
-    let svg = render(
-        "mermaid",
-        "flowchart LR\n\
-         %% a comment\n\
-         subgraph one [First group]\n\
-           a1 --> a2\n\
-         end\n\
-         subgraph two\n\
-           b1 & b2 --> b3\n\
-         end\n\
-         a2 --> b1 --> c; c --> d\n\
-         classDef warm fill:#f96\n\
-         class a1 warm\n",
-    );
-    assert_svg(&svg);
-    assert!(svg.contains("First group"));
-    assert!(svg.contains(">two<"));
-    // Two group boxes with dashed borders.
-    assert_eq!(svg.matches("stroke-dasharray=\"4 3\"").count(), 2);
-    // a1→a2, b1→b3, b2→b3, a2→b1, b1→c, c→d.
-    assert_eq!(svg.matches("marker-end=").count(), 6);
-    let error = render_diagram_svg(
-        "mermaid",
-        "flowchart TD\nsubgraph x\nA-->B",
-        &DiagramOptions::default(),
-    )
-    .unwrap_err();
-    assert!(error.contains("no 'end'"), "{error}");
-}
-
-type Rect = (f64, f64, f64, f64);
+pub(super) type Rect = (f64, f64, f64, f64);
 
 fn number_attr(tag: &str, name: &str) -> Option<f64> {
     let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
@@ -174,7 +69,7 @@ fn rect_tags(svg: &str) -> impl Iterator<Item = (&str, Rect)> {
 
 /// The rectangles of an SVG document as `(x0, y0, x1, y1)`: the dashed group
 /// boxes, and the other rectangles, which are the box nodes.
-fn rects(svg: &str) -> (Vec<Rect>, Vec<Rect>) {
+pub(super) fn rects(svg: &str) -> (Vec<Rect>, Vec<Rect>) {
     let (mut groups, mut nodes) = (Vec::new(), Vec::new());
     for (tag, rect) in rect_tags(svg) {
         if tag.contains("stroke-dasharray=\"4 3\"") {
@@ -194,14 +89,14 @@ fn filled_rect(svg: &str, fill: &str) -> (usize, Rect) {
         .unwrap_or_else(|| panic!("no rectangle with{fill}\n{svg}"))
 }
 
-fn text_number(svg: &str, content: &str, name: &str) -> f64 {
+pub(super) fn text_number(svg: &str, content: &str, name: &str) -> f64 {
     svg.find(&format!(">{content}</text>"))
         .and_then(|end| svg[..end].rfind("<text").map(|start| &svg[start..end]))
         .and_then(|tag| number_attr(tag, name))
         .unwrap_or_else(|| panic!("no text {content} with {name}\n{svg}"))
 }
 
-fn text_y(svg: &str, content: &str) -> f64 {
+pub(super) fn text_y(svg: &str, content: &str) -> f64 {
     text_number(svg, content, "y")
 }
 
@@ -215,7 +110,7 @@ fn inside(a: &Rect, b: &Rect) -> bool {
 
 /// Checks that no node overlaps another node, and that each node and each
 /// group box is inside a group box or apart from it. Returns the group boxes.
-fn assert_clean_layout(svg: &str, group_count: usize) -> Vec<Rect> {
+pub(super) fn assert_clean_layout(svg: &str, group_count: usize) -> Vec<Rect> {
     let (groups, nodes) = rects(svg);
     assert_eq!(groups.len(), group_count, "{svg}");
     for (index, node) in nodes.iter().enumerate() {
@@ -721,11 +616,11 @@ fn the_output_is_deterministic() {
 
 #[test]
 fn unsupported_diagrams_warn_and_keep_the_code_block() {
-    let mindmap = code_block("mermaid", "mindmap\n  root((Plan))\n    Child");
-    let pikchr = code_block("pikchr", "box \"x\"");
+    let journey = code_block("mermaid", "journey\n  title Plan\n  Make tea: 5: Me");
+    let pikchr = code_block("pikchr", "rocket \"x\"");
     let mut doc = Pandoc {
         meta: Default::default(),
-        blocks: vec![mindmap.clone(), pikchr.clone()],
+        blocks: vec![journey.clone(), pikchr.clone()],
     };
     let mut context = Context::pure();
     let stats = expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
@@ -737,14 +632,14 @@ fn unsupported_diagrams_warn_and_keep_the_code_block() {
             unsupported: 2
         }
     );
-    assert_eq!(doc.blocks, vec![mindmap, pikchr]);
+    assert_eq!(doc.blocks, vec![journey, pikchr]);
     let codes: Vec<&str> = context
         .diagnostics()
         .iter()
         .map(|d| d.code.as_str())
         .collect();
     assert_eq!(codes, ["W_DIAGRAM_UNSUPPORTED", "W_DIAGRAM_UNSUPPORTED"]);
-    assert!(context.diagnostics()[0].message.contains("'mindmap'"));
+    assert!(context.diagnostics()[0].message.contains("'journey'"));
 }
 
 #[test]
@@ -962,6 +857,10 @@ fn the_cache_accepts_each_drawing_and_refuses_unsafe_files() {
         (
             "d2",
             "c: Cloud {\n  a -> b: x\n}\ndb.shape: cylinder\nc.a -> db",
+        ),
+        (
+            "pikchr",
+            "cylinder \"<b>\" mono; arrow up right \"{a} & b\" aligned above dashed; file fill red",
         ),
     ] {
         let svg = render(kind, source);
@@ -1294,6 +1193,27 @@ fn flowchart_shapes_have_their_own_outline() {
 }
 
 #[test]
+fn group_boxes_fit_their_titles() {
+    let svg = render(
+        "mermaid",
+        "flowchart TD\n\
+         subgraph LinkedWT2 [链接工作树 Linked Worktree - 文件夹 C]\n\
+           C_Work[工作区] --> C_Stage[暂存区]\n\
+         end\n",
+    );
+    assert_clean_layout(&svg, 1);
+    let (groups, _) = rects(&svg);
+    let (x0, _, x1, _) = groups[0];
+    let title = "链接工作树 Linked Worktree - 文件夹 C";
+    let title_x = text_number(&svg, title, "x");
+    let title_end = title_x + super::svg::bold_text_width(title);
+    assert!(
+        title_x >= x0 && title_end <= x1,
+        "group title {title:?} ends at {title_end} outside {x0}..{x1}\n{svg}"
+    );
+}
+
+#[test]
 fn multiline_group_titles_keep_a_space() {
     let svg = render(
         "dot",
@@ -1500,7 +1420,8 @@ classDiagram
         "\u{00AB}abstract\u{00BB}",
         "\u{00AB}interface\u{00BB}",
         "+String name",
-        "+speak() String",
+        ">#eat(food) : void<",
+        ">+speak() : String<",
         "+List&lt;Dog&gt; pets",
         ">extends<",
         ">owns<",
@@ -1511,6 +1432,60 @@ classDiagram
     ] {
         assert!(svg.contains(expected), "{expected}: {svg}");
     }
+}
+
+#[test]
+fn class_members_format_return_types_and_separate_cardinality_labels() {
+    let source = "\
+classDiagram
+    class Animal {
+        +isMammal() bool
+        +sleep()$ void
+        +name()* String
+    }
+    class Duck
+    Animal \"1\" *-- \"many\" Duck : has
+";
+    let svg = render("mermaid", source);
+    assert_svg(&svg);
+    assert!(svg.contains(">+isMammal() : bool<"), "{svg}");
+    assert!(svg.contains(">+sleep() : void<"), "{svg}");
+    assert!(svg.contains(">+name() : String<"), "{svg}");
+    assert!(!svg.contains("1 has many"), "{svg}");
+    for expected in [">1<", ">has<", ">many<"] {
+        assert!(svg.contains(expected), "{expected}: {svg}");
+    }
+    assert!(svg.contains("font-style=\"italic\""), "{svg}");
+    let key = cache_key("mermaid", source, &DiagramOptions::default());
+    assert!(
+        is_safe_svg(&svg, &key[..8]),
+        "Class SVG must pass cache validator"
+    );
+}
+
+#[test]
+fn class_style_statements_change_the_box() {
+    let plain = render("mermaid", "classDiagram\n  class A {\n    +int x\n  }\n");
+    let styled = render(
+        "mermaid",
+        "classDiagram\n  class A {\n    +int x\n  }\n  style A fill:#ff0000,stroke:#00ff00,stroke-width:4px,color:#0000ff\n",
+    );
+    assert_svg(&styled);
+    for attribute in [
+        "fill=\"#ff0000\"",
+        "stroke=\"#00ff00\"",
+        "stroke-width=\"4\"",
+        "fill=\"#0000ff\"",
+    ] {
+        assert!(styled.contains(attribute), "{attribute}: {styled}");
+    }
+    assert!(!plain.contains("#ff0000"), "{plain}");
+    // An unknown property and an unknown class are ignored.
+    let ignored = render(
+        "mermaid",
+        "classDiagram\n  class A\n  style A nope:1\n  style B fill:#ff0000\n",
+    );
+    assert!(!ignored.contains("#ff0000"), "{ignored}");
 }
 
 #[test]
@@ -1621,17 +1596,66 @@ fn dividers(svg: &str) -> Vec<Segment> {
         .collect()
 }
 
-fn arrow_segments(svg: &str) -> Vec<Segment> {
+pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
     for part in body.split("<path d=\"").skip(1) {
-        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
-            .split(['M', 'L', ' '])
-            .filter(|token| !token.is_empty())
-            .map(|token| token.parse().unwrap())
-            .collect();
-        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
-        segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
+        let data = &part[..part.find('"').unwrap_or(0)];
+        let mut spaced = String::with_capacity(data.len() + 8);
+        for c in data.chars() {
+            if c.is_ascii_alphabetic() {
+                spaced.push(' ');
+                spaced.push(c);
+                spaced.push(' ');
+            } else {
+                spaced.push(c);
+            }
+        }
+        let mut tokens = spaced.split_whitespace();
+        let mut last: Option<(f64, f64)> = None;
+        let mut command = "M";
+        while let Some(token) = tokens.next() {
+            if matches!(token, "M" | "L" | "Q" | "A") {
+                command = token;
+                continue;
+            }
+            let (Ok(x), Some(Ok(y))) = (token.parse::<f64>(), tokens.next().map(str::parse::<f64>))
+            else {
+                continue;
+            };
+            if command == "A" {
+                // Skip rotation and the two flags; an arc has no straight segment.
+                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                    tokens.nth(3).map(str::parse::<f64>),
+                    tokens.next().map(str::parse::<f64>),
+                ) {
+                    last = Some((end_x, end_y));
+                }
+                continue;
+            }
+            if command == "Q" {
+                if let Some(previous) = last {
+                    segments.push((previous, (x, y)));
+                }
+                last = Some((x, y));
+                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                    tokens.next().map(str::parse::<f64>),
+                    tokens.next().map(str::parse::<f64>),
+                ) {
+                    if let Some(previous) = last {
+                        segments.push((previous, (end_x, end_y)));
+                    }
+                    last = Some((end_x, end_y));
+                }
+                continue;
+            }
+            if command == "L"
+                && let Some(previous) = last
+            {
+                segments.push((previous, (x, y)));
+            }
+            last = Some((x, y));
+        }
     }
     segments
 }
@@ -1653,7 +1677,7 @@ fn side(segment: Segment, point: (f64, f64)) -> f64 {
     ((x2 - x1) * (point.1 - y1) - (y2 - y1) * (point.0 - x1)).signum()
 }
 
-fn crosses(a: Segment, b: Segment) -> bool {
+pub(super) fn crosses(a: Segment, b: Segment) -> bool {
     side(a, b.0) * side(a, b.1) <= 0.0 && side(b, a.0) * side(b, a.1) <= 0.0
 }
 
@@ -1885,39 +1909,6 @@ fn each_diagram_language_uses_its_own_theme() {
 
     let d2 = render("d2", "a -> b\n");
     assert!(d2.contains("#eef2ff"), "{d2}");
-}
-
-#[test]
-fn style_statements_color_the_nodes_and_edges() {
-    let svg = render(
-        "mermaid",
-        "flowchart LR\n  a --> b\n  classDef hot fill:#ff0000,stroke:blue,stroke-width:3,stroke-dasharray:4 2,color:white,font-weight:bold,font-style:italic,font-size:16,opacity:0.5\n  class a hot\n  linkStyle 0 stroke:orange,stroke-width:2,opacity:0.4\n",
-    );
-    assert_svg(&svg);
-    for expected in [
-        "fill=\"#ff0000\"",
-        "stroke=\"blue\"",
-        "stroke-width=\"3\"",
-        "stroke-dasharray=\"4 2\"",
-        "fill=\"white\"",
-        "font-weight=\"bold\"",
-        "font-style=\"italic\"",
-        "font-size=\"16\"",
-        "opacity=\"0.5\"",
-        "stroke=\"orange\"",
-        "stroke-width=\"2\"",
-        "opacity=\"0.4\"",
-    ] {
-        assert!(svg.contains(expected), "{expected}: {svg}");
-    }
-
-    // A value outside the allow list is not written.
-    let svg = render(
-        "mermaid",
-        "flowchart LR\n  a --> b\n  style a fill:url(javascript:alert(1))\n",
-    );
-    assert_svg(&svg);
-    assert!(!svg.contains("javascript"), "{svg}");
 }
 
 #[test]

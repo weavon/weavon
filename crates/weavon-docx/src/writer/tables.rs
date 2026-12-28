@@ -1,18 +1,19 @@
-use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 
+use crate::Result;
 use weavon_ast::{Alignment, Attr, Block, Caption, ColWidth, Inline, Row, Table, Target};
 use weavon_core::shared::stringify_blocks;
-use weavon_core::{CaptionPosition, Error, Extension, Result, Term};
+use weavon_core::{CaptionPosition, Error, Extension, Term};
 
 use super::Renderer;
 use super::blocks::{Flow, Justifications};
 use super::inlines::Piece;
 use super::styles::Kind;
-use super::xml::{Xml, block_bookmark_end, bookmark_end};
+use super::xml::{Arg, Xml, block_bookmark_end, bookmark_end};
 
 #[derive(Clone, Copy, Default)]
 struct Span {
-    rows: usize,
+    end: usize,
     cols: usize,
 }
 
@@ -21,7 +22,9 @@ struct RowSpec<'r> {
     row: &'r Row,
     header: bool,
     row_head: usize,
-    rows_left: usize,
+    row_index: usize,
+    section_end: usize,
+    all_rows: &'r [(&'r Row, bool, usize, usize)],
 }
 
 impl Renderer<'_> {
@@ -33,7 +36,7 @@ impl Renderer<'_> {
         depth: usize,
     ) -> Result<()> {
         let cols = table.col_specs.len();
-        let num_rows = super::limits::rows(table).count();
+        let num_rows = super::limits::row_count(table);
         self.charge_cells(num_rows, cols)?;
         self.table_count += 1;
         let above = self.options.table_caption_position == CaptionPosition::CaptionAbove;
@@ -93,7 +96,7 @@ impl Renderer<'_> {
             .col_specs
             .iter()
             .any(|spec| matches!(spec.width, ColWidth::ColWidth(_)));
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives all columns the same width when one width is 0
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives all columns the same width when one width is 0
         // or missing. A negative or infinite width counts as 0 here: Pandoc
         // writes a negative width, which Word cannot read.
         let equal = !self.native
@@ -137,10 +140,9 @@ impl Renderer<'_> {
                     _ => None,
                 })
                 .sum();
-            let _ = write!(
-                tbl,
-                r#"<w:tblW w:type="pct" w:w="{}" />"#,
-                (total * 5000.0).round_ties_even() as i64
+            tbl.fill(
+                "<w:tblW w:type=\"pct\" w:w=\"\0\" />",
+                &[Arg::I64((total * 5000.0).round_ties_even() as i64)],
             );
         } else if cols == 0 && !fixed {
             tbl.raw(r#"<w:tblW w:type="pct" w:w="0" />"#);
@@ -148,10 +150,9 @@ impl Renderer<'_> {
             tbl.raw(r#"<w:tblW w:type="auto" w:w="0" />"#);
         }
         if !self.native && table_flow.level > 0 {
-            let indent = 720 * table_flow.level;
-            let _ = write!(
-                tbl,
-                r#"<w:jc w:val="left" /><w:tblInd w:w="{indent}" w:type="dxa" />"#
+            tbl.fill(
+                "<w:jc w:val=\"left\" /><w:tblInd w:w=\"\0\" w:type=\"dxa\" />",
+                &[Arg::U64((720 * table_flow.level) as u64)],
             );
         }
         if fixed {
@@ -160,9 +161,15 @@ impl Renderer<'_> {
         let first_row = u8::from(!table.head.rows.is_empty());
         let first_col = u8::from(table.bodies.iter().any(|body| body.row_head_columns > 0));
         let look = first_row * 0x20 + first_col * 0x80;
-        let _ = write!(
-            tbl,
-            r#"<w:tblLook w:firstRow="{first_row}" w:lastRow="0" w:firstColumn="{first_col}" w:lastColumn="0" w:noHBand="0" w:noVBand="0" w:val="{look:04X}" />"#
+        let mut look_hex = String::with_capacity(4);
+        weavon_data::push_hex(&mut look_hex, u64::from(look), 4, true);
+        tbl.fill_cold(
+            crate::cold::TBL_LOOK,
+            &[
+                Arg::U64(u64::from(first_row)),
+                Arg::U64(u64::from(first_col)),
+                Arg::Raw(&look_hex),
+            ],
         );
         if !table.caption.long.is_empty() {
             tbl.raw(r#"<w:tblCaption w:val=""#);
@@ -190,11 +197,11 @@ impl Renderer<'_> {
                 };
                 pandoc_grid_width(fraction)
             };
-            let _ = write!(tbl, "<w:gridCol w:w=\"{}\" />", width as i64);
+            tbl.fill("<w:gridCol w:w=\"\0\" />", &[Arg::I64(width as i64)]);
         }
         tbl.raw("</w:tblGrid>");
-        let mut active = vec![Span::default(); cols];
-        let sections = std::iter::once((table.head.rows.as_slice(), true, 0))
+        let mut all_rows: Vec<(&Row, bool, usize, usize)> = Vec::with_capacity(num_rows);
+        for (rows, header, row_head) in std::iter::once((table.head.rows.as_slice(), true, 0))
             .chain(table.bodies.iter().flat_map(|body| {
                 let row_head = span_width(body.row_head_columns, cols, 0);
                 [
@@ -202,23 +209,25 @@ impl Renderer<'_> {
                     (body.body.as_slice(), false, row_head),
                 ]
             }))
-            .chain(std::iter::once((table.foot.rows.as_slice(), false, 0)));
-        let mut remaining_rows = num_rows;
-        for (rows, header, row_head) in sections {
-            for (index, row) in rows.iter().enumerate() {
-                let spec = RowSpec {
-                    row,
-                    header,
-                    row_head,
-                    rows_left: if self.native {
-                        remaining_rows
-                    } else {
-                        rows.len() - index
-                    },
-                };
-                self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
-                remaining_rows -= 1;
+            .chain(std::iter::once((table.foot.rows.as_slice(), false, 0)))
+        {
+            let section_end = all_rows.len() + rows.len();
+            for row in rows {
+                all_rows.push((row, header, row_head, section_end));
             }
+        }
+
+        let mut active = vec![Span::default(); cols];
+        for (row_index, &(row, header, row_head, section_end)) in all_rows.iter().enumerate() {
+            let spec = RowSpec {
+                row,
+                header,
+                row_head,
+                row_index,
+                section_end,
+                all_rows: &all_rows,
+            };
+            self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
         }
         tbl.raw("</w:tbl>");
         Ok(Some(tbl))
@@ -244,30 +253,45 @@ impl Renderer<'_> {
         flow: Flow<'_>,
         depth: usize,
     ) -> Result<()> {
+        let RowSpec { row, header, .. } = spec;
+        out.raw("<w:tr>");
+        let row_change = (!self.has_change())
+            .then(|| self.enter_change(Some(&row.attr)))
+            .flatten();
+        self.write_tr_pr(out, header, row);
+        let result = self.table_row_cells(out, table, spec, active, flow, depth);
+        self.leave_change(row_change);
+        result?;
+        out.raw("</w:tr>");
+        Ok(())
+    }
+
+    fn table_row_cells(
+        &mut self,
+        out: &mut Xml,
+        table: &Table,
+        spec: RowSpec<'_>,
+        active: &mut [Span],
+        flow: Flow<'_>,
+        depth: usize,
+    ) -> Result<()> {
         let RowSpec {
             row,
-            header,
             row_head,
-            rows_left,
+            row_index,
+            ..
         } = spec;
-        out.raw("<w:tr>");
-        if header {
-            out.raw(r#"<w:trPr><w:tblHeader w:val="on" /></w:trPr>"#);
-        }
         let mut column = 0;
         let mut cells = row.cells.iter();
         while column < active.len() {
             let span = active[column];
-            if span.rows > 0 {
-                for entry in &mut active[column..column + span.cols] {
-                    entry.rows -= 1;
-                }
+            if span.end > row_index {
                 open_cell(out, span.cols, Some("continue"));
                 out.raw("<w:p><w:pPr /></w:p></w:tc>");
                 column += span.cols;
                 continue;
             }
-            let align = table.col_specs[column].align;
+            let align = table.col_specs.at(column).align;
             let mut cell_flow = Flow {
                 plain_is_compact: true,
                 alignment: alignment(align),
@@ -284,12 +308,21 @@ impl Renderer<'_> {
                 let cols = span_width(cell.col_span, end - column, 1);
                 let cols = active[column..column + cols]
                     .iter()
-                    .take_while(|entry| entry.rows == 0)
+                    .take_while(|entry| entry.end <= row_index)
                     .count();
+                let rows_left = allowed_row_span(
+                    self.native,
+                    &spec,
+                    active,
+                    column,
+                    cols,
+                    cell.row_span,
+                    cells.as_slice(),
+                );
                 let rows = span_width(cell.row_span, rows_left, 1);
                 if rows > 1 {
-                    active[column..column + cols].fill(Span {
-                        rows: rows - 1,
+                    active.at_mut(column..column + cols).fill(Span {
+                        end: row_index + rows,
                         cols,
                     });
                 }
@@ -314,7 +347,6 @@ impl Renderer<'_> {
             out.raw("</w:tc>");
             self.budget.check()?;
         }
-        out.raw("</w:tr>");
         Ok(())
     }
 
@@ -377,7 +409,7 @@ impl Renderer<'_> {
                 pandoc_grid_width(fraction)
             };
             for _ in blocks {
-                let _ = write!(content, "<w:gridCol w:w=\"{}\" />", width as i64);
+                content.fill("<w:gridCol w:w=\"\0\" />", &[Arg::I64(width as i64)]);
             }
             content.raw("</w:tblGrid>");
             if !self.native {
@@ -408,7 +440,7 @@ impl Renderer<'_> {
     fn open_figure_table(&self, content: &mut Xml) {
         content.raw(r#"<w:tbl><w:tblPr><w:tblStyle w:val=""#);
         content.escaped(self.styles.id(Kind::Table, "FigureTable"));
-        content.raw(r#"" /><w:tblW w:type="auto" w:w="0" /><w:jc w:val="center" /><w:tblLook w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" /></w:tblPr>"#);
+        content.raw_cold(crate::cold::FIG_TBL_MID);
     }
 
     /// Writes the row of a figure table: one cell for each block.
@@ -519,26 +551,26 @@ impl Renderer<'_> {
             }
             return self.blocks(out, &caption.long, flow, depth);
         }
-        let (term, field_name, number) = if figure {
-            (Term::Figure, "Figure", self.figure_count)
+        let (term, field_name, lower_name, number) = if figure {
+            (Term::Figure, "Figure", "figure", self.figure_count)
         } else {
-            (Term::Table, "Table", self.table_count)
+            (Term::Table, "Table", "table", self.table_count)
         };
         let label = self.context.term(term);
         let names = if self.native {
-            let generated = format!("{}{number}", field_name.to_lowercase());
+            let generated = weavon_data::prefix_u64(lower_name, number as u64);
             self.label_bookmarks(attr, caption, Some(&generated))
         } else if attr.id.is_empty() {
-            vec![format!("{}{number}", field_name.to_lowercase())]
+            vec![weavon_data::prefix_u64(lower_name, number as u64)]
         } else {
             vec![weavon_data::concat2("ref_", &(attr.id))]
         };
         self.open_paragraph(out, &mut flow, None);
         let bookmarks: Vec<_> = names.iter().map(|name| self.bookmark(out, name)).collect();
-        flow.run.text(out, &format!("{label}\u{a0}"));
-        let _ = write!(
-            out,
-            r#"<w:fldSimple w:instr="SEQ {field_name} \* ARABIC "><w:r><w:t>{number}</w:t></w:r></w:fldSimple>"#
+        flow.run.text(out, &weavon_data::concat2(&label, "\u{a0}"));
+        out.fill_cold(
+            crate::cold::SEQ_FIELD,
+            &[Arg::Raw(field_name), Arg::U64(number as u64)],
         );
         for bookmark in bookmarks.into_iter().rev() {
             bookmark_end(out, bookmark);
@@ -554,7 +586,7 @@ impl Renderer<'_> {
                 0
             };
             let mut pieces = vec![Piece::Text(": ")];
-            pieces.extend(inlines[skip..].iter().map(Piece::Inline));
+            pieces.extend(inlines.at(skip..).iter().map(Piece::Inline));
             self.pieces(out, &pieces, flow.run, depth + 1)?;
             remainder
         } else {
@@ -581,7 +613,11 @@ impl Renderer<'_> {
         if !anchors.is_empty() {
             return anchors.into_iter().map(str::to_owned).collect();
         }
-        if let Some(name) = self.caption_bookmarks.get(attr.id.as_str()) {
+        if let Some((_, name)) = self
+            .caption_bookmarks
+            .iter()
+            .find(|(k, _)| k == attr.id.as_str())
+        {
             return vec![name.clone()];
         }
         generated
@@ -601,20 +637,21 @@ pub(super) fn caption_anchors(caption: &Caption) -> Vec<&str> {
 
 /// Returns the identifiers of the anchors at the start of `inlines`.
 fn label_anchors(inlines: &[Inline]) -> Vec<&str> {
-    inlines
-        .iter()
-        .map_while(|inline| match inline {
+    let mut out = Vec::new();
+    for inline in inlines {
+        match inline {
             Inline::Span(b)
                 if !b.0.id.is_empty()
                     && b.1.is_empty()
                     && b.0.attributes.is_empty()
                     && b.0.classes.iter().all(|class| class == "anchor") =>
             {
-                Some(b.0.id.as_str())
+                out.push(b.0.id.as_str());
             }
-            _ => None,
-        })
-        .collect()
+            _ => break,
+        }
+    }
+    out
 }
 
 /// Returns the caption blocks with a span for each bookmark of `names`
@@ -631,14 +668,14 @@ fn wrap_label(blocks: &[Block], names: &[String]) -> Option<Vec<Block>> {
     if names.is_empty() || seq < start {
         return None;
     }
-    let mut label = inlines[start..=seq].to_vec();
+    let mut label = inlines.at(start..=seq).to_vec();
     for name in names.iter().rev() {
         label = vec![Inline::span(
             Attr::new(name.as_str(), vec![], vec![]),
             label,
         )];
     }
-    label.extend_from_slice(&inlines[seq + 1..]);
+    label.extend_from_slice(inlines.at(seq + 1..));
     let mut out = Vec::with_capacity(blocks.len());
     out.push(match first {
         Block::Para(_) => Block::Para(label),
@@ -693,10 +730,10 @@ fn open_cell(out: &mut Xml, cols: usize, merge: Option<&str>) {
     }
     out.raw("<w:tc><w:tcPr>");
     if cols > 1 || merge == Some("continue") {
-        let _ = write!(out, "<w:gridSpan w:val=\"{cols}\" />");
+        out.fill("<w:gridSpan w:val=\"\0\" />", &[Arg::U64(cols as u64)]);
     }
     if let Some(merge) = merge {
-        let _ = write!(out, "<w:vMerge w:val=\"{merge}\" />");
+        out.fill("<w:vMerge w:val=\"\0\" />", &[Arg::Raw(merge)]);
     }
     out.raw("</w:tcPr>");
 }
@@ -707,7 +744,128 @@ fn span_width(value: i64, available: usize, minimum: i64) -> usize {
         .min(available)
 }
 
-/// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it: a
+fn allowed_row_span(
+    native: bool,
+    spec: &RowSpec<'_>,
+    active: &[Span],
+    col: usize,
+    col_span: usize,
+    requested: i64,
+    remaining_cells: &[weavon_ast::Cell],
+) -> usize {
+    let section_left = spec.section_end - spec.row_index;
+    let wanted = usize::try_from(requested.max(1))
+        .unwrap_or(usize::MAX)
+        .min(spec.all_rows.len() - spec.row_index);
+    if !native {
+        return section_left;
+    }
+    if wanted <= 1 {
+        return 1;
+    }
+    let mut allowed = 1;
+    for candidate in 2..=wanted {
+        if !span_fits(
+            spec,
+            active,
+            col,
+            col_span,
+            spec.row_index + candidate,
+            remaining_cells,
+        ) {
+            break;
+        }
+        allowed = candidate;
+    }
+    allowed
+}
+
+struct RowPlacement {
+    row_index: usize,
+    row_head: usize,
+    section_end: usize,
+    total_rows: usize,
+    start_col: usize,
+}
+
+fn span_fits(
+    spec: &RowSpec<'_>,
+    active: &[Span],
+    col: usize,
+    col_span: usize,
+    candidate_end: usize,
+    remaining_cells: &[weavon_ast::Cell],
+) -> bool {
+    let mut ends: Vec<usize> = active.iter().map(|s| s.end).collect();
+    ends[col..col + col_span].fill(candidate_end);
+    let mut max_end = candidate_end;
+    let total_rows = spec.all_rows.len();
+    let first = RowPlacement {
+        row_index: spec.row_index,
+        row_head: spec.row_head,
+        section_end: spec.section_end,
+        total_rows,
+        start_col: col + col_span,
+    };
+    if !place_docx_cells(&mut ends, &mut max_end, first, remaining_cells) {
+        return false;
+    }
+    let mut r = spec.row_index + 1;
+    while r < total_rows && r < max_end {
+        let (row, _, row_head, section_end) = spec.all_rows[r];
+        let next = RowPlacement {
+            row_index: r,
+            row_head,
+            section_end,
+            total_rows,
+            start_col: 0,
+        };
+        if !place_docx_cells(&mut ends, &mut max_end, next, &row.cells) {
+            return false;
+        }
+        r += 1;
+    }
+    true
+}
+
+fn place_docx_cells(
+    ends: &mut [usize],
+    max_end: &mut usize,
+    place: RowPlacement,
+    cells: &[weavon_ast::Cell],
+) -> bool {
+    let width = ends.len();
+    let mut col = place.start_col;
+    for cell in cells {
+        while col < width && ends[col] > place.row_index {
+            col += 1;
+        }
+        if col >= width {
+            return false;
+        }
+        let end_col = if col < place.row_head {
+            place.row_head
+        } else {
+            width
+        };
+        let span = span_width(cell.col_span, end_col - col, 1);
+        let avail = ends[col..col + span]
+            .iter()
+            .take_while(|&&end| end <= place.row_index)
+            .count();
+        if avail == 0 {
+            return false;
+        }
+        let rs = span_width(cell.row_span, place.section_end - place.row_index, 1);
+        let end = (place.row_index + rs).min(place.total_rows);
+        ends[col..col + avail].fill(end);
+        *max_end = (*max_end).max(end);
+        col += avail;
+    }
+    true
+}
+
+/// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes it: a
 /// fraction of a fixed text width of 7920 twips, rounded down. The page of
 /// the reference document changes only images.
 fn pandoc_grid_width(fraction: f64) -> f64 {
@@ -720,5 +878,5 @@ fn pandoc_grid_width(fraction: f64) -> f64 {
 }
 
 fn table_limit() -> Error {
-    crate::writer::parse_err("DOCX table exceeds the cell limit.")
+    crate::writer::parse_err(crate::cold::get(crate::cold::ERR_TABLE_LIMIT))
 }

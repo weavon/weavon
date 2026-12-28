@@ -5,7 +5,9 @@
 //! `Inlines` in `Text.Pandoc.Builder` of `pandoc-types` 1.23.1 (BSD-3-Clause).
 
 use mlua::Value;
+use weavon_archive::media::sha1_hex;
 use weavon_ast::{Block, Inline};
+use weavon_core::shared::IntoText;
 use weavon_core::shared::{
     auto_identifier,
     sections::{make_sections_with_budget, slide_level},
@@ -13,7 +15,7 @@ use weavon_core::shared::{
 use weavon_core::{Extension, Extensions};
 
 use crate::construct::Call;
-use crate::peek::{Cx, Peek, PeekError, is_none, is_none_or_nil, mismatch};
+use crate::peek::{Cx, Peek, PeekError, is_none, is_none_or_nil};
 use crate::push;
 use crate::walk::check_blocks;
 
@@ -21,58 +23,93 @@ use crate::walk::check_blocks;
 pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
     let cx = call.cx;
     let lua = cx.lua;
-    match name {
+    weavon_ast::match_name! { name,
         "blocks_to_inlines" => {
-            let blocks = call.required(0, "blocks", |v| cx.list(v, |b| cx.block(b)))?;
+            let sblocks = call.required(0, "blocks", |v| cx.list(v, |b| cx.sblock(b)))?;
+            let ssep = call.optional(1, "sep", |v| cx.list(v, |i| cx.sinline(i)))?;
+            let b_stats = crate::tree::blocks_stats(&sblocks);
+            let (sep_nodes, sep_bytes) = match &ssep {
+                Some(items) => {
+                    let s = crate::tree::inlines_stats(items);
+                    (s.expanded_nodes, s.expanded_bytes)
+                }
+                None => (1, 0),
+            };
+            let sep_copies = sblocks.len().saturating_sub(1);
+            let out_nodes = b_stats
+                .expanded_nodes
+                .saturating_add(sep_copies.saturating_mul(sep_nodes));
+            let out_bytes = b_stats
+                .expanded_bytes
+                .saturating_add(sep_copies.saturating_mul(sep_bytes));
             crate::runtime::charge_host_work(
                 lua,
-                1_000u64.saturating_add((blocks.len() as u64).saturating_mul(64)),
+                1_000u64.saturating_add((out_nodes as u64).saturating_mul(32)),
             )?;
-            let separator = call.optional(1, "sep", |v| cx.list(v, |i| cx.inline(i)))?;
-            let separator = separator.unwrap_or_else(|| vec![Inline::LineBreak]);
+            crate::tree::check_can_alloc_lua(
+                lua,
+                out_nodes
+                    .saturating_mul(64)
+                    .saturating_add(out_bytes.saturating_mul(2)),
+            )?;
+            let blocks = crate::tree::blocks_to_ast(&sblocks);
+            let separator = match &ssep {
+                Some(items) => crate::tree::inlines_to_ast(items),
+                None => vec![Inline::LineBreak],
+            };
             Ok(push::inlines(lua, &blocks_to_inlines(&blocks, &separator))?)
-        }
+        },
         "make_sections" => {
             let number = is_truthy(&call.argument(0));
             let base = call.required(1, "baselevel", |v| match v {
                 Value::Nil => Ok(None),
                 other => cx.integral(other).map(Some),
             })?;
-            let blocks = call.required(2, "blocks", |v| cx.list(v, |b| cx.block(b)))?;
+            let sblocks = call.required(2, "blocks", |v| cx.list(v, |b| cx.sblock(b)))?;
+            let stats = crate::tree::blocks_stats(&sblocks);
             crate::runtime::charge_host_work(
                 lua,
-                1_000u64.saturating_add((blocks.len() as u64).saturating_mul(64)),
+                1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
             )?;
-            let max_number_bytes = lua
-                .app_data_ref::<crate::runtime::RuntimeLimits>()
-                .and_then(|limits| limits.max_memory)
-                .map(|limit| limit.saturating_sub(lua.used_memory()));
+            crate::tree::check_can_alloc_lua(
+                lua,
+                stats
+                    .expanded_nodes
+                    .saturating_mul(48)
+                    .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+            )?;
+            let blocks = crate::tree::blocks_to_ast(&sblocks);
+            let max_number_bytes = crate::tree::remaining_memory(lua);
             let sections =
                 make_sections_with_budget(blocks, number, base, cx.max_depth, max_number_bytes)
                     .map_err(|error| PeekError::throw(error.to_string()))?;
             check_blocks(cx, &sections)?;
             Ok(push::blocks(lua, &sections)?)
-        }
+        },
         "normalize_date" => {
             let date = call.text(0, "date")?;
             crate::runtime::charge_host_work(lua, 64u64.saturating_add(date.len() as u64))?;
+            if date.len() > 4096 {
+                crate::tree::check_can_alloc_lua(lua, date.len().saturating_mul(4))?;
+            }
             match normalize_date(&date) {
                 Some(date) => Ok(push::text(lua, &date)?),
                 None => Ok(Value::Nil),
             }
-        }
+        },
         "sha1" => {
-            let input = call.required(0, "input", |v| bytes(cx, v))?;
+            let input = call.required(0, "input", |v| cx.bytes(v))?;
+            let input = input.as_bytes();
             crate::runtime::charge_host_work(
                 lua,
                 256u64.saturating_add((input.len() as u64).saturating_mul(4)),
             )?;
             Ok(push::text(lua, &sha1_hex(&input))?)
-        }
+        },
         "to_roman_numeral" => {
             let number = call.integral(0, "n")?;
             Ok(push::text(lua, &roman_numeral(number))?)
-        }
+        },
         "slide_level" => {
             let blocks = call.required(0, "blocks", |v| document_blocks(cx, v))?;
             crate::runtime::charge_host_work(
@@ -80,13 +117,16 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
                 1_000u64.saturating_add((blocks.len() as u64).saturating_mul(64)),
             )?;
             Ok(Value::Integer(slide_level(&blocks)))
-        }
+        },
         "unique_identifier" => {
             let inlines = call.required(0, "inlines", |v| cx.inlines_fuzzy(v))?;
             let used = call.argument(1);
             if !is_none_or_nil(&used) && !matches!(used, Value::Table(_)) {
                 return Err(PeekError::failure_with_context(
-                    format!("table expected, got {}", crate::peek::described_type(&used)),
+                    weavon_ast::join_text!(
+                        "table expected, got ",
+                        crate::peek::described_type(cx.lua, &used)
+                    ),
                     vec![
                         "retrieving Set".into(),
                         "retrieving function argument used".into(),
@@ -121,26 +161,14 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             while is_used(&id)? {
                 crate::runtime::charge_host_work(lua, 64)?;
                 count += 1;
-                id = format!("{}-{}", base, count);
+                id = weavon_ast::join_text!(base, "-", count);
             }
             Ok(push::text(lua, &id)?)
-        }
-        other => Err(PeekError::throw(format!(
-            "internal error: unknown function {}",
+        },
+        other => Err(PeekError::throw(weavon_ast::join_text!(
+            "internal error: unknown function ",
             other
         ))),
-    }
-}
-
-/// Reads the bytes of a string, as `peekByteString` does.
-fn bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
-    match value {
-        Value::String(text) => Ok(text.as_bytes().to_vec()),
-        Value::Integer(_) | Value::Number(_) => match cx.lua.coerce_string(value.clone())? {
-            Some(text) => Ok(text.as_bytes().to_vec()),
-            None => Err(mismatch("string", value)),
-        },
-        _ => Err(mismatch("string", value)),
     }
 }
 
@@ -260,7 +288,10 @@ fn block_to_inlines(block: &Block) -> Vec<Inline> {
             let mut result = Vec::new();
             for (term, definitions) in items {
                 append(&mut result, term.clone());
-                append(&mut result, vec![Inline::Str(":".into()), Inline::Space]);
+                append(
+                    &mut result,
+                    vec![Inline::Str(":".into_text()), Inline::Space],
+                );
                 for definition in definitions {
                     append(&mut result, nested(definition));
                 }
@@ -500,63 +531,19 @@ pub(crate) fn roman_numeral(number: i64) -> String {
     text
 }
 
-/// The SHA-1 hash (FIPS 180-4) of `input` in lower-case hexadecimal.
-pub(crate) fn sha1_hex(input: &[u8]) -> String {
-    let mut state: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let mut message = input.to_vec();
-    let bit_length = (input.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_length.to_be_bytes());
-    for block in message.as_chunks::<64>().0 {
-        let mut words = [0u32; 80];
-        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
-            *word = u32::from_be_bytes(*bytes);
-        }
-        for index in 16..80 {
-            words[index] =
-                (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
-                    .rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = state;
-        for (index, word) in words.iter().enumerate() {
-            let (f, k) = match index {
-                0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let next = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(*word);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = next;
-        }
-        for (value, add) in state.iter_mut().zip([a, b, c, d, e]) {
-            *value = value.wrapping_add(add);
-        }
-    }
-    state.iter().map(|word| format!("{word:08x}")).collect()
-}
-
 /// The blocks of a `Pandoc` object, or a value that can stand for blocks.
 pub(crate) fn document_blocks(cx: &Cx, value: &Value) -> Peek<Vec<Block>> {
-    if crate::object::node_type_name(value) == Some("Pandoc") {
-        return Ok(cx.pandoc(value).map_err(PeekError::thrown)?.blocks);
+    if crate::typed::node_type_name(cx.lua, value) == Some("Pandoc") {
+        let sdoc = cx.spandoc(value).map_err(PeekError::thrown)?;
+        let stats = sdoc.stats();
+        crate::tree::check_can_alloc_lua(
+            cx.lua,
+            stats
+                .expanded_nodes
+                .saturating_mul(64)
+                .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+        )?;
+        return Ok(crate::tree::blocks_to_ast(&sdoc.data().blocks));
     }
     cx.blocks_fuzzy(value)
 }

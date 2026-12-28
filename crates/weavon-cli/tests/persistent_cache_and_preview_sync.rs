@@ -533,6 +533,26 @@ fn preview_cli_bidirectional_scroll_sync_and_normal_html_isolation() {
 
     let (st, _) = http_req(&addr, "POST", "/sync", "{bad json");
     assert_eq!(st, 400);
+
+    let mut patches = TcpStream::connect(&addr).expect("connect patches");
+    patches
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        patches,
+        "GET /events?patch HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\n\r\n"
+    )
+    .unwrap();
+    read_until(&mut patches, "event: connected");
+    work.write(
+        "doc.md",
+        "# Heading One\n\nAn edited paragraph.\n\n- Alpha\n- Beta\n\n```rust\nfn hi() {}\n```\n",
+    );
+    let patch = read_until(&mut patches, "</p>");
+    assert!(
+        patch.contains("event: patch") && patch.contains("An edited paragraph."),
+        "{patch}"
+    );
 }
 
 #[test]

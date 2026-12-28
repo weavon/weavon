@@ -168,6 +168,61 @@ impl Default for LineFraction {
     }
 }
 
+/// A part of a whole, from nothing to all, in thousandths of a percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Fraction(u32);
+
+impl Fraction {
+    /// Nothing.
+    pub const ZERO: Self = Self(0);
+
+    /// The whole.
+    pub const FULL: Self = Self(100_000);
+
+    /// `None` above 100,000.
+    pub const fn new(n: u32) -> Option<Self> {
+        if n <= Self::FULL.0 {
+            Some(Self(n))
+        } else {
+            None
+        }
+    }
+
+    /// The part in thousandths of a percent.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// A scale above zero, in thousandths of a percent. `Scale::default()` is
+/// the full size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Scale(NonZeroU32);
+
+impl Scale {
+    /// The original size.
+    pub const FULL: Self = Self(NonZeroU32::MIN.saturating_add(99_999));
+
+    /// `None` when `n` is zero.
+    pub const fn new(n: u32) -> Option<Self> {
+        match NonZeroU32::new(n) {
+            Some(n) => Some(Self(n)),
+            None => None,
+        }
+    }
+
+    /// The scale in thousandths of a percent.
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl Default for Scale {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
 macro_rules! unit {
     ($(#[$doc:meta])* $name:ident($inner:ty)) => {
         $(#[$doc])*
@@ -428,6 +483,23 @@ impl Extent {
     }
 }
 
+/// A horizontal and a vertical distance.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Offset {
+    /// The distance to the right.
+    pub x: SignedLength,
+    /// The distance down.
+    pub y: SignedLength,
+}
+
+impl Offset {
+    /// An offset from its two distances.
+    pub const fn new(x: SignedLength, y: SignedLength) -> Self {
+        Self { x, y }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +549,10 @@ mod tests {
         assert!(ListLevel::new(8).is_some());
         assert!(ListLevel::new(9).is_none());
         assert!(PositiveLength::new(Length::ZERO).is_none());
+        assert_eq!(Fraction::new(100_000), Some(Fraction::FULL));
+        assert_eq!(Fraction::new(100_001), None);
+        assert_eq!(Scale::new(0), None);
+        assert_eq!(Scale::default().get(), 100_000);
         assert!(LineFraction::new(0).is_none());
         assert_eq!(LineFraction::SINGLE.get(), 240);
     }

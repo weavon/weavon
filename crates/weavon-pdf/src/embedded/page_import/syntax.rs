@@ -1,6 +1,4 @@
 use super::*;
-use crate::PdfResult;
-use crate::reader::parser::Lexer;
 
 impl ImportedPage {
     /// Writes an object as PDF syntax. `ids` has the object number of each
@@ -106,167 +104,22 @@ pub(super) fn write_obj(out: &mut String, obj: &Obj, ids: &[u32], page_ids: &[u3
     }
 }
 
-/// The parser over the file bytes.
-pub(super) struct Parser<'a> {
-    pub(super) data: &'a [u8],
-    pub(super) pos: usize,
+pub(super) fn lexer(data: &[u8], pos: usize) -> Lexer<'_> {
+    Lexer::new(data, pos, ParsePolicy::Repair)
 }
 
-impl<'a> Parser<'a> {
-    pub(super) fn new(data: &'a [u8], pos: usize) -> Self {
-        Parser { data, pos }
+pub(super) fn eat_prefix(lexer: &mut Lexer<'_>, keyword: &[u8]) -> bool {
+    lexer.skip_space();
+    let rest = lexer.data.get(lexer.pos..).unwrap_or_default();
+    let found = rest.starts_with(keyword);
+    if found {
+        lexer.pos += keyword.len();
     }
-
-    pub(super) fn skip_white(&mut self) {
-        while let Some(&byte) = self.data.get(self.pos) {
-            if is_white(byte) {
-                self.pos += 1;
-            } else if byte == b'%' {
-                while self
-                    .data
-                    .get(self.pos)
-                    .is_some_and(|b| *b != b'\n' && *b != b'\r')
-                {
-                    self.pos += 1;
-                }
-            } else {
-                break;
-            }
-        }
-    }
-
-    pub(super) fn word(&mut self) -> &'a [u8] {
-        let start = self.pos;
-        while self
-            .data
-            .get(self.pos)
-            .is_some_and(|b| !is_white(*b) && !is_delimiter(*b))
-        {
-            self.pos += 1;
-        }
-        self.data.get(start..self.pos).unwrap_or_default()
-    }
-
-    /// Reads an unsigned integer at the current position without moving
-    /// past anything else.
-    pub(super) fn integer_ahead(&self, at: usize) -> Option<(u32, usize)> {
-        let mut end = at;
-        while self.data.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        let text = std::str::from_utf8(self.data.get(at..end)?).ok()?;
-        Some((text.parse().ok()?, end))
-    }
-
-    pub(super) fn object(&mut self, depth: usize) -> IResult<Obj> {
-        if depth > MAX_DEPTH {
-            return Err("the objects nest too deeply".into());
-        }
-        self.skip_white();
-        let Some(&byte) = self.data.get(self.pos) else {
-            return Err("the file ends in an object".into());
-        };
-        match byte {
-            b'/' => {
-                self.pos += 1;
-                let raw = self.word();
-                Ok(Obj::Name(unescape_name(raw)))
-            }
-            b'(' => self.string(Lexer::literal_string),
-            b'<' if self.data.get(self.pos + 1) == Some(&b'<') => {
-                self.pos += 2;
-                let mut entries = Vec::new();
-                loop {
-                    self.skip_white();
-                    match self.data.get(self.pos) {
-                        Some(b'>') => {
-                            self.pos += 2;
-                            return Ok(Obj::Dict(entries));
-                        }
-                        Some(b'/') => {
-                            self.pos += 1;
-                            let key = unescape_name(self.word());
-                            let value = self.object(depth + 1)?;
-                            entries.push((key, value));
-                        }
-                        _ => return Err("a dictionary key is not a name".into()),
-                    }
-                }
-            }
-            b'<' => self.string(Lexer::hex_string),
-            b'[' => {
-                self.pos += 1;
-                let mut items = Vec::new();
-                loop {
-                    self.skip_white();
-                    match self.data.get(self.pos) {
-                        Some(b']') => {
-                            self.pos += 1;
-                            return Ok(Obj::Array(items));
-                        }
-                        None => return Err("the file ends in an array".into()),
-                        _ => items.push(self.object(depth + 1)?),
-                    }
-                }
-            }
-            b'0'..=b'9' | b'+' | b'-' | b'.' => {
-                let start = self.pos;
-                let word = self.word();
-                let text = std::str::from_utf8(word).map_err(|_| "a bad number")?;
-                if text.parse::<f64>().is_err() {
-                    return Err(format!("a bad number at byte {start}").into());
-                }
-                // An integer pair before `R` is a reference.
-                if let Ok(number) = text.parse::<u32>() {
-                    let mut ahead = Parser::new(self.data, self.pos);
-                    ahead.skip_white();
-                    if let Some((_, end)) = ahead.integer_ahead(ahead.pos) {
-                        ahead.pos = end;
-                        ahead.skip_white();
-                        if ahead.data.get(ahead.pos) == Some(&b'R')
-                            && ahead
-                                .data
-                                .get(ahead.pos + 1)
-                                .is_none_or(|b| is_white(*b) || is_delimiter(*b))
-                        {
-                            self.pos = ahead.pos + 1;
-                            return Ok(Obj::Ref(number));
-                        }
-                    }
-                }
-                Ok(Obj::Num(text.to_owned()))
-            }
-            _ => match self.word() {
-                b"true" => Ok(Obj::Bool(true)),
-                b"false" => Ok(Obj::Bool(false)),
-                b"null" => Ok(Obj::Null),
-                _ => Err(format!("an unexpected token at byte {}", self.pos).into()),
-            },
-        }
-    }
-
-    fn string(&mut self, read: fn(&mut Lexer<'a>) -> PdfResult<Vec<u8>>) -> IResult<Obj> {
-        let mut lexer = Lexer::new(self.data, self.pos);
-        let bytes = read(&mut lexer).map_err(|_| "the file ends in a string")?;
-        self.pos = lexer.pos;
-        Ok(Obj::Str(bytes))
-    }
+    found
 }
 
-pub(super) fn unescape_name(raw: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(raw.len());
-    let mut index = 0;
-    while index < raw.len() {
-        if raw[index] == b'#'
-            && let Some(hex) = raw.get(index + 1..index + 3)
-            && let Ok(value) = u8::from_str_radix(&String::from_utf8_lossy(hex), 16)
-        {
-            out.push(value);
-            index += 3;
-            continue;
-        }
-        out.push(raw[index]);
-        index += 1;
-    }
-    out
+pub(super) fn next_token<'a>(lexer: &mut Lexer<'a>) -> IResult<Option<Token<'a>>> {
+    lexer
+        .next_token()
+        .map_err(|_| cold!("the file ends in a string").into())
 }

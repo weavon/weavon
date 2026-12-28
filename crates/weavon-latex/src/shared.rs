@@ -14,10 +14,61 @@ pub(crate) fn inlines_any(
     inline_test: Test<'_, Inline>,
     block_test: Test<'_, Block>,
 ) -> bool {
-    let Some(depth) = depth.checked_sub(1) else {
-        return false;
+    search_inlines(inlines, depth, false, inline_test, block_test)
+}
+
+/// Returns `true` when an element of the blocks passes a test, down to
+/// `depth` levels.
+pub(crate) fn blocks_any(
+    blocks: &[Block],
+    depth: usize,
+    inline_test: Test<'_, Inline>,
+    block_test: Test<'_, Block>,
+) -> bool {
+    search_blocks(blocks, depth, false, inline_test, block_test)
+}
+
+/// Gives each inline and each block to a visitor, in document order. Returns
+/// `false` when the blocks have more than `depth` levels.
+pub(crate) fn visit(
+    blocks: &[Block],
+    depth: usize,
+    inline: &dyn Fn(&Inline),
+    block: &dyn Fn(&Block),
+) -> bool {
+    let inline = |item: &Inline| {
+        inline(item);
+        false
     };
-    let any = |items: &[Inline]| inlines_any(items, depth, inline_test, block_test);
+    let block = |item: &Block| {
+        block(item);
+        false
+    };
+    !search_blocks(blocks, depth, true, &inline, &block)
+}
+
+/// Returns `true` when the inlines have more than `depth` levels.
+pub(crate) fn inlines_deeper(inlines: &[Inline], depth: usize) -> bool {
+    search_inlines(inlines, depth, true, &|_| false, &|_| false)
+}
+
+/// Returns `true` when the blocks have more than `depth` levels.
+pub(crate) fn blocks_deeper(blocks: &[Block], depth: usize) -> bool {
+    search_blocks(blocks, depth, true, &|_| false, &|_| false)
+}
+
+/// Searches inlines. Gives `below` for an element below the last level.
+fn search_inlines(
+    inlines: &[Inline],
+    depth: usize,
+    below: bool,
+    inline_test: Test<'_, Inline>,
+    block_test: Test<'_, Block>,
+) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return below && !inlines.is_empty();
+    };
+    let any = |items: &[Inline]| search_inlines(items, depth, below, inline_test, block_test);
     inlines.iter().any(|inline| {
         inline_test(inline)
             || match inline {
@@ -39,30 +90,32 @@ pub(crate) fn inlines_any(
                 }
                 Inline::Cite(b) => {
                     let (citations, items) = &**b;
-                    any(items)
-                        || citations
-                            .iter()
-                            .any(|citation| any(&citation.prefix) || any(&citation.suffix))
+                    citations
+                        .iter()
+                        .any(|citation| any(&citation.prefix) || any(&citation.suffix))
+                        || any(items)
                 }
-                Inline::Note(blocks) => blocks_any(blocks, depth, inline_test, block_test),
+                Inline::Note(blocks) => {
+                    search_blocks(blocks, depth, below, inline_test, block_test)
+                }
                 _ => false,
             }
     })
 }
 
-/// Returns `true` when an element of the blocks passes a test, down to
-/// `depth` levels.
-pub(crate) fn blocks_any(
+/// Searches blocks. Gives `below` for an element below the last level.
+fn search_blocks(
     blocks: &[Block],
     depth: usize,
+    below: bool,
     inline_test: Test<'_, Inline>,
     block_test: Test<'_, Block>,
 ) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
-        return false;
+        return below && !blocks.is_empty();
     };
-    let inlines = |items: &[Inline]| inlines_any(items, depth, inline_test, block_test);
-    let any = |items: &[Block]| blocks_any(items, depth, inline_test, block_test);
+    let inlines = |items: &[Inline]| search_inlines(items, depth, below, inline_test, block_test);
+    let any = |items: &[Block]| search_blocks(items, depth, below, inline_test, block_test);
     let caption =
         |caption: &Caption| caption.short.as_deref().is_some_and(inlines) || any(&caption.long);
     let rows = |rows: &[Row]| {
@@ -99,11 +152,11 @@ pub(crate) fn blocks_any(
                 Block::Table(table) => {
                     caption(&table.caption)
                         || rows(&table.head.rows)
-                        || rows(&table.foot.rows)
                         || table
                             .bodies
                             .iter()
                             .any(|body| rows(&body.head) || rows(&body.body))
+                        || rows(&table.foot.rows)
                 }
                 Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => false,
             }
@@ -157,7 +210,7 @@ pub fn dimension(direction: Direction, attr: &Attr) -> Option<Dimension> {
 
 /// Parses a dimension such as `50%`, `3cm` or `300`.
 ///
-/// The grammar is the one of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: digits, an optional fraction (`.`
+/// The grammar is the one of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: digits, an optional fraction (`.`
 /// and digits), optional spaces and a unit. Pixels keep the integer part only.
 pub fn parse_dimension(text: &str) -> Option<Dimension> {
     let integer_end = text
@@ -182,9 +235,11 @@ pub fn parse_dimension(text: &str) -> Option<Dimension> {
     let value: f64 = if fraction.is_empty() {
         integer.parse().ok()?
     } else {
-        format!("{integer}.{fraction}").parse().ok()?
+        weavon_ast::join_text!(integer, ".", fraction)
+            .parse()
+            .ok()?
     };
-    match rest.trim_start_matches(' ') {
+    weavon_ast::match_name! { rest.trim_start_matches(' '),
         "" | "px" => Some(Dimension::Pixel(integer.parse().ok()?)),
         "%" => Some(Dimension::Percent(value)),
         "cm" => Some(Dimension::Unit(value, "cm")),

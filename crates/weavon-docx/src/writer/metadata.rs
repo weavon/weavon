@@ -1,19 +1,22 @@
 use std::cell::RefCell;
-use std::fmt::Write;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::civil_date;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
-use weavon_core::{Error, Result, Term};
-use weavon_layout::literal;
+use weavon_core::{Context, Error, Term};
+use weavon_layout::{Doc, literal};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
 use super::Renderer;
 use super::blocks::Flow;
 use super::inlines::Run;
 use super::styles::Kind;
-use super::xml::{Budget, DECL, size_error};
+use super::xml::{Arg, Budget, Xml, size_error};
 
 impl Renderer<'_> {
     pub(super) fn document(&mut self, doc: &Pandoc, section: &str) -> Result<String> {
@@ -26,7 +29,7 @@ impl Renderer<'_> {
             .is_some_and(|value| stringify_meta(value) == "rtl");
         let run = Run::default()
             .with_language(lang.as_deref())
-            .with_inherited_rtl(self.native && bidi)
+            .with_inherited_rtl(bidi)
             .with_native_lang(self.native);
         let flow = Flow {
             run,
@@ -36,17 +39,29 @@ impl Renderer<'_> {
         let mut body = self.budget.lines();
         self.blocks(&mut body, &doc.blocks, flow, 0)?;
         let abstract_meta = doc.meta.0.get("abstract");
+        let skip_abstract = self.options.variables.0.contains_key("abstract")
+            || matches!(
+                abstract_meta,
+                Some(MetaValue::MetaList(_) | MetaValue::MetaMap(_) | MetaValue::MetaBool(_))
+            );
+        let filtered_meta = skip_abstract.then(|| {
+            let mut meta = doc.meta.clone();
+            meta.0.remove("abstract");
+            meta
+        });
+        let meta_for_context = filtered_meta.as_ref().unwrap_or(&doc.meta);
+        let context_abstract = meta_for_context.0.get("abstract");
         let options = self.options;
         let renderer = RefCell::new(&mut *self);
         let mut fields = meta_to_context(
-            &doc.meta,
+            meta_for_context,
             &options.variables,
             max_depth,
             &mut |blocks: &[Block]| {
-                let mut renderer = renderer.borrow_mut();
-                let is_abstract = matches!(abstract_meta, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
+                let mut renderer = renderer.write_ref();
+                let is_abstract = matches!(context_abstract, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let is_title = ["title", "subtitle", "author", "date"].iter().any(|name| {
-                    matches!(doc.meta.0.get(*name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
+                    matches!(meta_for_context.0.get(name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
                 });
                 let mut out;
                 if is_title && let [Block::Plain(inlines) | Block::Para(inlines)] = blocks {
@@ -67,7 +82,7 @@ impl Renderer<'_> {
                 Ok(literal(out.into_string()?))
             },
             &mut |inlines| {
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 let mut out = renderer.budget.xml();
                 renderer.inlines(&mut out, inlines, run, 0)?;
                 Ok(literal(out.into_string()?))
@@ -77,7 +92,10 @@ impl Renderer<'_> {
         let title_style_ids = self.title_style_ids(&mut fields)?;
         self.contents_fields(&mut fields, doc, flow)?;
         let body_xml = body.into_string()?;
-        fields.insert("body", Val::text(body_xml.clone()));
+        fields.insert(
+            "body",
+            Val::from(literal_with_deadline(&body_xml, self.context)?),
+        );
         fields.insert("sectpr", Val::text(section));
         self.context.check_deadline()?;
         let mut rendered = self.render_template(&fields)?;
@@ -104,22 +122,35 @@ impl Renderer<'_> {
         flow: Flow<'_>,
     ) -> Result<()> {
         let first = self.first;
-        if !self.options.variables.0.contains_key("abstract")
-            && matches!(
-                doc.meta.0.get("abstract"),
-                Some(MetaValue::MetaInlines(_) | MetaValue::MetaString(_))
-            )
-            && let Some(Val::Simple(value)) = fields.0.remove("abstract")
-        {
-            let mut abstract_xml = self.budget.xml();
-            self.open_paragraph(&mut abstract_xml, &mut { flow }, Some("Abstract"));
-            abstract_xml.raw(
-                &value
-                    .render_limited(self.budget.remaining())
-                    .ok_or_else(size_error)?,
-            );
-            abstract_xml.raw("</w:p>");
-            fields.insert("abstract", Val::text(abstract_xml.into_string()?));
+        if !self.options.variables.0.contains_key("abstract") {
+            match doc.meta.0.get("abstract") {
+                Some(MetaValue::MetaInlines(_) | MetaValue::MetaString(_)) => {
+                    if let Some(Val::Simple(value)) = fields.0.remove("abstract") {
+                        let mut abstract_xml = self.budget.xml();
+                        self.open_paragraph(&mut abstract_xml, &mut { flow }, Some("Abstract"));
+                        abstract_xml.raw(
+                            &value
+                                .render_limited(self.budget.remaining())
+                                .ok_or_else(size_error)?,
+                        );
+                        abstract_xml.raw("</w:p>");
+                        fields.insert("abstract", Val::text(abstract_xml.into_string()?));
+                    }
+                }
+                Some(MetaValue::MetaBlocks(_)) | None => {}
+                Some(MetaValue::MetaList(items)) if self.native => {
+                    fields.0.remove("abstract");
+                    let mut abstract_xml = self.budget.lines();
+                    self.render_abstract_list(&mut abstract_xml, items, flow, 0)?;
+                    let xml = abstract_xml.into_string()?;
+                    if !xml.is_empty() {
+                        fields.insert("abstract", Val::text(xml));
+                    }
+                }
+                Some(_) => {
+                    fields.0.remove("abstract");
+                }
+            }
         }
         self.first = first;
         if !self.options.variables.0.contains_key("abstract-title") {
@@ -131,6 +162,46 @@ impl Renderer<'_> {
             let mut encoded = self.budget.xml();
             encoded.escaped(&label);
             fields.insert("abstract-title", Val::text(encoded.into_string()?));
+        }
+        Ok(())
+    }
+
+    fn render_abstract_list(
+        &mut self,
+        out: &mut Xml,
+        items: &[MetaValue],
+        flow: Flow<'_>,
+        depth: usize,
+    ) -> Result<()> {
+        self.depth(depth)?;
+        for item in items {
+            match item {
+                MetaValue::MetaBlocks(blocks) => {
+                    self.blocks(
+                        out,
+                        blocks,
+                        Flow {
+                            style: Some("Abstract"),
+                            ..flow
+                        },
+                        depth + 1,
+                    )?;
+                }
+                MetaValue::MetaInlines(inlines) => {
+                    self.open_paragraph(out, &mut { flow }, Some("Abstract"));
+                    self.inlines(out, inlines, flow.run, depth + 1)?;
+                    out.raw("</w:p>");
+                }
+                MetaValue::MetaString(text) => {
+                    self.open_paragraph(out, &mut { flow }, Some("Abstract"));
+                    self.inlines(out, &[Inline::Str(text.clone())], flow.run, depth + 1)?;
+                    out.raw("</w:p>");
+                }
+                MetaValue::MetaList(nested) => {
+                    self.render_abstract_list(out, nested, flow, depth + 1)?;
+                }
+                MetaValue::MetaMap(_) | MetaValue::MetaBool(_) => {}
+            }
         }
         Ok(())
     }
@@ -168,7 +239,7 @@ impl Renderer<'_> {
             let value = doc.meta.0.get("toc-title");
             let default_title = [Inline::Str(match value {
                 Some(MetaValue::MetaString(text)) => text.clone(),
-                _ => weavon_ast::Text::new(gallery),
+                _ => text_from(gallery),
             })];
             let title = match value {
                 Some(MetaValue::MetaString(text)) if text.is_empty() => &[][..],
@@ -179,7 +250,8 @@ impl Renderer<'_> {
                 },
                 _ => &default_title[..],
             };
-            let instruction = format!(r#"TOC \o "1-{}" \h \z \u"#, self.options.toc_depth);
+            let instruction =
+                weavon_data::wrap_i64(r#"TOC \o "1-"#, self.options.toc_depth, r#"" \h \z \u"#);
             fields.insert(
                 "toc",
                 Val::text(self.contents(title, gallery, &instruction, flow)?),
@@ -212,8 +284,8 @@ impl Renderer<'_> {
                     .as_ref()
                     .and_then(|translations| translations.get(term))
                     .cloned()
-                    .unwrap_or_else(|| weavon_ast::Text::new(gallery));
-                let instruction = format!(r#"TOC \h \z \t "{style}" \c"#);
+                    .unwrap_or_else(|| text_from(gallery));
+                let instruction = weavon_data::concat3(r#"TOC \h \z \t ""#, style, r#"" \c"#);
                 fields.insert(
                     field,
                     Val::text(self.contents(&[Inline::Str(title)], gallery, &instruction, flow)?),
@@ -230,14 +302,16 @@ impl Renderer<'_> {
         let template = if let Some(template) = &self.options.template {
             template
         } else {
-            let source = weavon_data::default_template("docx")
-                .ok_or_else(|| Error::Template("The DOCX template is missing.".into()))?;
+            let source = weavon_data::default_template("docx").ok_or_else(|| {
+                Error::Template(crate::cold::get(crate::cold::ERR_MISSING_TEMPLATE).into_text())
+            })?;
             fallback = Template::compile("default.openxml", source, 128, &mut |path| {
                 Err::<String, _>(Error::Template(
-                    format!("The template partial {path} is missing.").into(),
+                    weavon_ast::join_text!("The template partial ", path, " is missing.")
+                        .into_text(),
                 ))
             })
-            .map_err(|error| Error::Template(error.to_string().into()))?;
+            .map_err(|error| Error::Template(error.to_string().into_text()))?;
             &fallback
         };
         let limit = self
@@ -258,14 +332,14 @@ impl Renderer<'_> {
         mut flow: Flow<'_>,
     ) -> Result<String> {
         let mut out = self.budget.xml();
-        out.raw(r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=""#);
+        out.raw_cold(crate::cold::TOC_OPEN);
         out.escaped(gallery);
-        out.raw(r#"" /><w:docPartUnique /></w:docPartObj></w:sdtPr><w:sdtContent>"#);
+        out.raw_cold(crate::cold::TOC_MID);
         self.open_paragraph(&mut out, &mut flow, Some("TOCHeading"));
         self.inlines(&mut out, title, flow.run, 0)?;
-        out.raw(r#"</w:p><w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true" /><w:instrText xml:space="preserve">"#);
+        out.raw_cold(crate::cold::TOC_INSTR_OPEN);
         out.escaped(instruction);
-        out.raw(r#"</w:instrText><w:fldChar w:fldCharType="separate" /><w:fldChar w:fldCharType="end" /></w:r></w:p></w:sdtContent></w:sdt>"#);
+        out.raw_cold(crate::cold::TOC_INSTR_CLOSE);
         out.into_string()
     }
 }
@@ -298,31 +372,32 @@ pub(crate) fn core_value(value: &MetaValue, separator: &str) -> String {
 
 pub(super) fn core(budget: &Budget, meta: &Meta, timestamp: i64) -> Result<String> {
     let mut out = budget.xml();
-    out.raw(DECL);
-    out.raw(r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#);
-    for (name, tag, optional, separator) in [
-        ("title", "dc:title", false, ""),
-        ("author", "dc:creator", false, "; "),
-        ("description", "dc:description", true, ""),
-        ("lang", "dc:language", true, ""),
-        ("subject", "dc:subject", true, ""),
-        ("keywords", "cp:keywords", false, ", "),
-    ] {
-        let value = meta.0.get(name);
-        if value.is_none() && optional {
-            continue;
-        }
-        let _ = write!(out, "<{tag}>");
+    out.raw_cold(crate::cold::CORE_OPEN);
+    let mut field = |tag: &str, value: Option<&MetaValue>, separator: &str| {
+        out.fill("<\0>", &[Arg::Raw(tag)]);
         if let Some(value) = value {
             out.escaped(&core_value(value, separator));
         }
-        let _ = write!(out, "</{tag}>");
+        out.fill("</\0>", &[Arg::Raw(tag)]);
+    };
+    field("dc:title", meta.0.get("title"), "");
+    field("dc:creator", meta.0.get("author"), "; ");
+    for (name, value) in &meta.0 {
+        let tag = match name.as_str() {
+            "category" => "cp:category",
+            "description" => "dc:description",
+            "lang" => "dc:language",
+            "subject" => "dc:subject",
+            _ => continue,
+        };
+        field(tag, Some(value), "");
     }
+    field("cp:keywords", meta.0.get("keywords"), ", ");
     let iso = iso_time(timestamp);
     for tag in ["created", "modified"] {
-        let _ = write!(
-            out,
-            "<dcterms:{tag} xsi:type=\"dcterms:W3CDTF\">{iso}</dcterms:{tag}>"
+        out.fill_cold(
+            crate::cold::CORE_DATE,
+            &[Arg::Raw(tag), Arg::Raw(&iso), Arg::Raw(tag)],
         );
     }
     out.raw("</cp:coreProperties>");
@@ -331,15 +406,14 @@ pub(super) fn core(budget: &Budget, meta: &Meta, timestamp: i64) -> Result<Strin
 
 pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
     let mut out = budget.xml();
-    out.raw(DECL);
-    out.raw(r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes""#);
+    out.raw_cold(crate::cold::CUSTOM_OPEN);
     let mut fields = meta
         .0
         .iter()
         .filter(|(name, _)| {
-            !matches!(
+            !weavon_ast::is_name!(
                 name.as_str(),
-                "title" | "author" | "description" | "lang" | "subject" | "keywords"
+                "title" | "author" | "category" | "description" | "lang" | "subject" | "keywords"
             )
         })
         .peekable();
@@ -349,15 +423,14 @@ pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
     }
     out.raw(">");
     for (index, (name, value)) in fields.enumerate() {
-        let _ = write!(
-            out,
-            r#"<property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="{}" name=""#,
-            index + 2
+        out.fill_cold(
+            crate::cold::CUSTOM_PROP,
+            &[
+                Arg::U64((index + 2) as u64),
+                Arg::Esc(name),
+                Arg::Esc(&property(value)),
+            ],
         );
-        out.escaped(name);
-        out.raw(r#""><vt:lpwstr>"#);
-        out.escaped(&property(value));
-        out.raw("</vt:lpwstr></property>");
         budget.check()?;
     }
     out.raw("</Properties>");
@@ -375,13 +448,26 @@ fn property(value: &MetaValue) -> String {
 
 pub(super) fn iso_time(seconds: i64) -> String {
     let (year, month, day) = civil_date(seconds.div_euclid(86_400));
-    let seconds = seconds.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        seconds / 3600,
-        seconds / 60 % 60,
-        seconds % 60
-    )
+    weavon_data::iso_datetime(year, month, day, seconds.rem_euclid(86_400) as u64)
+}
+
+pub(super) const MIN_BODY_PART_BYTES: usize = 1 << 18;
+
+pub(super) fn literal_with_deadline(xml: &str, context: &Context) -> Result<Doc> {
+    let mut text = Doc::default();
+    let mut rest = xml;
+    while !rest.is_empty() {
+        context.check_deadline()?;
+        let newline = rest
+            .bytes()
+            .skip(MIN_BODY_PART_BYTES)
+            .position(|byte| byte == b'\n');
+        let end = newline.map_or(rest.len(), |at| MIN_BODY_PART_BYTES + at + 1);
+        let (part, tail) = rest.split_at(end);
+        text += literal(part);
+        rest = tail;
+    }
+    Ok(text)
 }
 
 fn inject_bidi_on_title_block(
@@ -398,14 +484,14 @@ fn inject_bidi_on_title_block(
     let (head, tail) = rendered.split_at(split_at);
     let mut updated = head.to_owned();
     for style_id in title_style_ids {
-        let needle = format!(r#"<w:pStyle w:val="{style_id}" />"#);
+        let needle = weavon_data::concat3("<w:pStyle w:val=\"", style_id, "\" />");
         let mut search_from = 0;
-        while let Some(rel) = updated[search_from..].find(&needle) {
+        while let Some(rel) = updated.at(search_from..).find(&needle) {
             let tag_end = search_from + rel + needle.len();
-            let Some(ppr_close_rel) = updated[tag_end..].find("</w:pPr>") else {
+            let Some(ppr_close_rel) = updated.at(tag_end..).find("</w:pPr>") else {
                 break;
             };
-            let ppr_tail = &updated[tag_end..tag_end + ppr_close_rel];
+            let ppr_tail = updated.at(tag_end..tag_end + ppr_close_rel);
             if !ppr_tail.contains("<w:bidi") {
                 updated.insert_str(tag_end, "<w:bidi />");
                 search_from = tag_end + "<w:bidi />".len();
@@ -415,9 +501,15 @@ fn inject_bidi_on_title_block(
         }
     }
     if let Some(abstract_title) = abstract_title {
-        let run_needle = format!(r#"<w:r><w:t xml:space="preserve">{abstract_title}</w:t></w:r>"#);
-        let run_rtl = format!(
-            r#"<w:r><w:rPr><w:rtl /></w:rPr><w:t xml:space="preserve">{abstract_title}</w:t></w:r>"#
+        let run_needle = weavon_data::concat3(
+            r#"<w:r><w:t xml:space="preserve">"#,
+            abstract_title,
+            "</w:t></w:r>",
+        );
+        let run_rtl = weavon_data::concat3(
+            r#"<w:r><w:rPr><w:rtl /></w:rPr><w:t xml:space="preserve">"#,
+            abstract_title,
+            "</w:t></w:r>",
         );
         updated = updated.replacen(&run_needle, &run_rtl, 1);
     }

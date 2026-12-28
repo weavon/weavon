@@ -2,12 +2,18 @@ use std::collections::{HashMap, HashSet};
 
 use crate::CrateResult as Result;
 use weavon_ast::MetaValue;
+use weavon_core::Context;
 
-use crate::{EndOfInput, Fields, Locations, diagnostic, names, string, words};
+use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, sorted, string, words};
 
-pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<MetaValue>> {
+pub(crate) fn read(
+    text: &str,
+    locations: &Locations<'_>,
+    context: &Context,
+) -> Result<Vec<Located>> {
     let mut out = Vec::new();
     let mut fields = Vec::new();
+    let mut start = 0;
     let mut used = HashSet::new();
     let mut counters = HashMap::new();
     let mut offset = text.len() - text.trim_start_matches('\u{feff}').len();
@@ -17,19 +23,26 @@ pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<MetaValu
         if start == text.len() {
             return Ok(out);
         }
-        return Err(crate::BoxError::from(diagnostic(
+        return Err(diagnostic(
             text,
             start,
             Some("end of input"),
             locations,
             EndOfInput::Actual,
-        )));
+        ));
     }
-    for line in body.split_inclusive('\n') {
+    for (number, line) in body.split_inclusive('\n').enumerate() {
+        if number.is_multiple_of(256) {
+            crate::check_deadline(context)?;
+        }
         if !(fields.is_empty() && line.trim().is_empty()) {
+            if fields.is_empty() {
+                start = offset;
+            }
             let (tag, value) = tag_value(text, offset, line, fields.is_empty(), locations)?;
             if tag == "ER" {
-                out.push(reference(&fields, &mut used, &mut counters));
+                let end = offset + line.trim_end().len();
+                out.push((start..end, reference(&fields, &mut used, &mut counters)));
                 fields.clear();
             } else {
                 fields.push((tag, value));
@@ -38,13 +51,13 @@ pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<MetaValu
         offset += line.len();
     }
     if !fields.is_empty() {
-        return Err(crate::BoxError::from(diagnostic(
+        return Err(diagnostic(
             text,
             text.len(),
             None,
             locations,
             EndOfInput::Ris,
-        )));
+        ));
     }
     Ok(out)
 }
@@ -71,24 +84,45 @@ fn tag_value<'a>(
             Some((_, c)) if c.is_ascii_uppercase() || c.is_ascii_digit() => {}
             Some((index, _)) => {
                 let expected = (outside && index == 0).then_some("white space or end of input");
-                return Err(crate::BoxError::from(error(index, expected)));
+                return Err(error(index, expected));
             }
-            None => return Err(crate::BoxError::from(error(line.len(), None))),
+            None => return Err(error(line.len(), None)),
         }
     }
     let tag = weavon_core::shared::str_to(line, 2);
     let rest = weavon_core::shared::str_from(line, 2);
     let spaces = rest.trim_start_matches([' ', '\t']);
     if rest.len() == spaces.len() {
-        return Err(crate::BoxError::from(error(2, None)));
+        return Err(error(2, None));
     }
     let Some(value) = spaces.strip_prefix('-') else {
-        return Err(crate::BoxError::from(error(
-            line.len() - spaces.len(),
-            None,
-        )));
+        return Err(error(line.len() - spaces.len(), None));
     };
     Ok((tag, value.trim()))
+}
+
+/// Returns the name of the field that takes the first value of `tag`.
+fn field_name(tag: &str) -> Option<&'static str> {
+    Some(weavon_ast::match_name! { tag,
+        "TY" => "type",
+        "ID" => "id",
+        "PY" | "Y1" => "issued",
+        "SP" => "start page",
+        "EP" => "end page",
+        "TI" | "T1" => "title",
+        "BT" | "T2" | "JO" | "JF" => "container-title",
+        "VL" => "volume",
+        "IS" => "issue",
+        "PB" => "publisher",
+        "PP" => "publisher-place",
+        "DO" => "DOI",
+        "SN" => "ISSN",
+        "UR" => "url",
+        "AB" => "abstract",
+        "ET" => "edition",
+        "LA" => "language",
+        _ => return None,
+    })
 }
 
 fn reference(
@@ -96,12 +130,7 @@ fn reference(
     used: &mut HashSet<String>,
     counters: &mut HashMap<String, usize>,
 ) -> MetaValue {
-    let first = |tags: &[&str]| {
-        fields
-            .iter()
-            .find(|(tag, _)| tags.contains(tag))
-            .map(|(_, value)| *value)
-    };
+    let mut first: Vec<(&str, &str)> = Vec::new();
     let mut authors = Vec::new();
     let mut editors = Vec::new();
     for &(tag, value) in fields {
@@ -109,11 +138,20 @@ fn reference(
             authors.push(value);
         } else if matches!(tag, "A2" | "ED") {
             editors.push(names::ris(value));
+        } else if let Some(name) = field_name(tag)
+            && !first.iter().any(|field| field.0 == name)
+        {
+            first.push((name, value));
         }
     }
+    let mut take = |name| {
+        let place = first.iter().position(|field| field.0 == name)?;
+        Some(first.swap_remove(place).1)
+    };
+    let (kind_tag, given_id, date) = (take("type"), take("id"), take("issued"));
+    let (start, end) = (take("start page"), take("end page"));
     let mut map = Fields::new();
-    let date = first(&["PY", "Y1"]);
-    let base = first(&["ID"]).map(str::to_owned).unwrap_or_else(|| {
+    let base = given_id.map(str::to_owned).unwrap_or_else(|| {
         let mut id = String::new();
         for author in &authors {
             if let Some(part) = author.split([',', ' ']).next() {
@@ -140,8 +178,8 @@ fn reference(
             }
         }
     }
-    string(&mut map, "id", id);
-    string(&mut map, "type", first(&["TY"]).map_or("", kind));
+    string(&mut map, "id", &id);
+    string(&mut map, "type", kind_tag.map_or("", kind));
     if let Some(date) = date {
         string(&mut map, "issued", date);
     }
@@ -157,29 +195,12 @@ fn reference(
             );
         }
     }
-    for (tags, key) in [
-        (&["TI", "T1"][..], "title"),
-        (&["BT", "T2", "JO", "JF"], "container-title"),
-        (&["VL"], "volume"),
-        (&["IS"], "issue"),
-        (&["PB"], "publisher"),
-        (&["PP"], "publisher-place"),
-        (&["DO"], "DOI"),
-        (&["SN"], "ISSN"),
-        (&["UR"], "url"),
-        (&["AB"], "abstract"),
-        (&["ET"], "edition"),
-        (&["LA"], "language"),
-    ] {
-        if let Some(value) = first(tags) {
-            map.insert(
-                weavon_core::shared::text_from(key),
-                MetaValue::MetaInlines(words(value)),
-            );
-        }
+    for (name, value) in first {
+        map.insert(
+            weavon_core::shared::text_from(name),
+            MetaValue::MetaInlines(words(value)),
+        );
     }
-    let start = first(&["SP"]);
-    let end = first(&["EP"]);
     if start.is_some() || end.is_some() {
         let start = start.unwrap_or("");
         let pages = end.map_or_else(
@@ -198,9 +219,9 @@ fn reference(
         .map(|(_, value)| *value)
         .collect();
     if !keywords.is_empty() {
-        string(&mut map, "keyword", keywords.join(", "));
+        string(&mut map, "keyword", &keywords.join(", "));
     }
-    MetaValue::MetaMap(map)
+    sorted(map)
 }
 
 fn suffix(index: usize) -> String {

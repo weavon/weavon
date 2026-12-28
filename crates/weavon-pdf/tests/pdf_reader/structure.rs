@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn skipped_streams_name_the_filters_on_the_page_and_in_a_form() {
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm 6 0 R >> >> /Contents [4 0 R 5 0 R] >>".to_vec(),
+            stream("/Filter /BrotliDecode", b"x"),
+            stream("", b"/Fm Do"),
+            stream("/Subtype /Form /Filter /JBIG2Decode", b"y"),
+        ],
+        "/Root 1 0 R",
+    );
+    let (_, context) = read(&pdf);
+    let warning = context
+        .diagnostics()
+        .iter()
+        .find(|d| d.code == weavon_pdf::STREAM_SKIPPED_DIAGNOSTIC_CODE)
+        .expect("a warning for the skipped streams");
+    for part in [
+        "page 1",
+        "2 content stream",
+        "/BrotliDecode",
+        "/JBIG2Decode",
+    ] {
+        assert!(warning.message.contains(part), "{}", warning.message);
+    }
+}
+
+#[test]
 fn embedded_pdf_round_trip_keeps_structure() {
     let mut context = Context::pure();
     context.set_source_date_epoch(Some(1_700_000_000));
@@ -539,4 +568,186 @@ fn a_differences_name_of_uni_components_gives_their_text() {
         doc.blocks,
         vec![Block::Para(vec![Inline::Str("fix".into())])]
     );
+}
+
+#[test]
+fn a_predefined_unicode_cmap_without_to_unicode_gives_its_text() {
+    let hex_of = |text: &str, unit: fn(char) -> Vec<u8>| {
+        hex(&text.chars().flat_map(unit).collect::<Vec<_>>())
+    };
+    let ucs2 = hex_of("PDF 公开机密文件", |c| {
+        (c as u16).to_be_bytes().to_vec()
+    });
+    let utf16 = hex_of("日本語テスト𠀋", |c| {
+        c.encode_utf16(&mut [0; 2])
+            .iter()
+            .flat_map(|u| u.to_be_bytes())
+            .collect()
+    });
+    let utf32 = hex_of("한국어", |c| u32::from(c).to_be_bytes().to_vec());
+    let content = format!(
+        "BT /F3 12 Tf 72 700 Td <{ucs2} Tj ET\nBT /F4 12 Tf 72 670 Td <{utf16} Tj ET\n\
+         BT /F5 12 Tf 72 640 Td <{utf32} Tj ET\n"
+    );
+    let font = |encoding: &str| {
+        format!("<< /Type /Font /Subtype /Type0 /BaseFont /CJK /Encoding /{encoding} /DescendantFonts [8 0 R] >>")
+            .into_bytes()
+    };
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >> /Contents 4 0 R >>".to_vec(),
+            stream("", content.as_bytes()),
+            font("UniGB-UCS2-H"),
+            font("UniJIS-UTF16-H"),
+            font("UniKS-UTF32-H"),
+            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /CJK /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /DW 1000 >>".to_vec(),
+        ],
+        "/Root 1 0 R",
+    );
+    let (doc, _) = read(&pdf);
+    let text = block_text(&doc.blocks);
+    for line in ["PDF 公开机密文件", "日本語テスト𠀋", "한국어"] {
+        assert!(text.contains(line), "{line:?} is not in {text:?}");
+    }
+    assert!(!text.contains('\u{FFFD}'), "{text:?}");
+}
+
+#[test]
+fn a_visible_widget_shows_its_appearance_or_its_value_once() {
+    let value = |text: &str| {
+        let mut bytes = vec![0xFE, 0xFF];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        hex(&bytes)
+    };
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R] >> >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 10 0 R >> >> /Contents 4 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R 11 0 R] >>".to_vec(),
+            stream("", b"BT /F1 12 Tf 72 740 Td (Client form) Tj ET"),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (client) /V (Beforeone) /Rect [72 700 272 720] /AP << /N 9 0 R >> >>".to_vec(),
+            format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T (city) /V <{} /DA (/Helv 10 Tf 0 g) /Rect [72 660 272 680] >>", value("Kyoto 京都")).into_bytes(),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (secret) /V (HiddenValue) /F 2 /Rect [72 620 272 640] >>".to_vec(),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (draft) /V (NoViewValue) /F 32 /Rect [72 580 272 600] /AP << /N 9 0 R >> >>".to_vec(),
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /Helv 10 0 R >> >>",
+                b"/Tx BMC BT /Helv 12 Tf 2 5 Td (Beforeone) Tj ET EMC",
+            ),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (orphan) /V (OrphanValue) /Rect [72 540 272 560] >>".to_vec(),
+        ],
+        "/Root 1 0 R",
+    );
+    let (doc, _) = read(&pdf);
+    let text = block_text(&doc.blocks);
+    assert_eq!(text.matches("Beforeone").count(), 1, "{text:?}");
+    assert!(
+        !text.contains("OrphanValue"),
+        "a widget outside the form: {text:?}"
+    );
+    assert!(text.contains("Kyoto 京都"), "{text:?}");
+    assert!(
+        !text.contains("HiddenValue") && !text.contains("NoViewValue"),
+        "{text:?}"
+    );
+    let order = ["Client form", "Beforeone", "Kyoto"].map(|part| text.find(part));
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+}
+
+/// Returns a file whose newest section has no page objects, so the reader
+/// needs the rows of the older section `older`.
+fn updated_pdf(older: &dyn Fn(&[usize]) -> Vec<u8>) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    let mut add = |out: &mut Vec<u8>, body: &[u8]| {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", offsets.len()).bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    };
+    add(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
+    add(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    add(&mut out, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>");
+    add(
+        &mut out,
+        &stream("", b"BT /F1 12 Tf 72 700 Td (Older text) Tj ET"),
+    );
+    add(
+        &mut out,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    );
+    let prev = out.len();
+    out.extend(older(&offsets));
+    let update = out.len();
+    out.extend(
+        format!(
+            "\n6 0 obj\n<< /Dummy 1 >>\nendobj\nxref\n6 1\n{:010} 00000 n \ntrailer\n<< /Size 7 /Root 1 0 R /Prev {prev} >>\nstartxref\n{}\n%%EOF\n",
+            update + 1,
+            update + 31,
+        )
+        .bytes(),
+    );
+    out
+}
+
+#[test]
+fn an_older_table_that_declares_too_many_rows_still_gives_its_rows() {
+    let file = |count: usize| {
+        updated_pdf(&|offsets| {
+            let mut table = format!("xref\n0 1\n0000000000 65535 f \n1 {count:010}\n");
+            for offset in offsets {
+                table.push_str(&format!("{offset:010} 00000 n \n"));
+            }
+            table.push_str("trailer\n<< /Size 6 /Root 1 0 R >>");
+            table.into_bytes()
+        })
+    };
+    let file = file(file(0).len() / 6);
+    let (doc, _) = read(&file);
+    assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))]);
+}
+
+#[test]
+fn a_table_row_that_is_not_n_or_f_starts_a_scan_of_the_file() {
+    let mut whole = updated_pdf(&|offsets| {
+        let mut table = "xref\n0 6\n0000000000 65535 f \n".to_owned();
+        for offset in offsets {
+            table.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        table.push_str("trailer\n<< /Size 6 /Root 1 0 R >>");
+        table.into_bytes()
+    });
+    let find = |text: &[u8]| whole.windows(text.len()).position(|part| part == text);
+    let (table, row) = (find(b"xref\n0 6").unwrap(), find(b" 00000 n").unwrap());
+    whole.truncate(find(b"\n6 0 obj").unwrap());
+    whole.extend(format!("\nstartxref\n{table}\n%%EOF\n").bytes());
+    for text in [" 00000 n", " 00000nn", " 00000 x", " +     n"] {
+        let mut file = whole.clone();
+        file[row..row + text.len()].copy_from_slice(text.as_bytes());
+        let (doc, _) = read(&file);
+        assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))], "{text}");
+    }
+}
+
+#[test]
+fn a_stream_subsection_past_the_last_object_number_takes_no_more_rows() {
+    let file = updated_pdf(&|offsets| {
+        let mut rows = [0u8; 7].to_vec();
+        for offset in offsets {
+            rows.push(1);
+            rows.extend((*offset as u32).to_be_bytes());
+            rows.extend([0, 0]);
+        }
+        let mut out = b"7 0 obj\n".to_vec();
+        out.extend(stream(
+            "/Type /XRef /Root 1 0 R /Size 8 /W [1 4 2] /Index [4294967295 4 1 5]",
+            &rows,
+        ));
+        out.extend_from_slice(b"\nendobj");
+        out
+    });
+    let (doc, _) = read(&file);
+    assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))]);
 }

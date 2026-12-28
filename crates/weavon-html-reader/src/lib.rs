@@ -1,5 +1,5 @@
 //! The `html` reader: HTML text to the document tree, with the results of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! The reader has two layers. The module `tokens` splits the input into
 //! tags, text and comments. It is a port of `tagsoup`, the lenient tokenizer
@@ -8,26 +8,33 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_ast::slicing::SliceExt as _;
+
+use weavon_core::shared::text_from;
 mod gdocs;
 mod iframe;
+mod mathml;
+#[cfg(test)]
+mod oracle_tests;
 mod parse;
 mod readability;
 #[cfg(test)]
 mod span_tests;
 mod table;
+mod tag;
 mod text;
 
 use std::sync::Arc;
+use weavon_archive::xml::{DomCharge, XmlBudget};
 use weavon_ast::SortCold as _;
 
-use weavon_ast::{Block, Inline, Meta, Pandoc, Text};
-use weavon_core::shared::{
-    FastIdentifierSet, IdentifierSet, ascii_auto_identifier_into, auto_identifier,
-};
+use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc, Text};
+use weavon_core::shared::FastIdentifierSet;
 use weavon_core::{
-    Context, Error, Extension, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos,
-    Sources,
+    Context, Error, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos, Sources,
 };
+
+use weavon_tagsoup::{CompactTokens, tokenize_compact};
 
 pub use crate::gdocs::{is_google_docs_html, normalize_google_docs_html, unwrap_google_redirect};
 use crate::parse::{Parser, Stop};
@@ -67,25 +74,28 @@ fn read_html(
 ) -> Result<Pandoc> {
     let limits = context.conversion_limits();
     let track = context.track_source_spans();
-    let preserve_dir = context.compat_mode().is_native();
-    let normalized = (preserve_dir && gdocs::is_google_docs_html(input))
-        .then(|| gdocs::normalize_google_docs_html(input));
-    let blanked = (preserve_dir && normalized.is_none())
-        .then(|| blank_doctype_subset(input))
-        .flatten();
-    let effective = normalized
-        .as_deref()
-        .or(blanked.as_deref())
-        .unwrap_or(input);
+    let native = context.compat_mode().is_native();
+    let mut page = Page::new(input);
+    let is_google_docs = native && gdocs::is_google_docs_page(input, &page.tokens);
+    let rewritten = if is_google_docs {
+        Some(gdocs::normalize_google_docs_html(input))
+    } else if native {
+        blank_doctype_subset(input)
+    } else {
+        None
+    };
+    if let Some(text) = &rewritten {
+        page = Page::new(text);
+    }
     let mut iframes = iframe::Iframes::new(context);
     let (doc, logs, spans) = read_document(
-        effective,
+        page,
         source,
         options,
         limits,
         &mut iframes,
-        track && normalized.is_none(),
-        preserve_dir,
+        track && !is_google_docs,
+        native,
     )?;
     for message in logs {
         context.report(message);
@@ -100,12 +110,23 @@ fn read_html(
 /// read the rest as text. The newlines stay, so the positions do not move.
 fn blank_doctype_subset(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
-    let start = bytes
-        .windows(9)
-        .position(|window| window.eq_ignore_ascii_case(b"<!DOCTYPE"))?;
-    let subset = weavon_core::shared::xml_scan::doctype_subset(&bytes[start..])?;
+    let mut off = 0;
+    let start = loop {
+        let rel = input.get(off..)?.find('!')?;
+        let bang = off + rel;
+        if bang > 0
+            && bytes.copy_at(bang - 1) == b'<'
+            && bytes
+                .get(bang - 1..bang + 8)
+                .is_some_and(|head| head.eq_ignore_ascii_case(b"<!DOCTYPE"))
+        {
+            break bang - 1;
+        }
+        off = bang + 1;
+    };
+    let subset = weavon_core::shared::xml_scan::doctype_subset(bytes.at(start..))?;
     let mut blanked = bytes.to_vec();
-    for byte in &mut blanked[start + subset.start..start + subset.end] {
+    for byte in blanked.at_mut(start + subset.start..start + subset.end) {
         if !matches!(*byte, b'\n' | b'\r') {
             *byte = b' ';
         }
@@ -113,20 +134,81 @@ fn blank_doctype_subset(input: &str) -> Option<String> {
     String::from_utf8(blanked).ok()
 }
 
-fn read_document(
+#[cold]
+#[inline(never)]
+fn stop_to_error(
+    stop: Stop,
     input: &str,
+    tokens: &CompactTokens,
+    max_table_cells: usize,
+    max_dom_bytes: usize,
+) -> Error {
+    use std::fmt::Write as _;
+    Error::Parse(match stop {
+        Stop::TooDeep => text_from("the document is nested too deeply"),
+        Stop::TooLarge => {
+            let mut msg = text_from("the tables need more than ");
+            let _ = write!(msg, "{max_table_cells}");
+            msg.push_str(" cells that the input does not write");
+            msg
+        }
+        Stop::MathMemory => {
+            let mut msg = text_from("the MathML needs more than ");
+            let _ = write!(msg, "{max_dom_bytes}");
+            msg.push_str(" bytes of memory");
+            msg
+        }
+        Stop::Timeout => return Error::Timeout,
+        Stop::Cancelled => return Error::Cancelled,
+        Stop::Fail | Stop::Budget => text_from("the document needs too much backtracking"),
+        Stop::Fatal(index) => {
+            if index < tokens.tokens.len() {
+                Text::new(weavon_tagsoup::show_compact_token(input, tokens, index))
+            } else {
+                Text::default()
+            }
+        }
+    })
+}
+
+struct Page<'a> {
+    text: &'a str,
+    tokens: CompactTokens,
+    all_canonical: bool,
+}
+
+impl<'a> Page<'a> {
+    fn new(text: &'a str) -> Self {
+        let (tokens, all_canonical) = tokenize_compact(text);
+        Page {
+            text,
+            tokens,
+            all_canonical,
+        }
+    }
+}
+
+fn read_document(
+    page: Page<'_>,
     source: &str,
     options: &ReaderOptions,
     limits: weavon_core::ConversionLimits,
     iframes: &mut iframe::Iframes<'_>,
     track: bool,
-    preserve_dir: bool,
+    native: bool,
 ) -> Result<(Pandoc, Vec<LogMessage>, Option<weavon_core::SpanRecorder>)> {
-    let (mut tokens, all_canonical) = weavon_tagsoup::tokenize_compact(input);
+    let Page {
+        text: input,
+        mut tokens,
+        all_canonical,
+    } = page;
     if !all_canonical {
         canonicalize_compact(input, &mut tokens);
     }
     let extensions = options.extensions;
+    let context = iframes.context();
+    let xml_budget = XmlBudget::for_document(context);
+    let (deadline, cancel) = (context.deadline(), context.cancel_token().cloned());
     let mut read_iframe = |src: &str, depth| {
         iframes.read(
             src,
@@ -134,44 +216,28 @@ fn read_document(
             depth,
             SOURCE_NAME,
             |input, source, opts, lim, ifr| {
-                read_document(input, source, opts, lim, ifr, false, false)
+                read_document(Page::new(input), source, opts, lim, ifr, false, false)
                     .map(|(doc, msgs, _)| (doc, msgs))
             },
         )
     };
-    let mut parser = Parser::new(
-        input,
-        &tokens,
-        extensions,
-        weavon_ast::Text::new(source),
-        &limits,
-    );
+    let mut parser = Parser::new(input, &tokens, extensions, text_from(source), &limits);
     parser.read_iframe = Some(&mut read_iframe);
     parser.spans = track.then(weavon_core::SpanRecorder::new);
-    parser.preserve_dir = preserve_dir;
+    parser.native = native;
+    parser.math_memory = DomCharge::new(&xml_budget);
+    parser.deadline = deadline;
+    parser.cancel = cancel;
     let mut blocks = parser.document().map_err(|stop| {
-        Error::Parse(match stop {
-            Stop::TooDeep => Text::new("the document is nested too deeply"),
-            Stop::TooLarge => {
-                use std::fmt::Write as _;
-                let mut msg = Text::default();
-                let _ = write!(
-                    msg,
-                    "the tables need more than {} cells that the input does not write",
-                    limits.limits.max_table_cells
-                );
-                msg
-            }
-            Stop::Fail | Stop::Budget => Text::new("the document needs too much backtracking"),
-            Stop::Fatal(index) => {
-                if index < tokens.tokens.len() {
-                    Text::new(weavon_tagsoup::show_compact_token(input, &tokens, index))
-                } else {
-                    Text::default()
-                }
-            }
-        })
+        stop_to_error(
+            stop,
+            input,
+            &tokens,
+            limits.limits.max_table_cells,
+            xml_budget.limits.max_dom_bytes,
+        )
     })?;
+    xml_budget.commit(parser.math_memory.used());
     let line_index = std::cell::OnceCell::new();
     let position = |index: usize| {
         let (line, column) =
@@ -190,10 +256,8 @@ fn read_document(
     identify_headings(
         &mut blocks,
         &mut notes,
-        options,
-        &parser.heading_ends,
+        std::mem::take(&mut parser.headings),
         parser.has_nested_headings,
-        parser.has_id_div,
         &position,
         &mut logs,
     );
@@ -203,31 +267,32 @@ fn read_document(
         resolve_notes_fast(
             &mut blocks,
             notes,
-            &parser.note_ref_counts,
+            &parser.note_ref_uses,
             &parser.note_ref_blocks,
             parser.note_refs,
-            &position,
             &mut missing_notes,
         );
     }
     logs.sort_cold_by_key(|(index, _)| *index);
-    let messages = logs
-        .into_iter()
-        .chain(missing_notes)
-        .map(|(_, message)| message);
+    let messages =
+        logs.into_iter()
+            .map(|(_, message)| message)
+            .chain(missing_notes.into_iter().map(|id| {
+                let first = parser
+                    .note_ref_uses
+                    .get(&id)
+                    .map_or(0, |uses| uses.first_token);
+                LogMessage::ReferenceNotFound(id, position(first))
+            }));
     let mut blocks = if parser.has_main_div {
         main_content(blocks)
     } else {
         blocks
     };
     parser.resolve_iframes(&mut blocks);
-    let mut document_meta = Meta::default();
-    for (key, value) in parser.meta {
-        document_meta.insert(key, value);
-    }
     Ok((
         Pandoc {
-            meta: document_meta,
+            meta: document_meta(parser.meta),
             blocks,
         },
         messages.collect(),
@@ -235,7 +300,24 @@ fn read_document(
     ))
 }
 
-use weavon_html_reader_cold::post::{canonicalize_compact, heading_owners, main_content};
+fn document_meta(fields: Vec<parse::MetaField>) -> Meta {
+    let mut meta = Meta::default();
+    for field in fields {
+        match meta.0.get_mut(&field.key) {
+            Some(MetaValue::MetaList(list)) if !field.replaces => list.push(field.value),
+            Some(known) if !field.replaces => {
+                let first = std::mem::replace(known, MetaValue::MetaBool(false));
+                *known = MetaValue::MetaList(vec![first, field.value]);
+            }
+            _ => {
+                meta.insert(field.key, field.value);
+            }
+        }
+    }
+    meta
+}
+
+use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 
 /// Fast hot-crate note resolver compiled at `opt-level = "s"`. Skips walking
 /// notes that contain no nested note references, moves single-use notes instead
@@ -243,25 +325,32 @@ use weavon_html_reader_cold::post::{canonicalize_compact, heading_owners, main_c
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
 fn resolve_notes_fast(
     blocks: &mut [Block],
-    notes: Vec<(Text, Vec<Block>, std::ops::Range<usize>, bool)>,
-    ref_counts: &std::collections::HashMap<Text, u32>,
+    notes: Vec<parse::Note>,
+    uses: &std::collections::HashMap<Text, parse::NoteRefUses>,
     note_ref_blocks: &[usize],
     total_refs: usize,
-    position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut Vec<(usize, LogMessage)>,
+    missing: &mut Vec<Text>,
 ) {
     let mut table: std::collections::HashMap<Text, (Vec<Block>, bool)> =
         std::collections::HashMap::with_capacity(notes.len());
-    for (id, mut content, _, has_refs) in notes {
+    for parse::Note {
+        id,
+        mut content,
+        has_refs,
+    } in notes
+    {
         if has_refs {
-            // A note is not read a second time, so a reference inside a note is empty.
+            // Pandoc does not read a note a second time. A reference inside
+            // a note stays its internal raw inline with the note identifier.
             weavon_ast::walk::walk_inlines_mut(&mut content, |inline| {
-                if matches!(inline, Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT) {
-                    *inline = Inline::Note(Vec::new());
+                if let Inline::RawInline(b) = inline
+                    && b.0.0 == parse::NOTE_REF_FORMAT
+                {
+                    b.0 = weavon_ast::Format::new("noteref");
                 }
             });
         }
-        let single_use = ref_counts.get(id.as_str()).copied().unwrap_or(0) <= 1;
+        let single_use = uses.get(id.as_str()).is_none_or(|uses| uses.count <= 1);
         // The last note with an identifier wins.
         table.insert(id, (content, single_use));
     }
@@ -275,7 +364,6 @@ fn resolve_notes_fast(
                 std::slice::from_mut(block),
                 &mut table,
                 &mut remaining,
-                position,
                 missing,
             );
         }
@@ -286,8 +374,7 @@ fn replace_note_refs_in_blocks(
     blocks: &mut [Block],
     table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
     remaining: &mut usize,
-    position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut Vec<(usize, LogMessage)>,
+    missing: &mut Vec<Text>,
 ) {
     for block in blocks {
         if *remaining == 0 {
@@ -295,60 +382,48 @@ fn replace_note_refs_in_blocks(
         }
         match block {
             Block::Plain(inlines) | Block::Para(inlines) => {
-                replace_note_refs_in_inlines(inlines, table, remaining, position, missing);
+                replace_note_refs_in_inlines(inlines, table, remaining, missing);
             }
             Block::LineBlock(lines) => {
                 for line in lines {
-                    replace_note_refs_in_inlines(line, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(line, table, remaining, missing);
                 }
             }
             Block::Header(b) => {
-                replace_note_refs_in_inlines(&mut b.2, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.2, table, remaining, missing);
             }
             Block::BlockQuote(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, position, missing);
+                replace_note_refs_in_blocks(inner, table, remaining, missing);
             }
             Block::Div(b) => {
-                replace_note_refs_in_blocks(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_blocks(&mut b.1, table, remaining, missing);
             }
             Block::BulletList(items) => {
                 for item in items {
-                    replace_note_refs_in_blocks(item, table, remaining, position, missing);
+                    replace_note_refs_in_blocks(item, table, remaining, missing);
                 }
             }
             Block::OrderedList(b) => {
                 for item in &mut b.1 {
-                    replace_note_refs_in_blocks(item, table, remaining, position, missing);
+                    replace_note_refs_in_blocks(item, table, remaining, missing);
                 }
             }
             Block::DefinitionList(items) => {
                 for (term, defs) in items {
-                    replace_note_refs_in_inlines(term, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(term, table, remaining, missing);
                     for def in defs {
-                        replace_note_refs_in_blocks(def, table, remaining, position, missing);
+                        replace_note_refs_in_blocks(def, table, remaining, missing);
                     }
                 }
             }
             Block::Table(t) => {
                 if let Some(short) = &mut t.caption.short {
-                    replace_note_refs_in_inlines(short, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(short, table, remaining, missing);
                 }
-                replace_note_refs_in_blocks(
-                    &mut t.caption.long,
-                    table,
-                    remaining,
-                    position,
-                    missing,
-                );
+                replace_note_refs_in_blocks(&mut t.caption.long, table, remaining, missing);
                 for row in &mut t.head.rows {
                     for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(
-                            &mut cell.content,
-                            table,
-                            remaining,
-                            position,
-                            missing,
-                        );
+                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
                     }
                 }
                 for body in &mut t.bodies {
@@ -358,7 +433,6 @@ fn replace_note_refs_in_blocks(
                                 &mut cell.content,
                                 table,
                                 remaining,
-                                position,
                                 missing,
                             );
                         }
@@ -366,22 +440,16 @@ fn replace_note_refs_in_blocks(
                 }
                 for row in &mut t.foot.rows {
                     for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(
-                            &mut cell.content,
-                            table,
-                            remaining,
-                            position,
-                            missing,
-                        );
+                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
                     }
                 }
             }
             Block::Figure(b) => {
                 if let Some(short) = &mut b.1.short {
-                    replace_note_refs_in_inlines(short, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(short, table, remaining, missing);
                 }
-                replace_note_refs_in_blocks(&mut b.1.long, table, remaining, position, missing);
-                replace_note_refs_in_blocks(&mut b.2, table, remaining, position, missing);
+                replace_note_refs_in_blocks(&mut b.1.long, table, remaining, missing);
+                replace_note_refs_in_blocks(&mut b.2, table, remaining, missing);
             }
             Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
         }
@@ -392,8 +460,7 @@ fn replace_note_refs_in_inlines(
     inlines: &mut [Inline],
     table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
     remaining: &mut usize,
-    position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut Vec<(usize, LogMessage)>,
+    missing: &mut Vec<Text>,
 ) {
     for inline in inlines {
         if *remaining == 0 {
@@ -408,22 +475,11 @@ fn replace_note_refs_in_inlines(
             | Inline::Math(..) => {}
             Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT => {
                 *remaining -= 1;
-                let reference = &b.1;
-                let (id, index) = reference
-                    .rsplit_once('\u{0}')
-                    .unwrap_or((reference.as_str(), ""));
-                let content = match table.get_mut(id) {
+                let content = match table.get_mut(&b.1) {
                     Some((blocks, single_use)) if *single_use => std::mem::take(blocks),
                     Some((blocks, _)) => blocks.clone(),
                     None => {
-                        let index = index.parse::<usize>().unwrap_or(0);
-                        missing.push((
-                            index,
-                            LogMessage::ReferenceNotFound(
-                                weavon_ast::Text::new(id),
-                                position(index),
-                            ),
-                        ));
+                        missing.push(b.1.clone());
                         Vec::new()
                     }
                 };
@@ -438,35 +494,23 @@ fn replace_note_refs_in_inlines(
             | Inline::Subscript(inner)
             | Inline::SmallCaps(inner)
             | Inline::Quoted(_, inner) => {
-                replace_note_refs_in_inlines(inner, table, remaining, position, missing);
+                replace_note_refs_in_inlines(inner, table, remaining, missing);
             }
             Inline::Span(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
             }
             Inline::Link(b) | Inline::Image(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
             }
             Inline::Cite(b) => {
                 for c in &mut b.0 {
-                    replace_note_refs_in_inlines(
-                        &mut c.prefix,
-                        table,
-                        remaining,
-                        position,
-                        missing,
-                    );
-                    replace_note_refs_in_inlines(
-                        &mut c.suffix,
-                        table,
-                        remaining,
-                        position,
-                        missing,
-                    );
+                    replace_note_refs_in_inlines(&mut c.prefix, table, remaining, missing);
+                    replace_note_refs_in_inlines(&mut c.suffix, table, remaining, missing);
                 }
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
             }
             Inline::Note(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, position, missing);
+                replace_note_refs_in_blocks(inner, table, remaining, missing);
             }
         }
     }
@@ -475,7 +519,7 @@ fn replace_note_refs_in_inlines(
 /// Calls `f` for each block of `blocks`, children first, in the order of
 /// `walk_blocks_mut`. It does not read the inlines: before `resolve_notes`
 /// puts the notes in, no inline of the tree holds blocks.
-fn walk_blocks_only(blocks: &mut [Block], f: &mut impl FnMut(&mut Block)) {
+fn walk_blocks_only(blocks: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
     for block in blocks {
         match block {
             Block::BlockQuote(inner) => walk_blocks_only(inner, f),
@@ -529,164 +573,60 @@ fn walk_blocks_only(blocks: &mut [Block], f: &mut impl FnMut(&mut Block)) {
     }
 }
 
-#[cfg(test)]
-use weavon_html_reader_cold::post::OWNER_STEPS;
-
-/// Gives each heading without an identifier an automatic identifier, and
-/// reports an explicit identifier that is in use. Both go in source order, so
-/// a heading of a note comes where the note is, not where it is referenced.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the blocks, the notes, the options and the heading flags are separate inputs of one pass"
-)]
 fn identify_headings(
-    blocks: &mut Vec<Block>,
-    notes: &mut [(Text, Vec<Block>, std::ops::Range<usize>, bool)],
-    options: &ReaderOptions,
-    ends: &[usize],
+    blocks: &mut [Block],
+    notes: &mut [parse::Note],
+    headings: Vec<parse::Heading>,
     has_nested_headings: bool,
-    has_id_div: bool,
     position: &dyn Fn(usize) -> SourcePos,
     logs: &mut Vec<(usize, LogMessage)>,
 ) {
-    if ends.is_empty() {
+    if headings.is_empty() {
         return;
     }
-    let automatic = options.extensions.contains(Extension::AutoIdentifiers);
-    // Fast single-pass path when no note holds any heading: document headings
-    // are already in source order and children are visited before enclosing divs.
-    if notes.iter().all(|(_, _, headings, _)| headings.is_empty()) {
-        let mut ids = FastIdentifierSet::default();
-        ids.reserve(ends.len());
-        let mut heading_idx = 0usize;
-        let mut scratch = String::with_capacity(64);
-        let mut handle_header = |attr: &mut weavon_ast::Attr, inlines: &[Inline]| {
-            let Some(&end) = ends.get(heading_idx) else {
-                return;
-            };
-            heading_idx += 1;
-            if !attr.id.is_empty() {
-                if !ids.register(&attr.id) {
+    let mut ids = FastIdentifierSet::default();
+    ids.reserve(headings.len());
+    let mut found: Vec<Text> = Vec::with_capacity(headings.len());
+    for heading in headings {
+        let id = match heading.id {
+            parse::HeadingId::Explicit(id) => {
+                if !ids.register(&id) {
+                    let end = heading.end_token;
                     logs.push((
                         end,
-                        LogMessage::DuplicateIdentifier(attr.id.clone(), position(end)),
+                        LogMessage::DuplicateIdentifier(id.clone(), position(end)),
                     ));
                 }
-            } else if automatic {
-                if ascii_auto_identifier_into(inlines, options.extensions, &mut scratch) {
-                    attr.id = ids.unique(&scratch);
-                } else {
-                    let base = auto_identifier(inlines, options.extensions);
-                    attr.id = ids.unique(&base);
-                }
+                id
             }
+            parse::HeadingId::AutomaticBase(base) => ids.unique(&base),
+            parse::HeadingId::None => Text::default(),
         };
-        if !has_nested_headings && !has_id_div {
-            for block in blocks.iter_mut() {
-                if let Block::Header(b) = block {
-                    let (_, attr, inlines) = &mut **b;
-                    handle_header(attr, inlines);
-                }
-            }
-            return;
+        // Pandoc does not give a heading the identifier of the division
+        // around it. The section division of its HTML writer has the
+        // identifier of its heading.
+        found.push(if id == heading.leading_div_id {
+            Text::default()
+        } else {
+            id
+        });
+    }
+    let mut identify = |block: &mut Block| {
+        if let Block::Header(b) = block {
+            let index = b.1.id.parse::<usize>().ok();
+            b.1.id = index
+                .and_then(|index| found.get_mut(index))
+                .map(std::mem::take)
+                .unwrap_or_default();
         }
-        walk_blocks_only(blocks, &mut |block: &mut Block| match block {
-            Block::Header(b) => {
-                let (_, attr, inlines) = &mut **b;
-                handle_header(attr, inlines);
-            }
-            Block::Div(b) if !b.0.id.is_empty() => {
-                let (attr, content) = &mut **b;
-                if let Some(Block::Header(b)) = content.first_mut()
-                    && b.1.id == attr.id
-                {
-                    let (_, heading, _) = &mut **b;
-                    heading.id.clear();
-                }
-            }
-            _ => {}
-        });
-        return;
-    }
-    enum HeadingId {
-        Explicit(Text),
-        Auto(Text),
-        None,
-    }
-    let owner = heading_owners(
-        ends.len(),
-        notes.iter().map(|(_, _, headings, _)| headings.clone()),
-    );
-    let mut order: Vec<Vec<usize>> = vec![Vec::new(); notes.len() + 1];
-    for (heading, container) in owner.iter().enumerate() {
-        if let Some(list) = order.get_mut(container.unwrap_or(0)) {
-            list.push(heading);
+    };
+    if has_nested_headings {
+        walk_blocks_only(blocks, &mut identify);
+        for note in notes {
+            walk_blocks_only(&mut note.content, &mut identify);
         }
-    }
-    // The explicit identifier or the base of an automatic identifier of each heading.
-    let mut found: Vec<HeadingId> = (0..ends.len()).map(|_| HeadingId::None).collect();
-    let mut containers: Vec<&mut Vec<Block>> = vec![blocks];
-    containers.extend(notes.iter_mut().map(|(_, content, _, _)| content));
-    for (container, list) in containers.iter_mut().zip(&order) {
-        let mut list = list.iter();
-        walk_blocks_only(container, &mut |block: &mut Block| {
-            if let Block::Header(b) = block
-                && let Some(slot) = list.next().and_then(|heading| found.get_mut(*heading))
-            {
-                let (_, attr, inlines) = &**b;
-                *slot = if !attr.id.is_empty() {
-                    HeadingId::Explicit(attr.id.clone())
-                } else if automatic {
-                    HeadingId::Auto(auto_identifier(inlines, options.extensions))
-                } else {
-                    HeadingId::None
-                };
-            }
-        });
-    }
-    let mut ids = IdentifierSet::new();
-    let mut assigned: Vec<Option<Text>> = found
-        .into_iter()
-        .zip(ends)
-        .map(|(heading, end)| match heading {
-            HeadingId::Explicit(id) => {
-                if !ids.register(&id) {
-                    logs.push((*end, LogMessage::DuplicateIdentifier(id, position(*end))));
-                }
-                None
-            }
-            HeadingId::Auto(base) => Some(ids.unique(&base)),
-            HeadingId::None => Some(Text::default()),
-        })
-        .collect();
-    for (container, list) in containers.iter_mut().zip(&order) {
-        let mut list = list.iter();
-        // The walk visits a division after its content.
-        walk_blocks_only(container, &mut |block: &mut Block| match block {
-            Block::Header(b) => {
-                let (_, attr, _) = &mut **b;
-                if let Some(Some(id)) = list
-                    .next()
-                    .and_then(|heading| assigned.get_mut(*heading))
-                    .map(Option::take)
-                {
-                    attr.id = id;
-                }
-            }
-            // Pandoc does not give a heading the identifier of the division
-            // around it: the section division of its HTML writer has the
-            // identifier of its heading.
-            Block::Div(b) if !b.0.id.is_empty() => {
-                let (attr, content) = &mut **b;
-                if let Some(Block::Header(b)) = content.first_mut()
-                    && b.1.id == attr.id
-                {
-                    let (_, heading, _) = &mut **b;
-                    heading.id.clear();
-                }
-            }
-            _ => {}
-        });
+    } else {
+        blocks.iter_mut().for_each(identify);
     }
 }
 
@@ -694,7 +634,7 @@ fn identify_headings(
 mod tests {
     use super::*;
     use weavon_ast::json;
-    use weavon_core::Extensions;
+    use weavon_core::{Extension, Extensions};
 
     fn read_with(input: &str, extensions: &[Extension]) -> (String, Vec<LogMessage>) {
         let mut options = ReaderOptions::default();
@@ -782,7 +722,7 @@ mod tests {
         assert!(blocks(&ordinary).starts_with(r#"[{"t":"Table""#));
     }
 
-    // Each expected value below is the result of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same input.
+    // Each expected value below is the result of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same input.
 
     #[test]
     fn row_head_sums_of_the_largest_spans_do_not_overflow() {
@@ -814,6 +754,15 @@ mod tests {
         assert_eq!(
             blocks("<div>text<p>p</p></div>"),
             r#"[{"t":"Div","c":[["",[],[]],[{"t":"Plain","c":[{"t":"Str","c":"text"}]},{"t":"Para","c":[{"t":"Str","c":"p"}]}]]}]"#
+        );
+    }
+
+    #[test]
+    fn code_blocks_turn_br_elements_into_newlines() {
+        let input = r#"<pre><code class="language-text"><span>First</span><br><br/><span>Third</span><br></code></pre>"#;
+        assert_eq!(
+            blocks(input),
+            r#"[{"t":"CodeBlock","c":[["",["text"],[]],"First\n\nThird"]}]"#
         );
     }
 
@@ -1046,6 +995,35 @@ mod tests {
     }
 
     #[test]
+    fn zero_rowspan_stops_at_each_row_group() {
+        use weavon_core::CompatMode;
+
+        let input = r#"<table>
+          <thead><tr><th>Quarter</th><th>Month</th><th>Total</th></tr></thead>
+          <tbody><tr><th rowspan="0">Q1</th><th>January</th><td>12</td></tr>
+          <tr><th>February</th><td>13</td></tr><tr><th>March</th><td>15</td></tr></tbody>
+          <tbody><tr><th rowspan="0">Q2</th><th>April</th><td>9</td></tr>
+          <tr><th>May</th><td>10</td></tr></tbody>
+          <tfoot><tr><th colspan="2">Total</th><td>59</td></tr></tfoot>
+        </table>"#;
+        let explicit = input
+            .replacen(r#"rowspan="0""#, r#"rowspan="3""#, 1)
+            .replace(r#"rowspan="0""#, r#"rowspan="2""#);
+        let read = |input, mode| {
+            let mut context = Context::pure().with_compat(mode);
+            read_html(input, SOURCE_NAME, &ReaderOptions::default(), &mut context).unwrap()
+        };
+        assert_eq!(
+            read(input, CompatMode::Pandoc),
+            read(&explicit, CompatMode::Pandoc)
+        );
+        assert_eq!(
+            read(input, CompatMode::Native),
+            read(&explicit, CompatMode::Native)
+        );
+    }
+
+    #[test]
     fn a_row_span_past_the_section_merges_later_sections() {
         let rows = r#"<tbody id="body"><tr><td>b</tr></tbody>
             <tfoot><tr><td>c</tr></tfoot>"#;
@@ -1074,16 +1052,33 @@ mod tests {
         }
     }
 
-    /// The units of `conformance/cases/html-reader` that differ from Pandoc.
-    /// Each one has a row in `docs/ISSUES.md`.
-    const KNOWN_DIFFERENCES: &[&str] = &[
-        "blocks/blocks-037",
-        "extensions/extensions-016",
-        "extensions/math-038",
-        "extensions/math-189",
-        "extensions/tex-100",
-        "inlines/inlines-029",
-    ];
+    fn expand_tabs(text: &str) -> String {
+        let expand = |line: &str| {
+            let mut out = String::new();
+            for (index, part) in line.split('\t').enumerate() {
+                if index > 0 {
+                    let column = out.chars().count();
+                    out.extend(std::iter::repeat_n(' ', 4 - column % 4));
+                }
+                out.push_str(part);
+            }
+            out
+        };
+        text.split('\n').map(expand).collect::<Vec<_>>().join("\n")
+    }
+
+    fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
+        weavon_ast::walk::walk_blocks_mut(doc, |block| {
+            let Block::Para(inlines) = block else { return };
+            let wide = |c: Option<char>| c.is_some_and(|c| c >= '\u{2E80}');
+            while let Some(index) = inlines.windows(3).position(|three| {
+                matches!(three, [Inline::Str(a), Inline::SoftBreak, Inline::Str(b)]
+                    if wide(a.chars().next_back()) && wide(b.chars().next()))
+            }) {
+                inlines.remove(index + 1);
+            }
+        });
+    }
 
     /// Runs the reader as the program does and returns the standard output,
     /// the standard error output and the exit code.
@@ -1091,8 +1086,15 @@ mod tests {
         let mut options = ReaderOptions::default();
         options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
         let mut context = Context::pure();
-        match read(&Sources::from_text(input), &options, &mut context) {
-            Ok(doc) => {
+        match read(
+            &Sources::from_text(expand_tabs(input)),
+            &options,
+            &mut context,
+        ) {
+            Ok(mut doc) => {
+                if options.extensions.contains(Extension::EastAsianLineBreaks) {
+                    remove_east_asian_line_breaks(&mut doc);
+                }
                 let warnings: String = context
                     .log()
                     .iter()
@@ -1149,7 +1151,7 @@ mod tests {
             }
         }
         assert!(checked >= 1200, "{checked} cases");
-        assert_eq!(different, KNOWN_DIFFERENCES);
+        assert!(different.is_empty(), "{different:?}");
     }
 
     fn nested(open: &str, close: &str, depth: usize) -> String {
@@ -1432,59 +1434,10 @@ mod tests {
 }
 
 #[cfg(test)]
-mod owner_tests {
-    use super::*;
-
-    fn plain_owners(count: usize, ranges: &[std::ops::Range<usize>]) -> Vec<Option<usize>> {
-        let mut owner = vec![None; count];
-        for (index, range) in ranges.iter().enumerate() {
-            for slot in owner.get_mut(range.clone()).unwrap_or_default() {
-                slot.get_or_insert(index + 1);
-            }
-        }
-        owner
-    }
-
-    // N nested notes around the same N headings.
-    #[test]
-    fn nested_notes_give_each_heading_its_owner_once() {
-        let steps = |count: usize| {
-            OWNER_STEPS.with(|steps| steps.set(0));
-            let owner = heading_owners(count, (0..count).map(|_| 0..count));
-            assert!(owner.iter().all(|owner| *owner == Some(1)));
-            OWNER_STEPS.with(std::cell::Cell::get)
-        };
-        let (small, large) = (steps(500), steps(2000));
-        assert!(
-            large <= small * 5 + 8,
-            "{small} steps for 500 notes, {large} for 2000"
-        );
-        let mut seed: u64 = 3;
-        let mut next = |limit: usize| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            usize::try_from(seed >> 33).unwrap_or(0) % limit
-        };
-        for _ in 0..2000 {
-            let count = next(12);
-            let ranges: Vec<_> = (0..next(6))
-                .map(|_| {
-                    let start = next(14);
-                    start..start + next(8)
-                })
-                .collect();
-            assert_eq!(
-                heading_owners(count, ranges.iter().cloned()),
-                plain_owners(count, &ranges),
-                "{count} {ranges:?}"
-            );
-        }
-    }
-}
-
-#[cfg(test)]
 mod gdocs_integration_tests {
     use super::*;
     use weavon_ast::json;
+    use weavon_core::Extension;
     use weavon_core::{CompatMode, Extensions};
 
     #[test]
@@ -1544,8 +1497,8 @@ mod gdocs_integration_tests {
         assert!(!native_json.contains("cmnt"), "{native_json}");
         assert!(!native_json.contains(r#""c0""#), "{native_json}");
 
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.
-        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let compat_doc = read_html(gdocs, "", &native_opts, &mut compat_ctx)
             .ok()
             .unwrap_or_default();
@@ -1688,7 +1641,7 @@ mod gdocs_integration_tests {
             Some("ltr")
         );
 
-        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let compat_doc = read_html(html, "", &opts, &mut compat_ctx).unwrap();
         assert!(!compat_doc.meta.0.contains_key("dir"));
     }

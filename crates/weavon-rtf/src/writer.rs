@@ -1,30 +1,32 @@
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::IntoText as _;
+
 mod lists;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::Path;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{decode_data_uri, image_size_and_mime};
 use weavon_ast::{
-    Alignment, Attr, Block, ColWidth, Inline, ListAttributes, MathType, MetaValue, Pandoc,
+    Alignment, Attr, Block, ColWidth, Format, Inline, ListAttributes, MathType, MetaValue, Pandoc,
     QuoteType, Row, Table, Target,
 };
 use weavon_core::shared::meta_context::meta_to_context;
-use weavon_core::{Context, Error, FormatId, LogMessage, WriterOptions};
+use weavon_core::{Context, LogMessage, WriterOptions};
 use weavon_layout::Doc;
 use weavon_templates::Val;
 
-use self::lists::{add_spacing, bullet, write_markers};
+use self::lists::{HANGING, add_spacing, bullet};
 
 #[derive(Clone, Copy)]
 struct Paragraph<'a> {
     indent: usize,
     align: Alignment,
-    table_depth: usize,
     size: usize,
     list_level: usize,
-    marker: Option<&'a ListMarker<'a>>,
-    list: Option<(usize, usize)>,
+    lead: &'a str,
     simple_list: bool,
     depth: usize,
 }
@@ -34,23 +36,13 @@ impl Default for Paragraph<'_> {
         Self {
             indent: 0,
             align: Alignment::AlignDefault,
-            table_depth: 0,
             size: 24,
             list_level: 0,
-            marker: None,
-            list: None,
+            lead: "",
             simple_list: false,
             depth: 0,
         }
     }
-}
-
-struct ListMarker<'a> {
-    text: String,
-    id: usize,
-    level: usize,
-    pending: Cell<bool>,
-    parent: Option<&'a Self>,
 }
 
 struct Renderer<'a> {
@@ -58,6 +50,7 @@ struct Renderer<'a> {
     options: &'a WriterOptions,
     lists: Vec<(usize, Option<ListAttributes>)>,
     cells_left: usize,
+    table_depth: usize,
     metadata: bool,
 }
 
@@ -72,6 +65,7 @@ pub(crate) fn write(
         context,
         options,
         lists: Vec::new(),
+        table_depth: 0,
         metadata: false,
     };
     let mut body = String::new();
@@ -80,6 +74,7 @@ pub(crate) fn write(
         if !body.ends_with('\n') {
             body.push('\n');
         }
+        renderer.check(&body, 0)?;
         return Ok(body);
     };
     renderer.metadata = true;
@@ -91,7 +86,7 @@ pub(crate) fn write(
             depth,
             &mut |blocks| {
                 let mut out = String::new();
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 if let [Block::Para(items)] = blocks
                     && ["title", "author", "date"].iter().any(|key| {
                         matches!(doc.meta.get(key), Some(MetaValue::MetaBlocks(value))
@@ -107,7 +102,7 @@ pub(crate) fn write(
             },
             &mut |inlines| {
                 let mut out = String::new();
-                renderer.borrow_mut().inlines(&mut out, inlines, 0)?;
+                renderer.write_ref().inlines(&mut out, inlines, 0)?;
                 Ok(Doc::literal(out))
             },
         )?
@@ -132,7 +127,7 @@ pub(crate) fn write(
             fields.insert("table-of-contents", Val::text(toc));
         }
     }
-    (context.render_template_owned(template, fields, None)).map_err(Into::into)
+    Ok(context.render_template_owned(template, fields, None)?)
 }
 
 fn has_metadata_text(value: Option<&MetaValue>) -> bool {
@@ -147,6 +142,40 @@ fn has_metadata_text(value: Option<&MetaValue>) -> bool {
 }
 
 impl Renderer<'_> {
+    fn in_table(&self, out: &mut String) {
+        for _ in 0..self.table_depth {
+            out.push_str("\\intbl");
+        }
+    }
+
+    fn paragraph_start(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
+        self.paragraph_prefix(out, p, plain);
+        out.push_str(p.lead);
+        out.push_str(if p.lead.contains(HANGING) {
+            " "
+        } else {
+            "\\fi0 "
+        });
+    }
+
+    fn paragraph_prefix(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
+        let alignment = match p.align {
+            Alignment::AlignCenter => " \\qc \\f0 \\fs",
+            Alignment::AlignRight => " \\qr \\f0 \\fs",
+            _ => " \\ql \\f0 \\fs",
+        };
+        let spacing = if plain {
+            " \\sa0 \\li"
+        } else {
+            " \\sa180 \\li"
+        };
+        out.push_str("{\\pard");
+        self.in_table(out);
+        weavon_data::push_wrap_u64(out, alignment, p.size as u64, spacing);
+        weavon_data::push_usize(out, p.indent);
+        out.push(' ');
+    }
+
     fn base_paragraph(&self) -> Paragraph<'static> {
         if self.metadata {
             Paragraph {
@@ -159,36 +188,47 @@ impl Renderer<'_> {
         }
     }
 
-    fn check_depth(&self, depth: usize) -> Result<()> {
+    fn check(&self, out: &str, depth: usize) -> Result<()> {
+        crate::check_deadline(self.context)?;
+        if out.len() as u64 > self.context.limits.max_output_size {
+            return Err(crate::app_err("The RTF output size limit was exceeded.").into());
+        }
         if depth >= self.context.limits.max_nesting_depth {
-            return Err(crate::BoxError::from(crate::app_err(
-                "The RTF document is nested too deeply.",
-            )));
+            return Err(crate::app_err("The RTF document is nested too deeply.").into());
         }
         Ok(())
     }
 
-    fn blocks(&mut self, out: &mut String, blocks: &[Block], p: Paragraph<'_>) -> Result<()> {
+    fn blocks<'b>(
+        &mut self,
+        out: &mut String,
+        blocks: impl IntoIterator<Item = &'b Block>,
+        mut p: Paragraph<'_>,
+    ) -> Result<()> {
         for block in blocks {
+            let start = out.len();
             self.block(out, block, p)?;
+            if out.len() > start {
+                p.lead = "";
+            }
         }
         Ok(())
     }
 
     fn block(&mut self, out: &mut String, block: &Block, p: Paragraph<'_>) -> Result<()> {
-        self.check_depth(p.depth)?;
+        self.check(out, p.depth)?;
         let nested = Paragraph {
             depth: p.depth + 1,
             ..p
         };
         match block {
             Block::Plain(items) | Block::Para(items) => {
-                paragraph_start(out, p, matches!(block, Block::Plain(_)));
+                self.paragraph_start(out, p, matches!(block, Block::Plain(_)));
                 self.inlines(out, items, nested.depth)?;
                 out.push_str("\\par}\n");
             }
             Block::LineBlock(lines) => {
-                paragraph_start(out, p, false);
+                self.paragraph_start(out, p, false);
                 for (index, line) in lines.iter().enumerate() {
                     if index > 0 {
                         out.push_str("\\line ");
@@ -199,7 +239,7 @@ impl Renderer<'_> {
             }
             Block::Header(bx) => {
                 let (level, _, items) = &**bx;
-                paragraph_start(out, p, false);
+                self.paragraph_start(out, p, false);
                 let outline = level.saturating_sub(1);
                 let size = (p.size as i64 + 12).saturating_sub(level.saturating_mul(2));
                 {
@@ -212,13 +252,17 @@ impl Renderer<'_> {
             }
             Block::CodeBlock(b) => {
                 let (_, text) = &**b;
-                paragraph_start(out, p, false);
+                let p = Paragraph {
+                    align: Alignment::AlignLeft,
+                    ..p
+                };
+                self.paragraph_start(out, p, false);
                 weavon_data::push_wrap_u64(out, "\\f1 \\fs", (p.size) as u64, " ");
                 escape(out, text.strip_suffix('\n').unwrap_or(text));
                 out.push_str("\\par}\n");
             }
             Block::HorizontalRule => {
-                paragraph_start(
+                self.paragraph_start(
                     out,
                     Paragraph {
                         align: Alignment::AlignCenter,
@@ -234,42 +278,17 @@ impl Renderer<'_> {
                     items,
                     Paragraph {
                         indent: p.indent + 720,
-                        list: None,
                         ..nested
                     },
                 )?;
             }
             Block::Div(b) => {
                 let (_, items) = &**b;
-                self.blocks(
-                    out,
-                    items,
-                    Paragraph {
-                        list: None,
-                        ..nested
-                    },
-                )?
+                self.blocks(out, items, nested)?
             }
             Block::Figure(b) => {
                 let (_, caption, items) = &**b;
-                for block in items {
-                    if let Block::Para(inlines) | Block::Plain(inlines) = block {
-                        paragraph_start(out, p, true);
-                        self.inlines(out, inlines, nested.depth)?;
-                        out.push_str("\\par}\n");
-                    } else {
-                        self.block(out, block, nested)?;
-                    }
-                }
-                for block in &caption.long {
-                    if let Block::Para(inlines) | Block::Plain(inlines) = block {
-                        paragraph_start(out, p, true);
-                        self.inlines(out, inlines, nested.depth)?;
-                        out.push_str("\\par}\n");
-                    } else {
-                        self.block(out, block, nested)?;
-                    }
-                }
+                self.blocks(out, items.iter().chain(&caption.long), nested)?;
             }
             Block::BulletList(items) => self.list(out, items, None, nested)?,
             Block::OrderedList(b) => {
@@ -278,12 +297,16 @@ impl Renderer<'_> {
             }
             Block::DefinitionList(items) => {
                 let start = out.len();
+                let mut p = p;
                 for (term, definitions) in items {
-                    paragraph_start(out, p, true);
+                    self.paragraph_start(out, p, true);
+                    p.lead = "";
                     self.inlines(out, term, nested.depth)?;
                     out.push_str("\\par}\n");
                     let p = Paragraph {
                         indent: p.indent + 360,
+                        list_level: p.list_level + 1,
+                        lead: "",
                         simple_list: true,
                         ..nested
                     };
@@ -294,9 +317,7 @@ impl Renderer<'_> {
                 add_spacing(out, start);
             }
             Block::Table(table) => self.table(out, table, nested)?,
-            Block::RawBlock(b) if b.0.as_str().eq_ignore_ascii_case(FormatId::Rtf.as_str()) => {
-                out.push_str(&b.1)
-            }
+            Block::RawBlock(b) if is_rtf(&b.0) => out.push_str(&b.1),
             Block::RawBlock(..) => {}
         }
         Ok(())
@@ -339,16 +360,13 @@ impl Renderer<'_> {
                 right
             })
             .collect();
-        let groups = std::iter::once((&table.head.rows[..], true))
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| [(&body.head[..], true), (&body.body[..], false)]),
-            )
-            .chain(std::iter::once((&table.foot.rows[..], false)));
+        let mut groups = vec![(&table.head.rows, true)];
+        for body in &table.bodies {
+            groups.extend([(&body.head, true), (&body.body, false)]);
+        }
+        groups.push((&table.foot.rows, false));
         let mut spans = vec![0; cols];
-        let mut row_paragraph = p;
+        let mut p = p;
         for (rows, head) in groups {
             spans.fill(0);
             for (index, row) in rows.iter().enumerate() {
@@ -359,24 +377,17 @@ impl Renderer<'_> {
                     &boundaries,
                     &mut spans,
                     head && index == 0,
-                    row_paragraph,
+                    &mut p,
                 )?;
-                row_paragraph.list = None;
-                row_paragraph.marker = None;
             }
         }
-        let p = Paragraph {
-            list: None,
-            marker: None,
-            ..p
-        };
         if table.caption.long.is_empty() {
-            paragraph_start(out, p, false);
+            self.paragraph_start(out, p, false);
             out.push_str("\\par}\n");
         } else {
             for block in &table.caption.long {
                 if let Block::Plain(items) = block {
-                    paragraph_start(out, p, false);
+                    self.paragraph_start(out, p, false);
                     self.inlines(out, items, p.depth + 1)?;
                     out.push_str("\\par}\n");
                 } else {
@@ -399,7 +410,7 @@ impl Renderer<'_> {
         boundaries: &[i64],
         spans: &mut [usize],
         head: bool,
-        p: Paragraph<'_>,
+        paragraph: &mut Paragraph<'_>,
     ) -> Result<()> {
         out.push_str("{\n\\trowd \\trgaph120\n");
         for boundary in boundaries {
@@ -417,7 +428,7 @@ impl Renderer<'_> {
                 covered -= 1;
                 continue;
             }
-            if spans[index] > 0 {
+            if spans.copy_at(index) > 0 {
                 spans[index] -= 1;
                 out.push_str("{\\cell}\n");
                 continue;
@@ -427,23 +438,19 @@ impl Renderer<'_> {
                     .unwrap_or(0)
                     .min(spans.len() - index - 1);
                 let rows_left = usize::try_from(cell.row_span.saturating_sub(1)).unwrap_or(0);
-                spans[index..=index + covered].fill(rows_left);
+                spans.at_mut(index..=index + covered).fill(rows_left);
                 out.push('{');
-                let Paragraph { list, marker, .. } = p;
                 let p = Paragraph {
-                    table_depth: p.table_depth + 1,
                     align: col.align,
-                    list: None,
-                    marker: None,
-                    ..p
+                    simple_list: true,
+                    ..*paragraph
                 };
-                if index == 0
-                    && let Some((first, rest)) = cell.content.split_first()
-                {
-                    self.block(out, first, Paragraph { list, marker, ..p })?;
-                    self.blocks(out, rest, p)?;
-                } else {
-                    self.blocks(out, &cell.content, p)?;
+                let start = out.len();
+                self.table_depth += 1;
+                self.blocks(out, &cell.content, p)?;
+                self.table_depth -= 1;
+                if out.len() > start {
+                    paragraph.lead = "";
                 }
                 out.push_str("\\cell}\n");
             } else {
@@ -455,7 +462,7 @@ impl Renderer<'_> {
     }
 
     fn inlines(&mut self, out: &mut String, items: &[Inline], depth: usize) -> Result<()> {
-        self.check_depth(depth)?;
+        self.check(out, depth)?;
         for item in items {
             let group = match item {
                 Inline::Strong(items) => Some(("\\b ", items)),
@@ -508,12 +515,15 @@ impl Renderer<'_> {
                     self.image(out, attr, target)?
                 }
                 Inline::Note(blocks) => {
-                    out.push_str("{\\super\\chftn}{\\*\\footnote\\chftn\\~\\plain\\pard ");
+                    out.push_str("{\\super\\chftn}{\\*\\footnote\\chftn\\~\\plain\\pard");
+                    self.in_table(out);
+                    out.push(' ');
                     self.blocks(
                         out,
                         blocks,
                         Paragraph {
                             depth: depth + 1,
+                            simple_list: true,
                             ..self.base_paragraph()
                         },
                     )?;
@@ -526,7 +536,7 @@ impl Renderer<'_> {
                         Err(error) => {
                             self.context.report(LogMessage::CouldNotConvertTexMath(
                                 tex.clone(),
-                                error.detail(tex).into(),
+                                error.detail(tex).into_text(),
                             ));
                             let marker = if *kind == MathType::DisplayMath {
                                 "$$"
@@ -539,11 +549,7 @@ impl Renderer<'_> {
                         }
                     }
                 }
-                Inline::RawInline(b)
-                    if b.0.as_str().eq_ignore_ascii_case(FormatId::Rtf.as_str()) =>
-                {
-                    out.push_str(&b.1)
-                }
+                Inline::RawInline(b) if is_rtf(&b.0) => out.push_str(&b.1),
                 Inline::Span(b) => {
                     let (_, items) = &**b;
                     self.inlines(out, items, depth + 1)?
@@ -622,35 +628,26 @@ impl Renderer<'_> {
         Ok(out)
     }
 
-    fn read_image_file(&mut self, url: &str, limit: usize) -> Result<Vec<u8>> {
-        if url.starts_with('/')
-            || Path::new(url).is_absolute()
-            || self.context.state.resource_path.is_empty()
-        {
-            return self
-                .context
-                .read_file_limited(url, limit)
-                .map_err(Into::into);
+    fn read_image_file(&mut self, url: &str, limit: usize) -> Option<Vec<u8>> {
+        let mut folders = self.context.state.resource_path.clone();
+        if url.starts_with('/') || Path::new(url).is_absolute() || folders.is_empty() {
+            folders = vec![Default::default()];
         }
-        let mut last = None;
-        for directory in self.context.state.resource_path.clone() {
-            let candidate = if directory == "." || directory.is_empty() {
-                url.to_owned()
+        folders.iter().find_map(|folder| {
+            let file = if folder == "." || folder.is_empty() {
+                url.into()
             } else {
-                let Some(joined) = Path::new(&directory).join(url).to_str().map(str::to_owned)
-                else {
-                    continue;
-                };
-                joined
+                Path::new(folder.as_str()).join(url)
             };
-            match self.context.read_file_limited(&candidate, limit) {
-                Ok(bytes) => return Ok(bytes),
-                Err(err) => last = Some(err),
-            }
-        }
-        Err(last
-            .map(Into::into)
-            .unwrap_or_else(|| Error::ResourceNotFound(url.into()).into()))
+            self.context.read_file_limited(file.to_str()?, limit).ok()
+        })
+    }
+
+    fn lost_image(&mut self, out: &mut String, url: &str, message: LogMessage) {
+        self.context.report(message);
+        out.push_str("{\\cf1 [image: ");
+        escape(out, url);
+        out.push_str("]\\cf0}");
     }
 
     fn image(&mut self, out: &mut String, attr: &Attr, target: &Target) -> Result<()> {
@@ -665,9 +662,7 @@ impl Renderer<'_> {
         } else {
             let mut missing_name = None;
             let result = if url.starts_with("data:") {
-                decode_data_uri(url, max)
-                    .map(|(_, bytes)| bytes)
-                    .ok_or_else(|| Error::ResourceNotFound(url.clone()).into())
+                decode_data_uri(url, max).map(|(_, bytes)| bytes)
             } else {
                 let resource = weavon_core::local_resource(url, mode);
                 match &resource {
@@ -676,61 +671,44 @@ impl Renderer<'_> {
                         compat_file_uri = mode.is_compat()
                             && matches!(resource, weavon_core::LocalResource::FileUri { .. });
                         mime_src = Some(resource.mime_source(url, mode).to_owned());
-                        let loaded =
-                            self.read_image_file(name, usize::try_from(max).unwrap_or(usize::MAX));
-                        if loaded.is_err() {
-                            missing_name = Some(name.clone());
-                        }
-                        loaded
+                        missing_name = Some(name.clone());
+                        self.read_image_file(name, usize::try_from(max).unwrap_or(usize::MAX))
                     }
-                    weavon_core::LocalResource::InvalidFileUri => {
-                        Err(Error::ResourceNotFound(url.clone()).into())
-                    }
+                    weavon_core::LocalResource::InvalidFileUri => None,
                     weavon_core::LocalResource::InvalidScheme => {
-                        self.context.report(LogMessage::http_error(
-                            url,
-                            url,
-                            &weavon_core::invalid_scheme_message(url),
-                        ));
-                        image_placeholder(out, url);
+                        let reason = weavon_core::invalid_scheme_message(url);
+                        self.lost_image(out, url, LogMessage::http_error(url, url, &reason));
                         return Ok(());
                     }
                 }
             };
-            owned = match result {
-                Ok(bytes) => bytes,
-                Err(_) => {
-                    let reported = missing_name.as_deref().unwrap_or(url);
-                    self.context
-                        .report(LogMessage::resource_not_found(url, reported));
-                    image_placeholder(out, url);
-                    return Ok(());
-                }
+            let Some(bytes) = result else {
+                let reported = missing_name.as_deref().unwrap_or(url);
+                self.lost_image(out, url, LogMessage::resource_not_found(url, reported));
+                return Ok(());
             };
+            owned = bytes;
             &owned
         };
         if bytes.len() as u64 > max {
-            return Err(crate::BoxError::from(Error::App(
-                weavon_core::shared::text_from("The RTF picture size limit was exceeded."),
-            )));
+            return Err(crate::app_err("The RTF picture size limit was exceeded.").into());
         }
         let effective_path = mime_src.as_deref().unwrap_or(url);
         if compat_file_uri && weavon_archive::mime::by_path(effective_path).is_none() {
-            self.context
-                .report(LogMessage::CouldNotDetermineMimeType(url.clone()));
-            image_placeholder(out, url);
+            self.lost_image(out, url, LogMessage::CouldNotDetermineMimeType(url.clone()));
             return Ok(());
         }
         let (size, mime) = image_size_and_mime(bytes, Some(effective_path));
         let blip = match mime {
-            Some("image/png") => "pngblip",
-            Some("image/jpeg") => "jpegblip",
+            Some("image/png") => "{\\pict\\pngblip\\picw",
+            Some("image/jpeg") => "{\\pict\\jpegblip\\picw",
             _ => {
-                self.context.report(LogMessage::CouldNotFetchResource(
-                    url.clone(),
-                    weavon_core::shared::text_from("image is not a jpeg or png"),
-                ));
-                image_placeholder(out, url);
+                let reason = weavon_core::shared::text_from("image is not a jpeg or png");
+                self.lost_image(
+                    out,
+                    url,
+                    LogMessage::CouldNotFetchResource(url.clone(), reason),
+                );
                 return Ok(());
             }
         };
@@ -752,97 +730,74 @@ impl Renderer<'_> {
             .ok_or_else(|| crate::app_err("The RTF picture size limit was exceeded."))?;
         out.try_reserve(hex_size)
             .map_err(|_| crate::app_err("Cannot allocate the RTF picture."))?;
-        {
-            (out).push_str("{\\pict\\");
-            (out).push_str(blip);
-            weavon_data::push_wrap_u64(out, "\\picw", u64::from(w), "\\pich");
-            weavon_data::push_u64(out, u64::from(h));
-            weavon_data::push_wrap_i64(
-                out,
-                "\\picwgoal",
-                goal_w.round_ties_even() as i64,
-                "\\pichgoal",
-            );
-            weavon_data::push_i64(out, goal_h.round_ties_even() as i64);
-            (out).push(' ');
-        }
-        for &byte in bytes {
+        let (goal_w, goal_h) = (goal_w.round_ties_even(), goal_h.round_ties_even());
+        weavon_data::push_wrap_u64(out, blip, u64::from(w), "\\pich");
+        weavon_data::push_u64(out, u64::from(h));
+        weavon_data::push_wrap_i64(out, "\\picwgoal", goal_w as i64, "\\pichgoal");
+        weavon_data::push_wrap_i64(out, "", goal_h as i64, " ");
+        for chunk in bytes.chunks(512) {
             const HEX: &[u8; 16] = b"0123456789abcdef";
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 15)]));
+            let mut digits = [[0; 2]; 512];
+            for (pair, byte) in digits.iter_mut().zip(chunk) {
+                *pair = [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]];
+            }
+            let digits = digits.as_flattened().get(..2 * chunk.len());
+            out.push_str(std::str::from_utf8(digits.unwrap_or_default()).unwrap_or_default());
         }
         out.push('}');
         Ok(())
     }
 }
 
-fn paragraph_start(out: &mut String, p: Paragraph<'_>, plain: bool) {
-    paragraph_prefix(out, p, plain);
-    if let Some(marker) = p.marker
-        && marker.pending.get()
-    {
-        write_markers(out, marker, false);
-    } else if let Some((id, level)) = p.list.filter(|(id, _)| *id != 0) {
-        {
-            weavon_data::push_wrap_u64(out, "\\ls", (id) as u64, "\\ilvl");
-            weavon_data::push_usize(out, level);
-            (out).push_str("\\fi0 ");
+fn is_rtf(format: &Format) -> bool {
+    matches!(
+        format.as_str().as_bytes(),
+        [b'r' | b'R', b't' | b'T', b'f' | b'F']
+    )
+}
+
+static ESCAPED: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < table.len() {
+        table[byte] = matches!(byte as u8, b'\t' | b'\n' | b'\\' | b'{' | b'}' | 128..);
+        byte += 1;
+    }
+    table
+};
+
+pub(crate) fn escape(out: &mut String, mut text: &str) {
+    loop {
+        let end = text.bytes().position(|byte| ESCAPED[usize::from(byte)]);
+        let (run, rest) = text.split_at(end.unwrap_or(text.len()));
+        out.push_str(run);
+        let mut rest = rest.chars();
+        let Some(character) = rest.next() else {
+            return;
+        };
+        text = rest.as_str();
+        let control = match character {
+            '\t' => "\\tab ",
+            '\n' => "\\line\n",
+            '\\' => "\\\\",
+            '{' => "\\{",
+            '}' => "\\}",
+            _ => "",
+        };
+        if !control.is_empty() {
+            out.push_str(control);
+            continue;
         }
-    } else {
-        out.push_str("\\fi0 ");
-    }
-}
-
-fn paragraph_prefix(out: &mut String, p: Paragraph<'_>, plain: bool) {
-    let alignment = match p.align {
-        Alignment::AlignCenter => "qc",
-        Alignment::AlignRight => "qr",
-        _ => "ql",
-    };
-    let spacing = if plain { 0 } else { 180 };
-    out.push_str("{\\pard");
-    for _ in 0..p.table_depth {
-        out.push_str("\\intbl");
-    }
-    {
-        (out).push_str(" \\");
-        (out).push_str(alignment);
-        weavon_data::push_wrap_u64(out, " \\f0 \\fs", (p.size) as u64, " \\sa");
-        weavon_data::push_i64(out, (spacing) as i64);
-        weavon_data::push_wrap_u64(out, " \\li", (p.indent) as u64, " ");
-    }
-}
-
-pub(crate) fn escape(out: &mut String, text: &str) {
-    for unit in text.encode_utf16() {
-        match unit {
-            92 | 123 | 125 => {
-                out.push('\\');
-                out.push(char::from(unit as u8));
-            }
-            9 => out.push_str("\\tab "),
-            10 => out.push_str("\\line\n"),
-            8216 | 8217 => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), "'");
-            }
-            8220 | 8221 => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), "\"");
-            }
-            8211 | 8212 => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), "-");
-            }
-            0..=127 => out.push(char::from(unit as u8)),
-            _ => {
-                weavon_data::push_wrap_u64(out, "\\u", u64::from(unit), " ?");
-            }
+        let fallback = match character {
+            '‘' | '’' => "'",
+            '“' | '”' => "\"",
+            '–' | '—' => "-",
+            _ => " ?",
+        };
+        for unit in character.encode_utf16(&mut [0; 2]) {
+            weavon_data::push_wrap_u64(out, "\\u", u64::from(*unit), fallback);
         }
     }
-}
-
-fn image_placeholder(out: &mut String, url: &str) {
-    out.push_str("{\\cf1 [image: ");
-    escape(out, url);
-    out.push_str("]\\cf0}");
 }
 
 fn dimension(value: Option<&str>, dpi: i64) -> Option<f64> {
@@ -850,7 +805,7 @@ fn dimension(value: Option<&str>, dpi: i64) -> Option<f64> {
     let end = value
         .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
         .unwrap_or(value.len());
-    let number: f64 = weavon_core::shared::str_to(value, end).parse().ok()?;
+    let number = weavon_data::parse_f64(weavon_core::shared::str_to(value, end))?;
     let factor = match weavon_core::shared::str_from(value, end) {
         "in" => 1440.0,
         "cm" => 1440.0 / 2.54,

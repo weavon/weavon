@@ -1,57 +1,30 @@
 use super::*;
+use crate::mathml::math_element_to_tex;
+use weavon_core::shared::{PushCold as _, text_from};
 
 impl<'a> Parser<'a> {
-    /// Fast path for `<tag>text</tag>` avoiding `nested`/`ends`/`inline` loop
-    /// overhead and direct-splitting plain text with zero pool-copy overhead.
-    pub(super) fn inlines_in_trimmed_exact(&mut self, tag: &str) -> Parse<Vec<Inline>> {
-        if self.depth < self.max_depth
-            && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-            && t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && self.tokens.resolve(self.input, t2.text) == tag
-        {
-            self.step()?;
-            let text_pos = self.pos + 1;
-            self.furthest_failure = self.furthest_failure.max(text_pos);
-            self.ended_at_eof = false;
-            self.pos += 3;
-            let text = self.tokens.resolve(self.input, t1.text);
-            if let Some((_, items, _)) = plain_words_trimmed_edges(text, self.mode, self.extensions)
-            {
+    pub(super) fn inlines_in_trimmed_exact(&mut self) -> Parse<Vec<Inline>> {
+        let content = if let Some(text) = self.only_text() {
+            self.skip_text_element()?;
+            if let Some((_, items, _)) = self.plain_words(text) {
                 return Ok(items);
             }
             let mut content = self.take_inlines();
             self.text(text, &mut content);
-            return Ok(self.finish_inlines_trimmed(content));
-        }
-        let content = self.inlines_in(tag)?;
+            content
+        } else {
+            self.inlines_in()?
+        };
         Ok(self.finish_inlines_trimmed(content))
     }
 
     /// Reads the inline content of an element whose open tag is the current token.
-    pub(super) fn inlines_in(&mut self, tag: &str) -> Parse<Inlines> {
+    pub(super) fn inlines_in(&mut self) -> Parse<Inlines> {
+        let element = self.element();
         self.nested(|parser| {
             parser.pos += 1;
             let mut content = parser.take_inlines();
-            loop {
-                if let Some(&tok) = parser.tokens.tokens.get(parser.pos)
-                    && tok.kind() == CompactKind::Text
-                {
-                    parser.ended_at_eof = false;
-                    if let Err(stop) = parser.step() {
-                        parser.recycle_inlines(content);
-                        return Err(stop);
-                    }
-                    parser.furthest_failure = parser.furthest_failure.max(parser.pos);
-                    parser.pos += 1;
-                    let text = parser.tokens.resolve(parser.input, tok.text);
-                    parser.text(text, &mut content);
-                    continue;
-                }
-                if parser.ends(tag) {
-                    break;
-                }
+            while !parser.ends(element) {
                 if let Err(stop) = parser.inline(&mut content) {
                     parser.recycle_inlines(content);
                     return Err(stop);
@@ -63,35 +36,39 @@ impl<'a> Parser<'a> {
 
     pub(super) fn inline(&mut self, out: &mut Inlines) -> Parse<()> {
         self.step()?;
-        let Some(kind) = self.peek() else {
+        let Some(&mark) = self.marks.get(self.pos) else {
             return Err(Stop::Fail);
         };
         self.furthest_failure = self.furthest_failure.max(self.pos);
-        match kind {
-            CompactTokenView::Text(text) => {
+        match mark.kind {
+            CompactKind::Text => {
+                let text = self.token_text(self.pos);
                 self.pos += 1;
                 self.text(text, out);
-                Ok(())
             }
-            CompactTokenView::Comment(_) => {
-                self.raw_inline(out);
-                Ok(())
-            }
-            CompactTokenView::Close(name) => {
-                if !self.raw_inline_allowed(name) {
+            CompactKind::Comment => self.raw_inline(out),
+            CompactKind::Close => {
+                if !self.raw_inline_allowed(mark.tag) {
                     return Err(Stop::Fail);
                 }
                 self.raw_inline(out);
-                Ok(())
             }
-            CompactTokenView::Open(name, attr_range) => {
-                let flag = if self.in_plain {
-                    FAILED_IN_PLAIN
-                } else {
-                    FAILED_IN_PARA
-                };
+            CompactKind::Open => {
+                let tag = mark.tag;
                 let (start, before) = (self.pos, out.0.len());
-                self.try_rule(flag, |parser| parser.inline_element(name, attr_range, out))?;
+                if let Some(wrap) = wrapper(tag)
+                    && let Some(text) = self.only_text()
+                {
+                    self.wrapped_text(text, wrap, out)?;
+                } else {
+                    let attr_range = self.open_attr_range_at(self.pos);
+                    let flag = if self.in_plain {
+                        FAILED_IN_PLAIN
+                    } else {
+                        FAILED_IN_PARA
+                    };
+                    self.try_rule(flag, |parser| parser.inline_element(tag, attr_range, out))?;
+                }
                 if self.spans.is_some()
                     && out.0.len() == before + 1
                     && let Some(inline) = out.0.last()
@@ -100,21 +77,22 @@ impl<'a> Parser<'a> {
                     let kind = weavon_core::NodeKind::of_inline(inline);
                     self.record_span(Some(kind), start);
                 }
-                Ok(())
             }
         }
+        Ok(())
     }
 
     pub(super) fn text(&self, text: &str, out: &mut Inlines) {
         quoted_text_inlines(text, self.mode, self.extensions, self.quote_context, out);
     }
 
-    fn raw_inline_allowed(&self, name: &str) -> bool {
+    fn raw_inline_allowed(&self, tag: Tag) -> bool {
         if self.in_plain {
-            !is_block_name(name) && !is_either_name(name)
+            !tag.is_block() && !tag.is_either()
         } else {
-            // An XML declaration is a processing instruction here.
-            !is_block_name(name) || name == "?xml"
+            // An XML declaration is a processing instruction here, and the
+            // close tag of a `style` or `script` element is raw HTML.
+            !tag.is_block() || matches!(tag, Tag::XmlDeclaration | Tag::Style | Tag::Script)
         }
     }
 
@@ -127,50 +105,40 @@ impl<'a> Parser<'a> {
 
     pub(super) fn is_math_script(&self) -> bool {
         match self.peek() {
-            Some(CompactTokenView::Open("script", attr_range)) => self
+            Some(Node::Open(Tag::Script, attr_range)) => self
                 .raw_attr(attr_range, "type")
                 .is_some_and(|kind| kind.starts_with("math/tex")),
             _ => false,
         }
     }
 
-    fn inline_element(
-        &mut self,
-        name: &'a str,
-        attr_range: AttrRange,
-        out: &mut Inlines,
-    ) -> Parse<()> {
-        match name {
-            "br" => {
+    fn inline_element(&mut self, tag: Tag, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
+        if let Some(wrap) = wrapper(tag) {
+            let content = self.inlines_in()?;
+            self.push_wrapped(content, out, wrap);
+            return Ok(());
+        }
+        match tag {
+            Tag::Br => {
                 self.pos += 1;
-                self.skip_close("br");
+                self.skip_close(Tag::Br);
                 out.push(Inline::LineBreak);
                 Ok(())
             }
-            "em" | "i" => self.wrapped(name, out, Inline::Emph),
-            "strong" | "b" => self.wrapped(name, out, Inline::Strong),
-            "u" | "ins" => self.wrapped(name, out, Inline::Underline),
-            "s" | "strike" | "del" => self.wrapped(name, out, Inline::Strikeout),
-            "sub" => self.wrapped(name, out, Inline::Subscript),
-            "sup" => self.wrapped(name, out, Inline::Superscript),
-            "small" => {
-                let attr = Attr::new("", vec![weavon_ast::Text::new(name)], Vec::new());
-                self.wrapped(name, out, |content| Inline::span(attr, content))
-            }
-            "mark" | "kbd" | "dfn" | "abbr" => {
+            Tag::Mark | Tag::Kbd | Tag::Dfn | Tag::Abbr => {
                 let mut attr = to_attr(&self.clean_attrs(attr_range));
-                attr.classes.insert(0, weavon_ast::Text::new(name));
-                let content = self.inlines_or_stop(name)?;
+                attr.classes.insert(0, text_from(self.token_text(self.pos)));
+                let content = self.inlines_or_stop()?;
                 let exact = self.finish_inlines(content);
                 out.push(Inline::span(attr, exact));
                 Ok(())
             }
-            "bdo" => {
+            Tag::Bdo => {
                 let direction = attribute(&self.clean_attrs(attr_range), "dir").map(Text::new);
-                let mut content = self.inlines_in(name)?;
+                let mut content = self.inlines_in()?;
                 match direction {
                     Some(direction) => {
-                        let pair = (Text::new("dir"), direction);
+                        let pair = (text_from("dir"), direction);
                         let attr = Attr::new("", Vec::new(), vec![pair]);
                         let exact = self.finish_inlines(content);
                         out.push(Inline::span(attr, exact));
@@ -182,52 +150,41 @@ impl<'a> Parser<'a> {
                 }
                 Ok(())
             }
-            "q" => self.quoted(attr_range, out),
-            "a" => self.link(attr_range, out),
-            "img" => self.image(attr_range, out),
-            "code" | "tt" | "samp" | "var" => self.code(name, attr_range, out),
-            "span" if self.has(Extension::NativeSpans) => self.span(attr_range, out),
-            "span" if !self.has(Extension::RawHtml) => {
-                let mut content = self.inlines_in("span")?;
-                out.append_from(&mut content);
-                self.recycle_inlines(content);
-                Ok(())
-            }
-            "svg" if self.has(Extension::RawHtml) => Err(Stop::Fail),
-            "svg" => self.svg(attr_range, out),
-            "script" => self.script_math(attr_range, out),
-            "input"
+            Tag::Q => self.quoted(attr_range, out),
+            Tag::A => self.link(attr_range, out),
+            Tag::Img => self.image(attr_range, out),
+            Tag::Code | Tag::Tt | Tag::Samp | Tag::Var => self.code(tag, attr_range, out),
+            Tag::Span => self.span(attr_range, out),
+            Tag::Svg if self.has(Extension::RawHtml) => Err(Stop::Fail),
+            Tag::Svg => self.svg(attr_range, out),
+            Tag::Script => self.script_math(attr_range, out),
+            Tag::Input
                 if self
                     .raw_attr(attr_range, "type")
                     .is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox")) =>
             {
                 self.checkbox(attr_range, out)
             }
-            "style" | "math" => {
-                let close = if name == "math" {
-                    self.next_close("math")
-                } else {
-                    self.next_close("style")
+            Tag::Math => {
+                let Some(close) = self.next_close(Tag::Math) else {
+                    return Err(self.fail_at_end());
                 };
-                let Some(close) = close else {
+                if let Some(math) = self.math(attr_range, self.pos..close + 1)? {
+                    out.push(math);
+                }
+                self.pos = close + 1;
+                Ok(())
+            }
+            Tag::Style => {
+                let Some(close) = self.next_close(Tag::Style) else {
                     return Err(Stop::Fail);
                 };
-                let end = close + 1;
-                if name == "math"
-                    && let Some(math) = self
-                        .math(attr_range, end)
-                        .or_else(|| self.long_division_fallback(attr_range, end))
-                {
-                    self.pos = end;
-                    out.push(math);
-                    return Ok(());
-                }
-                if let Some(raw) = self.skip_raw(end) {
+                if let Some(raw) = self.skip_raw(close + 1) {
                     out.push(Inline::raw_inline(Format::new("html"), raw));
                 }
                 Ok(())
             }
-            _ if self.raw_inline_allowed(name) => {
+            _ if self.raw_inline_allowed(tag) => {
                 self.raw_inline(out);
                 Ok(())
             }
@@ -235,74 +192,87 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Uses the TeX annotation when present. Otherwise converts the MathML.
-    fn math(&self, attr_range: AttrRange, end: usize) -> Option<Inline> {
-        let tex = self.tex_annotation(end).or_else(|| {
-            let first = self.tokens.tokens.get(self.pos)?.start_byte();
-            let last = self.tokens.tokens.get(end.checked_sub(1)?)?.end_byte();
-            let source = self.input.get(first..last)?;
-            let options = XmlOptions {
-                html_entities: true,
-                ..XmlOptions::default()
-            };
-            let doc = self.xml_budget.parse(source, options).ok()?;
-            mathml_to_tex(&doc.root, self.xml_budget.limits.max_depth).map(|s| Text::new(&s))
-        })?;
+    /// MathML that Pandoc does not read becomes its text in a `Span`. An
+    /// element that shows nothing gives no inline.
+    fn math(
+        &mut self,
+        attr_range: AttrRange,
+        range: std::ops::Range<usize>,
+    ) -> Parse<Option<Inline>> {
+        let tex = match self.tex_annotation(range.end) {
+            Some(tex) => tex,
+            None => {
+                let (input, tokens, max_depth) = (self.input, self.tokens, self.max_depth);
+                let tex = math_element_to_tex(input, tokens, range.clone(), max_depth, |node| {
+                    self.check_deadline_at_token(node.token)?;
+                    self.math_memory
+                        .charge_nodes(1, node.bytes)
+                        .map_err(|_| Stop::MathMemory)
+                })?;
+                match tex {
+                    Some(tex) if tex.is_empty() => return Ok(None),
+                    Some(tex) => tex,
+                    None => return Ok(Some(self.math_text(attr_range, range))),
+                }
+            }
+        };
         let kind = if self.raw_attr(attr_range, "display") == Some("block") {
             MathType::DisplayMath
         } else {
             MathType::InlineMath
         };
-        Some(Inline::Math(kind, tex))
+        Ok(Some(Inline::Math(kind, tex)))
     }
 
-    /// Keeps the text of unsupported MathML stacks and long division.
-    fn long_division_fallback(&self, attr_range: AttrRange, end: usize) -> Option<Inline> {
-        let tokens = self.tokens.tokens.get(self.pos + 1..end)?;
-        if !tokens.iter().any(|token| {
-            token.kind() == CompactKind::Open
-                && matches!(
-                    self.tokens.resolve(self.input, token.text),
-                    "mlongdiv" | "mstack"
-                )
-        }) {
-            return None;
-        }
+    fn math_text(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Inline {
         let mut content = Inlines::new();
-        for token in tokens {
-            if token.kind() == CompactKind::Text {
-                self.text(self.tokens.resolve(self.input, token.text), &mut content);
+        for index in range {
+            if let Some(Node::Text(text)) = self.node(index) {
+                text_inlines(text, TextMode::Normal, Extensions::empty(), &mut content);
             }
         }
-        let owned_attrs = self
-            .raw_attrs_iter(attr_range)
-            .map(|(k, v)| (Text::new(k), Text::new(v)))
+        let attributes = self
+            .clean_attrs(attr_range)
+            .iter()
+            .map(|(key, value)| (text_from(key), text_from(value)))
             .collect();
-        Some(Inline::span(
-            Attr::new("", vec![Text::new("math")], owned_attrs),
+        Inline::span(
+            Attr::new("", vec![Text::new("math")], attributes),
             content.into_exact(),
-        ))
+        )
     }
 
     /// The TeX of the first `annotation` with the encoding
     /// `application/x-tex` in the `math` element from the current token to
     /// `end`.
     fn tex_annotation(&self, end: usize) -> Option<Text> {
-        let tokens = self.tokens.tokens.get(self.pos + 1..end)?;
-        let start = tokens.iter().position(|token| {
-            token.kind() == CompactKind::Open
-                && self.tokens.resolve(self.input, token.text) == "annotation"
-                && self.raw_attr(token.attr_range(), "encoding") == Some("application/x-tex")
-        })?;
-        let mut tex = Text::default();
-        for token in tokens.get(start + 1..).unwrap_or_default() {
-            match token.kind() {
-                CompactKind::Close
-                    if self.tokens.resolve(self.input, token.text) == "annotation" =>
+        let marks = self.marks.get(..end)?;
+        let search_start = self.pos + 1;
+        let mut start = None;
+        for (rel, &mark) in marks.get(search_start..)?.iter().enumerate() {
+            if mark.kind == CompactKind::Open && mark.tag == Tag::Annotation {
+                let index = search_start + rel;
+                if let Some(token) = self.tokens.tokens.get(index)
+                    && self.raw_attr(token.attr_range(), "encoding") == Some("application/x-tex")
                 {
+                    start = Some(index);
                     break;
                 }
-                CompactKind::Text => tex.push_str(self.tokens.resolve(self.input, token.text)),
+            }
+        }
+        let start = start?;
+        if let (Some(first), Some(second)) = (marks.get(start + 1), marks.get(start + 2))
+            && first.kind == CompactKind::Text
+            && second.kind == CompactKind::Close
+            && second.tag == Tag::Annotation
+        {
+            return Some(text_from(self.token_text(start + 1)));
+        }
+        let mut tex = Text::default();
+        for (rel, &mark) in marks.get(start + 1..)?.iter().enumerate() {
+            match mark.kind {
+                CompactKind::Close if mark.tag == Tag::Annotation => break,
+                CompactKind::Text => tex.push_str(self.token_text(start + 1 + rel)),
                 _ => {}
             }
         }
@@ -311,51 +281,38 @@ impl<'a> Parser<'a> {
 
     /// Reads the inline content of an element that Pandoc does not read a
     /// second way: when the content does not fit, the conversion stops.
-    fn inlines_or_stop(&mut self, tag: &str) -> Parse<Inlines> {
+    fn inlines_or_stop(&mut self) -> Parse<Inlines> {
         self.furthest_failure = self.pos;
-        match self.inlines_in(tag) {
-            Err(Stop::Fail) => Err(Stop::Fatal(self.furthest_failure)),
+        match self.inlines_in() {
+            Err(Stop::Fail) => Err(self.stop_at(self.furthest_failure)),
             result => result,
         }
     }
 
-    fn wrapped(
+    /// Stops the conversion at a token. A paragraph, a heading or a term
+    /// fails instead, and the reader reads its text again as plain inlines.
+    fn stop_at(&self, index: usize) -> Stop {
+        if self.in_plain {
+            Stop::Fatal(index)
+        } else {
+            Stop::Fail
+        }
+    }
+
+    fn wrapped_text(
         &mut self,
-        tag: &str,
+        text: &str,
+        wrap: fn(Vec<Inline>) -> Inline,
         out: &mut Inlines,
-        wrap: impl FnOnce(Vec<Inline>) -> Inline,
     ) -> Parse<()> {
-        if self.depth < self.max_depth
-            && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-            && t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && self.tokens.resolve(self.input, t2.text) == tag
-        {
-            self.step()?;
-            self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-            self.ended_at_eof = false;
-            self.pos += 3;
-            let text = self.tokens.resolve(self.input, t1.text);
-            if let Some((left, items, right)) =
-                plain_words_trimmed_edges(text, self.mode, self.extensions)
-            {
-                if let Some(left) = left {
-                    out.push(left);
-                }
-                out.push(wrap(items));
-                if let Some(right) = right {
-                    out.push(right);
-                }
-                return Ok(());
-            }
+        self.skip_text_element()?;
+        if let Some((left, items, right)) = self.plain_words(text) {
+            push_between(left, wrap(items), right, out);
+        } else {
             let mut content = self.take_inlines();
             self.text(text, &mut content);
             self.push_wrapped(content, out, wrap);
-            return Ok(());
         }
-        let content = self.inlines_in(tag)?;
-        self.push_wrapped(content, out, wrap);
         Ok(())
     }
 
@@ -366,12 +323,12 @@ impl<'a> Parser<'a> {
             QuoteType::DoubleQuote
         };
         let was = self.quote_context.replace(kind);
-        let content = self.inlines_or_stop("q");
+        let content = self.inlines_or_stop();
         self.quote_context = was;
         let content = content?;
         if self.ended_at_eof {
             self.recycle_inlines(content);
-            return Err(Stop::Fatal(self.tokens.tokens.len()));
+            return Err(self.stop_at(self.tokens.tokens.len()));
         }
         let clean = self.clean_attrs(attr_range);
         self.push_wrapped(content, out, |content| {
@@ -400,26 +357,16 @@ impl<'a> Parser<'a> {
         let mut type_attr = None;
         let mut href = None;
         let mut title = None;
-        let mut name_attr = None;
         let mut has_other_attrs = false;
-        for &(k, v) in clean.as_slice() {
-            match k {
-                "role" => {
-                    role = Some(v);
-                    has_other_attrs = true;
-                }
-                "epub:type" => {
-                    epub_type = Some(v);
-                    has_other_attrs = true;
-                }
-                "type" => {
-                    type_attr = Some(v);
-                    has_other_attrs = true;
-                }
-                "href" => href = Some(v),
-                "title" => title = Some(v),
-                "name" => name_attr = Some(v),
-                _ => has_other_attrs = true,
+        for &(key, value) in clean.as_slice() {
+            has_other_attrs |= !matches!(key, "href" | "title");
+            match key {
+                "role" => role = Some(value),
+                "epub:type" => epub_type = Some(value),
+                "type" => type_attr = Some(value),
+                "href" => href = Some(value),
+                "title" => title = Some(value),
+                _ => {}
             }
         }
         let is_note_reference = role == Some("doc-noteref")
@@ -427,80 +374,59 @@ impl<'a> Parser<'a> {
                 && (epub_type == Some("noteref") || type_attr == Some("noteref")));
         let note_id = href.and_then(|h| h.strip_prefix('#'));
         if let (true, Some(id)) = (is_note_reference, note_id) {
-            self.pos = self.element_end("a");
-            use std::fmt::Write as _;
-            let mut reference = Text::default();
-            let _ = write!(reference, "{id}\u{0}{start}");
+            let Some(close) = self.next_close(Tag::A) else {
+                return Err(self.fail_at_end());
+            };
+            self.pos = close + 1;
             self.note_refs += 1;
-            if let Some(cnt) = self.note_ref_counts.get_mut(id) {
-                *cnt = cnt.saturating_add(1);
-            } else {
-                self.note_ref_counts.insert(Text::new(id), 1);
-            }
-            out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), reference));
+            let id = text_from(id);
+            self.note_ref_uses
+                .entry(id.clone())
+                .and_modify(|uses| uses.count = uses.count.saturating_add(1))
+                .or_insert(NoteRefUses {
+                    count: 1,
+                    first_token: start,
+                });
+            out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), id));
             return Ok(());
         }
-        if role == Some("doc-backlink") {
-            self.pos = self.element_end("a");
-            return Ok(());
-        }
+        let is_dropped = self.in_endnotes && role == Some("doc-backlink");
         let build_attr = || {
-            let mut attr = if has_other_attrs {
-                to_attr_excluding(&clean, &["name", "title", "href"])
+            if has_other_attrs {
+                to_attr_excluding(&clean, &["title", "href"])
             } else {
                 Attr::default()
-            };
-            if attr.id.is_empty()
-                && let Some(n) = name_attr
-            {
-                attr.id = weavon_ast::Text::new(n);
             }
-            attr
         };
-        if self.depth < self.max_depth
-            && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-            && t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && self.tokens.resolve(self.input, t2.text) == "a"
-        {
-            self.step()?;
-            self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-            self.ended_at_eof = false;
-            self.pos += 3;
-            let text = self.tokens.resolve(self.input, t1.text);
-            if let Some((left, items, right)) =
-                plain_words_trimmed_edges(text, self.mode, self.extensions)
-            {
-                let attr = build_attr();
-                if let Some(left) = left {
-                    out.push(left);
+        let build = |parser: &Self, content| {
+            let attr = build_attr();
+            match href {
+                Some(href) => {
+                    let target = Target::new(parser.url(href), title.unwrap_or_default());
+                    Inline::link(attr, content, target)
                 }
-                if let Some(href) = href {
-                    let target = Target::new(self.url(href), title.unwrap_or_default());
-                    out.push(Inline::link(attr, items, target));
-                } else {
-                    out.push(Inline::span(attr, items));
-                }
-                if let Some(right) = right {
-                    out.push(right);
-                }
+                None => Inline::span(attr, content),
+            }
+        };
+        if !is_dropped && let Some(text) = self.only_text() {
+            self.skip_text_element()?;
+            if let Some((left, items, right)) = self.plain_words(text) {
+                push_between(left, build(self, items), right, out);
                 return Ok(());
             }
-            self.pos -= 3;
+            self.pos = start;
         }
-        let content = self.inlines_in("a")?;
+        let mut content = self.inlines_in()?;
         if self.ended_at_eof {
             self.recycle_inlines(content);
-            return Err(Stop::Fail);
+            return Err(self.fail_at_end());
         }
-        let attr = build_attr();
-        let Some(href) = href else {
-            self.push_wrapped(content, out, |content| Inline::span(attr, content));
+        if is_dropped {
+            self.recycle_inlines(content);
             return Ok(());
-        };
-        let target = Target::new(self.url(href), title.unwrap_or_default());
-        self.push_wrapped(content, out, |content| Inline::link(attr, content, target));
+        }
+        content.push_wrapped_from(out, |content| build(self, content));
+        self.recycle_inlines(content);
         Ok(())
     }
 
@@ -510,7 +436,7 @@ impl<'a> Parser<'a> {
             return Err(Stop::Fail);
         };
         self.pos += 1;
-        self.skip_close("img");
+        self.skip_close(Tag::Img);
         let mut alt = self.take_inlines();
         let alt_text = attribute(&clean, "alt").unwrap_or_default();
         text_inlines(alt_text, TextMode::Attribute, Extensions::empty(), &mut alt);
@@ -524,50 +450,33 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn code(&mut self, name: &str, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
+    fn code(&mut self, tag: Tag, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         if self.code_depth == 0
-            && name == "code"
+            && tag == Tag::Code
             && attr_range.is_empty()
-            && self.depth < self.max_depth
-            && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-            && t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && self.tokens.resolve(self.input, t2.text) == "code"
+            && self.mode != TextMode::Pre
+            && let Some(text) = self.only_text()
+            && is_plain_word(text, self.extensions)
         {
-            let text = self.tokens.resolve(self.input, t1.text);
-            if !text.is_empty()
-                && !self.has(Extension::Smart)
-                && !self.has(Extension::TexMathDollars)
-                && !self.has(Extension::TexMathSingleBackslash)
-                && !self.has(Extension::TexMathDoubleBackslash)
-                && !self.has(Extension::RawTex)
-                && self.mode != TextMode::Pre
-                && text.bytes().all(|b| (b as i8) > 0x20)
-            {
-                self.step()?;
-                self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-                self.ended_at_eof = false;
-                self.pos += 3;
-                #[cfg(test)]
-                CODIFY_VISITS.with(|visits| visits.set(visits.get() + 1));
-                out.push(Inline::code(Attr::default(), Text::new(text)));
-                return Ok(());
-            }
+            self.skip_text_element()?;
+            #[cfg(test)]
+            CODIFY_VISITS.with(|visits| visits.set(visits.get() + 1));
+            out.push(Inline::code(Attr::default(), text_from(text)));
+            return Ok(());
         }
         let mut attr = to_attr(&self.clean_attrs(attr_range));
-        match name {
-            "samp" => attr.classes.insert(0, "sample".into()),
-            "var" => attr.classes.insert(0, "variable".into()),
+        match tag {
+            Tag::Samp => attr.classes.insert(0, "sample".into()),
+            Tag::Var => attr.classes.insert(0, "variable".into()),
             _ => {}
         }
         self.code_depth += 1;
-        let content = self.inlines_in(name);
+        let content = self.inlines_in();
         self.code_depth -= 1;
         let mut content = content?;
         if self.ended_at_eof {
             self.recycle_inlines(content);
-            return Err(Stop::Fail);
+            return Err(self.fail_at_end());
         }
         if content.is_empty() {
             self.recycle_inlines(content);
@@ -589,7 +498,7 @@ impl<'a> Parser<'a> {
             }
             self.recycle_inlines(content);
         } else {
-            codify_into(&attr, content.0.drain(..), out);
+            codify_into(&attr, &mut content.0, false, out);
             self.recycle_inlines(content);
         }
         Ok(())
@@ -598,46 +507,38 @@ impl<'a> Parser<'a> {
     fn span(&mut self, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         let clean = self.clean_attrs(attr_range);
         let attr = to_attr(&clean);
+        let helper = MathHelper::of(&attr.classes);
+        if helper.is_some() || !self.has(Extension::NativeSpans) {
+            if helper.is_none() && self.has(Extension::RawHtml) {
+                self.raw_inline(out);
+                return Ok(());
+            }
+            let mut content = self.inlines_in()?;
+            if helper != Some(MathHelper::Dropped) {
+                out.append_from(&mut content);
+            }
+            self.recycle_inlines(content);
+            return Ok(());
+        }
         let small_caps = attr.classes.iter().any(|class| class == "smallcaps")
             || attribute(&clean, "style")
                 .and_then(|style| style_property(style, "font-variant"))
                 .is_some_and(|value| value.eq_ignore_ascii_case("small-caps"));
-        if self.depth < self.max_depth
-            && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-            && t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && self.tokens.resolve(self.input, t2.text) == "span"
+        if let Some(text) = self.only_text()
+            && let Some((left, mut items, right)) = self.plain_words(text)
         {
-            let text = self.tokens.resolve(self.input, t1.text);
-            if let Some((left, mut items, right)) =
-                plain_words_trimmed_edges(text, self.mode, self.extensions)
-            {
-                self.step()?;
-                self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-                self.ended_at_eof = false;
-                self.pos += 3;
-                if let Some(l) = left {
-                    if items.is_empty() {
-                        items.push(l);
-                    } else {
-                        items.insert(0, l);
-                        if let Some(r) = right {
-                            items.push(r);
-                        }
-                    }
-                } else if let Some(r) = right {
-                    items.push(r);
-                }
-                out.push(if small_caps {
-                    Inline::SmallCaps(items)
-                } else {
-                    Inline::span(attr, items)
-                });
-                return Ok(());
-            }
+            self.skip_text_element()?;
+            let right = right.filter(|_| !items.is_empty());
+            items.splice(0..0, left);
+            items.extend(right);
+            out.push(if small_caps {
+                Inline::SmallCaps(items)
+            } else {
+                Inline::span(attr, items)
+            });
+            return Ok(());
         }
-        let content = self.inlines_in("span")?;
+        let content = self.inlines_in()?;
         let exact = self.finish_inlines(content);
         out.push(if small_caps {
             Inline::SmallCaps(exact)
@@ -653,9 +554,19 @@ impl<'a> Parser<'a> {
     /// has the identifier and the classes of the SVG element.
     fn svg(&mut self, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         let full = to_attr(&self.clean_attrs(attr_range));
-        let attr = Attr::new(full.id, full.classes, Vec::new());
-        let end = self.element_end("svg");
+        let fixed_width = full
+            .classes
+            .iter()
+            .any(|class| weavon_ast::is_name!(class.as_str(), "fa-fw" | "fa-w-14" | "fa-w-16"));
+        let width = if fixed_width {
+            vec![(Text::new("width"), Text::new("1em"))]
+        } else {
+            Vec::new()
+        };
+        let attr = Attr::new(full.id, full.classes, width);
+        let end = self.element_end();
         let mut raw = String::new();
+        let mut raw_text = None;
         let mut index = self.pos;
         while let Some(view) = self.view_at(index).filter(|_| index < end) {
             let next = if index + 1 < end {
@@ -663,11 +574,12 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            let previous = index.checked_sub(1).and_then(|at| self.view_at(at));
+            let is_raw_text = raw_text.is_some();
+            raw_text = raw_text_element(raw_text, view);
             match (view, next) {
                 (CompactTokenView::Open(name, attrs), Some(CompactTokenView::Close(close)))
                     if close == name
-                        && matches!(
+                        && weavon_ast::is_name!(
                             name,
                             "br" | "col" | "hr" | "img" | "link" | "meta" | "path" | "rect" | "use"
                         ) =>
@@ -678,12 +590,7 @@ impl<'a> Parser<'a> {
                     index += 2;
                     continue;
                 }
-                (CompactTokenView::Text(text), _)
-                    if !matches!(
-                        previous,
-                        Some(CompactTokenView::Open("style" | "script", _))
-                    ) =>
-                {
+                (CompactTokenView::Text(text), _) if !is_raw_text => {
                     escape_into(text, &mut raw);
                 }
                 _ => self.render(index, &mut raw),
@@ -698,7 +605,7 @@ impl<'a> Parser<'a> {
             raw.push_str("</svg>");
         }
         self.pos = end;
-        let mut url = Text::new("data:image/svg+xml;base64,");
+        let mut url = text_from("data:image/svg+xml;base64,");
         base64_into(raw.as_bytes(), &mut url);
         out.push(Inline::image(attr, Vec::new(), Target::new(url, "")));
         Ok(())
@@ -712,9 +619,9 @@ impl<'a> Parser<'a> {
         let display = self
             .raw_attr(attr_range, "type")
             .is_some_and(|kind| kind.contains("mode=display"));
-        let end = self.raw_element_end("script");
-        let text = match self.view_at(self.pos + 1) {
-            Some(CompactTokenView::Text(text)) if end > self.pos + 1 => Text::new(text.trim()),
+        let end = self.raw_element_end();
+        let text = match self.node(self.pos + 1) {
+            Some(Node::Text(text)) if end > self.pos + 1 => text_from(text.trim()),
             _ => Text::default(),
         };
         self.pos = end;
@@ -733,7 +640,7 @@ impl<'a> Parser<'a> {
             return Err(Stop::Fail);
         }
         self.pos += 1;
-        self.skip_close("input");
+        self.skip_close(Tag::Input);
         let checked = self.raw_attr(attr_range, "checked").is_some();
         let mark = if checked { "\u{2612}" } else { "\u{2610}" };
         out.push(Inline::Str(weavon_ast::Text::new(mark)));
@@ -748,37 +655,73 @@ thread_local! {
     pub(crate) static CODIFY_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+fn wrapper(tag: Tag) -> Option<fn(Vec<Inline>) -> Inline> {
+    Some(match tag {
+        Tag::Em | Tag::I => Inline::Emph,
+        Tag::Strong | Tag::B => Inline::Strong,
+        Tag::U | Tag::Ins => Inline::Underline,
+        Tag::S | Tag::Strike | Tag::Del => Inline::Strikeout,
+        Tag::Sub => Inline::Subscript,
+        Tag::Sup => Inline::Superscript,
+        Tag::Small => |content| {
+            let attr = Attr::new("", vec![text_from("small")], Vec::new());
+            Inline::span(attr, content)
+        },
+        _ => return None,
+    })
+}
+
+fn push_between(left: Option<Inline>, inline: Inline, right: Option<Inline>, out: &mut Inlines) {
+    if let Some(left) = left {
+        out.push(left);
+    }
+    out.push(inline);
+    if let Some(right) = right {
+        out.push(right);
+    }
+}
+
 /// Makes the content of a `code` element code: each run of words and spaces
 /// is one `Code`, and an element with formatting keeps its place around it.
 /// A `Cite` without citations holds a nested code element (see `code`); the
 /// reader makes no other `Cite`.
-fn codify(attr: &Attr, inlines: Vec<Inline>) -> Vec<Inline> {
+fn codify(attr: &Attr, mut inlines: Vec<Inline>) -> Vec<Inline> {
     let mut out = Inlines::new();
-    codify_into(attr, inlines.into_iter(), &mut out);
+    codify_into(attr, &mut inlines, false, &mut out);
     out.into_exact()
 }
 
-fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out: &mut Inlines) {
+/// Pandoc removes a space next to a line break of a nested code element.
+/// `after_space` tells that `out` ends with such a space.
+fn codify_into(attr: &Attr, inlines: &mut Vec<Inline>, after_space: bool, out: &mut Inlines) {
     #[cfg(test)]
     CODIFY_VISITS.with(|visits| visits.set(visits.get() + inlines.len() as u64));
+    let start = out.0.len();
     let mut run = Text::default();
+    let mut ends_in_space = after_space;
+    let mut after_nested_break = false;
     let flush = |run: &mut Text, out: &mut Inlines| {
         if !run.is_empty() {
             out.push(Inline::code(attr.clone(), std::mem::take(run)));
         }
     };
-    for inline in inlines {
+    for inline in inlines.drain(..) {
         let inner = match inline {
             Inline::Str(text) => {
-                run.push_str(&text);
+                run.push_str_cold(&text);
+                ends_in_space = false;
                 continue;
             }
             Inline::Space | Inline::SoftBreak => {
-                run.push(' ');
+                if !(after_nested_break && run.is_empty()) {
+                    run.push_cold(' ');
+                    ends_in_space = true;
+                }
                 continue;
             }
             Inline::Quoted(..) => {
-                run.push_str(&stringify(std::slice::from_ref(&inline)));
+                run.push_str_cold(&stringify(std::slice::from_ref(&inline)));
+                ends_in_space = false;
                 continue;
             }
             Inline::Emph(content) => Inline::Emph(codify(attr, content)),
@@ -796,21 +739,64 @@ fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out:
                 let (link, content, target) = *b;
                 Inline::link(link, codify(attr, content), target)
             }
+            Inline::Image(b) => {
+                let (image, alt, target) = *b;
+                Inline::image(image, codify(attr, alt), target)
+            }
             Inline::Cite(b) if b.0.is_empty() => {
                 let (_citations, mut nested) = *b;
                 if let Some(Inline::Span(b)) = nested.pop() {
-                    let (inner, content) = *b;
+                    let (inner, mut content) = *b;
                     flush(&mut run, out);
-                    codify_into(&inner, content.into_iter(), out);
+                    codify_into(&inner, &mut content, ends_in_space, out);
+                    after_nested_break = out.0.last() == Some(&Inline::LineBreak);
+                    ends_in_space = false;
                 }
                 continue;
+            }
+            Inline::LineBreak if ends_in_space && run.is_empty() && out.0.len() == start => {
+                if let Some(Inline::Code(b)) = out.0.last_mut() {
+                    b.1.pop();
+                    if b.1.is_empty() {
+                        out.0.pop();
+                    }
+                }
+                Inline::LineBreak
             }
             other => other,
         };
         flush(&mut run, out);
         out.push(inner);
+        after_nested_break = false;
+        ends_in_space = false;
     }
     flush(&mut run, out);
+}
+
+/// What Pandoc keeps of a `span` that KaTeX or MathJax writes next to the
+/// math.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MathHelper {
+    Dropped,
+    Unwrapped,
+}
+
+impl MathHelper {
+    fn of(classes: &[Text]) -> Option<Self> {
+        let dropped = |class: &Text| {
+            weavon_ast::is_name!(
+                class.as_str(),
+                "MathJax_Preview" | "MathJax_CHTML" | "mjx-chtml"
+            )
+        };
+        if matches!(classes, [class] if class == "katex-html") || classes.iter().any(dropped) {
+            Some(Self::Dropped)
+        } else if classes.iter().any(|class| class == "MJX_Assistive_MathML") {
+            Some(Self::Unwrapped)
+        } else {
+            None
+        }
+    }
 }
 
 /// Writes the standard base64 form of `bytes`.

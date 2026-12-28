@@ -108,8 +108,9 @@ fn pdf_assembly_prepend_append_watermark_and_bates_continuity() {
     let ua_report =
         weavon_pdf::check_pdf_compliance(&assembled, weavon_pdf::ComplianceStandard::PdfUa1);
     assert!(
-        !ua_report.passed,
-        "Assembled PDF with external pages must not falsely claim PDF/UA-1"
+        ua_report.passed,
+        "Assembled + stamped PDF of tagged files should pass PDF/UA-1:\n{}",
+        ua_report.format_human()
     );
 }
 
@@ -277,18 +278,21 @@ fn rotated_pages_long_bates_unbalanced_q_isolation_and_stamp_diagnostics() {
 }
 
 #[test]
-fn pdf_assembly_rejects_pdfua1_and_cmyk_attachments() {
+fn pdf_assembly_rejects_untagged_files_for_pdfua1_and_cmyk_attachments() {
     let body = doc(
         &[("title", MetaValue::MetaString("Test".into()))],
         vec![para("Body text.")],
     );
-    let ok_attach =
-        write_embedded_pdf(&body, &EmbeddedPdfOptions::default(), &mut Context::pure()).unwrap();
+    let no_claim = EmbeddedPdfOptions {
+        standards: Some(Vec::new()),
+        ..EmbeddedPdfOptions::default()
+    };
+    let no_claim = write_embedded_pdf(&body, &no_claim, &mut Context::pure()).unwrap();
 
-    // 1. Explicit PDF/UA-1 + attachment must be rejected cleanly.
+    // 1. Explicit PDF/UA-1 + attachment without the claim must be rejected cleanly.
     let ua_opts = EmbeddedPdfOptions {
         standards: Some(vec![PdfStandard::Ua1]),
-        prepend_pdfs: vec![ok_attach],
+        prepend_pdfs: vec![no_claim],
         ..EmbeddedPdfOptions::default()
     };
     let err = write_embedded_pdf(&body, &ua_opts, &mut Context::pure())

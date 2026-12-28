@@ -757,17 +757,37 @@ fn mixed_url_inputs_refused() {
                   Did not find end of central directory signature\n";
     let not_text = |source: &str| format!("{}\n", weavon::input_not_text_error(source));
     for mode in [&["--compat=pandoc"][..], &[][..]] {
-        for (inputs, code, stderr) in [
-            ([docx, "notes.md"], 63, unpack.to_owned()),
-            ([docx, md], 63, unpack.to_owned()),
-            (["notes.md", docx], 95, not_text(docx)),
-            ([md, docx], 95, not_text(docx)),
-            ([md, "gen.docx"], 95, not_text("gen.docx")),
+        for (inputs, code, stderr, (read, other)) in [
+            (
+                [docx, "notes.md"],
+                63,
+                unpack.to_owned(),
+                ("docx", "markdown"),
+            ),
+            ([docx, md], 63, unpack.to_owned(), ("docx", "markdown")),
+            (["notes.md", docx], 95, not_text(docx), ("markdown", "docx")),
+            ([md, docx], 95, not_text(docx), ("markdown", "docx")),
+            (
+                [md, "gen.docx"],
+                95,
+                not_text("gen.docx"),
+                ("markdown", "docx"),
+            ),
         ] {
             let args = [mode, &inputs[..], &["-o", "out.html"]].concat();
             let out = run(&work.0, &args);
             assert_eq!(out.code, code, "{args:?}: {}", out.stderr);
-            assert_eq!(out.stderr, stderr, "{args:?}");
+            let warning = if mode.is_empty() {
+                format!(
+                    "warning[W_MIXED_INPUT_FORMATS]: Weavon reads each input file as {read}, \
+                     but the extension of an input file names {other}.\n  = help: Use -f FORMAT \
+                     to name the input format, or convert each file separately (or combine them \
+                     in a weavon.yaml project with weavon build).\n"
+                )
+            } else {
+                String::new()
+            };
+            assert_eq!(out.stderr, warning + &stderr, "{args:?}");
             assert!(out.stdout.is_empty(), "{args:?}");
             assert!(!work.path("out.html").exists(), "{args:?}");
         }

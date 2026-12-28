@@ -1,50 +1,29 @@
+use weavon_ast::slicing::SliceExt as _;
+
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
-use crate::error::IndexError;
+use crate::error::Result;
 
-const MONTHS: [(&str, u32); 24] = [
-    ("january", 1),
-    ("jan", 1),
-    ("february", 2),
-    ("feb", 2),
-    ("march", 3),
-    ("mar", 3),
-    ("april", 4),
-    ("apr", 4),
-    ("may", 5),
-    ("june", 6),
-    ("jun", 6),
-    ("july", 7),
-    ("jul", 7),
-    ("august", 8),
-    ("aug", 8),
-    ("september", 9),
-    ("sept", 9),
-    ("sep", 9),
-    ("october", 10),
-    ("oct", 10),
-    ("november", 11),
-    ("nov", 11),
-    ("december", 12),
-    ("dec", 12),
-];
+const MONTHS: &str = "january/jan february/feb march/mar april/apr may june/jun july/jul \
+    august/aug september/sept/sep october/oct november/nov december/dec";
 
-pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
+    if !scan.has_digit {
+        return Ok(());
+    }
     iso_dates(scan, found)?;
-    for (name, month) in MONTHS {
-        for start in scan.words(name) {
-            if scan.text[start..]
-                .chars()
-                .next()
-                .is_some_and(char::is_uppercase)
-            {
-                written_date(scan, start, start + name.len(), month, found)?;
+    for (names, month) in MONTHS.split(' ').zip(1..) {
+        for name in names.split('/') {
+            for start in scan.words(name) {
+                if scan.text.at(start..).starts_with(char::is_uppercase) {
+                    written_date(scan, start, start + name.len(), month, found)?;
+                }
             }
         }
     }
     Ok(())
 }
 
-fn iso_dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+fn iso_dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     let bytes = scan.text.as_bytes();
     for (dash, _) in scan.text.match_indices('-') {
         let Some(start) = dash.checked_sub(4) else {
@@ -82,9 +61,9 @@ fn written_date(
     end: usize,
     month: u32,
     found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let text = scan.text;
-    let end = if text[end..].starts_with('.') {
+    let end = if text.at(end..).starts_with('.') {
         end + 1
     } else {
         end
@@ -111,16 +90,16 @@ fn day_number(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     if end == at || end - at > 2 {
         return None;
     }
-    let day = scan.text[at..end].parse().ok()?;
+    let day = scan.text.at(at..end).parse().ok()?;
     let end = ["st", "nd", "rd", "th"]
         .iter()
-        .find(|suffix| scan.lower[end..].starts_with(*suffix))
+        .find(|suffix| scan.lower.at(end..).starts_with(*suffix))
         .map_or(end, |suffix| end + suffix.len());
     scan.boundary_after(end).then_some((day, end))
 }
 
 fn day_before(scan: &Scan<'_>, month_start: usize) -> Option<(u32, usize)> {
-    let head = scan.lower[..month_start].trim_end_matches(is_space);
+    let head = scan.lower.at(..month_start).trim_end_matches(is_space);
     if head.len() == month_start {
         return None;
     }
@@ -136,7 +115,7 @@ fn day_before(scan: &Scan<'_>, month_start: usize) -> Option<(u32, usize)> {
 
 fn year_after(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     let text = scan.text;
-    let at = if text[at..].starts_with(',') {
+    let at = if text.at(at..).starts_with(',') {
         at + 1
     } else {
         at
@@ -146,7 +125,7 @@ fn year_after(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     if year_start == at || year_end - year_start != 4 || !scan.boundary_after(year_end) {
         return None;
     }
-    Some((text[year_start..year_end].parse().ok()?, year_end))
+    Some((text.at(year_start..year_end).parse().ok()?, year_end))
 }
 
 fn date_key(year: u32, month: u32, day: u32) -> Option<String> {

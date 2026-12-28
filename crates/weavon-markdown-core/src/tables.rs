@@ -1,6 +1,7 @@
 //! The table parser of the Markdown reader: simple, multiline, grid and pipe tables.
 
-use crate::block::{Ln, Parser, SPACE, ends_with_escape, is_hrule};
+use crate::block::{Ln, Parser, SPACE, ends_with_escape, is_hrule, trim_end_unescaped};
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Extension, Extensions};
 
 use weavon_ast::{
@@ -8,21 +9,27 @@ use weavon_ast::{
     TableFoot, TableHead,
 };
 
-mod closers;
 mod pipes;
 
-use closers::{
-    InlineDollarCache, chunked_contains_byte, chunked_is_blank, chunked_rsplit_once_pi,
-    closing_backslash_math, closing_backticks, closing_double_dollar, closing_inline_dollar,
-    find_comment_end_checked, find_gt_checked, html_tag_end_checked,
-};
-use pipes::split_pipes_plain;
-pub use pipes::{SmallBuf, split_pipes};
+pub use pipes::{SmallBuf, split_pipes_plain};
+
+/// Result of scanning continuation lines for an unclosed HTML processing
+/// instruction at the end of a pipe-table row.
+pub enum PipePiJoin {
+    None,
+    Joined(String, usize),
+    Stopped,
+}
 
 /// The callbacks that the main parser gives to the table parser.
 pub trait CellParser {
-    /// Parses the inline content of a cell or a caption. The text is raw Markdown and can contain newlines.
     fn inlines(&mut self, text: &str) -> Vec<Inline>;
+    fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        self.inlines(text)
+    }
+    fn has_block_tag(&mut self, _text: &str) -> bool {
+        false
+    }
     /// Parses already-trimmed cell text, optionally known to contain no backslashes.
     fn plain_trimmed_inlines(&mut self, trimmed: &str, _no_backslash: bool) -> Vec<Inline> {
         self.inlines(trimmed)
@@ -43,6 +50,24 @@ pub trait CellParser {
     fn fail(&mut self, _message: String) {}
     /// Marks that the enclosing top-level block requires phase-2 processing.
     fn mark_phase2(&mut self) {}
+    /// Slow pipe-row splitter fallback when `split_pipes_plain` returns `None`.
+    fn split_pipes_slow(
+        &mut self,
+        _line: &str,
+        _extensions: Extensions,
+        _out: &mut SmallBuf<(usize, usize)>,
+    ) -> bool {
+        false
+    }
+    /// Joins continuation lines of a multiline HTML processing instruction in a pipe row.
+    fn join_pipe_pi<'a>(
+        &mut self,
+        _line: &str,
+        _next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+        _scanned_pi_end: &mut bool,
+    ) -> PipePiJoin {
+        PipePiJoin::None
+    }
 }
 
 pub struct TableOptions {
@@ -98,7 +123,7 @@ pub fn parse_table_with<L: AsRef<str>, P: CellParser>(
     let captions = options.extensions.contains(Extension::TableCaptions);
     let mut pos = 0;
     let mut caption_text = None;
-    if captions && let Some((text, used)) = caption_at(lines) {
+    if captions && let Some((text, used)) = caption_at(lines, parser) {
         let after = used + count_blank(rest(lines, used));
         if after == used {
             return None;
@@ -144,7 +169,7 @@ pub fn parse_table_with<L: AsRef<str>, P: CellParser>(
     pos += count_blank(rest(lines, pos));
     if caption_text.is_none()
         && captions
-        && let Some((text, used)) = caption_at(rest(lines, pos))
+        && let Some((text, used)) = caption_at(rest(lines, pos), parser)
     {
         caption_text = Some(text);
         pos += used;
@@ -199,6 +224,7 @@ pub struct Parts {
 /// so an image alone in it is a figure; the resolve step removes the mark.
 pub const GRID_MARK: &str = "\u{0}grid";
 
+#[inline(always)]
 pub fn trim_space(s: &str) -> &str {
     let bytes = s.as_bytes();
     let mut lo = 0;
@@ -251,8 +277,11 @@ pub fn rest<L>(lines: &[L], start: usize) -> &[L] {
 }
 
 /// Returns true when the line has only spaces.
+#[inline]
 pub fn is_blank(line: &str) -> bool {
-    line.trim_matches(SPACE).is_empty()
+    line.as_bytes()
+        .iter()
+        .all(|&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 /// Counts the blank lines at the start of `lines`.
@@ -264,12 +293,22 @@ pub fn count_blank<L: AsRef<str>>(lines: &[L]) -> usize {
 }
 
 /// Counts the leading spaces of a line.
+#[inline]
 pub fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| *c == ' ').count()
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    i
 }
 
 /// Finds a caption paragraph at the start of `lines`. Returns the caption text and the number of lines.
-fn caption_at<L: AsRef<str>>(lines: &[L]) -> Option<(String, usize)> {
+/// A text with a block tag is a paragraph and a block, and no caption.
+fn caption_at<L: AsRef<str>, P: CellParser>(
+    lines: &[L],
+    parser: &mut P,
+) -> Option<(String, usize)> {
     let first = lines.first()?.as_ref();
     if indent(first) > 3 {
         return None;
@@ -290,7 +329,9 @@ fn caption_at<L: AsRef<str>>(lines: &[L]) -> Option<(String, usize)> {
         parts.push(line.trim_start_matches(SPACE));
         used += 1;
     }
-    Some((parts.join("\n").trim_matches(SPACE).to_string(), used))
+    let text = parts.join("\n");
+    let text = text.trim_matches(SPACE);
+    (!parser.has_block_tag(text)).then(|| (text.to_string(), used))
 }
 
 fn caption_prefix(text: &str) -> Option<&str> {
@@ -308,20 +349,53 @@ fn build_caption(
     let Some(text) = text else {
         return (Attr::default(), Caption::default());
     };
+    let caption = |inlines| Caption {
+        short: None,
+        long: vec![Block::Plain(inlines)],
+    };
     let (text, attr) = if options.extensions.contains(Extension::TableAttributes) {
-        split_attributes(text, parser)
+        let (before, attr) = split_attributes(text, parser);
+        if last_inline_owns_attributes(before, text) {
+            (text, Attr::default())
+        } else {
+            (before, attr)
+        }
     } else {
         (text, Attr::default())
     };
     let caption = if text.is_empty() {
         Caption::default()
     } else {
-        Caption {
-            short: None,
-            long: vec![Block::Plain(parser.inlines(text))],
-        }
+        caption(parser.inlines(text))
     };
     (attr, caption)
+}
+
+/// Returns true when the attributes after `before` belong to its last inline.
+fn last_inline_owns_attributes(before: &str, text: &str) -> bool {
+    let attached = text.strip_prefix(before);
+    if !attached.is_some_and(|end| end.starts_with('{')) {
+        return false;
+    }
+    let group = |open, close| {
+        let mut depth = 0usize;
+        before.char_indices().rev().find_map(|(at, c)| {
+            depth += usize::from(c == close);
+            depth -= usize::from(c == open);
+            (depth == 0).then_some(at)
+        })
+    };
+    match before.chars().next_back() {
+        Some(']') => group('[', ']').is_some(),
+        Some(')') => {
+            group('(', ')').is_some_and(|at| before.get(..at).is_some_and(|s| s.ends_with(']')))
+        }
+        Some('`') => before.trim_end_matches('`').contains('`'),
+        Some('>') => before
+            .rsplit_once('<')
+            .is_some_and(|(_, uri)| uri.contains([':', '@']) && !uri.contains(SPACE)),
+        _ => false,
+    }
 }
 
 /// Splits valid `{...}` attributes from the end of a caption text.
@@ -331,9 +405,13 @@ fn split_attributes<'a>(text: &'a str, parser: &mut dyn CellParser) -> (&'a str,
             let Some(candidate) = text.get(index..) else {
                 continue;
             };
+            let before = text.get(..index).unwrap_or("");
+            let escapes = before.len() - before.trim_end_matches('\\').len();
+            if escapes % 2 == 1 {
+                continue;
+            }
             if let Some(attr) = parser.attributes(candidate) {
-                let before = text.get(..index).unwrap_or("").trim_end_matches(SPACE);
-                return (before, attr);
+                return (before.trim_end_matches(SPACE), attr);
             }
         }
     }
@@ -348,31 +426,11 @@ pub fn pipe_separator<P: CellParser>(
 ) -> Option<SmallBuf<(Alignment, usize)>> {
     let bytes = line.as_bytes();
     let len = bytes.len();
-    // Pre-scan in 256-byte chunks: reject any invalid byte immediately and
-    // require both `|` and `-` before allocating any column entries.
-    let mut has_pipe = false;
-    let mut has_dash = false;
-    for chunk in bytes.chunks(256) {
-        if !parser.can_read() {
-            return None;
-        }
-        for &b in chunk {
-            match b {
-                b'|' => has_pipe = true,
-                b'-' => has_dash = true,
-                b' ' | b'+' | b':' => {}
-                _ => return None,
-            }
-        }
-    }
-    if !has_pipe || !has_dash {
+    if len == 0 || !parser.can_read() {
         return None;
     }
-    let mut out = SmallBuf::new((Alignment::AlignDefault, 0));
-    has_pipe = false;
     let mut i = 0usize;
-    let mut next_check = 256usize;
-    // Skip leading spaces, then an optional leading `|` or `+`.
+    let mut next_check = if len > 256 { 256 } else { usize::MAX };
     while i < len && bytes[i] == b' ' {
         i += 1;
         if i >= next_check {
@@ -385,12 +443,17 @@ pub fn pipe_separator<P: CellParser>(
     if i >= len {
         return None;
     }
-    if bytes[i] == b'|' {
-        has_pipe = true;
-        i += 1;
-    } else if bytes[i] == b'+' {
-        i += 1;
+    let mut has_pipe = false;
+    match bytes[i] {
+        b'|' => {
+            has_pipe = true;
+            i += 1;
+        }
+        b'+' => i += 1,
+        b':' | b'-' => {}
+        _ => return None,
     }
+    let mut out = SmallBuf::new((Alignment::AlignDefault, 0));
     loop {
         while i < len && bytes[i] == b' ' {
             i += 1;
@@ -451,9 +514,7 @@ pub fn pipe_separator<P: CellParser>(
                 has_pipe = true;
                 i += 1;
             }
-            b'+' => {
-                i += 1;
-            }
+            b'+' => i += 1,
             _ => return None,
         }
     }
@@ -461,6 +522,14 @@ pub fn pipe_separator<P: CellParser>(
         return None;
     }
     Some(out)
+}
+
+pub fn plain_cell(inlines: Vec<Inline>) -> Vec<Block> {
+    if inlines.is_empty() {
+        Vec::new()
+    } else {
+        vec![Block::Plain(inlines)]
+    }
 }
 
 /// Makes a pipe table row with exactly `count` cells: missing cells are empty and extra cells are dropped.
@@ -481,9 +550,7 @@ fn pipe_row<P: CellParser>(
         let content = if trimmed.is_empty() {
             Vec::new()
         } else {
-            vec![Block::Plain(
-                parser.plain_trimmed_inlines(trimmed, no_backslash),
-            )]
+            plain_cell(parser.plain_trimmed_inlines(trimmed, no_backslash))
         };
         row_cells.push(Cell {
             attr: Attr::default(),
@@ -522,7 +589,7 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
             Some(true) => true,
             Some(false) => return None,
             None => {
-                if !split_pipes(header_line, options.extensions, parser, &mut cells_buf) {
+                if !parser.split_pipes_slow(header_line, options.extensions, &mut cells_buf) {
                     return None;
                 }
                 false
@@ -557,52 +624,18 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
         let mut end = pos;
         let mut joined = String::new();
         if raw_html && !scanned_pi_end && (line.len() > 256 || line.as_bytes().contains(&b'<')) {
-            let tail = match chunked_rsplit_once_pi(line, parser) {
-                Ok(tail) => tail,
-                Err(()) => return None,
-            };
-            if let Some(tail) = tail
-                && tail.starts_with(|ch: char| ch.is_ascii_alphabetic())
-                && !match chunked_contains_byte(tail.as_bytes(), b'>', parser) {
-                    Ok(found) => found,
-                    Err(()) => return None,
+            let mut next_line = |offset: usize| lines.get(pos + 1 + offset).map(AsRef::as_ref);
+            match parser.join_pipe_pi(line, &mut next_line, &mut scanned_pi_end) {
+                PipePiJoin::Joined(s, extra) => {
+                    joined = s;
+                    end = pos + extra;
                 }
-            {
-                for (scanned_lines, next) in lines[pos + 1..].iter().enumerate() {
-                    if (scanned_lines & 255) == 0 && !parser.can_read() {
-                        return None;
-                    }
-                    let offset = pos + 1 + scanned_lines;
-                    let next = next.as_ref();
-                    crate::step(next.len() + 1);
-                    match chunked_is_blank(next, parser) {
-                        Ok(true) => break,
-                        Ok(false) => {}
-                        Err(()) => return None,
-                    }
-                    match chunked_contains_byte(next.as_bytes(), b'>', parser) {
-                        Ok(true) => {
-                            end = offset;
-                            for (join_idx, part) in lines[pos..=end].iter().enumerate() {
-                                if (join_idx & 255) == 0 && !parser.can_read() {
-                                    return None;
-                                }
-                                if !joined.is_empty() {
-                                    joined.push('\n');
-                                }
-                                joined.push_str(part.as_ref());
-                            }
-                            break;
-                        }
-                        Ok(false) => {}
-                        Err(()) => return None,
-                    }
-                }
-                scanned_pi_end = end == pos;
+                PipePiJoin::None => {}
+                PipePiJoin::Stopped => return None,
             }
         }
         let row = if joined.is_empty() { line } else { &joined };
-        if !split_pipes(row, options.extensions, parser, &mut cells_buf) {
+        if !parser.split_pipes_slow(row, options.extensions, &mut cells_buf) {
             break;
         }
         body.push(pipe_row(row, cells_buf.as_slice(), count, false, parser));
@@ -611,7 +644,7 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
     let used = lines.get(..pos).unwrap_or(&[]);
     let wide = used.iter().any(|line| {
         let s = line.as_ref();
-        s.len() > options.columns && s.chars().count() > options.columns
+        s.len() > options.columns && weavon_layout::real_length(s) > options.columns
     });
     let total: usize = sep.iter().map(|(_, width)| width).sum();
     let col_specs = sep
@@ -680,7 +713,7 @@ impl Parser {
             let mut pos = used + count_blank(rest(lines, used));
             let mut caption_text = None;
             if self.ext(Extension::TableCaptions)
-                && let Some((text, cap_used)) = caption_at(rest(lines, pos))
+                && let Some((text, cap_used)) = caption_at(rest(lines, pos), self)
             {
                 caption_text = Some(text);
                 pos += cap_used;
@@ -724,24 +757,25 @@ impl Parser {
 
 impl CellParser for Parser {
     fn inlines(&mut self, text: &str) -> Vec<Inline> {
-        let t = trim_space(text);
+        let t = trim_space(self.before_block_tag(text));
         if t.is_empty() {
             Vec::new()
-        } else if ends_with_escape(t) {
-            // The text ends without a line break, so its final backslash
-            // is text and not an escaped line break.
-            vec![self.placeholder(&format!("{t}\\"))]
         } else {
             self.inline_or_placeholder(t)
         }
     }
 
+    fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        Parser::line_inlines(self, text)
+    }
+
+    fn has_block_tag(&mut self, text: &str) -> bool {
+        (self.cold.inline_block_tag)(self, text, 0).is_some()
+    }
+
     fn plain_trimmed_inlines(&mut self, trimmed: &str, no_backslash: bool) -> Vec<Inline> {
-        if trimmed.is_empty() {
-            Vec::new()
-        } else if !no_backslash && ends_with_escape(trimmed) {
-            vec![self.placeholder(&format!("{trimmed}\\"))]
-        } else if self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths) {
+        let eager = self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths);
+        if eager {
             if let Some(fast) = self.try_parse_plain_trimmed(trimmed, trimmed.len()) {
                 return fast;
             }
@@ -752,9 +786,23 @@ impl CellParser for Parser {
             {
                 return self.parse_inlines_skip_plain(trimmed);
             }
-            vec![self.placeholder_non_plain(trimmed)]
+        }
+        let text = self.before_block_tag(trimmed);
+        if text.is_empty() {
+            Vec::new()
+        } else if text.len() < trimmed.len() {
+            let kept = trim_end_unescaped(text, &SPACE);
+            let inline = self.placeholder(kept);
+            if let Some(pending) = self.pending.inlines.last_mut() {
+                pending.space_after = kept.len() < text.len();
+            }
+            vec![inline]
+        } else if !no_backslash && ends_with_escape(text) {
+            vec![self.placeholder(&weavon_ast::join_text!(text, "\\"))]
+        } else if eager {
+            vec![self.placeholder_non_plain(text)]
         } else {
-            vec![self.placeholder(trimmed)]
+            vec![self.placeholder(text)]
         }
     }
 
@@ -782,6 +830,24 @@ impl CellParser for Parser {
 
     fn mark_phase2(&mut self) {
         self.phase2_extra += 1;
+    }
+
+    fn split_pipes_slow(
+        &mut self,
+        line: &str,
+        extensions: Extensions,
+        out: &mut SmallBuf<(usize, usize)>,
+    ) -> bool {
+        (self.cold.split_pipes_slow)(self, line, extensions, out)
+    }
+
+    fn join_pipe_pi<'a>(
+        &mut self,
+        line: &str,
+        next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+        scanned_pi_end: &mut bool,
+    ) -> PipePiJoin {
+        (self.cold.join_pipe_pi)(self, line, next_line, scanned_pi_end)
     }
 }
 

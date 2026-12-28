@@ -1,6 +1,8 @@
 //! The value types of the defaults keys and the decoder of a value by its type.
 
 use super::*;
+use crate::lists::CollectVec as _;
+use weavon::shared::IntoText;
 
 /// An enumerated string value of a defaults key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,25 +26,29 @@ pub enum EnumKind {
 impl EnumKind {
     fn error_prefix(self) -> &'static str {
         match self {
-            EnumKind::Wrap => "Unknown wrap method",
-            EnumKind::Division => "Unknown top level division",
-            EnumKind::Changes => "Unknown track changes method",
-            EnumKind::Location => "Unknown reference location",
-            EnumKind::Caption => "Unknown caption position",
-            EnumKind::Obfuscation => "Unknown obfuscation method",
-            EnumKind::Cite => "Unknown citation method:",
+            EnumKind::Wrap => cold!("Unknown wrap method"),
+            EnumKind::Division => cold!("Unknown top level division"),
+            EnumKind::Changes => cold!("Unknown track changes method"),
+            EnumKind::Location => cold!("Unknown reference location"),
+            EnumKind::Caption => cold!("Unknown caption position"),
+            EnumKind::Obfuscation => cold!("Unknown obfuscation method"),
+            EnumKind::Cite => cold!("Unknown citation method:"),
         }
     }
 
     fn accepts(self, name: &str) -> bool {
         match self {
-            EnumKind::Wrap => matches!(name, "auto" | "none" | "preserve"),
-            EnumKind::Division => matches!(name, "section" | "chapter" | "part" | "default"),
-            EnumKind::Changes => matches!(name, "accept" | "reject" | "all"),
-            EnumKind::Location => matches!(name, "block" | "section" | "document"),
+            EnumKind::Wrap => weavon::ast::is_name!(name, "auto" | "none" | "preserve"),
+            EnumKind::Division => {
+                weavon::ast::is_name!(name, "section" | "chapter" | "part" | "default")
+            }
+            EnumKind::Changes => weavon::ast::is_name!(name, "accept" | "reject" | "all"),
+            EnumKind::Location => weavon::ast::is_name!(name, "block" | "section" | "document"),
             EnumKind::Caption => matches!(name, "above" | "below"),
-            EnumKind::Obfuscation => matches!(name, "none" | "references" | "javascript"),
-            EnumKind::Cite => matches!(name, "citeproc" | "natbib" | "biblatex"),
+            EnumKind::Obfuscation => {
+                weavon::ast::is_name!(name, "none" | "references" | "javascript")
+            }
+            EnumKind::Cite => weavon::ast::is_name!(name, "citeproc" | "natbib" | "biblatex"),
         }
     }
 }
@@ -66,9 +72,9 @@ impl ConstructorKind {
 
     fn accepts(self, name: &str) -> bool {
         match self {
-            ConstructorKind::LineEnding => matches!(name, "crlf" | "lf" | "native"),
+            ConstructorKind::LineEnding => weavon::ast::is_name!(name, "crlf" | "lf" | "native"),
             ConstructorKind::IpynbOutput => {
-                matches!(
+                weavon::ast::is_name!(
                     name,
                     "IpynbOutputAll" | "IpynbOutputNone" | "IpynbOutputBest"
                 )
@@ -134,7 +140,7 @@ pub fn value_type(key: &str) -> Option<ValueType> {
             return None;
         };
         if k == key {
-            break t.as_bytes()[0];
+            break t.as_bytes().copy_at(0);
         }
     };
     Some(match tag {
@@ -185,7 +191,8 @@ pub(super) fn decode(node: &Node, kind: ValueType) -> std::result::Result<Decode
                 // not a string gives the error of the string attempt.
                 if !items.iter().all(NodeExt::is_string) {
                     return Err((
-                        "parsing Text failed, expected String, but encountered Array".to_owned(),
+                        cold!("parsing Text failed, expected String, but encountered Array")
+                            .to_owned(),
                         node.mark(),
                     ));
                 }
@@ -223,24 +230,20 @@ pub(super) fn decode(node: &Node, kind: ValueType) -> std::result::Result<Decode
             Value::String(name) if kind.accepts(name) => Decoded::Name(name.to_owned()),
             Value::String(name) => {
                 return Err((
-                    weavon_data::concat5(
-                        "When parsing Text.Pandoc.App.Opt.",
+                    say!(
+                        "When parsing Text.Pandoc.App.Opt.{} expected a String with the tag of a constructor but got {}.",
                         kind.type_name(),
-                        " expected a String with the tag of a constructor but got ",
-                        name,
-                        ".",
+                        name
                     ),
                     node.mark(),
                 ));
             }
             _ => {
                 return Err((
-                    weavon_data::concat5(
-                        "When parsing Text.Pandoc.App.Opt.",
+                    say!(
+                        "When parsing Text.Pandoc.App.Opt.{} expected String but got {}.",
                         kind.type_name(),
-                        " expected String but got ",
-                        node.type_name(),
-                        ".",
+                        node.type_name()
                     ),
                     node.mark(),
                 ));
@@ -259,17 +262,17 @@ pub(super) fn key_text(key: &Node) -> String {
 /// Converts a YAML node of the `metadata` key to a literal metadata value.
 pub(super) fn meta_value(node: &Node) -> MetaValue {
     match &node.kind {
-        Kind::Sequence(items) => MetaValue::MetaList(items.iter().map(meta_value).collect()),
+        Kind::Sequence(items) => MetaValue::MetaList(items.iter().map(meta_value).collect_vec()),
         Kind::Mapping(entries) => {
-            let mut map = std::collections::BTreeMap::new();
+            let mut map = weavon::ast::OrderedMap::new();
             for (k, v) in entries {
-                map.insert(key_text(k).into(), meta_value(v));
+                map.insert(key_text(k).into_text(), meta_value(v));
             }
             MetaValue::MetaMap(map)
         }
         Kind::Scalar { .. } => match node.as_bool() {
             Some(b) => MetaValue::MetaBool(b),
-            None => MetaValue::MetaString(node.text_form().unwrap_or_default().into()),
+            None => MetaValue::MetaString(node.text_form().unwrap_or_default().into_text()),
         },
     }
 }

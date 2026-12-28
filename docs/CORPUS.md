@@ -2,7 +2,7 @@
 
 The corpus is a set of real documents with open licences. It shows how Weavon
 works on real input, which small conformance cases do not show. A tool
-converts each document with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (the oracle) and with Weavon, and
+converts each document with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (the oracle) and with Weavon, and
 compares the results.
 
 The documents are not in the repository. `tools/corpus/manifest.toml` lists
@@ -27,7 +27,7 @@ Run these commands from the root of the repository.
 
 ```sh
 # Set these variables first:
-#   WEAVON_ORACLE_PANDOC  the Pandoc 3.14 program
+#   WEAVON_ORACLE_PANDOC  the Pandoc 3.15 program
 #   WEAVON_CORPUS         the folder for the downloaded documents
 
 # 1. Download the documents. A second run skips each file that has the correct hash.
@@ -236,20 +236,16 @@ that they match the manifest.
 
 ## Documents that Pandoc rejects
 
-Pandoc 3.14 rejects 15 documents. They stay in the corpus, because Weavon
+<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> rejects 9 documents. They stay in the corpus, because Weavon
 must give the same exit code and the same error message.
 
-- Pandoc exits with code 64 (a parse error) for 13 of them, for example
+- Pandoc exits with code 64 (a parse error) for 8 of them, for example
   `latex2e-cfgguide` (`unexpected @`), `wp-haskell` (an unclosed `<ref>`),
-  `openbsd-ksh` (the `Xo` macro) and `deep-review-manual-references` (a CSL
+  `openbsd-tmux` (the `Ec` macro) and `deep-review-manual-references` (a CSL
   JSON type error).
-- `systemd-systemd-vmspawn` exits with code 44, because the XML has an entity that is
-  not resolved (`&fedora_latest_version;`).
 - `asciidoctor-manpage-backend-index` exits with code 1, because it includes a file
-  that is not in the corpus.
-
-These two documents test error handling for missing resources. They do not
-test the reader on a complete document.
+  that is not in the corpus. This document tests the error handling for a missing
+  resource. It does not test the reader on a complete document.
 
 The corpus has no Typst document that imports a package (`#import "@...`).
 Pandoc looks for the package under `HOME` and fails with a message that

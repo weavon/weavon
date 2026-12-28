@@ -3,7 +3,7 @@
 //! Text layout with line wrapping for Weavon writers.
 //!
 //! This crate is a port of the Haskell library `doclayout` 0.6, which
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses to lay out plain-text output. A [`Doc`] holds text with
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses to lay out plain-text output. A [`Doc`] holds text with
 //! breakable spaces, line breaks, blank lines, indentation, prefixes and
 //! fixed-width blocks. [`Doc::render`] lays the document out at a line width
 //! and gives the same bytes as Pandoc.
@@ -35,9 +35,11 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod debug;
 mod operations;
 #[cfg(test)]
 mod oracle_tests;
+mod pattern;
 mod render;
 pub mod sink;
 mod style;
@@ -49,7 +51,7 @@ use std::borrow::Cow;
 use std::ops::{Add, AddAssign};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use operations::is_non_blank;
+use operations::first_item;
 use weavon_layout_core::width;
 
 pub use operations::Trailing;
@@ -61,6 +63,7 @@ pub use operations::{
     rblock_limited, remove_final_newline, replace_top_blanklines, space, split_edges, strikeout,
     strip_prefix, strip_suffix, text, underlined, vcat, vfill, vsep,
 };
+pub use pattern::pattern;
 pub use sink::{FastLine, FastLineCheckpoint, Mark, Sink, Tape, doc_to_tape, tape_to_doc};
 pub use style::Color;
 pub use weavon_layout_core::Stop;
@@ -69,7 +72,7 @@ pub use width::{
     real_length_narrow_context, real_length_narrow_context_no_shortcut,
 };
 
-use render::Line;
+use render::{BlockLine, Line};
 use style::StyleReq;
 use text::NodeText;
 use width::str_length;
@@ -201,17 +204,13 @@ enum Node {
     /// Text without newlines, with its width.
     Text(isize, NodeText),
     /// A block with a width and its lines.
-    Block(isize, Vec<Line>),
+    Block(isize, Vec<BlockLine>),
     /// A border that expands to the height of the adjacent blocks.
     VFill(isize, String),
     /// Content with each line prefixed by the text.
     Prefixed(String, Box<Doc>),
-    /// Content that is rendered only before non-blank content. The flag is
-    /// `is_non_blank` of the content.
-    BeforeNonBlank(bool, Box<Doc>),
-    /// Content laid out without the current prefix. The flag is
-    /// `is_non_blank` of the content.
-    Flush(bool, Box<Doc>),
+    BeforeNonBlank(FirstItem, Box<Doc>),
+    Flush(FirstItem, Box<Doc>),
     BreakingSpace,
     /// Text that is rendered only at the start of a line.
     AfterBreak(String),
@@ -225,6 +224,15 @@ enum Node {
     Linked(String, Box<Doc>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FirstItem {
+    Text,
+    Space,
+    Other,
+}
+
+const USUAL_CONCAT_ITEMS: usize = 4;
+
 /// What the queries need to know about a concatenation without a walk of
 /// its items. An append updates it in constant time.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -232,8 +240,7 @@ struct Summary {
     /// The number of items: the nodes below the concatenation that are not
     /// concatenations.
     items: usize,
-    /// `is_non_blank` of the first item.
-    non_blank: bool,
+    first: FirstItem,
 }
 
 #[derive(PartialEq)]
@@ -258,50 +265,15 @@ impl<'a> Shell<'a> {
     }
 
     fn wrap(self, doc: Doc) -> Doc {
-        let non_blank = is_non_blank(&doc);
+        let first = first_item(&doc);
         let inner = Box::new(doc);
         Doc(match self {
             Shell::Prefixed(prefix) => Node::Prefixed(prefix.clone(), inner),
-            Shell::BeforeNonBlank => Node::BeforeNonBlank(non_blank, inner),
-            Shell::Flush => Node::Flush(non_blank, inner),
+            Shell::BeforeNonBlank => Node::BeforeNonBlank(first, inner),
+            Shell::Flush => Node::Flush(first, inner),
             Shell::Styled(style) => Node::Styled(*style, inner),
             Shell::Linked(target) => Node::Linked(target.clone(), inner),
         })
-    }
-
-    fn debug_parts(self) -> (&'static str, Option<&'a dyn std::fmt::Debug>) {
-        match self {
-            Shell::Prefixed(prefix) => ("Prefixed(", Some(prefix)),
-            Shell::BeforeNonBlank => ("BeforeNonBlank(", None),
-            Shell::Flush => ("Flush(", None),
-            Shell::Styled(style) => ("Styled(", Some(style)),
-            Shell::Linked(target) => ("Linked(", Some(target)),
-        }
-    }
-}
-
-/// Joins two non-empty documents. A concatenation on the left gets
-/// `second` as a new item, so the cost is amortized constant.
-fn join(first: Doc, second: Doc) -> Doc {
-    let added = item_count(&second);
-    match first.into_node() {
-        Node::Concat(mut items, mut summary) => {
-            items.push(second);
-            summary.items += added;
-            Doc(Node::Concat(items, summary))
-        }
-        node => {
-            let first = Doc(node);
-            let summary = Summary {
-                items: item_count(&first) + added,
-                non_blank: is_non_blank(&first),
-            };
-            // A concatenation usually gets more items, so it starts with room for them.
-            let mut items = Vec::with_capacity(4);
-            items.push(first);
-            items.push(second);
-            Doc(Node::Concat(items, summary))
-        }
     }
 }
 
@@ -309,7 +281,7 @@ fn join(first: Doc, second: Doc) -> Doc {
 fn concat(items: Vec<Doc>) -> Doc {
     let summary = Summary {
         items: items.iter().map(item_count).sum(),
-        non_blank: items.first().is_some_and(is_non_blank),
+        first: items.first().map_or(FirstItem::Other, first_item),
     };
     Doc(Node::Concat(items, summary))
 }
@@ -415,104 +387,6 @@ impl PartialEq for Doc {
     }
 }
 
-/// Gives the text that `#[derive(Debug)]` gives for the flat list of items
-/// of a concatenation, `Doc(Concat([Doc(..), ..]))`, in both the plain and
-/// the alternate form, without recursion.
-impl std::fmt::Debug for Doc {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        enum Out<'a> {
-            Doc(&'a Doc),
-            Value(&'a dyn std::fmt::Debug),
-            Open(&'static str),
-            Close(&'static str),
-            Start,
-            End { last: bool },
-        }
-        let alternate = f.alternate();
-        let mut depth = 0usize;
-        let mut work = vec![Out::Doc(self)];
-        while let Some(out) = work.pop() {
-            steps::count(1);
-            match out {
-                Out::Doc(doc) => {
-                    let mut plan = vec![Out::Open("Doc("), Out::Start];
-                    match &doc.0 {
-                        Node::Concat(..) => {
-                            plan.extend([Out::Open("Concat("), Out::Start, Out::Open("[")]);
-                            let all = items(doc);
-                            let count = all.len();
-                            for (index, item) in all.into_iter().enumerate() {
-                                let last = index + 1 == count;
-                                plan.extend([Out::Start, Out::Doc(item), Out::End { last }]);
-                            }
-                            plan.extend([Out::Close("]"), Out::End { last: true }]);
-                            plan.push(Out::Close(")"));
-                        }
-                        node => {
-                            if let Some((shell, inner)) = Shell::of(node) {
-                                let (name, value) = shell.debug_parts();
-                                plan.extend([Out::Open(name), Out::Start]);
-                                if let Some(value) = value {
-                                    plan.extend([
-                                        Out::Value(value),
-                                        Out::End { last: false },
-                                        Out::Start,
-                                    ]);
-                                }
-                                plan.extend([
-                                    Out::Doc(inner),
-                                    Out::End { last: true },
-                                    Out::Close(")"),
-                                ]);
-                            } else {
-                                plan.push(Out::Value(node));
-                            }
-                        }
-                    }
-                    plan.extend([Out::End { last: true }, Out::Close(")")]);
-                    work.extend(plan.into_iter().rev());
-                }
-                Out::Value(value) => {
-                    if alternate {
-                        let text = format!("{value:#?}");
-                        let indent = format!("\n{}", "    ".repeat(depth));
-                        f.write_str(&text.replace('\n', &indent))?;
-                    } else {
-                        write!(f, "{value:?}")?;
-                    }
-                }
-                Out::Open(name) => {
-                    f.write_str(name)?;
-                    depth += 1;
-                    if alternate {
-                        f.write_str("\n")?;
-                    }
-                }
-                Out::Close(bracket) => {
-                    depth -= 1;
-                    if alternate {
-                        f.write_str(&"    ".repeat(depth))?;
-                    }
-                    f.write_str(bracket)?;
-                }
-                Out::Start => {
-                    if alternate {
-                        f.write_str(&"    ".repeat(depth))?;
-                    }
-                }
-                Out::End { last } => {
-                    if alternate {
-                        f.write_str(",\n")?;
-                    } else if !last {
-                        f.write_str(", ")?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 static KEEP_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 static PENDING_LAYOUT_BYTES: AtomicUsize = AtomicUsize::new(0);
@@ -529,20 +403,6 @@ static PENDING_LAYOUT_BYTES: AtomicUsize = AtomicUsize::new(0);
 /// a server or a batch run must keep 0.
 pub fn keep_dropped_documents(bytes: usize) {
     KEEP_BYTES.store(bytes, Ordering::Relaxed);
-}
-
-/// Sets whether dropped documents keep their memory until the process ends.
-///
-/// ```
-/// #![allow(deprecated)]
-/// weavon_layout::set_skip_drop_on_exit(false);
-/// ```
-#[deprecated(
-    since = "0.3.1",
-    note = "use `keep_dropped_documents`, which frees the documents of a long output"
-)]
-pub fn set_skip_drop_on_exit(skip: bool) {
-    keep_dropped_documents(if skip { usize::MAX } else { 0 });
 }
 
 fn spend_kept(this_layout: usize) {
@@ -570,6 +430,10 @@ fn has_children(node: &Node) -> bool {
     )
 }
 
+fn needs_drop_stack(node: &Node) -> bool {
+    children(node).iter().any(|child| has_children(&child.0))
+}
+
 impl Drop for Doc {
     fn drop(&mut self) {
         if !has_children(&self.0) {
@@ -579,16 +443,17 @@ impl Drop for Doc {
             std::mem::forget(self.take_node());
             return;
         }
-        let mut nodes = vec![std::mem::take(&mut self.0)];
+        if !needs_drop_stack(&self.0) {
+            return;
+        }
+        let mut nodes = vec![self.take_node()];
         while let Some(mut node) = nodes.pop() {
             steps::count(1);
             match &mut node {
-                // A leaf drops in place with the item list; only nodes with
-                // children go on the stack.
                 Node::Concat(items, _) => nodes.extend(
                     items
                         .iter_mut()
-                        .filter(|item| has_children(&item.0))
+                        .filter(|item| needs_drop_stack(&item.0))
                         .map(Doc::take_node),
                 ),
                 Node::Prefixed(_, inner)
@@ -698,20 +563,23 @@ impl Doc {
     /// Makes a document from literal text. Each newline in the text is a
     /// forced line break. Spaces in the text are not breakable.
     pub fn literal<'a>(text: impl Into<Cow<'a, str>>) -> Self {
-        let text = text.into();
-        if !text.contains('\n') {
-            return if text.is_empty() {
-                Doc(Node::Empty)
-            } else {
-                let width = str_length(&text);
-                Doc(Node::Text(
-                    width,
-                    match text {
-                        Cow::Borrowed(text) => NodeText::copy(text),
-                        Cow::Owned(text) => NodeText::Owned(text),
-                    },
-                ))
-            };
+        Doc::literal_lines(text.into())
+    }
+
+    #[inline(never)]
+    fn literal_lines(text: Cow<'_, str>) -> Self {
+        if text.is_empty() {
+            return Doc(Node::Empty);
+        }
+        if width::is_printable_ascii(&text) || !text.contains('\n') {
+            let width = str_length(&text);
+            return Doc(Node::Text(
+                width,
+                match text {
+                    Cow::Borrowed(text) => NodeText::copy(text),
+                    Cow::Owned(text) => NodeText::Owned(text),
+                },
+            ));
         }
         let mut doc = Doc::default();
         for (index, piece) in text.split('\n').enumerate() {
@@ -796,23 +664,32 @@ impl From<String> for Doc {
 impl Add for Doc {
     type Output = Doc;
 
-    fn add(self, other: Doc) -> Doc {
-        if self.is_empty() {
-            other
-        } else if other.is_empty() {
-            self
-        } else {
-            steps::count(1);
-            join(self, other)
-        }
+    fn add(mut self, other: Doc) -> Doc {
+        self += other;
+        self
     }
 }
 
-/// Appends a document horizontally (`<>`).
+/// Appends a document horizontally (`<>`). The cost is amortized constant.
 impl AddAssign for Doc {
     fn add_assign(&mut self, other: Doc) {
-        let this = std::mem::take(self);
-        *self = this + other;
+        if other.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            *self = other;
+            return;
+        }
+        steps::count(1);
+        if let Node::Concat(items, summary) = &mut self.0 {
+            summary.items += item_count(&other);
+            items.push(other);
+            return;
+        }
+        let mut items = Vec::with_capacity(USUAL_CONCAT_ITEMS);
+        items.push(std::mem::take(self));
+        items.push(other);
+        *self = concat(items);
     }
 }
 

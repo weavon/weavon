@@ -44,6 +44,27 @@ fn a_clean_document_has_no_diagnostics() {
 }
 
 #[test]
+fn w006_checks_external_images_and_skips_embedded_images() {
+    let mut context = native(&[]);
+    let text = "![Chart](media/plot%201.png#view) ![Photo](media/missing.png)";
+    let doc = read(text, &mut context);
+    context.media.insert(
+        "media/plot 1.png",
+        weavon_core::MediaItem {
+            mime_type: "image/png".into(),
+            contents: vec![1],
+        },
+    );
+    let options = LintOptions {
+        check_local_files: true,
+        ..LintOptions::default()
+    };
+    let diagnostics = lint_document(&doc, Some(text), &options, &mut context);
+    assert_eq!(codes(&diagnostics), ["W006"]);
+    assert!(diagnostics[0].message.contains("media/missing.png"));
+}
+
+#[test]
 fn w001_skipped_heading_level() {
     let text = "# One\n\n### Three\n\n## Two\n\n#### Four\n";
     let (diagnostics, _) = lint(text, &LintOptions::default());
@@ -565,6 +586,20 @@ fn lint_sarif_populates_rule_descriptions_and_known_rules_reject_unknown() {
 }
 
 #[test]
+fn lint_sarif_escapes_each_control_and_writes_backspace_and_form_feed_in_hex() {
+    let message = "q\"b\\/\n\r\t\u{8}\u{c}\u{1f}\u{7f}\u{80}\u{9f}\u{a0}é😀\u{2028}";
+    let sarif = render_lint_sarif(
+        &[Diagnostic::warning("W001", message)],
+        &SourceMap::new(),
+        "0",
+    );
+    let expected = r#""message":{"text":"q\"b\\/\n\r\t\u0008\u000c\u001f\u007f\u0080\u009f"#
+        .to_owned()
+        + "\u{a0}é😀\u{2028}\"}";
+    assert!(sarif.contains(&expected), "{sarif}");
+}
+
+#[test]
 fn known_targets_resolve_cross_chapter_refs_and_fragments_while_flagging_missing() {
     let ch2 = "\
 # Introduction {#sec:intro}
@@ -631,4 +666,29 @@ fn findings_on_one_long_line_get_the_columns_of_their_characters() {
         let col = chars(&part) * index + chars(lead) + 1;
         assert_eq!(columns, (at(col), at(col + chars(image))), "image {index}");
     }
+}
+
+#[test]
+fn a_cancel_while_the_lint_runs_stops_try_lint_document() {
+    let text = "![](a.png)\n\n".repeat(300);
+    let cancel_at_lint = |context: &mut Context| {
+        let token = weavon_core::CancelToken::new();
+        context.set_cancel_token(Some(token.clone()));
+        context.set_progress_sink(Some(std::sync::Arc::new(move |event: &ProgressEvent| {
+            if event.stage == Stage::Lint {
+                token.cancel();
+            }
+        })));
+    };
+    let mut context = native(&[]);
+    let doc = read(&text, &mut context);
+    cancel_at_lint(&mut context);
+    let found = try_lint_document(&doc, Some(&text), &LintOptions::default(), &mut context);
+    assert_eq!(found.unwrap_err(), weavon_core::Error::Cancelled);
+
+    let mut context = native(&[]);
+    let doc = read(&text, &mut context);
+    cancel_at_lint(&mut context);
+    let diagnostics = lint_document(&doc, Some(&text), &LintOptions::default(), &mut context);
+    assert_eq!(diagnostics.len(), 300);
 }

@@ -3,7 +3,7 @@
 //!
 //! The program resolves the [`CompatMode`] one time, before `--version`,
 //! `--help`, a subcommand or a defaults file ([`resolve_mode`]). Compat mode
-//! keeps each message, exit code and output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Native mode
+//! keeps each message, exit code and output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Native mode
 //! adds the options of [`native_options`], `weavon.yaml` ([`config`]) and
 //! "did you mean?" hints ([`hints`]).
 
@@ -11,8 +11,11 @@ pub mod config;
 pub mod hints;
 pub mod trust;
 
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
+use weavon::ast::slicing::SliceExt as _;
 use weavon::citations_lock::ResolveCitationsMode;
-use weavon::{CompatMode, DiagnosticFormat, Result};
+use weavon::{CompatMode, DiagnosticFormat};
 
 use crate::opts::{NativeAction, NativeDef, SECRET};
 
@@ -27,7 +30,7 @@ pub const OFFLINE_VARIABLE: &str = "WEAVON_OFFLINE";
 /// Returns `true` when an environment value requests offline mode.
 pub fn offline_env_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|raw| {
-        matches!(
+        weavon::ast::is_name!(
             raw.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
         )
@@ -42,28 +45,29 @@ pub(crate) fn offline_from_env() -> bool {
 /// The Pandoc JSON API version written to external JSON filters in native mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterApiVersion {
-    /// Pandoc 3 JSON (`pandoc-api-version` 1.23.1.2, default).
+    /// Pandoc 3 JSON (`pandoc-api-version` 1.24, default).
     #[default]
-    V1_23,
+    V1_24,
     /// Legacy Pandoc 2 JSON (`pandoc-api-version` 1.22.2.1).
     V1_22,
 }
 
 impl FilterApiVersion {
-    /// Parses `1.22` or `1.23` (ignoring surrounding ASCII whitespace).
+    /// Parses `1.22` or `1.24` (ignoring surrounding ASCII whitespace). `1.23`
+    /// is an alias of `1.24`, which has the same form.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "1.22" => Some(Self::V1_22),
-            "1.23" => Some(Self::V1_23),
+            "1.24" | "1.23" => Some(Self::V1_24),
             _ => None,
         }
     }
 
-    /// Returns the canonical option value (`"1.22"` or `"1.23"`).
+    /// Returns the canonical option value (`"1.22"` or `"1.24"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::V1_22 => "1.22",
-            Self::V1_23 => "1.23",
+            Self::V1_24 => "1.24",
         }
     }
 
@@ -80,13 +84,15 @@ impl FilterApiVersion {
 pub struct NativeSettings {
     /// The conversion mode.
     pub mode: CompatMode,
+    /// Output selected by `--json` or `--error-format=json`.
+    pub json: crate::JsonMode,
     /// True when `--compat` or `WEAVON_COMPAT` was explicitly provided.
     pub compat_explicit: bool,
     /// `--help-all`: print full native and Pandoc option tables.
     pub help_all: bool,
     /// `--diagnostics=human|json|sarif`.
     pub diagnostics: Option<DiagnosticFormat>,
-    /// `--filter-api=1.22|1.23`: Pandoc JSON API version for external filters.
+    /// `--filter-api=1.22|1.24`: Pandoc JSON API version for external filters.
     pub filter_api: Option<FilterApiVersion>,
     /// `--loss-report[=human|json|sarif]`: the form of the conversion loss
     /// report. `--loss-report-file` alone also sets it.
@@ -97,6 +103,8 @@ pub struct NativeSettings {
     /// The dependency file of `--depfile=FILE` and the files that the run
     /// read.
     pub depfile: Option<crate::convert::Depfile>,
+    /// `weavon build INPUT... -o FILE` joins the inputs into one document.
+    pub join: Option<crate::convert::JoinInputs>,
     /// Each `-o` of a command line with more than one, in order.
     pub outputs: Vec<crate::convert::OutputFile>,
     /// The `--map` steps of the output of this run.
@@ -135,6 +143,10 @@ pub struct NativeSettings {
     pub trusted: Option<std::sync::Arc<trust::TrustedScripts>>,
     /// `--include-root=DIR` names the folder that `x_include` files must be in.
     pub include_root: Option<String>,
+    /// The folders in which the citation step of a `weavon build` reads.
+    /// The data folders and the files that an option names stay readable.
+    /// `None` sets no limit.
+    pub read_roots: Option<Vec<std::path::PathBuf>>,
     /// `--allow-include-outside` lets `x_include` read each file.
     pub allow_include_outside: bool,
     /// `--preserve-yaml-types` keeps the text of each plain YAML scalar in
@@ -184,6 +196,13 @@ pub struct NativeSettings {
     pub pdf_watermark: Option<String>,
     /// `--pdf-bates=SPEC` stamps sequential Bates numbers (e.g. `CASE-000001`) on every page.
     pub pdf_bates: Option<String>,
+    /// `weavon check --sandbox`: read a file only from the current folder,
+    /// also when an option names it or a data folder has it.
+    pub current_folder_only: bool,
+    /// Mark layout findings on PNG output.
+    pub overlay: bool,
+    /// Tile the pages in a single PNG file.
+    pub contact_sheet: bool,
     /// `--pdf-check[=pdfa-2u|pdfa-2b|pdfua-1|all]` runs built-in PDF compliance checks.
     pub pdf_check: Option<PdfCheckTarget>,
     /// True when `--pdf-check=<STANDARD>` was passed explicitly (rather than bare `--pdf-check`).
@@ -201,12 +220,12 @@ pub struct PasswordOption {
 
 impl NativeSettings {
     /// Returns the effective JSON filter API version for this run.
-    /// Compatibility mode always uses 1.23.
+    /// Compatibility mode always uses 1.24.
     pub fn effective_filter_api(&self) -> FilterApiVersion {
         if self.mode.is_native() {
             self.filter_api.unwrap_or_default()
         } else {
-            FilterApiVersion::V1_23
+            FilterApiVersion::V1_24
         }
     }
 
@@ -225,17 +244,27 @@ impl NativeSettings {
     }
 }
 
+pub(crate) fn password_env(name: &str) -> Result<String> {
+    std::env::var(name).map_err(|_| {
+        opt_err!(
+            "The environment variable '{}' of --password-env is not set.",
+            name
+        )
+    })
+}
+
 /// Parses the value of `--filter-api`.
 ///
 /// # Errors
 ///
-/// A value other than `1.22` and `1.23` gives [`weavon::Error::Option`].
-pub fn parse_filter_api(value: &str) -> Result<FilterApiVersion> {
-    FilterApiVersion::parse(value).ok_or_else(|| {
-        crate::opt_err_fmt(format_args!(
-            "Unknown --filter-api value '{value}'. The values are 1.22 and 1.23."
-        ))
-    })
+/// A value other than `1.22`, `1.23` and `1.24` gives [`weavon::Error::Option`].
+pub fn parse_filter_api(value: &str) -> weavon::Result<FilterApiVersion> {
+    Ok(FilterApiVersion::parse(value).ok_or_else(|| {
+        opt_err!(
+            "Unknown --filter-api value '{}'. The values are 1.22, 1.23 and 1.24.",
+            value
+        )
+    })?)
 }
 
 /// Runs `step`, with no start guard when `guarded` is `false`.
@@ -251,27 +280,30 @@ pub fn run_step<T>(
     }
 }
 
+/// Each conversion in native mode reads these rows, so they are not in the
+/// compressed cold tables.
+static NATIVE_OPTIONS: &str = include_str!("native/options.tsv");
+
 /// The native options of a conversion. Compat mode does not know them.
 pub fn native_options() -> &'static [NativeDef] {
     static OPTIONS: std::sync::OnceLock<Vec<NativeDef>> = std::sync::OnceLock::new();
     OPTIONS.get_or_init(|| {
-        let mut opts: Vec<NativeDef> =
-            weavon_data::cold::get(weavon_data::cold::CLI_NATIVE_OPTIONS)
-                .lines()
-                .filter_map(|line| {
-                    let mut parts = line.split('\t');
-                    let long = parts.next()?;
-                    let short = parts.next()?.chars().next();
-                    let value = parts.next().filter(|s| !s.is_empty());
-                    let optional = parts.next()? == "1";
-                    Some(NativeDef {
-                        long,
-                        short,
-                        value,
-                        optional,
-                    })
+        let mut opts: Vec<NativeDef> = NATIVE_OPTIONS
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\t');
+                let long = parts.next()?;
+                let short = parts.next()?.chars().next();
+                let value = parts.next().filter(|s| !s.is_empty());
+                let optional = parts.next()? == "1";
+                Some(NativeDef {
+                    long,
+                    short,
+                    value,
+                    optional,
                 })
-                .collect();
+            })
+            .collect_vec();
         opts.push(NativeDef {
             long: "clean-markup",
             short: None,
@@ -298,32 +330,30 @@ pub fn resolve_mode_with_origin(
     args: &[String],
     env_value: Option<&str>,
     program: &str,
-) -> Result<(CompatMode, Vec<String>, bool)> {
-    let mut rest = Vec::with_capacity(args.len());
+) -> weavon::Result<(CompatMode, Vec<String>, bool)> {
+    let mut rest = args.to_vec();
     let mut explicit = None;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            rest.push(arg.clone());
-            rest.extend(iter.by_ref().cloned());
-            break;
-        }
-        if arg.strip_prefix("--") == Some(SECRET) {
-            rest.push(arg.clone());
-            rest.extend(iter.next().cloned());
-            continue;
-        }
+    crate::opts::take_options(&mut rest, &["--compat"], |arg, words| {
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
-            iter.next()
-                .cloned()
-                .ok_or_else(|| crate::opt_err("option `--compat' requires an argument MODE"))?
+            words
+                .next()
+                .ok_or_else(|| opt_err!("option `--compat' requires an argument MODE"))?
         } else {
-            rest.push(arg.clone());
-            continue;
+            return Ok(false);
         };
         explicit = Some(parse_mode(&value, "--compat")?);
+        Ok(true)
+    })?;
+    if explicit.is_some()
+        && rest.first().is_some_and(|command| command == "check")
+        && rest
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--evidence" || arg.starts_with("--evidence="))
+    {
+        return Err(opt_err!("Cannot combine --evidence with --compat.").into());
     }
     let env_non_empty = env_value.filter(|value| !value.is_empty());
     let from_explicit = explicit.is_some() || env_non_empty.is_some();
@@ -341,16 +371,14 @@ pub fn resolve_mode(
     args: &[String],
     env_value: Option<&str>,
     program: &str,
-) -> Result<(CompatMode, Vec<String>)> {
+) -> weavon::Result<(CompatMode, Vec<String>)> {
     let (mode, rest, _) = resolve_mode_with_origin(args, env_value, program)?;
     Ok((mode, rest))
 }
 
 fn parse_mode(value: &str, origin: &str) -> Result<CompatMode> {
     CompatMode::parse(value).ok_or_else(|| {
-        crate::opt_err_fmt(format_args!(
-            "Unknown {origin} value '{value}'. The values are pandoc, native, weavon, pandoc-3.14 and pandoc-3.13."
-        ))
+        opt_err!("Unknown {} value '{}'. The values are pandoc, native, weavon, pandoc-3.15, pandoc-3.14 and pandoc-3.13.", origin, value)
     })
 }
 
@@ -386,28 +414,24 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
 /// # Errors
 ///
 /// A value of the wrong form gives [`weavon::Error::Option`].
-pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
+pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Result<()> {
     let value = action.value.clone().unwrap_or_default();
-    match action.name {
+    weavon::ast::match_name! { action.name,
         "help-all" => native.help_all = true,
         "diagnostics" => {
             native.diagnostics = Some(DiagnosticFormat::parse(&value).ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "Unknown --diagnostics value '{value}'. The values are human, json and sarif."
-                ))
+                opt_err!("Unknown --diagnostics value '{}'. The values are human, json and sarif.", value)
             })?);
-        }
+        },
         "filter-api" => native.filter_api = Some(parse_filter_api(&value)?),
         "loss-report" => {
             native.loss_report = Some(match action.value.as_deref() {
                 None => DiagnosticFormat::Human,
                 Some(value) => DiagnosticFormat::parse(value).ok_or_else(|| {
-                    crate::opt_err_fmt(format_args!(
-                        "Unknown --loss-report value '{value}'. The values are human, json and sarif."
-                    ))
+                    opt_err!("Unknown --loss-report value '{}'. The values are human, json and sarif.", value)
                 })?,
             });
-        }
+        },
         "loss-report-file" => {
             // The file name gives the form when `--loss-report` gives none:
             // `.json` gives JSON and `.sarif` gives SARIF.
@@ -421,19 +445,17 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             };
             native.loss_report.get_or_insert(format);
             native.loss_report_file = Some(value);
-        }
+        },
         "depfile" => {
             if value.is_empty()
                 || value == "-"
                 || value.ends_with(std::path::is_separator)
                 || std::path::Path::new(&value).is_dir()
             {
-                return Err(crate::opt_err(
-                    "--depfile needs a file name, not a folder or standard output.",
-                ));
+                return Err(opt_err!("--depfile needs a file name, not a folder or standard output.").into());
             }
             native.depfile = Some(crate::convert::Depfile::new(value));
-        }
+        },
         "clean" | "clean-markup" => native.clean = true,
         "main-content" => native.main_content = true,
         "password" | "password-env" => {
@@ -442,24 +464,18 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                 .as_ref()
                 .is_some_and(|given| given.option != action.name)
             {
-                return Err(crate::opt_err(
-                    "Use --password or --password-env, not both.",
-                ));
+                return Err(opt_err!("Use --password or --password-env, not both.").into());
             }
             let password = if action.name == "password" {
                 value
             } else {
-                std::env::var(&value).map_err(|_| {
-                    crate::opt_err_fmt(format_args!(
-                        "The environment variable '{value}' of --password-env is not set."
-                    ))
-                })?
+                password_env(&value)?
             };
             native.password = Some(PasswordOption {
                 option: action.name,
                 password: weavon::Password::new(password),
             });
-        }
+        },
         "base-url" => native.base_url = Some(value),
         "envelope" => native.envelope = true,
         "profile" => native.profile = Some(value),
@@ -471,7 +487,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             let limit = weavon::memory::MemoryLimit::parse_mib(&value)
                 .map_err(|message| crate::opt_err(&message))?;
             native.max_memory = Some(limit);
-        }
+        },
         "keep-going" => native.keep_going = true,
         "emit-llms-txt" => native.emit_llms_txt = true,
         "config" => native.config = Some(value),
@@ -480,11 +496,9 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
         "preserve-yaml-types" => native.preserve_yaml_types = true,
         "resolve-citations" => {
             native.resolve_citations = ResolveCitationsMode::parse(&value).ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "Unknown --resolve-citations value '{value}'. The values are off, lockfile and update."
-                ))
+                opt_err!("Unknown --resolve-citations value '{}'. The values are off, lockfile and update.", value)
             })?;
-        }
+        },
         "citations-lockfile" => native.citations_lockfile = Some(value),
         "diagram-cache" => native.diagram_cache = Some(value),
         "cache-dir" => native.cache_dir = Some(value),
@@ -499,33 +513,31 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
         "max-image-width" => native.max_image_width = Some(parse_max_image_width(&value)?),
         "pdf-prepend" => {
             if value.trim().is_empty() {
-                return Err(crate::opt_err("--pdf-prepend requires a file path."));
+                return Err(opt_err!("--pdf-prepend requires a file path.").into());
             }
             native.pdf_prepend.push(value);
-        }
+        },
         "pdf-append" => {
             if value.trim().is_empty() {
-                return Err(crate::opt_err("--pdf-append requires a file path."));
+                return Err(opt_err!("--pdf-append requires a file path.").into());
             }
             native.pdf_append.push(value);
-        }
+        },
         "pdf-watermark" => {
             let trimmed = value.trim();
             if trimmed.is_empty() {
-                return Err(crate::opt_err(
-                    "--pdf-watermark requires non-empty watermark text.",
-                ));
+                return Err(opt_err!("--pdf-watermark requires non-empty watermark text.").into());
             }
             native.pdf_watermark = Some(trimmed.to_owned());
-        }
+        },
         "pdf-bates" => {
             if weavon_pdf::BatesSpec::parse(&value).is_none() {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "Invalid --pdf-bates value '{value}'. Expected a trailing integer such as CASE-000001."
-                )));
+                return Err(opt_err!("Invalid --pdf-bates value '{}'. Expected a trailing integer such as CASE-000001.", value).into());
             }
             native.pdf_bates = Some(value.trim().to_owned());
-        }
+        },
+        "overlay" => native.overlay = true,
+        "contact-sheet" => native.contact_sheet = true,
         "pdf-check" => {
             let (standard, explicit) = match action.value.as_deref() {
                 None => (
@@ -536,7 +548,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             };
             native.pdf_check = Some(standard);
             native.pdf_check_explicit = explicit;
-        }
+        },
         _ => {}
     }
     Ok(())
@@ -557,16 +569,17 @@ pub(crate) fn parse_pdf_preset(value: &str) -> Result<String> {
     if PDF_PRESETS.contains(&normalized.as_str()) {
         Ok(normalized)
     } else {
-        Err(crate::opt_err_fmt(format_args!(
-            "Unknown --pdf-preset value '{value}'. The values are article, report, book, letter, resume and slides."
-        )))
+        Err(opt_err!(
+            "Unknown --pdf-preset value '{}'. The values are article, report, book, letter, resume and slides.",
+            value
+        ))
     }
 }
 
 /// Normalizes one `--pdf-standard` token (`a-2b`/`pdfa-2b`, `a-2u`/`pdfa-2u`,
 /// `ua-1`/`pdfua-1`, or `none`) to its canonical short form.
 fn normalize_pdf_standard_token(token: &str) -> Option<&'static str> {
-    match token {
+    weavon::ast::match_name! { token,
         "none" => Some("none"),
         "a-2b" | "pdfa-2b" | "pdf/a-2b" => Some("a-2b"),
         "a-2u" | "pdfa-2u" | "pdf/a-2u" => Some("a-2u"),
@@ -603,12 +616,13 @@ impl CliComplianceReport {
         let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
         let passed_count = self.checks.iter().filter(|c| c.passed).count();
-        let _ = writeln!(
-            out,
-            "PDF compliance check ({}): {status} ({passed_count}/{} checks passed)",
-            self.standard_label,
+        out.push_str(&say!(
+            "PDF compliance check ({}): {} ({}/{} checks passed)\n",
+            display: self.standard_label,
+            status,
+            passed_count,
             self.checks.len()
-        );
+        ));
         for check in &self.checks {
             let mark = if check.passed { "PASS" } else { "FAIL" };
             let _ = writeln!(
@@ -682,7 +696,7 @@ impl PdfCheckTarget {
                         pdf_bytes,
                         weavon_pdf::ComplianceStandard::PdfUa1,
                     );
-                    checks.extend(ua_report.checks);
+                    checks.push_all(ua_report.checks);
                 }
                 let passed = checks.iter().all(|c| c.passed);
                 CliComplianceReport {
@@ -701,8 +715,8 @@ impl PdfCheckTarget {
 pub(crate) fn parse_pdf_check(value: &str) -> Result<PdfCheckTarget> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err(crate::opt_err(
-            "Unknown --pdf-check value ''. Expected one of: pdfa-2u, pdfa-2b, pdfua-1, or all.",
+        return Err(opt_err!(
+            "Unknown --pdf-check value ''. Expected one of: pdfa-2u, pdfa-2b, pdfua-1, or all."
         ));
     }
     let mut want_a2b = false;
@@ -711,9 +725,10 @@ pub(crate) fn parse_pdf_check(value: &str) -> Result<PdfCheckTarget> {
     for raw in trimmed.split(',') {
         let token = raw.trim().to_ascii_lowercase();
         if token.is_empty() {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Invalid --pdf-check value '{value}': empty standard token."
-            )));
+            return Err(opt_err!(
+                "Invalid --pdf-check value '{}': empty standard token.",
+                value
+            ));
         }
         match weavon_pdf::ComplianceStandard::parse(&token) {
             Some(weavon_pdf::ComplianceStandard::PdfA2b) => want_a2b = true,
@@ -724,9 +739,10 @@ pub(crate) fn parse_pdf_check(value: &str) -> Result<PdfCheckTarget> {
                 want_ua = true;
             }
             None => {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "Unknown --pdf-check value '{raw}'. The values are pdfa-2u, pdfa-2b, pdfua-1 and all."
-                )));
+                return Err(opt_err!(
+                    "Unknown --pdf-check value '{}'. The values are pdfa-2u, pdfa-2b, pdfua-1 and all.",
+                    raw
+                ));
             }
         }
     }
@@ -745,38 +761,42 @@ pub(crate) fn parse_pdf_check(value: &str) -> Result<PdfCheckTarget> {
 pub(crate) fn parse_pdf_standard(value: &str) -> Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err(crate::opt_err(
-            "Unknown --pdf-standard value ''. Expected one of: none, pdfa-2b, pdfa-2u, pdfua-1.",
+        return Err(opt_err!(
+            "Unknown --pdf-standard value ''. Expected one of: none, pdfa-2b, pdfa-2u, pdfua-1."
         ));
     }
     let mut tokens = Vec::new();
     for raw in trimmed.split(',') {
         let token = raw.trim().to_ascii_lowercase();
         if token.is_empty() {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Invalid --pdf-standard value '{value}': empty standard token."
-            )));
+            return Err(opt_err!(
+                "Invalid --pdf-standard value '{}': empty standard token.",
+                value
+            ));
         }
         let Some(canonical) = normalize_pdf_standard_token(&token) else {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Unknown --pdf-standard value '{token}'. Expected one of: none, pdfa-2b, pdfa-2u, pdfua-1."
-            )));
+            return Err(opt_err!(
+                "Unknown --pdf-standard value '{}'. Expected one of: none, pdfa-2b, pdfa-2u, pdfua-1.",
+                token
+            ));
         };
         tokens.push(canonical);
     }
-    if tokens.len() == 1 && tokens[0] == "none" {
+    if tokens.len() == 1 && tokens.copy_at(0) == "none" {
         return Ok("none".to_owned());
     }
     for token in &tokens {
         if *token == "none" {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Invalid --pdf-standard value '{value}': 'none' cannot be combined with other standards."
-            )));
+            return Err(opt_err!(
+                "Invalid --pdf-standard value '{}': 'none' cannot be combined with other standards.",
+                value
+            ));
         }
         if !PDF_STANDARD_TOKENS.contains(token) {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Unknown --pdf-standard value '{token}'. Expected one of: none, pdfa-2b, pdfa-2u, pdfua-1."
-            )));
+            return Err(opt_err!(
+                "Unknown --pdf-standard value '{}'. Expected one of: none, pdfa-2b, pdfa-2u, pdfua-1.",
+                token
+            ));
         }
     }
     Ok(tokens.join(","))
@@ -788,9 +808,10 @@ pub(crate) fn parse_pdf_fallback(value: &str) -> Result<String> {
     if PDF_FALLBACK_MODES.contains(&normalized.as_str()) {
         Ok(normalized)
     } else {
-        Err(crate::opt_err_fmt(format_args!(
-            "Unknown --pdf-fallback value '{value}'. The values are off, fragment and document."
-        )))
+        Err(opt_err!(
+            "Unknown --pdf-fallback value '{}'. The values are off, fragment and document.",
+            value
+        ))
     }
 }
 
@@ -800,11 +821,7 @@ pub(crate) fn parse_jobs(value: &str) -> Result<usize> {
         .parse::<usize>()
         .ok()
         .filter(|jobs| *jobs > 0)
-        .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "--jobs must be a whole number from 1, not '{value}'"
-            ))
-        })
+        .ok_or_else(|| opt_err!("--jobs must be a whole number from 1, not '{}'", value))
 }
 
 /// Reads the value of `--max-image-width`: a whole pixel width in `1..=16384`.
@@ -814,9 +831,10 @@ pub(crate) fn parse_max_image_width(value: &str) -> Result<u32> {
         .ok()
         .filter(|&px| (1..=16_384).contains(&px))
         .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "--max-image-width must be a whole number between 1 and 16384, not '{value}'"
-            ))
+            opt_err!(
+                "--max-image-width must be a whole number between 1 and 16384, not '{}'",
+                value
+            )
         })
 }
 
@@ -853,12 +871,12 @@ mod tests {
             "weavon",
         )
         .unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         assert_eq!(rest, args(&["a.md", "-s"]));
         let (mode, _) = resolve_mode(&[], Some("pandoc-3.13"), "weavon").unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         let (mode, _) = resolve_mode(&[], Some(""), "pandoc").unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         let (mode, _) = resolve_mode(&[], None, "weavon").unwrap();
         assert_eq!(mode, CompatMode::Native);
     }
@@ -866,8 +884,33 @@ mod tests {
     #[test]
     fn a_compat_option_after_the_separator_is_a_file() {
         let (mode, rest) = resolve_mode(&args(&["--", "--compat=native"]), None, "pandoc").unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         assert_eq!(rest, args(&["--", "--compat=native"]));
+    }
+
+    #[test]
+    fn a_compat_word_that_is_the_value_of_an_option_stays() {
+        for (program, list) in [
+            ("weavon", &["-M", "--compat=x", "a.md"][..]),
+            ("weavon", &["a.md", "--title-prefix", "--compat", "b.md"]),
+            ("weavon", &["extract", "--format", "--compat=x", "a.md"]),
+            ("weavon", &["diff", "--to", "--compat=x", "a.md", "b.md"]),
+            ("pandoc", &["-sM", "--compat=native", "a.md"]),
+        ] {
+            let (mode, rest, explicit) =
+                resolve_mode_with_origin(&args(list), None, program).unwrap();
+            assert_eq!(mode, CompatMode::for_program_name(program), "{list:?}");
+            assert_eq!(rest, args(list));
+            assert!(!explicit, "{list:?}");
+        }
+        let (mode, rest) = resolve_mode(
+            &args(&["-M", "--compat=x", "-s", "--compat=pandoc", "a.md"]),
+            None,
+            "weavon",
+        )
+        .unwrap();
+        assert_eq!(mode, CompatMode::Pandoc);
+        assert_eq!(rest, args(&["-M", "--compat=x", "-s", "a.md"]));
     }
 
     #[test]
@@ -974,6 +1017,9 @@ mod tests {
                 at: 0,
             };
             assert!(apply(&mut native, &bad).is_err(), "{name}={val}");
+        }
+        for (value, version) in [("1.22", "1.22"), ("1.23", "1.24"), ("1.24", "1.24")] {
+            assert_eq!(parse_filter_api(value).unwrap().as_str(), version);
         }
         let err = parse_pdf_standard("x-4").unwrap_err().to_string();
         assert!(err.contains("none, pdfa-2b, pdfa-2u, pdfua-1"), "{err}");

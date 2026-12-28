@@ -1,317 +1,125 @@
+use weavon_cos::{CosLimits, Xmp};
+
 use super::*;
 
-pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Option<String> {
+const DC: &str = "http://purl.org/dc/elements/1.1/";
+const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
+const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
+
+pub(super) type Packet = std::result::Result<Xmp, String>;
+
+const PACKET_KEYS: [(&str, &str); 2] = [("Type", "Metadata"), ("Subtype", "XML")];
+
+/// The keys of the stream must say that it is a packet (ISO 32000-1, 14.3.2).
+pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
     let Ok(Object::Stream(stream)) = doc.lookup(catalog, "Metadata") else {
+        return Err(say!("Catalog is missing readable /Metadata XMP stream."));
+    };
+    for (key, name) in PACKET_KEYS {
+        let value = doc.lookup(&stream.dict, key);
+        if value
+            .ok()
+            .and_then(|value| value.as_name().map(|it| it == name))
+            != Some(true)
+        {
+            return Err(say!("The /Metadata stream has no /{} /{}.", key, name));
+        }
+    }
+    let data = doc.decode_stream(&stream);
+    let Some(text) = data
+        .ok()
+        .and_then(|data| String::from_utf8(data.ok()?).ok())
+    else {
+        return Err(say!("Catalog is missing readable /Metadata XMP stream."));
+    };
+    parse_xmp(&text)
+}
+
+pub(super) fn parse_xmp(packet: &str) -> Packet {
+    Xmp::parse(packet, &CosLimits::default())
+        .map_err(|error| say!("The XMP metadata cannot be read: {}", error))
+}
+
+/// Returns the first reason why PDF/A-2 does not permit the metadata of an
+/// object that is not the catalog.
+pub(super) fn metadata_defect(doc: &mut Document<'_>, dict: &Dict) -> Option<String> {
+    let Ok(Object::Stream(stream)) = doc.lookup(dict, "Metadata") else {
         return None;
     };
-    let decoded = match doc.decode_stream(&stream) {
-        Ok(Ok(bytes)) => bytes,
-        _ => doc.encoded_stream_bytes(&stream).ok()??.into_owned(),
+    let data = doc.decode_stream(&stream).ok().and_then(|data| data.ok());
+    let Some(text) = data.and_then(|data| String::from_utf8(data).ok()) else {
+        return Some(say!("the packet is not UTF-8 text"));
     };
-    String::from_utf8(decoded).ok()
+    match parse_xmp(&text) {
+        Ok(xmp) => xmp.archive_defect(),
+        Err(reason) => Some(reason),
+    }
 }
 
-pub(super) fn tag_has_attribute(tag: &str, prop: &str, expected: &str) -> bool {
-    let inner = tag
-        .strip_prefix('<')
-        .and_then(|s| s.strip_suffix('>'))
-        .map(str::trim)
-        .unwrap_or("");
-    if inner.is_empty()
-        || inner.starts_with('/')
-        || inner.starts_with('!')
-        || inner.starts_with('?')
-    {
-        return false;
-    }
-    let inner = inner.strip_suffix('/').unwrap_or(inner).trim_end();
-    let Some(after_name_idx) = inner.find(|c: char| c.is_ascii_whitespace()) else {
-        return false;
+pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> Verdict {
+    let xmp = match xmp {
+        Ok(xmp) => xmp,
+        Err(reason) => return (false, reason.clone()),
     };
-    let mut rest = inner[after_name_idx..].trim_start();
-    while !rest.is_empty() {
-        let name_end = rest
-            .find(|c: char| c.is_ascii_whitespace() || c == '=')
-            .unwrap_or(rest.len());
-        let name = &rest[..name_end];
-        if name.is_empty() {
-            break;
-        }
-        rest = rest[name_end..].trim_start();
-        let Some(after_eq) = rest.strip_prefix('=') else {
-            break;
-        };
-        rest = after_eq.trim_start();
-        let (quote, after_quote) = if let Some(s) = rest.strip_prefix('"') {
-            ('"', s)
-        } else if let Some(s) = rest.strip_prefix('\'') {
-            ('\'', s)
-        } else {
-            break;
-        };
-        let Some(val_end) = after_quote.find(quote) else {
-            break;
-        };
-        let val = &after_quote[..val_end];
-        if name == prop
-            && decode_xml_entities(val)
-                .trim()
-                .eq_ignore_ascii_case(expected)
-        {
-            return true;
-        }
-        rest = after_quote[val_end + quote.len_utf8()..].trim_start();
+    let claims = |local, value: &str| xmp.is_exact(PDFA_ID, "pdfaid", local, value);
+    if !claims("part", "2") {
+        return (false, say!("XMP metadata is missing pdfaid:part=2."));
     }
-    false
-}
-
-pub(super) fn xmp_has_attribute(xml: &str, prop: &str, expected: &str) -> bool {
-    let mut rest = xml.strip_prefix('\u{feff}').unwrap_or(xml);
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("<!--") {
-            match after.find("-->") {
-                Some(end) => rest = &after[end + 3..],
-                None => break,
-            }
-        } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            match after.find("]]>") {
-                Some(end) => rest = &after[end + 3..],
-                None => break,
-            }
-        } else if let Some(after) = rest.strip_prefix("<?") {
-            match after.find("?>") {
-                Some(end) => rest = &after[end + 2..],
-                None => break,
-            }
-        } else if rest.starts_with('<') {
-            let Some(tag) = scan_xml_tag(rest) else {
-                break;
-            };
-            if tag_has_attribute(tag, prop, expected) {
-                return true;
-            }
-            rest = &rest[tag.len()..];
-        } else {
-            let step = rest.chars().next().map_or(0, char::len_utf8);
-            match rest[step..].find('<') {
-                Some(next_lt) => rest = &rest[step + next_lt..],
-                None => break,
-            }
-        }
-    }
-    false
-}
-
-pub(super) fn xmp_property_equals(xml: &str, prop: &str, expected: &str) -> bool {
-    if let Some(inner) = extract_xmp_element_text(xml, prop)
-        && inner.trim().eq_ignore_ascii_case(expected)
+    let conformances = level.conformances();
+    if !conformances
+        .iter()
+        .any(|value| claims("conformance", value))
     {
-        return true;
+        let message = say!(
+            "XMP metadata is missing pdfaid:conformance={}.",
+            conformances[0]
+        );
+        return (false, message);
     }
-    xmp_has_attribute(xml, prop, expected)
-}
-
-pub(super) fn check_pdfa_xmp(xmp: Option<&str>, level: char) -> (bool, String) {
-    let Some(xml) = xmp else {
+    if let Some(defect) = xmp.archive_defect() {
         return (
             false,
-            "Catalog is missing readable /Metadata XMP stream.".to_owned(),
+            say!("PDF/A does not permit the XMP metadata: {}.", defect),
         );
+    }
+    let message = say!(
+        "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying {}.",
+        conformances[0]
+    );
+    (true, message)
+}
+
+pub(super) fn check_pdfua_xmp(xmp: &Packet) -> Verdict {
+    let xmp = match xmp {
+        Ok(xmp) => xmp,
+        Err(reason) => return (false, reason.clone()),
     };
-    let has_part = xmp_property_equals(xml, "pdfaid:part", "2");
-    let expected = if level == 'B' { "B" } else { "U" };
-    let has_conf = if level == 'B' {
-        xmp_property_equals(xml, "pdfaid:conformance", "B")
-            || xmp_property_equals(xml, "pdfaid:conformance", "U")
-            || xmp_property_equals(xml, "pdfaid:conformance", "A")
-    } else {
-        xmp_property_equals(xml, "pdfaid:conformance", "U")
-            || xmp_property_equals(xml, "pdfaid:conformance", "A")
+    if let Some(defect) = xmp.defect() {
+        let message = say!("The XMP metadata is not valid: {}.", defect);
+        return (false, message);
+    }
+    if !xmp.is_exact(PDFUA_ID, "pdfuaid", "part", "1") {
+        return (false, say!("XMP metadata is missing pdfuaid:part=1."));
+    }
+    (true, say!("XMP metadata declares pdfuaid:part=1."))
+}
+
+pub(super) fn check_xmp_title(xmp: &Packet) -> Verdict {
+    let xmp = match xmp {
+        Ok(xmp) => xmp,
+        Err(reason) => return (false, reason.clone()),
     };
-    match (has_part, has_conf) {
-        (true, true) => (
+    match xmp.get(DC, "title") {
+        None => (false, say!("XMP metadata is missing <dc:title>.")),
+        Some("") => (false, say!("XMP <dc:title> is empty.")),
+        Some(_) if !xmp.has_language_title() => {
+            (false, say!("XMP <dc:title> is not a text in a language."))
+        }
+        Some(title) => (
             true,
-            format!(
-                "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying {expected}."
-            ),
-        ),
-        (false, _) => (false, "XMP metadata is missing pdfaid:part=2.".to_owned()),
-        (true, false) => (
-            false,
-            format!("XMP metadata is missing pdfaid:conformance={expected}."),
+            say!("XMP metadata contains non-empty dc:title ({}).", title),
         ),
     }
-}
-
-pub(super) fn check_pdfua_xmp(xmp: Option<&str>) -> (bool, String) {
-    let Some(xml) = xmp else {
-        return (
-            false,
-            "Catalog is missing readable /Metadata XMP stream.".to_owned(),
-        );
-    };
-    if xmp_property_equals(xml, "pdfuaid:part", "1") {
-        (true, "XMP metadata declares pdfuaid:part=1.".to_owned())
-    } else {
-        (false, "XMP metadata is missing pdfuaid:part=1.".to_owned())
-    }
-}
-
-pub(super) fn check_xmp_title(xmp: Option<&str>) -> (bool, String) {
-    let Some(xml) = xmp else {
-        return (
-            false,
-            "XMP metadata stream is missing; cannot verify dc:title.".to_owned(),
-        );
-    };
-    let Some(title) = extract_xmp_element_text(xml, "dc:title") else {
-        return (false, "XMP metadata is missing <dc:title>.".to_owned());
-    };
-    if title.trim().is_empty() {
-        (false, "XMP <dc:title> is empty.".to_owned())
-    } else {
-        (
-            true,
-            format!(
-                "XMP metadata contains non-empty dc:title ({}).",
-                title.trim()
-            ),
-        )
-    }
-}
-
-pub(super) fn decode_xml_entities(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        rest = &rest[amp + 1..];
-        let Some(semi) = rest.find(';') else {
-            out.push('&');
-            break;
-        };
-        let entity = &rest[..semi];
-        rest = &rest[semi + 1..];
-        match entity {
-            "amp" => out.push('&'),
-            "lt" => out.push('<'),
-            "gt" => out.push('>'),
-            "quot" => out.push('"'),
-            "apos" => out.push('\''),
-            _ if entity.starts_with('#') => {
-                let code = if let Some(hex) = entity
-                    .strip_prefix("#x")
-                    .or_else(|| entity.strip_prefix("#X"))
-                {
-                    u32::from_str_radix(hex, 16).ok()
-                } else {
-                    entity[1..].parse::<u32>().ok()
-                };
-                if let Some(ch) = code.and_then(char::from_u32) {
-                    out.push(ch);
-                }
-            }
-            _ => {
-                out.push('&');
-                out.push_str(entity);
-                out.push(';');
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Scans an XML tag starting at `<` (returns bytes consumed past `>`),
-/// respecting single- and double-quoted attribute values.
-pub(super) fn scan_xml_tag(s: &str) -> Option<&str> {
-    let bytes = s.as_bytes();
-    let mut i = 1usize;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return Some(&s[..=i]),
-            None => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Extracts decoded text inside the first well-formed `<target>...</target>`
-/// element in `xml`, ignoring XML comments (`<!-- ... -->`), processing
-/// instructions (`<?...?>`), and CDATA outside the element.
-pub(super) fn extract_xmp_element_text(xml: &str, target: &str) -> Option<String> {
-    let mut rest = xml.strip_prefix('\u{feff}').unwrap_or(xml);
-    let mut target_depth = 0usize;
-    let mut collected = String::new();
-    let mut first_empty = false;
-
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("<!--") {
-            let end = after.find("-->")?;
-            rest = &after[end + 3..];
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("<?") {
-            let end = after.find("?>")?;
-            rest = &after[end + 2..];
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            let end = after.find("]]>")?;
-            if target_depth > 0 {
-                collected.push_str(&after[..end]);
-            }
-            rest = &after[end + 3..];
-            continue;
-        }
-        if rest.starts_with('<') {
-            let tag = scan_xml_tag(rest)?;
-            rest = &rest[tag.len()..];
-            let inner = tag[1..tag.len() - 1].trim();
-            if let Some(close_name) = inner.strip_prefix('/') {
-                let name = close_name.trim();
-                if target_depth > 0 && name == target {
-                    target_depth -= 1;
-                    if target_depth == 0 {
-                        let decoded = decode_xml_entities(&collected);
-                        if !decoded.trim().is_empty() {
-                            return Some(decoded);
-                        }
-                        first_empty = true;
-                        collected.clear();
-                    }
-                }
-            } else {
-                let self_closing = inner.ends_with('/');
-                let name = inner
-                    .trim_end_matches('/')
-                    .split(|c: char| c.is_ascii_whitespace())
-                    .next()
-                    .unwrap_or("");
-                if name == target {
-                    if self_closing {
-                        first_empty = true;
-                    } else {
-                        target_depth += 1;
-                    }
-                }
-            }
-            continue;
-        }
-        let next_lt = rest.find('<').unwrap_or(rest.len());
-        if target_depth > 0 {
-            collected.push_str(&rest[..next_lt]);
-        }
-        rest = &rest[next_lt..];
-    }
-
-    first_empty.then(String::new)
 }
 
 pub(super) fn extract_stream_xmp(
@@ -326,33 +134,26 @@ pub(super) fn extract_stream_xmp(
         Err(err) => {
             surface
                 .incomplete_reasons
-                .push(format!("{loc}: could not resolve /Metadata: {err}"));
+                .push(say!("{}: could not resolve /Metadata: {}", loc, err));
             return;
         }
     };
     let Object::Stream(stream) = meta_obj else {
         return;
     };
-    let decoded = match doc.decode_stream(&stream) {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(msg)) => {
-            surface
-                .incomplete_reasons
-                .push(format!("{loc}: /Metadata stream decode failed: {msg}"));
-            return;
-        }
-        Err(err) => {
-            surface
-                .incomplete_reasons
-                .push(format!("{loc}: /Metadata stream budget error: {err}"));
+    let decoded = match doc.data(&stream, ": /Metadata stream ") {
+        Ok(decoded) => decoded,
+        Err(reason) => {
+            surface.incomplete_reasons.push([loc, &reason].concat());
             return;
         }
     };
     match decode_xmp_text(&decoded) {
         Some(xml) if !xml.is_empty() => surface.extra_xmp.push((loc.to_owned(), xml)),
         Some(_) => {}
-        None => surface.incomplete_reasons.push(format!(
-            "{loc}: /Metadata stream is not valid UTF-8 or UTF-16"
+        None => surface.incomplete_reasons.push(say!(
+            "{}: /Metadata stream is not valid UTF-8 or UTF-16",
+            loc
         )),
     }
 }

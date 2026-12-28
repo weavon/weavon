@@ -1,15 +1,17 @@
-use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
+use crate::Result;
 use weavon_archive::media::is_safe_media_path;
 use weavon_archive::opc::{Relationship, parse_relationships, rels_part_for, resolve_target};
 use weavon_archive::xml::{QName, XmlDoc, XmlElement, XmlNode, decode_utf8, escape_xml_attr};
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::Meta;
-use weavon_core::{Context, Error, OfficeShadow, Result, SourcePackage};
+use weavon_core::{Context, Error, OfficeShadow, SourcePackage};
 
 use super::{
     DECL, DOC, NUMBERING, Reference, Renderer, STYLES, TYPES, W, content_type, is_kind,
@@ -22,8 +24,6 @@ use crate::writer::{LinkPart, PartLinks};
 use crate::xml::CompactDoc;
 
 const CORE_PATH: &str = "docProps/core.xml";
-const CORE_REL_KIND: &str =
-    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 const CP_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 const DCTERMS_NS: &str = "http://purl.org/dc/terms/";
@@ -69,8 +69,9 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
     let core = root_rels
         .as_deref()
         .and_then(|rels| {
-            rels.iter()
-                .find(|rel| !rel.external && rel.kind.as_str() == CORE_REL_KIND)
+            rels.iter().find(|rel| {
+                !rel.external && rel.kind.as_str() == crate::cold::get(crate::cold::REL_CORE)
+            })
         })
         .and_then(|rel| resolve_target("", &rel.target))
         .filter(|path| is_safe_media_path(path))
@@ -197,7 +198,7 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
         settings: None,
         parts: Vec::new(),
         order: Vec::new(),
-        types: HashMap::new(),
+        types: super::StringMap::default(),
         used: 0,
         source: None,
     };
@@ -235,32 +236,32 @@ pub(in crate::writer) fn for_each_word_id(
 ) {
     let mut remaining = xml;
     while let Some(start) = remaining.find('<') {
-        let tag = &remaining[start + 1..];
+        let tag = remaining.at(start + 1..);
         if let Some((_, close)) = [("!--", "-->"), ("![CDATA[", "]]>"), ("?", "?>")]
             .into_iter()
             .find(|(prefix, _)| tag.starts_with(prefix))
         {
             let Some(end) = tag.find(close) else { return };
-            remaining = &tag[end + close.len()..];
+            remaining = tag.at(end + close.len()..);
             continue;
         }
         let Some(end) = opening_end(tag) else { return };
         let offset = xml.len() - tag.len();
-        let attributes = &tag[..end];
-        remaining = &tag[end + 1..];
+        let attributes = tag.at(..end);
+        remaining = tag.at(end + 1..);
         let Some(name_end) = attributes.find(char::is_whitespace) else {
             continue;
         };
-        let name = &attributes[..name_end];
-        let kind = match name {
+        let name = attributes.at(..name_end);
+        let kind = weavon_ast::match_name! { name,
             "w:comment" | "w:commentRangeStart" | "w:commentRangeEnd" | "w:commentReference" => {
                 Some(IdKind::Comment)
-            }
+            },
             "w:bookmarkStart" | "w:bookmarkEnd" => Some(IdKind::Bookmark),
             "w:ins" | "w:del" | "w:moveFrom" | "w:moveTo" => Some(IdKind::Revision),
             _ => None,
         };
-        let mut attrs = &attributes[name_end..];
+        let mut attrs = attributes.at(name_end..);
         while !attrs.trim().is_empty() {
             attrs = attrs.trim_start();
             let Some((key, value)) = attrs.split_once('=') else {
@@ -270,13 +271,13 @@ pub(in crate::writer) fn for_each_word_id(
             let Some(quote @ ('"' | '\'')) = value.chars().next() else {
                 break;
             };
-            let value = &value[1..];
+            let value = value.at(1..);
             let Some(value_end) = value.find(quote) else {
                 break;
             };
-            attrs = &value[value_end + 1..];
+            attrs = value.at(value_end + 1..);
             if key.trim_end() == "w:id"
-                && let Ok(id) = value[..value_end].parse::<u32>()
+                && let Ok(id) = value.at(..value_end).parse::<u32>()
             {
                 let start = offset + attributes.len() - value.len();
                 visit(kind, u64::from(id), start..start + value_end);
@@ -316,21 +317,24 @@ fn append_children(original: &[u8], root: &XmlElement, children: &str) -> Result
     let xml = decode_utf8(original).map_err(|error| Error::Parse(error.format_pandoc()))?;
     let name = qualified_name(root);
     if let Some(end) = xml.rfind(&weavon_data::concat2("</", &name)) {
-        return Ok(weavon_data::concat3(&xml[..end], children, &xml[end..]).into_bytes());
+        return Ok(weavon_data::concat3(xml.at(..end), children, xml.at(end..)).into_bytes());
     }
     let start = xml
         .find(&weavon_data::concat2("<", &name))
         .ok_or_else(size_error)?;
-    let end = start + opening_end(&xml[start..]).ok_or_else(size_error)?;
-    let empty = xml[..end].strip_suffix('/').ok_or_else(size_error)?;
-    Ok(format!("{empty}>{children}</{name}>{}", &xml[end + 1..]).into_bytes())
+    let end = start + opening_end(xml.at(start..)).ok_or_else(size_error)?;
+    let empty = xml.at(..end).strip_suffix('/').ok_or_else(size_error)?;
+    Ok(
+        weavon_data::concat_slices(&[empty, ">", children, "</", &name, ">", &xml[end + 1..]])
+            .into_bytes(),
+    )
 }
 
 fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
     let Some(start) = target.find(tag) else {
         return;
     };
-    let Some(end) = opening_end(&target[start..]).map(|end| start + end) else {
+    let Some(end) = opening_end(target.at(start..)).map(|end| start + end) else {
         return;
     };
     let mut extra = String::new();
@@ -339,8 +343,11 @@ fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
             || "xmlns".into(),
             |prefix| weavon_data::concat2("xmlns:", prefix),
         );
-        if !target[start..end].contains(&weavon_data::concat2(&name, "=")) {
-            let _ = write!(extra, " {name}=\"");
+        if !target
+            .at(start..end)
+            .contains(&weavon_data::concat2(&name, "="))
+        {
+            weavon_data::push3(&mut extra, " ", &name, "=\"");
             escape_xml_attr(uri, &mut extra);
             extra.push('"');
         }
@@ -350,8 +357,11 @@ fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
             || name.local.to_string(),
             |prefix| weavon_data::concat3(prefix, ":", &(name.local)),
         );
-        if !target[start..end].contains(&weavon_data::concat2(&name, "=")) {
-            let _ = write!(extra, " {name}=\"");
+        if !target
+            .at(start..end)
+            .contains(&weavon_data::concat2(&name, "="))
+        {
+            weavon_data::push3(&mut extra, " ", &name, "=\"");
             escape_xml_attr(value, &mut extra);
             extra.push('"');
         }
@@ -370,7 +380,7 @@ pub(super) fn finish(
     let package = renderer
         .replay
         .as_ref()
-        .map(|replay| Arc::clone(&replay.shadow.package))
+        .map(|replay| Arc::clone(replay.shadow.package()))
         .ok_or_else(size_error)?;
     merge_namespaces(&mut document, "<w:document", &binding.document.root);
     if let Some(body) = binding.document.root.child(W, "body") {
@@ -427,7 +437,7 @@ pub(super) fn finish(
             kind: "footnotes",
             part: LinkPart::Footnotes,
             path: new_parts.footnotes,
-            prefix: crate::writer::notes::SEPARATORS,
+            prefix: crate::writer::notes::separators(),
             content: renderer.notes,
         },
     ];
@@ -447,7 +457,7 @@ pub(super) fn finish(
     }
     update.main_relationships(
         &binding.main,
-        &mut renderer.relations[reference.relations.len()..],
+        renderer.relations.at_mut(reference.relations.len()..),
     )?;
 
     let shadow = renderer
@@ -584,7 +594,7 @@ impl PackageUpdate<'_> {
                 .iter_mut()
                 .filter(|rel| is_kind(rel, "image") && !rel.external)
             {
-                rel.target = weavon_data::concat2("/word/", &(rel.target)).into();
+                rel.target = weavon_data::concat2("/word/", &(rel.target)).into_text();
             }
         }
         if additions.is_empty() {
@@ -630,19 +640,18 @@ impl PackageUpdate<'_> {
             if let Some(original_root_rels) = self.package.get("_rels/.rels") {
                 let root = parse_part(original_root_rels, "_rels/.rels", self.context)?;
                 let existing = parse_relationships(&root);
-                if !existing
-                    .iter()
-                    .any(|rel| !rel.external && rel.kind.as_str() == CORE_REL_KIND)
-                {
+                if !existing.iter().any(|rel| {
+                    !rel.external && rel.kind.as_str() == crate::cold::get(crate::cold::REL_CORE)
+                }) {
                     let next_id = existing
                         .iter()
                         .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<u64>().ok())
                         .max()
                         .map_or(1, |id| id.saturating_add(1));
                     let rel = Relationship {
-                        id: format!("rId{next_id}").into(),
-                        kind: CORE_REL_KIND.into(),
-                        target: core.to_owned().into(),
+                        id: weavon_ast::join_text!("rId", next_id).into_text(),
+                        kind: crate::cold::get(crate::cold::REL_CORE).into_text(),
+                        target: core.to_owned().into_text(),
                         external: false,
                     };
                     let xml = relationships(self.budget, [&rel], |_| false)?;
@@ -666,9 +675,9 @@ impl PackageUpdate<'_> {
         let (original, root) = match (self.package.get(TYPES), source_types) {
             (Some(original), Some(types)) => (original, types),
             _ => {
-                return Err(Error::Parse(
-                    "The DOCX content types part is missing.".into(),
-                ));
+                return Err(
+                    Error::Parse("The DOCX content types part is missing.".into_text()).into(),
+                );
             }
         };
         self.set(TYPES.into(), append_children(original, &root.root, &types)?);
@@ -688,9 +697,9 @@ fn update_core_properties(
     let any_modified = CORE_PROPERTIES.iter().any(|&(key, _, _, _, separator)| {
         meta.0.get(key).is_some_and(|value| {
             let desired = metadata::core_value(value, separator);
-            !shadow
-                .blocks
-                .contains_key(&crate::shadow::meta_property_hash(key, &desired))
+            shadow
+                .block_occurrences(&crate::shadow::meta_property_hash(key, &desired))
+                .is_none()
         })
     });
     if !any_modified {
@@ -707,8 +716,8 @@ fn update_core_properties(
         };
         let desired = metadata::core_value(value, separator);
         if shadow
-            .blocks
-            .contains_key(&crate::shadow::meta_property_hash(key, &desired))
+            .block_occurrences(&crate::shadow::meta_property_hash(key, &desired))
+            .is_some()
         {
             continue;
         }
@@ -716,7 +725,7 @@ fn update_core_properties(
             if desired.is_empty() {
                 Vec::new()
             } else {
-                vec![XmlNode::Text(desired.clone().into())]
+                vec![XmlNode::Text(desired.clone().into_text())]
             }
         };
         if let Some(existing) = core_child_mut(&mut doc.root, ns_uri, local) {
@@ -749,7 +758,7 @@ fn update_core_properties(
                 name: QName {
                     ns: Some(Arc::from(ns_uri)),
                     prefix,
-                    local: local.into(),
+                    local: local.into_text(),
                 },
                 attrs: Vec::new(),
                 ns_decls: child_ns_decls,
@@ -762,7 +771,7 @@ fn update_core_properties(
         return Ok(None);
     }
     if let Some(modified) = core_child_mut(&mut doc.root, DCTERMS_NS, "modified") {
-        modified.children = vec![XmlNode::Text(metadata::iso_time(stamp).into())];
+        modified.children = vec![XmlNode::Text(metadata::iso_time(stamp).into_text())];
     }
     let mut out = String::from(DECL);
     doc.root.write_to(&mut out);
@@ -815,22 +824,28 @@ pub(in crate::writer) fn write_source(
     context: &Context,
     stamp: i64,
 ) -> Result<Vec<u8>> {
-    if let Some(bytes) = &shadow.archive {
+    if let Some(bytes) = shadow.archive() {
         context.check_deadline()?;
-        if shadow.package.entries.len() > context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+        if shadow.package().entries.len() > context.limits.max_archive_entries {
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         let limit = to_usize(context.limits.max_archive_size);
         if bytes.len() > limit
-            || shadow.package.entries.values().map(Vec::len).sum::<usize>() > limit
+            || shadow
+                .package()
+                .entries
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
+                > limit
         {
             return Err(size_error());
         }
         return Ok(bytes.to_vec());
     }
-    write_package(&shadow.package, &[], context, stamp)
+    write_package(shadow.package(), &[], context, stamp)
 }
 
 fn write_package(
@@ -844,24 +859,26 @@ fn write_package(
     let mut changed_sorted: Vec<(&String, &Vec<u8>)> =
         changed.iter().map(|(k, v)| (k, v)).collect();
     changed_sorted.sort_cold_by(|a, b| a.0.cmp(b.0));
-    for (index, (name, bytes)) in changed_sorted
-        .into_iter()
-        .chain(
-            package
-                .entries
-                .iter()
-                .filter(|(name, _)| !changed.iter().any(|(k, _)| k == *name)),
-        )
-        .enumerate()
-    {
+    let mut index = 0usize;
+    let mut write_entry = |name: &str, bytes: &[u8]| -> Result<()> {
         if index >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err(
-                "DOCX archive entry limit exceeded.",
-            ));
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
+        index += 1;
         writer
             .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
             .map_err(zip_error)?;
+        Ok(())
+    };
+    for (name, bytes) in changed_sorted {
+        write_entry(name, bytes)?;
+    }
+    for (name, bytes) in &package.entries {
+        if !changed.iter().any(|(k, _)| k == name) {
+            write_entry(name, bytes)?;
+        }
     }
     let bytes = writer.finish().map_err(zip_error)?;
     if bytes.len() > to_usize(limit) {

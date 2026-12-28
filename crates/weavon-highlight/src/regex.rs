@@ -2,35 +2,44 @@
 
 use std::collections::HashMap;
 
+#[cfg(test)]
+mod bound_tests;
 mod compile;
+mod fast_compile;
 #[cfg(test)]
 mod fast_tests;
 mod match_set;
+mod ordered;
 mod search;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use weavon_highlight_core::regex::{
-    CharPred, Compiled, Direction, FirstChars, MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch,
-    Search, characters, fast, first_chars,
-};
+use crate::tokenizer::static_prefix::Prefix2;
 #[cfg(test)]
-pub(crate) use weavon_highlight_core::regex::{DeadEnds, is_word_char};
-use weavon_highlight_core::tokenizer::Prefix2;
+pub(crate) use weavon_highlight_core::regex::is_word_char;
+pub(crate) use weavon_highlight_core::regex::{
+    AddressHasher, Arrivals, BOUNDARIES, CharPred, Compiled, DEADLINE_STEPS, Direction, Failed,
+    FirstChars, Key, Limit, LineMemory, MAX_FIRST_DEPTH, ProgramCell, Regex, RegexHooks,
+    RegexMatch, Search, characters, fast,
+};
 
 pub(crate) use compile::compile_expression;
-use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, mconcat, too_large};
+use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, too_large};
+use fast_compile::{compile_fast, may_be_wide};
 pub(crate) use match_set::match_budgeted;
 #[cfg(test)]
+pub(crate) use match_set::set_search;
+use search::probe_applies;
+#[cfg(test)]
 pub(crate) use search::with_probe_check;
-use search::{ordered_search_applies, probe_applies};
 
-/// Cold regex hooks passed into `weavon-highlight-core`'s hot tokenizer.
 pub(crate) const COLD_HOOKS: RegexHooks = RegexHooks {
     compile,
     match_budgeted,
     substitute_dynamic,
     capturing_groups,
+    build_rule_index: crate::tokenizer::rule_index::build_rule_index,
+    build_keyword_group: crate::syntax::build_keyword_group,
 };
 
 #[cold]
@@ -46,16 +55,26 @@ pub(crate) fn compile(
         mask.count_ones() <= 6
             && first
                 .as_ref()
-                .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(fast::may_be_wide))
+                .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(may_be_wide))
     });
+    let fast = compile_fast(&expression);
+    let (groups, probe) = if fast.is_some() {
+        (HashMap::new(), None)
+    } else {
+        (
+            capturing_groups(&expression),
+            Some(probe_applies(&expression)),
+        )
+    };
     Ok(Compiled {
-        groups: capturing_groups(&expression),
+        groups,
         first,
         second: second_chars_of_match(&expression),
         must_have,
-        fast: fast::Fast::new(&expression),
-        ordered: ordered_search_applies(&expression),
-        probe: probe_applies(&expression),
+        fast,
+        ordered: None,
+        probe,
+        program: ProgramCell::default(),
         expression,
     })
 }
@@ -65,7 +84,7 @@ fn prefix2_of(re: &Regex, depth: usize) -> Option<Prefix2> {
         return None;
     }
     match re {
-        Regex::MatchChar(p) => Some(Prefix2::single(p.ascii_bits(), fast::may_be_wide(p))),
+        Regex::MatchChar(p) => Some(Prefix2::single(p.ascii_bits(), may_be_wide(p))),
         Regex::MatchAnyChar => Some(Prefix2::single(u128::MAX, true)),
         Regex::MatchNull
         | Regex::AssertBeginning
@@ -120,15 +139,10 @@ fn required_ascii_mask(re: &Regex, depth: usize) -> Option<u128> {
     }
     match re {
         Regex::MatchChar(p) => {
-            if fast::may_be_wide(p) {
+            if may_be_wide(p) {
                 return None;
             }
-            let mut mask = 0u128;
-            for b in 0u8..128 {
-                if p.matches(char::from(b)) {
-                    mask |= 1u128 << b;
-                }
-            }
+            let mask = p.ascii_bits();
             (mask != 0).then_some(mask)
         }
         Regex::MatchSome(r) | Regex::Lazy(r) | Regex::Possessive(r) | Regex::MatchCapture(_, r) => {
@@ -198,22 +212,33 @@ fn nullable_first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> Opt
 #[cold]
 #[inline(never)]
 pub(crate) fn capturing_groups(re: &Regex) -> HashMap<usize, Regex> {
-    let mut groups = HashMap::new();
-    let mut stack = vec![re];
+    let mut captures = Vec::new();
+    let mut calls = false;
+    let mut stack = Vec::with_capacity(16);
+    stack.push(re);
     while let Some(node) = stack.pop() {
         match node {
             Regex::MatchCapture(i, inner) => {
-                groups.entry(*i).or_insert_with(|| inner.as_ref().clone());
+                captures.push((*i, inner));
                 stack.push(inner);
             }
             Regex::MatchAlt(a, b) => {
                 stack.push(b);
                 stack.push(a);
             }
-            _ => stack.extend(children(node).iter().rev()),
+            _ => {
+                calls |= matches!(node, Regex::Subroutine(_));
+                stack.extend(children(node).iter().rev());
+            }
         }
     }
-    groups.insert(0, re.clone());
+    let mut groups = HashMap::new();
+    if calls {
+        for (i, inner) in captures {
+            groups.entry(i).or_insert_with(|| inner.as_ref().clone());
+        }
+        groups.insert(0, re.clone());
+    }
     groups
 }
 
@@ -233,7 +258,8 @@ pub(crate) fn substitute_dynamic<'c>(
     let mut bytes = 0;
     let mut replacements = Vec::new();
     // The result tree and group 0 each contain the full pattern.
-    let mut pending = vec![(re, 1, 2, true)];
+    let mut pending = Vec::with_capacity(16);
+    pending.push((re, 1, 2, true));
     while let Some((node, depth, copies, substitute)) = pending.pop() {
         let (size, depth) = match node {
             Regex::MatchDynamic(n) if substitute => {
@@ -242,7 +268,11 @@ pub(crate) fn substitute_dynamic<'c>(
                 };
                 bytes += text.len().saturating_mul(copies).min(MAX_TREE_NODES + 1);
                 if bytes > MAX_TREE_NODES {
-                    return Err(format!("captured text exceeds {MAX_TREE_NODES} bytes"));
+                    return Err(weavon_ast::join_text!(
+                        "captured text exceeds ",
+                        MAX_TREE_NODES,
+                        " bytes"
+                    ));
                 }
                 replacements.push(text);
                 if text.is_empty() {
@@ -280,15 +310,17 @@ pub(crate) fn substitute_dynamic<'c>(
     // `MAX_TREE_DEPTH` levels deep.
     let mut out = re.clone();
     let mut replacements = replacements.into_iter();
-    let mut stack = vec![&mut out];
+    let mut stack = Vec::with_capacity(16);
+    stack.push(&mut out);
     while let Some(node) = stack.pop() {
         if matches!(node, Regex::MatchDynamic(_)) {
             let Some(text) = replacements.next() else {
                 return Ok(None);
             };
-            *node = mconcat(
+            *node = Regex::MatchConcat(
                 text.chars()
                     .map(|c| Regex::MatchChar(CharPred::is(c)))
+                    .chain([Regex::MatchNull])
                     .collect(),
             );
             continue;

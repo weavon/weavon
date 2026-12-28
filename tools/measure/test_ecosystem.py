@@ -1,9 +1,5 @@
 """Tests of the ecosystem files of Weavon.
 
-The files are the GitHub Action (action.yml), the pre-commit hooks, the
-container image, the Homebrew formula, the Scoop manifest with its update
-script, the .deb and .rpm metadata of weavon-cli, the VS Code extension, the Neovim plugin and the integrations guide.
-
 The Unix steps of action.yml run end to end against a fake release on a local
 HTTP server. The hooks and the editor plugins run against the real weavon
 program when WEAVON_BIN names it or target/debug/weavon exists. The YAML files
@@ -26,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import tomllib
 import unittest
 from pathlib import Path
@@ -57,7 +54,7 @@ VSCODE = ROOT / "plugins" / "vscode"
 NVIM = ROOT / "plugins" / "weavon.nvim"
 VIM = ROOT / "plugins" / "vim-weavon"
 GUIDE = ROOT / "docs" / "INTEGRATIONS.md"
-TAG = "v0.3.1"
+TAG = "v0.3.3"
 NEXT_RELEASE = "8.2.0"
 LINUX_TARGET = "x86_64-unknown-linux-gnu"
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
@@ -71,7 +68,7 @@ def load_yaml(path: Path):
         ruby = shutil.which("ruby")
         if ruby is None:
             raise unittest.SkipTest("reading YAML needs PyYAML or Ruby")
-        script = "require 'yaml'; require 'json'; puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))"
+        script = "require 'date'; require 'yaml'; require 'json'; puts JSON.generate(YAML.safe_load(File.read(ARGV[0]), permitted_classes: [Date]))"
         result = subprocess.run([ruby, "-e", script, str(path)], capture_output=True, text=True, check=True)
         return json.loads(result.stdout)
     with path.open(encoding="utf-8") as handle:
@@ -180,8 +177,8 @@ class ActionStructureTest(unittest.TestCase):
 
 FAKE_WEAVON = b"""#!/bin/sh
 case "$(basename "$0")" in
-  pandoc) echo 'pandoc 3.14' ;;
-  *) echo 'weavon 0.3.1' ;;
+  pandoc) echo 'pandoc 3.15' ;;
+  *) echo 'weavon 0.3.3' ;;
 esac
 """
 
@@ -271,18 +268,18 @@ class ActionRunTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         bin_dir = self.runner_temp / "weavon-bin"
         self.assertEqual(outputs["resolve"]["tag"], TAG)
-        self.assertEqual(outputs["check"], {"version": "0.3.1", "path": str(bin_dir / "weavon")})
+        self.assertEqual(outputs["check"], {"version": "0.3.3", "path": str(bin_dir / "weavon")})
         self.assertEqual(paths, [str(bin_dir)])
         self.assertFalse((bin_dir / "pandoc").exists())
 
     def test_install_as_pandoc_and_a_version_without_v(self):
-        outputs, paths, result = self.run_action("0.3.1", "true")
+        outputs, paths, result = self.run_action("0.3.3", "true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs["resolve"]["tag"], TAG)
         pandoc = self.runner_temp / "weavon-bin" / "pandoc"
         self.assertTrue(pandoc.is_symlink())
         self.assertEqual(os.readlink(pandoc), "weavon")
-        self.assertIn("pandoc 3.14", result.stdout)
+        self.assertIn("pandoc 3.15", result.stdout)
 
     def test_a_bad_version_stops_before_the_install(self):
         _, paths, result = self.run_action("v1; touch pwned", "false")
@@ -343,6 +340,12 @@ class PreCommitTest(unittest.TestCase):
             self.assertEqual(run("weavon-fmt", bad).returncode, 0)
 
 
+# The digest of rust:VERSION-bookworm for each toolchain that the Dockerfile used. Keep the old rows.
+# facts:history-start
+RUST_IMAGE_DIGESTS = {"1.99.1": "e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c"}
+# facts:history-end
+
+
 class ContainerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -355,20 +358,39 @@ class ContainerTest(unittest.TestCase):
     def test_versions_match_the_repository(self):
         self.assertEqual(self.arg("WEAVON_VERSION"), TAG)
         toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
-        self.assertEqual(self.arg("RUST_VERSION"), re.search(r'channel = "([^"]+)"', toolchain)[1])
+        channel = re.search(r'channel = "([^"]+)"', toolchain)[1]
+        self.assertEqual(self.arg("RUST_VERSION"), channel)
+        self.assertIn(channel, RUST_IMAGE_DIGESTS, f"add the digest of rust:{channel}-bookworm to RUST_IMAGE_DIGESTS")
+        self.assertIn(f"-bookworm@sha256:{RUST_IMAGE_DIGESTS[channel]} AS binary-source", self.dockerfile)
+        self.assertEqual(len(set(RUST_IMAGE_DIGESTS.values())), len(RUST_IMAGE_DIGESTS), "each toolchain has its own image")
 
-    def test_release_archives_exist_for_both_platforms(self):
+    def test_each_base_image_is_pinned_to_a_digest(self):
+        images = re.findall(r"^FROM (?:--platform=\S+ )?(\S+)", self.dockerfile, re.M)
+        stages = set(re.findall(r" AS (\S+)$", self.dockerfile, re.M))
+        external = [image for image in images if image != "scratch" and image not in stages and not image.startswith("binary-")]
+        self.assertEqual(len(external), 2)
+        for image in external:
+            self.assertRegex(image, r"^[\w.${}/:-]+@sha256:[0-9a-f]{64}$")
+
+    def test_both_platforms_use_the_static_musl_program(self):
         targets = release_targets()
-        for arch, target in (("amd64", "x86_64-unknown-linux-gnu"), ("arm64", "aarch64-unknown-linux-gnu")):
-            self.assertIn(f"{arch}) target={target} ;;", self.dockerfile)
+        for arch, target in (("amd64", "x86_64-unknown-linux-musl"), ("arm64", "aarch64-unknown-linux-musl")):
+            self.assertEqual(self.dockerfile.count(f"{arch}) target={target} ;;"), 2)
             self.assertIn(target, targets)
+        self.assertIn('cargo build --locked --profile dist-lib --target "$target"', self.dockerfile)
+        self.assertIn('cp "target/$target/dist-lib/weavon" /out/bin/weavon', self.dockerfile)
         self.assertIn('name="weavon-$WEAVON_VERSION-$target"', self.dockerfile)
         self.assertIn('sha256sum -c "$name.tar.gz.sha256"', self.dockerfile)
         self.assertIn("FROM --platform=$BUILDPLATFORM", self.dockerfile)
 
     def test_runtime_image(self):
+        check = subprocess.run([sys.executable, "-B", str(PACKAGING_DIR / "verify_scratch.py"), "--dockerfile", str(DOCKERFILE)],
+                               capture_output=True, text=True)
+        self.assertIn("ok dockerfile\n", check.stdout)
         final = self.dockerfile.rsplit("\nFROM ", 1)[1]
-        self.assertTrue(final.startswith("gcr.io/distroless/cc-debian12:nonroot"))
+        self.assertTrue(final.startswith("scratch\n"))
+        self.assertEqual(self.dockerfile.count("chmod 1777 /out/tmp"), 2)
+        self.assertIn("COPY --from=binary --parents /out/./tmp /", final)
         self.assertIn('ENTRYPOINT ["weavon"]', final)
         self.assertIn("WORKDIR /data", final)
         self.assertRegex(final, r"\nUSER 65532:65532\n")
@@ -386,6 +408,50 @@ class ContainerTest(unittest.TestCase):
                        "third_party", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"):
             self.assertTrue((ROOT / needed).exists(), needed)
             self.assertNotIn(needed, patterns)
+
+    def test_image_waits_for_each_musl_archive_and_checksum(self):
+        steps = self.workflow["jobs"]["image"]["steps"]
+        wait = next(step["run"] for step in steps if step.get("name") == "Wait for the Linux release archives")
+        assets = [f"weavon-{TAG}-{target}.tar.gz{suffix}"
+                  for target in release_targets() if target.endswith("-musl")
+                  for suffix in ("", ".sha256")]
+        stub = 'gh() { echo "$ASSETS"; }\nsleep() { exit 42; }\n'
+        for missing in [*assets, None]:
+            with self.subTest(missing=missing):
+                names = "\n".join(name for name in assets if name != missing)
+                result = subprocess.run(["bash", "-c", stub + wait], capture_output=True, text=True,
+                                        env=dict(os.environ, TAG=TAG, ASSETS=names, GITHUB_REPOSITORY="weavon/weavon"))
+                self.assertEqual(result.returncode, 42 if missing else 0, result.stdout + result.stderr)
+
+    def push_image(self, tag, releases, status=0):
+        """Runs the push step against stubs. Returns the result and the image tags of the build."""
+        steps = self.workflow["jobs"]["image"]["steps"]
+        push = next(step["run"] for step in steps if step.get("name") == "Build and push the image")
+        stub = ('gh() { echo "$RELEASES"; return "$STATUS"; }\n'
+                'docker() { [ "$2" = create ] || printf "arg %s\\n" "$@"; }\n')
+        env = dict(os.environ, TAG=tag, IMAGE="ghcr.io/weavon/weavon", RELEASES="\n".join(releases), STATUS=str(status),
+                   GITHUB_REPOSITORY="weavon/weavon", GITHUB_SHA="0" * 40)
+        result = subprocess.run(["bash", "-c", stub + push], capture_output=True, text=True, env=env)
+        return result, re.findall(r"^arg --tag\narg ghcr\.io/weavon/weavon:(\S+)$", result.stdout, re.M)
+
+    def test_latest_moves_only_for_the_newest_release(self):
+        oldest, old, current, new = (f"v0.{minor}.{patch}" for minor, patch in ((9, 0), (9, 1), (10, 0), (10, 1)))
+        for tag, expected in (
+            (old, [old]),
+            (current, [current, "latest"]),
+            (new, [new, "latest"]),
+            (f"{new}-rc.1", [f"{new}-rc.1"]),
+        ):
+            for releases in ([current, old, oldest], [f"{new}-rc.2", current, old, oldest]):
+                with self.subTest(tag=tag, releases=releases):
+                    result, tags = self.push_image(tag, releases)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(tags, expected)
+
+    def test_a_failed_release_list_pushes_no_image(self):
+        result, tags = self.push_image(TAG, [], status=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(tags, [])
 
     def test_workflow(self):
         triggers = workflow_triggers(self.workflow)
@@ -436,12 +502,17 @@ class PackagingTest(unittest.TestCase):
         lines.append(f"{'f' * 64}  weavon-{tag}-source.tar.gz")
         return "\n".join(lines) + "\n"
 
+    def manifests(self):
+        return {name: (self.packaging / name).read_bytes() for name in self.update.MANIFESTS}
+
+    def pkgbuild(self, *expressions):
+        script = 'source "$0"; printf "%s\\n" ' + " ".join(f'"{e}"' for e in expressions)
+        result = subprocess.run(["bash", "-c", script, str(self.packaging / "aur" / "PKGBUILD")],
+                                capture_output=True, text=True, check=True)
+        return result.stdout.splitlines()
+
     def test_targets_match_the_release_workflow(self):
-        musl_targets = {"x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"}
-        self.assertEqual(
-            set(self.update.HOMEBREW_TARGETS) | {self.update.SCOOP_TARGET} | musl_targets,
-            set(release_targets()),
-        )
+        self.assertEqual(set(self.update.TARGETS), set(release_targets()))
 
     @unittest.skipUnless(shutil.which("ruby"), "needs ruby")
     def test_formula_is_valid_ruby(self):
@@ -547,8 +618,8 @@ class PackagingTest(unittest.TestCase):
         old_version = re.search(r'version "([^"]+)"', formula_path.read_text()).group(1)
         self.assertNotEqual(old_version, "0.4.0")
         sums = self.sums(tag)
-        paths = self.update.update(tag, sums, self.packaging)
-        self.assertEqual(len(paths), 2)
+        paths = self.update.update(tag, sums, self.packaging, source_sha256="A" * 64, date="2027-01-02")
+        self.assertEqual(sorted(paths), sorted(self.packaging / name for name in self.update.MANIFESTS))
         formula = formula_path.read_text()
         self.assertIn('version "0.4.0"', formula)
         self.assertNotIn(f"v{old_version}", formula)
@@ -563,41 +634,120 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual(scoop["architecture"]["64bit"]["hash"], hashlib.sha256(name.encode()).hexdigest())
         self.assertEqual(scoop["architecture"]["64bit"]["extract_dir"], name[:-4])
         if shutil.which("ruby"):
-            check = subprocess.run(["ruby", "-c", str(self.packaging / "homebrew" / "weavon.rb")],
-                                   capture_output=True, text=True)
-            self.assertEqual(check.returncode, 0, check.stderr)
+            for formula in ("homebrew", "homebrew-core"):
+                check = subprocess.run(["ruby", "-c", str(self.packaging / formula / "weavon.rb")],
+                                       capture_output=True, text=True)
+                self.assertEqual(check.returncode, 0, check.stderr)
+
+        core = (self.packaging / "homebrew-core" / "weavon.rb").read_text()
+        self.assertIn(f'url "https://github.com/weavon/weavon/archive/refs/tags/{tag}.tar.gz"\n'
+                      f'  sha256 "{"a" * 64}"', core)
+        self.assertIn('head "https://github.com/weavon/weavon.git", branch: "main"', core)
+
+        windows = f"weavon-{tag}-x86_64-pc-windows-msvc.zip"
+        winget = {kind: load_yaml(self.packaging / "winget" / f"Weavon.Weavon{kind}.yaml")
+                  for kind in ("", ".installer", ".locale.en-US")}
+        self.assertEqual({kind: manifest["PackageVersion"] for kind, manifest in winget.items()},
+                         dict.fromkeys(winget, "0.4.0"))
+        installer = winget[".installer"]
+        self.assertEqual(str(installer["ReleaseDate"]), "2027-01-02")
+        self.assertEqual(installer["NestedInstallerFiles"][0]["RelativeFilePath"], f"{windows[:-4]}\\weavon.exe")
+        self.assertEqual(installer["Installers"], [{
+            "Architecture": "x64",
+            "InstallerUrl": f"https://github.com/weavon/weavon/releases/download/{tag}/{windows}",
+            "InstallerSha256": hashlib.sha256(windows.encode()).hexdigest().upper(),
+        }])
+        self.assertEqual(winget[".locale.en-US"]["ReleaseNotesUrl"], f"https://github.com/weavon/weavon/releases/tag/{tag}")
+
+        musl = {arch: f"weavon-{tag}-{arch}-unknown-linux-musl.tar.gz" for arch in ("x86_64", "aarch64")}
+        self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel", "${source_x86_64[@]}", "${sha256sums_x86_64[@]}",
+                                       "${source_aarch64[@]}", "${sha256sums_aarch64[@]}"), [
+            "0.4.0", "1",
+            f"https://github.com/weavon/weavon/releases/download/{tag}/{musl['x86_64']}",
+            hashlib.sha256(musl["x86_64"].encode()).hexdigest(),
+            f"https://github.com/weavon/weavon/releases/download/{tag}/{musl['aarch64']}",
+            hashlib.sha256(musl["aarch64"].encode()).hexdigest(),
+        ])
+
+    def test_the_aur_package_installs_the_static_program_under_its_licence(self):
+        self.assertEqual(self.pkgbuild("$pkgname", "${arch[*]}", "${license[*]}", "${provides[*]}", "${conflicts[*]}"),
+                         ["weavon-bin", "x86_64 aarch64", "MIT OR Apache-2.0", "weavon", "weavon"])
+        self.assertEqual(set(self.update.AUR_TARGETS.values()), {t for t in release_targets() if t.endswith("-musl")})
+        self.assertIsNone(bash_syntax_error((self.packaging / "aur" / "PKGBUILD").read_text()))
+
+    def test_a_new_pkgrel_starts_at_1_and_the_same_release_keeps_it(self):
+        pkgbuild = self.packaging / "aur" / "PKGBUILD"
+        pkgbuild.write_text(pkgbuild.read_text().replace("pkgrel=1", "pkgrel=3"))
+        published = f"v{self.pkgbuild('$pkgver')[0]}"
+        self.update.update(published, self.sums(published), self.packaging, date="2026-12-12")
+        self.assertEqual(self.pkgbuild("$pkgrel"), ["3"])
+        self.assertIn("\tpkgrel = 3\n", (self.packaging / "aur/.SRCINFO").read_text())
+        self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2026-12-12")
+        self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel"), [NEXT_RELEASE, "1"])
+        self.assertIn("\tpkgrel = 1\n", (self.packaging / "aur/.SRCINFO").read_text())
+
+    def test_homebrew_core_installs_the_dist_profile(self):
+        core = (self.packaging / "homebrew-core" / "weavon.rb").read_text()
+        self.assertIn('system "cargo", "install", "--profile", "dist", *std_cargo_args(path: "crates/weavon-cli")', core)
+
+    def test_homebrew_core_keeps_the_old_release_without_the_source_hash(self):
+        before = (self.packaging / "homebrew-core" / "weavon.rb").read_bytes()
+        paths = self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2027-01-02")
+        self.assertNotIn(self.packaging / "homebrew-core" / "weavon.rb", paths)
+        self.assertEqual((self.packaging / "homebrew-core" / "weavon.rb").read_bytes(), before)
 
     def test_update_is_idempotent(self):
-        sums = self.sums(TAG)
-        self.update.update(TAG, sums, self.packaging)
-        first = [p.read_bytes() for p in sorted(self.packaging.rglob("weavon.*"))]
-        self.update.update(TAG, sums, self.packaging)
-        self.assertEqual(first, [p.read_bytes() for p in sorted(self.packaging.rglob("weavon.*"))])
+        sums = self.sums(f"v{NEXT_RELEASE}")
+        self.update.update(f"v{NEXT_RELEASE}", sums, self.packaging, source_sha256="b" * 64, date="2027-01-02")
+        first = self.manifests()
+        self.assertEqual(self.update.update(f"v{NEXT_RELEASE}", sums, self.packaging, source_sha256="b" * 64, date="2027-01-02"), [])
+        self.assertEqual(first, self.manifests())
 
     def test_a_missing_hash_changes_no_file(self):
-        before = {p: p.read_bytes() for p in self.packaging.rglob("weavon.*")}
-        missing = f"weavon-{TAG}-x86_64-pc-windows-msvc.zip"
-        sums_file = self.temp / "SHA256SUMS.txt"
-        sums_file.write_text(self.sums(TAG, skip=(missing,)))
-        result = subprocess.run([sys.executable, "-B", str(UPDATE_SCRIPT), TAG, str(sums_file),
-                                 "--packaging-dir", str(self.packaging)], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(missing, result.stderr)
-        self.assertEqual(before, {p: p.read_bytes() for p in self.packaging.rglob("weavon.*")})
+        before = self.manifests()
+        for missing in (f"weavon-{TAG}-x86_64-pc-windows-msvc.zip", f"weavon-{TAG}-aarch64-unknown-linux-musl.tar.gz"):
+            with self.subTest(missing):
+                sums_file = self.temp / "SHA256SUMS.txt"
+                sums_file.write_text(self.sums(TAG, skip=(missing,)))
+                result = subprocess.run([sys.executable, "-B", str(UPDATE_SCRIPT), TAG, str(sums_file),
+                                         "--packaging-dir", str(self.packaging)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(missing, result.stderr)
+                self.assertEqual(before, self.manifests())
 
-    def test_bad_inputs_are_errors(self):
-        with self.assertRaisesRegex(self.update.ManifestError, "tag"):
-            self.update.update("0.1.0", self.sums(TAG), self.packaging)
-        with self.assertRaisesRegex(self.update.ManifestError, "line 1"):
-            self.update.update(TAG, "not a checksum line\n", self.packaging)
+    def test_bad_inputs_are_errors_and_change_no_file(self):
+        before = self.manifests()
+        cases = (
+            (("0.1.0", self.sums(TAG)), {}, "tag"),
+            ((TAG, "not a checksum line\n"), {}, "line 1"),
+            ((TAG, self.sums(TAG)), {"source_sha256": "abc"}, "--source-sha256"),
+            ((TAG, self.sums(TAG)), {"date": "12/12/2026"}, "--release-date"),
+            ((f"v{NEXT_RELEASE}-rc.1", self.sums(f"v{NEXT_RELEASE}-rc.1")), {}, "pkgver allows no hyphen"),
+        )
+        for args, options, message in cases:
+            with self.subTest(message), self.assertRaisesRegex(self.update.ManifestError, message):
+                self.update.update(*args, self.packaging, **options)
+        self.assertEqual(before, self.manifests())
 
     def test_command_line(self):
         sums_file = self.temp / "SHA256SUMS.txt"
-        sums_file.write_text(self.sums(TAG))
-        result = subprocess.run([sys.executable, "-B", str(UPDATE_SCRIPT), TAG, str(sums_file),
-                                 "--packaging-dir", str(self.packaging)], capture_output=True, text=True)
+        sums_file.write_text(self.sums(f"v{NEXT_RELEASE}"))
+        command = [sys.executable, "-B", str(UPDATE_SCRIPT), f"v{NEXT_RELEASE}", str(sums_file), "--packaging-dir", str(self.packaging)]
+        result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("updated "), 2)
+        self.assertEqual(result.stdout.count("updated "), len(self.update.MANIFESTS) - 1)
+        self.assertIn(f"kept {self.packaging / 'homebrew-core' / 'weavon.rb'}. Give --source-sha256 to update it.", result.stdout)
+        result = subprocess.run([*command, "--source-sha256", "c" * 64], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [f"updated {self.packaging / 'homebrew-core' / 'weavon.rb'}"])
+
+    def test_the_manifests_hold_the_published_release_hashes(self):
+        record = next(iter(published_release.load_records(ROOT).values()))
+        sums = "".join(f"{entry['archive_sha256']}  {entry['archive_name']}\n" for entry in record["targets"])
+        installer = load_yaml(self.packaging / "winget" / "Weavon.Weavon.installer.yaml")
+        core = re.search(r'^  sha256 "([0-9a-f]{64})"$', (self.packaging / "homebrew-core" / "weavon.rb").read_text(), re.M)[1]
+        self.assertEqual(self.update.update(record["tag"], sums, self.packaging, source_sha256=core,
+                                            date=str(installer["ReleaseDate"])), [])
 
 
 def release_version(text: str) -> tuple[int, ...]:
@@ -686,7 +836,7 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertEqual(sorted(gnu), ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"])
         self.assertEqual(self.package_step["if"], "endsWith(matrix.target, '-unknown-linux-gnu')")
         build = next(step["run"] for step in self.build_steps if step.get("name") == "Build the stripped binary")
-        self.assertIn('--profile dist --target "$TARGET" -p weavon-cli --bin weavon', build)
+        self.assertIn('dist_build.py build --target "$TARGET"', build)
         names = [step.get("name") for step in self.build_steps]
         self.assertLess(names.index("Generate dependency notices"), self.package_index)
         upload = self.build_steps[self.package_index + 1]
@@ -751,7 +901,49 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertIn("cat ./*.sha256", combine)
         publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
         self.assertIn('gh release create "$GITHUB_REF_NAME" artifacts/*', publish)
-        self.assertIn('gh release upload "$GITHUB_REF_NAME" artifacts/*', publish)
+
+    def run_release_step(self, draft: str, published: dict[str, bytes], view_error: str = "") -> tuple[int, list[str]]:
+        publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
+        stub = """
+            gh() {
+              case "$1 $2 $3" in
+                "release view $GITHUB_REF_NAME")
+                  if [ -n "$VIEW_ERROR" ]; then echo "$VIEW_ERROR" >&2; return 1; fi
+                  if [ -z "$DRAFT" ]; then echo "release not found" >&2; return 1; fi
+                  if [ "$5" = isDraft ]; then echo "$DRAFT"; else ls published; fi ;;
+                "release download $GITHUB_REF_NAME") cp "published/$5" "$7/" ;;
+                *) echo "gh $*" >> changes ;;
+              esac
+            }
+        """
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for folder, files in (("artifacts", {"a.tar.gz": b"a", "SHA256SUMS.txt": b"sums"}), ("published", published)):
+                (root / folder).mkdir()
+                for name, data in files.items():
+                    (root / folder / name).write_bytes(data)
+            (root / "notes").mkdir()
+            (root / "notes/release-notes.md").write_text("notes\n", encoding="utf-8")
+            (root / "tmp").mkdir()
+            env = dict(os.environ, DRAFT=draft, VIEW_ERROR=view_error, GITHUB_REF_NAME=TAG, RUNNER_TEMP=str(root / "tmp"))
+            result = subprocess.run(["bash", "-e", "-c", textwrap.dedent(stub) + publish], cwd=root, env=env, capture_output=True, text=True)
+            changes = (root / "changes").read_text(encoding="utf-8").splitlines() if (root / "changes").exists() else []
+        return result.returncode, changes
+
+    def test_the_release_step_never_replaces_a_published_file(self):
+        create = f"gh release create {TAG} artifacts/SHA256SUMS.txt artifacts/a.tar.gz --verify-tag --title {TAG} --notes-file notes/release-notes.md"
+        self.assertEqual(self.run_release_step("", {}), (0, [create]))
+        self.assertEqual(self.run_release_step("true", {"a.tar.gz": b"old"}), (0, [f"gh release delete {TAG} --yes", create]))
+        self.assertEqual(self.run_release_step("false", {"a.tar.gz": b"a", "SHA256SUMS.txt": b"sums"}), (0, []))
+        self.assertEqual(self.run_release_step("false", {"a.tar.gz": b"a"}), (0, [f"gh release upload {TAG} artifacts/SHA256SUMS.txt"]))
+        code, changes = self.run_release_step("false", {"a.tar.gz": b"other"})
+        self.assertNotEqual(code, 0)
+        self.assertEqual(changes, [])
+
+    def test_the_release_step_stops_when_the_release_cannot_be_read(self):
+        code, changes = self.run_release_step("", {}, view_error="HTTP 502: Bad Gateway (https://api.github.com/graphql)")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(changes, [], "a server error must not make a new release")
 
     def test_recipes_name_one_version_that_is_not_newer_than_the_workspace(self):
         found = {}
@@ -759,10 +951,13 @@ class LinuxPackageTest(unittest.TestCase):
         for path in sorted(PACKAGING_DIR.rglob("*")):
             if path.suffix in (".rb", ".json", ".yaml") and not path.name.startswith("._"):
                 text = path.read_text(encoding="utf-8")
-                versions = set(re.findall(r'(?:version "|"version": "|PackageVersion: |/v|weavon-v)(\d+\.\d+\.\d+)', text))
+                versions = set(re.findall(r'(?:version "|"version": "|PackageVersion: |/v|weavon-v|ghcr.io/weavon/weavon:v)(\d+\.\d+\.\d+)', text))
                 with self.subTest(recipe=path.name):
                     self.assertEqual(len(versions), 1, versions)
-                found[path.relative_to(ROOT).as_posix()] = versions
+                if path.parent == PACKAGING_DIR / "mcp":
+                    self.assertEqual(versions, {self.workspace["version"]})
+                else:
+                    found[path.relative_to(ROOT).as_posix()] = versions
                 licences += re.findall(r'^\s*"?license"?\b.*$', text, re.I | re.M)
         self.assertTrue(found)
         self.assertTrue(licences)
@@ -785,16 +980,23 @@ class VSCodeTest(unittest.TestCase):
         registered = set(re.findall(r'registerCommand\(\s*"([^"]+)"', self.source))
         self.assertEqual(declared, registered)
         self.assertEqual(declared, {"weavon.convert", "weavon.exportPdf", "weavon.lint", "weavon.format",
-                                    "weavon.diff", "weavon.checkInjection", "weavon.build", "weavon.openAddress"})
+                                    "weavon.diff", "weavon.checkInjection", "weavon.build", "weavon.openAddress",
+                                    "weavon.preview", "weavon.previewStop", "weavon.restartLsp"})
         settings = self.manifest["contributes"]["configuration"]["properties"]
         self.assertEqual(settings["weavon.binaryPath"]["default"], "weavon")
         self.assertIs(settings["weavon.lintOnSave"]["default"], True)
+        self.assertIs(settings["weavon.lsp.enable"]["default"], False)
+        self.assertEqual(settings["weavon.preview.format"]["default"], "html")
+        self.assertEqual(settings["weavon.preview.port"]["default"], 0)
+        self.assertEqual(settings["weavon.preview.openIn"]["default"], "webview")
         self.assertEqual(self.manifest["dependencies"], {})
         self.assertEqual(self.manifest["main"], "./extension.js")
 
     def test_no_shell(self):
         self.assertIn("execFile(", self.source)
-        self.assertNotRegex(self.source, r"\b(exec|execSync|spawnSync)\(|shell:\s*true")
+        for name in ("extension.js", "lsp.js", "preview.js"):
+            text = (VSCODE / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\b(exec|execSync|spawnSync)\(|shell:\s*true", name)
         self.assertIn("createDiagnosticCollection", self.source)
         self.assertIn("registerDocumentFormattingEditProvider", self.source)
         self.assertIn("onDidSaveTextDocument", self.source)
@@ -813,8 +1015,9 @@ class VSCodeTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_extension_runs(self):
-        check = subprocess.run(["node", "--check", str(VSCODE / "extension.js")], capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stderr)
+        for name in ("extension.js", "lsp.js", "preview.js"):
+            check = subprocess.run(["node", "--check", str(VSCODE / name)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stderr)
         env = dict(os.environ)
         program = weavon_program()
         if program:
@@ -829,7 +1032,8 @@ class NeovimTest(unittest.TestCase):
         source = (NVIM / "lua" / "weavon" / "init.lua").read_text(encoding="utf-8")
         self.assertIn("vim.system", source)
         self.assertNotRegex(source, r"os\.execute|io\.popen|vim\.fn\.system|jobstart")
-        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff",
+                     "WeavonPreview", "WeavonPreviewStop", "WeavonLsp"):
             self.assertIn(f'command("{name}"', source)
 
     @unittest.skipUnless(shutil.which("luajit"), "needs luajit")
@@ -840,11 +1044,17 @@ class NeovimTest(unittest.TestCase):
 
 
 class VimTest(unittest.TestCase):
+    def test_install_docs_do_not_recommend_vim_plug(self):
+        for path in (VIM / "README.md", GUIDE):
+            self.assertNotIn("Plug 'weavon/weavon'", path.read_text(encoding="utf-8"), path)
+
     def test_no_shell(self):
         source = (VIM / "autoload" / "weavon.vim").read_text(encoding="utf-8")
         self.assertIn("job_start", source)
-        self.assertNotRegex(source, r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(")
-        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+        for path in sorted((VIM / "autoload").rglob("*.vim")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(", path)
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff",
+                     "WeavonCheck", "WeavonBuild", "WeavonOpen"):
             self.assertIn(name, source)
 
     @unittest.skipUnless(shutil.which("vim"), "needs vim")
@@ -991,8 +1201,9 @@ def c_abi_builds(workflow: dict) -> dict[str, list[tuple[str, dict, str]]]:
 def c_abi_build(env: dict, script: str) -> list[str]:
     """Runs a step up to its weavon-c build and returns the cargo arguments and the build variables."""
     stub = 'cargo() { printf "arg %s\\n" "$@"; env; }\n'
+    stub += 'python() { "$PYTHON" "$@"; }\n'
     script = stub + script[: C_ABI_BUILD.search(script).end()]
-    fixed = {"PATH": os.environ["PATH"], "HOME": "/home/runner", "GITHUB_WORKSPACE": "/work"}
+    fixed = {"PATH": os.environ["PATH"], "PYTHON": sys.executable, "HOME": "/home/runner", "GITHUB_WORKSPACE": "/work"}
     result = subprocess.run(["bash", "-e", "-c", script], env={**fixed, **env}, cwd=ROOT, capture_output=True, text=True, check=True)
     lines = result.stdout.splitlines()
     return [line for line in lines if line.startswith("arg ")] + sorted(filter(BUILD_VARIABLE.match, lines))
@@ -1041,10 +1252,10 @@ class CAbiFlagsTest(unittest.TestCase):
             return edit
 
         changes = {
-            "outliner flag": (edit_scripts(" -Cllvm-args=-machine-outliner-reruns=1", ""), "aarch64-apple-darwin"),
+            "outliner flag": (edit_scripts("export RUSTFLAGS", 'export RUSTFLAGS="${RUSTFLAGS/-Cllvm-args=-machine-outliner-reruns=1/}"'), "aarch64-apple-darwin"),
             "feature": (edit_scripts("-p weavon-c", "-p weavon-c --features x"), "x86_64-unknown-linux-gnu"),
             "profile": (edit_scripts("--profile dist-lib", "--profile dist"), "x86_64-pc-windows-msvc"),
-            "static CRT": (edit_scripts("+crt-static", "-crt-static"), "x86_64-pc-windows-msvc"),
+            "static CRT": (edit_scripts("export RUSTFLAGS", 'export RUSTFLAGS="${RUSTFLAGS/+crt-static/-crt-static}"'), "x86_64-pc-windows-msvc"),
             "deployment target": (edit_scripts("TARGET=13.0", "TARGET=14.0"), "x86_64-apple-darwin"),
             "workflow variable": (without_zopfli, "aarch64-unknown-linux-gnu"),
         }
@@ -1065,10 +1276,10 @@ class CanonicalFormsTest(unittest.TestCase):
 
     def test_canonical_forms_checker_rejects_old_flags(self):
         samples = [
-            "weavon --compat=pandoc-3.14 doc.md",
-            "weavon --compat pandoc-3.14 doc.md",
+            "weavon --compat=pandoc-3.15 doc.md",
+            "weavon --compat pandoc-3.15 doc.md",
             'weavon --compat "pandoc-3.13" doc.md',
-            "WEAVON_COMPAT=pandoc-3.14 weavon doc.md",
+            "WEAVON_COMPAT=pandoc-3.15 weavon doc.md",
             "install.ps1 -AsPandoc",
             "install.ps1 -aspandoc",
             "install.ps1 -AsPandoc:$true",

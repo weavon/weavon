@@ -180,6 +180,17 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("bare URI parentheses", "markdown+autolink_bare_uris", |n| {
         format!("https://x/{}", ")".repeat(n))
     }),
+    ("bare URIs of marks", "markdown+autolink_bare_uris", |n| {
+        "http:..".repeat(n)
+    }),
+    (
+        "bare URIs with marks at the end",
+        "markdown+autolink_bare_uris",
+        |n| "http://a..".repeat(n),
+    ),
+    ("bare URI commas", "markdown+autolink_bare_uris", |n| {
+        format!("http://a{}b", ",".repeat(n))
+    }),
     (
         "unclosed backslash math",
         "markdown+tex_math_single_backslash",
@@ -223,6 +234,133 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     }),
     ("nested brackets with a reference", "markdown", |n| {
         format!("{}x{}\n\n[x]: u\n", "[".repeat(n), "]".repeat(n))
+    }),
+    ("nested citations that fail", "markdown", |n| {
+        format!("{}x{}", "[@a ".repeat(n), ";]".repeat(n))
+    }),
+    ("nested citation parts with no key", "markdown", |n| {
+        format!("{}x{}", "[@a; ".repeat(n), "]".repeat(n))
+    }),
+    ("text in nested citations", "markdown", |n| {
+        format!("{}{}{}", "[@a ".repeat(50), "x ".repeat(n), "]".repeat(50))
+    }),
+    ("nested citations that fail in emphasis", "markdown", |n| {
+        format!("{}@b{}", "[a; *x* ".repeat(n), "]".repeat(n))
+    }),
+    (
+        "nested citations that fail in open emphasis",
+        "markdown",
+        |n| format!("{}@b{}", "[@a *x ".repeat(n), "]*".repeat(n)),
+    ),
+    ("nested locators with no key", "markdown", |n| {
+        format!("{}@b{}", "@c [a; ".repeat(n), "; x]".repeat(n))
+    }),
+    ("link destinations before an open title", "markdown", |n| {
+        format!("{}\"{}", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations before a title", "markdown", |n| {
+        format!("{}\"t\"{}", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations in a link", "markdown", |n| {
+        format!("[{}\"{}](u)", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("nested link destinations in a link", "markdown", |n| {
+        format!("[{}{}](u)", "[@a](x ".repeat(n), "y)".repeat(n))
+    }),
+    ("angle link destinations in a link", "markdown", |n| {
+        format!("[{}> \"{}](u)", "[@a](<x ".repeat(n), ")".repeat(n))
+    }),
+    ("angle link destinations before spaces", "markdown", |n| {
+        format!("{}>{}x)", "[@a](<x".repeat(n), " ".repeat(n))
+    }),
+    ("open link titles", "markdown", |n| {
+        format!("{}{}", "[a](x \"".repeat(n), ")".repeat(n))
+    }),
+    ("link titles in a link", "markdown", |n| {
+        format!("[{}\")](u)", "[@a](x \"".repeat(n))
+    }),
+    ("link destinations after a citation key", "markdown", |n| {
+        format!("{}\"{}", "@b [@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations of nested brackets", "markdown", |n| {
+        format!("{}@a{} \"{}", "[".repeat(n), "](x".repeat(n), ")".repeat(n))
+    }),
+    ("links before open angle destinations", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!("{}x{}{tail}", "[ [a](<x>) ".repeat(n), "](<u ".repeat(n))
+    }),
+    ("links before one far angle bracket", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!("{}x{}{tail}>", "[ [a](<x>) ".repeat(n), "](<u ".repeat(n))
+    }),
+    ("links before open titles", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!(
+            "{}x{}{tail}{}",
+            "[ [a](x \"t\") ".repeat(n),
+            "](u \"".repeat(n),
+            ")".repeat(n)
+        )
+    }),
+    ("links before spaces", "markdown", |n| {
+        let tail = " ".repeat(20 * n);
+        format!("{}x{}{tail}", "[ [a](<x> ) ".repeat(n), "](<x>".repeat(n))
+    }),
+    ("citation links before spaces", "markdown", |n| {
+        let tail = " ".repeat(20 * n);
+        format!(
+            "{}@b{}{tail}y",
+            "[ [@a](<x> ) ".repeat(n),
+            "](<x>".repeat(n)
+        )
+    }),
+    ("nested brackets in open emphasis", "markdown", |n| {
+        format!("{}x{}", "_[".repeat(n), "]".repeat(n))
+    }),
+    (
+        "nested brackets with words in open emphasis",
+        "markdown",
+        |n| format!("{}x{}", "_a [b ".repeat(n), "] c".repeat(n)),
+    ),
+    (
+        "nested labels of images in open emphasis",
+        "markdown",
+        |n| format!("{}x{}", "_a ![b ".repeat(n), "] c".repeat(n)),
+    ),
+    ("open emphasis with words", "markdown", |n| "_x ".repeat(n)),
+    ("nested brackets with words", "markdown", |n| {
+        format!("{}{}", "[x ".repeat(n), "]".repeat(n))
+    }),
+    ("nested citations with an empty part", "markdown", |n| {
+        format!("{}{}", "[@a ".repeat(n), ";]".repeat(n))
+    }),
+    ("nested locators with an empty part", "markdown", |n| {
+        format!("{}{}", "@a [x ".repeat(n), ";]".repeat(n))
+    }),
+    ("text in nested locators", "markdown", |n| {
+        format!(
+            "{}{}{}",
+            "@a [x ".repeat(50),
+            "x ".repeat(n),
+            "]".repeat(50)
+        )
+    }),
+    ("nested locators before parentheses", "markdown", |n| {
+        format!(
+            "{}{}{}",
+            "@a [x ".repeat(50),
+            "x ".repeat(n),
+            "](".repeat(50)
+        )
+    }),
+    ("citations with open brackets", "markdown", |n| {
+        "@a [x; [@b ".repeat(n)
+    }),
+    ("open braced keys", "markdown", |n| {
+        format!("{}}}", "@{a".repeat(n))
+    }),
+    ("citations one after the other", "markdown", |n| {
+        "@a [p. 3; @b] [@c; see @d *x*] ".repeat(n)
     }),
     (
         "closed html divs before paragraphs on one line",
@@ -483,6 +621,10 @@ fn nested_containers_with_unclosed_fences_grow_linearly() {
 fn raw_tex_and_extension_forms_grow_linearly() {
     const FORMS: &[(&str, &str)] = &[
         ("markdown", "x \\foo{"),
+        ("markdown", "x \\foo[{"),
+        ("markdown", "x \\foo[a\n\n"),
+        ("markdown", "x \\foo[a\n\nb ] "),
+        ("markdown", "$x \\in [0,1)$ b ]\n\n"),
         ("markdown", "x \\begin{x} "),
         ("markdown", "p \\section{a} "),
         ("markdown", "\\a b\n"),
@@ -698,10 +840,13 @@ fn pipe_table_unclosed_processing_instructions_grow_linearly() {
     );
 
     // An expired deadline must also stop pipe-table scanning cleanly.
+    // Subtracting a duration from now can panic where the clock started less
+    // than that duration ago.
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("markdown");
     let mut context = Context::pure();
-    context.set_deadline(Some(Instant::now() - Duration::from_secs(1)));
+    let expired = Instant::now();
+    context.set_deadline(Some(expired));
     let err = crate::read_markdown(&make(2000), "", &options, &mut context);
     assert!(err.is_err(), "expected expired deadline error");
 }
@@ -1154,5 +1299,61 @@ fn a_cancelled_token_stops_the_markdown_read() {
     assert!(
         matches!(result, Err(weavon_core::Error::Cancelled)),
         "{result:?}"
+    );
+}
+
+#[test]
+fn nested_inline_html_blocks_on_one_line_grow_linearly() {
+    let worker = std::thread::Builder::new().stack_size(1 << 28).spawn(|| {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        let run = |open: &str, close: &str, n: usize, is_div: bool| -> u64 {
+            let text = format!("{}x{}\n", open.repeat(n), close.repeat(n));
+            let mut context = Context::pure();
+            context.limits.max_nesting_depth = 4096;
+            crate::STEPS.with(|s| s.set(0));
+            let doc = crate::read_markdown(&text, "", &options, &mut context)
+                .expect("nested HTML must parse cleanly");
+            let steps = crate::STEPS.with(|s| s.get());
+            let mut blocks = doc.blocks.as_slice();
+            if is_div {
+                for _ in 0..n {
+                    let [weavon_ast::Block::Div(div)] = blocks else {
+                        panic!("expected nested Div at depth {n}");
+                    };
+                    blocks = &div.1;
+                }
+            } else {
+                assert_eq!(blocks.len(), 4 * n + 1);
+                let raw_count = blocks
+                    .iter()
+                    .filter(|b| matches!(b, weavon_ast::Block::RawBlock(_)))
+                    .count();
+                assert_eq!(raw_count, 4 * n);
+                blocks = &blocks[2 * n..2 * n + 1];
+            }
+            assert!(
+                matches!(
+                    blocks,
+                    [weavon_ast::Block::Plain(inlines)]
+                        if matches!(inlines.as_slice(), [weavon_ast::Inline::Str(s)] if s == "x")
+                ),
+                "lost inner text for {open}..{close} at depth {n}"
+            );
+            steps
+        };
+        for (open, close, is_div) in [("<div>", "</div>", true), ("<ul><li>", "</li></ul>", false)]
+        {
+            let a = run(open, close, 200, is_div);
+            let b = run(open, close, 800, is_div);
+            assert!(
+                b <= a * 4 * 2,
+                "{open}...{close} grew faster than linear: {a} then {b} steps"
+            );
+        }
+    });
+    assert!(
+        matches!(worker.map(|handle| handle.join()), Ok(Ok(()))),
+        "the nested inline HTML block step test failed"
     );
 }

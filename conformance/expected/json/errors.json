@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "block-array#e2e:json": {
       "key": "f1d134eeed241825",
@@ -941,121 +941,133 @@
       "key": "9ef8e67eae5ac6c2",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-before-blocks#read": {
       "key": "9ef8e67eae5ac6c2",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-bool-number#e2e:json": {
       "key": "9cf0929642e19601",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "meta-bool-number#read": {
       "key": "9cf0929642e19601",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "meta-bool-string#e2e:json": {
       "key": "bd298dada24bc4cd",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: expected Bool, but encountered String\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered String\n"
     },
     "meta-bool-string#read": {
       "key": "bd298dada24bc4cd",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: expected Bool, but encountered String\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered String\n"
     },
     "meta-error-sorted-first#e2e:json": {
       "key": "73039a979f2f1817",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-error-sorted-first#read": {
       "key": "73039a979f2f1817",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-inlines-bad#e2e:json": {
       "key": "02db59e8d83901d2",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a[0]: When parsing Text.Pandoc.Definition.Inline expected an Object with a tag field where the value is one of [Str, Emph, Underline, Strong, Strikeout, Superscript, Subscript, SmallCaps, Quoted, Cite, Code, Space, SoftBreak, LineBreak, Math, RawInline, Link, Image, Note, Span], but got Para.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0]: When parsing Text.Pandoc.Definition.Inline expected an Object with a tag field where the value is one of [Str, Emph, Underline, Strong, Strikeout, Superscript, Subscript, SmallCaps, Quoted, Cite, Code, Space, SoftBreak, LineBreak, Math, RawInline, Link, Image, Note, Span], but got Para.\n"
     },
     "meta-inlines-bad#read": {
       "key": "02db59e8d83901d2",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a[0]: When parsing Text.Pandoc.Definition.Inline expected an Object with a tag field where the value is one of [Str, Emph, Underline, Strong, Strikeout, Superscript, Subscript, SmallCaps, Quoted, Cite, Code, Space, SoftBreak, LineBreak, Math, RawInline, Link, Image, Note, Span], but got Para.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0]: When parsing Text.Pandoc.Definition.Inline expected an Object with a tag field where the value is one of [Str, Emph, Underline, Strong, Strikeout, Superscript, Subscript, SmallCaps, Quoted, Cite, Code, Space, SoftBreak, LineBreak, Math, RawInline, Link, Image, Note, Span], but got Para.\n"
     },
     "meta-list-number#e2e:json": {
       "key": "1da19752915d2eb3",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a[0]: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-list-number#read": {
       "key": "1da19752915d2eb3",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a[0]: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-map-array#e2e:json": {
       "key": "ab4f5f608ca4014c",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: parsing Map ~Text failed, expected Object, but encountered Array\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaMap\",\"c\":{}}},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "meta-map-array#read": {
       "key": "ab4f5f608ca4014c",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: parsing Map ~Text failed, expected Object, but encountered Array\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaMap\",\"c\":{}}},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "meta-map-array#write:json": {
+      "key": "b20cf701b8077559",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaMap\",\"c\":{}}},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "meta-missing-c#e2e:json": {
       "key": "ede72877accbfef6",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: key \"c\" not found\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: key \"c\" not found\n"
     },
     "meta-missing-c#read": {
       "key": "ede72877accbfef6",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: key \"c\" not found\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: key \"c\" not found\n"
     },
     "meta-nested-unknown#e2e:json": {
       "key": "e27691d9a9dff693",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a.b: When parsing Text.Pandoc.Definition.MetaValue expected an Object with a tag field where the value is one of [MetaMap, MetaList, MetaBool, MetaString, MetaInlines, MetaBlocks], but got X.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0][1]: Unknown MetaValue constructor X\n"
     },
     "meta-nested-unknown#read": {
       "key": "e27691d9a9dff693",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a.b: When parsing Text.Pandoc.Definition.MetaValue expected an Object with a tag field where the value is one of [MetaMap, MetaList, MetaBool, MetaString, MetaInlines, MetaBlocks], but got X.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0][1]: Unknown MetaValue constructor X\n"
     },
     "meta-not-object#e2e:json": {
       "key": "7cc07386e07c198b",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta: parsing Map ~Text failed, expected Object, but encountered Array\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "meta-not-object#read": {
       "key": "7cc07386e07c198b",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta: parsing Map ~Text failed, expected Object, but encountered Array\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "meta-not-object#write:json": {
+      "key": "04d202beb81e343c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "meta-null#e2e:json": {
       "key": "238f44988bc49bca",
@@ -1073,37 +1085,37 @@
       "key": "72c178a85c8df9b6",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: parsing Text failed, expected String, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: parsing Text failed, expected String, but encountered Number\n"
     },
     "meta-string-number#read": {
       "key": "72c178a85c8df9b6",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: parsing Text failed, expected String, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: parsing Text failed, expected String, but encountered Number\n"
     },
     "meta-value-number#e2e:json": {
       "key": "591d218a7346f462",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-value-number#read": {
       "key": "591d218a7346f462",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "meta-value-unknown#e2e:json": {
       "key": "e62017a4e036cbf1",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected an Object with a tag field where the value is one of [MetaMap, MetaList, MetaBool, MetaString, MetaInlines, MetaBlocks], but got X.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: Unknown MetaValue constructor X\n"
     },
     "meta-value-unknown#read": {
       "key": "e62017a4e036cbf1",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a: When parsing Text.Pandoc.Definition.MetaValue expected an Object with a tag field where the value is one of [MetaMap, MetaList, MetaBool, MetaString, MetaInlines, MetaBlocks], but got X.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1]: Unknown MetaValue constructor X\n"
     },
     "missing-blocks#e2e:json": {
       "key": "2c159cadea092793",
@@ -1673,25 +1685,25 @@
       "key": "10ac8ad1e46fb184",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,0] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,0] but attempted to decode with [1,24].\n"
     },
     "version-before-content#read": {
       "key": "10ac8ad1e46fb184",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,0] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,0] but attempted to decode with [1,24].\n"
     },
     "version-empty#e2e:json": {
       "key": "4561ea5a189e8850",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [] but attempted to decode with [1,24].\n"
     },
     "version-empty#read": {
       "key": "4561ea5a189e8850",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [] but attempted to decode with [1,24].\n"
     },
     "version-first-fraction#e2e:json": {
       "key": "ef5789438043b90b",
@@ -1733,13 +1745,13 @@
       "key": "ee22560f9ce6e1c9",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,23] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,23] but attempted to decode with [1,24].\n"
     },
     "version-major#read": {
       "key": "ee22560f9ce6e1c9",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,23] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [2,23] but attempted to decode with [1,24].\n"
     },
     "version-missing#e2e:json": {
       "key": "78a5d9600018a72f",
@@ -1757,25 +1769,31 @@
       "key": "f626c311bdef9a48",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [-1,23] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [-1,23] but attempted to decode with [1,24].\n"
     },
     "version-negative#read": {
       "key": "f626c311bdef9a48",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [-1,23] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [-1,23] but attempted to decode with [1,24].\n"
     },
     "version-new#e2e:json": {
       "key": "da6f46f8485b01e5",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,24,0] but attempted to decode with [1,23,1,2].\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "version-new#read": {
       "key": "da6f46f8485b01e5",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,24,0] but attempted to decode with [1,23,1,2].\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "version-new#write:json": {
+      "key": "04d202beb81e343c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "version-null#e2e:json": {
       "key": "672917ef44213be5",
@@ -1805,13 +1823,13 @@
       "key": "f0dcc9f5758c7d71",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24].\n"
     },
     "version-old#read": {
       "key": "f0dcc9f5758c7d71",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24].\n"
     },
     "version-old-bad-item#e2e:json": {
       "key": "084224be4072e709",
@@ -1829,13 +1847,13 @@
       "key": "fe6b8fb91d032f1a",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1] but attempted to decode with [1,24].\n"
     },
     "version-one-part#read": {
       "key": "fe6b8fb91d032f1a",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1] but attempted to decode with [1,24].\n"
     },
     "version-string#e2e:json": {
       "key": "23e04f1a13291304",

@@ -1,6 +1,10 @@
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::Failure;
 
 pub(crate) fn decompress(record: &[u8], cap: usize) -> Result<Vec<u8>, Failure> {
+    /// The measured fuel of a copy that repeats its own bytes.
+    const UNITS_PER_BYTE: u64 = 240;
+    check_fuel(record.len().min(cap) as u64 * UNITS_PER_BYTE)?;
     let mut out: Vec<u8> = Vec::with_capacity(cap.min(record.len().saturating_mul(4)));
     let mut at = 0;
     while let Some(&byte) = record.get(at) {

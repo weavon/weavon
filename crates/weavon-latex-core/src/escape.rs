@@ -1,6 +1,9 @@
 //! Escaping of text for LaTeX output.
 
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
+
+use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 
 /// The context of a string. Each context has its own escaping rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,8 +16,9 @@ pub enum StringContext {
     Url,
 }
 
-/// Lookup table of ASCII bytes that never need escaping in [`StringContext::Text`]
-/// when `prefer_ascii` is `false`.
+/// The UTF-8 bytes of the characters that text and code keep when
+/// `prefer_ascii` is `false`. Each character above ASCII that has an escape
+/// starts with the byte 0xC2 or 0xE2.
 const PLAIN_TEXT_RUN: [bool; 256] = {
     let mut table = [false; 256];
     let mut b = b'0';
@@ -37,6 +41,11 @@ const PLAIN_TEXT_RUN: [bool; 256] = {
     while i < extra.len() {
         table[extra[i] as usize] = true;
         i += 1;
+    }
+    let mut b = 0x80;
+    while b < 256 {
+        table[b] = b != 0xC2 && b != 0xE2;
+        b += 1;
     }
     table
 };
@@ -77,8 +86,7 @@ pub fn escape_into(
     let mut chars = input.chars();
     let code = context == StringContext::Code;
     loop {
-        // A plain ASCII byte needs an escape only before an accent in
-        // `prefer_ascii` mode, so a run of them is copied as is.
+        // With `prefer_ascii`, an accent changes the plain letter before it.
         if !prefer_ascii {
             let rest = chars.as_str();
             let bytes = rest.as_bytes();
@@ -87,8 +95,8 @@ pub fn escape_into(
                 plain += 1;
             }
             if plain > 0 {
-                out.push_str(&rest[..plain]);
-                chars = rest[plain..].chars();
+                out.push_str(rest.at(..plain));
+                chars = rest.at(plain..).chars();
             }
         }
         let Some(c) = chars.next() else { break };
@@ -101,7 +109,7 @@ pub fn escape_into(
             && latin_decomposition(c).is_none()
         {
             chars.next();
-            out.extend(['\\', accent, '{', c, '}']);
+            push_accent(out, accent, c);
             continue;
         }
         let command_next = || {
@@ -173,11 +181,11 @@ fn escape_url_into(input: &str, out: &mut String) {
             b'\\' => "/",
             _ => continue,
         };
-        out.push_str(&input[start..i]);
+        out.push_str(input.at(start..i));
         out.push_str(replacement);
         start = i + 1;
     }
-    out.push_str(&input[start..]);
+    out.push_str(input.at(start..));
 }
 
 /// Borrows `input` when it needs neither URI percent-encoding nor LaTeX URL
@@ -230,60 +238,12 @@ pub fn escape_code_cow<'a>(
         return input;
     }
     buf.clear();
-    let mut chars = input.chars();
-    loop {
-        if !prefer_ascii {
-            let rest = chars.as_str();
-            let bytes = rest.as_bytes();
-            let mut plain = 0;
-            while plain < bytes.len()
-                && bytes[plain] != b' '
-                && PLAIN_TEXT_RUN[usize::from(bytes[plain])]
-            {
-                plain += 1;
-            }
-            if plain > 0 {
-                buf.push_str(&rest[..plain]);
-                chars = rest[plain..].chars();
-            }
-        }
-        let Some(c) = chars.next() else { break };
-        if c == ' ' {
+    for (index, part) in input.split(' ').enumerate() {
+        if index > 0 {
             buf.push_str("\\ ");
-            continue;
         }
-        let next = chars.clone().next();
-        let command_next = || next;
-        match c {
-            '{' | '}' | '$' | '%' | '&' | '_' | '#' => {
-                buf.push('\\');
-                buf.push(c);
-            }
-            '-' => {
-                buf.push('-');
-                if next == Some('-') {
-                    buf.push_str("\\/");
-                }
-            }
-            '~' => command(buf, "\\textasciitilde", command_next(), true),
-            '^' => buf.push_str("\\^{}"),
-            '\\' => command(buf, "\\textbackslash", command_next(), true),
-            '|' => command(buf, "\\textbar", command_next(), true),
-            '<' => command(buf, "\\textless", command_next(), true),
-            '>' => command(buf, "\\textgreater", command_next(), true),
-            '[' => buf.push_str("{[}"),
-            ']' => buf.push_str("{]}"),
-            '\'' => command(buf, "\\textquotesingle", command_next(), true),
-            '`' => buf.push_str("\\textasciigrave{}"),
-            '\u{a0}' => buf.push('~'),
-            '\u{200b}' => buf.push_str("\\hspace{0pt}"),
-            '\u{202f}' => buf.push_str("\\,"),
-            '\u{ad}' => buf.push_str("\\-"),
-            _ if prefer_ascii && !c.is_ascii() => escape_ascii(buf, c, command_next, true),
-            _ => buf.push(c),
-        }
+        escape_into(StringContext::Code, part, ligatures, prefer_ascii, buf);
     }
-    let _ = ligatures;
     buf.as_str()
 }
 
@@ -292,13 +252,20 @@ fn escape_ascii(out: &mut String, c: char, next: impl FnOnce() -> Option<char>, 
         command(out, name, next(), code);
     } else if let Some((base, mark)) = latin_decomposition(c) {
         if code {
-            out.extend([base, mark]);
+            out.push(base);
+            out.push(mark);
         } else if let Some(accent) = accent_command(mark) {
-            out.extend(['\\', accent, '{', base, '}']);
+            push_accent(out, accent, base);
         } else {
             out.push(c);
         }
     } else {
+        out.push(c);
+    }
+}
+
+fn push_accent(out: &mut String, accent: char, base: char) {
+    for c in ['\\', accent, '{', base, '}'] {
         out.push(c);
     }
 }
@@ -408,8 +375,9 @@ fn latin_decomposition(c: char) -> Option<(char, char)> {
     })
 }
 
-/// Writes a control word. In text, a following letter needs a space and a
-/// following space or the end of the string needs `{}`.
+/// Writes a control word. In text, a following letter of Unicode 15.1 needs
+/// a space, and a following space or the end of the string needs `{}`. A
+/// no-break space is not a space here, because it becomes `~` or `\,`.
 fn command(out: &mut String, name: &str, next: Option<char>, always_braces: bool) {
     out.push_str(name);
     if always_braces {
@@ -417,11 +385,16 @@ fn command(out: &mut String, name: &str, next: Option<char>, always_braces: bool
         return;
     }
     match next {
-        Some(c) if c.is_alphabetic() => out.push(' '),
+        Some(c) if general_category_15_1(c).is_letter() => out.push(' '),
         None => out.push_str("{}"),
-        Some(c) if c.is_whitespace() => out.push_str("{}"),
+        Some(c) if is_space(c) && !matches!(c, '\u{a0}' | '\u{202f}') => out.push_str("{}"),
         Some(_) => {}
     }
+}
+
+/// The `isSpace` function of GHC: the controls from tab to carriage return, and Zs.
+fn is_space(c: char) -> bool {
+    matches!(c, '\t'..='\r') || general_category_15_1(c) == GeneralCategory::Space
 }
 
 fn quote(out: &mut String, ligature: &str, next: Option<char>) {
@@ -434,6 +407,10 @@ fn quote(out: &mut String, ligature: &str, next: Option<char>) {
     }
 }
 
+fn is_unsafe_in_uri(c: char) -> bool {
+    is_space(c) || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
+}
+
 /// Percent-encodes the characters that are not safe in a URI, as Pandoc's
 /// `escapeURI` does: white space and ``<>|"{}[]^` ``.
 pub fn escape_uri(input: &str) -> String {
@@ -442,15 +419,12 @@ pub fn escape_uri(input: &str) -> String {
 
 /// Percent-encodes URI-unsafe characters, borrowing `input` when unchanged.
 pub fn escape_uri_cow(input: &str) -> Cow<'_, str> {
-    let needs_escape = input
-        .chars()
-        .any(|c| c.is_whitespace() || "<>|\"{}[]^`".contains(c));
-    if !needs_escape {
+    if !input.contains(is_unsafe_in_uri) {
         return Cow::Borrowed(input);
     }
     let mut out = String::with_capacity(input.len() + 8);
     for c in input.chars() {
-        if c.is_whitespace() || "<>|\"{}[]^`".contains(c) {
+        if is_unsafe_in_uri(c) {
             let mut buffer = [0u8; 4];
             for byte in c.encode_utf8(&mut buffer).bytes() {
                 const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -474,12 +448,13 @@ pub fn to_label(identifier: &str) -> String {
     to_label_cow(identifier).into_owned()
 }
 
+fn is_label_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'=' | b':' | b';' | b'.')
+}
+
 /// Borrows `identifier` when it is already a valid LaTeX label.
 pub fn to_label_cow(identifier: &str) -> Cow<'_, str> {
-    let plain = identifier.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'=' | b':' | b';' | b'.')
-    });
-    if plain {
+    if identifier.bytes().all(is_label_byte) {
         return Cow::Borrowed(identifier);
     }
     let mut out = String::with_capacity(identifier.len() + 8);
@@ -490,7 +465,7 @@ pub fn to_label_cow(identifier: &str) -> Cow<'_, str> {
             }
             '#' | '%' => out.push_str(&format!("ux5cux{:x}", u32::from(c))),
             '\\' => out.push_str("ux2f"),
-            _ if c.is_ascii_alphanumeric() || "_-+=:;.".contains(c) => out.push(c),
+            _ if u8::try_from(c).is_ok_and(is_label_byte) => out.push(c),
             _ => out.push_str(&format!("ux{:x}", u32::from(c))),
         }
     }

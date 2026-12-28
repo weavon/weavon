@@ -58,7 +58,7 @@ fn typst_writer_drops_the_body_of_a_link_to_its_own_text_like_pandoc() -> TestRe
         (vec![link("x", "#x")], "#link(<x>)[x]\n"),
     ];
     for (inlines, expected) in cases {
-        assert_eq!(write(inlines, CompatMode::Pandoc3_14)?, expected);
+        assert_eq!(write(inlines, CompatMode::Pandoc)?, expected);
     }
     Ok(())
 }

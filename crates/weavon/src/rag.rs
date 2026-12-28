@@ -7,12 +7,15 @@
 //! - [`chunks_to_jsonl`] writes the chunks as JSON Lines.
 //! - [`render_llms_txt`] writes `llms.txt` and `llms-full.txt` for a site.
 
+use weavon_core::shared::IntoText;
+use weavon_core::shared::json::{Escapes, push_string};
 mod clean;
 mod split;
 mod tokens;
 
 pub use clean::{clean_ast_for_llm, resolve_relative_urls, resolve_url};
-pub use tokens::estimate_tokens;
+pub(crate) use tokens::upper_token_estimate_with_check;
+pub use tokens::{estimate_tokens, upper_token_estimate};
 
 use std::collections::BTreeMap;
 
@@ -214,7 +217,7 @@ fn pieces(
             let (attr, code) = &**b;
             split_code(attr, code, limit, context)?
         }
-        Block::Table(table) if !table.bodies.is_empty() => split_table(table, limit, context)?,
+        Block::Table(table) => split_table(table, limit, context)?,
         // Each part leaves room for the overlap that the next chunk takes
         // from the part before it, so the overlap also works inside one
         // long paragraph, while still keeping atomic units (such as links)
@@ -333,11 +336,12 @@ impl Builder {
             .saturating_add(CHUNK_OVERHEAD);
         if self.bytes > self.limit {
             return Err(Error::App(
-                format!(
-                    "The chunks exceed the output limit of {} bytes.",
-                    self.limit
+                weavon_ast::join_text!(
+                    "The chunks exceed the output limit of ",
+                    self.limit,
+                    " bytes."
                 )
-                .into(),
+                .into_text(),
             ));
         }
         let block_start = pieces.first().map_or(0, |piece| piece.top);
@@ -453,23 +457,9 @@ pub fn chunks_to_jsonl(chunks: &[DocChunk]) -> String {
     out
 }
 
-/// Appends a JSON string literal with the escapes of RFC 8259.
+/// Appends a JSON string with only the escapes that RFC 8259 requires.
 fn push_json_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    push_string(out, text, Escapes::Required);
 }
 
 /// One page of a site for [`render_llms_txt`].
@@ -496,31 +486,39 @@ pub fn render_llms_txt(
     site_description: Option<&str>,
     entries: &[LlmsEntry],
 ) -> (String, String) {
-    let mut head = format!("# {}\n", one_line(site_title));
+    let mut head = weavon_ast::join_text!("# ", one_line(site_title), "\n");
     if let Some(description) = site_description.filter(|d| !d.trim().is_empty()) {
-        head.push_str(&format!("\n> {}\n", one_line(description)));
+        head.push_str(&weavon_ast::join_text!("\n> ", one_line(description), "\n"));
     }
     let mut index = head.clone();
     if !entries.is_empty() {
         index.push_str("\n## Pages\n\n");
         for entry in entries {
-            index.push_str(&format!("- [{}]({})", one_line(&entry.title), entry.url));
+            index.push_str(&weavon_ast::join_text!(
+                "- [",
+                one_line(&entry.title),
+                "](",
+                entry.url,
+                ")"
+            ));
             if let Some(description) = entry
                 .description
                 .as_deref()
                 .filter(|d| !d.trim().is_empty())
             {
-                index.push_str(&format!(": {}", one_line(description)));
+                index.push_str(&weavon_ast::join_text!(": ", one_line(description)));
             }
             index.push('\n');
         }
     }
     let mut full = head;
     for entry in entries {
-        full.push_str(&format!(
-            "\n---\n\n## {}\n\nSource: {}\n\n",
+        full.push_str(&weavon_ast::join_text!(
+            "\n---\n\n## ",
             one_line(&entry.title),
-            entry.url
+            "\n\nSource: ",
+            entry.url,
+            "\n\n"
         ));
         let body = entry.markdown.trim();
         if !body.is_empty() {

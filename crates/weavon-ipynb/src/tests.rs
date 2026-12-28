@@ -3,14 +3,18 @@ use weavon_ast::{
     json::{JsonKind, parse_value},
 };
 use weavon_core::{
-    Context, Error, IpynbOutput, ReaderOptions, Sources, WrapOption, WriterOptions,
+    CompatMode, Context, Error, IpynbOutput, ReaderOptions, Sources, WrapOption, WriterOptions,
     default_extensions,
 };
 
 fn read(source: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("ipynb");
-    super::reader::read(&Sources::from_text(source), &options, context)
+    super::unboxed(super::reader::read(
+        &Sources::from_text(source),
+        &options,
+        context,
+    ))
 }
 
 fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
@@ -18,12 +22,12 @@ fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
     options.extensions = default_extensions("ipynb");
     options.wrap_text = WrapOption::WrapNone;
     options.native_features = context.compat_mode().is_native();
-    super::writer::write(doc, &options, context).map(weavon_ast::Text::into_string)
+    super::unboxed(super::writer::write(doc, &options, context)).map(weavon_ast::Text::into_string)
 }
 
 #[test]
 fn exact_numbers_in_metadata_and_outputs() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives these number strings for the same JSON tokens.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives these number strings for the same JSON tokens.
     let expanded_400 = format!("1{}", "0".repeat(400));
     let expanded_1024 = format!("1{}", "0".repeat(1024));
     let expanded_1025 = format!("1{}", "0".repeat(1025));
@@ -809,4 +813,51 @@ fn registered_writer_enforces_max_output_size_including_escaping_and_newline() {
     let mut zero_ctx = Context::pure();
     zero_ctx.limits.max_output_size = 0;
     assert!(writer.write(&doc, &options, &mut zero_ctx).is_err());
+}
+
+#[test]
+fn native_mode_names_the_cell_and_the_field_that_do_not_decode() {
+    let good = r#"{"cell_type":"markdown","metadata":{},"source":""}"#;
+    for (input, expected) in [
+        (
+            r#"{"nbformat":4}"#.to_owned(),
+            r#"The notebook has a missing or invalid "cells" field"#,
+        ),
+        (
+            format!(r#"{{"nbformat":4,"cells":[{good},{{"cell_type":"markdown","metadata":{{}},"source":[[1]]}}]}}"#),
+            r#"Cell 2 has a missing or invalid "source" field"#,
+        ),
+        (
+            r#"{"nbformat":4,"cells":[{"cell_type":"bad","metadata":{},"source":""}]}"#.to_owned(),
+            r#"Cell 1 has a missing or invalid "cell_type" field"#,
+        ),
+        (
+            r#"{"nbformat":4,"cells":[{"cell_type":"code","metadata":{},"source":"","outputs":[{"output_type":"display_data","metadata":{},"data":{"text/plain":1}}]}]}"#.to_owned(),
+            r#"Cell 1 has a missing or invalid "data" field"#,
+        ),
+        (
+            r#"{"nbformat":4,"cells":["x"]}"#.to_owned(),
+            "Cell 1 is not an object",
+        ),
+        (
+            r#"{"nbformat":5,"cells":[]}"#.to_owned(),
+            "Weavon reads nbformat 4 and earlier, and the notebook has nbformat 5",
+        ),
+        (
+            r#"{"nbformat":4,"cells":[]} x"#.to_owned(),
+            "The notebook has text after its JSON value",
+        ),
+    ] {
+        let mut context = Context::pure();
+        context.set_compat_mode(CompatMode::Native);
+        let Err(Error::IpynbDecoding(message)) = read(&input, &mut context) else {
+            panic!("Expected an ipynb decoding error for {input:?}");
+        };
+        assert_eq!(message, expected, "{input:?}");
+
+        let Err(Error::IpynbDecoding(message)) = read(&input, &mut Context::pure()) else {
+            panic!("Expected an ipynb decoding error for {input:?}");
+        };
+        assert_eq!(message, "Error in $: expected nbformat <= 3", "{input:?}");
+    }
 }

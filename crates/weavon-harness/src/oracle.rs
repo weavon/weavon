@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::cases::{self, Outcome, Unit, UnitKind};
-use crate::exec::{Program, parallel_map};
+use crate::exec::{DEFAULT_WALL_SECONDS, Program, parallel_map};
+use crate::skips::WriterSkips;
 use crate::{Session, write_json};
 
 pub(crate) const DECLARED_ORACLE: &str = "spec/inventory/oracle.json";
@@ -35,6 +37,19 @@ impl DeclaredOracle {
     }
 }
 
+fn run_without_unit_limit(
+    session: &Session,
+    oracle: &Program,
+    args: &[&str],
+) -> Result<Outcome, String> {
+    let patient = Program {
+        timeout: Duration::from_secs(DEFAULT_WALL_SECONDS),
+        ..oracle.clone()
+    };
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    patient.run(&args, b"", &BTreeMap::new(), &session.work_dir(0))
+}
+
 /// Returns the oracle program and its version line, after a check that the
 /// program is not Weavon.
 ///
@@ -43,12 +58,7 @@ impl DeclaredOracle {
 /// binary would record the output of Weavon as oracle results.
 fn oracle_version(session: &Session) -> Result<(Program, String), String> {
     let oracle = session.oracle()?;
-    let outcome = oracle.run(
-        &["--version".to_owned()],
-        b"",
-        &BTreeMap::new(),
-        &session.work_dir(0),
-    )?;
+    let outcome = run_without_unit_limit(session, &oracle, &["--version"])?;
     let stdout = String::from_utf8_lossy(&outcome.stdout_bytes().unwrap_or_default()).into_owned();
     let binary = oracle.binary.display().to_string();
     // Weavon prints a line `Weavon VERSION (compatible with Pandoc ...)`. Other
@@ -102,12 +112,7 @@ fn checked_oracle(session: &Session) -> Result<(Program, DeclaredOracle), String
 }
 
 fn data_file(session: &Session, oracle: &Program, name: &str) -> Result<Vec<u8>, String> {
-    let outcome = oracle.run(
-        &["--print-default-data-file".to_owned(), name.to_owned()],
-        b"",
-        &BTreeMap::new(),
-        &session.work_dir(0),
-    )?;
+    let outcome = run_without_unit_limit(session, oracle, &["--print-default-data-file", name])?;
     if outcome.exit != 0 {
         return Err(format!(
             "the oracle does not print its data file {name} (exit code {})",
@@ -166,7 +171,7 @@ pub(crate) fn load_oracle_data(session: &mut Session) -> Result<(), String> {
         .collect();
     let mut dirs = BTreeMap::new();
     for (index, names) in sets.into_iter().enumerate() {
-        let dir = session.scratch.join(format!("oracle-data/{index}"));
+        let dir = session.scratch.path().join(format!("oracle-data/{index}"));
         for name in &names {
             let path = dir.join(name);
             if let Some(parent) = path.parent() {
@@ -214,6 +219,40 @@ enum RecordUpdate {
     MissingTree,
 }
 
+/// A ZIP entry stores its time in steps of 2 s, so two runs that are closer
+/// can hide a time in the output.
+const CLOCK_STEP: Duration = Duration::from_secs(2);
+
+fn stable_outcome(
+    session: &Session,
+    oracle: &Program,
+    worker: usize,
+    unit: &Unit,
+    stdin: &[u8],
+) -> Result<Outcome, String> {
+    let run = |dir: &Path| oracle.run_unit_both_ways(unit, stdin, dir, &session.config.root, true);
+    let first = run(&session.work_dir(worker))?;
+    if unit.reads_the_clock() {
+        std::thread::sleep(CLOCK_STEP);
+    }
+    let second = run(&session.scratch.path().join(format!("again{worker}")))?;
+    if first.raw.same_result(&second.raw) {
+        return Ok(first.raw);
+    }
+    let (mut first, second) = match (first.fixed, second.fixed) {
+        (Some(first), Some(second)) => (first, second),
+        _ => (first.raw, second.raw),
+    };
+    if !first.same_result(&second) {
+        return Err(format!(
+            "two runs of the oracle give a different {}, so the unit has no stable result",
+            first.differences(&second).join(", ")
+        ));
+    }
+    first.random_fixed = true;
+    Ok(first)
+}
+
 pub(super) fn record(mut session: Session) -> Result<bool, String> {
     let (oracle, declared) = checked_oracle(&session)?;
     let version = declared.version.clone();
@@ -247,7 +286,7 @@ pub(super) fn record(mut session: Session) -> Result<bool, String> {
             let Some(stdin) = stdin else {
                 return RecordUpdate::MissingTree;
             };
-            match oracle.run_unit(unit, stdin, &session.work_dir(worker), &session.config.root) {
+            match stable_outcome(&session, &oracle, worker, unit, stdin) {
                 Ok(mut outcome) => {
                     outcome.key = unit.fingerprint(stdin);
                     RecordUpdate::Recorded(outcome.stored_for(unit))
@@ -325,6 +364,7 @@ pub(super) fn record(mut session: Session) -> Result<bool, String> {
         "harness: recorded {recorded} units with {version}, removed {removed} results that have no unit, {errors} oracle errors, wrote {} expected files",
         changed.len()
     );
+    WriterSkips::of(&session).print();
     Ok(errors == 0)
 }
 
@@ -364,12 +404,17 @@ pub(super) fn verify_oracle(session: Session) -> Result<bool, String> {
     let unchanged = session.units.len() - todo.len();
     let fresh = parallel_map(&todo, session.oracle_jobs(), |worker, unit| {
         let stdin = session.stdin(unit)?;
-        Some(oracle.run_unit(
-            unit,
-            &stdin,
-            &session.work_dir(worker),
-            &session.config.root,
-        ))
+        Some(
+            oracle.run_unit(
+                unit,
+                &stdin,
+                &session.work_dir(worker),
+                &session.config.root,
+                session
+                    .stored(unit)
+                    .is_some_and(|stored| stored.random_fixed),
+            ),
+        )
     });
     let mut different = 0usize;
     let mut checked = 0usize;
@@ -400,5 +445,7 @@ pub(super) fn verify_oracle(session: Session) -> Result<bool, String> {
     println!(
         "harness: checked {checked} units against the oracle, {unchanged} confirmed results did not change: {different} stored results are not current"
     );
-    Ok(different == 0)
+    let skips = WriterSkips::of(&session);
+    skips.print();
+    Ok(different == 0 && skips.check_limit())
 }

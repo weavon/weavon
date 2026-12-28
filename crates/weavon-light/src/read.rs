@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod haddock;
 mod lists;
 mod metadata;
@@ -8,6 +9,7 @@ mod tables;
 mod textile;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Attr, Block, Inline, Meta, Pandoc};
 use weavon_core::shared::{IdentifierSet, auto_identifier, default_abbreviations};
 use weavon_core::{Extension, Limits, ReaderOptions};
@@ -55,7 +57,7 @@ pub(crate) fn read(
         lines = spans::join(input, lines, names, options, native)?;
     }
     let start = state
-        .metadata(&lines)
+        .metadata(&lines, native)
         .map_err(|error| error.into_error(input, names, &lines))?;
     lines.drain(..start);
     if format == Format::T2t {
@@ -67,14 +69,16 @@ pub(crate) fn read(
     if format == Format::Muse {
         for (open, close) in match_regions(&lines).into_iter().enumerate() {
             if let Some(close) = close {
-                in_region[open..close].fill(true);
+                in_region.at_mut(open..close).fill(true);
             }
         }
     }
     let mut current = 0;
     let mut content = Vec::new();
     while let Some(&line) = lines.get(current) {
-        if let Some((id, body)) = note_definition(format, line).filter(|_| !in_region[current]) {
+        if let Some((id, body)) =
+            note_definition(format, line).filter(|_| !in_region.copy_at(current))
+        {
             let mut end = current + 1;
             while let Some(next) = lines.get(end)
                 && note_definition(format, next).is_none()
@@ -131,8 +135,8 @@ impl State<'_> {
         let mut boundary = vec![false; region_close.len()];
         for (open, close) in region_close.iter().enumerate() {
             if let Some(close) = *close {
-                boundary[open] = true;
-                boundary[close] = true;
+                *boundary.at_mut(open) = true;
+                *boundary.at_mut(close) = true;
             }
         }
         let mut last_pre_close = None;
@@ -173,7 +177,7 @@ impl State<'_> {
                         continue 'lines;
                     }
                 }
-                if let Some(close) = region_close[i]
+                if let Some(close) = region_close.copy_at(i)
                     && let Some((region, attr, _)) = region_open(line)
                 {
                     check_depth(depth + 1, self.inline.limit)?;
@@ -251,14 +255,18 @@ impl State<'_> {
             } else {
                 paragraph_end(format, lines, i + 1)
             };
-            let text = lines
-                .get(start..i)
-                .unwrap_or_default()
-                .iter()
-                .filter(|line| format != Format::T2t || !t2t_comment(line))
-                .map(|line| muse_indent_mark(format, line))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut text = String::new();
+            let mut first = true;
+            for line in lines.get(start..i).unwrap_or_default() {
+                if format == Format::T2t && t2t_comment(line) {
+                    continue;
+                }
+                if !first {
+                    text.push('\n');
+                }
+                first = false;
+                text.push_str(muse_indent_mark(format, line));
+            }
             let xs = self.muse_text(&text, depth)?;
             if format == Format::Textile {
                 split_textile_html(xs, &mut out);
@@ -312,7 +320,7 @@ impl State<'_> {
                     i += 1;
                 }
                 // The leading space keeps the title out of the first column.
-                let mut text = format!(" {}", trim_line(format, title));
+                let mut text = weavon_ast::join_text!(" ", trim_line(format, title));
                 for line in lines.get(start..i).unwrap_or_default() {
                     text.push('\n');
                     text.push_str(muse_indent_mark(format, line));
@@ -342,10 +350,14 @@ fn strip_shared_margin(text: &str) -> String {
         .map(|line| line.len() - line.trim_start_matches(' ').len())
         .min()
         .unwrap_or(0);
-    text.lines()
-        .map(|line| line.get(margin..).unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.get(margin..).unwrap_or(""));
+    }
+    out
 }
 
 fn close_quote(frames: &mut Vec<Vec<Block>>) {
@@ -485,9 +497,11 @@ fn reference(line: &str) -> Option<(&str, &str)> {
     let (id, url) = line.strip_prefix('[')?.split_once(']')?;
     let url = url.trim_end();
     if !id.is_empty()
-        && id.chars().all(|c| c.is_alphanumeric() || "-_".contains(c))
+        && id
+            .chars()
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
         && !url.contains(char::is_whitespace)
-        && url.starts_with(|c: char| c.is_alphanumeric() || "/#".contains(c))
+        && url.starts_with(|c: char| is_haskell_alphanum(c) || "/#".contains(c))
     {
         Some((id, url))
     } else {
@@ -520,7 +534,10 @@ fn heading(format: Format, line: &str) -> Option<(i64, Attr, &str)> {
             }
             let (text, anchor) =
                 if let Some((text, id)) = line.strip_suffix(']').and_then(|s| s.rsplit_once('[')) {
-                    if id.chars().all(|c| c.is_alphanumeric() || "_-".contains(c)) {
+                    if id
+                        .chars()
+                        .all(|c| is_haskell_alphanum(c) || "_-".contains(c))
+                    {
                         (text, id)
                     } else {
                         return None;
@@ -569,7 +586,7 @@ fn textile_block(line: &str) -> Option<(&str, Attr, bool, &str)> {
             }
             if let Some(body) = tail.strip_prefix('.') {
                 let (extended, body) = body.strip_prefix('.').map_or((false, body), |s| (true, s));
-                if extended && !matches!(name, "bc" | "pre" | "p") {
+                if extended && !weavon_ast::is_name!(name, "bc" | "pre" | "p") {
                     continue;
                 }
                 if body.is_empty() || body.starts_with(char::is_whitespace) {
@@ -586,7 +603,7 @@ fn block_html(line: &str) -> bool {
         .map(|s| s.trim_start_matches('/'))
         .is_some_and(|s| {
             let name = s.split([' ', '>', '\t']).next().unwrap_or("");
-            matches!(
+            weavon_ast::is_name!(
                 name,
                 "div"
                     | "p"

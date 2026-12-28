@@ -2,6 +2,7 @@ mod elements;
 mod table;
 
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::Term;
 
@@ -12,9 +13,10 @@ use super::*;
 pub(super) struct Flow {
     items: Vec<Item>,
     shape: Shape,
+    is_innermost: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Item {
     Inline(Inline),
     Block(Block),
@@ -42,7 +44,24 @@ impl Flow {
         &self.items
     }
 
+    /// Returns the content as the body of itself, which has no fields. So a
+    /// function that calls itself with `.body` while `has("body")` ends.
+    pub(super) fn into_innermost(mut self) -> Self {
+        self.is_innermost = true;
+        self
+    }
+
+    /// Tells if an element of the content has the field, or gives `None` for a
+    /// field that the items do not keep.
+    pub(super) fn has(&self, field: &str) -> Option<bool> {
+        if !weavon_ast::is_name!(field, "body" | "children" | "text") {
+            return None;
+        }
+        Some(!self.is_innermost && self.items.iter().any(|item| field_of(item) == Some(field)))
+    }
+
     pub(super) fn push(&mut self, item: Item) {
+        self.is_innermost = false;
         let shape = match &item {
             Item::Inline(inline) => inline_shape(inline),
             Item::Block(block) => block_shape(block),
@@ -53,6 +72,7 @@ impl Flow {
     }
 
     pub(super) fn append(&mut self, mut flow: Self) {
+        self.is_innermost = false;
         self.shape.add(flow.shape);
         self.items.append(&mut flow.items);
     }
@@ -61,9 +81,40 @@ impl Flow {
         self.items.last()
     }
 
+    /// Adds a space or a line break after the items. After a line break, it makes
+    /// a new paragraph when `line_end` is set and nothing when it is not set.
+    pub(super) fn space(&mut self, inline: Inline, line_end: bool) {
+        match self.last() {
+            Some(Item::Inline(Inline::SoftBreak)) => {
+                if line_end {
+                    self.push(Item::Paragraph);
+                }
+                return;
+            }
+            Some(Item::Inline(Inline::Space)) if matches!(inline, Inline::SoftBreak) => {
+                self.pop();
+            }
+            _ => {}
+        }
+        self.push(Item::Inline(inline));
+    }
+
     pub(super) fn pop(&mut self) -> Option<Item> {
         // The recorded weight and depth remain upper bounds.
         self.items.pop()
+    }
+
+    /// Adds content that an expression gives after other content.
+    pub(super) fn follow(&mut self, mut flow: Self, line_end: bool) {
+        if matches!(
+            self.last(),
+            Some(Item::Inline(Inline::SoftBreak | Inline::Space))
+        ) && let Some(Item::Inline(Inline::Space | Inline::SoftBreak)) = flow.items.first()
+            && let Item::Inline(inline) = flow.items.remove(0)
+        {
+            self.space(inline, line_end);
+        }
+        self.append(flow);
     }
 
     pub(super) fn attach_label(&mut self, id: &str) -> bool {
@@ -90,6 +141,24 @@ impl Flow {
                 vec![definition],
             )])));
         }
+    }
+}
+
+/// The field that holds the content of an element.
+fn field_of(item: &Item) -> Option<&'static str> {
+    match item {
+        Item::Inline(Inline::Code(_)) | Item::Block(Block::CodeBlock(_)) => Some("text"),
+        Item::Block(
+            Block::BulletList(_)
+            | Block::OrderedList(..)
+            | Block::DefinitionList(_)
+            | Block::Table(_),
+        ) => Some("children"),
+        Item::Paragraph
+        | Item::Inline(Inline::Image(_) | Inline::LineBreak)
+        | Item::Block(Block::HorizontalRule) => None,
+        Item::Inline(Inline::Link(link)) if link.0.has_class("typst-ref") => None,
+        _ => Some("body"),
     }
 }
 
@@ -299,20 +368,23 @@ fn block_shape(block: &Block) -> Shape {
 
 pub(super) fn inline_text(text: &str) -> Flow {
     let mut out = Flow::new();
+    push_words(&mut out, text, |c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+    out
+}
+
+/// Adds the text of the source, where each wide space is also a space.
+pub(super) fn push_text(out: &mut Flow, text: &str) {
+    push_words(out, text, |c| {
+        c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2028}' | '\u{2029}')
+    });
+}
+
+fn push_words(out: &mut Flow, text: &str, is_space: fn(char) -> bool) {
     let mut start = 0;
     let mut space = false;
     for (end, c) in text.char_indices() {
-        if c.is_whitespace()
-            && c != '\u{a0}'
-            && c != '\u{200a}'
-            && c != '\u{2000}'
-            && c != '\u{2001}'
-        {
-            if start < end {
-                out.push(Item::Inline(Inline::Str(weavon_core::shared::text_from(
-                    weavon_core::shared::str_range(text, start, end),
-                ))));
-            }
+        if is_space(c) {
+            push_str(out, weavon_core::shared::str_range(text, start, end));
             if !space {
                 out.push(Item::Inline(Inline::Space));
             }
@@ -322,12 +394,15 @@ pub(super) fn inline_text(text: &str) -> Flow {
             space = false;
         }
     }
-    if start < text.len() {
+    push_str(out, weavon_core::shared::str_from(text, start));
+}
+
+fn push_str(out: &mut Flow, text: &str) {
+    if !text.is_empty() {
         out.push(Item::Inline(Inline::Str(weavon_core::shared::text_from(
-            weavon_core::shared::str_from(text, start),
+            text,
         ))));
     }
-    out
 }
 
 pub(super) fn finish(flow: Flow) -> Vec<Block> {
@@ -335,7 +410,7 @@ pub(super) fn finish(flow: Flow) -> Vec<Block> {
     let mut content = Vec::new();
     for item in flow.items {
         match item {
-            Item::Inline(inline) => content.push(inline),
+            Item::Inline(inline) => push_merged(&mut content, inline, true),
             Item::Paragraph => flush(&mut blocks, &mut content),
             Item::Block(block) => {
                 flush(&mut blocks, &mut content);
@@ -348,50 +423,70 @@ pub(super) fn finish(flow: Flow) -> Vec<Block> {
 }
 
 fn flush(blocks: &mut Vec<Block>, inlines: &mut Vec<Inline>) {
-    let text = normalize(std::mem::take(inlines), true);
-    if !text.is_empty() {
-        blocks.push(Block::Para(text));
+    trim_end(inlines);
+    if !inlines.is_empty() {
+        blocks.push(Block::Para(std::mem::take(inlines)));
     }
 }
 
 pub(super) fn inlines(flow: Flow, trim: bool) -> Vec<Inline> {
-    normalize(
-        flow.items
-            .into_iter()
-            .flat_map(|item| match item {
-                Item::Inline(inline) => vec![inline],
-                Item::Paragraph => vec![Inline::Space],
-                Item::Block(Block::Plain(inlines) | Block::Para(inlines)) => inlines,
-                Item::Block(Block::Header(b)) => b.2,
-                Item::Block(_) => Vec::new(),
-            })
-            .collect(),
-        trim,
-    )
-}
-
-fn normalize(inlines: Vec<Inline>, trim: bool) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for i in inlines {
-        match (out.last_mut(), i) {
-            (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
-            (Some(Inline::Space), Inline::Space) => {}
-            (None, Inline::Space | Inline::SoftBreak) if trim => {}
-            (Some(Inline::Emph(last)), Inline::Emph(more))
-            | (Some(Inline::Underline(last)), Inline::Underline(more))
-            | (Some(Inline::Strong(last)), Inline::Strong(more))
-            | (Some(Inline::Subscript(last)), Inline::Subscript(more))
-            | (Some(Inline::Superscript(last)), Inline::Superscript(more))
-            | (Some(Inline::Strikeout(last)), Inline::Strikeout(more)) => last.extend(more),
-            (_, i) => out.push(i),
+    let mut out = Vec::with_capacity(flow.items.len());
+    for item in flow.items {
+        let more = match item {
+            Item::Inline(inline) => {
+                push_merged(&mut out, inline, trim);
+                continue;
+            }
+            Item::Paragraph => {
+                push_merged(&mut out, Inline::Space, trim);
+                continue;
+            }
+            Item::Block(Block::Plain(inlines) | Block::Para(inlines)) => inlines,
+            Item::Block(Block::Header(b)) => b.2,
+            Item::Block(_) => continue,
+        };
+        for inline in more {
+            push_merged(&mut out, inline, trim);
         }
     }
     if trim {
-        while matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
-            out.pop();
-        }
+        trim_end(&mut out);
     }
     out
+}
+
+/// Adds an inline and joins it to an inline of the same kind before it. With
+/// `trim`, no space goes to the start.
+fn push_merged(out: &mut Vec<Inline>, inline: Inline, trim: bool) {
+    match (out.last_mut(), inline) {
+        (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
+        (Some(Inline::Space), Inline::Space) => {}
+        (None, Inline::Space | Inline::SoftBreak) if trim => {}
+        (Some(Inline::Emph(last)), Inline::Emph(more))
+        | (Some(Inline::Underline(last)), Inline::Underline(more))
+        | (Some(Inline::Strong(last)), Inline::Strong(more))
+        | (Some(Inline::Subscript(last)), Inline::Subscript(more))
+        | (Some(Inline::Superscript(last)), Inline::Superscript(more))
+        | (Some(Inline::Strikeout(last)), Inline::Strikeout(more)) => last.extend(more),
+        (_, inline) => out.push(inline),
+    }
+}
+
+fn normalize(inlines: Vec<Inline>, trim: bool) -> Vec<Inline> {
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        push_merged(&mut out, inline, trim);
+    }
+    if trim {
+        trim_end(&mut out);
+    }
+    out
+}
+
+fn trim_end(inlines: &mut Vec<Inline>) {
+    while matches!(inlines.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        inlines.pop();
+    }
 }
 
 pub(super) fn wrap(flow: Flow, mut wrapper: impl FnMut(Vec<Inline>) -> Inline) -> Flow {
@@ -401,8 +496,8 @@ pub(super) fn wrap(flow: Flow, mut wrapper: impl FnMut(Vec<Inline>) -> Inline) -
 #[inline(never)]
 fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow {
     let mut out = Flow {
-        items: Vec::new(),
         shape: flow.shape,
+        ..Flow::new()
     };
     let mut wrapped = false;
     let mut wrap_run = |run: Vec<Inline>, shape: &mut Shape| {
@@ -415,7 +510,10 @@ fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow 
         inline
     };
     let mut items = flow.items;
-    if let [Item::Block(Block::Header(..))] = items.as_slice()
+    if items.is_empty() {
+        out.items
+            .push(Item::Inline(wrap_run(Vec::new(), &mut out.shape)));
+    } else if let [Item::Block(Block::Header(..))] = items.as_slice()
         && let Some(Item::Block(Block::Header(b))) = items.pop()
     {
         let (level, attr, text) = *b;
@@ -429,7 +527,7 @@ fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow 
             let keep = run
                 .iter()
                 .any(|inline| !matches!(inline, Inline::SoftBreak | Inline::Space))
-                || (!has_boundary && run.iter().any(|inline| matches!(inline, Inline::Space)));
+                || (!has_boundary && !run.is_empty());
             if keep {
                 let inline = wrap_run(normalize(std::mem::take(run), false), &mut out.shape);
                 out.items.push(Item::Inline(inline));
@@ -455,7 +553,7 @@ fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow 
 }
 
 pub(super) fn style(name: &str, xs: Vec<Inline>) -> Inline {
-    match name {
+    weavon_ast::match_name! { name,
         "emph" => Inline::Emph(xs),
         "strong" => Inline::Strong(xs),
         "underline" => Inline::Underline(xs),
@@ -464,7 +562,7 @@ pub(super) fn style(name: &str, xs: Vec<Inline>) -> Inline {
         "super" => Inline::Superscript(xs),
         "smallcaps" => Inline::SmallCaps(xs),
         "highlight" => Inline::span(
-            Attr::new("", vec![weavon_core::shared::text_from("mark")], vec![]),
+            class_attr("mark"),
             xs,
         ),
         "linebreak" => Inline::LineBreak,
@@ -522,11 +620,7 @@ pub(super) fn citation(id: &str, mode: CitationMode, _supplement: Vec<Inline>) -
 
 pub(super) fn reference(id: &str, supplement: Vec<Inline>) -> Inline {
     Inline::link(
-        Attr::new(
-            "",
-            vec![weavon_core::shared::text_from("typst-ref")],
-            vec![],
-        ),
+        class_attr("typst-ref"),
         supplement,
         Target::new(weavon_data::concat2("#", id), ""),
     )
@@ -541,7 +635,7 @@ pub(super) fn remove_east_asian_breaks(flow: &mut Flow) {
             Item::Inline(Inline::Str(right)),
         ] = part
         {
-            omit[index + 1] = left
+            *omit.at_mut(index + 1) = left
                 .chars()
                 .next_back()
                 .is_some_and(crate::writer::east_asian)
@@ -550,7 +644,7 @@ pub(super) fn remove_east_asian_breaks(flow: &mut Flow) {
     }
     let mut index = 0;
     flow.items.retain(|_| {
-        let keep = !omit[index];
+        let keep = !omit.copy_at(index);
         index += 1;
         keep
     });
@@ -576,6 +670,10 @@ fn setting<'a>(
         .cloned()
 }
 
+pub(super) fn class_attr(class: &str) -> Attr {
+    Attr::new("", vec![weavon_core::shared::text_from(class)], vec![])
+}
+
 fn inline(x: Inline) -> Flow {
     Flow::from([Item::Inline(x)])
 }
@@ -592,11 +690,12 @@ impl<'a> Evaluator<'a, '_> {
             ));
         }
         Ok(match value {
-            Value::None | Value::Bool(_) | Value::Function(_) => Flow::new(),
+            Value::None | Value::Function(_) => Flow::new(),
+            Value::Number(_, unit) if !unit.is_empty() => inline_text(&self.shown(&value, pos)?),
             Value::Content(content) => match Rc::try_unwrap(content) {
                 Ok(content) => content,
                 Err(content) => {
-                    self.spend(content.weight(), pos)?;
+                    self.spend_markup(content.weight(), pos)?;
                     content.as_ref().clone()
                 }
             },
@@ -605,7 +704,11 @@ impl<'a> Evaluator<'a, '_> {
                 self.spend(text.len(), pos)?;
                 inline_text(&text)
             }
-            Value::Number(_, _) | Value::Float(_) => inline_text(&self.text(&value, pos)?),
+            Value::Bool(_)
+            | Value::Number(_, _)
+            | Value::Float(_)
+            | Value::Array(_)
+            | Value::Dict(_) => inline_text(&self.text(&value, pos)?),
             Value::Label(id) => Flow::from([Item::Inline(Inline::span(
                 Attr::new(id.as_ref(), vec![], vec![]),
                 vec![],
@@ -625,30 +728,65 @@ impl<'a> Evaluator<'a, '_> {
         })
     }
 
+    fn inline_content(
+        &mut self,
+        value: Value<'a>,
+        depth: usize,
+        pos: usize,
+    ) -> Result<Vec<Inline>> {
+        Ok(inlines(self.content(value, depth, pos)?, true))
+    }
+
+    fn block_content(&mut self, value: Value<'a>, depth: usize, pos: usize) -> Result<Vec<Block>> {
+        Ok(finish(self.content(value, depth, pos)?))
+    }
+
+    fn setting_text(
+        &mut self,
+        element: &Element<'a>,
+        defaults: Option<&Scope<'a>>,
+        key: &str,
+        pos: usize,
+    ) -> Result<Option<String>> {
+        setting(element, defaults, key)
+            .map(|value| self.text(&value, pos))
+            .transpose()
+    }
+
     pub(super) fn document(&mut self, named: &Scope<'a>, depth: usize, pos: usize) -> Result<()> {
+        let compat = self.context.compat_mode().is_compat();
         for (key, val) in named {
-            let value = match key.as_ref() {
+            let value = weavon_ast::match_name! { key.as_ref(),
                 "title" | "date" => {
-                    MetaValue::MetaInlines(inlines(self.content(val.clone(), depth, pos)?, true))
-                }
+                    let content = if matches!(val, Value::Builtin(name) if name == "auto") {
+                        vec![Inline::Str("auto".into())]
+                    } else {
+                        self.inline_content(val.clone(), depth, pos)?
+                    };
+                    if content.is_empty() {
+                        continue;
+                    }
+                    MetaValue::MetaInlines(content)
+                },
                 "author" | "keywords" => {
                     let values = match val {
                         Value::Array(values) => values.as_slice(),
+                        Value::None => continue,
+                        _ if compat && key.as_ref() == "keywords" => continue,
                         _ => std::slice::from_ref(val),
                     };
+                    if values.is_empty() {
+                        continue;
+                    }
                     let mut list = Vec::new();
                     for val in values {
-                        list.push(MetaValue::MetaInlines(inlines(
-                            self.content(val.clone(), depth, pos)?,
-                            true,
-                        )));
+                        list.push(MetaValue::MetaInlines(self.inline_content(val.clone(), depth, pos)?));
                     }
                     MetaValue::MetaList(list)
-                }
+                },
                 _ => continue,
             };
-            self.meta
-                .0
+            self.document
                 .insert(weavon_core::shared::text_owned(key.to_string()), value);
         }
         Ok(())
@@ -662,7 +800,7 @@ impl<'a> Evaluator<'a, '_> {
         }
         let depth = depth - 1;
         let name = element.name.as_str();
-        if matches!(
+        if weavon_ast::is_name!(
             name,
             "emph"
                 | "strong"
@@ -677,6 +815,9 @@ impl<'a> Evaluator<'a, '_> {
             let mut flow = self.content(body, depth, pos)?;
             if matches!(flow.last(), Some(Item::Inline(Inline::SoftBreak))) {
                 flow.pop();
+                if flow.is_empty() {
+                    return Ok(flow);
+                }
             }
             return Ok(wrap(flow, |xs| style(name, xs)));
         }
@@ -687,7 +828,7 @@ impl<'a> Evaluator<'a, '_> {
         let name = element.name.as_str();
         let settings = self.settings.get(name).cloned();
         let defaults = settings.as_deref();
-        Ok(match name {
+        Ok(weavon_ast::match_name! { name,
             "parbreak" => Flow::from([Item::Paragraph]),
             "linebreak" => inline(Inline::LineBreak),
             "divider" | "line" => block(Block::HorizontalRule),
@@ -712,44 +853,39 @@ impl<'a> Evaluator<'a, '_> {
                 block(Block::header(
                     (level + offset) as i64,
                     Attr::default(),
-                    inlines(self.content(body(element), depth, pos)?, true),
+                    self.inline_content(body(element), depth, pos)?,
                 ))
-            }
+            },
             "title" => {
                 if !element.pos.is_empty() {
-                    let title = inlines(self.content(body(element), depth, pos)?, true);
+                    let title = self.inline_content(body(element), depth, pos)?;
                     self.meta.0.insert(
                         weavon_core::shared::text_from("title"),
                         MetaValue::MetaInlines(title),
                     );
                 }
                 Flow::new()
-            }
+            },
             "text" => self.text_element(element, defaults, depth, pos)?,
             "link" => self.link_element(element, depth, pos)?,
             "ref" => {
                 let supp = setting(element, defaults, "supplement").unwrap_or(Value::None);
                 inline(reference(
                     &self.text(&first(element), pos)?,
-                    inlines(self.content(supp, depth, pos)?, true),
+                    self.inline_content(supp, depth, pos)?,
                 ))
-            }
+            },
             "cite" => self.cite_element(element, defaults, pos)?,
             "bibliography" => self.bibliography_element(element, defaults, depth, pos)?,
             "raw" => {
-                let lang = setting(element, defaults, "lang")
-                    .map(|v| self.text(&v, pos))
-                    .transpose()?
+                let lang = self.setting_text(element, defaults, "lang", pos)?
                     .unwrap_or_default();
                 let block = matches!(setting(element, defaults, "block"), Some(Value::Bool(true)));
                 Flow::from([raw(&lang, &self.text(&first(element), pos)?, block)])
-            }
+            },
             "quote" => self.quote_element(element, defaults, depth, pos)?,
-            "footnote" => inline(Inline::Note(finish(self.content(
-                body(element),
-                depth,
-                pos,
-            )?))),
+            "footnote" => inline(Inline::Note(self.block_content(
+                body(element), depth, pos)?)),
             "image" => self.image_element(element, defaults, depth, pos)?,
             "figure" => self.figure_element(element, defaults, depth, pos)?,
             "box" | "align" | "rotate" => self.box_element(element, defaults, depth, pos)?,
@@ -758,10 +894,10 @@ impl<'a> Evaluator<'a, '_> {
                 result.append(self.content(body(element), depth, pos)?);
                 result.push(Item::Paragraph);
                 result
-            }
+            },
             "columns" | "rect" | "circle" | "square" => {
                 self.columns_element(element, depth, pos)?
-            }
+            },
             "lower" | "upper" => self.case_element(element, depth, pos)?,
             "label" => inline(Inline::span(
                 Attr::new(self.text(&first(element), pos)?, vec![], vec![]),
@@ -773,7 +909,7 @@ impl<'a> Evaluator<'a, '_> {
                 block(Block::Table(Box::new(
                     self.table(element, cols, align, depth, pos)?,
                 )))
-            }
+            },
             "list" | "enum" => self.list_element(element, defaults, depth, pos)?,
             "terms" => self.terms_element(element, depth, pos)?,
             "pad" | "place" | "par" => self.content(body(element), depth, pos)?,

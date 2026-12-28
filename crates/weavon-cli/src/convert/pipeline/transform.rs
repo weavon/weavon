@@ -100,6 +100,10 @@ pub(super) fn set_writer_options(
 
 /// Runs the JSON filters, the Lua filters and `--citeproc` in the order of
 /// the command line.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the filters get the plan of the run, both option sets and the facts of the envelope"
+)]
 pub(super) fn run_filters(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -107,6 +111,7 @@ pub(super) fn run_filters(
     reader_options: &mut ReaderOptions,
     writer_options: &WriterOptions,
     has_lua_filter: bool,
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<Pandoc> {
     let Job {
@@ -127,7 +132,10 @@ pub(super) fn run_filters(
     // Pandoc gives a format without default extensions (`json`, `native`,
     // `docbook`) and `gfm` (I-CLI-54) the extension `auto_identifiers` in
     // Lua-visible reader options. The filters see it; the reader has run.
-    if weavon::default_extensions(&from_spec.name).is_empty() || from_spec.name == FormatId::Gfm {
+    if !formats::is_lua_script(&from_spec.name)
+        && (weavon::default_extensions(&from_spec.name).is_empty()
+            || from_spec.name == FormatId::Gfm)
+    {
         reader_options.extensions.enable(Extension::AutoIdentifiers);
     }
     let reader_options: &ReaderOptions = reader_options;
@@ -137,7 +145,10 @@ pub(super) fn run_filters(
     // `tests/data/lua-options.json`). Allocated only when a Lua filter runs.
     let lua_writer_options = has_lua_filter.then(|| {
         let mut options = writer_options.clone();
-        if weavon::default_extensions(&to_spec.name).is_empty() || to_spec.name == FormatId::Gfm {
+        if !formats::is_lua_script(&to_spec.name)
+            && (weavon::default_extensions(&to_spec.name).is_empty()
+                || to_spec.name == FormatId::Gfm)
+        {
             options.extensions.enable(Extension::AutoIdentifiers);
         }
         if settings.number_offset == [0, 0, 0, 0, 0, 0] {
@@ -145,7 +156,7 @@ pub(super) fn run_filters(
         }
         options
     });
-    apply_filters(
+    scan_filters(
         settings,
         data_dir,
         &to_spec.name,
@@ -153,6 +164,7 @@ pub(super) fn run_filters(
         doc,
         reader_options,
         lua_writer_options.as_ref().unwrap_or(writer_options),
+        facts,
         context,
     )
 }
@@ -166,9 +178,38 @@ pub(crate) fn apply_filters(
     data_dir: &str,
     format: &weavon::Text,
     citeproc_from: &str,
+    doc: Pandoc,
+    reader_options: &ReaderOptions,
+    writer_options: &WriterOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    scan_filters(
+        settings,
+        data_dir,
+        format,
+        citeproc_from,
+        doc,
+        reader_options,
+        writer_options,
+        None,
+        context,
+    )
+}
+
+/// Runs the filters, and adds each file that `--citeproc` reads to `facts`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a filter gets the arguments of `apply_filters` and the facts of the envelope"
+)]
+fn scan_filters(
+    settings: &Settings,
+    data_dir: &str,
+    format: &weavon::Text,
+    citeproc_from: &str,
     mut doc: Pandoc,
     reader_options: &ReaderOptions,
     writer_options: &WriterOptions,
+    mut facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<Pandoc> {
     for filter in &settings.filters {
@@ -204,7 +245,15 @@ pub(crate) fn apply_filters(
                 doc
             }
             Filter::Citeproc => {
-                run_citeproc(&mut doc, settings, reader_options, citeproc_from, context)?;
+                let facts = facts.as_deref_mut();
+                run_citeproc(
+                    &mut doc,
+                    settings,
+                    reader_options,
+                    citeproc_from,
+                    facts,
+                    context,
+                )?;
                 doc
             }
         };

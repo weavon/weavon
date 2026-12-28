@@ -2,8 +2,13 @@
 //! Each reader gives the properties of one object through [`Properties`],
 //! and the functions here make the message fields from them.
 
+use std::borrow::Cow;
+
+use weavon_plugin_kit::work::Kept;
+use weavon_plugin_sdk::Failure;
+
 use crate::model::{Body, Mail, RecipientKind, Recipients, clean, mailbox};
-use crate::{MailError, date, strings};
+use crate::{date, strings};
 
 /// The property types of MS-OXCDATA that the readers use.
 pub(crate) mod kind {
@@ -53,13 +58,13 @@ pub(crate) mod id {
 }
 
 pub(crate) trait Properties {
-    fn string(&self, id: u16) -> Result<Option<String>, MailError>;
-    fn binary(&self, id: u16) -> Result<Option<Vec<u8>>, MailError>;
+    fn string(&self, id: u16) -> Result<Option<String>, Failure>;
+    fn binary(&self, id: u16) -> Result<Option<Cow<'_, [u8]>>, Failure>;
     fn long(&self, id: u16) -> Option<u32>;
     /// Returns the time property `id`, in 100-nanosecond ticks since 1601.
     fn time(&self, id: u16) -> Option<u64>;
 
-    fn first_string(&self, ids: &[u16]) -> Result<Option<String>, MailError> {
+    fn first_string(&self, ids: &[u16]) -> Result<Option<String>, Failure> {
         for &id in ids {
             if let Some(text) = self.string(id)? {
                 return Ok(Some(text));
@@ -75,10 +80,7 @@ pub(crate) fn codepage(message: &dyn Properties) -> Option<u32> {
         .or_else(|| message.long(id::MESSAGE_CODEPAGE))
 }
 
-pub(crate) fn message(
-    message: &dyn Properties,
-    recipients: &Recipients,
-) -> Result<Mail, MailError> {
+pub(crate) fn message(message: &dyn Properties, recipients: &Recipients) -> Result<Mail, Failure> {
     let sender_name = message.first_string(&[id::SENDER_NAME, id::SENT_REPRESENTING_NAME])?;
     let sender_address = message.first_string(&[
         id::SENDER_SMTP,
@@ -105,12 +107,12 @@ pub(crate) fn message(
             .and_then(date::from_filetime),
         message_id: message.string(id::INTERNET_MESSAGE_ID)?,
         body: body(message)?,
-        attachments: Vec::new(),
+        attachments: Kept::default(),
     })
 }
 
 /// The HTML body is binary in the code page of the message, or a string.
-fn body(message: &dyn Properties) -> Result<Body, MailError> {
+fn body(message: &dyn Properties) -> Result<Body, Failure> {
     if let Some(text) = message.string(id::BODY)? {
         return Ok(Body::Text(text));
     }
@@ -123,7 +125,7 @@ fn body(message: &dyn Properties) -> Result<Body, MailError> {
 
 pub(crate) fn recipient(
     recipient: &dyn Properties,
-) -> Result<Option<(RecipientKind, String)>, MailError> {
+) -> Result<Option<(RecipientKind, String)>, Failure> {
     let kind = recipient
         .long(id::RECIPIENT_TYPE)
         .map_or(Some(RecipientKind::To), RecipientKind::from_mapi);
@@ -132,7 +134,7 @@ pub(crate) fn recipient(
     Ok(kind.zip(mailbox(name, address)))
 }
 
-pub(crate) fn attachment_name(attachment: &dyn Properties) -> Result<Option<String>, MailError> {
+pub(crate) fn attachment_name(attachment: &dyn Properties) -> Result<Option<String>, Failure> {
     attachment.first_string(&[
         id::ATTACH_LONG_FILENAME,
         id::ATTACH_FILENAME,

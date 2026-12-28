@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 
 use super::model::ChartError;
+use crate::gather::Gather as _;
+use crate::texts::Quoted;
 
 pub(crate) const MAX_DEPTH: usize = 64;
 
@@ -67,11 +69,11 @@ impl Val {
                 f64::INFINITY
             });
         }
-        text.parse().ok()
+        weavon_data::parse_f64(text)
     }
 
     pub(crate) fn as_bool(&self) -> Option<bool> {
-        match self.as_text()?.trim().to_ascii_lowercase().as_str() {
+        weavon_ast::match_name! { self.as_text()?.trim().to_ascii_lowercase().as_str(),
             "true" | "yes" | "on" => Some(true),
             "false" | "no" | "off" => Some(false),
             _ => None,
@@ -80,9 +82,11 @@ impl Val {
 }
 
 fn too_deep() -> ChartError {
-    ChartError::limit(format!(
-        "The chart block nests more than {MAX_DEPTH} levels"
-    ))
+    chart_err!(
+        Limit,
+        "The chart block nests more than {} levels",
+        MAX_DEPTH
+    )
 }
 
 #[derive(Default)]
@@ -94,9 +98,11 @@ struct Entries {
 impl Entries {
     fn push(&mut self, key: String, value: Val) -> Result<(), ChartError> {
         if !self.keys.insert(key.clone()) {
-            return Err(ChartError::parse(format!(
-                "The key {key:?} occurs twice in one mapping"
-            )));
+            return Err(chart_err!(
+                Parse,
+                "The key {} occurs twice in one mapping",
+                Quoted(&key)
+            ));
         }
         self.list.push((key, value));
         Ok(())
@@ -110,11 +116,13 @@ impl Entries {
 pub(crate) fn from_json(text: &str, max_values: usize) -> Result<Val, ChartError> {
     let tape = JsonTape::parse_with_max_values(text.as_bytes(), max_values).map_err(|error| {
         if error.is_too_deep() || error.is_too_many_values() {
-            ChartError::limit(format!(
-                "The JSON of the chart is larger than a limit ({error})"
-            ))
+            chart_err!(
+                Limit,
+                "The JSON of the chart is larger than a limit ({})",
+                error
+            )
         } else {
-            ChartError::parse(format!("The chart is not valid JSON ({error})"))
+            chart_err!(Parse, "The chart is not valid JSON ({})", error)
         }
     })?;
     json_value(tape.root(), 1)
@@ -131,7 +139,7 @@ fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
             value
                 .items()
                 .map(|item| json_value(item, depth + 1))
-                .collect::<Result<_, _>>()?,
+                .try_gather()?,
         ),
         JsonKind::Object => {
             let mut entries = Entries::default();
@@ -155,14 +163,15 @@ pub(crate) fn from_yaml(text: &str, max_values: usize) -> Result<Val, ChartError
         budget,
     };
     let Some(first) = parser.lines.first() else {
-        return Err(ChartError::parse("The chart block is empty"));
+        return Err(chart_err!(Parse, "The chart block is empty"));
     };
     let value = parser.block(first.indent, 1)?;
     match parser.lines.get(parser.at) {
-        Some(line) => Err(ChartError::parse(format!(
+        Some(line) => Err(chart_err!(
+            Parse,
             "Line {} of the chart block has an indentation that does not fit",
             line.number
-        ))),
+        )),
         None => Ok(value),
     }
 }
@@ -175,10 +184,11 @@ struct Budget {
 impl Budget {
     fn take(&mut self) -> Result<(), ChartError> {
         self.left = self.left.checked_sub(1).ok_or_else(|| {
-            ChartError::limit(format!(
+            chart_err!(
+                Limit,
                 "The chart block has more than {} lines and values",
                 self.limit
-            ))
+            )
         })?;
         Ok(())
     }
@@ -292,10 +302,11 @@ fn lines(text: &str, budget: &mut Budget) -> Result<Vec<Line>, ChartError> {
             continue;
         }
         if indent.contains('\t') {
-            return Err(ChartError::parse(format!(
+            return Err(chart_err!(
+                Parse,
                 "Line {} of the chart block has a tab in its indentation",
                 index + 1
-            )));
+            ));
         }
         budget.take()?;
         let mut content = content.to_owned();
@@ -387,9 +398,11 @@ impl Parser {
                 .then(|| split_key(&line.text))
                 .flatten();
             let Some((key, rest)) = pair else {
-                return Err(ChartError::parse(format!(
-                    "Line {number} of the chart block is not a key and a value"
-                )));
+                return Err(chart_err!(
+                    Parse,
+                    "Line {} of the chart block is not a key and a value",
+                    number
+                ));
             };
             let key = key_text(key)?;
             let rest = rest.to_owned();
@@ -501,9 +514,11 @@ impl<'t> Cursor<'t> {
         self.skip_space();
         match self.rest() {
             "" => Ok(()),
-            rest => Err(ChartError::parse(format!(
-                "The chart block has unexpected text {rest:?}"
-            ))),
+            rest => Err(chart_err!(
+                Parse,
+                "The chart block has unexpected text {}",
+                Quoted(rest)
+            )),
         }
     }
 
@@ -514,10 +529,12 @@ impl<'t> Cursor<'t> {
                 self.bump(ch);
                 Ok(())
             }
-            _ => Err(ChartError::parse(format!(
-                "The chart block has no {wanted:?} before {:?}",
-                self.rest()
-            ))),
+            _ => Err(chart_err!(
+                Parse,
+                "The chart block has no {} before {}",
+                format_args!("{wanted:?}"),
+                Quoted(self.rest())
+            )),
         }
     }
 
@@ -546,7 +563,7 @@ impl<'t> Cursor<'t> {
                     loop {
                         let key = match self.flow(depth + 1, Stop::Key, budget)? {
                             Val::Plain(key) | Val::Text(key) => key,
-                            _ => return Err(ChartError::parse("A flow mapping has an empty key")),
+                            _ => return Err(chart_err!(Parse, "A flow mapping has an empty key")),
                         };
                         self.expect(':')?;
                         let value = self.flow(depth + 1, Stop::Item, budget)?;
@@ -580,9 +597,11 @@ impl<'t> Cursor<'t> {
             self.bump(',');
             return Ok(self.empty(closing));
         }
-        Err(ChartError::parse(format!(
-            "A flow collection of the chart block does not end with {closing:?}"
-        )))
+        Err(chart_err!(
+            Parse,
+            "A flow collection of the chart block does not end with {}",
+            format_args!("{closing:?}")
+        ))
     }
 
     fn plain(&mut self, stop: Stop) -> Val {
@@ -594,7 +613,7 @@ impl<'t> Cursor<'t> {
         };
         let text = rest.get(..end).unwrap_or_default().trim();
         self.at += end;
-        if text.is_empty() || matches!(text, "~" | "null" | "Null" | "NULL") {
+        if text.is_empty() || weavon_ast::is_name!(text, "~" | "null" | "Null" | "NULL") {
             Val::Null
         } else {
             Val::Plain(text.to_owned())
@@ -602,7 +621,7 @@ impl<'t> Cursor<'t> {
     }
 
     fn quoted(&mut self) -> Result<String, ChartError> {
-        let unclosed = || ChartError::parse("A quoted text of the chart block does not end");
+        let unclosed = || chart_err!(Parse, "A quoted text of the chart block does not end");
         let quote = self.peek().ok_or_else(unclosed)?;
         self.bump(quote);
         let mut out = String::new();
@@ -635,9 +654,11 @@ impl<'t> Cursor<'t> {
                         'r' => out.push('\r'),
                         'u' => out.push(unicode_escape(&mut chars)?),
                         other => {
-                            return Err(ChartError::parse(format!(
-                                "A quoted text of the chart block has the unknown escape \\{other}"
-                            )));
+                            return Err(chart_err!(
+                                Parse,
+                                "A quoted text of the chart block has the unknown escape \\{}",
+                                other
+                            ));
                         }
                     }
                 }
@@ -654,14 +675,15 @@ fn hex4(chars: &mut std::str::CharIndices<'_>) -> Result<u32, ChartError> {
         Ok(code) if digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
             Ok(code)
         }
-        _ => Err(ChartError::parse(
-            "A \\u escape of the chart block has no four hex digits",
+        _ => Err(chart_err!(
+            Parse,
+            "A \\u escape of the chart block has no four hex digits"
         )),
     }
 }
 
 fn unicode_escape(chars: &mut std::str::CharIndices<'_>) -> Result<char, ChartError> {
-    let bad = || ChartError::parse("A \\u escape of the chart block is not a character");
+    let bad = || chart_err!(Parse, "A \\u escape of the chart block is not a character");
     let first = hex4(chars)?;
     let code = if (0xD800..0xDC00).contains(&first) {
         if !matches!(

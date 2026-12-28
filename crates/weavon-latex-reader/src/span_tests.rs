@@ -1,9 +1,9 @@
 //! Tests of the source spans of `Context::track_source_spans`.
 
-use weavon_ast::source::{NodePath, SourceMap, resolve};
+use weavon_ast::source::{NodePath, SpanTable, resolve};
 use weavon_core::{Context, ReaderOptions, Sources, default_extensions};
 
-fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SourceMap) {
+fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SpanTable) {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("latex");
     let mut context = Context::pure();
@@ -33,7 +33,7 @@ fn dump(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn span_text<'t>(map: &SourceMap, text: &'t str, path: &[u32]) -> Option<&'t str> {
+fn span_text<'t>(map: &SpanTable, text: &'t str, path: &[u32]) -> Option<&'t str> {
     map.get(&NodePath::from_indices(path.iter().copied()))?
         .slice(text)
 }
@@ -109,4 +109,28 @@ fn the_blocks_of_a_document_environment_keep_their_spans() {
         entries.contains(&r#"/1 Para "Text.""#.to_owned()),
         "{entries:?}"
     );
+}
+
+#[test]
+fn fast_run_dashes_at_end_of_cell_keep_full_source_span() {
+    for text in [
+        "\\begin{tabular}{l}\\a--\\end{tabular}",
+        "\\begin{tabular}{l}\\a---\\end{tabular}",
+    ] {
+        let expected_cell = &text["\\begin{tabular}{l}".len()..text.len() - "\\end{tabular}".len()];
+        let (_, map) = read(text, true);
+        assert!(
+            map.invalid_spans(text).is_empty(),
+            "{:?}",
+            map.invalid_spans(text)
+        );
+        let cell_spans: Vec<_> = map
+            .iter()
+            .filter_map(|(_, entry)| entry.span.slice(text))
+            .collect();
+        assert!(
+            cell_spans.contains(&expected_cell),
+            "expected span {expected_cell:?} in {cell_spans:?} for {text:?}"
+        );
+    }
 }

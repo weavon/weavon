@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use weavon_layout::{Doc, hsep, literal};
+use weavon_layout::{hsep, literal};
 use weavon_templates::{Context, Template, Val};
 
 fn context() -> Context {
@@ -37,7 +37,7 @@ fn run(source: String) {
         }
     };
     if let Ok(template) = Template::compile("main.txt", &source, 128, &mut load) {
-        let doc: Doc = template.clone().render(&context());
+        let doc = template.clone().render(&context());
         let _ = doc.render(Some(20));
         let _ = doc.render(None);
     }

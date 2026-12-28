@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use crate::scene::Transform;
 
 use super::flatten::Subpath;
-use super::stroke::{clip_segment_liang_barsky, clone_subpaths};
+use super::stroke::clip_segment_liang_barsky;
 
 /// Maximum loop iterations allowed inside [`apply_dash_pattern`].
 const MAX_DASH_ITERATIONS: usize = 131_072;
@@ -90,7 +90,7 @@ fn dash_clip_rect(
     reason = "the dash pattern needs the stroke geometry, the transform and the canvas size together"
 )]
 pub(super) fn apply_dash_pattern(
-    subpaths: &[Subpath],
+    subpaths: Vec<Subpath>,
     dash_array: &[f64],
     dash_offset: f64,
     hw: f64,
@@ -100,7 +100,7 @@ pub(super) fn apply_dash_pattern(
     height: u32,
 ) -> Vec<Subpath> {
     let (pattern, cycle, dev_scale) = match dashing(dash_array, full_xform) {
-        Dashing::Solid => return clone_subpaths(subpaths),
+        Dashing::Solid => return subpaths,
         Dashing::Hidden => return Vec::new(),
         Dashing::Dashed {
             pattern,
@@ -121,7 +121,7 @@ pub(super) fn apply_dash_pattern(
         out: Vec::new(),
         iterations: 0,
     };
-    for sp in subpaths {
+    for sp in &subpaths {
         if dasher.subpath(sp).is_break() {
             break;
         }
@@ -176,37 +176,17 @@ impl Dasher<'_> {
                 dash.skip(&mut self.out, raw_len * t0);
             }
 
-            let ax = if t0 == 0.0 {
-                p0.0
-            } else {
-                p0.0 + (p1.0 - p0.0) * t0
-            };
-            let ay = if t0 == 0.0 {
-                p0.1
-            } else {
-                p0.1 + (p1.1 - p0.1) * t0
-            };
-            let bx = if t1 == 1.0 {
-                p1.0
-            } else {
-                p0.0 + (p1.0 - p0.0) * t1
-            };
-            let by = if t1 == 1.0 {
-                p1.1
-            } else {
-                p0.1 + (p1.1 - p0.1) * t1
-            };
-            self.segment(&mut dash, (ax, ay), (bx, by))?;
+            let at = |t: f64| (p0.0 + (p1.0 - p0.0) * t, p0.1 + (p1.1 - p0.1) * t);
+            let a = if t0 == 0.0 { p0 } else { at(t0) };
+            let b = if t1 == 1.0 { p1 } else { at(t1) };
+            self.segment(&mut dash, a, b)?;
 
             if t1 < 1.0 {
                 dash.skip(&mut self.out, raw_len * (1.0 - t1));
             }
         }
-        if dash.drawing && dash.current.len() >= 2 && self.out.len() < MAX_DASH_SUBPATHS {
-            self.out.push(Subpath {
-                pts: dash.current,
-                closed: false,
-            });
+        if self.out.len() < MAX_DASH_SUBPATHS {
+            dash.flush(&mut self.out);
         }
         ControlFlow::Continue(())
     }
@@ -228,11 +208,8 @@ impl Dasher<'_> {
         while seg_len > 1e-12 {
             self.iterations += 1;
             if self.iterations > MAX_DASH_ITERATIONS || self.out.len() >= MAX_DASH_SUBPATHS {
-                if dash.drawing && dash.current.len() >= 2 && self.out.len() < MAX_DASH_SUBPATHS {
-                    self.out.push(Subpath {
-                        pts: std::mem::take(&mut dash.current),
-                        closed: false,
-                    });
+                if self.out.len() < MAX_DASH_SUBPATHS {
+                    dash.flush(&mut self.out);
                 }
                 return ControlFlow::Break(());
             }

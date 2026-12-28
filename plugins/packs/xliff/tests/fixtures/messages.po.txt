@@ -1,0 +1,28 @@
+meta title: shop 1.2
+para: German translation of the shop.<br>Copyright (C) 2026 The shop
+term: Project-Id-Version
+: plain: shop 1.2
+term: POT-Creation-Date
+: plain: 2026-05-04 10:00+0200
+term: Last-Translator
+: plain: Ana Ruiz <ana@shop.example>
+term: Language
+: plain: de
+term: MIME-Version
+: plain: 1.0
+term: Content-Type
+: plain: text/plain; charset=UTF-8
+term: Plural-Forms
+: plain: nplurals=2; plural=(n != 1);
+term: Messages
+: plain: 5
+term: Translated messages
+: plain: 3
+th: Context | Source | Translation | State | Notes | References
+td:  | Buy | Kaufen |  | The label of a button. | `src/cart.c:12`, `src/order.c:40`
+td: `menu` | Order | Bestellen |  | Is this a verb? |
+td:  | %d item<br>%d items | %d Artikel<br>%d Artikel | fuzzy | Previous source `%d thing`<br>`c-format` | `src/cart.c:80`
+td:  | The first line.<br>The "second" line with a tab and a backslash \. | Die erste Zeile.<br>Die "zweite" Zeile mit einem Tab und AB. |  |  |
+td:  | Not yet |  |  |  |
+td:  | Old | Alt | obsolete |  |
+td:  | Older | Älter | obsolete | Previous source `Older one` |

@@ -1,19 +1,22 @@
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
 use weavon_core::LogMessage;
-use weavon_layout::{Doc, blankline, chomp, cr, empty, hcat, hsep, literal, vcat, vsep};
+use weavon_layout::{Sink, Tape, chomp, doc_to_tape, tape_to_doc};
 
 use super::Renderer;
-use super::blocks::{Captioned, Place};
+use super::blocks::{Captioned, Place, Vcat};
 
 impl Renderer<'_> {
-    pub(super) fn table(
+    pub(super) fn table_into(
         &mut self,
         table: &Table,
         list: super::blocks::ListDepth,
         level: usize,
-    ) -> Doc {
+        out: &mut Sink,
+    ) {
         if level > 1 {
-            return empty();
+            return;
         }
         if level == 1
             && table
@@ -29,9 +32,8 @@ impl Renderer<'_> {
                 .chain(&table.foot.rows)
                 .flat_map(|row| &row.cells)
                 .any(|cell| {
-                    cell.content
-                        .iter()
-                        .any(|block| matches!(block, Block::Table(_)))
+                    is_complex(cell)
+                        && (!self.options.native_features || cell.content.iter().any(is_table))
                 })
         {
             self.messages
@@ -65,25 +67,25 @@ impl Renderer<'_> {
         if let Some(first) = percentages.iter_mut().flatten().next() {
             *first = first.saturating_add(remaining);
         }
-        let columns = table
-            .col_specs
-            .iter()
-            .zip(percentages)
-            .map(|(column, percent)| {
-                let align = alignment(column.align);
-                match percent {
-                    Some(percent) => weavon_data::wrap_i64(align, percent, "%"),
-                    None => align.to_owned(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        let mut attributes = String::new();
+        let mut columns = String::new();
+        for (index, (column, percent)) in table.col_specs.iter().zip(percentages).enumerate() {
+            if index > 0 {
+                columns.push(',');
+            }
+            columns.push_str(alignment(column.align));
+            if let Some(percent) = percent {
+                columns.push_str(&weavon_data::i64_str(percent));
+                columns.push('%');
+            }
+        }
+        let mut attributes = String::from("[");
         let width_percent = (width * 100.0).floor() as i64;
         if width_percent > 0 {
-            attributes.push_str(&weavon_data::wrap_i64("width=\"", width_percent, "%\","));
+            attributes.push_str("width=\"");
+            attributes.push_str(&weavon_data::i64_str(width_percent));
+            attributes.push_str("%\",");
         }
-        attributes.push_str(&weavon_data::concat3("cols=\"", &columns, "\","));
+        weavon_data::push3(&mut attributes, "cols=\"", &columns, "\",");
         let header = !table.head.rows.is_empty();
         let footer = !table.foot.rows.is_empty();
         if header || footer {
@@ -92,40 +94,42 @@ impl Renderer<'_> {
                 (true, false) => "header",
                 _ => "footer",
             };
-            attributes.push_str(&weavon_data::concat3("options=\"", options, "\","));
+            weavon_data::push3(&mut attributes, "options=\"", options, "\",");
         }
-        let marker = if level == 0 { '|' } else { '!' };
-        let fence = weavon_data::concat2((marker).encode_utf8(&mut [0; 4]), "===");
-        let mut output = vec![
-            self.caption(&table.caption, level, Captioned::Table),
-            literal(weavon_data::concat3("[", &attributes, "]")),
-            literal(&fence),
-        ];
+        attributes.push(']');
+        let fence = if level == 0 { "|===" } else { "!===" };
+        let mut v = Vcat(false);
+        let s = v.begin(out);
+        self.caption_into(&table.caption, level, Captioned::Table, out);
+        v.end(out, s);
+        v.text(out, &attributes);
+        v.text(out, fence);
+
         let mut head_rows = self.table_rows(
             table,
             &table.head.rows.iter().collect::<Vec<_>>(),
             list,
             level,
-            marker,
             Section::Head,
+            out,
         );
         let head_row = if head_rows.is_empty() {
             None
         } else {
-            Some(head_rows.remove(0))
+            Some(head_rows.remove_at(0))
         };
         let mut body_rows = head_rows;
         for body in &table.bodies {
             let rows = body.head.iter().chain(&body.body).collect::<Vec<_>>();
-            body_rows.extend(self.table_rows(table, &rows, list, level, marker, Section::Body));
+            body_rows.extend(self.table_rows(table, &rows, list, level, Section::Body, out));
         }
         let mut foot_rows = self.table_rows(
             table,
             &table.foot.rows.iter().collect::<Vec<_>>(),
             list,
             level,
-            marker,
             Section::Foot,
+            out,
         );
         let foot_row = foot_rows.pop();
         body_rows.extend(foot_rows);
@@ -134,23 +138,40 @@ impl Renderer<'_> {
                 .iter()
                 .chain(&body_rows)
                 .chain(&foot_row)
-                .any(|row| row.offset() > columns)
+                .any(|row| tape_to_doc(row).offset() > columns)
         });
         if let Some(row) = head_row {
-            output.push(row);
+            let s = v.begin(out);
+            out.append(&row);
+            v.end(out, s);
+            out.recycle(row);
         }
         if !body_rows.is_empty() {
-            output.push(if is_wide {
-                vsep(body_rows)
-            } else {
-                vcat(body_rows)
-            });
+            let s = v.begin(out);
+            let mut any_body = false;
+            for row in body_rows {
+                if !row.is_empty() {
+                    if any_body {
+                        if is_wide {
+                            out.blankline();
+                        } else {
+                            out.cr();
+                        }
+                    }
+                    out.append(&row);
+                    any_body = true;
+                }
+                out.recycle(row);
+            }
+            v.end(out, s);
         }
         if let Some(row) = foot_row {
-            output.push(row);
+            let s = v.begin(out);
+            out.append(&row);
+            v.end(out, s);
+            out.recycle(row);
         }
-        output.push(literal(fence));
-        vcat(output)
+        v.text(out, fence);
     }
 
     fn table_rows(
@@ -159,12 +180,13 @@ impl Renderer<'_> {
         rows: &[&Row],
         list: super::blocks::ListDepth,
         level: usize,
-        marker: char,
         section: Section,
-    ) -> Vec<Doc> {
+        out: &mut Sink,
+    ) -> Vec<Tape> {
+        let marker = if level == 0 { '|' } else { '!' };
         let rows = visible_rows(rows, table.col_specs.len(), section);
         rows.iter()
-            .map(|row| self.row(row, list, level, marker))
+            .map(|row| self.row(row, list, level, marker, out))
             .collect()
     }
 
@@ -174,38 +196,47 @@ impl Renderer<'_> {
         list: super::blocks::ListDepth,
         level: usize,
         marker: char,
-    ) -> Doc {
-        let mut rendered = Vec::with_capacity(cells.len());
-        for cell in cells {
+        out: &mut Sink,
+    ) -> Tape {
+        out.begin();
+        for (index, cell) in cells.iter().enumerate() {
+            if index > 0 {
+                out.space();
+            }
             let rows = cell.rows;
             let cols = cell.cols;
             let (align, complex, content) = if let Some(cell) = cell.content {
-                let complex = !cell.content.is_empty()
-                    && !matches!(cell.content.as_slice(), [Block::Plain(_) | Block::Para(_)])
-                    && !(level > 0
-                        && cell
-                            .content
-                            .iter()
-                            .all(|block| matches!(block, Block::Table(_))));
-                (
-                    cell.align,
-                    complex,
-                    chomp(match cell.content.as_slice() {
-                        [Block::Plain(inlines) | Block::Para(inlines)] => {
-                            self.paragraph_block(inlines, Place::Inline, list, level + 1)
-                        }
-                        blocks => self.blocks(blocks, list, level + 1),
-                    }),
-                )
+                let dropped = level > 0
+                    && is_complex(cell)
+                    && (!self.options.native_features || cell.content.iter().all(is_table));
+                let complex = is_complex(cell) && !dropped;
+                out.begin();
+                match cell.content.as_slice() {
+                    [Block::Plain(inlines) | Block::Para(inlines)] => {
+                        self.paragraph_block_into(inlines, Place::Inline, list, level + 1, out);
+                    }
+                    _ if dropped => {}
+                    blocks => self.blocks_into(blocks, list, level + 1, out),
+                }
+                let raw = out.end();
+                let chomped = if raw.is_empty() {
+                    raw
+                } else {
+                    let doc = chomp(tape_to_doc(&raw));
+                    out.recycle(raw);
+                    doc_to_tape(&doc).unwrap_or_default()
+                };
+                (cell.align, complex, chomped)
             } else {
-                (Alignment::AlignDefault, false, empty())
+                (Alignment::AlignDefault, false, Tape::default())
             };
             let mut prefix = String::new();
             if cols > 1 {
-                prefix.push_str(&cols.to_string());
+                prefix.push_str(&weavon_data::usize_str(cols));
             }
             if rows > 1 {
-                prefix.push_str(&weavon_data::prefix_u64(".", (rows) as u64));
+                prefix.push('.');
+                prefix.push_str(&weavon_data::usize_str(rows));
             }
             if cols > 1 || rows > 1 {
                 prefix.push('+');
@@ -215,15 +246,38 @@ impl Renderer<'_> {
                 prefix.push('a');
             }
             prefix.push(marker);
-            let cell_doc = if complex {
-                hcat([literal(prefix), cr(), content, blankline()])
+            let skipped = content.is_empty() && cell.content.is_some_and(is_skipped);
+            out.text(&prefix);
+            if complex && !skipped {
+                out.cr();
+                out.append(&content);
+                out.blankline();
             } else {
-                hcat([literal(prefix), content])
-            };
-            rendered.push(cell_doc);
+                out.append(&content);
+            }
+            out.recycle(content);
         }
-        hsep(rendered)
+        out.end()
     }
+}
+
+fn is_complex(cell: &Cell) -> bool {
+    !matches!(
+        cell.content.as_slice(),
+        [] | [Block::Plain(_) | Block::Para(_)]
+    )
+}
+
+/// In a cell with blocks, Pandoc ends the line after an empty list or paragraph,
+/// but not after a raw block or a figure.
+fn is_skipped(cell: &Cell) -> bool {
+    cell.content
+        .iter()
+        .all(|block| matches!(block, Block::RawBlock(_) | Block::Figure(_)))
+}
+
+const fn is_table(block: &Block) -> bool {
+    matches!(block, Block::Table(_))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -263,7 +317,7 @@ fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec
             cols = cols.saturating_add(span);
         }
         let visible = !cells.is_empty() || occupied.iter().all(|until| *until <= index);
-        count[index + 1] = count[index] + usize::from(visible);
+        *count.at_mut(index + 1) = count.copy_at(index) + usize::from(visible);
         if visible {
             placed.push((index, cells));
         }
@@ -276,7 +330,7 @@ fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec
     for (row, (original, cells)) in placed.into_iter().enumerate() {
         let mut result = Vec::new();
         let mut col = 0;
-        let conts = std::mem::take(&mut pending[row]);
+        let conts = std::mem::take(pending.at_mut(row));
         if cells.is_empty() {
             for _ in 0..width {
                 result.push(Placement {
@@ -290,18 +344,19 @@ fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec
                 fill_gaps(&mut result, &mut spans, &conts, &mut col, start, row);
                 let cols = cell.col_span.max(1) as usize;
                 let raw_rows = cell.row_span.max(1) as usize;
-                let dropped = (clamped_end - original) - (count[clamped_end] - count[original]);
+                let dropped = (clamped_end - original)
+                    - (count.copy_at(clamped_end) - count.copy_at(original));
                 let adjusted = raw_rows.saturating_sub(dropped).max(1);
                 let (emitted_rows, active_until) =
                     if section == Section::Head && row == 0 && total > 1 && adjusted > 1 {
-                        pending[1].push((start, cols, adjusted - 1));
+                        pending.at_mut(1).push((start, cols, adjusted - 1));
                         (1, 1)
                     } else if section == Section::Foot
                         && row < last
                         && total > 1
                         && row.saturating_add(adjusted) > last
                     {
-                        pending[last].push((start, cols, 1));
+                        pending.at_mut(last).push((start, cols, 1));
                         (adjusted.saturating_sub(1).max(1), last)
                     } else {
                         (adjusted, row.saturating_add(adjusted))

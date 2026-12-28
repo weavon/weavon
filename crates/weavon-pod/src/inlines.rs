@@ -1,7 +1,11 @@
+use crate::{BoxError, CrateResult as Result};
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Target};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::{auto_identifier, named_entity, stringify};
-use weavon_core::{Error, Extensions, Result};
+use weavon_core::{Error, Extensions};
 
+use crate::trace::InlineTrace;
 use crate::{class, depth_error};
 
 #[derive(Clone, Copy)]
@@ -20,7 +24,7 @@ struct Span {
 
 // Scan each angle run once. A multi-angle opener can fall back to a single
 // angle when the rest of the paragraph has no matching multi-angle close.
-fn delimiters(text: &str) -> Vec<(usize, Option<Span>)> {
+fn delimiters(text: &str) -> Matches {
     let first = scan_delimiters(text, None);
     if first
         .iter()
@@ -30,9 +34,6 @@ fn delimiters(text: &str) -> Vec<(usize, Option<Span>)> {
     } else {
         first
     }
-    .into_iter()
-    .map(|(start, span, _)| (start, span))
-    .collect()
 }
 
 type Matches = Vec<(usize, Option<Span>, usize)>;
@@ -51,7 +52,7 @@ fn scan_delimiters(text: &str, first: Option<&Matches>) -> Matches {
                 end += 1;
             }
             let width = if let Some(first) = first {
-                let (_, span, width) = first[spans.len()];
+                let (_, span, width) = first.copy_at(spans.len());
                 if span.is_some() { width } else { 1 }
             } else if bytes
                 .get(end)
@@ -87,7 +88,8 @@ fn scan_delimiters(text: &str, first: Option<&Matches>) -> Matches {
             }
             while let Some((index, open)) = stack.last() {
                 if open.width > end - pos
-                    || (open.width > 1 && (pos <= open.padding_end || !horizontal(bytes[pos - 1])))
+                    || (open.width > 1
+                        && (pos <= open.padding_end || !horizontal(bytes.copy_at(pos - 1))))
                 {
                     break;
                 }
@@ -144,6 +146,7 @@ impl Parts {
 
 struct Frame {
     code: u8,
+    start: usize,
     span: Span,
     parts: Parts,
     label: Option<Parts>,
@@ -154,9 +157,10 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(code: u8, span: Span) -> Self {
+    fn new(code: u8, start: usize, span: Span) -> Self {
         Self {
             code,
+            start,
             span,
             parts: Parts::default(),
             label: None,
@@ -198,7 +202,7 @@ impl Frame {
 pub(super) enum InlineError {
     Unclosed,
     UrlSpace(usize),
-    Parse(Error),
+    Parse(BoxError),
 }
 
 fn check_code(code: u8) -> std::result::Result<(), InlineError> {
@@ -212,21 +216,23 @@ fn check_code(code: u8) -> std::result::Result<(), InlineError> {
     }
 }
 
-fn unknown_code(code: u8) -> Error {
-    Error::Parse(weavon_core::shared::text_owned(format!(
-        "unknown Pod formatting code {}",
+fn unknown_code(code: u8) -> BoxError {
+    Error::Parse(weavon_core::shared::text_owned(weavon_ast::join_text!(
+        "unknown Pod formatting code ",
         char::from(code)
     )))
+    .into()
 }
 
 pub(super) fn parse(
     text: &str,
     limit: usize,
     extensions: Extensions,
+    mut trace: Option<InlineTrace<'_>>,
 ) -> std::result::Result<Vec<Inline>, InlineError> {
-    let spans = delimiters(text);
-    let mut spans = spans.into_iter().peekable();
+    let mut spans = delimiters(text).into_iter().peekable();
     let mut frames = vec![Frame::new(
+        0,
         0,
         Span {
             body: 0,
@@ -249,11 +255,14 @@ pub(super) fn parse(
                 return Err(InlineError::UrlSpace(space));
             }
             pos = frame.span.end;
+            if let Some(trace) = &mut trace {
+                trace.close(frame.code, (frame.start, pos));
+            }
             let output = build(frame, extensions).map_err(InlineError::Parse)?;
             parent.output().append(output);
             continue;
         }
-        if let Some(&(start, span)) = spans.peek()
+        if let Some(&(start, span, _)) = spans.peek()
             && pos == start
         {
             spans.next();
@@ -261,7 +270,7 @@ pub(super) fn parse(
             check_code(code)?;
             let Some(mut span) = span.filter(|span| span.end <= frame.span.close) else {
                 // An unclosed code can still contain an unknown code.
-                for (start, _) in spans {
+                for (start, ..) in spans {
                     check_code(text.as_bytes().get(start).copied().unwrap_or(0))?;
                 }
                 return Err(InlineError::Unclosed);
@@ -282,7 +291,10 @@ pub(super) fn parse(
                     span.close = span.body + start.trim_end_matches([' ', '\t']).len();
                 }
             }
-            let mut child = Frame::new(code, span);
+            let mut child = Frame::new(code, start, span);
+            if let Some(trace) = &mut trace {
+                trace.open();
+            }
             if code == b'L' && span.body == pos + 2 {
                 child.target_start = Some(span.body);
             }
@@ -331,7 +343,7 @@ fn build(frame: Frame, extensions: Extensions) -> Result<Parts> {
         b'E' => {
             let mut output = Parts::default();
             let name = stringify(&parts.0);
-            let value = entity(&name).unwrap_or_else(|| format!("E<{name}>"));
+            let value = entity(&name).unwrap_or_else(|| weavon_ast::join_text!("E<", name, ">"));
             output.text(&value);
             return Ok(output);
         }
@@ -342,7 +354,7 @@ fn build(frame: Frame, extensions: Extensions) -> Result<Parts> {
 }
 
 fn entity(text: &str) -> Option<String> {
-    match text {
+    weavon_ast::match_name! { text,
         "sol" => return Some("/".into()),
         "verbar" => return Some("|".into()),
         "lchevron" => return Some("«".into()),
@@ -364,7 +376,7 @@ fn entity(text: &str) -> Option<String> {
         return Some(value.unwrap_or(char::REPLACEMENT_CHARACTER).to_string());
     }
     if text.len() <= 31 {
-        return named_entity(&format!("{text};")).map(str::to_owned);
+        return named_entity(&weavon_ast::join_text!(text, ";")).map(str::to_owned);
     }
     None
 }
@@ -384,7 +396,7 @@ fn uri_scheme(parts: &[Inline]) -> bool {
 
 fn has_url_prefix(text: &str) -> bool {
     text.split_once(':').is_some_and(|(scheme, rest)| {
-        !scheme.is_empty() && scheme.chars().all(char::is_alphanumeric) && !rest.starts_with(':')
+        !scheme.is_empty() && scheme.chars().all(is_haskell_alphanum) && !rest.starts_with(':')
     })
 }
 
@@ -395,48 +407,40 @@ fn link(
     extensions: Extensions,
 ) -> Inline {
     let mut attr = Attr::default();
-    let target;
-    if let Some(mut section) = section {
-        strip_double_quotes(&mut section.0);
-        let manual_name = stringify(&manual.0);
-        if manual_name.is_empty() {
-            target = format!("#{}", auto_identifier(&section.0, extensions));
+    let mut attribute = |name: &str, value| {
+        attr.attributes
+            .push((weavon_core::shared::text_from(name), value))
+    };
+    let mut url = String::new();
+    let name = stringify(&manual.0);
+    let mut content = manual.0;
+    if let Some(Parts(mut section)) = section {
+        strip_double_quotes(&mut section);
+        if name.is_empty() {
+            url = weavon_ast::join_text!("#", auto_identifier(&section, extensions));
         } else {
-            target = String::new();
-            attr.attributes
-                .push((weavon_core::shared::text_from("manual"), manual_name));
+            attribute("manual", name);
         }
-        attr.attributes.push((
-            weavon_core::shared::text_from("section"),
-            stringify(&section.0),
-        ));
-        let label = label.map_or_else(
-            || {
-                let mut out = vec![Inline::Quoted(QuoteType::DoubleQuote, section.0)];
-                if !manual.0.is_empty() {
-                    out.extend([
-                        Inline::Space,
-                        Inline::Str(weavon_core::shared::text_from("in")),
-                        Inline::Space,
-                    ]);
-                    out.extend(manual.0);
-                }
-                out
-            },
-            |parts| parts.0,
+        attribute("section", stringify(&section));
+        let manual = std::mem::replace(
+            &mut content,
+            vec![Inline::Quoted(QuoteType::DoubleQuote, section)],
         );
-        return Inline::link(attr, label, Target::new(target, ""));
-    }
-    if uri_scheme(&manual.0) {
-        target = (stringify(&manual.0)).into_string();
+        if !manual.is_empty() {
+            content.extend([
+                Inline::Space,
+                Inline::Str(weavon_core::shared::text_from("in")),
+                Inline::Space,
+            ]);
+            content.extend(manual);
+        }
+    } else if uri_scheme(&content) {
+        url = name.into_string();
     } else {
-        target = String::new();
-        attr.attributes.push((
-            weavon_core::shared::text_from("manual"),
-            stringify(&manual.0),
-        ));
+        attribute("manual", name);
     }
-    Inline::link(attr, label.unwrap_or(manual).0, Target::new(target, ""))
+    let content = label.map_or(content, |label| label.0);
+    Inline::link(attr, content, Target::new(url, ""))
 }
 
 fn strip_double_quotes(parts: &mut Vec<Inline>) {

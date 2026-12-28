@@ -7,8 +7,9 @@ use weavon_core::{Context, NativeHost};
 
 use crate::construct::Call;
 use crate::convert::without_system_access;
-use crate::filter::{BUSY, FilterEnvironment};
+use crate::filter::{BUSY, FilterEnvironment, borrow};
 use crate::peek::{Cx, Peek, PeekError};
+use crate::push;
 use crate::runtime::Mode;
 
 pub(crate) struct Host<'a, 'context> {
@@ -32,10 +33,7 @@ impl<'a, 'context> Host<'a, 'context> {
 
     #[inline(never)]
     fn context_dyn(&self, step: &mut dyn FnMut(&mut Context) -> Peek<()>) -> Peek<()> {
-        let mut context = self
-            .context
-            .try_borrow_mut()
-            .map_err(|_| PeekError::throw(BUSY.into()))?;
+        let mut context = borrow(self.context, BUSY)?;
         step(&mut context)
     }
 
@@ -63,7 +61,7 @@ impl<'a, 'context> Host<'a, 'context> {
         self.context_dyn(&mut |context| {
             let mode = self.environment.mode;
             let saved = (mode == Mode::Full && self.environment.sandbox)
-                .then(|| context.replace_host(Box::new(NativeHost)));
+                .then(|| context.replace_host(NativeHost.boxed()));
             let result = without_system_access(mode, context, |context| step(context));
             if let Some(saved) = saved {
                 context.replace_host(saved);
@@ -91,32 +89,40 @@ impl<'a, 'context> Host<'a, 'context> {
         if self.environment.mode == Mode::Full {
             Ok(())
         } else {
-            Err(PeekError::throw(format!(
-                "{name} needs the system functions of full mode"
+            Err(PeekError::throw(weavon_ast::join_text!(
+                name,
+                " needs the system functions of full mode"
             )))
         }
     }
 }
 
 pub(crate) fn call(host: &Host, module: &str, call: &Call) -> Peek<Vec<Value>> {
-    match module {
-        "mediabag" => crate::mediabag::call(host, call),
-        "log" => crate::log::call(host, call),
-        "zip" => crate::zip::call(host, call),
-        "filters" => crate::run_filter::call(host, call),
-        "state" => crate::state::call(host, call),
-        "template" => host
-            .system(|context| crate::template::file(call, context))
-            .map(|value| vec![value]),
-        "references" => crate::references::call(host, call),
-        other => Err(PeekError::throw(format!(
-            "internal error: unknown host module {other}"
+    let handler: fn(&Host, &Call) -> Peek<Vec<Value>> = weavon_ast::match_name! { module,
+        "mediabag" => crate::mediabag::call,
+        "log" => crate::log::call,
+        "zip" => crate::zip::call,
+        "filters" => crate::run_filter::call,
+        "state" => crate::state::call,
+        "template" => |host, call| {
+            host.system(|context| crate::template::file(call, context)).and_then(push::one)
+        },
+        "references" => crate::references::call,
+        other => return Err(PeekError::throw(weavon_ast::join_text!(
+            "internal error: unknown host module ",
+            other
         ))),
-    }
+    };
+    handler(host, call)
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn missing(module: &str, name: &str) -> PeekError {
-    PeekError::throw(format!("{module}.{name} is not implemented in Weavon"))
+    PeekError::throw(weavon_ast::join_text!(
+        module,
+        ".",
+        name,
+        " is not implemented in Weavon"
+    ))
 }

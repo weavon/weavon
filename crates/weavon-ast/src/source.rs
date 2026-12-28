@@ -2,7 +2,7 @@
 //!
 //! The AST types have no position fields, so their size, their `PartialEq`
 //! and their Pandoc JSON form stay the same. A reader that records positions
-//! puts them in a [`SourceMap`]: a side table from the [`NodePath`] of a node
+//! puts them in a [`SpanTable`]: a side table from the [`NodePath`] of a node
 //! to the [`SourceSpan`] of its source text.
 //!
 //! # Offsets
@@ -44,7 +44,9 @@
 //! kind, so a reader only says "I made a node of this kind from this text".
 //!
 //! A step that changes the finished tree, for example a filter, calls
-//! [`SourceMap::follow`] to move the entries to the changed tree.
+//! [`SpanTable::follow`] to move the entries to the changed tree.
+
+use crate::slicing::SliceExt as _;
 
 mod follow;
 mod recorder;
@@ -53,9 +55,35 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
+use crate::align::Budget;
 use crate::{Block, Caption, Cell, Inline};
 
 pub use recorder::{RecorderMark, SpanRecorder};
+
+const CHECK_INTERVAL: u32 = 256;
+
+struct Poll<'c> {
+    budget: Budget<'c>,
+    count: u32,
+}
+
+impl<'c> Poll<'c> {
+    fn new(steps: usize, check: &'c mut dyn FnMut() -> bool) -> Self {
+        Poll {
+            budget: Budget::new(steps, check),
+            count: 0,
+        }
+    }
+
+    fn keep_going(&mut self) -> bool {
+        self.count += 1;
+        if self.count < CHECK_INTERVAL {
+            return !self.budget.stopped();
+        }
+        self.count = 0;
+        self.budget.poll()
+    }
+}
 
 /// A range of bytes in the reader input. `end` is exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
@@ -427,7 +455,7 @@ impl LineIndex {
         let Some(range) = self.line_range(text, position.line as usize) else {
             return text.len();
         };
-        let row = &text[range.clone()];
+        let row = text.at(range.clone());
         let wanted = position.character as usize;
         let mut units = 0;
         for (index, c) in row.char_indices() {
@@ -696,18 +724,17 @@ impl<'a> NodeRef<'a> {
                 Block::DefinitionList(items) => items.iter().map(NodeRef::DefItem).collect(),
                 Block::Table(table) => {
                     let mut out = vec![NodeRef::Caption(&table.caption)];
-                    let rows = table
-                        .head
-                        .rows
-                        .iter()
-                        .chain(
-                            table
-                                .bodies
-                                .iter()
-                                .flat_map(|body| body.head.iter().chain(body.body.iter())),
-                        )
-                        .chain(table.foot.rows.iter());
-                    out.extend(rows.flat_map(|row| row.cells.iter().map(NodeRef::Cell)));
+                    let mut cells = |rows: &'a [crate::Row]| {
+                        for row in rows {
+                            out.extend(row.cells.iter().map(NodeRef::Cell));
+                        }
+                    };
+                    cells(&table.head.rows);
+                    for body in &table.bodies {
+                        cells(&body.head);
+                        cells(&body.body);
+                    }
+                    cells(&table.foot.rows);
                     out
                 }
                 Block::Figure(b) => {
@@ -777,6 +804,34 @@ pub fn resolve<'a>(blocks: &'a [Block], path: &NodePath) -> Option<NodeRef<'a>> 
     Some(node)
 }
 
+struct OrderedResolver<'a> {
+    parent: Vec<u32>,
+    levels: Vec<Vec<NodeRef<'a>>>,
+}
+
+impl<'a> OrderedResolver<'a> {
+    fn new(blocks: &'a [Block]) -> Self {
+        OrderedResolver {
+            parent: Vec::new(),
+            levels: vec![blocks.iter().map(NodeRef::Block).collect()],
+        }
+    }
+
+    fn resolve(&mut self, path: &NodePath) -> Option<NodeRef<'a>> {
+        let (last, parent) = path.indices().split_last()?;
+        let pairs = self.parent.iter().zip(parent);
+        let shared = pairs.take_while(|(a, b)| a == b).count();
+        self.parent.truncate(shared);
+        self.levels.truncate(shared + 1);
+        for &step in parent.iter().skip(shared) {
+            let children = self.levels.last()?.get(step as usize)?.children();
+            self.parent.push(step);
+            self.levels.push(children);
+        }
+        self.levels.last()?.get(*last as usize).copied()
+    }
+}
+
 /// Calls `visit` for each node of the blocks in document order, with its
 /// path. `visit` returns `false` to skip the children of a node.
 pub fn for_each_node<'a>(
@@ -802,7 +857,7 @@ fn visit_all<'a>(
     }
 }
 
-/// One entry of a [`SourceMap`].
+/// One entry of a [`SpanTable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SpanEntry {
     /// The kind of the node, to check the entry against a changed tree.
@@ -816,14 +871,14 @@ pub struct SpanEntry {
 /// An empty map allocates nothing. The map is a side table: it does not
 /// change the document or its JSON form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SourceMap {
+pub struct SpanTable {
     entries: BTreeMap<NodePath, SpanEntry>,
 }
 
-impl SourceMap {
+impl SpanTable {
     /// Makes an empty map.
     pub fn new() -> Self {
-        SourceMap::default()
+        SpanTable::default()
     }
 
     /// Returns `true` when the map has no entry.
@@ -889,13 +944,26 @@ impl SourceMap {
     /// Removes the entries whose path has no node in `blocks`, or a node of
     /// another kind. Returns the number of removed entries. The function
     /// keeps an entry when a node of the same kind moved to its path. After a
-    /// step that changes the tree, call [`SourceMap::follow`].
+    /// step that changes the tree, call [`SpanTable::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
-        let before = self.entries.len();
-        self.entries.retain(|path, entry| {
-            resolve(blocks, path).is_some_and(|node| entry.kind.matches(node.kind()))
-        });
-        before - self.entries.len()
+        let mut resolver = OrderedResolver::new(blocks);
+        let valid: Vec<bool> = (self.entries.iter())
+            .map(|(path, entry)| {
+                resolver
+                    .resolve(path)
+                    .is_some_and(|node| entry.kind.matches(node.kind()))
+            })
+            .collect();
+        let removed = valid.iter().filter(|valid| !**valid).count();
+        if removed > 0 {
+            // A second map needs less code than the removal of single entries.
+            for ((path, entry), valid) in std::mem::take(&mut self.entries).into_iter().zip(valid) {
+                if valid {
+                    self.entries.insert(path, entry);
+                }
+            }
+        }
+        removed
     }
 
     /// Returns the entries whose span is outside `text` or splits a UTF-8

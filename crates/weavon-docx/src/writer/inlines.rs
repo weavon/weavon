@@ -1,11 +1,13 @@
-use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Citation, Inline, MathType, QuoteType, Target};
+use weavon_core::LogMessage;
 use weavon_core::shared::stringify;
-use weavon_core::{LogMessage, Result};
 
 use super::styles::{Kind, Styles};
-use super::xml::{Xml, bookmark_end, size_error};
+use super::xml::{Arg, Xml, bookmark_end, size_error};
 use super::{CrossRef, Renderer};
 use crate::csl;
 
@@ -68,6 +70,19 @@ impl<'a> Run<'a> {
         Self {
             native_lang,
             ..self
+        }
+    }
+
+    pub(super) fn is_rtl(self) -> bool {
+        self.rtl != RtlMode::Off
+    }
+
+    pub(super) fn for_note(self) -> Self {
+        Self {
+            lang: self.lang,
+            rtl: self.rtl,
+            native_lang: self.native_lang,
+            ..Self::default()
         }
     }
 
@@ -139,20 +154,18 @@ impl<'a> Run<'a> {
             out.raw("<w:i />");
             out.raw("<w:iCs />");
         }
-        if self.marks & SMALL_CAPS != 0 {
-            out.raw("<w:smallCaps />");
-        }
-        if self.marks & STRIKE != 0 {
-            out.raw("<w:strike />");
-        }
-        if self.marks & MARK != 0 {
-            out.raw(r#"<w:highlight w:val="yellow" />"#);
-        }
-        if self.marks & UNDERLINE != 0 {
-            out.raw(r#"<w:u w:val="single" />"#);
+        for (mark, tag) in [
+            (SMALL_CAPS, "<w:smallCaps />"),
+            (STRIKE, "<w:strike />"),
+            (MARK, r#"<w:highlight w:val="yellow" />"#),
+            (UNDERLINE, r#"<w:u w:val="single" />"#),
+        ] {
+            if self.marks & mark != 0 {
+                out.raw(tag);
+            }
         }
         if let Some(vertical) = self.vertical {
-            let _ = write!(out, "<w:vertAlign w:val=\"{vertical}\" />");
+            out.fill("<w:vertAlign w:val=\"\0\" />", &[Arg::Raw(vertical)]);
         }
         if rtl {
             out.raw("<w:rtl />");
@@ -191,60 +204,42 @@ impl<'a> Run<'a> {
     /// In native RTL mode, strongly LTR words do not carry `<w:rtl />` so
     /// WordprocessingML bidi rules are respected while RTL words keep `<w:rtl />`.
     pub(super) fn text(self, out: &mut Xml, value: &str) {
-        if !self.native_lang || self.rtl == RtlMode::Off {
-            let emit_rtl = self.rtl != RtlMode::Off;
-            let mut start = 0;
-            let mut index = 0;
-            while index < value.len() {
-                let rest = &value[index..];
-                let end = rest
-                    .char_indices()
-                    .find(|(_, ch)| is_space(*ch) != rest.starts_with(is_space))
-                    .map_or(value.len(), |(offset, _)| index + offset);
-                if value[index..end]
-                    .chars()
-                    .any(|ch| is_east_asian(ch, self.native_lang))
-                {
-                    if start < index {
-                        self.text_run(out, &value[start..index], false, emit_rtl);
-                    }
-                    self.text_run(out, &value[index..end], true, emit_rtl);
-                    start = end;
-                }
-                index = end;
-            }
-            if start < value.len() || value.is_empty() {
-                self.text_run(out, &value[start..], false, emit_rtl);
-            }
-            return;
-        }
-
-        let default_rtl = self.rtl == RtlMode::Explicit;
+        let bidi_split = self.native_lang && self.rtl != RtlMode::Off;
+        let default_rtl = if bidi_split {
+            self.rtl == RtlMode::Explicit
+        } else {
+            self.rtl != RtlMode::Off
+        };
         let mut run_start = 0;
         let mut run_rtl: Option<bool> = None;
         let mut index = 0;
         while index < value.len() {
-            let rest = &value[index..];
+            let rest = value.at(index..);
+            let starts_space = rest.starts_with(is_space);
             let end = rest
                 .char_indices()
-                .find(|(_, ch)| is_space(*ch) != rest.starts_with(is_space))
+                .find(|(_, ch)| is_space(*ch) != starts_space)
                 .map_or(value.len(), |(offset, _)| index + offset);
-            let token = &value[index..end];
-            if token.chars().any(|ch| is_east_asian(ch, true)) {
+            let token = value.at(index..end);
+            if token.chars().any(|ch| is_east_asian(ch, self.native_lang)) {
                 if run_start < index {
                     self.text_run(
                         out,
-                        &value[run_start..index],
+                        value.at(run_start..index),
                         false,
                         run_rtl.unwrap_or(default_rtl),
                     );
                 }
-                self.text_run(out, token, true, token.chars().any(is_rtl_char));
+                let ea_rtl = if bidi_split {
+                    token.chars().any(is_rtl_char)
+                } else {
+                    default_rtl
+                };
+                self.text_run(out, token, true, ea_rtl);
                 run_start = end;
                 run_rtl = None;
-            } else {
-                let has_ltr = token.chars().any(is_strongly_ltr_char);
-                let token_rtl = if has_ltr {
+            } else if bidi_split {
+                let token_rtl = if token.chars().any(is_strongly_ltr_char) {
                     Some(false)
                 } else if token.chars().any(is_rtl_char) {
                     Some(true)
@@ -255,7 +250,7 @@ impl<'a> Run<'a> {
                     if let Some(cur) = run_rtl {
                         if cur != dir {
                             if run_start < index {
-                                self.text_run(out, &value[run_start..index], false, cur);
+                                self.text_run(out, value.at(run_start..index), false, cur);
                             }
                             run_start = index;
                             run_rtl = Some(dir);
@@ -270,7 +265,7 @@ impl<'a> Run<'a> {
         if run_start < value.len() || value.is_empty() {
             self.text_run(
                 out,
-                &value[run_start..],
+                value.at(run_start..),
                 false,
                 run_rtl.unwrap_or(default_rtl),
             );
@@ -324,7 +319,7 @@ impl Renderer<'_> {
                 }
                 let limit = self.budget.remaining();
                 let mut value = String::new();
-                for piece in &rest[..count] {
+                for piece in rest.at(..count) {
                     let text = piece.text().unwrap_or(" ");
                     if text.len() > limit.saturating_sub(value.len()) {
                         return Err(size_error());
@@ -337,13 +332,13 @@ impl Renderer<'_> {
                         Ok(())
                     })?;
                 }
-                rest = &rest[count..];
+                rest = rest.at(count..);
             } else {
                 if let (Piece::Inline(Inline::Span(mark)), Some(Piece::Inline(Inline::Span(note)))) =
                     (piece, tail.first())
                     && self.ranged_comment(out, mark, note, run, depth + 1)?
                 {
-                    rest = &tail[1..];
+                    rest = tail.at(1..);
                     self.budget.check()?;
                     continue;
                 }
@@ -461,7 +456,7 @@ impl Renderer<'_> {
                 return self.image(out, attr, children, target, run, depth);
             }
             Inline::Math(kind, tex) => self.math(out, *kind, tex, run, depth)?,
-            Inline::Note(blocks) => return self.note(out, blocks, depth),
+            Inline::Note(blocks) => return self.note(out, blocks, run, depth),
         }
         Ok(())
     }
@@ -478,9 +473,8 @@ impl Renderer<'_> {
             let saved = attr.get("field-key").and_then(|key| {
                 let shadow = &self.replay.as_ref()?.shadow;
                 shadow
-                    .live_fields
-                    .get(key)
-                    .or_else(|| shadow.zotero_fields.get(key))
+                    .live_field(key)
+                    .or_else(|| shadow.citation(key))
                     .cloned()
             });
             let fresh = self.field_instruction(attr);
@@ -589,17 +583,16 @@ impl Renderer<'_> {
         let bookmark = self.bookmark(out, &attr.id);
         out.raw("<w:hyperlink");
         if let Some(anchor) = target.url.strip_prefix('#') {
-            out.raw(" w:anchor=\"");
-            out.escaped(&self.bookmark_target(anchor));
-            out.raw("\"");
+            out.fill(
+                " w:anchor=\"\0\"",
+                &[Arg::Esc(&self.bookmark_target(anchor))],
+            );
         } else {
             let id = self.hyperlink_id(&target.url)?;
-            let _ = write!(out, " r:id=\"rId{id}\"");
+            out.fill(" r:id=\"rId\0\"", &[Arg::U64(id)]);
         }
         if !target.title.is_empty() {
-            out.raw(" w:tooltip=\"");
-            out.escaped(&target.title);
-            out.raw("\"");
+            out.fill(" w:tooltip=\"\0\"", &[Arg::Esc(&target.title)]);
         }
         out.raw(">");
         let content_start = out.len();
@@ -644,7 +637,7 @@ impl Renderer<'_> {
                 }
                 Err(message) => self
                     .context
-                    .report(LogMessage::CouldNotHighlight(message.into())),
+                    .report(LogMessage::CouldNotHighlight(message.into_text())),
             }
         }
         let run = run.styled(self.styles.id(Kind::Character, "VerbatimChar"));
@@ -673,9 +666,7 @@ impl Renderer<'_> {
         match weavon_math::to_omml(kind, tex, max_depth) {
             Ok(xml) => {
                 if kind == MathType::DisplayMath {
-                    out.raw(
-                        r#"<m:oMathPara><m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>"#,
-                    );
+                    out.raw_cold(crate::cold::MATH_PARA_OPEN);
                 }
                 out.raw(&xml);
                 if kind == MathType::DisplayMath {
@@ -684,8 +675,8 @@ impl Renderer<'_> {
             }
             Err(error) => {
                 self.context.report(LogMessage::CouldNotConvertTexMath(
-                    weavon_ast::Text::new(tex),
-                    error.detail(tex).into(),
+                    text_from(tex),
+                    error.detail(tex).into_text(),
                 ));
                 let delimiter = if kind == MathType::DisplayMath {
                     "$$"
@@ -734,7 +725,7 @@ fn is_east_asian_lang(lang: &str) -> bool {
 }
 
 fn is_bidi_or_cs_lang(lang: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         primary_lang_subtag(lang).to_ascii_lowercase().as_str(),
         "ar" | "he"
             | "iw"
@@ -789,7 +780,7 @@ fn is_strongly_ltr_char(ch: char) -> bool {
 }
 
 fn is_east_asian(ch: char, native: bool) -> bool {
-    // Matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s East Asian font-hint ranges so Hiragana, Katakana,
+    // Matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s East Asian font-hint ranges so Hiragana, Katakana,
     // CJK punctuation, and Hangul runs are not split differently from Pandoc
     // when using an identical `--reference-doc`.
     let pandoc_east_asian = matches!(

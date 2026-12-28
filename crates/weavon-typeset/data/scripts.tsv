@@ -1,0 +1,39 @@
+# The scripts of the warning about a missing glyph, with the name of the script, the
+# fonts that have it, the font pack, and the code points. A script with a font pack has
+# only the blocks that the pack fonts cover. The first row has precomposed syllables and
+# compatibility jamo, and the second row has jamo that did not compose to syllables. The
+# packs have only a small part of the rare CJK ideographs. The last row is for the other
+# characters.
+Korean (Hangul)	Nanum Gothic or a Korean font (Apple SD Gothic Neo / Malgun Gothic / Noto Sans KR)	cjk	3131-3163 3165-318E AC00-D7A3
+Korean (Hangul Jamo)	Nanum Gothic or a Korean font (Apple SD Gothic Neo / Malgun Gothic / Noto Sans KR)		1100-11FF 3164 A960-A97F D7B0-D7FF FFA0-FFDC
+Japanese (kana)	Kosugi or a Japanese font (Hiragino Sans / Meiryo / Noto Sans JP)	cjk	3041-3096 3099-30FF 31F0-31FF FF61-FF9F
+Chinese/Japanese (CJK)	Chocolate Classical Sans or a CJK font (PingFang / STHeiti / Microsoft YaHei / Noto Sans CJK)	cjk	2E80-2E99 2E9B-2EF3 2F00-2FD5 2FF0-303F 3105-312F 3190-31E3 3200-4DBF 4E00-9FFF F900-FA6D FE10-FE19 FE30-FE4F FF01-FF60 FFE0-FFE6 FFE8-FFEE
+rare CJK ideograph	Chocolate Classical Sans or a CJK font (PingFang / STHeiti / Microsoft YaHei / Noto Sans CJK)		FA70-FAD9 20000-3FFFF
+Arabic	Droid Naskh or an Arabic font (Geeza Pro / SF Arabic / Noto Sans Arabic)	arabic	600-6FF 750-77F 8A0-8FF FB50-FDFF FE70-FEFF
+Hebrew	a Hebrew font (Arial Hebrew / Noto Sans Hebrew)		590-5FF FB1D-FB4F
+Vietnamese	a Latin Extended font (Arimo / Noto Sans / Liberation Sans)		1EA0-1EF9 20AB
+Latin Extended	a Latin Extended font (Arimo / Noto Sans / Liberation Sans)		180-24F 300-36F 1E00-1E9F 1EFA-1EFF
+Greek	a Greek font (Arimo / Times New Roman / Noto Sans)		370-3FF 1F00-1FFF
+Cyrillic	a Cyrillic font (Arimo / Times New Roman / Noto Sans)		400-52F 2DE0-2DFF A640-A69F
+Devanagari	a Devanagari font (Kohinoor Devanagari / Noto Sans Devanagari)		900-97F A8E0-A8FF
+Bengali	a Bengali font (Kohinoor Bangla / Noto Sans Bengali)		980-9FF
+Gurmukhi	a Gurmukhi font (Mukta Mahee / Noto Sans Gurmukhi)		A00-A7F
+Gujarati	a Gujarati font (Kohinoor Gujarati / Noto Sans Gujarati)		A80-AFF
+Oriya	an Oriya font (Noto Sans Oriya)		B00-B7F
+Tamil	a Tamil font (Tamil Sangam MN / Noto Sans Tamil)		B80-BFF
+Telugu	a Telugu font (Kohinoor Telugu / Noto Sans Telugu)		C00-C7F
+Kannada	a Kannada font (Noto Sans Kannada)		C80-CFF
+Malayalam	a Malayalam font (Malayalam Sangam MN / Noto Sans Malayalam)		D00-D7F
+Sinhala	a Sinhala font (Sinhala Sangam MN / Noto Sans Sinhala)		D80-DFF
+Thai	a Thai font (Thonburi / Noto Sans Thai)		E00-E7F
+Lao	a Lao font (Lao Sangam MN / Noto Sans Lao)		E80-EFF
+Tibetan	a Tibetan font (Kailasa / Noto Serif Tibetan)		F00-FFF
+Myanmar	a Myanmar font (Noto Sans Myanmar)		1000-109F A9E0-A9FF AA60-AA7F
+Khmer	a Khmer font (Khmer Sangam MN / Noto Sans Khmer)		1780-17FF 19E0-19FF
+Georgian	a Georgian font (SF Georgian / Noto Sans Georgian)		10A0-10FF 1C90-1CBF 2D00-2D2F
+Armenian	an Armenian font (Noto Sans Armenian / Mshtakan)		530-58F FB13-FB17
+Ethiopic	an Ethiopic font (Kefa / Noto Sans Ethiopic)		1200-139F 2D80-2DDF AB00-AB2F
+math symbol	STIX Two Math (or Cambria Math / Latin Modern Math)	math	2200-22FF 27C0-27EF 2980-2AFF 1D400-1D7FF
+arrow or box-drawing symbol	a Unicode symbol font (Apple Symbols / DejaVu Sans / Noto Sans Symbols)		2190-21FF 2500-25FF 27F0-27FF 2900-297F
+emoji or pictograph	an emoji font (Noto Color Emoji / Segoe UI Emoji)		2600-27BF 1F000-1FAFF
+other script or Unicode symbol	a Unicode font covering these code points		

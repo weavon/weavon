@@ -1,52 +1,59 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, str_from, text_from};
 
+use crate::CrateResult as Result;
+use crate::base64;
+use crate::place::{Place, field};
 use crate::schema::{
-    NumberFormat, Object, array, budget_error, charge, decoding, encode, invalid, metadata, object,
-    text, validate_text,
+    Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
+    is_text, metadata, object, text,
 };
-use weavon_archive::media::{
-    base64_decode_lenient, decode_percent_bytes, extension_for_mime, sha1_hex,
-};
+use weavon_archive::media::{decode_percent_bytes, extension_for_mime, sha1_hex};
 use weavon_ast::{
-    Attr, Block, Format, Inline, Meta, MetaValue, Pandoc, Target, Text,
+    Attr, Block, Format, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text,
     json::{JsonKind, JsonValue, parse_value},
+    source::{NodeKind, NodePath, SourceSpan, SpanTable},
     walk::walk_inlines_mut,
 };
-use weavon_core::{
-    Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOptions, Result, Sources,
-};
+use weavon_core::{Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOptions, Sources};
 
-fn required<'a>(map: &Object<'a>, key: &str) -> Result<JsonValue<'a>> {
-    map.get(key).copied().ok_or_else(invalid)
+type Decoded<T> = std::result::Result<T, Fault>;
+
+fn required<'a, T>(
+    map: JsonValue<'a>,
+    key: &'static str,
+    decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
+) -> Decoded<T> {
+    map.lookup(key).and_then(decode).ok_or(Fault::Field(key))
 }
 
-fn optional<'a>(map: &Object<'a>, key: &str) -> Option<JsonValue<'a>> {
-    map.get(key)
-        .copied()
+fn optional<'a, T>(
+    map: JsonValue<'a>,
+    key: &'static str,
+    decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
+) -> Decoded<Option<T>> {
+    map.lookup(key)
         .filter(|value| value.kind() != JsonKind::Null)
-}
-
-fn optional_object<'a>(map: &Object<'a>, key: &str) -> Result<Object<'a>> {
-    optional(map, key)
-        .map(object)
+        .map(|value| decode(value).ok_or(Fault::Field(key)))
         .transpose()
-        .map(Option::unwrap_or_default)
 }
 
-fn as_string(value: JsonValue<'_>) -> Result<&str> {
-    value.as_str().ok_or_else(invalid)
+fn only_object(value: JsonValue<'_>) -> Option<JsonValue<'_>> {
+    (value.kind() == JsonKind::Object).then_some(value)
 }
 
-fn string<'a>(map: &Object<'a>, key: &str) -> Result<&'a str> {
-    as_string(required(map, key)?)
+fn string(value: JsonValue<'_>) -> Option<&str> {
+    value.as_str()
 }
 
-fn integer(value: JsonValue<'_>) -> Result<i64> {
-    crate::schema::integer(value).ok_or_else(invalid)
+fn push(attr: &mut Attr, key: &str, value: &str) {
+    attr.attributes.push((text_from(key), text_from(value)));
 }
 
-fn optional_count(map: &Object<'_>, key: &str) -> Result<Option<i64>> {
-    optional(map, key).map(integer).transpose()
+fn attr(id: &str, classes: &[&str]) -> Attr {
+    let classes = classes.iter().map(|class| text_from(class)).collect();
+    Attr::new(id, classes, Vec::new())
 }
 
 pub(crate) fn read(
@@ -54,6 +61,7 @@ pub(crate) fn read(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    crate::check_deadline(context)?;
     let size = sources
         .0
         .iter()
@@ -62,6 +70,7 @@ pub(crate) fn read(
     if size > context.limits.max_input_size {
         return Err(budget_error());
     }
+    let native = context.compat_mode().is_native();
     let mut source = sources.concat();
     source.push('\n');
     let tape = parse_value(&source, context.limits.max_nesting_depth).map_err(|error| {
@@ -70,40 +79,56 @@ pub(crate) fn read(
         } else {
             let message = error.to_string();
             if message == "Trailing garbage" {
-                invalid()
+                if native {
+                    decoding("The notebook has text after its JSON value")
+                } else {
+                    invalid()
+                }
             } else {
                 decoding(&message)
             }
         }
     })?;
     let root = tape.root();
-    let root = object(root).map_err(|_| {
-        decoding(&format!(
-            "Error in $: parsing Notebook failed, expected Object, but encountered {}",
+    let root = only_object(root).ok_or_else(|| {
+        decoding(&weavon_ast::join_text!(
+            "Error in $: parsing Notebook failed, expected Object, but encountered ",
             root.type_name()
         ))
     })?;
-    let version = optional(&root, "nbformat")
+    let version = root
+        .lookup("nbformat")
+        .filter(|value| value.kind() != JsonKind::Null)
         .map(|value| {
-            integer(value).map_err(|_| match value.kind() {
-                JsonKind::Number(source) => decoding(&format!(
-                    "Error in $.nbformat: parsing Int failed, value is either floating or will cause over or underflow {source}"
-                )),
-                _ => decoding(&format!(
-                    "Error in $.nbformat: parsing Int failed, expected Number, but encountered {}",
-                    value.type_name()
-                )),
+            integer(value).ok_or_else(|| match value.kind() {
+                JsonKind::Number(source) => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, value is either floating or will cause over or underflow ", source)),
+                _ => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, expected Number, but encountered ", value.type_name())),
             })
         })
         .transpose()?
         .unwrap_or_default();
     if version > 4 {
-        return Err(invalid());
+        return Err(if native {
+            decoding(&weavon_ast::join_text!(
+                "Weavon reads nbformat 4 and earlier, and the notebook has nbformat ",
+                version
+            ))
+        } else {
+            invalid()
+        });
     }
-    let minor = optional_count(&root, "nbformat_minor")?.unwrap_or_default();
-    let fields = optional_object(&root, "metadata")?;
+    let explain = |fault: Fault| fault.explain("The notebook", native);
+    let minor = optional(root, "nbformat_minor", integer)
+        .map_err(explain)?
+        .unwrap_or_default();
+    let fields = optional(root, "metadata", object)
+        .map_err(explain)?
+        .unwrap_or_default();
+    let mut markdown_options = options.clone();
+    markdown_options.standalone = false;
     let mut notebook = Notebook {
         options,
+        markdown_options,
         budget: usize::try_from(
             context
                 .limits
@@ -113,42 +138,64 @@ pub(crate) fn read(
         )
         .unwrap_or(usize::MAX),
         context,
+        spans: SpanTable::new(),
+    };
+    let place = if notebook.context.track_source_spans() {
+        Place::new(&source)
+    } else {
+        Place::default()
     };
     let language = fields
         .get("kernelspec")
         .and_then(|value| value.lookup("language"))
         .and_then(|value| value.as_str())
         .unwrap_or("python");
+    let mut places = place.get("cells").children();
     let cells = if version == 4 {
-        array(required(&root, "cells")?)?.collect::<Vec<_>>()
+        required(root, "cells", array)
+            .map_err(explain)?
+            .collect::<Vec<_>>()
     } else {
-        let worksheets = root
-            .get("worksheets")
-            .ok_or_else(|| decoding("Error in $: key \"worksheets\" not found"))?;
+        if root.lookup("worksheets").is_none() {
+            return Err(decoding("Error in $: key \"worksheets\" not found"));
+        }
         let mut cells = Vec::new();
-        for sheet in array(*worksheets)? {
-            cells.extend(array(required(&object(sheet)?, "cells")?)?);
+        places.clear();
+        for (_, sheet) in place.get("worksheets").children() {
+            places.extend(sheet.get("cells").children());
+        }
+        for sheet in required(root, "worksheets", array).map_err(explain)? {
+            let sheet = only_object(sheet).ok_or_else(|| explain(Fault::Field("worksheets")))?;
+            cells.extend(required(sheet, "cells", array).map_err(explain)?);
         }
         cells
     };
-    let mut meta = std::collections::BTreeMap::new();
+    let mut meta = OrderedMap::new();
     for (key, value) in fields {
-        meta.insert(key.into(), metadata(value, &mut notebook.budget)?);
+        meta.insert(
+            key.into_text(),
+            metadata(value, &mut notebook.budget, notebook.context)?,
+        );
     }
-    meta.insert(
-        "nbformat".into(),
-        MetaValue::MetaString(version.to_string().into()),
-    );
-    meta.insert(
-        "nbformat_minor".into(),
-        MetaValue::MetaString(minor.to_string().into()),
-    );
+    for (key, number) in [("nbformat", version), ("nbformat_minor", minor)] {
+        let number = MetaValue::MetaString(number.to_string().into_text());
+        meta.insert(key.into_text(), number);
+    }
+    meta.sort_keys();
+    let mut places = places.into_iter();
     let mut blocks = Vec::with_capacity(cells.len());
-    for cell in cells {
-        blocks.push(notebook.cell(&object(cell)?, language, version < 4)?);
+    for (number, cell) in (1_usize..).zip(cells) {
+        let place = places.next().unwrap_or_default().1;
+        let index = blocks.len();
+        let block = only_object(cell)
+            .ok_or(Fault::CellNotObject)
+            .and_then(|cell| notebook.cell(cell, (index, place), language, version < 4))
+            .map_err(|fault| fault.explain(&weavon_ast::join_text!("Cell ", number), native))?;
+        blocks.push(block);
     }
-    let mut doc_meta = std::collections::BTreeMap::new();
-    doc_meta.insert("jupyter".into(), MetaValue::MetaMap(meta));
+    *notebook.context.span_table_mut() = notebook.spans;
+    let mut doc_meta = OrderedMap::new();
+    doc_meta.insert("jupyter".into_text(), MetaValue::MetaMap(meta));
     Ok(Pandoc {
         meta: Meta(doc_meta),
         blocks,
@@ -157,71 +204,101 @@ pub(crate) fn read(
 
 struct Notebook<'a> {
     options: &'a ReaderOptions,
+    markdown_options: ReaderOptions,
     context: &'a mut Context,
     budget: usize,
+    spans: SpanTable,
 }
 
 impl Notebook<'_> {
+    fn mark(&mut self, path: &[usize], kind: NodeKind, range: std::ops::Range<usize>) {
+        if let Some(span) = SourceSpan::from_range(range).filter(|span| !span.is_empty()) {
+            let path = path.iter().map(|index| *index as u32);
+            self.spans.insert(NodePath::from_indices(path), kind, span);
+        }
+    }
+
+    fn mark_text(&mut self, path: &[usize], kind: NodeKind, place: Place<'_>, key: &str) {
+        self.mark(path, kind, place.get(key).pieces(0).all());
+    }
+
     fn attrs(&mut self, metadata: Object<'_>, strings: bool) -> Result<Vec<(Text, Text)>> {
         let mut out = Vec::new();
         for (key, value) in metadata {
+            crate::check_deadline(self.context)?;
             let text = if let Some(text) = value.as_str().filter(|_| strings) {
                 charge(&mut self.budget, 1 + text.len())?;
-                Text::new(text)
+                text_from(text)
             } else {
-                encode(value, NumberFormat::Compact, &mut self.budget)?.into()
+                encode(value, NumberFormat::Compact, &mut self.budget)?.into_text()
             };
-            out.push((key.into(), text));
+            out.push((key.into_text(), text));
         }
         Ok(out)
     }
 
-    fn cell(&mut self, cell: &Object<'_>, language: &str, legacy: bool) -> Result<Block> {
-        let kind = string(cell, "cell_type")?;
-        let id = optional(cell, "id")
-            .map(as_string)
-            .transpose()?
-            .unwrap_or_default();
+    fn cell(
+        &mut self,
+        cell: JsonValue<'_>,
+        (index, place): (usize, Place<'_>),
+        language: &str,
+        legacy: bool,
+    ) -> Decoded<Block> {
+        crate::check_deadline(self.context)?;
+        self.mark(&[index], NodeKind::Div, place.span());
+        let kind = required(cell, "cell_type", string)?;
+        let id = optional(cell, "id", string)?.unwrap_or_default();
         let metadata = if legacy {
-            optional_object(cell, "metadata")?
+            optional(cell, "metadata", object)?.unwrap_or_default()
         } else {
-            object(required(cell, "metadata")?)?
+            required(cell, "metadata", object)?
         };
-        let mut attr = Attr::new(id, vec!["cell".into(), kind.into()], Vec::new());
+        let mut attr = attr(id, &["cell", kind]);
+        let raw_markdown = self.options.extensions.contains(Extension::RawMarkdown);
         let blocks = match kind {
-            "markdown" if self.options.extensions.contains(Extension::RawMarkdown) => {
-                vec![Block::raw_block(
-                    Format("markdown".into()),
-                    text(required(cell, "source")?)?.into(),
-                )]
-            }
-            "markdown" | "heading" if kind == "markdown" || legacy => {
-                let mut source = text(required(cell, "source")?)?;
+            "markdown" | "heading"
+                if kind == "heading" && legacy || kind == "markdown" && !raw_markdown =>
+            {
+                let mut source = required(cell, "source", text)?;
+                let mut prefix = 0;
                 if kind == "heading" {
-                    let level = integer(required(cell, "level")?)?.clamp(1, 6) as usize;
-                    source = format!("{} {source}", "#".repeat(level));
-                    attr.classes[1] = "markdown".into();
+                    let level = required(cell, "level", integer)?.clamp(1, 6) as usize;
+                    source
+                        .to_mut()
+                        .insert_str(0, str_from("###### ", 6 - level));
+                    prefix = level + 1;
+                    *attr.classes.at_mut(1) = "markdown".into_text();
                 }
-                let mut options = self.options.clone();
-                options.standalone = false;
-                let mut blocks =
-                    weavon_markdown::read_markdown(&source, "", &options, self.context)?.blocks;
-                let attachments = optional_object(cell, "attachments")?;
-                let mut media: Result<()> = Ok(());
+                let mut blocks = weavon_markdown::read_markdown(
+                    &source,
+                    "",
+                    &self.markdown_options,
+                    self.context,
+                )?
+                .blocks;
+                let spans = std::mem::take(self.context.span_table_mut());
+                let pieces = place.get("source").pieces(prefix);
+                for (path, entry) in spans.iter() {
+                    let path = path.indices().iter().map(|part| *part as usize);
+                    let path: Vec<_> = std::iter::once(index).chain(path).collect();
+                    self.mark(&path, entry.kind, pieces.map(entry.span));
+                }
+                let attachments = optional(cell, "attachments", object)?.unwrap_or_default();
+                let mut media: Decoded<()> = Ok(());
                 let native = self.context.compat_mode().is_native();
-                let mut resolved = HashMap::<String, Text>::new();
+                let mut resolved = HashMap::<String, String>::new();
                 walk_inlines_mut(&mut blocks, |inline| {
                     if let Inline::Image(b) = inline
                         && let Some(name) = b.2.url.strip_prefix("attachment:")
                     {
                         if let Some(path) = resolved.get(name) {
-                            b.2.url = path.clone();
+                            b.2.url = text_from(path);
                             return;
                         }
                         let mut path = if attr.id.is_empty() {
-                            Text::new(name)
+                            name.to_owned()
                         } else {
-                            format!("{}-{name}", attr.id).into()
+                            weavon_ast::join_text!(attr.id, "-", name)
                         };
                         let name_decoded = decode_percent_bytes(name, name.len())
                             .and_then(|bytes| String::from_utf8(bytes).ok());
@@ -231,66 +308,88 @@ impl Notebook<'_> {
                             })
                         {
                             media = (|| {
-                                if let Some((mime, bytes)) = object(*bundle)?.into_iter().next() {
+                                let invalid = || Fault::Field("attachments");
+                                let bundle = object(*bundle).ok_or_else(invalid)?;
+                                if let Some((mime, bytes)) = bundle.into_iter().next() {
+                                    let content = text(bytes).ok_or_else(invalid)?;
                                     let content_path = native
                                         && (attr.id.is_empty()
-                                            || self.context.media.get(path.as_str()).is_some());
+                                            || self.context.media.get(&path).is_some());
                                     let target = (!content_path).then_some(path.as_str());
-                                    path = self.media(mime, bytes, target)?.into();
+                                    path = self.media(mime, content, target)?;
                                 }
                                 Ok(())
                             })();
                         }
-                        resolved.insert(name.to_owned(), path.clone());
-                        b.2.url = path;
+                        let url = text_from(&path);
+                        resolved.insert(name.to_owned(), path);
+                        b.2.url = url;
                     }
                 });
                 media?;
                 blocks
             }
             "code" => {
-                let source = text(required(cell, if legacy { "input" } else { "source" })?)?;
-                if let Some(count) = optional_count(
+                let key = if legacy { "input" } else { "source" };
+                let source = required(cell, key, text)?;
+                self.mark_text(&[index, 0], NodeKind::CodeBlock, place, key);
+                if let Some(count) = optional(
                     cell,
                     if legacy {
                         "prompt_number"
                     } else {
                         "execution_count"
                     },
+                    integer,
                 )? {
-                    attr.attributes
-                        .push(("execution_count".into(), count.to_string().into()));
+                    push(&mut attr, "execution_count", &count.to_string());
                 }
-                if legacy && let Some(raw) = cell.get("language") {
-                    attr.attributes
-                        .push(("language".into(), as_string(*raw)?.into()));
+                if legacy && cell.lookup("language").is_some() {
+                    let language = required(cell, "language", string)?;
+                    push(&mut attr, "language", language);
                 }
-                let code =
-                    Block::code_block(Attr::new("", vec![language.into()], vec![]), source.into());
+                let code = Block::code_block(self::attr("", &[language]), source.into_text());
                 let mut blocks = vec![code];
-                for output in array(required(cell, "outputs")?)? {
-                    blocks.push(self.output(&object(output)?, legacy)?);
+                let mut places = place.get("outputs").children().into_iter();
+                for output in required(cell, "outputs", array)? {
+                    let output = only_object(output).ok_or(Fault::Field("outputs"))?;
+                    let place = places.next().unwrap_or_default().1;
+                    let path = [index, blocks.len()];
+                    blocks.push(self.output(output, path, place, legacy)?);
                 }
                 blocks
             }
-            "raw" => {
-                let mime = ["raw_mimetype", "format"]
-                    .into_iter()
-                    .find_map(|key| metadata.get(key).and_then(|value| value.as_str()))
-                    .unwrap_or("ipynb");
+            "raw" | "markdown" => {
+                let mut format = kind;
+                if kind == "raw" {
+                    let mime = ["raw_mimetype", "format"]
+                        .into_iter()
+                        .find_map(|key| metadata.get(key).and_then(|value| value.as_str()))
+                        .unwrap_or("ipynb");
+                    format = raw_format(mime).unwrap_or(mime);
+                }
+                self.mark_text(&[index, 0], NodeKind::RawBlock, place, "source");
                 vec![Block::raw_block(
-                    Format(raw_format(mime).unwrap_or(mime).into()),
-                    text(required(cell, "source")?)?.into(),
+                    Format(format.into_text()),
+                    required(cell, "source", text)?.into_text(),
                 )]
             }
-            _ => return Err(invalid()),
+            _ => return Err(Fault::Field("cell_type")),
         };
         attr.attributes.extend(self.attrs(metadata, true)?);
         Ok(Block::div(attr, blocks))
     }
 
-    fn output(&mut self, output: &Object<'_>, legacy: bool) -> Result<Block> {
-        let kind = string(output, "output_type")?;
+    fn output(
+        &mut self,
+        output: JsonValue<'_>,
+        [cell, index]: [usize; 2],
+        place: Place<'_>,
+        legacy: bool,
+    ) -> Decoded<Block> {
+        crate::check_deadline(self.context)?;
+        self.mark(&[cell, index], NodeKind::Div, place.span());
+        let kind = required(output, "output_type", string)?;
         let kind = match (legacy, kind) {
             (true, "pyout") => "execute_result",
             (true, "pyerr") => "error",
@@ -299,82 +398,74 @@ impl Notebook<'_> {
         let all = self.options.ipynb_output == IpynbOutput::All
             || self.options.output_format.as_deref() == Some(FormatId::Ipynb.as_str());
         let none = self.options.ipynb_output == IpynbOutput::None;
-        let mut attr = Attr::new("", vec!["output".into(), kind.into()], vec![]);
-        let blocks = match kind {
+        let native = self.context.compat_mode().is_native();
+        let mut attr = attr("", &["output", kind]);
+        let blocks = weavon_ast::match_name! { kind,
             "stream" | "error" => {
                 let text = if kind == "stream" {
                     attr.classes
-                        .push(string(output, if legacy { "stream" } else { "name" })?.into());
-                    text(required(output, "text")?)?
+                        .push(required(output, if legacy { "stream" } else { "name" }, string)?.into_text());
+                    required(output, "text", text)?
                 } else {
-                    for key in ["ename", "evalue"] {
-                        attr.attributes
-                            .push((key.into(), string(output, key)?.into()));
+                    for &key in &["ename", "evalue"] {
+                        push(&mut attr, key, required(output, key, string)?);
                     }
                     let mut trace = String::new();
-                    for line in array(required(output, "traceback")?)? {
-                        trace.push_str(as_string(line)?);
+                    for line in required(output, "traceback", array)? {
+                        trace.push_str(line.as_str().ok_or(Fault::Field("traceback"))?);
                         trace.push('\n');
                     }
-                    trace
+                    trace.into()
                 };
                 if none {
                     vec![]
                 } else {
+                    let key = if kind == "stream" { "text" } else { "traceback" };
+                    self.mark_text(&[cell, index, 0], NodeKind::CodeBlock, place, key);
                     vec![Block::code_block(
                         Attr::default(),
                         if all {
-                            text.into()
+                            text.into_text()
                         } else {
-                            strip_terminal(&text).into()
+                            strip_terminal(text, native).into_text()
                         },
                     )]
                 }
-            }
+            },
             "execute_result" | "display_data" => {
                 if kind == "execute_result" {
-                    let count = required(
-                        output,
-                        if legacy {
-                            "prompt_number"
-                        } else {
-                            "execution_count"
-                        },
-                    )?;
+                    let key = if legacy {
+                        "prompt_number"
+                    } else {
+                        "execution_count"
+                    };
                     let count = if !legacy
                         && self.context.compat_mode().is_native()
-                        && count.kind() == JsonKind::Null
+                        && (output.lookup(key)).is_some_and(|count| count.kind() == JsonKind::Null)
                     {
-                        "null".into()
+                        "null".to_owned()
                     } else {
-                        integer(count)?.to_string().into()
+                        required(output, key, integer)?.to_string()
                     };
-                    attr.attributes.push(("execution_count".into(), count));
+                    push(&mut attr, "execution_count", &count);
                 }
                 let metadata = if legacy {
-                    optional_object(output, "metadata")?
+                    optional(output, "metadata", object)?.unwrap_or_default()
                 } else {
-                    object(required(output, "metadata")?)?
+                    required(output, "metadata", object)?
                 };
                 let mut data = if legacy {
-                    [
-                        ("text", "text/plain"),
-                        ("html", "text/html"),
-                        ("latex", "text/latex"),
-                        ("svg", "image/svg+xml"),
-                        ("png", "image/png"),
-                        ("jpeg", "image/jpeg"),
-                        ("json", "application/json"),
-                    ]
-                    .into_iter()
-                    .filter_map(|(key, mime)| output.get(key).map(|raw| (mime, *raw)))
-                    .collect()
+                    LEGACY_MIMES
+                        .into_iter()
+                        .filter_map(|(key, mime)| output.lookup(key).map(|raw| (mime, raw)))
+                        .collect()
                 } else {
-                    object(required(output, "data")?)?
+                    required(output, "data", object)?
                 };
+                let wrong_data = || Fault::Field("data");
                 for (mime, value) in &data {
-                    if !is_json(mime) {
-                        validate_text(*value)?;
+                    if !is_json(mime) && !is_text(*value) {
+                        return Err(wrong_data());
                     }
                 }
                 if none {
@@ -408,38 +499,56 @@ impl Notebook<'_> {
                     data.retain(|mime, _| Some(*mime) == best);
                 }
                 let mut blocks = Vec::new();
+                let places = if legacy { place } else { place.get("data") }.fields();
                 for (mime, raw) in data {
+                    let mut names = LEGACY_MIMES.iter().filter(|_| legacy);
+                    let key = names.find(|name| name.1 == mime).map_or(mime, |name| name.0);
+                    let place = field(&places, key);
+                    let at = [cell, index, blocks.len()];
+                    let mut source = place.pieces(0).all();
+                    if is_json(mime) {
+                        source = place.span();
+                        let code = encode(raw, NumberFormat::Compact, &mut self.budget)?;
+                        let block = Block::code_block(self::attr("", &["json"]), code.into_text());
+                        self.mark(&at, NodeKind::of_block(&block), source);
+                        blocks.push(block);
+                        continue;
+                    }
+                    let text = text(raw).ok_or_else(wrong_data)?;
                     let block = if mime == "application/pdf" || mime.starts_with("image/") {
-                        let path = self.media(mime, raw, None)?;
-                        let image_attr = self.attrs(optional_object(&metadata, mime)?, false)?;
+                        let path = self.media(mime, text, None)?;
+                        let image_attr = (metadata.get(mime).copied())
+                            .filter(|value| value.kind() != JsonKind::Null)
+                            .map(|value| object(value).ok_or(Fault::Field("metadata")))
+                            .transpose()?
+                            .unwrap_or_default();
+                        let image_attr = self.attrs(image_attr, false)?;
+                        let [cell, index, block] = at;
+                        self.mark(&[cell, index, block, 0], NodeKind::Image, source.clone());
                         Block::Para(vec![Inline::image(
                             Attr::new("", vec![], image_attr),
                             vec![],
                             Target::new(path, ""),
                         )])
                     } else if let Some(format) = raw_format(mime) {
-                        Block::raw_block(Format(format.into()), text(raw)?.into())
-                    } else if is_json(mime) {
-                        Block::code_block(
-                            Attr::new("", vec!["json".into()], vec![]),
-                            encode(raw, NumberFormat::Compact, &mut self.budget)?.into(),
-                        )
+                        Block::raw_block(Format(format.into_text()), text.into_text())
                     } else if mime == "text/plain" {
-                        Block::code_block(Attr::default(), text(raw)?.into())
+                        let text = if all { text } else { strip_terminal(text, native) };
+                        Block::code_block(Attr::default(), text.into_text())
                     } else {
                         continue;
                     };
+                    self.mark(&at, NodeKind::of_block(&block), source);
                     blocks.push(block);
                 }
                 blocks
-            }
-            _ => return Err(invalid()),
+            },
+            _ => return Err(Fault::Field("output_type")),
         };
         Ok(Block::div(attr, blocks))
     }
 
-    fn media(&mut self, mime: &str, raw: JsonValue<'_>, path: Option<&str>) -> Result<String> {
-        let text = text(raw)?;
+    fn media(&mut self, mime: &str, text: Cow<'_, str>, path: Option<&str>) -> Result<String> {
         let limit = usize::try_from(self.context.limits.max_resource_size)
             .unwrap_or(usize::MAX)
             .min(self.budget);
@@ -447,9 +556,9 @@ impl Notebook<'_> {
             if text.len() > limit {
                 return Err(budget_error());
             }
-            text.into_bytes()
+            text.into_owned().into_bytes()
         } else {
-            base64_decode_lenient(&text, limit).ok_or_else(budget_error)?
+            base64::decode_lenient(&text, limit).ok_or_else(budget_error)?
         };
         let path = path.map(str::to_owned).unwrap_or_else(|| {
             let mut name = sha1_hex(&bytes);
@@ -463,7 +572,7 @@ impl Notebook<'_> {
         self.context.media.insert(
             path.clone(),
             MediaItem {
-                mime_type: mime.into(),
+                mime_type: mime.into_text(),
                 contents: bytes,
             },
         );
@@ -471,12 +580,23 @@ impl Notebook<'_> {
     }
 }
 
+/// The MIME type of each output key before nbformat 4.
+const LEGACY_MIMES: [(&str, &str); 7] = [
+    ("text", "text/plain"),
+    ("html", "text/html"),
+    ("latex", "text/latex"),
+    ("svg", "image/svg+xml"),
+    ("png", "image/png"),
+    ("jpeg", "image/jpeg"),
+    ("json", "application/json"),
+];
+
 fn is_json(mime: &str) -> bool {
     mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))
 }
 
 fn raw_format(mime: &str) -> Option<&str> {
-    match mime {
+    weavon_ast::match_name! { mime,
         "text/html" => Some("html"),
         "text/latex" | "application/pdf" => Some("latex"),
         "text/markdown" => Some("markdown"),
@@ -498,18 +618,20 @@ fn rank(mime: &str, preferred: &str) -> Option<u8> {
     })
 }
 
-fn strip_terminal(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.next() == Some('[') {
-            match chars.find(|c| ('@'..='~').contains(c)) {
-                Some('m') => {}
-                _ => break,
-            }
-        } else {
-            out.push(c);
-        }
+/// Removes the color codes of a terminal. Pandoc removes the text from `ESC [`
+/// to the next `m`. Native mode removes one complete control sequence.
+fn strip_terminal(text: Cow<'_, str>, native: bool) -> Cow<'_, str> {
+    if !text.contains("\x1b[") {
+        return text;
     }
-    out
+    let mut out = String::with_capacity(text.len());
+    let mut rest = &*text;
+    while let Some((plain, code)) = rest.split_once("\x1b[") {
+        out.push_str(plain);
+        rest = code
+            .split_once(|c: char| c == 'm' || native && ('@'..='~').contains(&c))
+            .map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    out.into()
 }

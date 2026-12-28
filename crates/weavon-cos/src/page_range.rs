@@ -1,7 +1,8 @@
-use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::str::FromStr;
+
+use crate::map::CosSet;
 
 /// A list of 1-based page numbers and page spans, as in `5,1,3`, `2-4` or
 /// `8-`.
@@ -152,7 +153,7 @@ impl PageRange {
         if count == 0 {
             return Err(PageRangeError::Empty);
         }
-        let mut seen = BTreeSet::new();
+        let mut seen = CosSet::new();
         let mut indexes = Vec::new();
         for span in &self.0 {
             let last = span.last.map_or(count, NonZeroUsize::get);

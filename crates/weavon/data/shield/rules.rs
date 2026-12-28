@@ -3,7 +3,7 @@ rules! {
         "Invisible Unicode tag characters",
         "Remove the Unicode tag characters (U+E0000 to U+E007F) before a model reads the text.";
     UNI_BIDI = "SHIELD-UNI-BIDI", HiddenChannel, UnicodeSteganography,
-        "Bidirectional control characters",
+        "Text between bidirectional controls",
         "Remove the bidirectional override, embedding and isolate characters, or close each one on its line.";
     UNI_ZW = "SHIELD-UNI-ZW", HiddenChannel, UnicodeSteganography,
         "Zero-width and invisible filler characters",
@@ -92,4 +92,10 @@ rules! {
     INCOMPLETE = "SHIELD-INCOMPLETE", Incomplete, IncompleteInspection,
         "A part of the document",
         "Inspect the unread part by another method or raise the limit before a model reads the document.";
+    MAIL_HEADER = "SHIELD-MAIL-HEADER", Injection, MetadataOrCustomXml,
+        "A mail header that a mail program does not show",
+        "Remove the instruction from the header field.";
+    MAIL_PART = "SHIELD-MAIL-PART", Injection, HiddenComment,
+        "Mail text that a mail program does not show",
+        "Remove the part, or make each alternative of the message hold the same text.";
 }

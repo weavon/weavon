@@ -1,3 +1,5 @@
+mod reading_order;
+
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -7,6 +9,7 @@ use crate::incremental::IncrementalWriter;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::page_range::PageRange;
 use crate::pages::Page;
+use crate::sort::insert_all;
 use crate::text::text_string;
 use crate::xref::XrefEntry;
 
@@ -220,6 +223,55 @@ pub fn crop_pages(
         })?;
         Ok(("CropBox", rect.to_object()))
     })
+}
+
+/// Writes `doc` to `out` with an incremental update that puts the pages in
+/// the order of `order`. Each byte of the source stays unchanged.
+///
+/// The update writes the root node of the page tree with each page as its
+/// kid. In a tagged PDF, sibling tags follow the new page order when
+/// their page ranges permit it. Tags on the same page keep their order.
+/// A page under another node gets the root as its parent, and its
+/// dictionary gets the attributes that it inherits (ISO 32000-1, 7.7.3.4).
+///
+/// # Errors
+///
+/// [`CosError::Pages`] when `order` does not fit the document or names a
+/// page two times, [`CosError::Invalid`] when `order` leaves out a page,
+/// and the errors of [`CosDoc::pages`], [`IncrementalWriter::new`] and
+/// [`IncrementalWriter::write_to`].
+pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -> Result<()> {
+    let all = doc.pages()?;
+    let order = order.resolve(all.len())?;
+    if order.len() != all.len() {
+        return Err(CosError::Invalid("the page order leaves out a page"));
+    }
+    let catalog = doc.catalog()?;
+    let root = catalog
+        .get_ref(b"Pages")
+        .ok_or_else(|| CosError::malformed(0, "the catalog has no /Pages reference"))?;
+    let mut node = live_dict(doc, root)?
+        .ok_or_else(|| CosError::malformed(0, "the /Pages root is not a dictionary"))?;
+    node.insert(
+        "Kids",
+        Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).collect()),
+    );
+    node.insert("Count", Object::Int(all.len() as i64));
+    let mut writer = IncrementalWriter::new(doc)?;
+    writer.set_object(root, Object::Dict(node));
+    if let Some(tree) = catalog.get(b"StructTreeRoot") {
+        let ranks = insert_all(order.iter().enumerate().map(|(rank, &i)| (all[i].r, rank)));
+        reading_order::reorder(doc, &mut writer, tree, &ranks)?;
+    }
+    for page in all
+        .iter()
+        .filter(|page| page.dict.get_ref(b"Parent") != Some(root))
+    {
+        let mut dict = page.materialized();
+        dict.insert("Parent", Object::Ref(root));
+        writer.set_object(page.r, Object::Dict(dict));
+    }
+    writer.write_to(out)
 }
 
 /// Writes `doc` to `out` with an incremental update of its document

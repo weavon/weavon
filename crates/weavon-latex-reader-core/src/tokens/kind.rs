@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// One token kind. Compact and `Copy` with no heap allocations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,10 +118,12 @@ pub struct Tok {
     pub span: TextSpan,
     pub(super) payload: u32,
     /// The number of macro expansions that made this token. Source tokens have 0.
-    pub depth: u16,
+    pub depth: u8,
     pub(super) tag: KindTag,
-    /// A control sequence copied by `\let` before it had a macro definition.
+    /// A control sequence that `\let` copied when it had no macro definition. A
+    /// later definition does not apply to it.
     pub frozen: bool,
+    pub follows_branch: bool,
 }
 
 impl Tok {
@@ -132,6 +135,7 @@ impl Tok {
             depth: 0,
             tag,
             frozen: false,
+            follows_branch: false,
         }
     }
 
@@ -156,6 +160,18 @@ impl Tok {
         self.payload
     }
 
+    /// True for one character `ch` with no special meaning.
+    #[inline]
+    pub fn is_other(&self, ch: char) -> bool {
+        self.tag == KindTag::Other && self.payload == u32::from(ch)
+    }
+
+    /// True for the control symbol of `ch`.
+    #[inline]
+    pub fn is_symbol(&self, ch: char) -> bool {
+        self.tag == KindTag::Symbol && self.payload == u32::from(ch)
+    }
+
     #[inline]
     pub fn new(kind: Kind, span: TextSpan) -> Self {
         let (tag, payload) = kind.encode();
@@ -165,11 +181,12 @@ impl Tok {
             depth: 0,
             tag,
             frozen: false,
+            follows_branch: false,
         }
     }
 
     #[inline]
-    pub fn with_meta(kind: Kind, span: TextSpan, depth: u16, frozen: bool) -> Self {
+    pub fn with_meta(kind: Kind, span: TextSpan, depth: u8, frozen: bool) -> Self {
         let (tag, payload) = kind.encode();
         Self {
             span,
@@ -177,6 +194,7 @@ impl Tok {
             depth,
             tag,
             frozen,
+            follows_branch: false,
         }
     }
 
@@ -273,7 +291,7 @@ impl Tok {
             return false;
         }
         let text = pool.resolve(input, self.span);
-        text.as_bytes().first() == Some(&b'\\') && &text[1..] == name
+        text.as_bytes().first() == Some(&b'\\') && text.at(1..) == name
     }
 
     #[inline]
@@ -284,7 +302,7 @@ impl Tok {
             trim_end,
         } = self.kind()
         {
-            &text[trim_start as usize..text.len() - trim_end as usize]
+            text.at(trim_start as usize..text.len() - trim_end as usize)
         } else {
             text
         }

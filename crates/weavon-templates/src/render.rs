@@ -1,6 +1,8 @@
 //! The compiled form of a template, the pipes and the renderer
 //! (`Text.DocTemplates.Internal`).
 
+use weavon_ast::OrderedMap;
+use weavon_ast::slicing::EditExt as _;
 use weavon_layout::{
     Doc, cblock, chomp, lblock, literal, nest, nowrap, rblock, remove_final_newline, vfill,
 };
@@ -272,9 +274,9 @@ fn rendered_text(doc: &Doc) -> String {
 
 fn map_doc(val: Val, f: &dyn Fn(Doc) -> Doc) -> Val {
     match val {
-        Val::Simple(d) => Val::Simple(f(d)),
+        Val::Simple(d) => Val::from(f(d.0)),
         Val::Map(Context(m)) => {
-            let mut out = std::collections::BTreeMap::new();
+            let mut out = OrderedMap::default();
             for (k, v) in m {
                 out.insert(k, map_doc(v, f));
             }
@@ -326,8 +328,8 @@ fn to_roman(mut x: i64) -> Option<String> {
 
 fn to_pair(key: String, value: Val) -> Val {
     let mut m = Context::default();
-    m.0.insert("key".to_owned(), Val::Simple(literal(key)));
-    m.0.insert("value".to_owned(), value);
+    m.insert("key", Val::text(key));
+    m.insert("value", value);
     Val::Map(m)
 }
 
@@ -335,12 +337,12 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
     match pipe {
         Pipe::Length => {
             let len = match &val {
-                Val::Simple(d) => rendered_text(d).chars().count(),
+                Val::Simple(d) => d.render(None).chars().count(),
                 Val::Map(m) => m.0.len(),
                 Val::List(xs) => xs.len(),
                 Val::Bool(_) | Val::Null => 0,
             };
-            Val::Simple(literal(len.to_string()))
+            Val::from(literal(len.to_string()))
         }
         Pipe::Uppercase => map_doc(val, &|d| {
             d.map_text(&|s| s.chars().flat_map(char::to_uppercase).collect())
@@ -368,7 +370,7 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
         },
         Pipe::Rest => match val {
             Val::List(mut xs) if !xs.is_empty() => {
-                xs.remove(0);
+                xs.remove_at(0);
                 Val::List(xs)
             }
             other => other,
@@ -385,9 +387,7 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
                 xs.reverse();
                 Val::List(xs)
             }
-            Val::Simple(d) => {
-                Val::Simple(literal(rendered_text(&d).chars().rev().collect::<String>()))
-            }
+            Val::Simple(d) => Val::from(literal(d.render(None).chars().rev().collect::<String>())),
             other => other,
         },
         Pipe::Chomp => map_doc(val, &chomp),
@@ -408,7 +408,7 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
         Pipe::NoWrap => map_doc(val, &nowrap),
         Pipe::Block(align, width, left, right) => {
             let val = match val {
-                Val::Null => Val::Simple(Doc::default()),
+                Val::Null => Val::Simple(crate::Doc::default()),
                 other => other,
             };
             match val {
@@ -421,11 +421,11 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
                         }
                     };
                     let block = match align {
-                        Align::Left => lblock(*width, d),
-                        Align::Center => cblock(*width, d),
-                        Align::Right => rblock(*width, d),
+                        Align::Left => lblock(*width, d.0),
+                        Align::Center => cblock(*width, d.0),
+                        Align::Right => rblock(*width, d.0),
                     };
-                    Val::Simple(border(left) + block + border(right))
+                    Val::from(border(left) + block + border(right))
                 }
                 other => other,
             }
@@ -533,8 +533,8 @@ fn resolve(val: &Val, docs: &mut Vec<Doc>, budget: &mut RenderBudget) -> Option<
         }
         Val::Simple(d) if d.is_empty() => {}
         Val::Simple(d) => {
-            budget.charge_doc(d)?;
-            docs.push(remove_final_newline(d.clone()));
+            budget.charge_doc(&d.0)?;
+            docs.push(remove_final_newline(d.0.clone()));
         }
         Val::Map(_) | Val::Bool(true) => docs.push(literal("true")),
         Val::Bool(false) => docs.push(literal("false")),
@@ -624,23 +624,16 @@ fn render_node<'a>(
             render_node(node, scope, column, budget)?
         }
         Node::Iterate(branch) => render_loop(branch, scope, column, budget)?,
-        Node::Nested(inner) => {
-            let n = *column;
-            let inner = render_node(inner, scope, column, budget)?;
-            if !inner.is_empty() {
-                budget.charge(n)?;
-            }
-            nest(n, inner)
-        }
+        Node::Nested(inner) => render_nested(inner, scope, column, budget)?,
         Node::Partial(pipes, inner) => {
             let doc = render_node(inner, scope, column, budget)?;
             if pipes.is_empty() {
                 doc
             } else {
-                match apply_pipes(pipes, Val::Simple(doc)) {
+                match apply_pipes(pipes, Val::from(doc)) {
                     Val::Simple(d) => {
-                        budget.charge_doc(&d)?;
-                        d
+                        budget.charge_doc(&d.0)?;
+                        d.0
                     }
                     _ => Doc::default(),
                 }
@@ -655,6 +648,59 @@ fn render_node<'a>(
         }
         Node::Empty => Doc::default(),
     })
+}
+
+fn render_nested<'a>(
+    mut node: &'a Node,
+    scope: &Scope<'a>,
+    column: &mut usize,
+    budget: &mut RenderBudget,
+) -> Option<Doc> {
+    let mut open = Vec::new();
+    let (n, mut doc) = loop {
+        let n = *column;
+        let (head, next) = match node {
+            Node::Nested(next) => (None, next),
+            Node::Concat(items) => match items.split_last() {
+                Some((Node::Nested(next), start)) => {
+                    #[cfg(test)]
+                    crate::steps::step();
+                    budget.charge(std::mem::size_of::<Node>())?;
+                    let mut head = Doc::default();
+                    for node in start {
+                        head += render_node(node, scope, column, budget)?;
+                    }
+                    (Some(head), next)
+                }
+                _ => break (n, render_node(node, scope, column, budget)?),
+            },
+            _ => break (n, render_node(node, scope, column, budget)?),
+        };
+        #[cfg(test)]
+        crate::steps::step();
+        budget.charge(std::mem::size_of::<Node>())?;
+        open.push((n, head));
+        node = next;
+    };
+    doc = nest_at(n, doc, budget)?;
+    while let Some((n, head)) = open.pop() {
+        let template = match head {
+            Some(mut head) => {
+                head += doc;
+                head
+            }
+            None => doc,
+        };
+        doc = nest_at(n, template, budget)?;
+    }
+    Some(doc)
+}
+
+fn nest_at(n: usize, doc: Doc, budget: &mut RenderBudget) -> Option<Doc> {
+    if !doc.is_empty() {
+        budget.charge(n)?;
+    }
+    Some(nest(n, doc))
 }
 
 fn render_loop<'a>(

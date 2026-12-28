@@ -90,7 +90,7 @@ const latin1 = (bytes) => new TextDecoder("latin1").decode(bytes);
 test("version and sniffFormat", () => {
   const info = weavon.version();
   assert.match(info.version, /^\d+\.\d+\.\d+/);
-  assert.equal(info.pandoc_version, "3.14");
+  assert.equal(info.pandoc_version, "3.15");
   assert.ok(info.features.includes("pdf"));
   assert.equal(weavon.sniffFormat("# plain text"), null);
   assert.equal(weavon.sniffFormat("<!DOCTYPE html><html><body><p>x</p></body></html>"), "html");
@@ -135,7 +135,7 @@ test("PDF input converts to Markdown in native mode only", () => {
     weavon.convert({ input: pdf, to: "html" }),
     "<h1>Title</h1>\n<p>Hello <em>world</em> paragraph.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n",
   );
-  assert.throws(() => weavon.convert({ input: pdf, from: "pdf", to: "markdown", compat: "pandoc-3.14" }), (error) => {
+  assert.throws(() => weavon.convert({ input: pdf, from: "pdf", to: "markdown", compat: "pandoc-3.15" }), (error) => {
     assert.ok(error instanceof WeavonError);
     assert.equal(error.code, ResultCode.CONVERT);
     assert.equal(error.message, "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.");
@@ -294,18 +294,18 @@ test("the package imports only its own files and works from a copy", async () =>
       assert.ok(pkg.files.includes(target) || pkg.files.includes(published), `${file} imports ${specifier}, which is not a published file`);
     }
   }
-  // Copy the published files plus the packaged weavon_wasm.wasm, as `npm install` does,
-  // and verify `loadWeavon()` works with WEAVON_WASM_PATH unset.
   const dir = mkdtempSync(join(tmpdir(), "weavon-node-"));
-  const savedEnv = process.env.WEAVON_WASM_PATH;
+  const { WEAVON_WASM_PATH, WEAVON_NATIVE_PATH } = process.env;
   try {
-    for (const file of [...pkg.files.filter((entry) => !entry.includes("*")), "package.json"]) {
+    const copied = pkg.files.filter((entry) => !entry.includes("*") && entry !== "weavon_wasm.wasm");
+    for (const file of [...copied, "package.json"]) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       cpSync(new URL(file, packageDir), join(dir, file), { recursive: true });
     }
     const packagedWasm = join(dir, "weavon_wasm.wasm");
     cpSync(wasmPath, packagedWasm);
     delete process.env.WEAVON_WASM_PATH;
+    delete process.env.WEAVON_NATIVE_PATH;
     await import(pathToFileURL(join(dir, "src", "vite.mjs")).href);
     const installed = await import(pathToFileURL(join(dir, "index.mjs")).href);
     const copy = await installed.loadWeavon();
@@ -318,10 +318,10 @@ test("the package imports only its own files and works from a copy", async () =>
       return true;
     });
   } finally {
-    if (savedEnv === undefined) {
-      delete process.env.WEAVON_WASM_PATH;
-    } else {
-      process.env.WEAVON_WASM_PATH = savedEnv;
+    for (const [name, value] of Object.entries({ WEAVON_WASM_PATH, WEAVON_NATIVE_PATH })) {
+      if (value !== undefined) {
+        process.env[name] = value;
+      }
     }
     rmSync(dir, { recursive: true, force: true });
   }
@@ -337,14 +337,14 @@ test("transform sends compat and the reader options to parse", () => {
     }
     assert.fail("compat mode accepted PDF input");
   };
-  for (const options of [{ to: "html", compat: "pandoc-3.14" }, { from: "pdf", to: "html", compat: "pandoc-3.14" }]) {
+  for (const options of [{ to: "html", compat: "pandoc-3.15" }, { from: "pdf", to: "html", compat: "pandoc-3.15" }]) {
     const expected = failure(() => weavon.convert({ ...options, input: pdf }));
     const actual = failure(() => weavon.transform(pdf, options));
     assert.ok(actual instanceof WeavonError);
     assert.equal(actual.code, expected.code);
     assert.equal(actual.message, expected.message);
   }
-  assert.throws(() => weavon.transform(pdf, { from: "pdf", to: "html", compat: "pandoc-3.14" }), {
+  assert.throws(() => weavon.transform(pdf, { from: "pdf", to: "html", compat: "pandoc-3.15" }), {
     message: "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.",
   });
   const html = "<html><body><nav>Menu</nav><main><p>Body text</p></main></body></html>";
@@ -406,9 +406,9 @@ test("WASM limits, standalone HTML generator metadata, and 80-deep HTML nesting"
     input: "# Title\n\nBody.",
     to: "html",
     standalone: true,
-    compat: "pandoc-3.14",
+    compat: "pandoc-3.15",
   });
-  assert.ok(compatHtml.includes('<meta name="generator" content="pandoc 3.14" />'), compatHtml);
+  assert.ok(compatHtml.includes('<meta name="generator" content="pandoc 3.15" />'), compatHtml);
 
   const deepHtml = `${"<div>".repeat(80)}<p>nested</p>${"</div>".repeat(80)}`;
   const md = weavon.convert({ input: deepHtml, from: "html", to: "markdown" });

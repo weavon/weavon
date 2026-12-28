@@ -1,5 +1,6 @@
 //! Paragraphs, runs and their formats.
 
+use weavon_ast::SortCold as _;
 use weavon_ast::Text;
 
 use crate::ids::{
@@ -120,7 +121,7 @@ impl TabStops {
     /// one stays, as in Word.
     pub fn from_source(mut stops: Vec<TabStop>) -> Self {
         stops.reverse();
-        stops.sort_by_key(|stop| stop.pos);
+        stops.sort_cold_by_key(|stop| stop.pos);
         stops.dedup_by_key(|stop| stop.pos);
         Self(stops)
     }
@@ -247,6 +248,8 @@ pub enum BorderStyle {
     Inset,
     /// An outset line.
     Outset,
+    /// Two dots and dashes (`dotDotDash`).
+    DotDotDash,
 }
 
 impl BorderStyle {
@@ -256,7 +259,7 @@ impl BorderStyle {
         match self {
             Self::Double | Self::Triple => BasicBorder::Double,
             Self::Dotted => BasicBorder::Dotted,
-            Self::Dashed | Self::DotDash => BasicBorder::Dashed,
+            Self::Dashed | Self::DotDash | Self::DotDotDash => BasicBorder::Dashed,
             _ => BasicBorder::Solid,
         }
     }
@@ -670,5 +673,6 @@ mod tests {
         assert_eq!(BorderStyle::Triple.basic(), BasicBorder::Double);
         assert_eq!(BorderStyle::Wave.basic(), BasicBorder::Solid);
         assert_eq!(BorderStyle::DotDash.basic(), BasicBorder::Dashed);
+        assert_eq!(BorderStyle::DotDotDash.basic(), BasicBorder::Dashed);
     }
 }

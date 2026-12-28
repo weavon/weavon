@@ -1,10 +1,10 @@
 use super::*;
 use weavon_ast::SortCold as _;
 
-/// A citation of the document and the facts the output step needs.
-pub(super) struct Collected {
-    pub(super) citation: Citation,
-    pub(super) note_location: NoteLocation,
+/// The facts of a citation in the document that the output step needs.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    pub(super) location: NoteLocation,
     pub(super) author_in_text: bool,
 }
 
@@ -30,8 +30,12 @@ impl NoteLocation {
 /// A reset inside a top-level div stays in the div. A reset from before
 /// the div goes on after it only when the div holds no citation and no
 /// reset heading (oracle).
-pub(super) fn collect_citations(doc: &mut Pandoc, terms: &[(String, String)]) -> Vec<Collected> {
+pub(super) fn collect_citations(
+    doc: &mut Pandoc,
+    terms: &[(String, String)],
+) -> (Vec<Citation>, Vec<Place>) {
     let mut out = Vec::new();
+    let mut places = Vec::new();
     let mut reset = false;
     // The reset before the open div, and whether a citation or a reset
     // heading of the div used it.
@@ -59,9 +63,9 @@ pub(super) fn collect_citations(doc: &mut Pandoc, terms: &[(String, String)]) ->
             if let Some((_, used)) = &mut outside {
                 *used = true;
             }
-            out.push(Collected {
-                citation,
-                note_location,
+            out.push(citation);
+            places.push(Place {
+                location: note_location,
                 author_in_text: citations
                     .first()
                     .is_some_and(|c| c.mode == CitationMode::AuthorInText),
@@ -69,7 +73,7 @@ pub(super) fn collect_citations(doc: &mut Pandoc, terms: &[(String, String)]) ->
         }
         Visit::Cite { .. } => {}
     });
-    out
+    (out, places)
 }
 
 /// A step of [`visit_citations`].

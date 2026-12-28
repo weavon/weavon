@@ -1,7 +1,10 @@
 //! `weavon help licenses`, from the rows of `licenses.tsv` that `build.rs` packs.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::Error;
 use weavon::ast::json::JsonWriter;
-use weavon::{Error, Result};
+use weavon::shared::IntoText;
 use weavon_data::fonts::{FONT_PACKS, OFFICE_GROUP, OFFICE_PACK_LICENSE};
 
 static TABLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.bwt"));
@@ -26,11 +29,13 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     let json = match arguments {
         [] => false,
         [flag] if flag == "--json" => true,
-        _ => return Err(Error::Option(USAGE.into())),
+        _ => return Err(crate::opt_err(USAGE)),
     };
     let table = weavon::decompress_bwt(TABLE)
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or_else(|| Error::ShouldNeverHappen("the licence table does not decode".into()))?;
+        .ok_or_else(|| {
+            Error::ShouldNeverHappen(cold!("the licence table does not decode").into_text())
+        })?;
     let report = report(&table, texts_place());
     let out = if json {
         json_text(&report)
@@ -71,7 +76,7 @@ fn report(table: &str, texts: String) -> Report<'_> {
             version: "",
             license,
         })
-        .collect();
+        .collect_vec();
     Report {
         crates,
         works,
@@ -99,7 +104,7 @@ fn label(entry: &Entry<'_>) -> String {
     if entry.version.is_empty() {
         entry.name.to_owned()
     } else {
-        format!("{} {}", entry.name, entry.version)
+        weavon::ast::join_text!(entry.name, " ", entry.version)
     }
 }
 
@@ -107,7 +112,7 @@ fn plain_text(report: &Report<'_>) -> String {
     let sections = [
         ("Crates", &report.crates),
         ("Works", &report.works),
-        ("Font packs (weavon setup --fonts)", &report.packs),
+        (cold!("Font packs (weavon setup --fonts)"), &report.packs),
     ];
     let width = sections
         .iter()
@@ -115,14 +120,14 @@ fn plain_text(report: &Report<'_>) -> String {
         .map(|entry| label(entry).len())
         .max()
         .unwrap_or(0);
-    let mut out = format!("Weavon {VERSION}  {WEAVON_LICENSE}\n");
+    let mut out = weavon::ast::join_text!("Weavon ", VERSION, "  ", WEAVON_LICENSE, "\n");
     for (title, entries) in sections {
-        out.push_str(&format!("\n{title}\n"));
+        out.push_str(&weavon::ast::join_text!("\n", title, "\n"));
         for entry in entries.iter() {
             out.push_str(&format!("  {:width$}  {}\n", label(entry), entry.license));
         }
     }
-    out.push_str(&format!("\nLicence texts: {}\n", report.texts));
+    out.push_str(&say!("\nLicence texts: {}\n", report.texts));
     out
 }
 

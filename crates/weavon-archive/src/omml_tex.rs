@@ -2,7 +2,6 @@
 //!
 //! `tools/math-parity/omml_table.py` writes the table from the oracle.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The space around a character of a run.
@@ -37,21 +36,27 @@ pub struct CharTex {
 /// Returns the TeX of `ch`. A character with no entry is itself in both
 /// places, with no space and no flag.
 pub fn char_tex(ch: char) -> Option<CharTex> {
-    static TABLE: OnceLock<HashMap<char, CharTex>> = OnceLock::new();
-    TABLE.get_or_init(parse).get(&ch).copied()
+    static TABLE: OnceLock<Vec<(char, CharTex)>> = OnceLock::new();
+    let table = TABLE.get_or_init(parse);
+    let index = table.binary_search_by_key(&ch, |&(key, _)| key).ok()?;
+    table.get(index).map(|&(_, tex)| tex)
 }
 
-fn parse() -> HashMap<char, CharTex> {
+/// Reads the rows, which are in the order of the characters.
+fn parse() -> Vec<(char, CharTex)> {
     let text = crate::cold_tables::get(crate::cold_tables::OMML_TEX);
     let mut fields = text.split('\0');
-    let mut table = HashMap::new();
+    let mut table = Vec::new();
+    let mut next = None;
     while let (Some(key), Some(run), Some(flags), Some(attribute)) =
         (fields.next(), fields.next(), fields.next(), fields.next())
     {
-        let mut chars = key.chars();
-        let (Some(ch), None) = (chars.next(), chars.next()) else {
+        // An empty key is the character after the key of the row before.
+        // `omit_next_keys` in `build.rs` empties it.
+        let Some(ch) = key.chars().next().or(next) else {
             continue;
         };
+        next = char::from_u32(u32::from(ch) + 1);
         let spacing = if flags.contains('s') {
             Spacing::Spaced
         } else if flags.contains('g') {
@@ -59,7 +64,7 @@ fn parse() -> HashMap<char, CharTex> {
         } else {
             Spacing::None
         };
-        table.insert(
+        table.push((
             ch,
             CharTex {
                 run,
@@ -69,7 +74,7 @@ fn parse() -> HashMap<char, CharTex> {
                 big: flags.contains('b'),
                 operator: flags.contains('o'),
             },
-        );
+        ));
     }
     table
 }
@@ -77,6 +82,19 @@ fn parse() -> HashMap<char, CharTex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_table_is_the_data_file() {
+        let text = include_str!("../cold_tables/omml_tex.txt").replace("\r\n", "\n");
+        let fields: Vec<&str> = text.split('\0').collect();
+        let mut rows = 0;
+        for [key, run, ..] in fields.as_chunks::<4>().0 {
+            let tex = char_tex(key.parse().expect("one character")).expect("a row");
+            assert_eq!(tex.run, *run);
+            rows += 1;
+        }
+        assert_eq!(parse().len(), rows);
+    }
 
     #[test]
     fn the_table_holds_the_oracle_names() {

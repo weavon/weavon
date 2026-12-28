@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Generate crates/weavon-lua/src/encodings.zlib from standard IANA/Unicode
+"""Generate crates/weavon-lua/src/encodings.lzma from standard IANA/Unicode
 codec tables (verified against the Pandoc 3.14 black-box oracle).
 
 Format of uncompressed payload:
-  All u16 entries stored in planar form: first all high bytes, then all low bytes.
+  Each entry stores the signed difference between a code point and its
+  prediction. The prediction is the previous code point of the table.
+  GBK contains GB 2312, and CP949 contains KS X 1001. The cells of the older
+  standard come first. Most of the other cells list the rest of one Unicode
+  block in code point order. There, the prediction is the next code point of
+  the block that the older standard does not have.
+  Zigzag encoding maps small differences to small unsigned values.
+  All high bytes precede all low bytes.
   Counts (in u16 entries):
     - 31 single-byte encodings * 128 = 3,968
     - JIS X 0208 (94 * 94)           = 8,836
@@ -13,13 +20,11 @@ Format of uncompressed payload:
     Total u16 entries                = 78,954 (157,908 bytes uncompressed)
 """
 
+import lzma
 import os
-import subprocess
-import sys
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "src", "encodings.zlib")
+OUT = os.path.join(HERE, "..", "src", "encodings.lzma")
 
 SINGLE_BYTE = [
     ("ISO-8859-2", "iso8859_2"),
@@ -84,6 +89,50 @@ def decode_2(codec, b1, b2):
         return 0
 
 
+# The first row of the older standard that GBK and CP949 extend.
+ROW_OF_LEAD_A1 = 0xA1 - 0x81
+GBK = {"width": 190, "standard_column": 96, "completed_block": range(0x4E00, 0x9FA6)}
+CP949 = {"width": 178, "standard_column": 84, "completed_block": range(0xAC00, 0xD7A4)}
+
+
+def deltas(table):
+    previous = 0
+    for value in table:
+        yield value - previous
+        previous = value
+
+
+def extended_deltas(table, width, standard_column, completed_block):
+    def is_standard(cell):
+        return cell // width >= ROW_OF_LEAD_A1 and cell % width >= standard_column
+
+    standard = [value for cell, value in enumerate(table) if is_standard(cell)]
+    yield from deltas(standard)
+    known = set(standard)
+    following = completed_block.start
+    for cell, value in enumerate(table):
+        if is_standard(cell):
+            continue
+        while following in known:
+            following += 1
+        yield value - following
+        if value in completed_block:
+            following = value + 1
+
+
+def zigzag(delta):
+    delta = (delta + 32768) % 65536 - 32768
+    return (delta << 1) ^ (delta >> 15)
+
+
+def compress(raw):
+    """One LZMA1 stream for `weavon_data::lzma_decompress_prefix`."""
+    filters = [{"id": lzma.FILTER_LZMA1, "preset": 9 | lzma.PRESET_EXTREME, "lc": 2, "lp": 0, "pb": 0}]
+    stream = lzma.compress(raw, format=lzma.FORMAT_RAW, filters=filters)
+    # The first byte of an LZMA range coder stream is always zero. The decoder does not read it.
+    return len(raw).to_bytes(4, "little") + stream[1:]
+
+
 def main():
     u16s = []
 
@@ -121,12 +170,27 @@ def main():
 
     assert len(u16s) == 31 * 128 + 94 * 94 + 126 * 190 + 126 * 157 + 126 * 178
 
-    hi = bytes((v >> 8) & 0xFF for v in u16s)
-    lo = bytes(v & 0xFF for v in u16s)
-    compressed = zlib.compress(hi + lo, 9)
+    single_byte, jis = 31 * 128, 94 * 94
+    gbk = single_byte + jis
+    big5 = gbk + 126 * 190
+    cp949 = big5 + 126 * 157
+    values = [
+        zigzag(delta)
+        for table in (
+            deltas(u16s[:single_byte]),
+            deltas(u16s[single_byte:gbk]),
+            extended_deltas(u16s[gbk:big5], **GBK),
+            deltas(u16s[big5:cp949]),
+            extended_deltas(u16s[cp949:], **CP949),
+        )
+        for delta in table
+    ]
+    hi = bytes(v >> 8 for v in values)
+    lo = bytes(v & 0xFF for v in values)
+    compressed = compress(hi + lo)
     with open(OUT, "wb") as f:
         f.write(compressed)
-    print(f"Wrote {OUT}: {len(u16s)} u16 entries -> {len(compressed)} bytes zlib")
+    print(f"Wrote {OUT}: {len(u16s)} u16 entries -> {len(compressed)} bytes")
 
 
 if __name__ == "__main__":

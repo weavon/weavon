@@ -22,10 +22,9 @@ use weavon_core::shared::{stringify, stringify_meta};
 use weavon_core::{Context, ReaderOptions, Result};
 
 use super::{
-    SlugPool, ZipBudget, decode_text, ensure_page_anchor, init_media_dedup,
-    is_external_or_special_url, is_zip_bytes, merge_page_into, percent_decode_str,
-    resolve_virtual_path, slugify, store_dedup_media, unpack_zip_entries,
-    warn_escaping_archive_image,
+    SlugPool, ZipBudget, decode_text, ensure_page_anchor, is_external_or_special_url, is_zip_bytes,
+    merge_page_into, percent_decode_str, resolve_virtual_path, slugify, store_media_entries,
+    unpack_zip_entries, warn_escaping_archive_image,
 };
 use html_export::parse_confluence_html;
 use storage::parse_storage_xml;
@@ -111,26 +110,16 @@ fn read_confluence_zip(
             .then_with(|| a.0.cmp(&b.0))
     });
 
-    media_entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
-    let (mut hash_to_key, mut used_keys) = init_media_dedup(context);
-    let mut media_lookup: HashMap<String, String> = HashMap::new();
-    for (raw_path, data) in media_entries {
-        let filename = raw_path.rsplit('/').next().unwrap_or(&raw_path);
-        let (stem, ext) = match filename.rsplit_once('.') {
-            Some((s, e)) => (s, Some(e)),
-            None => (filename, None),
-        };
-        let key = store_dedup_media(context, stem, ext, data, &mut hash_to_key, &mut used_keys)
-            .into_string();
-        media_lookup.insert(raw_path.clone(), key.clone());
-        media_lookup.insert(raw_path.to_ascii_lowercase(), key.clone());
-        media_lookup
-            .entry(filename.to_owned())
-            .or_insert_with(|| key.clone());
-        media_lookup
-            .entry(format!("attachments/{}", filename))
-            .or_insert(key);
-    }
+    let media_lookup = store_media_entries(
+        context,
+        media_entries,
+        |stem| stem,
+        |lookup, _, filename, key| {
+            lookup
+                .entry(weavon_ast::join_text!("attachments/", filename))
+                .or_insert_with(|| key.to_owned());
+        },
+    );
 
     struct ParsedPage {
         path: String,
@@ -148,7 +137,7 @@ fn read_confluence_zip(
         let doc = read_confluence_text(&text, options, context)?;
         let title = confluence_page_title(path, &doc);
         let slug = used_slugs.allocate(&slugify(&title));
-        let anchor = format!("#{}", slug);
+        let anchor = weavon_ast::join_text!("#", slug);
         page_lookup.insert(path.clone(), anchor.clone());
         page_lookup.insert(path.to_ascii_lowercase(), anchor.clone());
         if let Some(base_name) = path.rsplit('/').next() {
@@ -271,10 +260,9 @@ fn rewrite_confluence_links(
                 }
                 if let Some(anchor) = lookup_ci(page_lookup, &resolved, &decoded) {
                     target.url = match frag {
-                        Some(f) if !f.is_empty() => weavon_core::shared::text_owned(format!(
-                            "#{}",
-                            slugify(&percent_decode_str(f))
-                        )),
+                        Some(f) if !f.is_empty() => weavon_core::shared::text_owned(
+                            weavon_ast::join_text!("#", slugify(&percent_decode_str(f))),
+                        ),
                         _ => weavon_core::shared::text_from(anchor.as_str()),
                     };
                 }

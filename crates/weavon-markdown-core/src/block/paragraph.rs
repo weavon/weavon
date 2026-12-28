@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Tells whether `s` ends with two or more spaces/tabs, which can form a
 /// trailing hard line break when a plain paragraph ends without a blank line.
@@ -13,13 +14,13 @@ pub fn ends_with_space_break(s: &str) -> bool {
 /// Returns the contiguous slice `(src, start, end)` if all `lines` come from
 /// the same shared buffer separated by single `'\n'` bytes with no modification.
 #[inline]
-pub(super) fn contiguous_lines_span(lines: &[Ln]) -> Option<(&Rc<str>, usize, usize)> {
+pub(super) fn contiguous_lines_span(lines: &[Ln]) -> Option<(&Arc<str>, usize, usize)> {
     let first = lines.first()?;
     let start = first.off.get();
     let mut prev_end = first.end;
     let src_bytes = first.src.as_bytes();
     for line in &lines[1..] {
-        if !Rc::ptr_eq(&line.src, &first.src)
+        if !Arc::ptr_eq(&line.src, &first.src)
             || line.off.get() != prev_end + 1
             || src_bytes.get(prev_end) != Some(&b'\n')
         {
@@ -51,7 +52,7 @@ struct ParagraphScan {
     pub(super) line_count: usize,
     boundary: ParagraphBoundary,
     first_tag: Option<usize>,
-    para_flags: u8,
+    para_flags: u16,
     any_line_tagged: bool,
     ever_inside: bool,
 }
@@ -64,12 +65,7 @@ pub enum ParagraphBoundary {
 }
 
 impl Parser {
-    /// Tells whether a bracket opened on some line in `at..at + m` closes at
-    /// or after `at + m` before the paragraph ends, skipping literal inline
-    /// tokens via `TokenIndex`. Results are cached per non-blank region on the
-    /// shared `Tokens` handle (so nested unclosed containers never rescan), and
-    /// both `is_tainted` and `cursor` advance monotonically in amortized O(1)
-    /// time without binary searches.
+    #[inline]
     fn bracket_spans_at(
         &mut self,
         all: &[Ln],
@@ -79,67 +75,7 @@ impl Parser {
         fences: &mut FenceMemo,
         cursor: &mut Option<(usize, usize)>,
     ) -> bool {
-        let offset = fences.tokens.offset;
-        let view_at = offset + at;
-        let view_end = offset + all.len();
-        let target = view_at + m;
-
-        let check_region = |region: &BracketRegion, cursor: &mut Option<(usize, usize)>| -> bool {
-            if region.max_close.is_empty() {
-                return false;
-            }
-            let (next_line, max_close) = cursor.get_or_insert((view_at, 0));
-            while *next_line < target {
-                if let Some(&c) = region.max_close.get(*next_line - region.start) {
-                    *max_close = (*max_close).max(c);
-                }
-                *next_line += 1;
-                crate::step(1);
-            }
-            *max_close >= target
-        };
-
-        // First try the local closed-container fallback if already populated.
-        if let Some(local) = fences.local_brackets.as_mut()
-            && local.covers(view_at, view_end) == Some(true)
-        {
-            return check_region(local, cursor);
-        }
-
-        // Next try the shared `Tokens` bracket cache (keeps up to 16 active
-        // regions so alternating multi-line token parities never ping-pong).
-        let shared = Rc::clone(fences.tokens.ensure_brackets());
-        let mut preserve_outer = false;
-        {
-            let mut regions = shared.borrow_mut();
-            for region in regions.iter_mut() {
-                match region.covers(view_at, view_end) {
-                    Some(true) => return check_region(region, cursor),
-                    Some(false) => {}
-                    None => {
-                        if region.end > view_end && view_at >= region.start && view_at < region.end
-                        {
-                            preserve_outer = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        let region = fences.tokens.bracket_region(all, at, rules);
-        *cursor = None;
-        let result = check_region(&region, cursor);
-        if preserve_outer {
-            fences.local_brackets = Some(region);
-        } else {
-            let mut regions = shared.borrow_mut();
-            regions.retain(|r| r.end > view_at);
-            if regions.len() >= 16 {
-                regions.remove(0);
-            }
-            regions.push(region);
-        }
-        result
+        (self.cold.bracket_spans_at)(self, all, at, m, rules, fences, cursor)
     }
 
     /// Parses a paragraph at line `at` of `all`, the slice of `fences`.
@@ -174,6 +110,7 @@ impl Parser {
         }
         let may_have_tag = (para_flags & (LN_HAS_LT | LN_HAS_BSLASH)) != 0;
         let may_block_eager = (para_flags & LN_HAS_EAGER_BLOCKER) != 0;
+        let may_be_plain = (para_flags & LN_HAS_PLAIN_BAIL) == 0;
         // Skip redundant whole-paragraph `inline_block_tag` call when single-line
         // already checked `first_tag`, or multi-line has no `\`, was never inside
         // a multiline token, had no line tag, no continuation line starting with `<`,
@@ -192,7 +129,7 @@ impl Parser {
                     }
                     let b = l.t().as_bytes();
                     match b.iter().rposition(|&c| c == b'<') {
-                        Some(lt) => b[lt + 1..].contains(&b'>'),
+                        Some(lt) => b.at(lt + 1..).contains(&b'>'),
                         None => true,
                     }
                 }));
@@ -203,7 +140,7 @@ impl Parser {
             } else if para_lines.len() == 1 {
                 first_tag
             } else {
-                (self.cold.inline_block_tag)(self, text)
+                (self.cold.inline_block_tag)(self, text, 1)
             };
             if let Some(k) = tag_pos
                 && let Some(n) = (self.cold.paragraph_before_tag)(self, lines, text, k, out)?
@@ -219,6 +156,7 @@ impl Parser {
                 trimmed,
                 Some((src, raw_start + trim_delta, raw_end)),
                 may_block_eager,
+                may_be_plain,
             );
             self.trailing_space_break = prev_sp_brk;
             self.no_trailing_newline = prev_no_nl;
@@ -234,7 +172,7 @@ impl Parser {
                 }
                 scratch.push_str(line.t());
             }
-            if !skip_whole_tag && let Some(k) = (self.cold.inline_block_tag)(self, &scratch) {
+            if !skip_whole_tag && let Some(k) = (self.cold.inline_block_tag)(self, &scratch, 1) {
                 let owned = scratch.clone();
                 self.scratch = scratch;
                 if let Some(n) = (self.cold.paragraph_before_tag)(self, lines, &owned, k, out)? {
@@ -252,7 +190,8 @@ impl Parser {
                 let prev_sp_brk =
                     std::mem::replace(&mut self.trailing_space_break, trailing_space_break);
                 let trimmed = Self::trim_start_space(&scratch);
-                let inlines = self.resolve_or_defer_text(trimmed, None, may_block_eager);
+                let inlines =
+                    self.resolve_or_defer_text(trimmed, None, may_block_eager, may_be_plain);
                 self.trailing_space_break = prev_sp_brk;
                 self.no_trailing_newline = prev_no_nl;
                 self.scratch = scratch;
@@ -284,9 +223,9 @@ impl Parser {
         let mut boundary = ParagraphBoundary::Continue;
         // The paragraph text ends at the first line with a block tag after
         // text, so that the text after the tag is not read again.
-        let find_tag = |p: &Self, line: &Ln| -> Option<usize> {
+        let find_tag = |p: &mut Self, line: &Ln| -> Option<usize> {
             if line.has_lt() || line.has_bslash() {
-                (p.cold.inline_block_tag)(p, line.t())
+                (p.cold.inline_block_tag)(p, line.t(), 1)
             } else {
                 None
             }
@@ -297,7 +236,7 @@ impl Parser {
         let mut scan_from = 0;
         let rules = self.token_rules(false);
         let mut covered = if lines.first().is_some_and(Ln::has_token_start) {
-            fences.tokens.reach(all, at, rules) - at
+            fences.tokens.reach(all, at, rules, self.cold) - at
         } else {
             0
         };
@@ -387,7 +326,7 @@ impl Parser {
                 && !(saw_bracket
                     && self.bracket_spans_at(all, at, j + 1, rules, fences, &mut bracket_cursor));
             if !inside && line.has_token_start() {
-                covered = fences.tokens.reach(all, at + j, rules) - at;
+                covered = fences.tokens.reach(all, at + j, rules, self.cold) - at;
             }
             j += 1;
         }

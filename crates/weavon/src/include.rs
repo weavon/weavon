@@ -13,7 +13,7 @@
 //! - A paragraph that holds only `!include PATH [KEY=VALUE ...]` or
 //!   `{{< include PATH >}}`.
 //!
-//! The attributes are `lines` (`10-20`, `10-` or `-20`, from line 1, both
+//! The attributes are `lines` (`10-20`, `10..20`, `10-` or `-20`, from line 1, both
 //! ends included), `start` and `end` (marker text: the content starts after
 //! the first line with the `start` text and stops before the next line with
 //! the `end` text), `code` (the text becomes a code block of that language),
@@ -37,8 +37,10 @@
 //! total size of the included text have a budget (`E_INCLUDE_BUDGET`), and
 //! each file selection is read and parsed one time only.
 
+use weavon_core::shared::IntoText;
 pub(crate) mod data;
 mod expand;
+mod spans;
 
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{
@@ -49,7 +51,6 @@ use weavon_core::{
 use crate::BoxError;
 use crate::util::{child_block_lists_mut, is_absolute_path, join_path, parent_dir, stringify};
 
-use self::data::TableSpec;
 use expand::State;
 
 /// The class of a fenced div include directive.
@@ -163,8 +164,9 @@ pub fn expand_includes(
         (Some(root), false) => Some(root.clone()),
         _ => None,
     };
-    let mut expand =
-        |context: &mut Context| state.expand_list(&mut blocks, &base_dir, &mut doc.meta, context);
+    let mut expand = |context: &mut Context| {
+        state.expand_document(&mut blocks, &base_dir, &mut doc.meta, context)
+    };
     let result = match confine_to {
         Some(root) => context.with_host_layer(
             |lent| {
@@ -177,76 +179,98 @@ pub fn expand_includes(
         None => expand(context),
     };
     doc.blocks = blocks;
-    result?;
+    if let Some(file) = result? {
+        file.apply(&doc.blocks, context);
+    }
     Ok(state.included)
 }
 
+#[derive(Clone, Copy)]
+enum Key {
+    Lines,
+    Start,
+    End,
+    Code,
+    ShiftHeadings,
+    Dedent,
+    Format,
+    Header,
+    Limit,
+    Columns,
+    Caption,
+    Sheet,
+    Range,
+    Pointer,
+}
+
+const KEYS: [&str; 14] = [
+    "lines",
+    "start",
+    "end",
+    "code",
+    "shift-headings",
+    "dedent",
+    "format",
+    "header",
+    "limit",
+    "columns",
+    "caption",
+    "sheet",
+    "range",
+    "pointer",
+];
+
 /// One include directive.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Directive {
     id: String,
     file: String,
-    lines: Option<String>,
-    start: Option<String>,
-    end: Option<String>,
-    code: Option<String>,
-    shift_headings: Option<String>,
-    dedent: bool,
-    format: Option<String>,
-    header: Option<String>,
-    limit: Option<String>,
-    columns: Option<String>,
-    caption: Option<String>,
-    sheet: Option<String>,
-    range: Option<String>,
-    pointer: Option<String>,
+    values: [Option<String>; KEYS.len()],
 }
 
 impl Directive {
-    fn from_pairs<'a>(
-        id: String,
-        file: String,
-        pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Directive {
+    fn from_pairs(id: String, file: String, pairs: &[(&str, &str)]) -> Directive {
         let mut directive = Directive {
             id,
             file,
             ..Directive::default()
         };
-        for (key, value) in pairs {
-            let value = Some(value.to_owned());
-            match key {
-                "lines" => directive.lines = value,
-                "start" => directive.start = value,
-                "end" => directive.end = value,
-                "code" => directive.code = value,
-                "shift-headings" => directive.shift_headings = value,
-                "dedent" => directive.dedent = value.as_deref() != Some("false"),
-                "format" => directive.format = value,
-                "header" => directive.header = value,
-                "limit" => directive.limit = value,
-                "columns" => directive.columns = value,
-                "caption" => directive.caption = value,
-                "sheet" => directive.sheet = value,
-                "range" => directive.range = value,
-                "pointer" => directive.pointer = value,
-                _ => {}
+        for &(key, value) in pairs {
+            if let Some(index) = KEYS.iter().position(|known| *known == key) {
+                directive.values[index] = Some(value.to_owned());
             }
         }
+        let dedent = &mut directive.values[Key::Dedent as usize];
+        *dedent = dedent
+            .take()
+            .filter(|value| value != "false")
+            .map(|_| String::new());
         directive
     }
 
-    fn table_spec(&self) -> TableSpec<'_> {
-        TableSpec {
-            id: &self.id,
-            header: self.header.as_deref(),
-            limit: self.limit.as_deref(),
-            columns: self.columns.as_deref(),
-            caption: self.caption.as_deref(),
-            sheet: self.sheet.as_deref(),
-            range: self.range.as_deref(),
-            pointer: self.pointer.as_deref(),
-        }
+    #[inline(never)]
+    fn get(&self, key: Key) -> Option<&str> {
+        self.values[key as usize].as_deref()
+    }
+
+    fn has_table_attrs(&self) -> bool {
+        [
+            Key::Header,
+            Key::Limit,
+            Key::Columns,
+            Key::Caption,
+            Key::Sheet,
+            Key::Range,
+            Key::Pointer,
+        ]
+        .iter()
+        .any(|&key| self.get(key).is_some())
+    }
+
+    fn selects_text(&self) -> bool {
+        [Key::Lines, Key::Start, Key::End, Key::Dedent]
+            .iter()
+            .any(|&key| self.get(key).is_some())
     }
 
     /// Reads a fenced div directive.
@@ -255,11 +279,12 @@ impl Directive {
             return None;
         }
         let file = attr.get("file")?.trim().to_owned();
-        let pairs = attr
+        let pairs: Vec<(&str, &str)> = attr
             .attributes
             .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()));
-        Some(Directive::from_pairs(attr.id.to_string(), file, pairs))
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        Some(Directive::from_pairs(attr.id.to_string(), file, &pairs))
     }
 
     /// Reads a paragraph directive: `!include PATH KEY=VALUE...` or
@@ -287,7 +312,7 @@ impl Directive {
                 Some((key, strip_quotes(value)))
             })
             .collect();
-        Some(Directive::from_pairs(String::new(), file, pairs))
+        Some(Directive::from_pairs(String::new(), file, &pairs))
     }
 
     fn from_block(block: &Block) -> Option<Directive> {
@@ -442,7 +467,14 @@ pub(crate) fn is_within(path: &str, root: &str) -> bool {
 #[inline(never)]
 fn fail(context: &mut Context, code: &str, message: String, help: &str) -> BoxError {
     context.emit_diagnostic(Diagnostic::error(code, message.clone()).with_help(help));
-    BoxError(Box::new(Error::App(message.into())))
+    BoxError(Box::new(Error::App(message.into_text())))
+}
+
+#[cold]
+#[inline(never)]
+fn bad_directive(context: &mut Context, path: &str, problem: &str, help: &str) -> BoxError {
+    let message = weavon_ast::join_text!(path, ": ", problem);
+    fail(context, "E_INCLUDE_DIRECTIVE", message, help)
 }
 
 fn decode_file(bytes: Vec<u8>, path: &str, context: &mut Context) -> Result<String, BoxError> {
@@ -451,7 +483,7 @@ fn decode_file(bytes: Vec<u8>, path: &str, context: &mut Context) -> Result<Stri
         error => fail(
             context,
             "E_INCLUDE_READ",
-            format!("{path}: {error}"),
+            weavon_ast::join_text!(path, ": ", error),
             "save the file as UTF-8 text",
         ),
     })?;
@@ -467,7 +499,7 @@ fn format_for_path(path: &str) -> &'static str {
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
-    match extension.as_str() {
+    weavon_ast::match_name! { extension.as_str(),
         "html" | "htm" => "html",
         "tex" | "latex" => "latex",
         "rst" => "rst",
@@ -481,30 +513,37 @@ fn format_for_path(path: &str) -> &'static str {
 }
 
 /// Applies `lines`, then `start` and `end`, then `dedent`.
-fn select_text(text: &str, directive: &Directive) -> std::result::Result<String, String> {
+fn select_text(text: &str, directive: &Directive) -> std::result::Result<(String, u32), String> {
+    let mut skipped = 0;
     let mut lines: Vec<&str> = text.lines().collect();
-    if let Some(range) = &directive.lines {
+    if let Some(range) = directive.get(Key::Lines) {
         let (first, last) = parse_line_range(range, lines.len())?;
+        skipped = first;
         lines = lines
             .get(first..last)
             .map(<[&str]>::to_vec)
             .unwrap_or_default();
     }
-    if let Some(start) = &directive.start {
+    if let Some(start) = directive.get(Key::Start) {
         let at = lines
             .iter()
-            .position(|line| line.contains(start.as_str()))
-            .ok_or_else(|| format!("the start marker `{start}` is not in the file"))?;
+            .position(|line| line.contains(start))
+            .ok_or_else(|| {
+                weavon_ast::join_text!("the start marker `", start, "` is not in the file")
+            })?;
+        skipped += at + 1;
         lines.drain(..=at);
     }
-    if let Some(end) = &directive.end {
+    if let Some(end) = directive.get(Key::End) {
         let at = lines
             .iter()
-            .position(|line| line.contains(end.as_str()))
-            .ok_or_else(|| format!("the end marker `{end}` is not in the file"))?;
+            .position(|line| line.contains(end))
+            .ok_or_else(|| {
+                weavon_ast::join_text!("the end marker `", end, "` is not in the file")
+            })?;
         lines.truncate(at);
     }
-    let lines = if directive.dedent {
+    let lines = if directive.get(Key::Dedent).is_some() {
         dedent(&lines)
     } else {
         lines.iter().map(|line| (*line).to_owned()).collect()
@@ -513,13 +552,13 @@ fn select_text(text: &str, directive: &Directive) -> std::result::Result<String,
     if !out.is_empty() {
         out.push('\n');
     }
-    Ok(out)
+    Ok((out, u32::try_from(skipped).unwrap_or(u32::MAX)))
 }
 
 /// Reads `10-20`, `10-`, `-20` or `10` as a range of line indexes. The end
 /// is exclusive and at most `count`.
 fn parse_line_range(range: &str, count: usize) -> std::result::Result<(usize, usize), String> {
-    let bad = || format!("`lines` is not a range such as `10-20`: {range}");
+    let bad = || weavon_ast::join_text!("`lines` is not a range such as `10-20`: ", range);
     let number = |text: &str| -> std::result::Result<Option<usize>, String> {
         let text = text.trim();
         if text.is_empty() {
@@ -530,7 +569,7 @@ fn parse_line_range(range: &str, count: usize) -> std::result::Result<(usize, us
             Ok(n) => Ok(Some(n)),
         }
     };
-    let (first, last) = match range.split_once('-') {
+    let (first, last) = match range.split_once('-').or_else(|| range.split_once("..")) {
         Some((first, last)) => (number(first)?, number(last)?),
         None => {
             let line = number(range)?.ok_or_else(bad)?;

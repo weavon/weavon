@@ -1,6 +1,12 @@
 //! The font packs of `weavon setup --fonts`.
 
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
+use std::io::Read;
+
 use super::*;
+use weavon::shared::IntoText;
+pub(super) use weavon::shared::sha256_hex;
 
 /// Maximum allowed size of a downloaded font pack file (64 MiB).
 pub(super) const MAX_FONT_PACK_BYTES: u64 = 64 << 20;
@@ -9,20 +15,11 @@ pub(super) fn default_fonts_dir() -> PathBuf {
     PathBuf::from(crate::default_user_data_dir()).join("fonts")
 }
 
-pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = weavon::shared::sha256(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
 /// The names that `--fonts` accepts, for the usage errors.
 fn font_pack_choices() -> String {
-    let mut names: Vec<&str> = FONT_PACKS.iter().map(|pack| pack.id).collect();
-    names.extend(FONT_PACK_GROUPS.iter().map(|(group, _)| *group));
-    names.extend([OFFICE_GROUP, "all"]);
+    let mut names: Vec<&str> = FONT_PACKS.iter().map(|pack| pack.id).collect_vec();
+    names.push_all(FONT_PACK_GROUPS.iter().map(|(group, _)| *group));
+    names.push_all([OFFICE_GROUP, "all"]);
     weavon_data::concat2(&(names.join(", ")), ", or list")
 }
 
@@ -38,7 +35,7 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
             continue;
         }
         if id == "all" {
-            wanted.extend(FONT_PACKS.iter().map(|pack| pack.id));
+            wanted.push_all(FONT_PACKS.iter().map(|pack| pack.id));
             office = true;
         } else if id == OFFICE_GROUP {
             office = true;
@@ -47,8 +44,9 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
         } else if let Some(pack) = FONT_PACKS.iter().find(|pack| pack.id == id) {
             wanted.push(pack.id);
         } else {
-            return Err(usage_error(&format!(
-                "unknown font pack '{id}' (choose {})",
+            return Err(usage_error(&say!(
+                "unknown font pack '{}' (choose {})",
+                id,
                 font_pack_choices()
             )));
         }
@@ -56,12 +54,12 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
     let mut selected: Vec<&'static FontPackSpec> = FONT_PACKS
         .iter()
         .filter(|pack| wanted.contains(&pack.id))
-        .collect();
+        .collect_vec();
     if office {
-        selected.extend(OFFICE_FONTS.iter().flat_map(|font| font.files()));
+        selected.push_all(OFFICE_FONTS.iter().flat_map(|font| font.files()));
     }
     if selected.is_empty() {
-        return Err(usage_error(&format!(
+        return Err(usage_error(&say!(
             "expected a font pack name ({})",
             font_pack_choices()
         )));
@@ -101,32 +99,35 @@ pub(super) fn is_list(spec: &str) -> bool {
 /// digest of `pack`. A symbolic link, a FIFO or a file that is too large is
 /// not installed.
 pub(super) fn is_installed(pack: &FontPackSpec, path: &Path) -> bool {
-    read_bounded_regular_file(path, MAX_FONT_PACK_BYTES)
+    weavon::read_regular_nofollow_file(path, Some(MAX_FONT_PACK_BYTES as usize))
         .is_ok_and(|bytes| sha256_hex(&bytes) == pack.sha256)
 }
 
 pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
     let mut out = list_packs(FONT_PACKS, fonts_dir);
-    let files: Vec<&FontPackSpec> = OFFICE_FONTS.iter().flat_map(|font| font.files()).collect();
+    let files: Vec<&FontPackSpec> = OFFICE_FONTS
+        .iter()
+        .flat_map(|font| font.files())
+        .collect_vec();
     let installed = files
         .iter()
         .filter(|file| is_installed(file, &fonts_dir.join(file.filename)))
         .count();
-    let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect();
-    let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect();
-    let _ = writeln!(
-        out,
-        "Office fonts ({OFFICE_GROUP}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}",
+    let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect_vec();
+    let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect_vec();
+    out.push_str(&say!(
+        "Office fonts ({}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}\n",
+        display: OFFICE_GROUP,
         installed,
         files.len(),
         opens.join(", "),
         offices.join(", ")
-    );
+    ));
     out
 }
 
 pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
-    let mut out = format!("Font pack folder: {}\n", fonts_dir.display());
+    let mut out = say!("Font pack folder: {}\n", display: fonts_dir.display());
     for pack in packs {
         let installed = is_installed(pack, &fonts_dir.join(pack.filename));
         let state = if installed {
@@ -144,7 +145,7 @@ pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
     for (group, members) in FONT_PACK_GROUPS {
         let _ = writeln!(out, "  {group:<9} {}", members.join(", "));
     }
-    let _ = writeln!(out, "  {:<9} every pack", "all");
+    out.push_str(&say!("  {} every pack\n", display: format_args!("{:<9}", "all")));
     out
 }
 
@@ -155,14 +156,18 @@ pub(super) fn install_packs(
     mut source: FontSource<'_>,
 ) -> Result<String> {
     std::fs::create_dir_all(fonts_dir).map_err(|error| {
-        weavon::error::io_error(&fonts_dir.to_string_lossy(), "createDirectory", &error)
+        crate::io_error(&fonts_dir.to_string_lossy(), "createDirectory", &error)
     })?;
     let mut out = String::new();
     let mut archives: Vec<(&str, Vec<u8>)> = Vec::new();
     for pack in packs {
         let dest = fonts_dir.join(pack.filename);
         if !force && is_installed(pack, &dest) {
-            let _ = writeln!(out, "{}: already installed ({})", pack.id, dest.display());
+            out.push_str(&say!(
+                "{}: already installed ({})\n",
+                display: pack.id,
+                dest.display()
+            ));
             continue;
         }
         let body = match &mut source {
@@ -174,26 +179,26 @@ pub(super) fn install_packs(
         };
         let actual = sha256_hex(&body);
         if actual != pack.sha256 {
-            return Err(crate::app_err_fmt(format_args!(
+            return Err(app_err!(
                 "weavon setup --fonts {}: SHA-256 mismatch (expected {}, got {})",
-                pack.id, pack.sha256, actual
-            )));
+                pack.id,
+                pack.sha256,
+                actual
+            ));
         }
-        let tmp = write_private_temp(fonts_dir, pack.filename, &body).map_err(|error| {
-            weavon::error::io_error(&fonts_dir.to_string_lossy(), "writeFile", &error)
-        })?;
+        let tmp = write_private_temp(fonts_dir, pack.filename, &body)
+            .map_err(|error| crate::io_error(&fonts_dir.to_string_lossy(), "writeFile", &error))?;
         std::fs::rename(&tmp, &dest).map_err(|error| {
             let _ = std::fs::remove_file(&tmp);
-            weavon::error::io_error(&dest.to_string_lossy(), "renameFile", &error)
+            crate::io_error(&dest.to_string_lossy(), "renameFile", &error)
         })?;
-        let _ = writeln!(
-            out,
-            "{}: installed {} ({} bytes, {}, SHA-256 verified)",
-            pack.id,
+        out.push_str(&say!(
+            "{}: installed {} ({} bytes, {}, SHA-256 verified)\n",
+            display: pack.id,
             dest.display(),
             body.len(),
             pack.license
-        );
+        ));
     }
     Ok(out)
 }
@@ -215,10 +220,13 @@ fn archive_member<'a>(
     };
     font_archive::extract(&archives[index].1, pack.url, member, MAX_FONT_PACK_BYTES).map_err(
         |reason| {
-            crate::app_err_fmt(format_args!(
-                "weavon setup --fonts {}: {member} in {}: {reason}",
-                pack.id, pack.url
-            ))
+            app_err!(
+                "weavon setup --fonts {}: {} in {}: {}",
+                pack.id,
+                member,
+                pack.url,
+                reason
+            )
         },
     )
 }
@@ -238,137 +246,124 @@ fn is_github_asset_url(url: &str) -> bool {
     })
 }
 
-/// Downloads a pack file with one request to its pinned URL. The request
-/// follows no redirect, so a server or a proxy cannot send it to another
-/// host. The one exception is a `github.com` URL, whose redirect to the
-/// release file host of GitHub gets one more request. The SHA-256 check of
-/// the caller makes the content safe. The fetch uses
-/// [`AddressPolicy::Any`], so `curl` uses the proxy of `HTTPS_PROXY` or
-/// `ALL_PROXY` and accepts the addresses of a fake-IP DNS proxy, for
-/// example `198.18.0.0/15`.
-fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
+pub(super) fn download(
+    url: &str,
+    what: &str,
+    max_bytes: u64,
+    host: &mut dyn Host,
+) -> Result<Vec<u8>> {
     let http_error = |message: String| Error::Http {
-        url: pack.url.into(),
-        message: message.into(),
+        url: url.into_text(),
+        message: message.into_text(),
     };
+    let mut body = open_download(url, what, max_bytes, host)?;
+    let mut bytes = Vec::new();
+    crate::read_at_most(&mut body, max_bytes.saturating_add(1), &mut bytes).map_err(|error| {
+        error
+            .downcast::<Error>()
+            .unwrap_or_else(|error| http_error(error.to_string()))
+    })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(http_error(say!("the response exceeds {} bytes", display: max_bytes)).into());
+    }
+    Ok(bytes)
+}
+
+/// Starts the download of a file with one request to `url`, and gives its
+/// content as a stream of at most `max_bytes` bytes. The request follows no
+/// redirect, so a server or a proxy cannot send it to another host. The one
+/// exception is a `github.com` URL, whose redirect to the release file host
+/// of GitHub gets one more request. The fetch uses [`AddressPolicy::Any`],
+/// so `curl` uses the proxy of `HTTPS_PROXY` or `ALL_PROXY` and accepts the
+/// addresses of a fake-IP DNS proxy, for example `198.18.0.0/15`.
+pub(super) fn open_download(
+    url: &str,
+    what: &str,
+    max_bytes: u64,
+    host: &mut dyn Host,
+) -> Result<Box<dyn Read>> {
+    let http_error = |message: String| Error::Http {
+        url: url.into_text(),
+        message: message.into_text(),
+    };
+    if crate::native::offline_from_env() {
+        return Err(http_error(say!("WEAVON_OFFLINE is set, so weavon setup cannot download {}. Unset WEAVON_OFFLINE, or give --from DIR with a folder of the downloaded files", what))
+        .into());
+    }
     if !host.supports_single_hop_fetch() {
-        return Err(http_error(format!(
-            "cannot download font pack '{}' without following redirects",
-            pack.id
-        )));
+        return Err(
+            http_error(say!("cannot download {} without following redirects", what)).into(),
+        );
     }
     let fetch = |host: &mut dyn Host, url: &str| {
         let request = FetchRequest {
-            max_bytes: MAX_FONT_PACK_BYTES,
+            max_bytes,
             addresses: AddressPolicy::Any,
             ..FetchRequest::new(url, &[])
-        }
-        .no_redirects();
-        host.fetch(&request)
+        };
+        host.fetch_stream(&request)
     };
-    let mut response = fetch(host, pack.url)?;
+    let (mut response, mut body) = fetch(host, url)?;
     if (300..400).contains(&response.status)
-        && pack.url.starts_with("https://github.com/")
+        && url.starts_with("https://github.com/")
         && let Some(target) = response
             .location
             .as_deref()
             .filter(|target| is_github_asset_url(target))
             .map(str::to_owned)
     {
-        response = fetch(host, &target)?;
+        (response, body) = fetch(host, &target)?;
     }
     if (300..400).contains(&response.status) {
-        return Err(http_error(format!(
-            "Refused HTTP {} redirect for font pack '{}' to {}",
-            response.status,
-            pack.id,
+        return Err(http_error(say!(
+            "Refused HTTP {} redirect for {} to {}",
+            display: response.status,
+            what,
             response.location.as_deref().unwrap_or("an unknown URL")
-        )));
+        ))
+        .into());
     }
     if !response.is_success() {
-        return Err(http_error(format!(
-            "HTTP {} while downloading font pack '{}'",
-            response.status, pack.id
-        )));
+        return Err(http_error(
+            say!("HTTP {} while downloading {}", display: response.status, what),
+        )
+        .into());
     }
-    if response.body.len() as u64 > MAX_FONT_PACK_BYTES {
-        return Err(http_error(format!(
-            "the response exceeds {MAX_FONT_PACK_BYTES} bytes"
-        )));
-    }
-    Ok(response.body)
+    Ok(body)
+}
+
+fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
+    let what = say!("font pack '{}'", pack.id);
+    download(pack.url, &what, MAX_FONT_PACK_BYTES, host)
 }
 
 /// Reads the file of `pack` from `folder` (`--from DIR`), at most
 /// [`MAX_FONT_PACK_BYTES`] bytes.
 fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> Result<Vec<u8>> {
     let path = folder.join(pack.filename);
-    read_bounded_regular_file(&path, MAX_FONT_PACK_BYTES).map_err(|error| {
+    weavon::read_regular_nofollow_file(&path, Some(MAX_FONT_PACK_BYTES as usize)).map_err(|error| {
         let shown = path.display();
         let message = if error.kind() == std::io::ErrorKind::NotFound {
             let step = match pack.member {
-                Some(member) => format!("Extract {member} of {} into that folder", pack.url),
-                None => format!("Download {} to that folder", pack.url),
+                Some(member) => say!("Extract {} of {} into that folder", member, pack.url),
+                None => say!("Download {} to that folder", pack.url),
             };
-            format!(
-                "weavon setup --fonts {} --from {}: {shown} does not exist.\n{step} first.",
-                pack.id,
+            say!(
+                "weavon setup --fonts {} --from {}: {} does not exist.\n{} first.",
+                display: pack.id,
                 folder.display(),
+                shown,
+                step
             )
         } else {
-            format!("weavon setup --fonts {}: {shown}: {error}", pack.id)
+            say!(
+                "weavon setup --fonts {}: {}",
+                pack.id,
+                at_path(&path, &error)
+            )
         };
-        Error::App(message.into())
+        crate::app_err(&message)
     })
-}
-
-/// Reads a regular file of at most `max_bytes` bytes. The function refuses a
-/// symbolic link and a file that is not regular, for example a FIFO or a
-/// device, before it reads. On Unix the open also uses `O_NOFOLLOW` and
-/// `O_NONBLOCK`, so a file that changes to a link or a FIFO after the check
-/// does not make the open follow the link or wait for a FIFO writer. The
-/// read stops after `max_bytes + 1` bytes, so a file that grows does not
-/// fill the memory.
-pub(super) fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    let not_regular = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "not a regular file (a symbolic link, a FIFO, a device or a folder)",
-        )
-    };
-    let too_large = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("the file is larger than {max_bytes} bytes"),
-        )
-    };
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        return Err(not_regular());
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use nix::fcntl::OFlag;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits());
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(not_regular());
-    }
-    if metadata.len() > max_bytes {
-        return Err(too_large());
-    }
-    let mut body = Vec::new();
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut body)?;
-    if body.len() as u64 > max_bytes {
-        return Err(too_large());
-    }
-    Ok(body)
 }
 
 /// Creates a new file at `path` that only the owner can read and write.
@@ -412,6 +407,6 @@ pub(super) fn write_private_temp(dir: &Path, name: &str, bytes: &[u8]) -> std::i
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        "no free temporary file name",
+        cold!("no free temporary file name"),
     ))
 }

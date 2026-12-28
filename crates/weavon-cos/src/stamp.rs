@@ -1,17 +1,18 @@
 use std::io::Write;
+use std::ops::RangeInclusive;
 
 use crate::content;
 use crate::doc::CosDoc;
 use crate::edit::{Rect, Rotation, rect_of, rotation_of};
 use crate::error::{CosError, Result};
 use crate::filters::flate_encode;
-use crate::font::{Font, StandardFont};
 use crate::geometry::{Matrix, number};
-use crate::object::{Dict, Name, Object, PdfString};
+use crate::object::{Dict, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::page_edit::PageEdit;
 use crate::page_range::PageRange;
 use crate::pages::Page;
+use crate::stamp_font::StampFont;
 
 /// A stamp with its content, its place on the page, its opacity, its
 /// rotation and its layer.
@@ -55,15 +56,14 @@ pub enum StampContent {
     Image(ImageStamp),
 }
 
-/// One line of text in a standard font.
+/// One line of text.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TextStamp {
-    /// The text. A character that the WinAnsi encoding does not have shows
-    /// as `?`.
+    /// The text. The font needs a glyph for each character.
     pub text: String,
     /// The font.
-    pub font: StandardFont,
+    pub font: StampFont,
     /// The font size in points.
     pub size: f64,
     /// The red, green and blue components, each from 0 to 1.
@@ -72,10 +72,10 @@ pub struct TextStamp {
 
 impl TextStamp {
     /// Returns black text.
-    pub fn new(text: impl Into<String>, font: StandardFont, size: f64) -> Self {
+    pub fn new(text: impl Into<String>, font: impl Into<StampFont>, size: f64) -> Self {
         TextStamp {
             text: text.into(),
-            font,
+            font: font.into(),
             size,
             color: [0.0; 3],
         }
@@ -167,20 +167,29 @@ pub enum Layer {
 
 const MARGIN: f64 = 36.0;
 
+/// The largest side of a page in user space units (ISO 32000-1, Annex C).
+const MAX_SIDE: f64 = 14_400.0;
+
+const SIZES: RangeInclusive<f64> = 0.0001..=MAX_SIDE;
+
 /// Stamps each page of `pages` and writes the source and an incremental
 /// update to `out`.
 ///
 /// The update puts the content of each page between `q` and `Q`, so a
 /// change of the graphics state in the page content does not change the
-/// stamp. The resources of the stamp get names that the page does not
-/// use.
+/// stamp. The stamp is an `/Artifact` marked-content sequence, so a tagged
+/// PDF keeps it out of its structure. The resources of the stamp get
+/// names that the page does not use.
 ///
 /// # Errors
 ///
-/// [`CosError::Invalid`] for a number that is not finite, an opacity or a
-/// color component outside 0 to 1, a size of 0 or less, empty text, a
-/// character that the font cannot show, image data that does not fit its
-/// size, or JPEG data with no frame header, scan or end of image marker.
+/// [`CosError::Invalid`] for a rotation that is not finite, an opacity or a
+/// color component outside 0 to 1, a size outside 0.0001 to 14,400 points,
+/// an `x` or a `y` outside -14,400 to 14,400 points, page coordinates
+/// outside the range of a PDF number, empty text, a character that the font
+/// cannot show, an embedded font with no program, image data that does not
+/// fit its size, or JPEG data with no frame header, scan or end of image
+/// marker.
 /// [`CosError::Page`] for a page with no valid `/MediaBox` and no valid
 /// `/CropBox`, or whose `/CropBox` does not overlap its `/MediaBox`.
 /// [`CosError::Pages`] when `pages` does not fit the document, and the
@@ -234,7 +243,7 @@ struct Drawing {
 enum Kind {
     Text {
         font: Object,
-        encoded: Vec<u8>,
+        encoded: PdfString,
         size: f64,
         baseline: f64,
         color: [f64; 3],
@@ -251,14 +260,18 @@ impl Drawing {
             return Err(CosError::Invalid("the rotation is not a finite number"));
         }
         if let Placement::At { x, y } = stamp.placement
-            && !(x.is_finite() && y.is_finite())
+            && !(x.abs() <= MAX_SIDE && y.abs() <= MAX_SIDE)
         {
-            return Err(CosError::Invalid("the position is not a finite number"));
+            return Err(CosError::Invalid(
+                "the position is not from -14400 to 14400 points",
+            ));
         }
         match &stamp.content {
             StampContent::Text(text) => {
-                if !(text.size.is_finite() && text.size > 0.0) {
-                    return Err(CosError::Invalid("the font size is not a number above 0"));
+                if !SIZES.contains(&text.size) {
+                    return Err(CosError::Invalid(
+                        "the font size is not from 0.0001 to 14400 points",
+                    ));
                 }
                 if !text.color.iter().all(|part| (0.0..=1.0).contains(part)) {
                     return Err(CosError::Invalid(
@@ -268,30 +281,24 @@ impl Drawing {
                 if text.text.is_empty() {
                     return Err(CosError::Invalid("the stamp text is empty"));
                 }
-                let metrics = Font::standard(text.font);
-                let encoded = metrics.encode(&text.text).ok_or(CosError::Invalid(
-                    "the font has no glyph for a character of the stamp text",
-                ))?;
-                let font = overlay.add(Node::Object(Object::Dict(text.font.dict())))?;
+                let lettering = text.font.letter(overlay, &text.text, text.size)?;
                 Ok(Drawing {
-                    width: metrics.text_width(&encoded) * text.size / 1000.0,
-                    height: (metrics.ascent - metrics.descent) * text.size / 1000.0,
+                    width: lettering.width,
+                    height: lettering.ascent - lettering.descent,
                     kind: Kind::Text {
-                        font: Object::Ref(font),
-                        encoded,
+                        font: lettering.font,
+                        encoded: lettering.encoded,
                         size: text.size,
-                        baseline: -metrics.descent * text.size / 1000.0,
+                        baseline: -lettering.descent,
                         color: text.color,
                     },
                 })
             }
             StampContent::Image(image) => {
-                if !(image.width.is_finite()
-                    && image.width > 0.0
-                    && image.height.is_finite()
-                    && image.height > 0.0)
-                {
-                    return Err(CosError::Invalid("the image size is not a number above 0"));
+                if !(SIZES.contains(&image.width) && SIZES.contains(&image.height)) {
+                    return Err(CosError::Invalid(
+                        "the image size is not from 0.0001 to 14400 points",
+                    ));
                 }
                 let stream = image_stream(&image.image)?;
                 let image_ref = overlay.add(Node::Stream(stream))?;
@@ -343,15 +350,15 @@ impl Drawing {
             .then(Matrix::rotate(angle + stamp.rotation))
             .then(Matrix::translate(center_x, center_y))
             .then(shown_to_user);
-        if !matrix.is_finite() {
+        if !matrix.has_pdf_form() {
             return Err(CosError::Invalid(
-                "the stamp does not fit in finite page coordinates",
+                "the page coordinates are outside the range of a PDF number",
             ));
         }
-        let mut out = b"q\n".to_vec();
+        let mut out = b"/Artifact BMC\nq\n".to_vec();
         if stamp.opacity < 1.0 {
             let mut state = Dict::new();
-            state.insert("Type", Object::Name(Name::from("ExtGState")));
+            state.insert_name("Type", "ExtGState");
             state.insert("ca", number(stamp.opacity));
             state.insert("CA", number(stamp.opacity));
             let name = edit.add_resource(overlay, "ExtGState", "GS", Object::Dict(state))?;
@@ -377,10 +384,7 @@ impl Drawing {
                     b"Td",
                     &[Object::Int(0), number(*baseline)],
                 ));
-                out.extend(content::op_bytes(
-                    b"Tj",
-                    &[Object::String(PdfString::literal(encoded.clone()))],
-                ));
+                out.extend(content::op_bytes(b"Tj", &[Object::String(encoded.clone())]));
                 out.extend_from_slice(b"ET\n");
             }
             Kind::Image(image) => {
@@ -399,15 +403,15 @@ impl Drawing {
                 out.extend(content::op_bytes(b"Do", &[Object::Name(name)]));
             }
         }
-        out.extend_from_slice(b"Q\n");
+        out.extend_from_slice(b"Q\nEMC\n");
         Ok(out)
     }
 }
 
 fn image_stream(image: &StampImage) -> Result<Stream> {
     let mut dict = Dict::new();
-    dict.insert("Type", Object::Name(Name::from("XObject")));
-    dict.insert("Subtype", Object::Name(Name::from("Image")));
+    dict.insert_name("Type", "XObject");
+    dict.insert_name("Subtype", "Image");
     let data = match image {
         StampImage::Rgb {
             width,
@@ -433,9 +437,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             }
             dict.insert("Width", Object::Int(i64::from(*width)));
             dict.insert("Height", Object::Int(i64::from(*height)));
-            dict.insert("ColorSpace", Object::Name(Name::from(space)));
+            dict.insert_name("ColorSpace", space);
             dict.insert("BitsPerComponent", Object::Int(8));
-            dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+            dict.insert_name("Filter", "FlateDecode");
             flate_encode(pixels)?
         }
         StampImage::Jpeg(data) => {
@@ -449,9 +453,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             };
             dict.insert("Width", Object::Int(i64::from(frame.width)));
             dict.insert("Height", Object::Int(i64::from(frame.height)));
-            dict.insert("ColorSpace", Object::Name(Name::from(space)));
+            dict.insert_name("ColorSpace", space);
             dict.insert("BitsPerComponent", Object::Int(8));
-            dict.insert("Filter", Object::Name(Name::from("DCTDecode")));
+            dict.insert_name("Filter", "DCTDecode");
             if frame.components == 4 && frame.adobe {
                 let decode = [1, 0, 1, 0, 1, 0, 1, 0].map(Object::Int).to_vec();
                 dict.insert("Decode", Object::Array(decode));

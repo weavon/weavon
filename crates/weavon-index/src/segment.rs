@@ -1,6 +1,7 @@
 use std::fmt;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
 use weavon_core::shared::{FastHashMap, sha256, sha256_parts};
 
 use crate::error::IndexError;
@@ -158,7 +159,7 @@ impl DictCjkSegmenter {
 
     fn from_words(words: FastHashMap<Box<str>, u32>) -> Self {
         let mut sorted: Vec<(&str, u32)> = words.iter().map(|(w, &f)| (&**w, f)).collect();
-        sorted.sort_unstable();
+        sorted.sort_cold();
         let mut listing = Vec::new();
         for (word, freq) in &sorted {
             listing.extend_from_slice(word.as_bytes());

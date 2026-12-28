@@ -1,0 +1,23 @@
+# Run makepkg --printsrcinfo > .SRCINFO before you push the package to the AUR.
+pkgname=weavon-bin
+pkgver=0.3.3
+pkgrel=1
+pkgdesc='Convert documents between formats, compatible with Pandoc'
+arch=('x86_64' 'aarch64')
+url='https://weavon.org/'
+license=('MIT OR Apache-2.0')
+provides=('weavon')
+conflicts=('weavon')
+options=('!strip' '!debug')
+source_x86_64=("https://github.com/weavon/weavon/releases/download/v$pkgver/weavon-v$pkgver-x86_64-unknown-linux-musl.tar.gz")
+source_aarch64=("https://github.com/weavon/weavon/releases/download/v$pkgver/weavon-v$pkgver-aarch64-unknown-linux-musl.tar.gz")
+sha256sums_x86_64=('0aeaf39933ddb6ff8cde9051e670187064f26a87903d162f4d9771c019416274')
+sha256sums_aarch64=('4c7dfde29bcdc55f23796bb846a985c3ccc582b560d4579fe84a6f1f15d200e7')
+
+package() {
+  cd "weavon-v$pkgver-$CARCH-unknown-linux-musl"
+  install -Dm755 weavon "$pkgdir/usr/bin/weavon"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 README.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.html -t "$pkgdir/usr/share/doc/$pkgname"
+  cp -R third_party "$pkgdir/usr/share/doc/$pkgname/"
+}

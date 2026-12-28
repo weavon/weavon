@@ -6,6 +6,8 @@
 //! ([MS-OFFCRYPTO] 2.3.4.4) and its key data in the stream `EncryptionInfo`.
 
 use crate::Error;
+use crate::shared::IntoText;
+use weavon_ast::slicing::SliceExt as _;
 
 const SIGNATURE: &[u8; 8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 const MAJOR_VERSION_AT: usize = 0x1A;
@@ -143,7 +145,7 @@ fn root_streams(bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Option<()> {
         sector = next;
     }
     let id = |entry: &[u8; DIRECTORY_ENTRY_LEN], at: usize| {
-        usize::try_from(u32::from_le_bytes(*entry[at..].first_chunk()?)).ok()
+        usize::try_from(u32::from_le_bytes(*entry.at(at..).first_chunk()?)).ok()
     };
     let mut seen = vec![false; entries.len()];
     let mut stack = vec![id(entries.first()?, CHILD_AT)?];
@@ -151,7 +153,7 @@ fn root_streams(bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Option<()> {
         let Some(entry) = entries.get(index) else {
             continue;
         };
-        if std::mem::replace(&mut seen[index], true) {
+        if std::mem::replace(seen.at_mut(index), true) {
             continue;
         }
         stack.extend(id(entry, LEFT_SIBLING_AT));
@@ -164,7 +166,7 @@ fn root_streams(bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Option<()> {
             && (2..=NAME_LEN_AT).contains(&name_len)
             && name_len % 2 == 0
         {
-            visit(&entry[..name_len - 2]);
+            visit(entry.at(..name_len - 2));
         }
     }
     Some(())
@@ -179,9 +181,11 @@ fn fat_sectors(
     header_slot: impl Fn(usize) -> Option<u32>,
 ) -> Option<Vec<u32>> {
     let count = count.min(sectors.count) as usize;
-    let mut fat = (0..count.min(HEADER_DIFAT_SLOTS))
-        .map(header_slot)
-        .collect::<Option<Vec<u32>>>()?;
+    let initial = count.min(HEADER_DIFAT_SLOTS);
+    let mut fat = Vec::with_capacity(initial);
+    for slot in 0..initial {
+        fat.push(header_slot(slot)?);
+    }
     let numbers_per_difat_sector = sectors.numbers_per_sector() - 1;
     let mut difat = first_difat;
     for _ in 0..sectors.count {
@@ -212,22 +216,29 @@ fn same_name(name: &[u8], wanted: &str) -> bool {
 
 /// Returns the native-mode refusal of the compound file `name` when no
 /// reader takes it. An empty `name` is standard input.
+#[cold]
+#[inline(never)]
 pub fn refusal(file: CompoundFile, name: &str) -> Error {
     let subject = if name.is_empty() {
         "The input".to_owned()
     } else {
-        format!("The file '{name}'")
+        say!("The file '{}'", name)
     };
     let (program, format) = office_program(name);
     let message = match file {
-        CompoundFile::Encrypted => format!(
-            "{subject} is encrypted with a password. It is an encrypted OLE compound file, so Weavon cannot read it. Open it in {program} and save it with no password."
+        CompoundFile::Encrypted => say!(
+            "{} is encrypted with a password. It is an encrypted OLE compound file, so Weavon cannot read it. Open it in {} and save it with no password.",
+            subject.as_str(),
+            program
         ),
-        CompoundFile::Binary => format!(
-            "{subject} is a legacy binary Office file (an OLE compound file), which Weavon does not read. Open it in {program} and save it in the {format} format."
+        CompoundFile::Binary => say!(
+            "{} is a legacy binary Office file (an OLE compound file), which Weavon does not read. Open it in {} and save it in the {} format.",
+            subject.as_str(),
+            program,
+            format
         ),
     };
-    Error::Parse(message.into())
+    Error::Parse(message.into_text())
 }
 
 /// Returns the program that opens the file `name` and the format to save

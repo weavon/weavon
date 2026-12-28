@@ -5,6 +5,9 @@
 use std::io::{self, Write};
 use std::num::NonZeroU64;
 
+mod lzma;
+pub use lzma::lzma_compress;
+
 /// Compresses a zlib stream. Release builds with `WEAVON_ZOPFLI=1` use fifteen
 /// Zopfli iterations; source installs (`cargo install`) use `flate2` best so
 /// build scripts stay fast when `zopfli` is compiled unoptimized.

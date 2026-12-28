@@ -252,7 +252,7 @@ fn edges(svg: &str) -> Vec<Vec<(f64, f64)>> {
         .collect()
 }
 
-/// The `M` and `L` points of a path.
+/// The endpoints of each line, rounded corner and bridge of an edge.
 fn path_points(tag: &str) -> Vec<(f64, f64)> {
     let data = attribute(tag, "d").unwrap_or_default();
     let mut spaced = String::with_capacity(data.len() + 8);
@@ -268,12 +268,16 @@ fn path_points(tag: &str) -> Vec<(f64, f64)> {
     let mut points = Vec::new();
     let mut tokens = spaced.split_whitespace();
     while let Some(command) = tokens.next() {
-        if command == "M" || command == "L" {
-            let x = tokens.next().and_then(|value| value.parse().ok());
-            let y = tokens.next().and_then(|value| value.parse().ok());
-            if let (Some(x), Some(y)) = (x, y) {
-                points.push((x, y));
-            }
+        let skip = match command {
+            "M" | "L" => 0,
+            "Q" => 2,
+            "A" => 5,
+            _ => continue,
+        };
+        let x = tokens.nth(skip).and_then(|value| value.parse().ok());
+        let y = tokens.next().and_then(|value| value.parse().ok());
+        if let (Some(x), Some(y)) = (x, y) {
+            points.push((x, y));
         }
     }
     points

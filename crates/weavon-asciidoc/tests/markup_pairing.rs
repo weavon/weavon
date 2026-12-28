@@ -1,7 +1,7 @@
 //! Choosing between constrained (`*`, `_`, `#`) and unconstrained (`**`,
 //! `__`, `##`) markup.
 //!
-//! Pandoc mode pairs neighbours from left to right as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+//! Pandoc mode pairs neighbours from left to right as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 //! Native mode keeps Weavon's rule, which looks at both neighbours of each
 //! item. Pandoc's pairing can leave a constrained mark next to a word, as
 //! in `ab_F_`, and Asciidoctor then prints the underscores.

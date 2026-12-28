@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_yaml  # noqa: E402
@@ -75,6 +76,53 @@ class WorkflowYamlTests(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 data = workflow_yaml.loads(path.read_text(encoding="utf-8"))
                 self.assertIn("jobs", data)
+
+
+class PublishManualRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = workflow_yaml.loads((ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))
+
+    def test_manual_runs_use_the_triggering_ref(self) -> None:
+        inputs = self.workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"pypi", "npm", "crates", "vscode", "dry-run"})
+        self.assertEqual(inputs["dry-run"]["default"], "true")
+        self.assertEqual(self.workflow["concurrency"]["group"], "publish-${{ github.ref }}")
+
+    def test_each_checkout_uses_the_triggering_commit(self) -> None:
+        for job, data in self.workflow["jobs"].items():
+            for step in data["steps"]:
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    with self.subTest(job=job):
+                        self.assertNotIn("ref", step["with"])
+                        self.assertEqual(step["with"]["persist-credentials"], "false")
+
+    def test_verify_version_rejects_branches_before_checkout(self) -> None:
+        steps = self.workflow["jobs"]["verify-version"]["steps"]
+        self.assertEqual(steps[0].get("if"), "github.ref_type != 'tag'")
+        self.assertEqual(steps[0]["run"].strip().splitlines()[-1], "exit 1")
+        gate = next(step for step in steps if "--profile publish" in step.get("run", ""))
+        self.assertEqual(gate["env"]["RELEASE_TAG"], "${{ github.ref_name }}")
+
+    def test_only_a_real_publish_enters_the_pypi_environment(self) -> None:
+        jobs = self.workflow["jobs"]
+        self.assertEqual([name for name, job in jobs.items() if job.get("environment") == "pypi"], ["publish-pypi"])
+        condition = jobs["publish-pypi"]["if"]
+        for old, new in (("dry-run", "dry_run"), ("&&", " and "), ("||", " or "), ("!", " not ")):
+            condition = condition.replace(old, new)
+
+        def runs(event: str, **inputs: bool) -> bool:
+            names = {
+                "github": SimpleNamespace(event_name=event, ref_type="tag", ref_name="vX.Y.Z"),
+                "inputs": SimpleNamespace(**{"pypi": False, "dry_run": False} | inputs),
+                "vars": SimpleNamespace(PUBLISH_PYPI="true"),
+                "contains": lambda text, part: part in text,
+            }
+            return bool(eval(condition, {"__builtins__": {}}, names))
+
+        self.assertFalse(runs("workflow_dispatch", pypi=True, dry_run=True))
+        self.assertTrue(runs("workflow_dispatch", pypi=True))
+        self.assertFalse(runs("workflow_dispatch"))
+        self.assertTrue(runs("push"))
 
 
 if __name__ == "__main__":

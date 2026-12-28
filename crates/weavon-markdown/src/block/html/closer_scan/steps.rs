@@ -1,7 +1,8 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::text_from;
 
 impl<'a> CloserScan<'a> {
-    #[inline(always)]
     pub(super) fn close_ended_frames(
         self,
         st: &mut RunState,
@@ -16,7 +17,6 @@ impl<'a> CloserScan<'a> {
         }
     }
 
-    #[inline(always)]
     pub(super) fn byte_at(
         self,
         st: &mut RunState,
@@ -107,7 +107,6 @@ impl<'a> CloserScan<'a> {
         self.nested_open_tag(st, line, &name, rest, body, raw_ends)
     }
 
-    #[inline(always)]
     fn literal_token_at(
         self,
         st: &mut RunState,
@@ -143,7 +142,6 @@ impl<'a> CloserScan<'a> {
         Some(Step::Next)
     }
 
-    #[inline(always)]
     fn backslash_at(
         self,
         st: &mut RunState,
@@ -159,6 +157,7 @@ impl<'a> CloserScan<'a> {
                 line.container_end,
                 at.block_can_start,
                 st.raw_ends(raw_ends),
+                line.clock,
             )
         {
             if end.0 > j {
@@ -181,7 +180,6 @@ impl<'a> CloserScan<'a> {
         Step::Next
     }
 
-    #[inline(always)]
     fn cdata_at(self, st: &mut RunState, line: &ScanLine<'_>) -> Step {
         let (j, i) = (line.j, st.byte_index);
         let from = (j, i + 9);
@@ -204,7 +202,7 @@ impl<'a> CloserScan<'a> {
                 let res = cdata_end(line.lines, from, enclosing);
                 st.cdata = Some(CdataSearch {
                     from,
-                    enclosing: Text::new(enclosing),
+                    enclosing: text_from(enclosing),
                     answer: res,
                 });
                 res
@@ -221,7 +219,6 @@ impl<'a> CloserScan<'a> {
         Step::Next
     }
 
-    #[inline(always)]
     fn own_close_tag_at(
         self,
         st: &mut RunState,
@@ -247,7 +244,6 @@ impl<'a> CloserScan<'a> {
         Some(st.block_tag_end(line, end, true, false))
     }
 
-    #[inline(always)]
     fn other_tag_at(
         self,
         st: &mut RunState,
@@ -264,8 +260,9 @@ impl<'a> CloserScan<'a> {
         // `    </div>`, `</div>` puts `</div>` in a code block).
         let orphan_block_close = self.ext(Extension::RawHtml)
             && block_tag_place
-            && html_tag_name(rest)
-                .is_some_and(|(n, closing)| closing && BLOCK_TAGS.contains(&n.as_str()));
+            && html_tag_name(rest).is_some_and(|(n, closing)| {
+                closing && weavon_ast::is_name!(n.as_str(), in BLOCK_TAGS)
+            });
         match tag_end {
             Some(end) if orphan_block_close && end.0 > j => {
                 st.literal_until = Some((
@@ -292,7 +289,6 @@ impl<'a> CloserScan<'a> {
         Step::Next
     }
 
-    #[inline(always)]
     fn nested_open_tag(
         self,
         st: &mut RunState,
@@ -310,7 +306,7 @@ impl<'a> CloserScan<'a> {
                 text.push_str(l.t());
             }
             let cut = text.len() - line.lines.get(body.0).map_or(0, |l| l.t().len()) + body.1;
-            text.truncate(cut);
+            text.truncate_at(cut);
             crate::step(text.len());
             std::borrow::Cow::Owned(text)
         } else {
@@ -347,7 +343,6 @@ impl<'a> CloserScan<'a> {
         }
     }
 
-    #[inline(always)]
     fn nested_kind(
         self,
         st: &mut RunState,
@@ -411,7 +406,6 @@ impl<'a> CloserScan<'a> {
         (kind, raw_end)
     }
 
-    #[inline(always)]
     fn open_element(
         self,
         st: &mut RunState,

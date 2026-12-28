@@ -1,5 +1,7 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue};
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::{Boundaries, comment, fixed, heading, lookup_pos};
 use crate::reader::Parser;
@@ -151,7 +153,7 @@ impl Parser<'_> {
                     attr.classes = class.split_whitespace().map(Into::into).collect();
                     attr.attributes.retain(|(key, _)| key != "class");
                 }
-                if matches!(
+                if weavon_ast::is_name!(
                     kind.as_str(),
                     "note" | "tip" | "important" | "caution" | "warning"
                 ) {
@@ -159,7 +161,7 @@ impl Parser<'_> {
                         &(weavon_core::shared::str_to(&kind, 1).to_ascii_uppercase()),
                         weavon_core::shared::str_from(&kind, 1),
                     );
-                    body.insert(
+                    body.insert_at(
                         0,
                         Block::div(
                             Attr::new("", vec![weavon_core::shared::text_from("title")], vec![]),
@@ -322,7 +324,7 @@ pub(in crate::reader) fn language(lang: &str, attr: &mut Attr) {
         ]);
         return;
     }
-    let mapped = match lang {
+    let mapped = weavon_ast::match_name! { lang,
         "C" => "c",
         "R" => "r",
         "emacs-lisp" | "lisp" => "commonlisp",
@@ -352,7 +354,7 @@ pub(super) fn code_attributes(
     {
         if !lang
             .chars()
-            .all(|c| c.is_alphanumeric() || "-_".contains(c))
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
         {
             return None;
         }
@@ -367,7 +369,7 @@ pub(super) fn code_attributes(
     }
     if let Some(flag) = args.next_if(|word| matches!(*word, "-n" | "+n")) {
         let start = args
-            .next_if(|word| word.parse::<i64>().is_ok())
+            .next_if(|word| weavon_data::parse_i64(word).is_some())
             .unwrap_or_default();
         if !start.is_empty() && args.peek().is_some() {
             return None;
@@ -396,7 +398,13 @@ pub(super) fn code_attributes(
     if !affiliated.id.is_empty() {
         attr.id = weavon_core::shared::text_from(affiliated.id);
     }
-    attr.attributes
-        .extend(attributes(&args.collect::<Vec<_>>().join(" ")));
+    let mut rest_args = String::new();
+    for (index, arg) in args.enumerate() {
+        if index > 0 {
+            rest_args.push(' ');
+        }
+        rest_args.push_str(arg);
+    }
+    attr.attributes.extend(attributes(&rest_args));
     Some((attr, preserve))
 }

@@ -1111,7 +1111,7 @@ fn native_server_listens_on_loopback_unless_host_is_given() {
 }
 
 /// Regression: `-t chunkedhtml -o DIR` wrote the ZIP archive to the file
-/// `DIR`. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> makes the folder `DIR` with the files, and writes a
+/// `DIR`. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> makes the folder `DIR` with the files, and writes a
 /// ZIP archive only for an output path with the extension `.zip`.
 #[test]
 fn chunkedhtml_output_without_zip_extension_is_a_folder() {
@@ -1149,13 +1149,11 @@ fn chunkedhtml_output_without_zip_extension_is_a_folder() {
             ],
             "",
         );
-        assert_eq!(again.code, 1, "{mode}: {}", again.stderr);
-        assert!(
-            again.stderr.contains(&format!(
-                "out/{dir}: createDirectory: already exists (File exists)"
-            )),
-            "{mode}: {}",
-            again.stderr
+        assert_eq!(again.code, 4, "{mode}: {}", again.stderr);
+        assert_eq!(
+            again.stderr,
+            format!("Output directory 'out/{dir}' already exists.\n"),
+            "{mode}"
         );
         assert!(!work.read(&format!("out/{dir}/2-b.html")).is_empty());
     }
@@ -1201,6 +1199,57 @@ fn chunk_rejects_a_zero_limit_and_a_large_overlap() {
         &["chunk", "--max-tokens=10", "--overlap=4"][..],
         // The default overlap (64) does not make a small limit an error.
         &["chunk", "--max-tokens=10"],
+    ] {
+        let run = work.run(args, "Some text.\n");
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn extract_of_chunks_rejects_a_zero_limit_and_a_large_overlap() {
+    let work = Work::new("extract-chunk-options");
+    for (args, message) in [
+        (
+            &["extract", "-", "--format", "chunks", "--max-tokens=0"][..],
+            "weavon extract: --max-tokens must be 1 or more.",
+        ),
+        (
+            &[
+                "extract",
+                "-",
+                "--format=chunks",
+                "--max-tokens=10",
+                "--overlap=10",
+            ],
+            "weavon extract: --overlap (10) must be less than --max-tokens (10).",
+        ),
+        (
+            &[
+                "extract",
+                "-",
+                "--overlap=20",
+                "--max-tokens=10",
+                "-t",
+                "chunks",
+            ],
+            "weavon extract: --overlap (20) must be less than --max-tokens (10).",
+        ),
+    ] {
+        let run = work.run(args, "Some text.\n");
+        assert_eq!(run.code, 6, "{args:?}: {}", run.stderr);
+        assert!(run.stdout.is_empty(), "{args:?}: {}", run.stdout);
+        assert!(run.stderr.contains(message), "{args:?}: {}", run.stderr);
+    }
+    for args in [
+        &[
+            "extract",
+            "-",
+            "--format=chunks",
+            "--max-tokens=10",
+            "--overlap=4",
+        ][..],
+        &["extract", "-", "--format=chunks", "--max-tokens=10"],
+        &["extract", "-", "--format=markdown", "--max-tokens=0"],
     ] {
         let run = work.run(args, "Some text.\n");
         assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);

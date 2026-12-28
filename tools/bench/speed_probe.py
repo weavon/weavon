@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from decimal import Decimal
 
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
 ROOT = BENCH_DIR.parents[1]
@@ -159,7 +160,8 @@ def parse_hyperfine_export(doc: object, names: list[str], runs: int) -> dict[str
             wall = run.get("time_wall_clock") or {}
             if wall.get("unit") != "second" or not _is_number(wall.get("value")):
                 raise ProbeError(f"a run of {name!r} has no wall-clock time in seconds ({wall!r})")
-            values.append(float(wall["value"]) * 1000.0)
+            # The clock has a resolution of 1 ns, so 6 decimals of a millisecond keep each measured digit.
+            values.append(round(float(wall["value"]) * 1000.0, 6))
         samples[name] = values
     return samples
 
@@ -204,16 +206,21 @@ def _p95(samples: list[float]) -> float:
     return bench_suite._round4(pdf_engines.percentile(samples, 95.0))
 
 
+def _above_empty(samples_ms: dict[str, list[float]]) -> Decimal:
+    weavon, empty = (statistics.median(Decimal(str(x)) for x in samples_ms[name]) for name in ("weavon", "empty"))
+    return weavon - empty
+
+
 def start_summary(samples_ms: dict[str, list[float]], method: StartMethod) -> dict:
     programs = {}
     for name in ("weavon", "empty"):
-        rounded = [bench_suite._round4(x) for x in samples_ms[name]]
+        samples = list(samples_ms[name])
         programs[name] = {
-            "samples_ms": rounded,
-            "median_ms": bench_suite.compute_median(rounded),
-            "p95_ms": _p95(rounded),
+            "samples_ms": samples,
+            "median_ms": bench_suite.compute_median(samples),
+            "p95_ms": _p95(samples),
         }
-    above_median = bench_suite._round4(programs["weavon"]["median_ms"] - programs["empty"]["median_ms"])
+    above_empty = _above_empty(samples_ms)
     return {
         "method": {
             "tool": "hyperfine",
@@ -228,11 +235,11 @@ def start_summary(samples_ms: dict[str, list[float]], method: StartMethod) -> di
         "weavon": programs["weavon"],
         "empty": programs["empty"],
         "above_empty_ms": {
-            "median": above_median,
+            "median": bench_suite._round4(above_empty),
             "p95": bench_suite._round4(programs["weavon"]["p95_ms"] - programs["empty"]["p95_ms"]),
         },
         "target_above_empty_ms": START_TARGET_ABOVE_EMPTY_MS,
-        "meets_target": above_median < START_TARGET_ABOVE_EMPTY_MS,
+        "meets_target": above_empty < Decimal(str(START_TARGET_ABOVE_EMPTY_MS)),
     }
 
 
@@ -418,7 +425,7 @@ def _executable(parser: argparse.ArgumentParser, value: str | None, name: str) -
 def _pandoc(parser: argparse.ArgumentParser, value: str | None) -> pathlib.Path:
     path, reason = pdf_engines.find_upstream_pandoc(value)
     if path is None:
-        parser.error(f"Pandoc 3.14 not found ({reason}). Pass --pandoc PATH or set WEAVON_ORACLE_PANDOC.")
+        parser.error(f"Pandoc 3.15 not found ({reason}). Pass --pandoc PATH or set WEAVON_ORACLE_PANDOC.")
     return path
 
 
@@ -546,7 +553,7 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         p = sub.add_parser(name, help=helptext)
         p.add_argument("--weavon", help="the measured weavon binary")
-        p.add_argument("--pandoc", help="the Pandoc 3.14 binary (default: WEAVON_ORACLE_PANDOC)")
+        p.add_argument("--pandoc", help="the Pandoc 3.15 binary (default: WEAVON_ORACLE_PANDOC)")
         p.add_argument("--source", type=pathlib.Path, default=ROOT, help="the checkout that the binary was built from")
         p.add_argument("--timeout", type=float, default=120.0, help="time limit of one run in seconds")
 

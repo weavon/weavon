@@ -311,12 +311,52 @@ fn math_fallbacks(context: &Context) -> Vec<(Vec<u32>, Option<weavon_core::ByteS
 }
 
 #[test]
+fn an_equation_tag_that_the_pdf_does_not_show_gives_one_warning() {
+    let formula = |tex: &str| math(weavon_ast::MathType::DisplayMath, tex);
+    let document = doc(
+        &[],
+        vec![
+            Block::Para(vec![formula(r"a=b \tag{3}")]),
+            Block::Para(vec![formula(r"a=b \label{e} \nonumber")]),
+            table_of(
+                vec![],
+                vec![vec![vec![Block::Plain(vec![formula(r"x \tag*{A}")])]]],
+            ),
+        ],
+    );
+    let mut context = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    assert_eq!(text(&pdf).matches("/S /Formula").count(), 3);
+    let warnings: Vec<(&str, &str)> = context
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            (
+                "W_PDF_MATH_TAG_IGNORED",
+                r"The embedded PDF engine does not show the equation tag `3` of the formula `a=b \tag{3}`."
+            ),
+            (
+                "W_PDF_MATH_TAG_IGNORED",
+                r"The embedded PDF engine does not show the equation tag `A` of the formula `x \tag*{A}`."
+            ),
+        ]
+    );
+    let node = context.diagnostic_node(0).expect("the node of the formula");
+    assert_eq!(node.indices(), [0, 0]);
+}
+
+#[test]
 fn each_math_fallback_points_at_the_source_of_its_own_formula() {
-    use weavon_core::{ByteSpan, FileId, NodeKind, NodePath, SourceSpan};
+    use weavon_core::{ByteSpan, NodeKind, NodePath, SourceSpan};
 
     let source = r"$\frac{a$ $\frac{a$ $x^2$";
     let mut context = Context::pure();
-    context.source_map_mut().add_file("doc.md", source);
+    let file = context.source_map_mut().add_file("doc.md", source);
     for (index, start, end) in [(0, 0, 9), (2, 10, 19), (4, 20, 25)] {
         context.span_table_mut().insert(
             NodePath::from_indices([0, index]),
@@ -339,8 +379,8 @@ fn each_math_fallback_points_at_the_source_of_its_own_formula() {
     assert_eq!(
         math_fallbacks(&context),
         [
-            (vec![0, 0], Some(ByteSpan::new(FileId(0), 0, 9))),
-            (vec![0, 2], Some(ByteSpan::new(FileId(0), 10, 19))),
+            (vec![0, 0], Some(ByteSpan::new(file, 0, 9))),
+            (vec![0, 2], Some(ByteSpan::new(file, 10, 19))),
         ]
     );
 }
@@ -485,7 +525,49 @@ fn embeds_svg_images_as_vector_forms() {
     assert!(body.contains(" /Im1 Do"));
     assert!(body.contains("/S /Figure") && body.contains(&utf16_hex("A chart")));
     assert_eq!(codes(&context), ["W_SVG_FEATURE_UNSUPPORTED"]);
-    assert!(context.diagnostics()[0].message.contains("filter"));
+    assert!(context.diagnostics()[0].message.contains("foreignObject"));
+}
+
+#[test]
+fn text_with_a_pattern_paint_gives_a_warning_and_a_shape_gives_none() {
+    let codes_of = |body: &str| {
+        let svg = format!(
+            r##"<svg width="100" height="50"><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#ff0000"/></pattern>{body}</svg>"##
+        );
+        let mut context = Context::pure();
+        context.media.insert(
+            "label.svg",
+            MediaItem {
+                mime_type: "image/svg+xml".into(),
+                contents: svg.into_bytes(),
+            },
+        );
+        let document = doc(
+            &[],
+            vec![Block::Para(vec![Inline::image(
+                Attr::default(),
+                words("A label"),
+                Target::new("label.svg", ""),
+            )])],
+        );
+        let pdf =
+            write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+        check_structure(&pdf);
+        if let Some(warning) = context.diagnostics().first() {
+            assert!(warning.message.contains("label.svg"), "{warning:?}");
+            assert!(warning.message.contains("pattern"), "{warning:?}");
+        }
+        codes(&context)
+    };
+    for text in [
+        r##"<text x="5" y="20" fill="url(#p)">PAT</text>"##,
+        r##"<text x="5" y="20">one <tspan fill="url(#p)">PAT</tspan></text>"##,
+        r##"<text x="5" y="20" fill="none" stroke="url(#p)">PAT</text>"##,
+    ] {
+        assert_eq!(codes_of(text), ["W_SVG_FEATURE_UNSUPPORTED"], "{text}");
+    }
+    let drawn = r##"<rect width="50" height="50" fill="url(#p)"/><text x="5" y="20">Label</text>"##;
+    assert!(codes_of(drawn).is_empty());
 }
 
 #[test]
@@ -707,4 +789,67 @@ fn typesets_supported_raw_latex_and_geometry() {
     assert!(body.contains("/F5 11 Tf (mono) Tj"));
     assert!(body.contains("(strong) Tj"));
     assert_eq!(page_count(&pdf), 2, "\\clearpage");
+}
+
+#[test]
+fn svg_patterns_become_tiling_patterns_that_share_the_form_resources() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+<defs><pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+<rect width="8" height="8" fill="#f1f5f9"/><rect width="3.5" height="8" fill="#64748b" fill-opacity="0.5"/>
+</pattern></defs>
+<rect x="5" y="5" width="90" height="40" fill="url(#hatch)" stroke="url(#hatch)" stroke-width="4"/>
+</svg>"##;
+    let mut context = Context::pure();
+    context.media.insert(
+        "hatch.svg",
+        MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: svg.as_bytes().to_vec(),
+        },
+    );
+    let document = doc(
+        &[],
+        vec![Block::Para(vec![Inline::image(
+            Attr::default(),
+            words("A hatched bar"),
+            Target::new("hatch.svg", ""),
+        )])],
+    );
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    let body = text(&pdf);
+    assert!(body.contains("/Pattern cs /P1 scn\n"), "{body}");
+    assert!(body.contains("/Pattern CS /P1 SCN\n"), "{body}");
+
+    let form = body
+        .find("/Subtype /Form /BBox [0 0 100 50]")
+        .expect("the SVG form");
+    let resources = body[form..]
+        .split_once("/Resources ")
+        .and_then(|(_, rest)| rest.split_once(" 0 R"))
+        .map(|(id, _)| id.to_owned())
+        .expect("the form names one resources object");
+    let dict = object_body(&body, &resources).expect("the resources object");
+    assert!(dict.contains("/ExtGState <<"), "{dict}");
+    let pattern = dict
+        .split_once("/Pattern << /P1 ")
+        .and_then(|(_, rest)| rest.split_once(" 0 R"))
+        .map(|(id, _)| id.to_owned())
+        .expect("the resources name the pattern");
+    let pattern = object_body(&body, &pattern).expect("the pattern object");
+    assert!(
+        pattern.contains(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 8 8] /XStep 8 /YStep 8"
+        ),
+        "{pattern}"
+    );
+    assert!(
+        pattern.contains(&format!("/Resources {resources} 0 R")),
+        "{pattern}"
+    );
+    assert!(
+        pattern.contains("/GS1 gs\n0.3922 0.4549 0.5451 rg\n"),
+        "{pattern}"
+    );
 }

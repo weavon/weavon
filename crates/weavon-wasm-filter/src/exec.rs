@@ -1,6 +1,7 @@
 //! The instance and the interpreter.
 
 use std::time::Instant;
+use weavon_ast::slicing::CopyExt as _;
 
 use weavon_core::{CancelToken, Context};
 
@@ -11,6 +12,8 @@ use crate::wasi::{HostFn, Wasi};
 use crate::{Poller, WasmError, WasmFilterLimits};
 
 mod numeric;
+#[cfg(kani)]
+mod proofs;
 
 pub(crate) const PAGE: u64 = 65_536;
 /// The number of fuel units between two checks of the cancel token and the
@@ -55,7 +58,7 @@ pub(crate) fn slice_mut(memory: &mut [u8], at: u64, len: u64) -> Res<&mut [u8]> 
 }
 
 /// Checks that `at..at + len` is inside a sequence of `size` items.
-fn check_range(at: u32, len: u32, size: usize) -> Option<(usize, usize)> {
+pub(crate) fn check_range(at: u32, len: u32, size: usize) -> Option<(usize, usize)> {
     let end = u64::from(at) + u64::from(len);
     (end <= size as u64).then_some((at as usize, end as usize))
 }
@@ -603,7 +606,7 @@ impl<'m> Instance<'m> {
             let step = CHUNK.min(len - done);
             let (from, to) = (s + done..s + done + step, d + done..d + done + step);
             if let (Some(to), Some(from)) = (self.memory.get_mut(to), bytes.get(from)) {
-                to.copy_from_slice(from);
+                to.copy_all(from);
             }
             done += step;
             if done < len {
@@ -627,7 +630,7 @@ impl<'m> Instance<'m> {
         ) {
             (Some((s, se)), Some((d, de))) => {
                 if let (Some(to), Some(from)) = (target.get_mut(d..de), items.get(s..se)) {
-                    to.copy_from_slice(from);
+                    to.copy_all(from);
                 }
                 Ok(())
             }
@@ -704,7 +707,7 @@ impl<'m> Instance<'m> {
                 match check_range(dst, len, target.len()) {
                     Some((d, de)) => {
                         if let Some(to) = target.get_mut(d..de) {
-                            to.copy_from_slice(&copied);
+                            to.copy_all(&copied);
                         }
                     }
                     None => return Err(trap("out of bounds table access")),

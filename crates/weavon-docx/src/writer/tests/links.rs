@@ -41,7 +41,7 @@ fn relationship_number(id: &str) -> usize {
 
 #[test]
 fn each_link_target_gets_one_relationship_in_the_order_of_its_first_link() {
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let bytes = write(mode);
         let document = document_xml(&bytes, "word/document.xml");
         let rels = document_xml(&bytes, "word/_rels/document.xml.rels");
@@ -93,7 +93,7 @@ fn image_relationships_precede_links_and_follow_the_order_of_their_sources() {
         ])],
         ..Pandoc::default()
     };
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let host = weavon_core::PureHost {
             files: ["a.gif", "b.gif", "c.gif"]
                 .map(|name| (name.into(), GIF.to_vec()))
@@ -142,7 +142,7 @@ fn a_repeated_image_source_keeps_one_relationship_and_one_media_part() {
         )],
         ..Pandoc::default()
     };
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let host = weavon_core::PureHost {
             files: ["a.gif", "b.gif", "c.gif"]
                 .map(|name| (name.into(), GIF.to_vec()))

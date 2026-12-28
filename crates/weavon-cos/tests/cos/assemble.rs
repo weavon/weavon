@@ -1,8 +1,9 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Dict, Indirect, Limit, ObjRef, Object, PageRange, PageRangeError,
-    PdfString, XrefEntry, XrefKind, extract_pages, merge_documents, parse_object, repair_document,
+    CosDoc, CosError, CosLimits, Dict, FieldKind, FieldValue, FillOptions, FillValue, Indirect,
+    Limit, ObjRef, Object, PageRange, PageRangeError, PdfString, XrefEntry, XrefKind,
+    extract_pages, fill_form, list_form_fields, merge_documents, parse_object, repair_document,
 };
 
 use crate::common::{Pdf, all_contents, contains, no_repair, three_pages, zlib};
@@ -855,8 +856,8 @@ fn a_merge_keeps_the_form_fields_of_each_file() {
         [
             b"name".to_vec(),
             b"box".to_vec(),
-            b"name".to_vec(),
-            b"box".to_vec()
+            b"name_2".to_vec(),
+            b"box_2".to_vec()
         ]
     );
     assert_eq!(form.get(b"DA"), Some(&text("/Helv 0 Tf 0 g")));
@@ -1198,4 +1199,49 @@ fn a_merge_counts_the_open_outline_items_of_each_level() {
     assert_eq!(grandchildren.len(), 1);
     assert_eq!(grandchildren[0].1.get_ref(b"Parent"), Some(*b_ref));
     assert_eq!(b.get_ref(b"Last"), Some(grandchildren[0].0));
+}
+
+#[test]
+fn a_merge_gives_a_free_name_to_each_field_that_an_earlier_file_has() {
+    let a = form_pages("Helv", "Helvetica");
+    let mut taken = a.clone();
+    let at = taken
+        .windows(17)
+        .position(|window| window == b"/FT /Btn /T (box)")
+        .unwrap();
+    taken[at..at + 17].copy_from_slice(b"/FT/Btn/T(name_2)");
+    let out = merged(&[&a, &taken, &a]);
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let names: Vec<String> = list_form_fields(&doc)
+        .unwrap()
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["name", "box", "name_3", "name_2", "name_4", "box_2"]
+    );
+
+    let mut filled = Vec::new();
+    let value = FillValue::Text("Grace".to_owned());
+    fill_form(
+        &doc,
+        &[("name", value)],
+        &FillOptions::default(),
+        &mut filled,
+    )
+    .unwrap();
+    let source = SliceSource(filled.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let values: Vec<Option<FieldValue>> = list_form_fields(&doc)
+        .unwrap()
+        .into_iter()
+        .filter(|field| field.kind == FieldKind::Text)
+        .map(|field| field.value)
+        .collect();
+    assert_eq!(
+        values,
+        [Some(FieldValue::Text("Grace".to_owned())), None, None]
+    );
 }

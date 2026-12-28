@@ -1,4 +1,7 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::Context;
+use weavon_core::shared::IntoText;
 
 // Blocks.
 
@@ -25,6 +28,7 @@ pub(super) enum Piece<'r> {
 }
 
 pub(super) struct Builder<'r> {
+    context: &'r Context,
     pub(super) runs: Vec<((usize, i64), Vec<&'r TextRun>)>,
     pub(super) used_pages: Vec<usize>,
     pub(super) cells_left: usize,
@@ -36,7 +40,12 @@ pub(super) struct Builder<'r> {
 }
 
 /// Converts a structure tree to blocks.
-pub(crate) fn build(tree: &Tree, contents: &[PageContent], max_cells: usize) -> Built {
+pub(crate) fn build(
+    tree: &Tree,
+    contents: &[PageContent],
+    max_cells: usize,
+    context: &Context,
+) -> Result<Built> {
     let mut flat_runs: Vec<((usize, i64), &TextRun)> = Vec::new();
     for (page, content) in contents.iter().enumerate() {
         for run in &content.runs {
@@ -96,6 +105,7 @@ pub(crate) fn build(tree: &Tree, contents: &[PageContent], max_cells: usize) -> 
     weavon_ast::SortCold::sort_cold_by_key(heading_ids.as_mut_slice(), |&(k, _)| k);
     weavon_ast::SortCold::sort_cold_by_key(note_ids.as_mut_slice(), |&(k, _)| k);
     let mut builder = Builder {
+        context,
         runs,
         used_pages: Vec::new(),
         cells_left: max_cells,
@@ -107,11 +117,11 @@ pub(crate) fn build(tree: &Tree, contents: &[PageContent], max_cells: usize) -> 
     };
     let mut blocks = Vec::new();
     let refs: Vec<&Node> = tree.nodes.iter().collect();
-    builder.top(&refs, &mut blocks);
-    Built {
+    builder.top(&refs, &mut blocks)?;
+    Ok(Built {
         blocks,
         used_pages: builder.used_pages,
-    }
+    })
 }
 
 pub(super) fn is_inline(node: &Node) -> bool {
@@ -132,7 +142,7 @@ pub(super) fn first_page(node: &Node) -> Option<usize> {
 }
 
 pub(super) fn heading_level(tag: &str) -> Option<i64> {
-    match tag {
+    weavon_ast::match_name! { tag,
         "H" | "Title" => Some(1),
         "H1" => Some(1),
         "H2" => Some(2),
@@ -176,16 +186,21 @@ impl<'r> Builder<'r> {
 
     /// Adds the blocks of top-level nodes. Containers open, so each block
     /// gets its own first page.
-    pub(super) fn top(&mut self, nodes: &[&Node], out: &mut Vec<(Option<usize>, Block)>) {
+    pub(super) fn top(
+        &mut self,
+        nodes: &[&Node],
+        out: &mut Vec<(Option<usize>, Block)>,
+    ) -> Result<()> {
         let mut index = 0;
         while index < nodes.len() {
+            self.context.check_deadline()?;
             let node = nodes[index];
             if let Node::Elem(elem) = node
                 && crate::cold_tables::text(crate::cold_tables::CONTAINER_TAGS)
                     .split(' ')
                     .any(|name| name == elem.tag)
             {
-                self.top(&elem_kids(elem), out);
+                self.top(&elem_kids(elem), out)?;
                 index += 1;
                 continue;
             }
@@ -205,6 +220,7 @@ impl<'r> Builder<'r> {
             }
             index = end;
         }
+        Ok(())
     }
 
     /// Returns the blocks of nodes. Each group of inline nodes becomes a
@@ -245,13 +261,13 @@ impl<'r> Builder<'r> {
                     .heading_ids
                     .binary_search_by_key(&(std::ptr::from_ref(elem) as usize), |&(k, _)| k)
                 {
-                    Ok(i) => Attr::new(self.heading_ids[i].1.as_str(), Vec::new(), Vec::new()),
+                    Ok(i) => Attr::new(self.heading_ids.at(i).1.as_str(), Vec::new(), Vec::new()),
                     Err(_) => Attr::default(),
                 };
                 vec![Block::header(level, attr, inlines)]
             };
         }
-        match elem.tag {
+        weavon_ast::match_name! { elem.tag,
             "Artifact" => Vec::new(),
             "L" => self.list(elem),
             "Table" => self.table(elem),
@@ -262,7 +278,7 @@ impl<'r> Builder<'r> {
                 } else {
                     vec![Block::BlockQuote(blocks)]
                 }
-            }
+            },
             "Code" => {
                 let runs = self.all_runs(&kids);
                 if runs.is_empty() {
@@ -270,7 +286,7 @@ impl<'r> Builder<'r> {
                 } else {
                     vec![Block::code_block(Attr::default(), code_text(&runs).into())]
                 }
-            }
+            },
             "Note" | "FENote" => {
                 let blocks = self.blocks(&kids);
                 if blocks.is_empty() {
@@ -281,13 +297,13 @@ impl<'r> Builder<'r> {
                 {
                     let id = self.note_ids[i].1.as_str();
                     vec![Block::div(
-                        Attr::new(id, vec!["footnote".into()], Vec::new()),
+                        Attr::new(id, vec!["footnote".into_text()], Vec::new()),
                         blocks,
                     )]
                 } else {
                     blocks
                 }
-            }
+            },
             "Div" => match self.figure(elem) {
                 Some(block) => vec![block],
                 None => self.blocks(&kids),
@@ -368,7 +384,7 @@ impl<'r> Builder<'r> {
                 Node::Annot(_) => {}
                 Node::Elem(elem) => {
                     let kids = elem_kids(elem);
-                    let wrap = match elem.tag {
+                    let wrap = weavon_ast::match_name! { elem.tag,
                         "Artifact" => continue,
                         "Figure" | "Formula" => {
                             let inner = self.pieces(&kids);
@@ -387,7 +403,7 @@ impl<'r> Builder<'r> {
                                 out.push(Piece::Wrap(Wrap::Plain, inner));
                             }
                             continue;
-                        }
+                        },
                         "Strong" => Wrap::Strong,
                         "Em" => Wrap::Emph,
                         "Code" => Wrap::Code,
@@ -403,7 +419,7 @@ impl<'r> Builder<'r> {
                                 })
                                 .unwrap_or_default();
                             Wrap::Link(uri)
-                        }
+                        },
                         _ => Wrap::Plain,
                     };
                     let inner = self.pieces(&kids);
@@ -423,7 +439,7 @@ impl<'r> Builder<'r> {
                 if name.starts_with('#') {
                     name.clone()
                 } else {
-                    format!("#{name}")
+                    weavon_ast::join_text!("#", name)
                 }
             }
             AnnotTarget::Explicit { page, y } => {
@@ -483,9 +499,9 @@ impl<'r> Builder<'r> {
                     }
                 }
                 if let Some((_, _, id)) = best {
-                    return format!("#{id}");
+                    return weavon_ast::join_text!("#", id);
                 }
-                format!("#page-{}", page + 1)
+                weavon_ast::join_text!("#page-", page + 1)
             }
         }
     }
@@ -587,15 +603,15 @@ impl<'r> Builder<'r> {
         let mut caption = Vec::new();
         for kid in &elem.kids {
             let Node::Elem(child) = kid else { continue };
-            let section = match child.tag {
+            let section = weavon_ast::match_name! { child.tag,
                 "TR" => {
                     rows.push((Section::Auto, child));
                     continue;
-                }
+                },
                 "Caption" => {
                     caption = self.blocks(&elem_kids(child));
                     continue;
-                }
+                },
                 "THead" => Section::Head,
                 "TBody" => Section::Body,
                 "TFoot" => Section::Foot,

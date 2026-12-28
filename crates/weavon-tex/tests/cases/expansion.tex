@@ -1,0 +1,80 @@
+\input setup.inc
+\def\a{A\b}\def\b{B}\def\e{\expandafter}
+% Chains of \expandafter.
+\def\grab#1{(#1)}
+\say{\expandafter\grab\a}
+\say{\expandafter\expandafter\expandafter\grab\a}
+\toks0=\expandafter{\a}\say{\the\toks0}
+\toks0=\expandafter\expandafter\expandafter{\expandafter\a\a}\say{\the\toks0}
+\def\show#1{\immediate\write16{>>\detokenize{#1}}}
+\expandafter\show\expandafter{\a\b}
+\expandafter\expandafter\expandafter\show\expandafter\expandafter\expandafter{\expandafter\a\b}
+\expandafter\show\expandafter{\string\a}
+\expandafter\show\expandafter{\number12 3}
+\expandafter\def\expandafter\x\expandafter{\a}\mean\x
+\expandafter\uppercase\expandafter{\expandafter\def\expandafter\y\expandafter{\b x}}
+\mean\y
+% \csname makes a name, and a new name has the meaning of \relax.
+\say{\csname b\endcsname}
+\expandafter\mean\csname new name\endcsname
+\expandafter\def\csname b 1\endcsname{B1}
+\say{\csname b \number1\endcsname}
+\expandafter\show\csname b 1\endcsname
+\expandafter\show@\csname\endcsname
+\expandafter\string\csname\endcsname
+{\csname lost\endcsname}
+\expandafter\mean\csname lost\endcsname
+\begingroup\expandafter\let\expandafter\gone\csname other\endcsname\endgroup
+\expandafter\ifx\csname other\endcsname\relax\say{relax}\fi
+\say{\ifcsname b\endcsname yes\else no\fi\ifcsname never\endcsname yes\else no\fi}
+\say{\ifdefined\never yes\else no\fi}
+% \string, \number, \romannumeral, \jobname, \detokenize.
+\say{\string\a\string a\string{\string}\string\ x\string\%}
+\say{\number-0012 \number"FF \number'17 \number`a \number`\a\number`\^^M}
+\say{\romannumeral1 \romannumeral4 \romannumeral9 \romannumeral1999 \romannumeral-5 .}
+\say{\romannumeral3888 \romannumeral0 .}
+\say{\romannumeral-`0abc}
+\say{\detokenize{\a#1 {b}\%\\\foo1\foo a~}}
+\say{\detokenize\expandafter{\a}}
+\say{\unexpanded{\a#}}
+\say{\expandafter\detokenize\expandafter{\detokenize{a b}}}
+% \the gives register values, and tokens of \the\toks do not expand in \edef.
+\count1=-7 \dimen1=1.5pt \skip1=1pt plus 2fil minus 3fill \muskip1=4mu
+\toks1={\a}
+\say{\the\count1,\the\dimen1,\the\skip1,\the\muskip1,\the\toks1}
+\edef\x{\the\toks1\a}\mean\x
+\say{\the\catcode`a \the\lccode`A \the\uccode`a \the\sfcode`A \the\mathcode`a \the\delcode`a}
+\say{\the\fontdimen1\nullfont}
+% \unless, \romannumeral with macros, and \number that stops at \relax.
+\say{\unless\iftrue a\else b\fi}
+\say{\number1\ifnum1=1 2\fi\relax3}
+\say{\number1\count2}
+% \aftergroup and \afterassignment.
+{\aftergroup\say\aftergroup{\aftergroup a\aftergroup b\aftergroup}}
+\def\after{\say{after \the\count1}}
+\afterassignment\after\count1=12
+\afterassignment\after\advance\count1 by 3
+\afterassignment\after\let\zz=a%
+{\afterassignment\aftergroup\count1=5 \after}
+% \uppercase and \lowercase change characters and no control sequence.
+\uppercase{\say{abc\number`a 1}}
+\lowercase{\say{ABC\csname B\endcsname}}
+\lccode`\*=`\{ \lowercase{\show@{*}}
+\uccode`\~=`\! \uppercase{\def\x{~}}\mean\x
+% \scantokens reads the text again as a file.
+\def\x{\scantokens{\say{a}}}\x
+{\catcode`\|=0 \scantokens{|say{b}}}
+\begingroup\everyeof{\say{eof}}\scantokens{\say{c}}\endgroup
+\def\rest#1\stop{(#1)}
+{\everyeof{\stop\noexpand}\endlinechar=-1 \say{\expandafter\rest\scantokens{a b}}}
+{\everyeof{\noexpand}\endlinechar=-1 \edef\x{\scantokens{a b}}\mean\x}
+\say{\expanded{\a\noexpand\a}}
+\toks0\expanded{{\a\noexpand\a#}}\say{\the\toks0}
+\say{\pdfstrcmp{a}{b}\pdfstrcmp{b}{a}\pdfstrcmp{\b}{B}}
+% A second \noexpand keeps the first.
+\def\x{X}\expandafter\noexpand\noexpand\x
+\say{\expandafter\noexpand\noexpand\x.}
+\expandafter\ifx\noexpand\x\relax\say{y}\else\say{n}\fi
+\expandafter\let\expandafter\y\noexpand\x\mean\y\ifx\y\relax\say{y}\else\say{n}\fi
+\count1=1\y2\say{\the\count1}
+\end

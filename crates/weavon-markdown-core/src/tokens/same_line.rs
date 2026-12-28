@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Lookup table of bytes that may start a literal token in `same_line_tokens_stay_on_line`.
 const SAME_LINE_TOKEN_STOP: [u8; 256] = {
@@ -16,7 +17,7 @@ const SAME_LINE_TOKEN_STOP: [u8; 256] = {
 /// when every literal token starting on `t` is proven to close on `t` itself
 /// (or not open a token at all), so `reach` can return `j` without populating
 /// `TokenIndex`. Returns `false` for any multi-line or non-trivial construct.
-pub(super) fn same_line_tokens_stay_on_line(t: &str, rules: TokenRules) -> bool {
+pub fn same_line_tokens_stay_on_line(t: &str, rules: TokenRules) -> bool {
     let bytes = t.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -136,7 +137,7 @@ fn dollar_math_stays(bytes: &[u8], i: usize, rules: TokenRules) -> Option<usize>
     {
         Some(end + 1)
     } else {
-        Some(i + 1)
+        None
     }
 }
 
@@ -175,7 +176,7 @@ fn html_stays(t: &str, i: usize, rules: TokenRules) -> Option<usize> {
             break;
         }
     }
-    if bytes[name_end - 1] == b':'
+    if bytes.copy_at(name_end - 1) == b':'
         || !matches!(bytes.get(name_end), None | Some(b' ' | b'>' | b'/' | b'\n'))
     {
         return Some(i + 1);

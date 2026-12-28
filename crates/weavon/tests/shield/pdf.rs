@@ -260,10 +260,16 @@ impl Page {
             ));
         }
         if image.is_some() {
+            let picture: Vec<u8> = (0..408 * 528)
+                .map(|pixel| {
+                    let (x, y) = (pixel % 408, pixel / 408);
+                    if x % 7 < 3 && y % 16 < 10 { 0x20 } else { 0xF0 }
+                })
+                .collect();
             pdf.add(stream(
-                "/Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 ",
-                &[0x80; 32 * 32],
-                false,
+                "/Type /XObject /Subtype /Image /Width 408 /Height 528 /ColorSpace /DeviceGray /BitsPerComponent 8 ",
+                &picture,
+                true,
             ));
         }
         trailer.push_str(&self.trailer);

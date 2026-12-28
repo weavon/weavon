@@ -2,8 +2,10 @@
 
 use crate::doc::resolve_readable;
 use crate::error::Result;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
+use crate::text::{self, text_string};
 
 /// The entries that a variable text field takes from the `/AcroForm` when
 /// the field and its ancestors do not set them (ISO 32000-1, Table 218 and
@@ -22,6 +24,7 @@ pub(crate) fn acro_form<'a, 's>(
     let mut resources = Dict::new();
     let mut need_appearances = false;
     let mut sig_flags = 0;
+    let mut taken = CosSet::new();
     for &source in sources {
         let catalog = source.doc.catalog()?;
         let Some(Object::Dict(source_form)) =
@@ -33,20 +36,18 @@ pub(crate) fn acro_form<'a, 's>(
         if kept.is_empty() {
             continue;
         }
+        let mut defaults = Vec::new();
         for key in FORM_DEFAULTS {
             let own = resolve_readable(source.doc, source_form.get(key.as_bytes()))?;
             match (form.get(key.as_bytes()), own) {
                 (None, Some(own)) if fields.is_empty() => {
                     form.insert(key, own);
                 }
-                (first, Some(own)) if first != Some(&own) => {
-                    for &(from, to) in &kept {
-                        set_default(copier, source, from, to, key, &own)?;
-                    }
-                }
+                (first, Some(own)) if first != Some(&own) => defaults.push((key, own)),
                 _ => {}
             }
         }
+        rewrite_fields(copier, source, &kept, &defaults, &mut taken)?;
         fields.extend(kept.iter().map(|&(_, to)| Object::Ref(to)));
         order.extend(
             copied_refs(copier, source, &source_form, b"CO")?
@@ -99,24 +100,68 @@ fn copied_refs<'a, 's>(
     Ok(copied)
 }
 
-fn set_default<'a, 's>(
+/// Writes the top-level fields of one source with the form `defaults` that
+/// they do not set. A field whose name an earlier source has takes the
+/// first free name `name_2`, `name_3` and so on, so that the fields of
+/// each source keep their own values. The fields of one source with one
+/// name take one new name.
+fn rewrite_fields<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
-    from: ObjRef,
-    to: ObjRef,
-    key: &str,
-    value: &Object,
+    kept: &[(ObjRef, ObjRef)],
+    defaults: &[(&str, Object)],
+    taken: &mut CosSet<String>,
 ) -> Result<()> {
-    let Some(Object::Dict(mut field)) = resolve_readable(source.doc, Some(&Object::Ref(from)))?
-    else {
-        return Ok(());
-    };
-    if field.get(key.as_bytes()).is_some() {
-        return Ok(());
+    let mut fields = Vec::with_capacity(kept.len());
+    for &(from, to) in kept {
+        if let Some(Object::Dict(field)) = resolve_readable(source.doc, Some(&Object::Ref(from)))? {
+            let name = match field.get(b"T") {
+                Some(Object::String(name)) => Some(text::decode(&name.bytes)),
+                _ => None,
+            };
+            fields.push((to, field, name));
+        }
     }
-    field.insert(key, value.clone());
-    let field = copier.remap_dict(source, &field)?;
-    copier.put(to, &Object::Dict(field))
+    let own: CosSet<String> = fields
+        .iter()
+        .filter_map(|(_, _, name)| name.clone())
+        .collect();
+    let mut renamed: CosMap<String, String> = CosMap::new();
+    for (to, mut field, name) in fields {
+        let mut changed = false;
+        for (key, value) in defaults {
+            if field.get(key.as_bytes()).is_none() {
+                field.insert(*key, value.clone());
+                changed = true;
+            }
+        }
+        if let Some(name) = name.filter(|name| taken.contains(name)) {
+            let new = match renamed.get(&name) {
+                Some(existing) => existing.clone(),
+                None => {
+                    let fresh = (2..=taken.len() + own.len() + 2)
+                        .map(|n| format!("{name}_{n}"))
+                        .find(|new| !taken.contains(new) && !own.contains(new))
+                        .unwrap_or_default();
+                    renamed.insert(name, fresh.clone());
+                    fresh
+                }
+            };
+            field.insert("T", Object::String(text_string(&new)));
+            changed = true;
+        }
+        if changed {
+            let field = copier.remap_dict(source, &field)?;
+            copier.put(to, &Object::Dict(field))?;
+        }
+    }
+    taken.extend(
+        own.iter()
+            .filter(|name| !renamed.contains_key(*name))
+            .cloned(),
+    );
+    taken.extend(renamed.into_vec().into_iter().map(|(_, v)| v));
+    Ok(())
 }
 
 fn add_resources<'a, 's>(

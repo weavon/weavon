@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Table, Text};
 use weavon_core::shared::auto_identifier;
@@ -12,7 +14,7 @@ mod heading_ids;
 pub(super) use self::heading_ids::apply_identifiers_and_bookmarks;
 
 /// Moves the leading metadata paragraphs (`Title`, `Author` and so on) into
-/// the metadata. With `keep_heading_edges` (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode), their edge
+/// the metadata. With `keep_heading_edges` (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode), their edge
 /// spaces stay, as the edge spaces of headings do.
 pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool) -> Meta {
     let mut meta = Meta::default();
@@ -76,7 +78,7 @@ pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool
 
 /// Removes the spaces and line breaks at the start and end of each
 /// paragraph, also in nested blocks. Headings keep them when
-/// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode).
+/// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode).
 pub(super) fn trim_all_block_edges(blocks: &mut [Block], keep_heading_edges: bool) {
     for block in blocks.iter_mut() {
         match block {
@@ -199,7 +201,7 @@ pub(super) fn drop_unmatched_comment_ends(doc: &mut Pandoc) {
                 && b.0.classes.as_slice() == ["comment-start"]
                 && let Some(id) = b.0.get("comment-id")
             {
-                self.0.insert(Text::new(id));
+                self.0.insert(text_from(id));
             }
         }
     }
@@ -218,9 +220,8 @@ pub(super) fn drop_unmatched_comment_ends(doc: &mut Pandoc) {
     weavon_ast::walk::walk_mut(doc, &mut Ends(starts.0));
 }
 
-/// Joins the parts of one tracked change, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. Word puts a
-/// change inside a hyperlink, and splits a change into elements with the
-/// same author and date. Thus `[{++link++}](url)` becomes `{++[link](url)++}`,
+/// Joins the parts of one tracked change. Word puts a change inside a
+/// hyperlink, and splits a change into elements with the same author and date. Thus `[{++link++}](url)` becomes `{++[link](url)++}`,
 /// and two adjacent `insertion` or `deletion` spans with the same attributes
 /// become one span.
 pub(super) fn join_change_spans(blocks: &mut Vec<Block>) {
@@ -256,7 +257,7 @@ pub(super) fn join_change_spans(blocks: &mut Vec<Block>) {
 }
 
 /// Returns `true` for the attributes of an `insertion` or `deletion` span.
-fn is_change(attr: &weavon_ast::Attr) -> bool {
+pub(super) fn is_change(attr: &weavon_ast::Attr) -> bool {
     attr.id.is_empty()
         && matches!(attr.classes.as_slice(), [class] if class == "insertion" || class == "deletion")
 }
@@ -313,10 +314,39 @@ fn is_anchor_span(inl: &Inline) -> Option<&str> {
     }
 }
 
-fn strip_anchors_recursive(inlines: &mut Vec<Inline>, out: &mut Vec<Text>) {
+#[derive(Default)]
+struct RetargetMap {
+    index: HashMap<Text, usize>,
+    values: Vec<Text>,
+}
+
+impl RetargetMap {
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    fn insert(&mut self, key: Text, val: Text) {
+        if let Some(&idx) = self.index.get(&key) {
+            self.values[idx] = val;
+        } else {
+            let idx = self.values.len();
+            self.values.push(val);
+            self.index.insert(key, idx);
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.index.get(key).map(|&idx| self.values[idx].as_str())
+    }
+}
+
+fn strip_anchors(inlines: &mut Vec<Inline>, keep: Option<&HashSet<Text>>, out: &mut Vec<Text>) {
     inlines.retain_mut(|inl| {
         if let Some(id) = is_anchor_span(inl) {
-            out.push(Text::from(id));
+            if keep.is_some_and(|set| set.contains(id)) {
+                return true;
+            }
+            out.push(text_from(id));
             return false;
         }
         match inl {
@@ -327,22 +357,12 @@ fn strip_anchors_recursive(inlines: &mut Vec<Inline>, out: &mut Vec<Text>) {
             | Inline::Superscript(v)
             | Inline::Subscript(v)
             | Inline::SmallCaps(v)
-            | Inline::Quoted(_, v) => {
-                strip_anchors_recursive(v, out);
-                true
-            }
-            Inline::Link(b) => {
-                let (_, v, _) = &mut **b;
-                strip_anchors_recursive(v, out);
-                true
-            }
-            Inline::Span(b) => {
-                let (_, v) = &mut **b;
-                strip_anchors_recursive(v, out);
-                true
-            }
-            _ => true,
+            | Inline::Quoted(_, v) => strip_anchors(v, keep, out),
+            Inline::Link(b) => strip_anchors(&mut b.1, keep, out),
+            Inline::Span(b) => strip_anchors(&mut b.1, keep, out),
+            _ => {}
         }
+        true
     });
 }
 
@@ -351,14 +371,14 @@ fn strip_anchors_recursive(inlines: &mut Vec<Inline>, out: &mut Vec<Text>) {
 /// hyperlink to a removed bookmark goes to the heading identifier. An anchor
 /// that a `REF` or `PAGEREF` field (a `word-field` span) uses stays, because
 /// the field instruction names the bookmark.
-fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut HashMap<Text, Text>) {
+fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut RetargetMap) {
     struct Links<'a>(&'a mut HashSet<Text>);
     impl weavon_ast::walk::Visitor for Links<'_> {
         fn inline(&mut self, inline: &Inline) {
             if let Inline::Link(b) = inline
                 && let Some(frag) = b.2.url.strip_prefix('#')
             {
-                self.0.insert(Text::new(frag));
+                self.0.insert(text_from(frag));
             }
         }
     }
@@ -374,14 +394,14 @@ fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut HashMap<Text, Text>
     }
     struct Headings<'a> {
         fields: &'a HashSet<Text>,
-        retarget: &'a mut HashMap<Text, Text>,
+        retarget: &'a mut RetargetMap,
     }
     impl weavon_ast::walk::VisitorMut for Headings<'_> {
         fn block(&mut self, block: &mut Block) {
             let Block::Header(b) = block else { return };
             let (_, attr, inlines) = &mut **b;
             let mut found = Vec::new();
-            strip_unused_anchors(inlines, self.fields, &mut found);
+            strip_anchors(inlines, Some(self.fields), &mut found);
             for name in found {
                 if !attr.id.is_empty() && name != attr.id && !name.eq_ignore_ascii_case("_GoBack") {
                     self.retarget.insert(name, attr.id.clone());
@@ -405,47 +425,17 @@ fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut HashMap<Text, Text>
     }
 }
 
-/// Removes each anchor span of `inlines` (also inside formatting) whose
-/// name is not in `keep`, and adds its name to `out`.
-fn strip_unused_anchors(inlines: &mut Vec<Inline>, keep: &HashSet<Text>, out: &mut Vec<Text>) {
-    inlines.retain_mut(|inl| {
-        if let Some(id) = is_anchor_span(inl) {
-            if keep.contains(id) {
-                return true;
-            }
-            out.push(Text::from(id));
-            return false;
-        }
-        match inl {
-            Inline::Emph(v)
-            | Inline::Strong(v)
-            | Inline::Underline(v)
-            | Inline::Strikeout(v)
-            | Inline::Superscript(v)
-            | Inline::Subscript(v)
-            | Inline::SmallCaps(v)
-            | Inline::Quoted(_, v) => strip_unused_anchors(v, keep, out),
-            Inline::Link(b) => strip_unused_anchors(&mut b.1, keep, out),
-            Inline::Span(b) => strip_unused_anchors(&mut b.1, keep, out),
-            _ => {}
-        }
-        true
-    });
-}
-
-/// Removes `_GoBack` anchors and each anchor right after another anchor,
-/// and returns `(fragments, remaining_anchors, removed_any)`.
+/// Removes `_GoBack` anchors and each anchor right after another anchor.
 fn collapse_adjacent_anchors(
     blocks: &mut [Block],
-    retarget: &mut HashMap<Text, Text>,
+    retarget: &mut RetargetMap,
     record_retarget: bool,
-) -> (HashSet<Text>, usize, bool) {
+) -> (HashSet<Text>, usize) {
     struct Collapser<'a> {
-        retarget: &'a mut HashMap<Text, Text>,
+        retarget: &'a mut RetargetMap,
         fragments: HashSet<Text>,
         record_retarget: bool,
         remaining_anchors: usize,
-        removed_any: bool,
     }
     impl weavon_ast::walk::VisitorMut for Collapser<'_> {
         fn inline(&mut self, inline: &mut Inline) {
@@ -453,7 +443,7 @@ fn collapse_adjacent_anchors(
                 && let Some(frag) = b.2.url.strip_prefix('#')
                 && !self.fragments.contains(frag)
             {
-                self.fragments.insert(Text::new(frag));
+                self.fragments.insert(text_from(frag));
             }
         }
 
@@ -462,17 +452,15 @@ fn collapse_adjacent_anchors(
             inlines.retain(|inl| {
                 if let Some(id) = is_anchor_span(inl) {
                     if id.eq_ignore_ascii_case("_GoBack") {
-                        self.removed_any = true;
                         return false;
                     }
                     if let Some(keep) = &prev_anchor {
                         if self.record_retarget && id != keep.as_str() {
-                            self.retarget.insert(Text::from(id), keep.clone());
+                            self.retarget.insert(text_from(id), keep.clone());
                         }
-                        self.removed_any = true;
                         return false;
                     }
-                    prev_anchor = Some(Text::from(id));
+                    prev_anchor = Some(text_from(id));
                     self.remaining_anchors += 1;
                     true
                 } else {
@@ -487,24 +475,19 @@ fn collapse_adjacent_anchors(
         fragments: HashSet::new(),
         record_retarget,
         remaining_anchors: 0,
-        removed_any: false,
     };
     for block in blocks.iter_mut() {
         weavon_ast::walk::walk_mut(block, &mut visitor);
     }
-    (
-        visitor.fragments,
-        visitor.remaining_anchors,
-        visitor.removed_any,
-    )
+    (visitor.fragments, visitor.remaining_anchors)
 }
 
 /// Follows the retarget chain of `frag`, at most 17 steps.
-fn retarget_chain_end<'a>(retarget: &'a HashMap<Text, Text>, frag: &'a str) -> &'a str {
+fn retarget_chain_end<'a>(retarget: &'a RetargetMap, frag: &'a str) -> &'a str {
     let mut cur = frag;
     let mut steps = 0usize;
     while let Some(next) = retarget.get(cur) {
-        cur = next.as_str();
+        cur = next;
         steps += 1;
         if steps > 16 {
             break;
@@ -513,8 +496,8 @@ fn retarget_chain_end<'a>(retarget: &'a HashMap<Text, Text>, frag: &'a str) -> &
     cur
 }
 
-fn retarget_links(blocks: &mut [Block], retarget: &HashMap<Text, Text>) {
-    struct Retargeter<'a>(&'a HashMap<Text, Text>);
+fn retarget_links(blocks: &mut [Block], retarget: &RetargetMap) {
+    struct Retargeter<'a>(&'a RetargetMap);
     impl weavon_ast::walk::VisitorMut for Retargeter<'_> {
         fn inline(&mut self, inline: &mut Inline) {
             if let Inline::Link(b) = inline
@@ -536,32 +519,35 @@ fn retarget_links(blocks: &mut [Block], retarget: &HashMap<Text, Text>) {
     }
 }
 
-fn prune_unreferenced_anchors(blocks: &mut [Block], referenced: &HashSet<Text>) -> bool {
-    struct Pruner<'a> {
-        referenced: &'a HashSet<Text>,
-        pruned_any: bool,
-    }
+fn prune_unreferenced_anchors(blocks: &mut [Block], referenced: &HashSet<Text>) {
+    struct Pruner<'a>(&'a HashSet<Text>);
     impl weavon_ast::walk::VisitorMut for Pruner<'_> {
         fn inlines(&mut self, inlines: &mut Vec<Inline>) {
-            inlines.retain(|inl| {
-                if let Some(id) = is_anchor_span(inl) {
-                    let keep = self.referenced.contains(id);
-                    if !keep {
-                        self.pruned_any = true;
-                    }
-                    keep
-                } else {
-                    true
-                }
-            });
+            inlines.retain(|inl| is_anchor_span(inl).is_none_or(|id| self.0.contains(id)));
         }
     }
-    let mut pruner = Pruner {
-        referenced,
-        pruned_any: false,
-    };
     for block in blocks.iter_mut() {
-        weavon_ast::walk::walk_mut(block, &mut pruner);
+        weavon_ast::walk::walk_mut(block, &mut Pruner(referenced));
     }
-    pruner.pruned_any
+}
+
+pub(super) fn strip_caption_separator(inlines: &mut Vec<Inline>) {
+    let start = inlines
+        .iter()
+        .position(|inline| !matches!(inline, Inline::Span(b) if b.1.is_empty()))
+        .unwrap_or(inlines.len());
+    let Some(Inline::Str(text)) = inlines.get_mut(start) else {
+        return;
+    };
+    let Some(rest) = text.strip_prefix(':') else {
+        return;
+    };
+    if rest.is_empty() {
+        inlines.remove_at(start);
+        if matches!(inlines.get(start), Some(Inline::Space)) {
+            inlines.remove_at(start);
+        }
+    } else {
+        *text = rest.into_text();
+    }
 }

@@ -1,4 +1,5 @@
 mod access;
+mod capture;
 #[cfg(test)]
 mod diagnostic_tests;
 #[cfg(any(unix, windows))]
@@ -8,17 +9,21 @@ mod host;
 mod lent;
 mod limits;
 mod native;
+mod native_pipe;
 mod net;
+mod open_folder;
 #[cfg(any(unix, windows))]
 mod pack_store;
 mod policy;
 mod recording;
+mod scene_slot;
 mod scoped;
 mod start;
 mod template;
 #[cfg(test)]
 mod tests;
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
@@ -41,8 +46,9 @@ pub use access::{
 #[cfg(any(unix, windows))]
 pub use file_source::FileByteSource;
 pub use files::{
-    PureHost, canonicalize_real_path, is_safe_media_segment, open_regular_nofollow,
-    read_real_file_limited, read_regular_nofollow_file, write_real_media_file,
+    PureHost, canonicalize_real_path, is_relative_entry_name, is_safe_media_segment,
+    open_regular_nofollow, read_real_file_limited, read_regular_nofollow_file,
+    write_real_media_file,
 };
 pub use host::{
     FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput, ProcessRequest,
@@ -54,14 +60,15 @@ pub use native::{
     ConfiguredNativeHost, GuardedNativeHost, NativeHost, NetworkPolicy, set_stream_writer,
 };
 pub use net::{
-    AddressPolicy, LocalResource, NetworkGuard, check_address, effective_address_policy,
-    follow_redirects, invalid_scheme_message, local_resource, resolve_redirect,
-    resolve_resource_url,
+    AddressPolicy, LocalResource, NetworkGuard, effective_address_policy, follow_redirects,
+    invalid_scheme_message, local_resource, resolve_redirect, resolve_resource_url,
 };
+pub use open_folder::OpenFolder;
 #[cfg(any(unix, windows))]
 pub use pack_store::FsPackStore;
-pub use policy::{CapabilityPolicy, PolicyHost};
+pub use policy::{CapabilityPolicy, PinnedRoot, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};
+pub use scene_slot::{ScenePayload, ScenePayloadMismatch};
 pub use scoped::ScopedNativeHost;
 pub use start::{StartGuard, StartRefusal, find_on_absolute_path};
 pub use template::TemplateBody;
@@ -190,34 +197,15 @@ pub enum Term {
 impl Term {
     /// Returns the exact key in a translation table.
     pub fn key(self) -> &'static str {
-        match self {
-            Self::Abstract => "Abstract",
-            Self::Figure => "Figure",
-            Self::Table => "Table",
-            Self::Contents => "Contents",
-            Self::References => "References",
-            Self::Listing => "Listing",
-            Self::Appendix => "Appendix",
-            Self::Proof => "Proof",
-            Self::Note => "Note",
-            Self::Warning => "Warning",
-            Self::Tip => "Tip",
-            Self::Important => "Important",
-            Self::Caution => "Caution",
-            Self::Bibliography => "Bibliography",
-            Self::Chapter => "Chapter",
-            Self::Part => "Part",
-            Self::ListOfFigures => "ListOfFigures",
-            Self::ListOfTables => "ListOfTables",
-            Self::Index => "Index",
-            Self::Preface => "Preface",
-            Self::Page => "Page",
-            Self::See => "See",
-            Self::Glossary => "Glossary",
-            Self::Encl => "Encl",
-            Self::Cc => "Cc",
-            Self::To => "To",
-        }
+        const NAMES: &str = "AbstractFigureTableContentsReferencesListingAppendixProofNoteWarningTipImportantCautionBibliographyChapterPartListOfFiguresListOfTablesIndexPrefacePageSeeGlossaryEnclCcTo";
+        const OFFSETS: [u8; 27] = [
+            0, 8, 14, 19, 27, 37, 44, 52, 57, 61, 68, 71, 80, 87, 99, 106, 110, 123, 135, 140, 147,
+            151, 154, 162, 166, 168, 170,
+        ];
+        let idx = self as usize;
+        let start = usize::from(OFFSETS[idx]);
+        let end = usize::from(OFFSETS[idx + 1]);
+        &NAMES[start..end]
     }
 }
 
@@ -316,11 +304,7 @@ pub struct Context {
     /// Content-hashed Office package shadow captured by DOCX/PPTX readers in
     /// native mode for lossless round-trip writes (ADR 43). Always `None` in
     /// compat mode.
-    pub office_shadow: Option<crate::OfficeShadow>,
-    /// The layout model of the source document, which a native DOCX reader
-    /// fills when [`Context::capture_scene`] is `true`. A page writer links
-    /// the filtered tree to it with `weavon_align::link`.
-    pub scene: Option<Arc<weavon_scene::SceneDoc>>,
+    office_shadow: Option<crate::OfficeShadow>,
     inner: Box<ContextPrivate>,
 }
 
@@ -344,7 +328,7 @@ struct ContextPrivate {
     track_source_spans: bool,
     diagnostics: Vec<Diagnostic>,
     /// The node that a diagnostic is about, by the index of the diagnostic.
-    diagnostic_nodes: BTreeMap<usize, NodePath>,
+    diagnostic_nodes: Vec<(usize, NodePath)>,
     cancel_token: Option<CancelToken>,
     progress_sink: Option<Arc<dyn ProgressSink>>,
     /// `Some` after [`Context::set_source_date_epoch`]: the value replaces
@@ -355,12 +339,21 @@ struct ContextPrivate {
     /// conversion target is the matching Office format.
     preserve_office_shadow: bool,
     capture_scene: bool,
+    /// The layout model of the source document, which a native DOCX or XLSX
+    /// reader fills when [`Context::capture_scene`] is `true`. A page writer
+    /// links the filtered tree to it with `weavon_align::link`.
+    scene: Option<Arc<dyn Any + Send + Sync>>,
     xml_memory: XmlMemory,
     max_xml_memory: Option<u64>,
     /// Trusted PDF fallback mode set explicitly by the CLI, a trusted project
     /// configuration, or the embedding application. Document metadata never
     /// populates this field.
     trusted_pdf_fallback: Option<Text>,
+}
+
+impl Drop for ContextPrivate {
+    #[inline(never)]
+    fn drop(&mut self) {}
 }
 
 #[derive(Default)]
@@ -407,6 +400,7 @@ impl Context {
     /// or the deadline passes, or `None` when the context has no cancel
     /// token and no deadline. The stop keeps the token and the deadline
     /// that the context has at this call.
+    #[doc(hidden)]
     pub fn layout_stop(&self) -> Option<weavon_layout::Stop> {
         let token = self.inner.cancel_token.clone();
         let deadline = self.inner.deadline;
@@ -548,7 +542,6 @@ impl Context {
             media: MediaBag::default(),
             limits: Limits::default(),
             office_shadow: None,
-            scene: None,
             inner: Box::new(ContextPrivate {
                 host: start::GuardedHost { host, guard: None },
                 deadline: None,
@@ -563,12 +556,13 @@ impl Context {
                 span_table: SpanTable::new(),
                 track_source_spans: false,
                 diagnostics: Vec::new(),
-                diagnostic_nodes: BTreeMap::new(),
+                diagnostic_nodes: Vec::new(),
                 cancel_token: None,
                 progress_sink: None,
                 source_date_epoch: None,
                 preserve_office_shadow: false,
                 capture_scene: false,
+                scene: None,
                 xml_memory: XmlMemory::default(),
                 max_xml_memory: None,
                 trusted_pdf_fallback: None,
@@ -580,6 +574,14 @@ impl Context {
     /// size of each XML tree that they make to it.
     pub fn xml_memory(&self) -> XmlMemory {
         self.inner.xml_memory.clone()
+    }
+
+    /// Starts a new XML memory count for the next document. A caller that
+    /// reads many documents in one context, one after the other, calls it
+    /// before each document, so that each document gets all of
+    /// [`ConversionLimits::max_xml_memory`].
+    pub fn reset_xml_memory(&mut self) {
+        self.inner.xml_memory = XmlMemory::default();
     }
 
     /// Returns [`Self::limits`] and the XML memory limit of this conversion.
@@ -599,30 +601,6 @@ impl Context {
     pub fn set_conversion_limits(&mut self, limits: ConversionLimits) {
         self.limits = limits.limits;
         self.inner.max_xml_memory = Some(limits.max_xml_memory);
-    }
-
-    /// Controls whether native DOCX and PPTX readers capture
-    /// [`Self::office_shadow`] and preserve round-trip style metadata.
-    pub fn set_preserve_office_shadow(&mut self, enable: bool) {
-        self.inner.preserve_office_shadow = enable;
-    }
-
-    /// Returns `true` when native Office readers should capture a lossless
-    /// round-trip shadow. Always `false` in compat mode.
-    pub fn preserve_office_shadow(&self) -> bool {
-        self.inner.preserve_office_shadow && self.inner.compat.is_native()
-    }
-
-    /// Controls whether the native DOCX reader fills [`Self::scene`]. A
-    /// caller enables it when the output is a page format, for example PDF.
-    pub fn set_capture_scene(&mut self, enable: bool) {
-        self.inner.capture_scene = enable;
-    }
-
-    /// Returns `true` when the native DOCX reader fills [`Self::scene`].
-    /// Always `false` in compat mode.
-    pub fn capture_scene(&self) -> bool {
-        self.inner.capture_scene && self.inner.compat.is_native()
     }
 
     /// Sets the trusted PDF fallback mode (`off`, `fragment`, or `document`)
@@ -648,7 +626,7 @@ impl Context {
         self
     }
 
-    /// Sets the conversion mode. The default is [`CompatMode::Pandoc3_14`].
+    /// Sets the conversion mode. The default is [`CompatMode::Pandoc`].
     pub fn set_compat_mode(&mut self, mode: CompatMode) {
         self.inner.compat = mode;
     }
@@ -693,14 +671,18 @@ impl Context {
     }
 
     /// Matches the records of a recorder to the finished blocks and puts
-    /// the result in the span table. `None` does nothing.
+    /// the result in the span table. `None` does nothing. When the cancel
+    /// token or the deadline stops the match, the span table is empty and
+    /// the next call to [`Context::check_deadline`] returns the error.
     pub fn store_spans(
         &mut self,
         recorder: Option<crate::SpanRecorder>,
         blocks: &[weavon_ast::Block],
     ) {
         if let Some(recorder) = recorder {
-            self.inner.span_table = recorder.finish(blocks);
+            self.inner.span_table = recorder
+                .finish_with_check(blocks, &mut || self.check_deadline().is_ok())
+                .unwrap_or_default();
         }
     }
 
@@ -720,7 +702,7 @@ impl Context {
     pub fn emit_node_diagnostic(&mut self, diagnostic: Diagnostic, node: NodePath) {
         self.inner
             .diagnostic_nodes
-            .insert(self.inner.diagnostics.len(), node);
+            .push((self.inner.diagnostics.len(), node));
         self.inner.diagnostics.push(diagnostic);
     }
 
@@ -733,7 +715,12 @@ impl Context {
     /// [`Context::diagnostics`], when [`Context::emit_node_diagnostic`]
     /// recorded it.
     pub fn diagnostic_node(&self, index: usize) -> Option<&NodePath> {
-        self.inner.diagnostic_nodes.get(&index)
+        let pos = self
+            .inner
+            .diagnostic_nodes
+            .binary_search_by_key(&index, |&(i, _)| i)
+            .ok()?;
+        self.inner.diagnostic_nodes.get(pos).map(|(_, node)| node)
     }
 
     /// Removes each structured diagnostic.
@@ -745,7 +732,9 @@ impl Context {
     /// removes the others.
     pub fn truncate_diagnostics(&mut self, len: usize) {
         self.inner.diagnostics.truncate(len);
-        self.inner.diagnostic_nodes.retain(|&index, _| index < len);
+        self.inner
+            .diagnostic_nodes
+            .retain(|&(index, _)| index < len);
     }
 
     /// Sets or removes the cancel token that [`Context::check_deadline`]
@@ -812,12 +801,12 @@ impl Context {
 
     /// Makes a context with no access to the system.
     pub fn pure() -> Self {
-        Context::new(Box::new(PureHost::default()))
+        Context::new(PureHost::default().boxed())
     }
 
     /// Makes a context with access to the real system.
     pub fn native() -> Self {
-        Context::new(Box::new(NativeHost))
+        Context::new(NativeHost.boxed())
     }
 
     /// Returns the host, for system access.
@@ -965,10 +954,11 @@ impl Context {
 
     /// Reads a file and reports a failure as a Pandoc input and output error.
     pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.inner
-            .host
-            .read_file(path)
-            .map_err(|error| Error::Io(crate::shared::text_owned(format!("{path}: {error}"))))
+        self.inner.host.read_file(path).map_err(|error| {
+            Error::Io(crate::shared::text_owned(weavon_ast::join_text!(
+                path, ": ", error
+            )))
+        })
     }
 
     /// Reads a file of at most `max_bytes` bytes, as
@@ -978,6 +968,10 @@ impl Context {
         self.inner
             .host
             .read_file_limited(path, max_bytes)
-            .map_err(|error| Error::Io(crate::shared::text_owned(format!("{path}: {error}"))))
+            .map_err(|error| {
+                Error::Io(crate::shared::text_owned(weavon_ast::join_text!(
+                    path, ": ", error
+                )))
+            })
     }
 }

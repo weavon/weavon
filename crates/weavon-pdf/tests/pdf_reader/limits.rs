@@ -230,6 +230,57 @@ fn c1_h1_long_names_are_shared() {
 }
 
 #[test]
+fn a_cut_cmap_gives_one_warning_for_the_document() {
+    let cut_warnings = |context: &Context| {
+        context
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code == PAGE_TRUNCATED_DIAGNOSTIC_CODE
+                    && diagnostic.message.contains("CMap")
+            })
+            .count()
+    };
+    let content = b"BT /F1 12 Tf 72 700 Td <01> Tj ET";
+    let normal = filler_cmap("0100", "01FF", "0041");
+    let (doc, context) = read(&cmap_fonts_pdf(content, &[normal]));
+    assert_eq!(block_text(&doc.blocks).trim(), "Z");
+    assert_eq!(cut_warnings(&context), 0);
+
+    // Each CMap has 1.5 MiB of text and keeps 1 MiB, so each one is cut.
+    let cut = filler_cmap("0000", "BFFF", &"0041".repeat(32));
+    let mut content = b"BT 12 TL 72 700 Td ".to_vec();
+    for font in 1..=10 {
+        content.extend(format!("/F{font} 12 Tf <01> Tj T* ").bytes());
+    }
+    content.extend_from_slice(b"ET");
+    let pdf = cmap_fonts_pdf(&content, &vec![cut; 10]);
+    let (_, context) = read(&pdf);
+    assert_eq!(cut_warnings(&context), 1);
+
+    let context = Context::pure();
+    for blocks in [false, true] {
+        let mut pages = weavon_pdf::extract_pdf_pages(&pdf, &context).unwrap();
+        if blocks {
+            for page in pages.page_blocks() {
+                page.unwrap();
+            }
+        } else {
+            for page in pages.by_ref() {
+                page.unwrap();
+            }
+        }
+        let warnings = pages
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.message.contains("CMap"))
+            .collect::<Vec<_>>();
+        assert_eq!(warnings.len(), 1, "blocks {blocks}: {warnings:?}");
+        assert_eq!(warnings[0].code, PAGE_TRUNCATED_DIAGNOSTIC_CODE);
+    }
+}
+
+#[test]
 fn h2_cmap_destinations_and_text_have_limits() {
     // One `bfrange` of 65,535 codes with a 4 KB destination. Each code
     // used to keep the whole destination.
@@ -469,4 +520,61 @@ fn m2_tagged_table_spans_take_from_the_cell_budget() {
         panic!("{:?}", doc.blocks);
     };
     assert_eq!(table.col_specs.len(), 2000);
+}
+
+#[test]
+fn a_compliance_check_that_meets_a_limit_is_not_complete() {
+    let limits = |catalog: &str, page: &str, more: Vec<Vec<u8>>| {
+        let mut objects = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!("<< /Type /Page /Parent 2 0 R {page} >>").into_bytes(),
+        ];
+        objects.extend(more);
+        let pdf = classic_pdf(&objects, "/Root 1 0 R");
+        [ComplianceStandard::PdfA2u, ComplianceStandard::PdfUa1].map(|standard| {
+            let report = check_pdf_compliance(&pdf, standard);
+            let check = report.checks.iter().find(|check| check.id == "pdf.limits");
+            if let Some(check) = check {
+                assert!(!report.passed && !check.passed);
+                assert!(check.message.contains("not complete"), "{}", check.message);
+            }
+            check.is_some()
+        })
+    };
+
+    let small = b"<< /S /GoTo >>".to_vec();
+    assert_eq!(limits("/OpenAction 4 0 R", "", vec![small]), [false, false]);
+    let large = format!("[ {} ]", "() ".repeat(2 << 20)).into_bytes();
+    let catalog = "/OpenAction 4 0 R /StructTreeRoot << /K 4 0 R >>";
+    assert_eq!(limits(catalog, "", vec![large]), [true, true]);
+    let many = format!("[ {} ]", "null ".repeat(200_000)).into_bytes();
+    assert_eq!(limits(catalog, "", vec![many.clone()]), [true, true]);
+    let catalog = "/StructTreeRoot << /K 4 0 R >>";
+    assert_eq!(limits(catalog, "", vec![many]), [false, true]);
+
+    let forms = (0..10_001).map(|_| stream("/Subtype /Form /Resources << >>", b""));
+    let names = (0..10_001).fold(String::new(), |names, form| {
+        format!("{names}/X{form} {} 0 R ", 4 + form)
+    });
+    let page = format!("/Resources << /XObject << {names} >> >>");
+    assert_eq!(limits("", &page, forms.collect()), [true, true]);
+
+    let mut icc = vec![0; 128];
+    icc[3] = 128;
+    icc[16..20].copy_from_slice(b"RGB ");
+    icc[36..40].copy_from_slice(b"acsp");
+    let catalog = "/StructTreeRoot << /K [] >> \
+        /OutputIntents [<< /S /GTS_PDFA1 /DestOutputProfile 4 0 R >>]";
+    let tokens = stream("", &b"1 ".repeat(2_000_001));
+    let more = vec![stream("", &icc), tokens];
+    assert_eq!(limits(catalog, "/Contents 5 0 R", more), [true, true]);
+    let forms = (7..27).map(|next| {
+        let resources = format!("/Resources << /XObject << /X {next} 0 R >> >>");
+        stream(&format!("/Subtype /Form {resources}"), b"/X Do")
+    });
+    let mut more = vec![stream("", &icc), stream("", b"/X Do")];
+    more.extend(forms);
+    let page = "/Resources << /XObject << /X 6 0 R >> >> /Contents 5 0 R";
+    assert_eq!(limits(catalog, page, more), [true, true]);
 }

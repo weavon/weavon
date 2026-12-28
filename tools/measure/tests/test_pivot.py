@@ -49,7 +49,7 @@ class PivotTests(unittest.TestCase):
         self.assertEqual(pivot.json_bytes(rows[0]["tree"]),
                          (ROOT / "conformance/fixtures/files/sample-cell.json").read_bytes())
         counts = Counter(name.split("/")[0] for name in dictionaries)
-        self.assertEqual(counts["highlight"], 194)
+        self.assertEqual(counts["highlight"], 195)
         self.assertEqual(counts["math"], 60)
         for language in json.loads((ROOT / "spec/inventory/highlight-languages.json").read_text()):
             code = dictionaries[f"highlight/{language}"]["blocks"][0]

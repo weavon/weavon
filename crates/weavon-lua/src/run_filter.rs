@@ -27,14 +27,14 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         check_spandoc(cx, &doc)?;
         run_lua(host, call, &mut doc, &path)?;
         check_spandoc(cx, &doc)?;
-        Ok(vec![push::spandoc(cx.lua, &doc)?])
+        push::one(push::spandoc(cx.lua, &doc)?)
     } else {
         let doc = call.pandoc(0, "doc")?;
         let path = call.text(1, "filter")?;
         check_document(cx, &doc)?;
         let doc = run_json(host, call, &doc, &path)?;
         check_document(cx, &doc)?;
-        Ok(vec![push::pandoc(cx.lua, &doc)?])
+        push::one(push::pandoc(cx.lua, &doc)?)
     }
 }
 
@@ -57,9 +57,10 @@ impl FilterGuard {
             depth
         });
         if depth.get() >= MAX_FILTER_DEPTH {
-            return Err(PeekError::throw(format!(
-                "run_lua_filter exceeds the limit of {} nested filters",
-                MAX_FILTER_DEPTH
+            return Err(PeekError::throw(weavon_ast::join_text!(
+                "run_lua_filter exceeds the limit of ",
+                MAX_FILTER_DEPTH,
+                " nested filters"
             )));
         }
         depth.set(depth.get() + 1);
@@ -79,7 +80,7 @@ fn run_lua(host: &Host, call: &Call, doc: &mut SPandoc, path: &str) -> Peek<()> 
     let _guard = FilterGuard::enter(lua)?;
     let env = call.optional(2, "env", |v| match v {
         Value::Table(table) => Ok(table.clone()),
-        _ => Err(mismatch("table", v)),
+        _ => Err(mismatch(cx.lua, "table", v)),
     })?;
     let env = match env {
         Some(env) => env,

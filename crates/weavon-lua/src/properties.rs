@@ -4,15 +4,16 @@
 //! This is a port of the property tables of `pandoc-lua-marshal` 0.3.2.1.
 
 use mlua::{Lua, Value};
-use weavon_ast::Target;
+use weavon_ast::{Attr, Target};
 
-use crate::object::{Node, new_object};
+use crate::object::Node;
 use crate::peek::{Cx, Peek, PeekError, SDefinitionItem};
 use crate::push;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SBlockKind, SCaption, SCell, SCitation, SInline, SInlineKind,
-    SPandoc, SRow, STable, STableBody, STableFoot, STableHead,
+    SPandoc, SRow, STable, STableBody, STableSection,
 };
+use crate::typed::new_object;
 
 /// The content of an element, which has one of five forms.
 enum Content {
@@ -110,10 +111,10 @@ fn peek_content(cx: &Cx, value: &Value) -> Peek<Content> {
 
 /// Returns the Lua value of a property of an object. The value is `nil`
 /// when the object has no such property.
-pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Value> {
+pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> Peek<Value> {
     let absent = Ok(Value::Nil);
     match node {
-        Node::Inline(inline) => match (key, inline.kind()) {
+        Node::Inline(inline) => match (key, inline.data()) {
             ("tag", _) => push::text(lua, inline.tag()),
             ("attr", SInlineKind::Code(attr, _))
             | ("attr", SInlineKind::Image(attr, _, _) | SInlineKind::Link(attr, _, _))
@@ -152,7 +153,7 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
             | ("text", SInlineKind::Str(text)) => push::text(lua, text),
             _ => absent,
         },
-        Node::Block(block) => match (key, block.kind()) {
+        Node::Block(block) => match (key, block.data()) {
             ("tag", _) => push::text(lua, block.tag()),
             ("attr", SBlockKind::CodeBlock(attr, _))
             | ("attr", SBlockKind::Div(attr, _))
@@ -186,7 +187,7 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
             ("foot", SBlockKind::Table(table)) => push::stable_foot(lua, &table.foot),
             ("format", SBlockKind::RawBlock(format, _)) => push::text(lua, format.0.as_str()),
             ("head", SBlockKind::Table(table)) => push::stable_head(lua, &table.head),
-            ("level", SBlockKind::Header(level, _, _)) => push::integer(lua, *level),
+            ("level", SBlockKind::Header(level, _, _)) => Ok(Value::Integer(*level)),
             ("listAttributes", SBlockKind::OrderedList(attrs, _)) => {
                 push::list_attributes(lua, attrs)
             }
@@ -202,7 +203,7 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
         },
         Node::Attr(attr) => {
             let attr = attr.get();
-            match key {
+            weavon_ast::match_name! { key,
                 "identifier" => push::text(lua, &attr.id),
                 "classes" => push::list(lua, &attr.classes, |lua, class| push::text(lua, class)),
                 "attributes" => new_object(
@@ -215,29 +216,29 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
         }
         Node::Citation(citation) => {
             let citation = citation.data();
-            match key {
+            weavon_ast::match_name! { key,
                 "id" => push::text(lua, &citation.id),
                 "mode" => push::text(lua, push::citation_mode_name(citation.mode)),
                 "prefix" => push::sinlines(lua, &citation.prefix),
                 "suffix" => push::sinlines(lua, &citation.suffix),
-                "note_num" => push::integer(lua, citation.note_num),
-                "hash" => push::integer(lua, citation.hash),
+                "note_num" => Ok(Value::Integer(citation.note_num)),
+                "hash" => Ok(Value::Integer(citation.hash)),
                 _ => absent,
             }
         }
-        Node::ListAttributes(attributes) => match key {
-            "start" => push::integer(lua, attributes.start),
+        Node::ListAttributes(attributes) => weavon_ast::match_name! { key,
+            "start" => Ok(Value::Integer(attributes.start)),
             "style" => push::text(lua, push::number_style_name(attributes.style)),
             "delimiter" => push::text(lua, push::number_delim_name(attributes.delim)),
             _ => absent,
         },
         Node::Cell(cell) => {
             let cell = cell.data();
-            match key {
+            weavon_ast::match_name! { key,
                 "attr" => push::attr(lua, &cell.attr),
                 "alignment" => push::text(lua, push::alignment_name(cell.align)),
-                "row_span" => push::integer(lua, cell.row_span),
-                "col_span" => push::integer(lua, cell.col_span),
+                "row_span" => Ok(Value::Integer(cell.row_span)),
+                "col_span" => Ok(Value::Integer(cell.col_span)),
                 "contents" => push::sblocks(lua, &cell.content),
                 _ => absent,
             }
@@ -250,27 +251,19 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
                 _ => absent,
             }
         }
-        Node::TableHead(head) => {
-            let head = head.data();
+        Node::TableHead(section) | Node::TableFoot(section) => {
+            let section = section.data();
             match key {
-                "attr" => push::attr(lua, &head.attr),
-                "rows" => push::list(lua, &head.rows, push::srow),
-                _ => absent,
-            }
-        }
-        Node::TableFoot(foot) => {
-            let foot = foot.data();
-            match key {
-                "attr" => push::attr(lua, &foot.attr),
-                "rows" => push::list(lua, &foot.rows, push::srow),
+                "attr" => push::attr(lua, &section.attr),
+                "rows" => push::list(lua, &section.rows, push::srow),
                 _ => absent,
             }
         }
         Node::TableBody(body) => {
             let body = body.data();
-            match key {
+            weavon_ast::match_name! { key,
                 "attr" => push::attr(lua, &body.attr),
-                "row_head_columns" => push::integer(lua, body.row_head_columns),
+                "row_head_columns" => Ok(Value::Integer(body.row_head_columns)),
                 "head" => push::list(lua, &body.head, push::srow),
                 "body" => push::list(lua, &body.body, push::srow),
                 _ => absent,
@@ -294,7 +287,11 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
 #[cold]
 #[inline(never)]
 fn unavailable_error(key: &str) -> PeekError {
-    PeekError::throw(format!("Trying to set unavailable property {key}."))
+    PeekError::throw(weavon_ast::join_text!(
+        "Trying to set unavailable property ",
+        key,
+        "."
+    ))
 }
 
 /// Makes the error for a property that the constructor of the object does
@@ -310,10 +307,10 @@ fn force<T>(result: Peek<T>) -> Peek<T> {
 }
 
 fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInline> {
-    let kind = match key {
+    let kind = weavon_ast::match_name! { key,
         "attr" => {
             let attr = force(cx.attr(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Code(_, text) => SInlineKind::Code(attr, text.clone()),
                 SInlineKind::Image(_, caption, target) => {
                     SInlineKind::Image(attr, caption.clone(), target.clone())
@@ -324,26 +321,26 @@ fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInlin
                 SInlineKind::Span(_, content) => SInlineKind::Span(attr, content.clone()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "caption" => {
             let caption = force(cx.sinlines_fuzzy(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Image(attr, _, target) => {
                     SInlineKind::Image(attr.clone(), caption, target.clone())
                 }
                 _ => return unavailable(key),
             }
-        }
+        },
         "citations" => {
             let citations = force(cx.list(value, |item| cx.scitation(item)))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Cite(_, content) => SInlineKind::Cite(citations, content.clone()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "content" => {
             let content = force(peek_content(cx, value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Cite(citations, _) => {
                     SInlineKind::Cite(citations.clone(), content.inlines())
                 }
@@ -364,31 +361,31 @@ fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInlin
                 SInlineKind::Note(_) => SInlineKind::Note(content.note_blocks()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "format" => {
             let format = force(cx.format(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::RawInline(_, text) => SInlineKind::RawInline(format, text.clone()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "mathtype" => {
             let math_type = force(cx.math_type(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Math(_, text) => SInlineKind::Math(math_type, text.clone()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "quotetype" => {
             let quote_type = force(cx.quote_type(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Quoted(_, content) => SInlineKind::Quoted(quote_type, content.clone()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "src" => {
             let url = force(cx.text(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Image(attr, caption, target) => SInlineKind::Image(
                     attr.clone(),
                     caption.clone(),
@@ -396,10 +393,10 @@ fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInlin
                 ),
                 _ => return unavailable(key),
             }
-        }
+        },
         "target" => {
             let url = force(cx.text(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Link(attr, content, target) => SInlineKind::Link(
                     attr.clone(),
                     content.clone(),
@@ -407,10 +404,10 @@ fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInlin
                 ),
                 _ => return unavailable(key),
             }
-        }
+        },
         "title" => {
             let title = force(cx.text(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Image(attr, caption, target) => SInlineKind::Image(
                     attr.clone(),
                     caption.clone(),
@@ -423,17 +420,17 @@ fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInlin
                 ),
                 _ => return unavailable(key),
             }
-        }
+        },
         "text" => {
             let text = force(cx.text(value))?;
-            match inline.kind() {
+            match inline.data() {
                 SInlineKind::Code(attr, _) => SInlineKind::Code(attr.clone(), text),
                 SInlineKind::Math(math_type, _) => SInlineKind::Math(*math_type, text),
                 SInlineKind::RawInline(format, _) => SInlineKind::RawInline(format.clone(), text),
                 SInlineKind::Str(_) => SInlineKind::Str(text),
                 _ => return unavailable(key),
             }
-        }
+        },
         _ => return Ok(inline),
     };
     SInline::new(cx, kind)
@@ -442,7 +439,7 @@ fn set_inline(cx: &Cx, inline: SInline, key: &str, value: &Value) -> Peek<SInlin
 /// Applies `change` to the table of a block. Each other block has no such
 /// property.
 fn set_table(cx: &Cx, block: &SBlock, key: &str, change: impl FnOnce(&mut STable)) -> Peek<SBlock> {
-    match block.kind() {
+    match block.data() {
         SBlockKind::Table(table) => {
             let mut updated = (**table).clone();
             change(&mut updated);
@@ -453,10 +450,10 @@ fn set_table(cx: &Cx, block: &SBlock, key: &str, change: impl FnOnce(&mut STable
 }
 
 fn set_block(cx: &Cx, block: SBlock, key: &str, value: &Value) -> Peek<SBlock> {
-    let kind = match key {
+    let kind = weavon_ast::match_name! { key,
         "attr" => {
             let attr = force(cx.attr(value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::CodeBlock(_, text) => SBlockKind::CodeBlock(attr, text.clone()),
                 SBlockKind::Div(_, content) => SBlockKind::Div(attr, content.clone()),
                 SBlockKind::Figure(_, caption, content) => {
@@ -467,27 +464,27 @@ fn set_block(cx: &Cx, block: SBlock, key: &str, value: &Value) -> Peek<SBlock> {
                 }
                 _ => return set_table(cx, &block, key, |table| table.attr = attr),
             }
-        }
+        },
         "bodies" => {
             let bodies = force(cx.list(value, |item| cx.stable_body_fuzzy(item)))?;
             return set_table(cx, &block, key, |table| table.bodies = bodies);
-        }
+        },
         "caption" => {
             let caption = force(cx.scaption_fuzzy(value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::Figure(attr, _, content) => {
                     SBlockKind::Figure(attr.clone(), caption, content.clone())
                 }
                 _ => return set_table(cx, &block, key, |table| table.caption = caption),
             }
-        }
+        },
         "colspecs" => {
             let col_specs = force(cx.list(value, |item| cx.col_spec(item)))?;
             return set_table(cx, &block, key, |table| table.col_specs = col_specs);
-        }
+        },
         "content" => {
             let content = force(peek_content(cx, value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::Para(_) => SBlockKind::Para(content.inlines()),
                 SBlockKind::Plain(_) => SBlockKind::Plain(content.inlines()),
                 SBlockKind::Header(level, attr, _) => {
@@ -506,51 +503,61 @@ fn set_block(cx: &Cx, block: SBlock, key: &str, value: &Value) -> Peek<SBlock> {
                 SBlockKind::DefinitionList(_) => SBlockKind::DefinitionList(content.def_items()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "foot" => {
             let foot = force(cx.stable_foot(value))?;
             return set_table(cx, &block, key, |table| table.foot = foot);
-        }
+        },
         "format" => {
             let format = force(cx.format(value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::RawBlock(_, text) => SBlockKind::RawBlock(format, text.clone()),
                 _ => return unavailable(key),
             }
-        }
+        },
         "head" => {
             let head = force(cx.stable_head(value))?;
             return set_table(cx, &block, key, |table| table.head = head);
-        }
+        },
         "level" => {
             let level = force(cx.integral(value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::Header(_, attr, content) => {
                     SBlockKind::Header(level, attr.clone(), content.clone())
                 }
                 _ => return unavailable(key),
             }
-        }
+        },
         "listAttributes" => {
             let attributes = force(cx.list_attributes(value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::OrderedList(_, items) => {
                     SBlockKind::OrderedList(attributes, items.clone())
                 }
                 _ => return unavailable(key),
             }
-        }
+        },
         "text" => {
             let text = force(cx.text(value))?;
-            match block.kind() {
+            match block.data() {
                 SBlockKind::CodeBlock(attr, _) => SBlockKind::CodeBlock(attr.clone(), text),
                 SBlockKind::RawBlock(format, _) => SBlockKind::RawBlock(format.clone(), text),
                 _ => return unavailable(key),
             }
-        }
+        },
         _ => return Ok(block),
     };
     SBlock::new(cx, kind)
+}
+
+fn set_section(cx: &Cx, section: STableSection, key: &str, value: &Value) -> Peek<STableSection> {
+    let mut data = section.data().clone();
+    match key {
+        "attr" => data.attr = force(cx.attr(value))?,
+        "rows" => data.rows = force(cx.srows(value))?,
+        _ => return Ok(section),
+    }
+    STableSection::new(cx, data)
 }
 
 /// Puts a cached property value into the base of an object.
@@ -571,18 +578,27 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
             Ok(Node::Pandoc(SPandoc::new(cx, data)?))
         }
         Node::Attr(attr) => {
-            let mut updated = attr.get().clone();
-            match key {
-                "identifier" => updated.id = force(cx.text(value))?,
-                "classes" => updated.classes = force(cx.list(value, |item| cx.text(item)))?,
-                "attributes" => updated.attributes = force(cx.attribute_list(value))?,
+            let old = attr.get();
+            let updated = weavon_ast::match_name! { key,
+                "identifier" => {
+                    let id = force(cx.text(value))?;
+                    Attr::new(id, old.classes.clone(), old.attributes.clone())
+                },
+                "classes" => {
+                    let classes = force(cx.list(value, |item| cx.text(item)))?;
+                    Attr::new(old.id.clone(), classes, old.attributes.clone())
+                },
+                "attributes" => {
+                    let attributes = force(cx.attribute_list(value))?;
+                    Attr::new(old.id.clone(), old.classes.clone(), attributes)
+                },
                 _ => return Ok(Node::Attr(attr)),
-            }
+            };
             Ok(Node::Attr(SAttr::new(cx, updated)?))
         }
         Node::Citation(citation) => {
             let mut data = citation.data().clone();
-            match key {
+            weavon_ast::match_name! { key,
                 "id" => data.id = force(cx.text(value))?,
                 "mode" => data.mode = force(cx.citation_mode(value))?,
                 "prefix" => data.prefix = force(cx.sinlines_fuzzy(value))?,
@@ -594,7 +610,7 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
             Ok(Node::Citation(SCitation::new(cx, data)?))
         }
         Node::ListAttributes(mut attributes) => {
-            match key {
+            weavon_ast::match_name! { key,
                 "start" => attributes.start = force(cx.integral(value))?,
                 "style" => attributes.style = force(cx.number_style(value))?,
                 "delimiter" => attributes.delim = force(cx.number_delim(value))?,
@@ -604,7 +620,7 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
         }
         Node::Cell(cell) => {
             let mut data = cell.data().clone();
-            match key {
+            weavon_ast::match_name! { key,
                 "attr" => data.attr = force(cx.attr(value))?,
                 "alignment" => data.align = force(cx.alignment(value))?,
                 "row_span" => data.row_span = force(cx.integral(value))?,
@@ -623,27 +639,11 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
             }
             Ok(Node::Row(SRow::new(cx, data)?))
         }
-        Node::TableHead(head) => {
-            let mut data = head.data().clone();
-            match key {
-                "attr" => data.attr = force(cx.attr(value))?,
-                "rows" => data.rows = force(cx.srows(value))?,
-                _ => return Ok(Node::TableHead(head)),
-            }
-            Ok(Node::TableHead(STableHead::new(cx, data)?))
-        }
-        Node::TableFoot(foot) => {
-            let mut data = foot.data().clone();
-            match key {
-                "attr" => data.attr = force(cx.attr(value))?,
-                "rows" => data.rows = force(cx.srows(value))?,
-                _ => return Ok(Node::TableFoot(foot)),
-            }
-            Ok(Node::TableFoot(STableFoot::new(cx, data)?))
-        }
+        Node::TableHead(head) => set_section(cx, head, key, value).map(Node::TableHead),
+        Node::TableFoot(foot) => set_section(cx, foot, key, value).map(Node::TableFoot),
         Node::TableBody(body) => {
             let mut data = body.data().clone();
-            match key {
+            weavon_ast::match_name! { key,
                 "attr" => data.attr = force(cx.attr(value))?,
                 "row_head_columns" => data.row_head_columns = force(cx.integral(value))?,
                 "head" => data.head = force(cx.srows(value))?,

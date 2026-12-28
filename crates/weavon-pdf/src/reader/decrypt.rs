@@ -2,19 +2,23 @@
 //! 7.6.4). Revisions 2 to 4 use RC4 with keys of 40 to 128 bits, revision
 //! 4 also uses AES-128, and revisions 5 and 6 use AES-256.
 
+use weavon_ast::slicing::CopyExt as _;
+
 mod crypto;
 mod saslprep;
 
 use std::fmt;
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::pack::{sha384, sha512};
 use weavon_core::shared::{md5_parts, sha256, sha256_parts};
 use weavon_core::{Context, Password};
+use weavon_cos::BaseEncoding;
 
 use self::crypto::{Aes, Decryption, Rc4};
-use super::encoding::pdf_doc;
 use super::parser::{Dict, Object, parse_error};
+use crate::messages::Message;
 use crate::{BoxError, PdfResult as Result};
 
 /// The most bytes of UTF-8 that revisions 5 and 6 take from a password
@@ -67,7 +71,7 @@ impl Cipher {
         if let Self::Aes(_) = self {
             let pad = plain.last().copied().unwrap_or(0);
             let kept = plain.len().saturating_sub(usize::from(pad));
-            if !(1..=16).contains(&pad) || plain[kept..].iter().any(|&byte| byte != pad) {
+            if !(1..=16).contains(&pad) || plain.at(kept..).iter().any(|&byte| byte != pad) {
                 return Ok(None);
             }
             plain.truncate(kept);
@@ -90,21 +94,23 @@ pub(crate) struct Decryptor {
 #[cold]
 #[inline(never)]
 fn unsupported(what: &str, value: &dyn fmt::Display) -> BoxError {
-    parse_error(format!(
-        "the file uses {what}{value}, which the reader does not support"
+    parse_error(say!(
+        "the file uses {}{}, which the reader does not support",
+        what,
+        value
     ))
 }
 
 #[cold]
 #[inline(never)]
 fn not_valid() -> BoxError {
-    parse_error("the encryption dictionary of the file is not valid")
+    parse_error(note!("the encryption dictionary of the file is not valid"))
 }
 
 #[cold]
 #[inline(never)]
-fn object_error(id: u32, what: &str) -> BoxError {
-    parse_error(format!("object {id} has {what}"))
+fn object_error(id: u32, what: Message) -> BoxError {
+    parse_error(weavon_ast::join_text!("object ", id, " has ", what.text()))
 }
 
 /// `/AESV3` takes the AES-256 key of `/V 5`, and `/V2` and `/AESV2` take
@@ -127,7 +133,7 @@ fn crypt_filter_method(crypt_filters: &Dict, name: &str, aes256: bool) -> Result
         ("AESV2", false) => Ok(Method::Aes),
         ("AESV3", true) => Ok(Method::Aes256),
         ("V2" | "AESV2" | "AESV3", _) => Err(not_valid()),
-        (other, _) => Err(unsupported("the crypt filter method /", &other)),
+        (other, _) => Err(unsupported(cold!("the crypt filter method /"), &other)),
     }
 }
 
@@ -147,7 +153,7 @@ impl Decryptor {
         let handler = dict.get("Filter").and_then(Object::as_name);
         if handler != Some("Standard") {
             return Err(unsupported(
-                "the security handler /",
+                cold!("the security handler /"),
                 &handler.unwrap_or_default(),
             ));
         }
@@ -231,7 +237,9 @@ impl Decryptor {
                 (.., Some(bits)) if (40..=128).contains(&bits) && bits % 8 == 0 => {
                     bits as usize / 8
                 }
-                (.., bits) => return Err(unsupported("the key /Length ", &bits.unwrap_or(0))),
+                (.., bits) => {
+                    return Err(unsupported(cold!("the key /Length "), &bits.unwrap_or(0)));
+                }
             };
             let (Some(owner), Some(user)) = (owner.first_chunk(), user.first_chunk()) else {
                 return Err(not_valid());
@@ -250,9 +258,9 @@ impl Decryptor {
         };
         let Some(key) = key else {
             return Err(parse_error(if given.is_empty() {
-                "the file is encrypted and needs a password"
+                cold!("the file is encrypted and needs a password")
             } else {
-                "the password does not open the encrypted file"
+                cold!("the password does not open the encrypted file")
             }));
         };
         Ok(Self {
@@ -317,18 +325,18 @@ impl Decryptor {
         let hash = md5_parts(&[&self.key, id, &generation.to_le_bytes(), salt]);
         Some(match method {
             Method::Aes => Cipher::Aes(hash.to_vec()),
-            _ => Cipher::Rc4(hash[..(self.key.len() + 5).min(16)].to_vec()),
+            _ => Cipher::Rc4(hash.at(..(self.key.len() + 5).min(16)).to_vec()),
         })
     }
 }
 
 fn decrypt_strings(object: &mut Object, cipher: &Cipher, id: u32, context: &Context) -> Result<()> {
-    let shared = || object_error(id, "shared data before decryption");
+    let shared = || object_error(id, note!("shared data before decryption"));
     match object {
         Object::Str(bytes) => {
             let plain = cipher
                 .decrypt(bytes, context)?
-                .ok_or_else(|| object_error(id, "an encrypted string that is not valid"))?;
+                .ok_or_else(|| object_error(id, note!("an encrypted string that is not valid")))?;
             *bytes = plain.into();
         }
         Object::Array(items) => {
@@ -367,8 +375,8 @@ fn pad(password: &[u8]) -> [u8; 32] {
     let take = password.len().min(32);
     let mut padded = [0u8; 32];
     let (head, tail) = padded.split_at_mut(take);
-    head.copy_from_slice(&password[..take]);
-    tail.copy_from_slice(&PADDING[..32 - take]);
+    head.copy_all(&password[..take]);
+    tail.copy_all(&PADDING[..32 - take]);
     padded
 }
 
@@ -383,7 +391,7 @@ impl Md5Check<'_> {
     fn more_md5(&self, mut hash: [u8; 16], take: usize) -> [u8; 16] {
         if self.revision >= 3 {
             for _ in 0..50 {
-                hash = md5_parts(&[&hash[..take]]);
+                hash = md5_parts(&[hash.at(..take)]);
             }
         }
         hash
@@ -395,7 +403,7 @@ impl Md5Check<'_> {
             // ISO 32000-1, 7.6.3.4, Algorithms 3 and 7. The owner password
             // decrypts `/O` to the padded user password.
             let hash = self.more_md5(md5_parts(&[&padded]), 16);
-            let key = &hash[..self.key_length];
+            let key = hash.at(..self.key_length);
             let mut user = *self.owner;
             for round in (0..self.rounds()).rev() {
                 Rc4::new(key, round).apply(&mut user);
@@ -421,7 +429,7 @@ impl Md5Check<'_> {
             metadata,
         ];
         let hash = self.more_md5(md5_parts(&parts), self.key_length);
-        let key = &hash[..self.key_length];
+        let key = hash.at(..self.key_length);
         let mut check = PADDING;
         let check = if self.revision == 2 {
             &mut check[..]
@@ -509,7 +517,7 @@ impl ShaCheck<'_> {
 fn pdf_doc_password(given: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for c in std::str::from_utf8(given).ok()?.chars().take(32) {
-        out.push((0..=u8::MAX).find(|&code| pdf_doc(code) == Some(c))?);
+        out.push(BaseEncoding::PdfDoc.encode(c)?);
     }
     Some(out)
 }
@@ -524,17 +532,19 @@ mod tests {
 
     #[test]
     fn a_cancelled_context_stops_the_decryption_of_a_stream() {
-        let files: [(&[u8], &str); 2] = [
+        let files: [(&str, &[u8], &str); 2] = [
             (
+                "RC4",
                 include_bytes!("../../tests/fixtures/encrypted/rc4-128.pdf"),
                 "user128",
             ),
             (
+                "AES",
                 include_bytes!("../../tests/fixtures/encrypted/aes-128.pdf"),
                 "aes128",
             ),
         ];
-        for (bytes, password) in files {
+        for (case, bytes, password) in files {
             let token = CancelToken::new();
             let mut context = Context::pure();
             context.set_cancel_token(Some(token.clone()));
@@ -545,17 +555,14 @@ mod tests {
                 Ok(Object::Stream(stream)) => stream,
                 Ok(Object::Array(items)) => match document.resolve(&items[0]) {
                     Ok(Object::Stream(stream)) => stream,
-                    other => panic!("{password}: the first content is {other:?}"),
+                    other => panic!("{case}: the first content is {other:?}"),
                 },
-                other => panic!("{password}: the contents are {other:?}"),
+                other => panic!("{case}: the contents are {other:?}"),
             };
             token.cancel();
             let read = document.encoded_stream_bytes(&stream);
             let cancelled = matches!(read.map_err(|error| *error.0), Err(Error::Cancelled));
-            assert!(
-                cancelled,
-                "{password}: the stream decrypted after the cancel"
-            );
+            assert!(cancelled, "{case}: the stream decrypted after the cancel");
         }
     }
 
@@ -576,8 +583,8 @@ mod tests {
             };
             let key = check.key(b"password").map_err(|error| *error.0);
             match revision {
-                5 => assert!(matches!(key, Ok(None)), "{key:?}"),
-                _ => assert!(matches!(key, Err(Error::Cancelled)), "{key:?}"),
+                5 => assert!(matches!(key, Ok(None)), "revision {revision}"),
+                _ => assert!(matches!(key, Err(Error::Cancelled)), "revision {revision}"),
             }
         }
     }

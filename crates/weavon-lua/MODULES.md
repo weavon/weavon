@@ -8,7 +8,7 @@ differs, and absent when Weavon does not have it or raises
 "is not implemented in Weavon". The matrices of `tests/replay`
 compare the behaviour.
 
-Oracle: pandoc 3.14
+Oracle: pandoc 3.15
 
 Names of Pandoc: 468. Equal 468, different 0, absent 0.
 Names only in Weavon: 0.

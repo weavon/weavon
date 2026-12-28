@@ -5,7 +5,7 @@
 
 use weavon_ast::{Attr, Block, Cell, Format, Inline, Pandoc, Row, Table, TableBody, TableHead};
 use weavon_core::{
-    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, LogMessage, PureHost,
+    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, LogMessage, PureHost,
     ReaderOptions, SourceMap, SourcePos, TrackChanges, default_extensions,
 };
 
@@ -308,12 +308,12 @@ fn the_embedded_engine_keeps_the_metadata_settings_that_it_reads() {
     assert_eq!(
         dropped("context"),
         [
-            "custom_key",
-            "endnotes",
-            "mainfont",
-            "notes",
             "pdf-css",
-            "pdf-notes"
+            "mainfont",
+            "pdf-notes",
+            "notes",
+            "endnotes",
+            "custom_key"
         ]
     );
 }
@@ -326,6 +326,34 @@ fn sarif_file_uris_keep_a_backslash_of_a_unix_file_name() {
     } else {
         assert_eq!(uri, "dir/a%5Cb%20c.md");
     }
+}
+
+#[test]
+fn pptx_reports_a_table_in_a_cell_but_keeps_captions_and_notes() {
+    let mut context = native(&[]);
+    let mut doc = read(
+        "| A |\n|---|\n| x^[CellNote] |\n\n: Caption^[HiddenNote]\n",
+        &mut context,
+    );
+    let nested = read("| B |\n|---|\n| NestedMark |\n", &mut context);
+    let Block::Table(table) = &mut doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    table.caption.long.extend(nested.blocks.clone());
+    table.bodies[0].body[0].cells[0]
+        .content
+        .extend(nested.blocks);
+    let mut options = AuditOptions {
+        target: "pptx".to_owned(),
+        citations_processed: false,
+        media_dirs: vec![],
+    };
+    let events = analyze_document(&doc, &options, &mut context);
+    assert_eq!(codes(&events), ["nested-table-dropped"]);
+    assert_eq!(events[0].severity, LossSeverity::Dropped);
+    assert_eq!(events[0].node_kind, Some(NodeKind::Table));
+    options.target = "html".to_owned();
+    assert!(analyze_document(&doc, &options, &mut context).is_empty());
 }
 
 #[test]
@@ -650,7 +678,7 @@ fn the_embedded_engine_hides_no_loss_of_common_raw_html() {
     assert!(embedded_events(supported, &mut native(&["here.png"])).is_empty());
 
     let mut compat = native(&["here.png"]);
-    compat.set_compat_mode(CompatMode::Pandoc3_14);
+    compat.set_compat_mode(CompatMode::Pandoc);
     let raw = embedded_events(supported, &mut compat);
     assert_eq!(raw.len(), 22, "{raw:?}");
     assert!(raw.iter().all(|event| event.starts_with("raw-")), "{raw:?}");
@@ -873,7 +901,7 @@ fn the_sarif_form_is_sarif_2_1_0() {
         serde_json::from_str(&sample_report().render(DiagnosticFormat::Sarif, false, "1.0.0"))
             .unwrap();
     assert_eq!(json["version"], "2.1.0");
-    assert_eq!(json["$schema"], weavon_core::diagnostics::SARIF_SCHEMA);
+    assert_eq!(json["$schema"], weavon_core::SARIF_SCHEMA);
     let run = &json["runs"][0];
     assert_eq!(run["tool"]["driver"]["name"], "weavon");
     assert_eq!(run["tool"]["driver"]["version"], "1.0.0");
@@ -920,7 +948,7 @@ fn file_ids_beyond_the_first_file_keep_their_names() {
         Some("b.md")
     );
     assert_eq!(events[0].category, LossCategory::Media);
-    assert_ne!(second, FileId(0));
+    assert_eq!(second.index(), 1);
 }
 
 #[test]

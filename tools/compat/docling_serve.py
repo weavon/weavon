@@ -244,6 +244,26 @@ def _format_check(name: str, filename: str, data: bytes, to: str, field: str) ->
     return Check(name, run)
 
 
+def _pdf_json_provenance(client: Client) -> None:
+    document = _success(_file(client, "probe.pdf", fixtures.pdf(), [("to_formats", "json")]))
+    tree = document.get("json_content") or {}
+    pages = tree.get("pages") or {}
+    expect("1" in pages, f"pages {pages!r}")
+    size = pages["1"].get("size", {})
+    expect(size.get("width", 0) > 0 and size.get("height", 0) > 0, f"page size {size!r}")
+    texts = tree.get("texts") or []
+    expect(any(item.get("text") == fixtures.PARAGRAPH for item in texts), f"texts {texts!r}")
+    for item in texts:
+        prov = item.get("prov") or []
+        expect(len(prov) == 1, f"missing prov on {item!r}")
+        entry = prov[0]
+        bbox = entry.get("bbox") or {}
+        expect(entry.get("page_no") == 1, f"page_no {entry.get('page_no')!r}")
+        expect(bbox.get("coord_origin") == "TOPLEFT", f"coord_origin {bbox.get('coord_origin')!r}")
+        expect(bbox.get("l", 0) <= bbox.get("r", -1) and bbox.get("t", 0) <= bbox.get("b", -1), f"bbox {bbox!r}")
+        expect(entry.get("charspan") == [0, len(item.get("text", ""))], f"charspan {entry.get('charspan')!r}")
+
+
 def _options_accepted(client: Client) -> None:
     _success(_file(client, "probe.md", MARKDOWN, [("do_ocr", "true"), ("page_range", "1"), ("page_range", "1")]))
 
@@ -287,6 +307,7 @@ SERVICE = Service(
         _format_check("file-docx-to-md", "probe.docx", fixtures.docx(), "md", "md_content"),
         _format_check("file-odt-to-html", "probe.odt", fixtures.odt(), "html", "html_content"),
         _format_check("file-pdf-to-text", "probe.pdf", fixtures.pdf(), "text", "text_content"),
+        Check("file-pdf-json-provenance", _pdf_json_provenance),
         Check("file-ocr-and-page-range-accepted", _options_accepted),
         Check("source-base64-file", _source_file),
         Check("source-legacy-file-sources", _legacy_file_sources),

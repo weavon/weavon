@@ -1,6 +1,6 @@
 //! Writers for HTML documents and HTML slide decks.
 //!
-//! The writer gives the same bytes as `pandoc -t html` in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for
+//! The writer gives the same bytes as `pandoc -t html` in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for
 //! fragment output (no template). The program adds the final newline.
 //!
 //! The oracle matrices `src/*.jsonl` (from the scripts in `tools/`) are not
@@ -39,6 +39,8 @@ use std::sync::Arc;
 
 use weavon_core::FormatId;
 use weavon_core::Writer;
+
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 /// The thread stack of the recursion tests at the default limits. An
 /// optimized build needs at most a quarter of the stack of an unoptimized
@@ -94,9 +96,9 @@ pub fn epub_identifier(prefix: &str, id: &str) -> String {
 
 fn prefixed_id(prefix: &str, id: &str, requires_letter: bool) -> String {
     if requires_letter && id.chars().next().is_some_and(|c| !c.is_alphabetic()) {
-        format!("{prefix}id_{id}")
+        weavon_ast::join_text!(prefix, "id_", id)
     } else {
-        format!("{prefix}{id}")
+        weavon_ast::join_text!(prefix, id)
     }
 }
 
@@ -111,7 +113,7 @@ pub fn write_epub_chapter(
         EpubVersion::Epub2 => Version::Epub2,
         EpubVersion::Epub3 => Version::Epub3,
     };
-    html::write_epub_chapter(blocks, options, context, version)
+    Ok(html::write_epub_chapter(blocks, options, context, version)?)
 }
 
 /// Returns the writer for an HTML document or slide deck.
@@ -129,7 +131,9 @@ pub fn writer(format: &str) -> Option<Writer> {
         move |doc: &weavon_ast::Pandoc,
               options: &weavon_core::WriterOptions,
               context: &mut weavon_core::Context| {
-            html::write_with_slides(doc, options, context, version, slides)
+            Ok(html::write_with_slides(
+                doc, options, context, version, slides,
+            )?)
         },
     ))))
 }
@@ -143,7 +147,12 @@ pub fn render_blocks(
     options: &weavon_core::WriterOptions,
     context: &mut weavon_core::Context,
 ) -> weavon_core::Result<weavon_core::Text> {
-    html::write_blocks(blocks, options, context, Version::Html5)
+    Ok(html::write_blocks(
+        blocks,
+        options,
+        context,
+        Version::Html5,
+    )?)
 }
 
 #[cfg(test)]
@@ -281,18 +290,6 @@ mod tests {
         }
     }
 
-    /// Write units with a known divergence. See `docs/ISSUES.md`, I-HTML-01 and
-    /// I-HL-01 (`haskell` is not an embedded syntax).
-    const KNOWN_DIVERGENCES: &[&str] = &[
-        "cite-math/math-inline#",
-        "cite-math/math-display#",
-        "cite-math/math-in-text#",
-        "cite-math/math-special-chars#",
-        "trees/tree-math-empty#",
-        "wrapping/long-math#",
-        "inlines/code-inline-attrs#",
-    ];
-
     /// Runs each recorded `#write:` unit of the conformance suite through the
     /// writer: the oracle tree of the `#read` unit is the input, and the oracle
     /// output without its final newline is the expected text.
@@ -328,8 +325,7 @@ mod tests {
                 let Some((case, format)) = id.split_once("#write:") else {
                     continue;
                 };
-                let full = format!("{suite}/{case}#");
-                if case.starts_with("opt-") || KNOWN_DIVERGENCES.contains(&full.as_str()) {
+                if case.starts_with("opt-") {
                     continue;
                 }
                 let tree = units[&format!("{case}#read")]["stdout"].as_str().unwrap();
@@ -347,7 +343,7 @@ mod tests {
                 let expected = expected.strip_suffix('\n').unwrap_or(expected);
                 checked += 1;
                 if output != expected {
-                    failures.push(format!("{full}{format}"));
+                    failures.push(format!("{suite}/{case}#{format}"));
                 }
             }
         }

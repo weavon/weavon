@@ -1,7 +1,9 @@
+use crate::BoxError;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use weavon::shared::IntoText;
 
 use weavon::ast::{Meta, Text};
 use weavon::{
@@ -24,6 +26,7 @@ pub struct Depfile {
 struct Record {
     reads: BTreeSet<String>,
     named_fonts: HashSet<String>,
+    contents: Option<Vec<(String, Vec<u8>)>>,
 }
 
 impl PartialEq for Depfile {
@@ -42,6 +45,16 @@ impl Depfile {
         }
     }
 
+    pub(crate) fn with_contents() -> Self {
+        let depfile = Self::new(String::new());
+        depfile.lock().contents = Some(Vec::new());
+        depfile
+    }
+
+    pub(crate) fn take_contents(&self) -> Vec<(String, Vec<u8>)> {
+        self.lock().contents.take().unwrap_or_default()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Record> {
         self.record.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -53,12 +66,24 @@ impl Depfile {
         }
     }
 
-    fn record_unless_temporary(&self, temporary: &[Text], path: &str) {
-        if !temporary
+    #[inline(never)]
+    fn record_read(&self, temporary: &[Text], path: &str, bytes: &[u8]) {
+        let mut record = self.lock();
+        let new = !record.reads.contains(path);
+        if let Some(contents) = &mut record.contents {
+            let bytes = bytes.to_vec();
+            match contents.iter_mut().find(|(name, _)| !new && name == path) {
+                Some((_, last)) => *last = bytes,
+                None => contents.push((path.to_owned(), bytes)),
+            }
+        } else if temporary
             .iter()
             .any(|dir| Path::new(path).starts_with(&**dir))
         {
-            self.record(path);
+            return;
+        }
+        if new {
+            record.reads.insert(path.to_owned());
         }
     }
 
@@ -123,14 +148,12 @@ impl<'a> Rule<'a> {
             return Ok(None);
         };
         if captured {
-            return Err(crate::opt_err(
-                "weavon: this command does not take --depfile.",
-            ));
+            return Err(opt_err!("weavon: this command does not take --depfile."));
         }
         let targets = targets(settings);
         let Some(first) = targets.first() else {
-            return Err(crate::opt_err(
-                "weavon: --depfile needs an output file. Give the output with -o FILE.",
+            return Err(opt_err!(
+                "weavon: --depfile needs an output file. Give the output with -o FILE."
             ));
         };
         check_written_file("--depfile", &depfile.path, settings, inputs)?;
@@ -246,7 +269,7 @@ fn targets(settings: &Settings) -> Vec<&str> {
         .chain(single)
         .map(String::as_str)
         .filter(|output| *output != "-")
-        .collect()
+        .collect_vec()
 }
 
 /// GNU Make removes each `./` and the slashes after it at the start of a
@@ -270,7 +293,8 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
     let name = slashed.rsplit('/').next().unwrap_or_default();
     let special = name.len() > 1
         && name.starts_with('.')
-        && name[1..]
+        && name
+            .at(1..)
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b == b'_');
     if path.is_empty()
@@ -319,10 +343,10 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
 
 #[cold]
 #[inline(never)]
-fn unwritable(path: &str) -> Error {
-    Error::Option(
-        format!("weavon: --depfile cannot write the path {path:?}, because GNU Make reads this name in another way.")
-            .into(),
+fn unwritable(path: &str) -> BoxError {
+    opt_err!(
+        "weavon: --depfile cannot write the path {}, because GNU Make reads this name in another way.",
+        display: format_args!("{path:?}")
     )
 }
 
@@ -336,8 +360,8 @@ macro_rules! recorded {
     ($(fn $name:ident(&mut self, path: &str $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
         $(fn $name(&mut self, path: &str $(, $arg: $ty)*) -> $ret {
             let result = self.inner.$name(path $(, $arg)*);
-            if result.is_ok() {
-                self.depfile.record_unless_temporary(&self.temporary, path);
+            if let Ok(bytes) = &result {
+                self.depfile.record_read(&self.temporary, path, bytes);
             }
             result
         })*
@@ -397,9 +421,9 @@ impl<H: Host> Host for RecordingHost<H> {
         fn file_exists(&mut self, path: &str) -> bool;
         fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()>;
         fn write_media_file(&mut self, root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()>;
-        fn fetch_url(&mut self, url: &str, headers: &[(Text, Text)]) -> Result<(Vec<u8>, Option<Text>)>;
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse>;
-        fn fetch_with_idle(&mut self, request: &FetchRequest<'_>, idle_timeout: Option<std::time::Duration>) -> Result<FetchResponse>;
+        fn fetch_url(&mut self, url: &str, headers: &[(Text, Text)]) -> weavon::Result<(Vec<u8>, Option<Text>)>;
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse>;
+        fn fetch_with_idle(&mut self, request: &FetchRequest<'_>, idle_timeout: Option<std::time::Duration>) -> weavon::Result<FetchResponse>;
         fn current_time(&mut self) -> Timestamp;
         fn random_bytes(&mut self, count: usize) -> Vec<u8>;
         fn environment_variable(&mut self, name: &str) -> Option<Text>;
@@ -432,7 +456,7 @@ impl<H: Host> Host for RecordingHost<H> {
 impl weavon_pdf::PdfHost for RecordingHost<weavon::NativeHost> {
     fn create_new_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
         self.inner.create_new_file(path, contents)?;
-        self.temporary.push(path.into());
+        self.temporary.push(path.into_text());
         Ok(())
     }
 }
@@ -516,7 +540,7 @@ mod tests {
         }
         assert!(matches!(
             escaped("a\tb.html", true, false),
-            Err(Error::Option(_))
+            Err(error) if matches!(*error, Error::Option(_))
         ));
     }
 
@@ -566,7 +590,7 @@ mod tests {
                     "b.o)",
                 ] {
                     assert!(
-                        matches!(escaped(bad, target, windows), Err(Error::Option(_))),
+                        matches!(escaped(bad, target, windows), Err(error) if matches!(*error, Error::Option(_))),
                         "{bad:?}"
                     );
                 }
@@ -684,17 +708,17 @@ mod tests {
         for (output, outputs) in [(None, &[][..]), (Some("-"), &[]), (None, &["-", "-"])] {
             assert!(matches!(
                 head(&settings(output, outputs), false),
-                Err(Error::Option(_))
+                Err(error) if matches!(*error, Error::Option(_))
             ));
         }
         assert!(matches!(
             head(&settings(Some("out.html"), &[]), true),
-            Err(Error::Option(_))
+            Err(error) if matches!(*error, Error::Option(_))
         ));
         for target in ["a;b.html", "a=b.html", "out.d", ""] {
             assert!(matches!(
                 head(&settings(Some(target), &[]), false),
-                Err(Error::Option(_))
+                Err(error) if matches!(*error, Error::Option(_))
             ));
         }
         for outputs in [
@@ -705,7 +729,7 @@ mod tests {
         ] {
             assert!(matches!(
                 head(&settings(None, outputs), false),
-                Err(Error::Option(_))
+                Err(error) if matches!(*error, Error::Option(_))
             ));
         }
     }

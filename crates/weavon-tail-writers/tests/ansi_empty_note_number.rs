@@ -1,6 +1,6 @@
 //! Checks that the ANSI writer ends the number of a note without any text
 //! at the period. The expected values are the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Block, Inline, Meta, Pandoc};
 use weavon_core::{Context, Output, WriterOptions};

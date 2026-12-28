@@ -1,10 +1,12 @@
-use std::collections::BTreeMap;
+use crate::Result;
 
-use weavon_core::{Error, Result};
-use weavon_pages::{GlyphRun, Page, PageItem, Rect, WritingDirection};
+use weavon_core::Error;
+use weavon_core::error::BoxError;
+use weavon_pages::{GlyphRun, Page, PageItem, ReadingFrame, Rect, WritingDirection};
+
+use crate::equations::is_math_font;
 
 const DESCENT_RATIO: f32 = 0.2;
-const MAX_UPRIGHT_SLOPE: f32 = 0.25;
 
 const BOLD_MARKS: &[&str] = &["bold", "black", "heavy", "semibold", "demi"];
 const ITALIC_MARKS: &[&str] = &["italic", "oblique", "slanted"];
@@ -12,6 +14,7 @@ const MONO_MARKS: &[&str] = &[
     "mono",
     "courier",
     "consolas",
+    "cousine",
     "menlo",
     "typewriter",
     "code",
@@ -59,11 +62,19 @@ pub(crate) struct TextRun<'p> {
     pub(crate) size: f32,
     pub(crate) baseline: f32,
     pub(crate) style: FontStyle,
+    pub(crate) math: bool,
     pub(crate) direction: WritingDirection,
     pub(crate) upright: bool,
+    /// The run is in a `/Artifact` marked-content sequence, so it is not
+    /// part of the content (ISO 32000-1, 14.8.2.2).
+    pub(crate) artifact: bool,
 }
 
 impl TextRun<'_> {
+    pub(crate) fn bbox(&self) -> Rect {
+        self.bbox
+    }
+
     pub(crate) fn chars(&self) -> usize {
         self.text.chars().filter(|c| !c.is_whitespace()).count()
     }
@@ -108,74 +119,97 @@ pub(crate) fn from_line_frame(direction: WritingDirection, rect: Rect) -> Result
     turned.ok_or_else(too_large)
 }
 
-pub(crate) fn too_large() -> Error {
-    Error::Parse("the box of a block is too large for an f32".into())
+pub(crate) fn too_large() -> BoxError {
+    Error::Parse("the box of a block is too large for an f32".into()).into()
 }
 
-pub(crate) fn text_runs(page: &Page) -> Vec<TextRun<'_>> {
-    page.items
+pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun<'p>> {
+    let mut runs = Vec::new();
+    let mut open = 0;
+    for (item, change) in page.items.iter().zip(artifact_changes(page)) {
+        open += change;
+        if let PageItem::GlyphRun(run) = item
+            && let Some(run) = text_run(run, frame, open > 0)
+        {
+            runs.push(run);
+        }
+    }
+    runs
+}
+
+fn artifact_changes(page: &Page) -> Vec<i64> {
+    let count = page.items.len();
+    let mut changes = vec![0_i64; count + 1];
+    let index = |end: u32| usize::try_from(end).map_or(count, |end| end.min(count));
+    for span in page
+        .marked_content
         .iter()
-        .filter_map(|item| match item {
-            PageItem::GlyphRun(run) => text_run(run),
-            _ => None,
-        })
-        .collect()
+        .filter(|span| span.tag == "Artifact")
+    {
+        let (start, end) = (index(span.item_range.start), index(span.item_range.end));
+        if start < end {
+            changes[start] += 1;
+            changes[end] -= 1;
+        }
+    }
+    changes
 }
 
-fn text_run(run: &GlyphRun) -> Option<TextRun<'_>> {
+fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Option<TextRun<'p>> {
     let size = run.font_size.abs();
     if run.is_invisible() || !size.is_finite() || size <= 0.0 || run.text.trim().is_empty() {
         return None;
     }
-    let [a, b, c, d, ..] = run.transform.coefficients();
-    let baseline = run.glyphs.first().map_or_else(
-        || run.bbox.y1() - DESCENT_RATIO * size,
-        |glyph| glyph.origin.y(),
-    );
-    let upright = match run.direction {
-        WritingDirection::VerticalRl | WritingDirection::VerticalLr => {
-            c.abs() <= d.abs() * MAX_UPRIGHT_SLOPE
-        }
-        _ => b.abs() <= a * MAX_UPRIGHT_SLOPE,
+    let bbox = frame.from_display().transform_rect(run.bbox)?;
+    let baseline = match run.glyphs.first() {
+        Some(glyph) => frame.from_display().transform_point(glyph.origin)?.y(),
+        None => bbox.y1() - DESCENT_RATIO * size,
     };
     Some(TextRun {
         text: &run.text,
-        bbox: run.bbox,
+        bbox,
         size,
         baseline,
         style: FontStyle::of_font(&run.font),
+        math: is_math_font(&run.font),
         direction: run.direction,
-        upright,
+        upright: frame.is_level(run),
+        artifact,
     })
 }
 
-pub(crate) fn modal_size<'a, 'p: 'a>(
-    runs: impl IntoIterator<Item = &'a TextRun<'p>>,
-) -> Option<f32> {
-    let mut weights = BTreeMap::<u32, usize>::new();
+pub(crate) fn modal_size(runs: &[TextRun<'_>]) -> Option<f32> {
+    let mut weights: Vec<u64> = Vec::with_capacity(runs.len());
     for run in runs {
         let quarters = (run.size * 4.0).round();
         if quarters >= 1.0 && quarters < u32::MAX as f32 {
-            *weights.entry(quarters as u32).or_default() += run.chars();
+            let chars = u32::try_from(run.chars()).unwrap_or(u32::MAX);
+            weights.push(u64::from(quarters as u32) << 32 | u64::from(chars));
         }
     }
-    weights
-        .into_iter()
-        .filter(|&(_, weight)| weight > 0)
-        .max_by(|(size_a, weight_a), (size_b, weight_b)| {
-            weight_a.cmp(weight_b).then(size_b.cmp(size_a))
-        })
-        .map(|(quarters, _)| quarters as f32 / 4.0)
+    weights.sort_unstable();
+    let (mut best, mut most) = (None, 0);
+    for same_size in weights.chunk_by(|a, b| a >> 32 == b >> 32) {
+        let weight: u64 = same_size.iter().map(|entry| entry & 0xFFFF_FFFF).sum();
+        if weight > most {
+            most = weight;
+            best = Some((same_size[0] >> 32) as f32 / 4.0);
+        }
+    }
+    best
 }
 
 pub(crate) fn union(a: Rect, b: Rect) -> Result<Rect> {
     a.union(b).ok_or_else(too_large)
 }
 
-pub(crate) fn union_all(rects: impl IntoIterator<Item = Rect>) -> Result<Option<Rect>> {
-    let mut rects = rects.into_iter();
-    rects
-        .next()
-        .map(|first| rects.try_fold(first, union))
-        .transpose()
+pub(crate) fn union_all(rects: &mut dyn Iterator<Item = Rect>) -> Result<Option<Rect>> {
+    let mut all = None;
+    for rect in rects {
+        all = Some(match all {
+            Some(all) => union(all, rect)?,
+            None => rect,
+        });
+    }
+    Ok(all)
 }

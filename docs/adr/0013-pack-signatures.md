@@ -12,7 +12,7 @@ Three more needs come from the planned packs.
 - An offline OCR engine is native code with a large model. 0004 rejects native plugins as shared libraries. The WebAssembly sandbox runs no SIMD and no threads, and an OCR engine needs both for speed.
 - An install can stop in the middle, for example after a crash or a lost connection. A second run of the same install must give the same result.
 
-Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned SHA-256 and a size limit, and no signature. No other pack exists. `weavon extract --ocr COMMAND` starts an OCR program for each page that the PDF reader sends to it. Each rule below is the target.
+When this record was written, on 2026-12-14, the font packs of `weavon setup --fonts` on `origin/main` had a pinned SHA-256 and a size limit, and no signature. No other pack existed. `weavon extract --ocr COMMAND` started an OCR program for each page that the PDF reader sent to it. Each rule below was the target.
 
 ## Decision
 
@@ -65,10 +65,23 @@ Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned 
 10. A key change adds the new signing key to `keys`. Packs signed with the old key stay valid until the index revokes the old key. A revocation adds a `key_id` to `revoked_keys`, or a pack SHA-256 to `revoked_packs`. Weavon refuses a revoked key and a revoked pack when it installs a pack and when it loads an installed pack.
 11. A change of the root keys needs a new release of Weavon.
 
+#### Where the keys and the packs come from
+
+The constant `OFFICIAL_ROOT_KEYS` in `crates/weavon-cli/src/pack_loader.rs` is the list of rule 6. It is empty until the project makes its offline root key. A maintainer then adds the public key as 64 lowercase hexadecimal digits, and `OFFICIAL_PACK_URL` in `crates/weavon-cli/src/subcommands/setup/packs.rs` gets the `https` folder of the index. The release workflow signs packs with a signing key of the index, and never holds the root key.
+
+| Setting | Effect |
+| --- | --- |
+| `--root-key FILE` of `weavon setup` | Trusts only the root keys in `FILE` |
+| `WEAVON_PACK_ROOT_KEY` | Trusts only the root keys in the variable, for an install and for each load |
+| `WEAVON_PACK_PATH` | Names the pack folder |
+| `WEAVON_PACK_URL` | Names the `https` folder that holds `index.json` |
+
+An empty value or a value that is not a valid Ed25519 public key is an error. No setting stops a signature check. When no root key is trusted, Weavon refuses each pack.
+
 ### Install
 
 12. Weavon writes each download to a new file `NAME.wvpk.PID.COUNT.RANDOM.tmp` in the pack folder. The process ID `PID`, the counter `COUNT`, and the random number `RANDOM` make the name unique, so two installs never write to the same file. Weavon checks the download by rule 5 and against the size and the SHA-256 of the index. Then it renames the file to `NAME.wvpk` in one atomic step.
-13. An install that finds an installed pack with the same SHA-256 does nothing and succeeds. An install that finds a `.tmp` file from an earlier run deletes it and starts again. So a second run after a stop gives the same result as one run.
+13. An install that finds an installed pack with the same SHA-256 does nothing and succeeds. An install that finds a `.tmp` file from an earlier run deletes it and starts again. So a second run after a stop gives the same result as one run. One run of `weavon setup` checks each pack that it installs before it keeps the index of rule 9 and before any pack gets its name. So a failed run changes no pack and keeps no index.
 
 ### Plugin interface
 
@@ -79,6 +92,7 @@ Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned 
     | `input_size` | `() -> i64` | Gives the size of the input in bytes |
     | `read_at` | `(offset: i64, ptr: i32, len: i32) -> i32` | Copies up to `len` bytes of the input, from `offset`, into linear memory at `ptr`. Gives the count of bytes, or a negative error code |
     | `write` | `(ptr: i32, len: i32) -> i32` | Adds `len` bytes from linear memory to the output. Gives 0, or a negative error code |
+    | `remaining_fuel` | `() -> i64` | Gives the fuel that the run can still use, at most `i64::MAX`. A version of Weavon without this function refuses a module that imports it |
 
 15. The module exports `memory` and `weavon_plugin_run() -> i32`. Weavon calls `weavon_plugin_run` once. The result 0 is success.
 16. The plugin reads the input in pieces and writes the output while it runs. So its memory does not depend on the size of the input.
@@ -90,6 +104,8 @@ Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned 
 19. Offline OCR is a pack of kind `"executable"`. It holds the OCR program and its model files for one `target`.
 20. Weavon starts the program of the pack in its own process, as the program of the OCR hook of `weavon extract --ocr`. The OCR hook is a typed hook of 0004, and the size rule and the time rule of typed hooks apply.
 21. Weavon never loads an OCR engine as a shared library into its own process.
+22. The OCR pack has the name `ocr`, or `ocr-TARGET` with its target. A pack of a different kind cannot use these names. Weavon uses the pack with the target of the computer first, then `ocr`.
+23. Weavon unpacks the OCR pack into a new folder before the pack gets its name. The folder holds the files of the pack and `manifest.json`, so a pack cannot hold a file of that name. Before `weavon setup` shows the command of the pack, Weavon refuses a folder with a symbolic link, with a missing, changed, or unexpected entry, or with a file in `bin/` that is not executable.
 
 ## Reasons
 

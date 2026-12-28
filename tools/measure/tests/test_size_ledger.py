@@ -7,8 +7,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts")]
+sys.path[:0] = [str(ROOT / "tools/measure"), str(ROOT / "scripts"), str(Path(__file__).parent)]
 import release_checksums
+import dist_build
 import size_ledger
 from test_size_breakdown import CODE, ELF, FAT_LTO_MAP, LD64_MAP, MACHO, fat_lto_program, macho
 
@@ -93,6 +94,34 @@ class Checkout:
 
 
 class RepositoryFile(unittest.TestCase):
+    def test_apple_silicon_goal_applies_from_0_4_0(self):
+        raw = json.loads((ROOT / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        limits = size_ledger.parse_budgets(raw)
+        target = "aarch64-apple-darwin"
+        for features, budget in limits.targets[target].budget.items():
+            for version, size, expected in (
+                ((0, 3, 3), budget, True),
+                ((0, 3, 3), budget + 1, False),
+                ((0, 4, 0), 9_999_999, True),
+                ((0, 4, 0), 10_000_000, False),
+            ):
+                with self.subTest(features=features, version=version, size=size):
+                    verdicts = size_ledger.size_verdicts(limits, target, features, version, size)
+                    self.assertEqual(all(v.ok for v in verdicts), expected, verdicts)
+
+    def test_each_reference_becomes_a_strict_limit_in_0_5_0(self):
+        raw = json.loads((ROOT / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        limits = size_ledger.parse_budgets(raw)
+        for target, entry in limits.targets.items():
+            for version, size, expected in (
+                ((0, 4, 0), entry.reference, True),
+                ((0, 5, 0), entry.reference, False),
+                ((0, 5, 0), entry.reference - 1, True),
+            ):
+                with self.subTest(target=target, version=version, size=size):
+                    verdicts = size_ledger.size_verdicts(limits, target, "default", version, size)
+                    self.assertEqual(all(v.ok for v in verdicts), expected, verdicts)
+
     def test_the_file_parses_and_a_write_keeps_its_text(self):
         text = (ROOT / "spec/size-budgets.json").read_text(encoding="utf-8")
         raw = json.loads(text)
@@ -229,11 +258,16 @@ class Attribute(unittest.TestCase):
         tools.mkdir()
         (tools / "cargo").write_text(FAKE_CARGO, encoding="utf-8")
         (tools / "cargo").chmod(0o755)
+        (tools / "codesign").write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_SIGNATURES"\n', encoding="utf-8",
+        )
+        (tools / "codesign").chmod(0o755)
         env = {
             **os.environ,
             "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
             "CARGO_TARGET_DIR": str(c.root / "cargo-target"),
             "FAKE_CARGO_ARGS": str(c.root / "cargo-args"),
+            "FAKE_SIGNATURES": str(c.root / "signatures"),
             "FAKE_PROGRAM": str(c.write("program", fat_lto_program())),
             "FAKE_MAP": str(c.write("program.map", FAT_LTO_MAP.encode())),
         }
@@ -247,8 +281,15 @@ class Attribute(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             out = c.root / "out"
             self.assertEqual((c.root / "cargo-args").read_text().splitlines(), [
-                "rustc", "--locked", "--profile", "dist", "--target", "aarch64-apple-darwin", "-p", "weavon-cli",
-                "--bin", "weavon", "--features", "next", "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
+                "rustc", "--locked", *dist_build.std_args("aarch64-apple-darwin"),
+                *dist_build.lto_args("aarch64-apple-darwin"), "--profile", "dist",
+                "--target", "aarch64-apple-darwin", "-p", "weavon-cli", "--bin", "weavon", "--features", "next",
+                "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
+            ])
+            program = c.root / "cargo-target/aarch64-apple-darwin/dist/weavon"
+            self.assertEqual((c.root / "signatures").read_text().splitlines(), [
+                f"--force --sign - --timestamp=none --pagesize 16384 {program}",
+                f"--verify --strict {program}",
             ])
             self.assertEqual((out / "weavon").read_bytes(), fat_lto_program())
             self.assertEqual((out / "weavon.map").read_text(), FAT_LTO_MAP)
@@ -284,6 +325,67 @@ class Growth(unittest.TestCase):
         with Checkout(raw=raw) as c:
             base = c.binary("base/weavon", 39000)
             self.assertEqual(c.check(20000, "--base-binary", str(base)).returncode, 0)
+
+    def test_the_growth_exception_passes_only_the_change_that_raises_the_budget_from_its_number(self):
+        exception = {"from": {TARGET: 21000}, "reason": "One layout engine"}
+        with Checkout(raw=budgets(growth_exception=exception)) as c:
+            base = str(c.binary("base/weavon", 20000))
+            passed = c.check(37000, "--base-binary", base, "--base-budget", "21000")
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertIn(
+                f"PASS: growth {17_000:+,} B over the base ({20_000:,} B), limit {16_000:+,} B, passed by growth_exception: One layout engine",
+                passed.stdout,
+            )
+            for base_budget in ((), ("--base-budget", "40000"), ("--base-budget", "20999")):
+                with self.subTest(base_budget=base_budget):
+                    failed = c.check(37000, "--base-binary", base, *base_budget)
+                    self.assertEqual(failed.returncode, 1)
+                    self.assertIn(f"FAIL: growth {17_000:+,} B over the base", failed.stderr)
+            over = c.check(40001, "--base-binary", base, "--base-budget", "21000")
+            self.assertEqual(over.returncode, 1)
+            self.assertIn(f"FAIL: stripped size {40_001:,} B, budget {40_000:,} B", over.stderr)
+
+    def test_growth_exception_matches_the_base_budget_of_each_feature_set(self):
+        previous = {"default": 21000, "next": 22000}
+        exception = {"from": {TARGET: previous}, "reason": "One layout engine"}
+        with Checkout(raw=budgets(growth_exception=exception)) as c:
+            base = str(c.binary("base/weavon", 20000))
+            for features in previous:
+                for value in previous.values():
+                    with self.subTest(features=features, value=value):
+                        result = c.check(37000, "--features", features, "--base-binary", base, "--base-budget", str(value))
+                        self.assertEqual(result.returncode, 0 if value == previous[features] else 1, result.stderr)
+
+    def test_the_growth_exception_needs_a_higher_budget_and_its_own_target(self):
+        for numbers in ({TARGET: 40000}, {WINDOWS: 21000}):
+            exception = {"from": numbers, "reason": "x"}
+            with self.subTest(numbers=numbers), Checkout(raw=budgets(growth_exception=exception)) as c:
+                base = str(c.binary("base/weavon", 20000))
+                failed = c.check(37000, "--base-binary", base, "--base-budget", str(*numbers.values()))
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn(f"FAIL: growth {17_000:+,} B over the base", failed.stderr)
+
+    def test_a_malformed_growth_exception_is_an_error(self):
+        for exception, message in (
+            ({"from": {TARGET: 1}}, "the keys from and reason"),
+            ({"from": {TARGET: 1}, "to": {TARGET: 2}, "reason": "x"}, "the keys from and reason"),
+            ({"from": 1, "reason": "x"}, "the base budget of one or more targets"),
+            ({"from": {}, "reason": "x"}, "the base budget of one or more targets"),
+            ({"from": {"other": 1}, "reason": "x"}, "the base budget of one or more targets"),
+            ({"from": {TARGET: {"next": 1}}, "reason": "x"}, "feature sets"),
+            ({"from": {TARGET: "1"}, "reason": "x"}, "must be a whole number of bytes"),
+            ({"from": {TARGET: 1}, "reason": ""}, "reason must be a text"),
+        ):
+            with self.subTest(exception=exception), Checkout(raw=budgets(growth_exception=exception)) as c:
+                result = c.check(1)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
+
+    def test_a_base_budget_needs_a_base_binary(self):
+        with Checkout() as c:
+            result = c.check(20000, "--base-budget", "1")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--base-budget needs --base-binary", result.stderr)
 
     def test_a_missing_base_binary_is_an_error(self):
         with Checkout() as c:

@@ -1,11 +1,13 @@
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use weavon_core::shared::IntoText;
 
+use crate::{BoxError, CrateResult as Result};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
-    MetaValue,
+    MetaValue, OrderedMap,
     json::{JsonItems, JsonKind, JsonValue},
 };
-use weavon_core::{Error, Result};
+use weavon_core::{Context, Error};
 
 /// JSON object fields in key order.
 #[derive(Default)]
@@ -58,15 +60,52 @@ impl<'a> IntoIterator for Object<'a> {
     }
 }
 
-pub(crate) fn decoding(message: &str) -> Error {
-    Error::IpynbDecoding(message.into())
+pub(crate) fn decoding(message: &str) -> BoxError {
+    Error::IpynbDecoding(message.into_text()).into()
 }
 
-pub(crate) fn invalid() -> Error {
+pub(crate) fn invalid() -> BoxError {
     decoding("Error in $: expected nbformat <= 3")
 }
 
-pub(crate) fn budget_error() -> Error {
+/// A part of a notebook that does not decode.
+pub(crate) enum Fault {
+    Field(&'static str),
+    CellNotObject,
+    Explained(BoxError),
+}
+
+impl From<BoxError> for Fault {
+    fn from(error: BoxError) -> Self {
+        Self::Explained(error)
+    }
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        Self::Explained(error.into())
+    }
+}
+
+impl Fault {
+    /// Returns the error for a fault in `part` of the notebook. Compat mode
+    /// has one message for all faults.
+    pub(crate) fn explain(self, part: &str, native: bool) -> BoxError {
+        match self {
+            Self::Explained(error) => error,
+            _ if !native => invalid(),
+            Self::Field(key) => decoding(&weavon_ast::join_text!(
+                part,
+                " has a missing or invalid \"",
+                key,
+                "\" field"
+            )),
+            Self::CellNotObject => decoding(&weavon_ast::join_text!(part, " is not an object")),
+        }
+    }
+}
+
+pub(crate) fn budget_error() -> BoxError {
     decoding("Notebook exceeds the conversion size limit")
 }
 
@@ -75,11 +114,8 @@ pub(crate) fn charge(budget: &mut usize, size: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn object(value: JsonValue<'_>) -> Result<Object<'_>> {
-    if value.kind() != JsonKind::Object {
-        return Err(invalid());
-    }
-    Ok(fields(value))
+pub(crate) fn object(value: JsonValue<'_>) -> Option<Object<'_>> {
+    (value.kind() == JsonKind::Object).then(|| fields(value))
 }
 
 fn fields(value: JsonValue<'_>) -> Object<'_> {
@@ -89,11 +125,8 @@ fn fields(value: JsonValue<'_>) -> Object<'_> {
     Object(fields)
 }
 
-pub(crate) fn array(value: JsonValue<'_>) -> Result<JsonItems<'_>> {
-    if value.kind() != JsonKind::Array {
-        return Err(invalid());
-    }
-    Ok(value.items())
+pub(crate) fn array(value: JsonValue<'_>) -> Option<JsonItems<'_>> {
+    (value.kind() == JsonKind::Array).then(|| value.items())
 }
 
 pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
@@ -108,21 +141,25 @@ pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
     })
 }
 
-pub(crate) fn text(value: JsonValue<'_>) -> Result<String> {
+pub(crate) fn text(value: JsonValue<'_>) -> Option<Cow<'_, str>> {
     if let Some(text) = value.as_str() {
-        return Ok(text.into());
+        return Some(text.into());
     }
-    array(value)?
-        .map(|item| item.as_str().ok_or_else(invalid))
-        .collect()
+    let items = array(value)?;
+    let size = items
+        .clone()
+        .map(|item| item.as_str().map(str::len))
+        .sum::<Option<usize>>()?;
+    let mut text = String::with_capacity(size);
+    for item in items {
+        text.push_str(item.as_str()?);
+    }
+    Some(text.into())
 }
 
-pub(crate) fn validate_text(value: JsonValue<'_>) -> Result<()> {
-    if value.as_str().is_some() || array(value)?.all(|item| item.as_str().is_some()) {
-        Ok(())
-    } else {
-        Err(invalid())
-    }
+pub(crate) fn is_text(value: JsonValue<'_>) -> bool {
+    value.as_str().is_some()
+        || array(value).is_some_and(|mut items| items.all(|item| item.as_str().is_some()))
 }
 
 // These iterators visit only one level of the tape at a time.
@@ -142,22 +179,27 @@ impl<'a> Iterator for Children<'a> {
     }
 }
 
-pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaValue> {
+pub(crate) fn metadata(
+    root: JsonValue<'_>,
+    budget: &mut usize,
+    context: &Context,
+) -> Result<MetaValue> {
     enum Container {
-        Object(BTreeMap<weavon_ast::Text, MetaValue>),
+        Object(OrderedMap<MetaValue>),
         Array(Vec<MetaValue>),
     }
     let mut frames = Vec::new();
     let mut next = Some((None, root));
     loop {
         let (key, built) = if let Some((key, value)) = next {
+            crate::check_deadline(context)?;
             charge(budget, 1 + key.map_or(0, str::len))?;
             let built = match value.kind() {
                 JsonKind::Object => {
                     frames.push((
                         key,
                         Children::Object(fields(value).into_iter()),
-                        Container::Object(BTreeMap::new()),
+                        Container::Object(OrderedMap::new()),
                     ));
                     next = frames.last_mut().and_then(|(_, items, _)| items.next());
                     continue;
@@ -173,11 +215,11 @@ pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaVa
                 }
                 JsonKind::String(text) => {
                     charge(budget, text.len())?;
-                    MetaValue::MetaString(text.into())
+                    MetaValue::MetaString(text.into_text())
                 }
                 JsonKind::Bool(flag) => MetaValue::MetaBool(flag),
                 JsonKind::Number(source) => {
-                    MetaValue::MetaString(number(source, NumberFormat::Meta, budget)?.into())
+                    MetaValue::MetaString(number(source, NumberFormat::Meta, budget)?.into_text())
                 }
                 JsonKind::Null => MetaValue::MetaString(Default::default()),
             };
@@ -196,7 +238,7 @@ pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaVa
         };
         match container {
             Container::Object(fields) => {
-                fields.insert(key.ok_or_else(invalid)?.into(), built);
+                fields.insert(key.ok_or_else(invalid)?.into_text(), built);
             }
             Container::Array(values) => values.push(built),
         }
@@ -275,7 +317,7 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
         .ok()
         .and_then(|n| n.checked_sub(fraction.len() as i64))
         .ok_or_else(budget_error)?;
-    let digits = format!("{whole}{fraction}");
+    let digits = weavon_ast::join_text!(whole, fraction);
     let digits = digits.trim_start_matches('0');
     if digits.is_empty() {
         let integer = match mode {
@@ -302,13 +344,12 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
     if integer {
         let point = usize::try_from(point).map_err(|_| budget_error())?;
         charge(budget, point.saturating_add(sign.len()))?;
-        let mut result = format!("{sign}{significant}");
+        let mut result = weavon_ast::join_text!(sign, significant);
         result.extend(std::iter::repeat_n('0', point - count));
         return Ok(result);
     }
     if !force_exponent && (0..=7).contains(&point) {
         let point = point as usize;
-        charge(budget, count.max(point).saturating_add(sign.len() + 2))?;
         let mut result = String::from(sign);
         if point == 0 {
             result.push_str("0.");
@@ -323,15 +364,15 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
             result.extend(std::iter::repeat_n('0', point - count));
             result.push_str(".0");
         }
+        charge(budget, result.len())?;
         Ok(result)
     } else {
-        charge(budget, count.saturating_add(24))?;
         let (first, rest) = significant.split_at(1);
         let rest = if rest.is_empty() { "0" } else { rest };
-        Ok(format!(
-            "{sign}{first}.{rest}e{}",
-            point.checked_sub(1).ok_or_else(budget_error)?
-        ))
+        let exponent = point.checked_sub(1).ok_or_else(budget_error)?;
+        let result = format!("{sign}{first}.{rest}e{exponent}");
+        charge(budget, result.len())?;
+        Ok(result)
     }
 }
 

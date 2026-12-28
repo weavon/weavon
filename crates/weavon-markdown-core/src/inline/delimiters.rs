@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 impl Inl<'_, '_> {
     pub fn code_closer(&mut self, after: usize, n: usize) -> Option<usize> {
@@ -13,7 +15,7 @@ impl Inl<'_, '_> {
             let limit = (after + 1 + 128).min(hi);
             let mut k = after + 1;
             while k < limit {
-                if bytes[k] == b'`' {
+                if bytes.copy_at(k) == b'`' {
                     let start = k;
                     let mut end = start + 1;
                     while end < bytes.len() && bytes[end] == b'`' {
@@ -67,7 +69,7 @@ impl Inl<'_, '_> {
                 }
                 let len = end - start;
                 if len <= 4 {
-                    tables.code_runs_small[len - 1].push(start);
+                    tables.code_runs_small.at_mut(len - 1).push(start);
                 } else {
                     tables.code_runs_large.entry(len).or_default().push(start);
                 }
@@ -116,19 +118,19 @@ impl Inl<'_, '_> {
             let inner_start = self.i;
             let limit = (inner_start + 64).min(hi);
             let mut k = inner_start;
-            while k < limit && bytes[k] != b'*' {
+            while k < limit && bytes.copy_at(k) != b'*' {
                 k += 1;
             }
             if k > inner_start
                 && k < limit
                 && bytes[k] == b'*'
                 && k + n <= hi
-                && (n == 1 || bytes[k + 1] == b'*')
+                && (n == 1 || bytes.copy_at(k + 1) == b'*')
                 && bytes.get(k + n) != Some(&b'*')
                 && !matches!(bytes[inner_start], b' ' | b'\t' | b'\n')
                 && !matches!(bytes[k - 1], b' ' | b'\t' | b'\n')
                 && let Some(inner) = self.s.slice(inner_start..k)
-                && let Some(parsed) = self.p.try_parse_plain_inlines(inner)
+                && let Some(parsed) = self.p.try_parse_plain_trimmed(inner, inner.len())
             {
                 self.i = k + n;
                 self.word_end = (self.i, true);
@@ -148,7 +150,11 @@ impl Inl<'_, '_> {
             self.i = self.s.len();
             return;
         }
-        let mark = self.buf.len();
+        // At this destination the buffer is empty, and the emphasis writes
+        // into the result.
+        if destination == InlineDestination::Result {
+            std::mem::swap(&mut self.buf, out);
+        }
         let closed = match n {
             1 => self.one(c, None),
             2 => self.two(c, None),
@@ -162,13 +168,7 @@ impl Inl<'_, '_> {
             }
         }
         if destination == InlineDestination::Result {
-            if self.buf.len() == mark + 1 {
-                if let Some(item) = self.buf.pop() {
-                    out.push(item);
-                }
-            } else {
-                out.extend(self.buf.drain(mark..));
-            }
+            std::mem::swap(&mut self.buf, out);
         }
     }
 
@@ -199,21 +199,37 @@ impl Inl<'_, '_> {
         dots > 0 && !(self.ext(Extension::Smart) && dots.is_multiple_of(3))
     }
 
-    /// Replaces the buffer from `mark` with `make` of the merged contents.
-    fn close_emphasis(&mut self, mark: usize, make: fn(Vec<Inline>) -> Inline) {
-        let contents = drain_merged(&mut self.buf, mark);
-        self.buf.push(make(contents));
+    /// Adds a place for an opener to the buffer and returns its index. The
+    /// contents come after it, so that they do not move when the opener has
+    /// no closer and is text.
+    fn open_emphasis(&mut self) -> usize {
+        self.buf.push(Inline::Space);
+        self.buf.len() - 1
+    }
+
+    /// Ends an emphasis at the current position. Removes the place of the
+    /// opener and the contents after it from the buffer, and returns the
+    /// merged contents.
+    fn take_contents(&mut self, opener: usize) -> Vec<Inline> {
+        let contents = drain_merged(&mut self.buf, opener + 1);
+        self.buf.pop();
         self.word_end = (self.i, true);
+        contents
+    }
+
+    /// Keeps the `n` marks of an opener with no closer as text.
+    fn keep_opener(&mut self, opener: usize, c: char, n: usize) {
+        if let Some(place) = self.buf.get_mut(opener) {
+            *place = Inline::Str(std::iter::repeat_n(c, n).collect());
+        }
     }
 
     fn one(&mut self, c: char, prefix: Option<Inline>) -> bool {
-        let mark = self.buf.len();
+        let opener = self.open_emphasis();
         self.buf.extend(prefix);
         loop {
             if self.i >= self.s.len() {
-                let mut t = Text::default();
-                t.push(c);
-                self.buf.insert(mark, Inline::Str(t));
+                self.keep_opener(opener, c, 1);
                 return false;
             }
             if self.ender_at(self.i, c, 1) {
@@ -223,7 +239,8 @@ impl Inl<'_, '_> {
                     continue;
                 }
                 self.i += 1;
-                self.close_emphasis(mark, Inline::Emph);
+                let contents = self.take_contents(opener);
+                self.buf.push(Inline::Emph(contents));
                 return true;
             }
             if self.at_limit() {
@@ -235,19 +252,17 @@ impl Inl<'_, '_> {
     }
 
     fn two(&mut self, c: char, prefix: Option<Inline>) -> bool {
-        let mark = self.buf.len();
+        let opener = self.open_emphasis();
         self.buf.extend(prefix);
         loop {
             if self.ender_at(self.i, c, 2) {
                 self.i += 2;
-                self.close_emphasis(mark, Inline::Strong);
+                let contents = self.take_contents(opener);
+                self.buf.push(Inline::Strong(contents));
                 return true;
             }
             if self.i >= self.s.len() {
-                let mut t = Text::default();
-                t.push(c);
-                t.push(c);
-                self.buf.insert(mark, Inline::Str(t));
+                self.keep_opener(opener, c, 2);
                 return false;
             }
             if self.at_limit() {
@@ -259,7 +274,7 @@ impl Inl<'_, '_> {
     }
 
     fn three(&mut self, c: char) -> bool {
-        let mark = self.buf.len();
+        let opener = self.open_emphasis();
         while self.i < self.s.len() && !self.ender_at(self.i, c, 1) {
             if self.at_limit() {
                 self.literal_to_ender(c, 1);
@@ -269,26 +284,21 @@ impl Inl<'_, '_> {
         }
         if self.ender_at(self.i, c, 3) {
             self.i += 3;
-            self.close_emphasis(mark, |xs| Inline::Strong(vec![Inline::Emph(xs)]));
+            let contents = vec![Inline::Emph(self.take_contents(opener))];
+            self.buf.push(Inline::Strong(contents));
             return true;
         }
         if self.ender_at(self.i, c, 2) {
             self.i += 2;
-            self.word_end = (self.i, true);
-            let contents: Vec<Inline> = self.buf.drain(mark..).collect();
+            let contents = self.take_contents(opener);
             return self.one(c, Some(Inline::Strong(contents)));
         }
         if self.ender_at(self.i, c, 1) {
             self.i += 1;
-            self.word_end = (self.i, true);
-            let contents: Vec<Inline> = self.buf.drain(mark..).collect();
+            let contents = self.take_contents(opener);
             return self.two(c, Some(Inline::Emph(contents)));
         }
-        let mut t = Text::default();
-        t.push(c);
-        t.push(c);
-        t.push(c);
-        self.buf.insert(mark, Inline::Str(t));
+        self.keep_opener(opener, c, 3);
         false
     }
 
@@ -308,18 +318,35 @@ impl Inl<'_, '_> {
             };
             let raw = self.slice(open + n, k);
             // Trim leading/trailing ASCII space or newline (newlines become spaces).
-            let trimmed = raw.trim_matches([' ', '\n']);
-            let body = if trimmed.contains('\n') {
+            let raw_bytes = raw.as_bytes();
+            let mut lo = 0usize;
+            while lo < raw_bytes.len() && matches!(raw_bytes[lo], b' ' | b'\n') {
+                lo += 1;
+            }
+            let mut hi = raw_bytes.len();
+            while hi > lo && matches!(raw_bytes[hi - 1], b' ' | b'\n') {
+                hi -= 1;
+            }
+            let trimmed = raw.get(lo..hi).unwrap_or("");
+            let body = if trimmed.as_bytes().contains(&b'\n') {
                 Text::new(trimmed.replace('\n', " "))
             } else {
                 Text::new(trimmed)
             };
             self.i = k + n;
-            let attr = self.trailing_attr(Extension::InlineCodeAttributes);
+            let has_brace = self.cur_byte() == Some(b'{');
+            let attr = if has_brace {
+                self.trailing_attr(Extension::InlineCodeAttributes)
+            } else {
+                None
+            };
             if skip > 0 {
                 out.push(Inline::Str(self.text(start, start + skip)));
             }
-            if let Some(format) = self.trailing_raw_attr() {
+            if has_brace
+                && self.cur_byte() == Some(b'{')
+                && let Some(format) = self.trailing_raw_attr()
+            {
                 out.push(Inline::raw_inline(self.p.raw_format(&format, &body), body));
             } else {
                 out.push(Inline::code(attr.unwrap_or_default(), body));
@@ -347,7 +374,7 @@ impl Inl<'_, '_> {
         let start = k + 1;
         k = start;
         while let Some(c) = self.s.char_at(k) {
-            if !(c.is_alphanumeric() || c == '_' || c == '-') {
+            if !(is_haskell_alphanum(c) || c == '_' || c == '-') {
                 break;
             }
             k += c.len_utf8();

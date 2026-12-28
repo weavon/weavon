@@ -197,6 +197,45 @@ fn a_range_with_bang_gives_the_range_with_a_slash_as_its_correction() {
 }
 
 #[test]
+fn one_cell_is_the_short_form_of_the_range_of_that_cell() {
+    for (input, part) in [
+        ("book.xlsx#Data/B2", "Data/B2:B2"),
+        ("book.xlsx#Sales/B2", "Sales/B2:B2"),
+        ("book.xlsx#Sheet1/A1", "Sheet1/A1:A1"),
+        ("book.xlsx#p1/B2", "p1/B2:B2"),
+        (
+            "book.xlsx#Q1%232026/XFD1048576",
+            "Q1%232026/XFD1048576:XFD1048576",
+        ),
+    ] {
+        let locator: Locator = input.parse().unwrap();
+        assert_eq!(locator.part().to_string(), part, "{input}");
+        assert_eq!(Ok(locator.clone()), format!("book.xlsx#{part}").parse());
+        assert_eq!(
+            locator.part().check_family(FormatFamily::Spreadsheet),
+            Ok(())
+        );
+        assert_eq!(
+            locator.part().check_family(FormatFamily::Flow),
+            Err(LocatorError::NoCells)
+        );
+    }
+    let block: Locator = "report.pdf#p1/b2".parse().unwrap();
+    assert!(matches!(block.part(), Part::Block { .. }), "{block}");
+    for (input, error) in [
+        ("book.xlsx#Data/b2", LocatorError::UnknownForm),
+        ("book.xlsx#dir/sub", LocatorError::UnknownForm),
+        ("book.xlsx#Data/B0", LocatorError::RowZero),
+        ("book.xlsx#Data/$B$2", LocatorError::CellDollar),
+        ("book.xlsx#Data/XFE1", LocatorError::ColumnTooLarge),
+        ("book.xlsx#Data/B", LocatorError::CellForm),
+        ("book.xlsx#/B2", LocatorError::EmptySheet),
+    ] {
+        assert_eq!(input.parse::<Locator>(), Err(error), "{input}");
+    }
+}
+
+#[test]
 fn each_part_form_is_valid_only_on_its_format_families() {
     use FormatFamily::{FixedPages, Flow, Spreadsheet};
     let cases = [

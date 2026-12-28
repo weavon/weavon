@@ -24,6 +24,7 @@ pub(super) struct RunStyle {
     pub(super) style_id: Option<Arc<str>>,
     pub(super) style_name: Option<Arc<str>>,
     pub(super) style_names: StyleNames,
+    pub(super) is_undefined: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +37,7 @@ pub(crate) enum RunFlag {
     SmallCaps,
     AllCaps,
     Highlight,
+    Rtl,
 }
 
 impl RunFlag {
@@ -45,12 +47,13 @@ impl RunFlag {
 }
 
 impl RunProps {
-    // Bits 0 to 7 store values. Bits 8 to 15 distinguish false from unset.
-    const PRESENT_SHIFT: u32 = 8;
-    const ALIGN_SHIFT: u32 = 16;
+    // Bits 0 to 8 store values. Bits 9 to 17 distinguish false from unset.
+    const PRESENT_SHIFT: u32 = 9;
+    const PRESENT_MASK: u32 = 0x1ff << Self::PRESENT_SHIFT;
+    const ALIGN_SHIFT: u32 = 18;
     const ALIGN_MASK: u32 = 0b11 << Self::ALIGN_SHIFT;
-    pub(super) const CODE_CHAR_BIT: u32 = 1 << 18;
-    pub(super) const HYPERLINK_BIT: u32 = 1 << 19;
+    pub(super) const CODE_CHAR_BIT: u32 = 1 << 20;
+    pub(super) const HYPERLINK_BIT: u32 = 1 << 21;
     const WRAPPER_FLAGS: u32 = RunFlag::Bold.mask()
         | RunFlag::Italic.mask()
         | RunFlag::Strike.mask()
@@ -58,6 +61,7 @@ impl RunProps {
         | RunFlag::Underline.mask()
         | RunFlag::SmallCaps.mask()
         | RunFlag::Highlight.mask()
+        | RunFlag::Rtl.mask()
         | Self::ALIGN_MASK
         | Self::CODE_CHAR_BIT;
 
@@ -121,6 +125,12 @@ impl RunProps {
         self.style.as_deref()?.style_name.as_deref()
     }
 
+    pub(crate) fn has_undefined_style(&self) -> bool {
+        self.style
+            .as_deref()
+            .is_some_and(|style| style.is_undefined)
+    }
+
     /// Parses a `w:rPr` element.
     pub(crate) fn parse(el: ElemRef<'_>, ns: &DocxNs) -> Self {
         let mut p = Self::default();
@@ -150,6 +160,7 @@ impl RunProps {
             match child.known_tag() {
                 KnownTag::B => p.set(RunFlag::Bold, Some(ns.toggle_val(child))),
                 KnownTag::I => p.set(RunFlag::Italic, Some(ns.toggle_val(child))),
+                KnownTag::Rtl => p.set(RunFlag::Rtl, Some(ns.toggle_val(child))),
                 KnownTag::Strike => p.set(RunFlag::Strike, Some(ns.toggle_val(child))),
                 KnownTag::DStrike => p.set(RunFlag::DoubleStrike, Some(ns.toggle_val(child))),
                 KnownTag::U => {
@@ -168,7 +179,7 @@ impl RunProps {
                 KnownTag::Caps => p.set(RunFlag::AllCaps, Some(ns.toggle_val(child))),
                 KnownTag::VertAlign => {
                     if let Some(v) = ns.w_attr(child, "val") {
-                        p.set_align(match v {
+                        p.set_align(weavon_ast::match_name! { v,
                             "superscript" => Some(VertAlign::Superscript),
                             "subscript" => Some(VertAlign::Subscript),
                             "baseline" => Some(VertAlign::Baseline),
@@ -221,7 +232,7 @@ impl RunProps {
     /// Overlays `other` (more specific) onto `self` (base).
     #[inline]
     pub(crate) fn overlay(&mut self, other: &RunProps) {
-        let present = other.flags & (0xff << Self::PRESENT_SHIFT);
+        let present = other.flags & Self::PRESENT_MASK;
         let mut mask = present | (present >> Self::PRESENT_SHIFT);
         if other.flags & Self::ALIGN_MASK != 0 {
             mask |= Self::ALIGN_MASK;
@@ -244,7 +255,7 @@ impl RunProps {
 
 /// Returns the first `w:rFonts` element at any depth under `el`, in document
 /// order. Pandoc also finds the fonts inside `mc:AlternateContent` this way.
-fn first_fonts<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
+pub(crate) fn first_fonts<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
     let mut stack: Vec<ElemRef<'a>> = el.elements().collect();
     stack.reverse();
     while let Some(next) = stack.pop() {
@@ -253,7 +264,7 @@ fn first_fonts<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
         }
         let start = stack.len();
         stack.extend(next.elements());
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     }
     None
 }
@@ -293,7 +304,7 @@ pub(crate) struct ParaProps {
 }
 
 fn parse_jc_alignment(jc: &str) -> Alignment {
-    match jc {
+    weavon_ast::match_name! { jc,
         "left" | "both" => Alignment::AlignLeft,
         "center" => Alignment::AlignCenter,
         "right" => Alignment::AlignRight,
@@ -427,33 +438,5 @@ impl ParaProps {
         if other.drop_cap {
             self.drop_cap = true;
         }
-    }
-}
-
-#[cfg(test)]
-impl RunProps {
-    pub(crate) fn with_flag(mut self, flag: RunFlag, value: Option<bool>) -> Self {
-        self.set(flag, value);
-        self
-    }
-
-    pub(crate) fn with_style(mut self, name: Option<&str>, names: StyleNames) -> Self {
-        if names.is_code_char() {
-            self.flags |= Self::CODE_CHAR_BIT;
-        }
-        if names.is_hyperlink() {
-            self.flags |= Self::HYPERLINK_BIT;
-        }
-        if name.is_some() || names.first().is_some() {
-            let style = Arc::make_mut(self.style.get_or_insert_default());
-            style.style_name = name.map(Arc::from);
-            style.style_names = names;
-        }
-        self
-    }
-
-    pub(crate) fn with_align(mut self, align: Option<VertAlign>) -> Self {
-        self.set_align(align);
-        self
     }
 }

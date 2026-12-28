@@ -1,11 +1,11 @@
-use std::io::Write;
+use std::io::{self, Write};
 
 use super::ed25519::{SIGNATURE_LEN, Signature, SigningKey};
 use super::fields;
 use super::index::{IndexPackEntry, PackIndex};
 use super::manifest::{PackFileEntry, PackManifest};
 use super::scan::top_level_str;
-use super::{PACK_DOMAIN, PackError, PackKind, PackLimits, PackName, READ_CHUNK};
+use super::{PACK_DOMAIN, PackError, PackKind, PackLimits, PackName, PluginDescriptor, READ_CHUNK};
 use crate::byte_source::ByteSource;
 use crate::revision::Sha256Digest;
 use crate::shared::Sha256Hasher;
@@ -17,6 +17,102 @@ const MAGIC: &[u8; 4] = b"WVPK";
 const VERSION: u16 = 1;
 const HEADER_LEN: u64 = (MAGIC.len() + size_of::<u16>() + size_of::<u32>()) as u64;
 pub(super) const FRAME_LEN: u64 = HEADER_LEN + SIGNATURE_LEN as u64;
+
+/// The bytes of a pack file that no check accepted yet.
+///
+/// It has no method that reads a file of the pack. Only
+/// [`UnverifiedPack::verify`] and [`verify_pack`] make a [`VerifiedPack`],
+/// which has these methods.
+///
+/// ```
+/// use weavon_core::byte_source::SliceSource;
+/// use weavon_core::pack::{
+///     PackBuilder, PackIndex, PackKind, PackLimits, PackName, RootKeyRing, SigningKey,
+///     UnverifiedPack,
+/// };
+///
+/// let (root, signer) = (SigningKey::from_seed([1; 32]), SigningKey::from_seed([2; 32]));
+/// let index = format!(
+///     r#"{{"sequence": 1, "revoked_keys": [], "revoked_packs": [], "packs": [], "keys": [
+///         {{"key_id": "k", "public_key": "{}", "valid_from": "2026-12-01"}}]}}"#,
+///     signer.public_key()
+/// );
+/// let limits = PackLimits::default();
+/// let index = PackIndex::verify_update(
+///     &RootKeyRing::new([root.public_key()]),
+///     None,
+///     index.as_bytes(),
+///     &PackIndex::sign(index.as_bytes(), &root).to_bytes(),
+///     &limits,
+/// )?;
+/// let mut bytes = Vec::new();
+/// PackBuilder::new(PackName::new("fonts")?, "1.0.0", PackKind::Data, "k")
+///     .file("a.txt", "MIT", "", &SliceSource(b"alpha"))
+///     .write_to(&signer, &mut bytes)?;
+///
+/// let source = SliceSource(bytes);
+/// let pack = UnverifiedPack::new(&source).verify(&index, None, &limits)?;
+/// assert_eq!(pack.read_file(&source, "a.txt", 5)?, b"alpha");
+/// # Ok::<(), weavon_core::pack::PackError>(())
+/// ```
+///
+/// An unverified pack gives no file:
+///
+/// ```compile_fail,E0599
+/// use weavon_core::{byte_source::ByteSource, pack::UnverifiedPack};
+///
+/// fn load(pack: UnverifiedPack<'_>, source: &dyn ByteSource) {
+///     let _ = pack.read_file(source, "plugin.wasm", 1 << 20);
+/// }
+/// ```
+///
+/// It does not go where a verified pack is necessary:
+///
+/// ```compile_fail,E0308
+/// use weavon_core::pack::{UnverifiedPack, VerifiedPack};
+///
+/// fn run(_: &VerifiedPack) {}
+///
+/// fn load(pack: UnverifiedPack<'_>) {
+///     run(&pack);
+/// }
+/// ```
+///
+/// No other module can make a [`VerifiedPack`] from its parts:
+///
+/// ```compile_fail,E0451
+/// use weavon_core::pack::{PackManifest, VerifiedPack};
+/// use weavon_core::revision::Sha256Digest;
+///
+/// fn forge(manifest: PackManifest, pack_sha256: Sha256Digest) -> VerifiedPack {
+///     VerifiedPack { manifest, pack_sha256, pack_size: 0 }
+/// }
+/// ```
+#[derive(Clone, Copy)]
+pub struct UnverifiedPack<'a> {
+    source: &'a dyn ByteSource,
+}
+
+impl<'a> UnverifiedPack<'a> {
+    /// Returns the pack file of `source`, and reads no byte.
+    pub fn new(source: &'a dyn ByteSource) -> UnverifiedPack<'a> {
+        UnverifiedPack { source }
+    }
+
+    /// Checks the pack as [`verify_pack`] does.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`verify_pack`].
+    pub fn verify(
+        self,
+        index: &PackIndex,
+        expected: Option<&IndexPackEntry>,
+        limits: &PackLimits,
+    ) -> Result<VerifiedPack, PackError> {
+        verify_pack(self.source, index, expected, limits)
+    }
+}
 
 /// A pack that passed each check of rule 5.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,18 +170,51 @@ impl VerifiedPack {
                 size: entry.size,
                 limit: max_bytes as u64,
             })?;
-        if source.len() != self.pack_size {
-            return Err(PackError::SizeMismatch {
-                expected: self.pack_size,
-                actual: source.len(),
-            });
-        }
+        self.check_size(source)?;
         let mut bytes = vec![0u8; size];
         source.read_exact_at(entry.offset, &mut bytes)?;
         if Sha256Digest::of(&bytes) == entry.sha256 {
             Ok(bytes)
         } else {
             Err(PackError::FileHashMismatch(path.to_owned()))
+        }
+    }
+
+    /// Copies the file `path` from `source` to `out` in pieces of a fixed
+    /// size, with the checks of [`VerifiedPack::read_file`]. The SHA-256
+    /// check comes after the last write, so a caller must discard `out`
+    /// after an error.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`VerifiedPack::read_file`] except
+    /// [`PackError::FileTooLarge`], or a write error.
+    pub fn copy_file(
+        &self,
+        source: &dyn ByteSource,
+        path: &str,
+        out: &mut dyn Write,
+    ) -> Result<(), PackError> {
+        let entry = self
+            .file_entry(path)
+            .ok_or_else(|| PackError::NoSuchFile(path.to_owned()))?;
+        self.check_size(source)?;
+        let mut buffer = vec![0u8; READ_CHUNK];
+        if hash_range(source, entry.offset, entry.size, &mut buffer, Some(out))? == entry.sha256 {
+            Ok(())
+        } else {
+            Err(PackError::FileHashMismatch(path.to_owned()))
+        }
+    }
+
+    fn check_size(&self, source: &dyn ByteSource) -> Result<(), PackError> {
+        if source.len() == self.pack_size {
+            Ok(())
+        } else {
+            Err(PackError::SizeMismatch {
+                expected: self.pack_size,
+                actual: source.len(),
+            })
         }
     }
 }
@@ -171,15 +300,10 @@ pub fn verify_pack(
         }
     }
 
-    let max_values = limits
-        .max_files
-        .saturating_mul(MANIFEST_VALUES_PER_FILE)
-        .saturating_add(MANIFEST_VALUES_OUTSIDE_FILES);
-    let tape = fields::parse(manifest_bytes, max_values).map_err(PackError::InvalidManifest)?;
-    let manifest = PackManifest::parse(tape.root())?;
+    let manifest = parse_manifest(manifest_bytes, limits)?;
     if manifest.key_id != key_id {
         return Err(PackError::InvalidManifest(
-            "The parse of the manifest gives a different key_id than its scan.".to_owned(),
+            cold!("The parse of the manifest gives a different key_id than its scan.").to_owned(),
         ));
     }
     if let Some(entry) = expected
@@ -187,14 +311,14 @@ pub fn verify_pack(
             || manifest.version != entry.version
             || manifest.kind != entry.kind)
     {
-        return Err(PackError::InvalidManifest(format!(
+        return Err(PackError::InvalidManifest(say!(
             "The manifest is the {} pack {} {}, and the index gives the {} pack {} {}.",
-            manifest.kind.as_str(),
+            display: manifest.kind.as_str(),
             manifest.name,
             manifest.version,
             entry.kind.as_str(),
             entry.name,
-            entry.version,
+            entry.version
         )));
     }
     check_totals(&manifest, limits)?;
@@ -213,6 +337,47 @@ pub fn verify_pack(
     })
 }
 
+/// Reads the `plugin.json` of a pack that [`verify_pack`] refused, with no
+/// check of a signature or a SHA-256.
+///
+/// The author of the file can be an attacker. Use the result only to tell
+/// which formats the pack claims to read, and never to run a module.
+///
+/// # Errors
+///
+/// The pack has no manifest or no `plugin.json` that Weavon can read in
+/// `limits`.
+pub fn unverified_plugin_descriptor(
+    source: &dyn ByteSource,
+    limits: &PackLimits,
+) -> Result<PluginDescriptor, PackError> {
+    let manifest_len = read_manifest_len(source, limits)?;
+    if source.len() < FRAME_LEN + manifest_len {
+        return Err(PackError::Truncated);
+    }
+    let mut manifest = vec![0u8; usize::try_from(manifest_len).map_err(io::Error::other)?];
+    source.read_exact_at(HEADER_LEN, &mut manifest)?;
+    let manifest = parse_manifest(&manifest, limits)?;
+    let entry = manifest
+        .file(PluginDescriptor::PATH)
+        .ok_or_else(|| PackError::NoSuchFile(PluginDescriptor::PATH.to_owned()))?;
+    let limit = PluginDescriptor::MAX_BYTES as u64;
+    let mut bytes = vec![0u8; entry.size.min(limit + 1) as usize];
+    source.read_exact_at(entry.offset, &mut bytes)?;
+    PluginDescriptor::parse(&bytes)
+}
+
+#[inline(never)]
+fn parse_manifest(bytes: &[u8], limits: &PackLimits) -> Result<PackManifest, PackError> {
+    let max_values = limits
+        .max_files
+        .saturating_mul(MANIFEST_VALUES_PER_FILE)
+        .saturating_add(MANIFEST_VALUES_OUTSIDE_FILES);
+    let tape = fields::parse(bytes, max_values).map_err(PackError::InvalidManifest)?;
+    PackManifest::parse(tape.root())
+}
+
+#[inline(never)]
 fn read_manifest_len(source: &dyn ByteSource, limits: &PackLimits) -> Result<u64, PackError> {
     if source.len() < HEADER_LEN {
         return Err(PackError::Truncated);
@@ -262,6 +427,7 @@ fn check_totals(manifest: &PackManifest, limits: &PackLimits) -> Result<(), Pack
     Ok(())
 }
 
+#[inline(never)]
 fn hash_range(
     source: &dyn ByteSource,
     start: u64,

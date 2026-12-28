@@ -1,4 +1,4 @@
-//! Replays YAML texts against the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Replays YAML texts against the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! `tools/replay.py` makes the data file. Each case is a YAML text, its
 //! entrance (a metadata block or a metadata file) and the oracle result: the
@@ -22,65 +22,7 @@ const FILE_NAME: &str = "m.yaml";
 
 /// Texts whose result differs from the oracle, each with its row in
 /// `docs/ISSUES.md`.
-const KNOWN: &[(&str, &str, &str)] = &[
-    ("block", "x: !<!t>: y\n", "I-YAML-03"),
-    ("block", "a:\n &x\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  &x\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n &x\n !u\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n &x\n  !u\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n &x\n   !u\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  &x\n !u\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  &x\n  !u\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  &x\n   !u\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n !t\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  !t\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n !t\n &y\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n !t\n  &y\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n !t\n   &y\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  !t\n &y\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  !t\n  &y\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n  !t\n   &y\n{c: d}\n", "I-YAML-04"),
-    ("block", "a:\n ? q\n  ? k\n  : v\n", "I-YAML-04"),
-    ("block", "s:\n- ? q\n   ? k\n   : v\n", "I-YAML-04"),
-    ("block", "s:\n- ? q\n  - s\n", "I-YAML-04"),
-    ("block", "a:\n  ? q\n   ? k\n   : v\n", "I-YAML-04"),
-    ("block", "a:\n    ? q\n     ? k\n     : v\n", "I-YAML-04"),
-    ("block", "{a: b, a: c}: v\n", "I-YAML-02"),
-    ("block", "[*b]: v\n", "I-YAML-02"),
-    ("block", "a: {k: \na: k: \n  {a: }}\n", "I-YAML-04"),
-    ("block", ": y\n: y\n", "I-YAML-02"),
-    ("block", "\"\":>\n", "I-YAML-04"),
-    ("block", "[a, b]: v\n[a, b]: v\n\n", "I-YAML-02"),
-    ("block", "a:\n  }\"null\"\"\n", "I-YAML-04"),
-    ("block", ": a}\n: a}\n: a}\n", "I-YAML-02"),
-    ("block", "[[]]: ]v\n", "I-YAML-02"),
-    ("block", "a:\n  \"\\n\"!%\n", "I-YAML-04"),
-    (
-        "block",
-        ": {k: !!in*t \"12\"}\n: {k: !!in*t \"12\"}\n",
-        "I-YAML-02",
-    ),
-    ("block", "z: &z q\nb:\n  *z:\n  c: d\n", "I-YAML-11"),
-    ("block", "z: &a-1 q\nb: [*a-1:}, x]\n", "I-YAML-11"),
-    ("block", "- &z q\n- *z:\n  - li\n", "I-YAML-11"),
-    ("block", "k: &a:b [1, 2]\n*a:b:{v: w}\nc: d\n", "I-YAML-11"),
-    ("block", "a: [&a\n !t x, !u\n\t!v y]\n", "I-YAML-10"),
-    ("block", "- [!t &a\nx: v]\n", "I-YAML-10"),
-    ("block", "z: &z q\n? &a\n  *z\n", "I-YAML-13"),
-    ("block", "z: &z q\n? k\n: !t\n  *z\n", "I-YAML-13"),
-    ("block", "z: &z q\nb:\n  *z: \n  c: d\n", "I-YAML-11"),
-    ("block", "z: &z q\nb:\n  *z: #c\n  c: d\n", "I-YAML-11"),
-    ("block", "z: &z q\nb:\n  *z:\t\n  c: d\n", "I-YAML-11"),
-    ("file", "--- \n---\n", "I-YAML-04"),
-    ("file", "- \"a`\\\"b\"*\n", "I-YAML-04"),
-    (
-        "file",
-        "a: {k: {a: {b: c}}\na: {k: {a: {b: c}}\na: {k: {a: {b: c}}\n",
-        "I-YAML-04",
-    ),
-    ("file", "a: [1e-1001]\n!\n", "I-YAML-04"),
-    ("file", "ax:b\n--- \nc: [\n|\n", "I-YAML-04"),
-];
+const KNOWN: &[(&str, &str, &str)] = &[("file", "--- \n---\n", "I-YAML-04")];
 
 /// The limits of the `weavon` program.
 const LIMITS: Limits = Limits {
@@ -259,9 +201,36 @@ fn a_fixture_without_exact_data_fails() {
     assert!(check(&case("a: b*\n...\n")).is_some());
 }
 
-/// The number of changed texts whose result differs from the oracle
-/// (I-YAML-12).
-const CHANGED_PARSER_DIFFERENCES: usize = 355;
+/// Texts of metadata files changed at or after the end marker `...`. Pandoc
+/// takes the values of the first document and checks the syntax of the
+/// rest, so the comparison must fail exactly when the oracle result of the
+/// changed text differs from the result of its fixture (I-YAML-22).
+#[test]
+fn a_change_after_an_end_marker_fails_only_with_another_oracle_result() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/replay.json");
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let cases: Vec<Json> = serde_json::from_str(&data).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let fixture = |text: &str| {
+        cases
+            .iter()
+            .find(|c| c["entrance"] == "file" && c["yaml"] == text)
+            .cloned()
+            .unwrap_or_else(|| panic!("no fixture {text:?}"))
+    };
+    let changes = [
+        ("a: b\n...\n", "a: y\n...\n", false),
+        ("a: b\n...\n", "a: b\n...\nz: [\n", false),
+        ("a: b\n...\n", "a: b\n...\nc: d\n", true),
+        ("a: b\n...\n---\nc: d\n", "a: b\n...\n---\nc: [\n", false),
+        ("a: b\n...\n---\nc: d\n", "a: b\n...\n---\nc: e\n", true),
+        ("m:\n  a: |\n...\nz: 1\n", "m:\n  a: |\n...\nz: 7\n", true),
+    ];
+    for (from, text, same) in changes {
+        let mut case = fixture(from);
+        case["yaml"] = Json::from(text);
+        assert_eq!(check(&case).is_none(), same, "{text:?} from {from:?}");
+    }
+}
 
 /// The oracle fields of a case.
 fn reference(case: &Json) -> [&Json; 4] {
@@ -344,9 +313,7 @@ fn changed_fixtures_pass_only_with_an_equal_oracle_result() {
         changed.iter().filter_map(|c| c["kind"].as_str()).collect();
     assert_eq!(kinds.len(), 5, "{kinds:?}");
     assert_eq!([wrong_accepts, wrong_rejects], [0, 0]);
-    // Changed texts whose own result differs from the oracle (I-YAML-12)
-    // cannot test the comparison.
-    assert_eq!(parser_differs, CHANGED_PARSER_DIFFERENCES);
+    assert_eq!(parser_differs, 0);
 }
 
 #[test]
@@ -374,17 +341,6 @@ fn run() -> usize {
         .and_then(|v| v.parse().ok())
         .unwrap_or(40);
     let mut by_entrance = [0usize; 2];
-    // Metadata blocks whose duplicate-key error text differs (I-YAML-09).
-    let known_keys: std::collections::HashSet<String> = include_str!("known_keys.txt")
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    // Metadata blocks with properties in a flow collection whose error text
-    // differs (I-YAML-10).
-    let known_flow: std::collections::HashSet<String> = include_str!("known_flow.txt")
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
     for case in &cases {
         if case.get("timeout").is_some() {
             continue;
@@ -393,10 +349,8 @@ fn run() -> usize {
         let text = case["yaml"].as_str().unwrap_or("");
         let issue = KNOWN
             .iter()
-            .find(|(_, t, _)| *t == text)
-            .map(|(_, _, issue)| *issue)
-            .or_else(|| (entrance == "block" && known_keys.contains(text)).then_some("I-YAML-09"))
-            .or_else(|| (entrance == "block" && known_flow.contains(text)).then_some("I-YAML-10"));
+            .find(|(e, t, _)| *e == entrance && *t == text)
+            .map(|(_, _, issue)| *issue);
         if let Some(issue) = issue {
             known += 1;
             if check(case).is_none() {

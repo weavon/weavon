@@ -1,6 +1,7 @@
 mod lists;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, Inline, MathType, Meta, MetaValue, Pandoc, Row, Table,
     TableBody,
@@ -50,7 +51,8 @@ pub(super) fn read(
         blocks.extend(parser.blocks(&mut lines)?);
     }
     Ok(Pandoc {
-        meta: parser.meta,
+        // Pandoc puts the last directive first.
+        meta: Meta(parser.meta.0.into_iter().rev().collect()),
         blocks,
     })
 }
@@ -188,13 +190,14 @@ impl Parser {
             let trimmed = line.trim();
             let padded_suffix = self.dialect == Dialect::TWiki
                 && line.starts_with(char::is_whitespace)
-                && line.as_ptr() as usize - source.text.as_ptr() as usize != source.offsets[at];
+                && line.as_ptr() as usize - source.text.as_ptr() as usize
+                    != source.offsets.copy_at(at);
             if self.dialect == Dialect::TWiki {
                 if quotes.len() > 1
                     && let Some(tail) = line.trim_start().strip_prefix("</blockquote>")
                 {
                     close_quote(&mut quotes);
-                    source.lines[at] = tail;
+                    *source.lines.at_mut(at) = tail;
                     continue;
                 }
                 if !padded_suffix && let Some((_, tail)) = twiki_open(line, "blockquote") {
@@ -202,7 +205,7 @@ impl Parser {
                         return Err(crate::BoxError::from(depth_error()));
                     }
                     quotes.push(Vec::new());
-                    source.lines[at] = tail;
+                    *source.lines.at_mut(at) = tail;
                     continue;
                 }
                 if !padded_suffix && matches!(trimmed, "<noautolink>" | "</noautolink>") {
@@ -293,7 +296,7 @@ impl Parser {
                 && let Some((body, _)) = line.split_once("</blockquote>")
             {
                 text.push_str(body.trim());
-                source.lines[*at] = weavon_core::shared::str_from(line, body.len());
+                *source.lines.at_mut(*at) = weavon_core::shared::str_from(line, body.len());
                 break;
             }
             text.push_str(line.trim());
@@ -311,7 +314,7 @@ impl Parser {
                 Dialect::Tiki => line.starts_with("{CODE(") || tiki_table_start(line).is_some(),
                 Dialect::TWiki => {
                     let line = line.trim();
-                    matches!(
+                    weavon_ast::is_name!(
                         line,
                         "<noautolink>" | "</noautolink>" | "<blockquote>" | "</blockquote>"
                     ) || line.starts_with("<verbatim")
@@ -342,10 +345,12 @@ impl Parser {
             .and_then(|s| s.split_once(char::is_whitespace))
             && matches!(key, "title" | "date")
         {
-            if self.meta.get(key).is_none() {
-                let items = self.inlines(value, depth, false)?;
-                self.meta.insert(key, MetaValue::MetaInlines(items));
-            }
+            // The first value of a key wins, and its last line gives the place.
+            let value = match self.meta.0.remove(key) {
+                Some(value) => value,
+                None => MetaValue::MetaInlines(self.inlines(value, depth, false)?),
+            };
+            self.meta.insert(key, value);
             return Ok(true);
         }
         Ok(line == "%nohtml" || line.starts_with("%template "))
@@ -426,7 +431,7 @@ impl Parser {
             if let Some(end) = next_at(&source.codes, start) {
                 let stop = source.end_after(end);
                 let closing = source.line(stop - 1);
-                if end + "{CODE}".len() != source.offsets[stop - 1] + closing.len() {
+                if end + "{CODE}".len() != source.offsets.copy_at(stop - 1) + closing.len() {
                     return Ok(None);
                 }
                 *at = stop;
@@ -463,23 +468,6 @@ impl Parser {
                     .map(Some);
             }
         }
-        if line.starts_with("::") && line.ends_with("::") && line.len() > 4 {
-            *at += 1;
-            let mut items = vec![Inline::Str(weavon_core::shared::text_owned(
-                weavon_data::concat3(" NOT SUPPORTED: :: (centered) BEGIN: ", line, " :END "),
-            ))];
-            let next_line = source.line(*at);
-            let next = if next_line.trim().is_empty() || self.block_start(next_line) {
-                Vec::new()
-            } else {
-                self.paragraph(source, at, depth)?
-            };
-            if !next.is_empty() {
-                items.push(Inline::Space);
-                items.extend(next);
-            }
-            return Ok(Some(Block::Para(items)));
-        }
         Ok(None)
     }
 
@@ -505,7 +493,7 @@ impl Parser {
                 let start = closing.as_ptr() as usize - source.text.as_ptr() as usize;
                 let tail = weavon_core::shared::str_from(closing, end - start + "</pre>".len());
                 if !tail.trim().is_empty() {
-                    source.lines[stop - 1] = tail;
+                    *source.lines.at_mut(stop - 1) = tail;
                     *at = stop - 1;
                 }
             }
@@ -552,7 +540,7 @@ impl Parser {
                     end - closing_start + "</verbatim>".len(),
                 );
                 if !tail.trim().is_empty() {
-                    source.lines[stop - 1] = tail;
+                    *source.lines.at_mut(stop - 1) = tail;
                     *at = stop - 1;
                 }
             }
@@ -769,11 +757,14 @@ fn indent(line: &str) -> usize {
 }
 
 fn join_lines(lines: &[&str]) -> String {
-    lines
-        .iter()
-        .map(|line| line.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.trim());
+    }
+    out
 }
 
 fn tiki_table_start(line: &str) -> Option<&str> {

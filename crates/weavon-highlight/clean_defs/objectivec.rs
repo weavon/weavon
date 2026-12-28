@@ -15,7 +15,7 @@ pub(super) fn family(
     keywords: &[&str],
     types: &[&str],
     directives: &[&str],
-    define_comments: bool,
+    headers_in_macros: bool,
 ) -> Syntax {
     let lang = Lang::new(language)
         .list("keywords", keywords)
@@ -25,19 +25,8 @@ pub(super) fn family(
         .context("Normal", Normal, |c| {
             let first = opts().first_non_space();
             let c = slash_comments(
-                c.rule_with(
-                    M::Re(r"#\s*(?i:import|include(?:_next)?)\b\s*"),
-                    Preprocessor,
-                    Push("Include"),
-                    first,
-                )
-                .rule_with(
-                    M::Re(r"#\s*(?i:define)\b"),
-                    Preprocessor,
-                    Push("Define"),
-                    first,
-                )
-                .rule_with(M::Char('#'), Preprocessor, Push("Directive"), first),
+                c.rule_with(M::Re(DEFINE), Preprocessor, Push("Define"), first)
+                    .rule_with(M::Char('#'), Preprocessor, Push("Directive"), first),
             );
             word_list_rules(
                 c,
@@ -51,7 +40,12 @@ pub(super) fn family(
             .rule(M::Str("@\""), String, Push("String"))
             .rule(M::Char('"'), String, Push("String"))
             .rule(M::Re(CHAR_LITERAL), Char, Stay)
-            .rule(M::Re(r"[0-9]+\.\.[0-9]+"), Float, Stay)
+            .rule(M::Re(r"[A-Za-z_]\w*(?=\.[0-9])"), Normal, Push("Point"))
+            .rule(
+                M::Re(r"(?:[0-9]+\.[0-9]*|\.[0-9]+)(?=\.[0-9])"),
+                Float,
+                Push("Point"),
+            )
             .rule(
                 M::Re(r"(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fF]?"),
                 Float,
@@ -67,12 +61,13 @@ pub(super) fn family(
             .rule(M::Ident, Normal, Stay)
             .rule(M::AnyOf(c::OPERATORS), Operator, Stay)
         })
-        .context("Include", Preprocessor, |c| {
-            directive_body(c.rule(M::Re(r#"<[^<>]*>|"[^"]*""#), Import, Stay), true)
+        // A point after a word or a number does not start a number.
+        .context("Point", Operator, |c| {
+            c.rule(M::Char('.'), Operator, Pop(1))
         })
         .context("Directive", Preprocessor, |c| directive_body(c, true))
         .context("Define", Preprocessor, |c| {
-            directive_body(c, define_comments)
+            directive_body(c, headers_in_macros)
         })
         .context("String", String, |c| {
             c.rule(M::LineContinue('\\'), SpecialChar, Stay)
@@ -84,11 +79,17 @@ pub(super) fn family(
 }
 
 #[cold]
-fn directive_body(c: Ctx, comments: bool) -> Ctx {
-    let c = if comments { slash_comments(c) } else { c };
+fn directive_body(c: Ctx, literals: bool) -> Ctx {
+    let c = if literals {
+        slash_comments(c.rule(M::Re(r#"<[^<>]*>|"[^"]*""#), Import, Stay))
+    } else {
+        c
+    };
     c.rule(M::LineContinue('\\'), Preprocessor, Stay)
         .line_end(Pop(1))
 }
+
+const DEFINE: &str = r"#\s*define";
 
 pub(super) const ESCAPE: &str = r#"\\(?:[abefnrtv"'?\\]|x[0-9A-Fa-f]+)"#;
 pub(super) const CHAR_LITERAL: &str =

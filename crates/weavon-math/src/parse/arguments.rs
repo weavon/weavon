@@ -2,6 +2,7 @@ use super::commands::sym;
 use super::failure::{Before, Expect, Parsed, Slot};
 use super::{Parser, Stop, char_text, is_tex_space, single};
 use crate::tree::{Class, Exp};
+use weavon_ast::slicing::SliceExt as _;
 
 /// What the oracle skips before an argument that follows another token of
 /// the same command.
@@ -21,7 +22,7 @@ pub(super) enum Gap {
 /// before an argument.
 pub(super) const SYMBOL_TOKENS: &str = "!'*+,-./:;<=>?@~";
 
-impl Parser {
+impl Parser<'_> {
     /// One argument of a command: a group, one digit, one character or one
     /// control sequence that takes no argument.
     pub(super) fn argument(&mut self) -> Parsed<Exp> {
@@ -31,9 +32,14 @@ impl Parser {
     pub(super) fn argument_with(&mut self, text_command: bool) -> Parsed<Exp> {
         self.first_argument(Slot::Math)?;
         let start = self.pos;
-        // The oracle reads a line break as an argument and fails after it.
+        // The oracle reads a line break or `\right` as an argument and fails after it.
         if let Some(len) = self.row_end_len() {
             self.pos += len;
+            self.skip_space()?;
+            return self.fail_at_cursor(Expect::Space);
+        }
+        if self.at_word("right") {
+            self.pos += "\\right".len();
             self.skip_space()?;
             return self.fail_at_cursor(Expect::Space);
         }
@@ -76,7 +82,10 @@ impl Parser {
         match self.token_before(after_name) {
             Some((name, true)) if name.first().is_some_and(|c| c.is_alphabetic()) => {
                 let name: String = name.iter().collect();
-                self.fail_expect(&format!("unexpected control sequence \\{name}"), expect)
+                self.fail_expect(
+                    &weavon_ast::join_text!("unexpected control sequence \\", name),
+                    expect,
+                )
             }
             _ => self.fail_at_cursor(expect),
         }
@@ -119,22 +128,26 @@ impl Parser {
     /// character, and whether a backslash comes before them.
     fn token_before(&self, pos: usize) -> Option<(&[char], bool)> {
         let mut end = pos;
-        while end > 0 && is_tex_space(self.chars[end - 1]) && !self.escaped(end - 1) {
+        while end > 0 && is_tex_space(self.chars.copy_at(end - 1)) && !self.escaped(end - 1) {
             end -= 1;
         }
-        let letters = self.chars[..end]
+        let letters = self
+            .chars
+            .at(..end)
             .iter()
             .rev()
             .take_while(|c| c.is_alphabetic())
             .count();
         let start = end.checked_sub(letters.max(1))?;
-        Some((&self.chars[start..end], self.escaped(start)))
+        Some((self.chars.at(start..end), self.escaped(start)))
     }
 
     /// Reports whether an odd number of backslashes come before `index`, so
     /// that the character at `index` is part of a control sequence.
     fn escaped(&self, index: usize) -> bool {
-        let backslashes = self.chars[..index]
+        let backslashes = self
+            .chars
+            .at(..index)
             .iter()
             .rev()
             .take_while(|&&c| c == '\\')
@@ -154,7 +167,7 @@ impl Parser {
             Gap::WhiteSpace => {
                 self.skip_plain_space();
                 let spaced = self.pos > 0
-                    && is_tex_space(self.chars[self.pos - 1])
+                    && is_tex_space(self.chars.copy_at(self.pos - 1))
                     && !self.escaped(self.pos - 1);
                 if spaced {
                     Before::Space

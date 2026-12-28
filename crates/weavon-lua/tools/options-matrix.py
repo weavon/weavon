@@ -24,6 +24,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT = os.path.join(HERE, "..", "tests", "replay", "options-expected.txt")
@@ -63,6 +67,7 @@ def main():
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not pandoc or "GHCRTS" not in os.environ:
         sys.exit("set WEAVON_ORACLE_PANDOC and GHCRTS first")
+    checked_oracle(pandoc)
     parent = os.path.join(os.environ.get("TMPDIR", "/tmp"), "lua-s5")
     os.makedirs(parent, exist_ok=True)
     folder = tempfile.mkdtemp(prefix="options-", dir=parent)

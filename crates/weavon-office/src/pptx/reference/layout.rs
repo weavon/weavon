@@ -59,7 +59,7 @@ impl LayoutPart {
             };
             let slot = ph
                 .attr_unqualified("idx")
-                .and_then(|number| number.parse().ok())
+                .and_then(weavon_data::parse_usize)
                 .unwrap_or_else(|| {
                     if ph.attr_unqualified("type") == Some("dt") {
                         10
@@ -73,8 +73,8 @@ impl LayoutPart {
                 if !is_title || has_title {
                     continue;
                 }
-                part.slots.retain(|&(k, _)| k != slot);
-                part.placeholders.retain(|&(k, _)| k != slot);
+                part.slots.keep(|&(k, _)| k != slot);
+                part.placeholders.keep(|&(k, _)| k != slot);
             } else {
                 seen_slots.push(slot);
             }
@@ -113,7 +113,7 @@ impl LayoutPart {
             .chain(&root.ns_decls)
         {
             if let Some(prefix) = prefix
-                && !matches!(prefix.as_ref(), "a" | "r" | "p")
+                && !weavon_ast::is_name!(prefix.as_ref(), "a" | "r" | "p")
                 && declared.insert(prefix.as_ref())
             {
                 part.namespaces.push((prefix.clone(), uri.clone()));
@@ -128,7 +128,7 @@ pub(in crate::pptx) struct Placeholder {
     before_properties: String,
     properties: String,
     before_body: String,
-    after_body: String,
+    pub after_body: String,
 }
 
 impl Placeholder {
@@ -150,7 +150,7 @@ impl Placeholder {
             children: Vec::new(),
         }
         .write_to(&mut before_properties);
-        before_properties.truncate(before_properties.len() - " />".len());
+        before_properties.truncate_at(before_properties.len() - " />".len());
         before_properties.push('>');
 
         let mut target = &mut before_properties;
@@ -176,21 +176,20 @@ impl Placeholder {
         }
     }
 
-    pub(crate) fn draw(&self, text: &str, bounds: Option<Bounds>, inherit_bounds: bool) -> String {
-        let properties = match bounds {
-            Some(bounds) => weavon_data::concat3("<p:spPr>", &(bounds.transform("a")), "</p:spPr>"),
-            None if inherit_bounds || self.properties.is_empty() => "<p:spPr />".to_owned(),
-            None => self.properties.clone(),
-        };
-        weavon_data::concat_slices(&[
-            &self.before_properties,
-            &properties,
+    pub(crate) fn open(&self, out: &mut String, bounds: Option<Bounds>, inherit_bounds: bool) {
+        out.push_str(&self.before_properties);
+        match bounds {
+            Some(bounds) => {
+                weavon_data::push3(out, "<p:spPr>", &bounds.transform("a"), "</p:spPr>");
+            }
+            None if inherit_bounds || self.properties.is_empty() => out.push_str("<p:spPr />"),
+            None => out.push_str(&self.properties),
+        }
+        weavon_data::push2(
+            out,
             &self.before_body,
             "<p:txBody><a:bodyPr /><a:lstStyle />",
-            text,
-            "</p:txBody>",
-            &self.after_body,
-        ])
+        );
     }
 }
 

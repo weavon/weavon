@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Row, Target};
 use weavon_core::shared::stringify;
 use weavon_core::{LogMessage, SourcePos};
@@ -12,9 +13,13 @@ struct Active {
     notes: Vec<String>,
 }
 
+fn is_reference(inline: &Inline) -> bool {
+    matches!(inline, Inline::Span(b) if b.0.has_class("\0rst-reference"))
+}
+
 fn reference_index(inline: &Inline) -> Option<usize> {
     match inline {
-        Inline::Span(b) if b.0.has_class("\0rst-reference") => b.0.id.parse().ok(),
+        Inline::Span(b) if is_reference(inline) => b.0.id.parse().ok(),
         _ => None,
     }
 }
@@ -72,32 +77,37 @@ impl Parser<'_> {
             active: Active::default(),
             in_block_substitution: false,
             citation_names,
-            remaining: usize::try_from(self.bytes)
-                .unwrap_or(usize::MAX)
-                .saturating_mul(32)
-                .max(1024)
-                .min(
-                    usize::try_from(self.context.limits.max_input_size)
-                        .unwrap_or(usize::MAX)
-                        .saturating_mul(32),
-                ),
+            remaining: self.substitution_byte_budget(),
             parser: self,
         };
         resolver.blocks(&mut blocks, 0)?;
+        let has_field_div = resolver.parser.has_field_div;
+        let native = self.context.compat_mode().is_native();
         let meta = if self.options.standalone {
-            promote(&mut blocks)
+            promote(&mut blocks, native)
         } else {
             Meta::default()
         };
-        weavon_ast::walk::walk_blocks_mut(&mut blocks, |block| {
-            if let Block::Div(b) = block
-                && b.0.has_class("\0rst-fields")
-                && let Some(field_list) = b.1.pop()
-            {
-                *block = field_list;
-            }
-        });
+        if has_field_div {
+            weavon_ast::walk::walk_blocks_mut(&mut blocks, |block| {
+                if let Block::Div(b) = block
+                    && b.0.has_class("\0rst-fields")
+                    && let Some(field_list) = b.1.pop()
+                {
+                    *block = field_list;
+                }
+            });
+        }
         Ok(Pandoc { meta, blocks })
+    }
+
+    pub(super) fn substitution_byte_budget(&self) -> usize {
+        let input = usize::try_from(self.bytes).unwrap_or(usize::MAX);
+        let limit = usize::try_from(self.context.limits.max_input_size).unwrap_or(usize::MAX);
+        input
+            .saturating_mul(32)
+            .max(1024)
+            .min(limit.saturating_mul(32))
     }
 }
 
@@ -236,6 +246,13 @@ impl Resolver<'_, '_> {
         resolve_references: bool,
     ) -> Result<()> {
         self.parser.check_depth(depth)?;
+        if !inlines.iter().any(is_reference) {
+            for inline in inlines {
+                self.charge(1)?;
+                self.resolve_content(inline, depth, resolve_references)?;
+            }
+            return Ok(());
+        }
         let mut out = Vec::with_capacity(inlines.len());
         for mut inline in std::mem::take(inlines) {
             self.charge(1)?;
@@ -335,7 +352,7 @@ impl Resolver<'_, '_> {
                             }
                         };
                         let content = if inlines.len() == 1 {
-                            inlines.remove(0)
+                            inlines.remove_at(0)
                         } else {
                             Inline::span(Attr::default(), inlines)
                         };
@@ -348,40 +365,48 @@ impl Resolver<'_, '_> {
                     }
                 }
             } else {
-                match &mut inline {
-                    Inline::Str(s) | Inline::Math(_, s) => self.charge(s.len())?,
-                    Inline::Code(b) => {
-                        let (_, s) = &mut **b;
-                        self.charge(s.len())?
-                    }
-                    Inline::RawInline(b) => {
-                        let (_, s) = &mut **b;
-                        self.charge(s.len())?
-                    }
-                    Inline::Emph(ils)
-                    | Inline::Underline(ils)
-                    | Inline::Strong(ils)
-                    | Inline::Strikeout(ils)
-                    | Inline::Superscript(ils)
-                    | Inline::Subscript(ils)
-                    | Inline::SmallCaps(ils)
-                    | Inline::Quoted(_, ils) => {
-                        self.resolve_inlines(ils, depth + 1, resolve_references)?
-                    }
-                    Inline::Span(b) => {
-                        let (_, ils) = &mut **b;
-                        self.resolve_inlines(ils, depth + 1, resolve_references)?
-                    }
-                    Inline::Image(b) | Inline::Link(b) => {
-                        let (_, ils, _) = &mut **b;
-                        self.resolve_inlines(ils, depth + 1, resolve_references)?
-                    }
-                    _ => {}
-                }
+                self.resolve_content(&mut inline, depth, resolve_references)?;
             }
             out.push(inline);
         }
         *inlines = out;
+        Ok(())
+    }
+
+    fn resolve_content(
+        &mut self,
+        inline: &mut Inline,
+        depth: usize,
+        resolve_references: bool,
+    ) -> Result<()> {
+        match inline {
+            Inline::Str(s) | Inline::Math(_, s) => self.charge(s.len())?,
+            Inline::Code(b) => {
+                let (_, s) = &mut **b;
+                self.charge(s.len())?
+            }
+            Inline::RawInline(b) => {
+                let (_, s) = &mut **b;
+                self.charge(s.len())?
+            }
+            Inline::Emph(ils)
+            | Inline::Underline(ils)
+            | Inline::Strong(ils)
+            | Inline::Strikeout(ils)
+            | Inline::Superscript(ils)
+            | Inline::Subscript(ils)
+            | Inline::SmallCaps(ils)
+            | Inline::Quoted(_, ils) => self.resolve_inlines(ils, depth + 1, resolve_references)?,
+            Inline::Span(b) => {
+                let (_, ils) = &mut **b;
+                self.resolve_inlines(ils, depth + 1, resolve_references)?
+            }
+            Inline::Image(b) | Inline::Link(b) => {
+                let (_, ils, _) = &mut **b;
+                self.resolve_inlines(ils, depth + 1, resolve_references)?
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -455,7 +480,7 @@ impl Resolver<'_, '_> {
     }
 }
 
-fn promote(blocks: &mut Vec<Block>) -> Meta {
+fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
     let mut meta = Meta::default();
     let mut promoted = 0;
     for name in ["title", "subtitle"] {
@@ -465,7 +490,7 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
                 .filter(|block| matches!(block, Block::Header(h) if h.0 == b.0))
                 .count()
                 == 1
-            && let Block::Header(b) = blocks.remove(0)
+            && let Block::Header(b) = blocks.remove_at(0)
         {
             let (_, _, inlines) = *b;
             meta.0.insert(
@@ -477,12 +502,18 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
             break;
         }
     }
+    if promoted == 2
+        && let Some(title) = meta.0.remove("title")
+    {
+        meta.insert("title", title);
+    }
     if matches!(blocks.first(), Some(Block::Div(b)) if b.0.has_class("\0rst-fields"))
-        && let Block::Div(mut b) = blocks.remove(0)
+        && let Block::Div(mut b) = blocks.remove_at(0)
         && let Some(Block::DefinitionList(items)) = b.1.pop()
     {
-        let mut authors = Vec::new();
-        for (name, mut defs) in items {
+        // The last field goes in first, so the first field of a name gives the
+        // value and the last one gives the place.
+        for (name, mut defs) in items.into_iter().rev() {
             let name = key(&stringify(&name));
             let mut body = defs.pop().unwrap_or_default();
             let value = if body.len() == 1 && matches!(body[0], Block::Plain(_) | Block::Para(_)) {
@@ -493,40 +524,22 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
             } else {
                 MetaValue::MetaBlocks(body)
             };
-            if name == "author" {
-                authors.push(value);
-            } else if name == "authors" {
-                if let MetaValue::MetaInlines(inlines) = value {
-                    let mut current = Vec::new();
-                    for inline in inlines {
-                        if let Inline::Str(text) = &inline
-                            && text.contains(';')
-                        {
-                            for (i, part) in text.split(';').enumerate() {
-                                if i > 0 {
-                                    authors.push(author(std::mem::take(&mut current)));
-                                }
-                                if !part.is_empty() {
-                                    current.push(str_inline(part));
-                                }
-                            }
-                        } else {
-                            current.push(inline);
-                        }
-                    }
-                    if !current.is_empty() {
-                        authors.push(author(current));
-                    }
-                }
-            } else {
+            if name != "author" && name != "authors" {
                 meta.0.insert(weavon_core::shared::text_owned(name), value);
+                continue;
             }
-        }
-        if !authors.is_empty() {
-            meta.0.insert(
-                weavon_core::shared::text_from("author"),
-                MetaValue::MetaList(authors),
-            );
+            let mut value = match value {
+                MetaValue::MetaInlines(inlines) => MetaValue::MetaList(authors(inlines, native)),
+                value => value,
+            };
+            if native
+                && let MetaValue::MetaList(list) = &mut value
+                && let Some(MetaValue::MetaList(later)) = meta.0.get_mut("author")
+            {
+                list.append(later);
+            }
+            meta.0
+                .insert(weavon_core::shared::text_from("author"), value);
         }
     }
     for block in blocks {
@@ -538,9 +551,37 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
     meta
 }
 
+/// Reads the authors that `;` separates.
+fn authors(inlines: Vec<Inline>, native: bool) -> Vec<MetaValue> {
+    let mut authors = Vec::new();
+    let mut current = Vec::new();
+    for inline in inlines {
+        if let Inline::Str(text) = &inline
+            && text.contains(';')
+        {
+            let mut parts = text.split(';').peekable();
+            while let Some(part) = parts.next() {
+                let last = parts.peek().is_none();
+                if !part.is_empty() || (!last && !native) {
+                    current.push(str_inline(part));
+                }
+                if !last {
+                    authors.push(author(std::mem::take(&mut current)));
+                }
+            }
+        } else {
+            current.push(inline);
+        }
+    }
+    if !current.is_empty() {
+        authors.push(author(current));
+    }
+    authors
+}
+
 fn author(mut inlines: Vec<Inline>) -> MetaValue {
     if matches!(inlines.first(), Some(Inline::Space)) {
-        inlines.remove(0);
+        inlines.remove_at(0);
     }
     if matches!(inlines.last(), Some(Inline::Space)) {
         inlines.pop();

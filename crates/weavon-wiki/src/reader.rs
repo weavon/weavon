@@ -1,3 +1,5 @@
+use weavon_ast::slicing::EditExt as _;
+
 mod lists;
 
 use crate::CrateResult as Result;
@@ -29,6 +31,7 @@ pub(crate) fn read(
     }
     let mut parser = Parser {
         wiki,
+        compat: context.compat_mode().is_compat(),
         extensions: options.extensions,
         limit: context.limits.max_nesting_depth,
         cells_left: context.limits.max_table_cells,
@@ -64,6 +67,7 @@ pub(crate) fn read(
 
 pub(crate) struct Parser<'a> {
     pub(crate) wiki: Wiki,
+    pub(crate) compat: bool,
     pub(crate) limit: usize,
     pub(crate) cells_left: usize,
     pub(crate) external_count: usize,
@@ -90,6 +94,17 @@ impl Parser<'_> {
 
     pub(crate) fn ref_error(&self, fragment: &str, at: usize) -> Error {
         self.unexpected(fragment, at, r#"(TagClose "ref","</ref>")"#)
+    }
+
+    /// Pandoc gives the line after the empty line that it adds to the input.
+    pub(crate) fn unexpected_end(&self) -> Error {
+        let newlines = if self.source.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        let text = weavon_data::concat2(self.source, newlines);
+        self.unexpected(&text, text.len(), "end of input")
     }
 
     pub(crate) fn unexpected(&self, fragment: &str, at: usize, token: &str) -> Error {
@@ -331,7 +346,11 @@ impl Parser<'_> {
             return self.logical_line(scan, start, end);
         }
         let mut at = start;
-        while at < end && scan.text.as_bytes().get(at).copied().unwrap_or(0) != b'\n' {
+        loop {
+            at = scan.next_mark_or_open(at, end, b'\n');
+            if at >= end || scan.text.as_bytes().get(at) == Some(&b'\n') {
+                break;
+            }
             if at > start
                 && scan.tags.get(&at).is_some_and(|tag| {
                     if self.wiki == Wiki::Doku {
@@ -358,10 +377,13 @@ impl Parser<'_> {
 
     pub(crate) fn logical_line(&self, scan: &Scan<'_>, start: usize, end: usize) -> usize {
         let mut at = start;
-        while at < end && scan.text.as_bytes().get(at).copied().unwrap_or(0) != b'\n' {
+        loop {
+            at = scan.next_mark_or_open(at, end, b'\n');
+            if at >= end || scan.text.as_bytes().get(at) == Some(&b'\n') {
+                return at;
+            }
             at = scan.skip(at, end);
         }
-        at
     }
 
     fn block_start(&self, scan: &Scan<'_>, at: usize, end: usize, line: &str) -> bool {
@@ -381,7 +403,7 @@ impl Parser<'_> {
                     || line.starts_with(' ') && !line.starts_with(" <!--"))
                     || scan.tables.contains_key(&first)
                     || scan.tags.get(&first).is_some_and(|tag| {
-                        matches!(
+                        weavon_ast::is_name!(
                             tag.name.to_ascii_lowercase().as_str(),
                             "blockquote"
                                 | "div"
@@ -399,10 +421,9 @@ impl Parser<'_> {
             Wiki::Doku => {
                 quote_marker(line).is_some()
                     || line.starts_with("  ")
-                    || scan
-                        .tags
-                        .get(&first)
-                        .is_some_and(|tag| matches!(tag.name, "code" | "file" | "HTML" | "PHP"))
+                    || scan.tags.get(&first).is_some_and(|tag| {
+                        weavon_ast::is_name!(tag.name, "code" | "file" | "HTML" | "PHP")
+                    })
             }
             Wiki::Jira => {
                 line.starts_with("bq.")
@@ -539,7 +560,7 @@ impl Parser<'_> {
                     if let Some(title) = title {
                         let title_scan = Scan::new(title, self.wiki);
                         let title = self.inlines(&title_scan, 0, title.len(), depth + 1)?;
-                        blocks.insert(
+                        blocks.insert_at(
                             0,
                             Block::div(
                                 Attr::new(
@@ -608,7 +629,7 @@ impl Parser<'_> {
         {
             let body = weavon_core::shared::str_range(scan.text, r.body, r.close);
             let block = if self.wiki == Wiki::Media {
-                match name.as_str() {
+                weavon_ast::match_name! { name.as_str(),
                     "pre" | "source" | "syntaxhighlight" | "haskell" => {
                         let tags = attrs(tag.attrs);
                         let mut attr = Attr::default();
@@ -632,13 +653,13 @@ impl Parser<'_> {
                             attr,
                             weavon_core::shared::text_from(body.trim_matches('\n')),
                         )
-                    }
+                    },
                     "blockquote" => {
                         Block::BlockQuote(self.block_range(scan, r.body, r.close, depth + 1)?)
-                    }
+                    },
                     "ol" | "ul" => {
                         self.html_list(scan, r.body, r.close, depth + 1, &name, tag.attrs)?
-                    }
+                    },
                     _ => return Ok(None),
                 }
             } else {

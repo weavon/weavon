@@ -1,0 +1,232 @@
+# The orders of a small shop.
+openapi: 3.1.0
+info:
+  title: Orders API
+  version: 1.4.0
+  summary: Orders and customers of a shop.
+  description: |
+    Use this API to *read* and create orders.
+
+    ## Limits
+
+    A client can send 100 requests in one minute.
+  contact:
+    name: API team
+    url: https://shop.example/support
+    email: api@shop.example
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  termsOfService: https://shop.example/terms
+externalDocs:
+  description: Guide for clients
+  url: https://shop.example/guide
+servers:
+  - url: https://{region}.shop.example/v1
+    description: Production
+    variables:
+      region:
+        default: eu
+        enum: [eu, us]
+        description: The region of the customer.
+  - url: http://localhost:8080
+security:
+  - bearer: []
+tags:
+  - name: orders
+    description: Create and read orders.
+  - name: customers
+paths:
+  /orders:
+    parameters:
+      - $ref: '#/components/parameters/Trace'
+    get:
+      tags: [orders]
+      operationId: listOrders
+      summary: List the orders
+      description: Gives the newest order first.
+      parameters:
+        - name: limit
+          in: query
+          description: The largest number of orders.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: state
+          in: query
+          deprecated: true
+          schema:
+            type: array
+            items: {$ref: '#/components/schemas/State'}
+      responses:
+        '200':
+          description: The orders.
+          headers:
+            X-Total:
+              description: The number of all orders.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [orders]
+      operationId: createOrder
+      summary: Create an order
+      security:
+        - bearer: []
+          key: []
+        - login: [orders.write]
+      requestBody:
+        required: true
+        description: The new order.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewOrder'
+            example:
+              customer: 7
+              lines:
+                - {sku: A-1, count: 2}
+      responses:
+        201:
+          description: The order was created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+      callbacks:
+        stateChanged:
+          '{$request.body#/callbackUrl}':
+            post:
+              summary: The state of the order changed
+              requestBody:
+                content:
+                  application/json:
+                    schema: {$ref: '#/components/schemas/Order'}
+              responses:
+                '204': {description: Received.}
+  /customers/{id}:
+    get:
+      tags: [customers]
+      summary: Read a customer
+      deprecated: true
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: The customer.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+  /health:
+    get:
+      responses:
+        '200': {description: The service is ready.}
+webhooks:
+  orderPaid:
+    post:
+      summary: A customer paid an order
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Order'}
+      responses:
+        '200': {description: Received.}
+components:
+  parameters:
+    Trace:
+      name: X-Trace
+      in: header
+      description: An identifier for the logs.
+      schema: {type: string, format: uuid}
+  responses:
+    Problem:
+      description: The request failed.
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [title]
+            properties:
+              title: {type: string}
+              status: {type: integer}
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+    key: {type: apiKey, in: header, name: X-Key, description: The key of a partner.}
+    login:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://login.shop.example/authorize
+          tokenUrl: https://login.shop.example/token
+          scopes:
+            orders.read: Read orders
+            orders.write: Create orders
+  schemas:
+    State:
+      type: string
+      enum: [open, paid, sent]
+      default: open
+      description: The state of an order.
+    Line:
+      type: object
+      required: [sku, count]
+      properties:
+        sku: {type: string, pattern: '^[A-Z]-[0-9]+$', example: A-1}
+        count: {type: integer, minimum: 1}
+        note: {type: [string, 'null'], maxLength: 200}
+    NewOrder:
+      type: object
+      required: [customer, lines]
+      properties:
+        customer: {type: integer, format: int64, description: The customer.}
+        lines:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/Line'}
+        callbackUrl: {type: string, format: uri, writeOnly: true}
+        address:
+          type: object
+          description: The place of delivery.
+          properties:
+            city: {type: string}
+            position:
+              type: object
+              properties:
+                lat: {type: number}
+                lon: {type: number}
+    Order:
+      description: An order with its state.
+      allOf:
+        - $ref: '#/components/schemas/NewOrder'
+        - type: object
+          required: [id]
+          properties:
+            id: {type: integer, readOnly: true}
+            state: {$ref: '#/components/schemas/State'}
+            parent: {$ref: '#/components/schemas/Order'}
+    Customer:
+      oneOf:
+        - $ref: '#/components/schemas/Person'
+        - $ref: '#/components/schemas/Company'
+      discriminator:
+        propertyName: kind
+    Person:
+      type: object
+      properties:
+        kind: {const: person}
+        name: {type: string}
+    Company:
+      type: object
+      properties:
+        kind: {const: company}
+        name: {type: string}
+        labels:
+          type: object
+          additionalProperties: {type: string}

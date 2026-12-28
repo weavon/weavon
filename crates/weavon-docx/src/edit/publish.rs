@@ -1,13 +1,11 @@
-use std::collections::BTreeSet;
-
 use weavon_archive::xml::{XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOverlay};
+use weavon_ast::SortCold as _;
 use weavon_core::revision::{AddressMove, EditChange, Receipt, Revision, Sha256Digest};
 
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
 use super::index::{DocxParagraph, PartKind, index_part, xml_limits};
-
-mod central;
+use super::output::{push_parts, push_u64};
 
 /// The result of an edit that passed the check before publish.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +18,8 @@ pub struct DocxEditOutput {
     pub receipt: Receipt,
     /// The changed parts, in archive order.
     pub modified_parts: Vec<String>,
+    /// The new parts, in archive order after the source entries.
+    pub added_parts: Vec<String>,
     /// The number of ZIP entries that are byte copies of the source.
     pub untouched_entries: usize,
 }
@@ -33,7 +33,7 @@ pub(super) struct Origin {
 pub(super) struct PartEdit<'p> {
     pub(super) path: String,
     pub(super) kind: PartKind,
-    pub(super) base_bytes: &'p [u8],
+    pub(super) source_bytes: Option<&'p [u8]>,
     pub(super) base: &'p [DocxParagraph],
     pub(super) bytes: Vec<u8>,
     pub(super) origins: Vec<Origin>,
@@ -52,31 +52,51 @@ pub(super) fn publish(
     base: &Revision,
     edits: Vec<PartEdit<'_>>,
     limits: ArchiveLimits,
-) -> Result<DocxEditOutput, DocxEditError> {
+) -> EditResult<DocxEditOutput> {
     let edits: Vec<_> = edits
         .into_iter()
-        .filter(|edit| edit.bytes != edit.base_bytes)
+        .filter(|edit| edit.source_bytes != Some(edit.bytes.as_slice()))
         .collect();
-    let paths: BTreeSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
+    if edits.is_empty() {
+        return Ok(DocxEditOutput {
+            bytes: source.to_vec(),
+            receipt: Receipt::new(base.clone(), base.clone()),
+            modified_parts: Vec::new(),
+            added_parts: Vec::new(),
+            untouched_entries: Archive::open(source, limits)?.len(),
+        });
+    }
+    let mut paths: Vec<String> = edits.iter().map(|edit| edit.path.clone()).collect();
+    paths.sort_cold();
+    paths.dedup();
     if paths.len() != edits.len() {
-        return Err(DocxEditError::verify(
+        return Err(DocxEditError::verify_cold(
             None,
-            "the edit changes one part twice",
+            crate::cold::VER_PART_TWICE,
         ));
     }
+    let mut added: Vec<String> = edits
+        .iter()
+        .filter(|edit| edit.source_bytes.is_none())
+        .map(|edit| edit.path.clone())
+        .collect();
+    added.sort_cold();
     let mut overlay = ArchiveOverlay::open(source, limits)?;
     let mut parts = Vec::with_capacity(edits.len());
     for edit in edits {
         let PartEdit {
             path,
             kind,
+            source_bytes,
             base,
             bytes,
             origins,
-            ..
         } = edit;
         let digest = Sha256Digest::of(&bytes);
-        overlay.replace(path.clone(), bytes)?;
+        match source_bytes {
+            Some(_) => overlay.replace(path.clone(), bytes)?,
+            None => overlay.add(path.clone(), bytes)?,
+        }
         parts.push(Written {
             path,
             kind,
@@ -86,20 +106,26 @@ pub(super) fn publish(
         });
     }
     let output = overlay.write()?;
-    let changed: BTreeSet<&str> = output.changed_parts.iter().map(String::as_str).collect();
-    let paths: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    if changed != paths || !output.added_parts.is_empty() || !output.removed_parts.is_empty() {
-        return Err(DocxEditError::verify(
+    let changed = sorted_names(&output.changed_parts);
+    let new = sorted_names(&output.added_parts);
+    let added = sorted_names(&added);
+    let replaced: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| added.binary_search(path).is_err())
+        .collect();
+    if changed != replaced || new != added || !output.removed_parts.is_empty() {
+        return Err(DocxEditError::verify_cold(
             None,
-            "the written package does not change exactly the edited parts",
+            crate::cold::VER_EXACT_PARTS,
         ));
     }
     let mut written = Archive::open(&output.bytes, limits)?;
-    let untouched_entries = check_copies(source, &written, &paths, limits)?;
+    let untouched_entries = check_copies(source, &written, &replaced, &output.added_parts, limits)?;
     if untouched_entries != output.kept_count {
-        return Err(DocxEditError::verify(
+        return Err(DocxEditError::verify_cold(
             None,
-            "the count of copied entries is not the count of the writer",
+            crate::cold::VER_COPIED_COUNT,
         ));
     }
     let result = Revision::new(
@@ -116,49 +142,60 @@ pub(super) fn publish(
         bytes: output.bytes,
         receipt,
         modified_parts: output.changed_parts,
+        added_parts: output.added_parts,
         untouched_entries,
     })
+}
+
+fn sorted_names(names: &[String]) -> Vec<&str> {
+    let mut set: Vec<&str> = names.iter().map(String::as_str).collect();
+    set.sort_cold();
+    set.dedup();
+    set
 }
 
 fn check_copies(
     source: &[u8],
     written: &Archive<'_>,
-    changed: &BTreeSet<&str>,
+    changed: &[&str],
+    added: &[String],
     limits: ArchiveLimits,
-) -> Result<usize, DocxEditError> {
+) -> EditResult<usize> {
     let source = Archive::open(source, limits)?;
-    if source.len() != written.len() {
-        return Err(DocxEditError::verify(
-            None,
-            format!(
-                "the written package has {} entries, and the source has {}",
-                written.len(),
-                source.len()
-            ),
-        ));
+    if source.len() + added.len() != written.len() {
+        let mut msg = String::from("the written package has ");
+        push_u64(&mut msg, written.len() as u64);
+        msg.push_str(" entries, and the source has ");
+        push_u64(&mut msg, source.len() as u64);
+        msg.push_str(" and the edit adds ");
+        push_u64(&mut msg, added.len() as u64);
+        return Err(DocxEditError::verify_owned(None, msg));
+    }
+    for (entry, name) in written.raw_entries().skip(source.len()).zip(added) {
+        if entry?.name() != name.as_bytes() {
+            return Err(DocxEditError::verify_cold(
+                Some(name),
+                crate::cold::VER_ADDED_AFTER,
+            ));
+        }
     }
     let mut untouched = 0;
     for (old, new) in source.raw_entries().zip(written.raw_entries()) {
         let (old, new) = (old?, new?);
         let name = String::from_utf8_lossy(old.name());
         if old.name() != new.name() {
-            return Err(DocxEditError::verify(
+            return Err(DocxEditError::verify_cold(
                 Some(&name),
-                "the written entry at this position has another name",
+                crate::cold::VER_ENTRY_NAME,
             ));
         }
-        if std::str::from_utf8(old.name()).is_ok_and(|name| changed.contains(name)) {
+        if std::str::from_utf8(old.name()).is_ok_and(|name| changed.contains(&name)) {
             continue;
         }
-        let same = old.local_header() == new.local_header()
-            && old.data() == new.data()
-            && old.data_descriptor() == new.data_descriptor()
-            && central::moved(old.central_header(), new.local_header_offset()).as_deref()
-                == Some(new.central_header());
-        if !same {
-            return Err(DocxEditError::verify(
+        if !old.is_copied_by(&new) {
+            return Err(DocxEditError::verify_cold(
                 Some(&name),
-                "the written entry is not a byte copy of the source entry",
+                crate::cold::VER_BYTE_COPY,
             ));
         }
         untouched += 1;
@@ -171,33 +208,42 @@ fn check_part(
     source_id: &str,
     part: &Written<'_>,
     limits: ArchiveLimits,
-) -> Result<Vec<DocxParagraph>, DocxEditError> {
+) -> EditResult<Vec<DocxParagraph>> {
     let path = part.path.as_str();
-    let fail = |detail: String| DocxEditError::verify(Some(path), detail);
     let bytes = written
         .read(path)?
-        .ok_or_else(|| fail("the written package has no such part".to_owned()))?;
+        .ok_or_else(|| DocxEditError::verify_cold(Some(path), crate::cold::VER_NO_SUCH_PART))?;
     if Sha256Digest::of(&bytes) != part.digest {
-        return Err(fail("the written part is not the edited part".to_owned()));
+        return Err(DocxEditError::verify_cold(
+            Some(path),
+            crate::cold::VER_NOT_EDITED,
+        ));
     }
-    let text = std::str::from_utf8(&bytes).map_err(|_| fail("the part is not UTF-8".to_owned()))?;
-    parse(text, &xml_limits(limits), XmlOptions::default())
-        .map_err(|error| fail(format!("the part does not parse as XML ({error})")))?;
-    let (_, paragraphs) =
-        index_part(source_id, path, part.kind, &bytes).map_err(|error| fail(error.to_string()))?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| DocxEditError::verify_cold(Some(path), crate::cold::VER_NOT_UTF8))?;
+    parse(text, &xml_limits(limits), XmlOptions::default()).map_err(|error| {
+        let mut msg = String::new();
+        push_parts(
+            &mut msg,
+            &["the part does not parse as XML (", &error.to_string(), ")"],
+        );
+        DocxEditError::verify_owned(Some(path), msg)
+    })?;
+    let (_, paragraphs) = index_part(source_id, path, part.kind, &bytes)
+        .map_err(|error| DocxEditError::verify_owned(Some(path), error.to_string()))?;
     if paragraphs.len() != part.origins.len() {
-        return Err(fail(format!(
-            "the part has {} paragraphs, and the edit made {}",
-            paragraphs.len(),
-            part.origins.len()
-        )));
+        let mut msg = String::from("the part has ");
+        push_u64(&mut msg, paragraphs.len() as u64);
+        msg.push_str(" paragraphs, and the edit made ");
+        push_u64(&mut msg, part.origins.len() as u64);
+        return Err(DocxEditError::verify_owned(Some(path), msg));
     }
     for (paragraph, origin) in paragraphs.iter().zip(&part.origins) {
         if paragraph.text_sha256 != origin.text_sha256 {
-            return Err(fail(format!(
-                "block {} does not have the text of the edit",
-                paragraph.block_number
-            )));
+            let mut msg = String::from("block ");
+            push_u64(&mut msg, u64::from(paragraph.block_number.get()));
+            msg.push_str(" does not have the text of the edit");
+            return Err(DocxEditError::verify_owned(Some(path), msg));
         }
     }
     Ok(paragraphs)

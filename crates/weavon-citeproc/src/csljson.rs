@@ -5,15 +5,15 @@
 //! The writer gives the items of the `references` field as CSL JSON.
 //!
 //! The mapping between references and metadata is Pandoc code under the GPL.
-//! These rules come from the oracle only (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f csljson` and
+//! These rules come from the oracle only (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f csljson` and
 //! `-t csljson`). `docs/ISSUES.md` lists the forms that the oracle matrix
 //! does not cover.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use weavon_ast::{
-    Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, Pandoc, QuoteType, Text,
+    Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, OrderedMap, Pandoc,
+    QuoteType, Text,
 };
 use weavon_core::shared::{stringify_meta, text_from, text_owned};
 use weavon_core::{
@@ -161,7 +161,7 @@ fn nocite_all() -> MetaValue {
 
 /// The metadata map of a reference, as the oracle gives it.
 pub fn reference_to_meta(reference: &Reference<Vec<Markup>>) -> MetaValue {
-    let mut map = BTreeMap::new();
+    let mut map = OrderedMap::new();
     map.insert(
         text_from("id"),
         MetaValue::MetaString(text_from(&reference.id)),
@@ -180,20 +180,13 @@ pub fn reference_to_meta(reference: &Reference<Vec<Markup>>) -> MetaValue {
         };
         map.insert(text_from(variable.as_str()), value);
     }
+    map.sort_keys();
     MetaValue::MetaMap(map)
 }
 
 fn name_to_meta(name: &Name) -> MetaValue {
-    let mut map = BTreeMap::new();
-    let parts = [
-        ("family", &name.family),
-        ("given", &name.given),
-        ("dropping-particle", &name.dropping_particle),
-        ("non-dropping-particle", &name.non_dropping_particle),
-        ("suffix", &name.suffix),
-        ("literal", &name.literal),
-    ];
-    for (key, value) in parts {
+    let mut map = OrderedMap::new();
+    for (key, value) in name.texts() {
         if let Some(value) = value {
             map.insert(text_from(key), MetaValue::MetaString(text_from(value)));
         }
@@ -204,6 +197,7 @@ fn name_to_meta(name: &Name) -> MetaValue {
     if name.static_ordering {
         map.insert(text_from("static-ordering"), MetaValue::MetaBool(true));
     }
+    map.sort_keys();
     MetaValue::MetaMap(map)
 }
 
@@ -268,37 +262,33 @@ pub(crate) struct Inlines(pub(crate) Vec<Inline>);
 
 impl Inlines {
     pub(crate) fn push(&mut self, inline: Inline) {
-        let Some(last) = self.0.pop() else {
-            self.0.push(inline);
-            return;
-        };
         use Inline::{
             Emph, LineBreak, SoftBreak, Space, Str, Strikeout, Strong, Subscript, Superscript,
             Underline,
         };
-        let joined = match (last, inline) {
-            (Space, Space) => Space,
-            (Space | SoftBreak, SoftBreak) | (SoftBreak, Space) => SoftBreak,
-            (Space | SoftBreak, LineBreak) | (LineBreak, Space | SoftBreak) => LineBreak,
-            (Str(mut a), Str(b)) => {
-                a.push_str(&b);
-                Str(a)
+        match (self.0.last_mut(), inline) {
+            (Some(Space), Space) => {}
+            (Some(last @ (Space | SoftBreak)), SoftBreak) | (Some(last @ SoftBreak), Space) => {
+                *last = SoftBreak;
             }
-            (Emph(a), Emph(b)) => Emph(join(a, b)),
-            (Underline(a), Underline(b)) => Underline(join(a, b)),
-            (Strong(a), Strong(b)) => Strong(join(a, b)),
-            (Subscript(a), Subscript(b)) => Subscript(join(a, b)),
-            (Superscript(a), Superscript(b)) => Superscript(join(a, b)),
-            (Strikeout(a), Strikeout(b)) => Strikeout(join(a, b)),
-            (last, inline) => {
-                self.0.push(last);
-                inline
-            }
-        };
-        self.0.push(joined);
+            (Some(last @ (Space | SoftBreak)), LineBreak)
+            | (Some(last @ LineBreak), Space | SoftBreak) => *last = LineBreak,
+            (Some(Str(a)), Str(b)) => a.push_str(&b),
+            (Some(Emph(a)), Emph(b))
+            | (Some(Underline(a)), Underline(b))
+            | (Some(Strong(a)), Strong(b))
+            | (Some(Subscript(a)), Subscript(b))
+            | (Some(Superscript(a)), Superscript(b))
+            | (Some(Strikeout(a)), Strikeout(b)) => a.extend(b),
+            (_, inline) => self.0.push(inline),
+        }
     }
 
     pub(crate) fn extend(&mut self, inlines: Vec<Inline>) {
+        if self.0.is_empty() {
+            self.0 = inlines;
+            return;
+        }
         let mut rest = inlines.into_iter();
         if let Some(first) = rest.next() {
             self.push(first);
@@ -309,7 +299,6 @@ impl Inlines {
     /// `B.text`: words become `Str`, white space becomes `Space` or `SoftBreak`.
     pub(crate) fn text(&mut self, text: &str) {
         let is_space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
-        let mut pieces = Vec::new();
         let mut rest = text;
         while let Some(first) = rest.chars().next() {
             let space = is_space(first);
@@ -317,7 +306,7 @@ impl Inlines {
                 .find(|c: char| is_space(c) != space)
                 .unwrap_or(rest.len());
             let (piece, after) = rest.split_at(end);
-            pieces.push(if !space {
+            self.push(if !space {
                 Inline::Str(weavon_core::shared::text_from(piece))
             } else if piece.contains(['\n', '\r']) {
                 Inline::SoftBreak
@@ -326,14 +315,7 @@ impl Inlines {
             });
             rest = after;
         }
-        self.extend(pieces);
     }
-}
-
-/// The content of two joined elements: a plain concatenation, as in `Text.Pandoc.Builder`.
-fn join(mut a: Vec<Inline>, b: Vec<Inline>) -> Vec<Inline> {
-    a.extend(b);
-    a
 }
 
 /// Inlines of markup, as the reader of the oracle gives them.
@@ -426,7 +408,7 @@ fn write(doc: &Pandoc, _: &WriterOptions, context: &mut Context) -> Result<Text>
 /// that CSL writes in capitals.
 fn output_key(key: &str) -> String {
     let lower = key.to_lowercase();
-    match lower.as_str() {
+    weavon_ast::match_name! { lower.as_str(),
         "doi" | "isbn" | "issn" | "pmcid" | "pmid" | "url" => lower.to_uppercase(),
         _ => lower,
     }
@@ -441,7 +423,7 @@ fn too_deep() -> Error {
 /// A reference from its metadata map, or `None` when the map has no `id`
 /// with a text value: the oracle drops such an entry.
 pub(crate) fn meta_to_reference(
-    map: &BTreeMap<Text, MetaValue>,
+    map: &OrderedMap<MetaValue>,
     max_depth: usize,
 ) -> Result<Option<Reference<Vec<Markup>>>> {
     let mut reference = Reference::default();
@@ -461,6 +443,7 @@ pub(crate) fn meta_to_reference(
                 let value = match writer_kind(&key) {
                     WriterKind::Names => Val::Names(meta_to_names(value)),
                     WriterKind::Date => Val::Date(meta_to_date(value)),
+                    WriterKind::Text => Val::Text(meta_text(value).unwrap_or_default()),
                     WriterKind::Other => meta_to_val(value, max_depth)?,
                 };
                 reference.variables.insert(Variable::new(&key), value);
@@ -505,6 +488,7 @@ fn meta_text(value: &MetaValue) -> Option<String> {
 enum WriterKind {
     Names,
     Date,
+    Text,
     Other,
 }
 
@@ -512,13 +496,14 @@ enum WriterKind {
 /// variables here than `variableType`: the names of CSL 1.0.1 and each date
 /// except `available-date`.
 fn writer_kind(key: &str) -> WriterKind {
-    match key {
+    weavon_ast::match_name! { key,
         "author" | "collection-editor" | "composer" | "container-author" | "director"
         | "editor" | "editorial-director" | "illustrator" | "interviewer" | "original-author"
         | "recipient" | "reviewed-author" | "translator" => WriterKind::Names,
         "accessed" | "container" | "event-date" | "issued" | "original-date" | "submitted" => {
             WriterKind::Date
-        }
+        },
+        "other-ids" => WriterKind::Text,
         _ => WriterKind::Other,
     }
 }
@@ -544,18 +529,16 @@ fn meta_to_name(value: &MetaValue) -> Option<Name> {
     match value {
         MetaValue::MetaBool(_) => None,
         MetaValue::MetaMap(map) => {
-            let text = |key: &str| map.get(key).and_then(meta_text);
             let flag = |key: &str| map.get(key).is_some_and(is_true);
-            Some(Name {
-                family: text("family"),
-                given: text("given"),
-                dropping_particle: text("dropping-particle"),
-                non_dropping_particle: text("non-dropping-particle"),
-                suffix: text("suffix"),
+            let mut name = Name {
                 comma_suffix: flag("comma-suffix"),
                 static_ordering: flag("static-ordering"),
-                literal: text("literal"),
-            })
+                ..Name::default()
+            };
+            for (key, text) in name.texts_mut() {
+                *text = map.get(key).and_then(meta_text);
+            }
+            Some(name)
         }
         other => Some(Name {
             literal: Some(meta_text(other)?),
@@ -592,7 +575,7 @@ fn list_date_parts(parts: &[MetaValue]) -> DateParts {
 
 /// The date of the `year`, `month` and `day` keys of a map, up to the first
 /// missing part. With no month, the season gives the month: 20 plus the season.
-fn map_date_parts(map: &BTreeMap<Text, MetaValue>) -> Option<DateParts> {
+fn map_date_parts(map: &OrderedMap<MetaValue>) -> Option<DateParts> {
     let season = map.get("season").and_then(read_int);
     let month = map
         .get("month")
@@ -655,151 +638,143 @@ fn text(text: impl Into<String>) -> Markup {
 /// Markup of inlines, as the writer of the oracle makes it.
 fn inlines_to_markup(inlines: &[Inline], depth: usize) -> Result<Vec<Markup>> {
     let mut out = Vec::new();
-    for inline in inlines {
-        let inner = |inlines: &[Inline]| -> Result<Vec<Markup>> {
-            inlines_to_markup(inlines, depth.checked_sub(1).ok_or_else(too_deep)?)
-        };
-        let styled = |style, inlines: &[Inline]| -> Result<Markup> {
-            Ok(Markup::Styled(style, inner(inlines)?))
-        };
-        match inline {
-            Inline::Str(t) => out.push(text(t.clone())),
-            Inline::Space | Inline::SoftBreak => out.push(text(" ")),
-            Inline::LineBreak => out.push(text("\n")),
-            Inline::Emph(i) => out.push(styled(Style::Italic, i)?),
-            Inline::Strong(i) => out.push(styled(Style::Bold, i)?),
-            Inline::Underline(i) => out.push(styled(Style::Underline, i)?),
-            Inline::Superscript(i) => out.push(styled(Style::Superscript, i)?),
-            Inline::Subscript(i) => out.push(styled(Style::Subscript, i)?),
-            Inline::SmallCaps(i) => out.push(styled(Style::SmallCaps, i)?),
-            Inline::Quoted(_, i) => out.push(styled(Style::Quoted, i)?),
-            Inline::Strikeout(i) => {
-                out.extend(inner(i)?);
-            }
-            Inline::Cite(b) => {
-                let (_, i) = &**b;
-                out.extend(inner(i)?);
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, i, _) = &**b;
-                out.extend(inner(i)?);
-            }
-            Inline::Code(b) => {
-                let (_, code) = &**b;
-                out.push(text(code.clone()))
-            }
-            Inline::Math(MathType::InlineMath, math) => {
-                out.push(text(weavon_data::concat3("$", math, "$")))
-            }
-            Inline::Math(MathType::DisplayMath, math) => {
-                out.push(text(weavon_data::concat3("$$", math, "$$")))
-            }
-            Inline::RawInline(..) | Inline::Note(_) => {}
-            Inline::Span(b) => {
-                let (attr, i) = &**b;
-                match attr.classes.as_slice() {
-                    [] if *attr == Attr::default() => out.push(styled(Style::PlainSpan, i)?),
-                    [class] if class == "nocase" => out.push(styled(Style::NoCase, i)?),
-                    [class] if class.starts_with("csl-") => {
-                        out.push(Markup::Div(class.to_string(), inner(i)?));
-                    }
-                    _ => out.extend(inner(i)?),
-                }
-            }
-        }
-    }
+    push_inlines(&mut out, inlines, depth)?;
     Ok(out)
 }
 
 /// Markup of blocks: the content of each block, with a newline between blocks.
 fn blocks_to_markup(blocks: &[Block], depth: usize) -> Result<Vec<Markup>> {
     let mut out = Vec::new();
+    push_blocks(&mut out, blocks, depth)?;
+    Ok(out)
+}
+
+fn push_inlines(out: &mut Vec<Markup>, inlines: &[Inline], depth: usize) -> Result<()> {
+    for inline in inlines {
+        let (style, parts) = match inline {
+            Inline::Str(t) => {
+                out.push(text(t.clone()));
+                continue;
+            }
+            Inline::Space | Inline::SoftBreak => {
+                out.push(text(" "));
+                continue;
+            }
+            Inline::LineBreak => {
+                out.push(text("\n"));
+                continue;
+            }
+            Inline::Code(b) => {
+                out.push(text(b.1.clone()));
+                continue;
+            }
+            Inline::Math(kind, math) => {
+                let mark = match kind {
+                    MathType::InlineMath => "$",
+                    MathType::DisplayMath => "$$",
+                };
+                out.push(text(weavon_data::concat3(mark, math, mark)));
+                continue;
+            }
+            Inline::RawInline(..) | Inline::Note(_) => continue,
+            Inline::Emph(i) => (Some(Style::Italic), i),
+            Inline::Strong(i) => (Some(Style::Bold), i),
+            Inline::Underline(i) => (Some(Style::Underline), i),
+            Inline::Superscript(i) => (Some(Style::Superscript), i),
+            Inline::Subscript(i) => (Some(Style::Subscript), i),
+            Inline::SmallCaps(i) => (Some(Style::SmallCaps), i),
+            Inline::Quoted(_, i) => (Some(Style::Quoted), i),
+            Inline::Strikeout(i) => (None, i),
+            Inline::Cite(b) => (None, &b.1),
+            Inline::Link(b) | Inline::Image(b) => (None, &b.1),
+            Inline::Span(b) => {
+                let (attr, i) = &**b;
+                let style = match attr.classes.as_slice() {
+                    [] if *attr == Attr::default() => Some(Style::PlainSpan),
+                    [class] if class == "nocase" => Some(Style::NoCase),
+                    _ => None,
+                };
+                (style, i)
+            }
+        };
+        let depth = depth.checked_sub(1).ok_or_else(too_deep)?;
+        let mut inner = inlines_to_markup(parts, depth)?;
+        match (style, inline) {
+            (Some(style), _) => out.push(Markup::Styled(style, inner)),
+            (None, Inline::Span(b)) => match b.0.classes.as_slice() {
+                [class] if class.starts_with("csl-") => {
+                    out.push(Markup::Div(class.to_string(), inner));
+                }
+                _ => out.append(&mut inner),
+            },
+            _ => out.append(&mut inner),
+        }
+    }
+    Ok(())
+}
+
+fn push_blocks(out: &mut Vec<Markup>, blocks: &[Block], depth: usize) -> Result<()> {
     for (index, block) in blocks.iter().enumerate() {
         if index > 0 {
             out.push(text("\n"));
         }
-        out.extend(block_to_markup(block, depth)?);
+        push_block(out, block, depth)?;
     }
-    Ok(out)
+    Ok(())
 }
 
-fn block_to_markup(block: &Block, depth: usize) -> Result<Vec<Markup>> {
+fn push_block(out: &mut Vec<Markup>, block: &Block, depth: usize) -> Result<()> {
     let inner = depth.checked_sub(1).ok_or_else(too_deep)?;
-    let items = |items: &[Vec<Block>]| -> Result<Vec<Markup>> {
-        let mut out = Vec::new();
+    let push_items = |out: &mut Vec<Markup>, items: &[Vec<Block>]| -> Result<()> {
         for item in items {
-            out.extend(blocks_to_markup(item, inner)?);
+            push_blocks(out, item, inner)?;
         }
-        Ok(out)
+        Ok(())
     };
-    Ok(match block {
-        Block::Plain(i) | Block::Para(i) => inlines_to_markup(i, inner)?,
-        Block::Header(b) => {
-            let (_, _, i) = &**b;
-            inlines_to_markup(i, inner)?
-        }
+    match block {
+        Block::Plain(i) | Block::Para(i) => push_inlines(out, i, inner)?,
+        Block::Header(b) => push_inlines(out, &b.2, inner)?,
         Block::LineBlock(lines) => {
-            let mut out = Vec::new();
             for (index, line) in lines.iter().enumerate() {
                 if index > 0 {
                     out.push(text("\n"));
                 }
-                out.extend(inlines_to_markup(line, inner)?);
+                push_inlines(out, line, inner)?;
             }
-            out
         }
-        Block::CodeBlock(b) => {
-            let (_, code) = &**b;
-            vec![text(code.clone())]
-        }
-        Block::BlockQuote(blocks) => blocks_to_markup(blocks, inner)?,
-        Block::Div(b) => {
-            let (_, blocks) = &**b;
-            blocks_to_markup(blocks, inner)?
-        }
-        Block::Figure(b) => {
-            let (_, _, blocks) = &**b;
-            blocks_to_markup(blocks, inner)?
-        }
-        Block::BulletList(list) => items(list)?,
-        Block::OrderedList(b) => {
-            let (_, list) = &**b;
-            items(list)?
-        }
+        Block::CodeBlock(b) => out.push(text(b.1.clone())),
+        Block::BlockQuote(blocks) => push_blocks(out, blocks, inner)?,
+        Block::Div(b) => push_blocks(out, &b.1, inner)?,
+        Block::Figure(b) => push_blocks(out, &b.2, inner)?,
+        Block::BulletList(list) => push_items(out, list)?,
+        Block::OrderedList(b) => push_items(out, &b.1)?,
         Block::DefinitionList(entries) => {
-            let mut out = Vec::new();
             for (term, definitions) in entries {
-                out.extend(inlines_to_markup(term, inner)?);
+                push_inlines(out, term, inner)?;
                 out.push(text(": "));
-                out.extend(items(definitions)?);
+                push_items(out, definitions)?;
             }
-            out
         }
         Block::Table(table) => {
-            let mut out = Vec::new();
-            let mut first = true;
-            let mut push_rows = |rows: &[weavon_ast::Row]| -> Result<()> {
-                for row in rows {
-                    if !first {
-                        out.push(text("\n"));
-                    }
-                    first = false;
-                    for cell in &row.cells {
-                        out.extend(blocks_to_markup(&cell.content, inner)?);
-                    }
+            let bodies = table
+                .bodies
+                .iter()
+                .flat_map(|body| [&body.head, &body.body]);
+            let parts = std::iter::once(&table.head.rows)
+                .chain(bodies)
+                .chain([&table.foot.rows]);
+            for (index, row) in parts.flatten().enumerate() {
+                if index > 0 {
+                    out.push(text("\n"));
                 }
-                Ok(())
-            };
-            push_rows(&table.head.rows)?;
-            for body in &table.bodies {
-                push_rows(&body.head)?;
-                push_rows(&body.body)?;
+                for cell in &row.cells {
+                    push_blocks(out, &cell.content, inner)?;
+                }
             }
-            push_rows(&table.foot.rows)?;
-            out
         }
-        Block::RawBlock(..) | Block::HorizontalRule => Vec::new(),
-    })
+        Block::RawBlock(..) | Block::HorizontalRule => {}
+    }
+    Ok(())
 }
 
 #[cfg(test)]

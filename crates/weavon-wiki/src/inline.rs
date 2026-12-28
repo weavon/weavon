@@ -1,7 +1,10 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod delimiters;
 mod links;
+mod urls;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::Extension;
 use weavon_core::shared::{named_entity, numeric_entity, stringify};
@@ -11,6 +14,8 @@ use crate::reader::Parser;
 use crate::scan::{Region, Scan, attrs, char_len};
 use delimiters::Delimiters;
 use links::{angle_email, creole_image, creole_link};
+pub(crate) use urls::url_start;
+use urls::{url_end, url_end_with_pipe, wiki_url_start};
 
 type Parsed = Option<(usize, Option<Inline>)>;
 
@@ -38,9 +43,11 @@ impl Parser<'_> {
         let mut result = Vec::new();
         let mut plain_start = start;
         let mut at = start;
-        while at < end
-            && let Some(tail) = scan.text.get(at..end)
-        {
+        loop {
+            at = scan.next_mark_or_open(at, end, b'\'');
+            let Some(tail) = scan.text.get(at..end).filter(|tail| !tail.is_empty()) else {
+                break;
+            };
             let delimiter = delimiters
                 .get_pair(at)
                 .map(|(mark, close)| close + mark.len());
@@ -106,6 +113,21 @@ impl Parser<'_> {
         while at < end
             && let Some(tail) = scan.text.get(at..end)
         {
+            if tail.starts_with(' ') {
+                result.space(Inline::Space);
+                at += 1;
+                continue;
+            }
+            let letters = letter_run(tail);
+            if letters > 0
+                && !(starts_word(scan.text, start, at) && wiki_url_start(self.wiki, tail))
+            {
+                result
+                    .word
+                    .push_str(weavon_core::shared::str_to(tail, letters));
+                at += letters;
+                continue;
+            }
             if line.is_some()
                 && scan
                     .tags
@@ -247,13 +269,7 @@ impl Parser<'_> {
         tail: &str,
     ) -> Option<usize> {
         let after_escape = tail.strip_prefix('\\');
-        let starts_word = || {
-            at == start
-                || scan
-                    .text
-                    .get(..at)
-                    .is_none_or(|prefix| !prefix.ends_with(char::is_alphanumeric))
-        };
+        let starts_word = || starts_word(scan.text, start, at);
         if self.wiki == Wiki::Creole
             && let Some(escaped) = tail.strip_prefix('~')
             && !escaped.is_empty()
@@ -425,7 +441,7 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Parsed> {
         let content = self.inlines(scan, region.body, region.close, depth)?;
-        let node = match name {
+        let node = weavon_ast::match_name! { name,
             "sup" => Inline::Superscript(content),
             "sub" => Inline::Subscript(content),
             "u" => Inline::Underline(content),
@@ -585,6 +601,9 @@ impl Parser<'_> {
             match name.as_str() {
                 "br" => return Ok(Some((tag.end, Some(Inline::LineBreak)))),
                 "nowiki" if tag.single => return Ok(Some((tag.end, None))),
+                "code" | "tt" if tag.single && self.wiki == Wiki::Media => {
+                    return Ok(Some((tag.end, None)));
+                }
                 "ref" if self.wiki == Wiki::Media && (tag.single || tag.attrs.contains('/')) => {
                     return Ok(Some((tag.end, Some(Inline::Note(vec![])))));
                 }
@@ -619,7 +638,7 @@ impl Parser<'_> {
                     ),
                     "code" | "tt" | "hask" | "samp" | "var" => {
                         let mut attr = attrs(tag.attrs);
-                        if let Some(class) = match name.as_str() {
+                        if let Some(class) = weavon_ast::match_name! { name.as_str(),
                             "hask" => Some("haskell"),
                             "samp" => Some("sample"),
                             "var" => Some("variable"),
@@ -645,7 +664,11 @@ impl Parser<'_> {
             }
         }
         if self.wiki == Wiki::Media
-            && weavon_data::cold::contains_line(weavon_data::cold::WIKI_INLINE_TAGS, name.as_str())
+            && (matches!(name.as_str(), "code" | "tt")
+                || weavon_data::cold::contains_line(
+                    weavon_data::cold::WIKI_INLINE_TAGS,
+                    name.as_str(),
+                ))
         {
             return Ok(Some((
                 tag.end,
@@ -765,66 +788,21 @@ fn wide(ch: char) -> bool {
     matches!(ch, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
 }
 
-fn wiki_url_start(wiki: Wiki, text: &str) -> bool {
-    url_start(text)
-        || matches!(wiki, Wiki::Media | Wiki::Creole)
-            && matches_scheme(
-                text,
-                &[
-                    "example:", "file:", "ssh:", "git:", "geo:", "urn:", "telnet:", "gopher:",
-                    "sftp:", "svn:", "sip:", "xmpp:",
-                ],
-            )
+/// No markup except a URL can start at an ASCII letter, a digit or a comma.
+fn letter_run(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let letters = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric())
+        .count();
+    letters + usize::from(letters > 0 && bytes.get(letters) == Some(&b','))
 }
 
-pub(crate) fn url_start(text: &str) -> bool {
-    matches_scheme(
-        text,
-        &[
-            "http://", "https://", "ftp://", "mailto:", "irc://", "file://", "news:", "tel:",
-            "ftps://",
-        ],
-    )
-}
-
-fn matches_scheme(text: &str, schemes: &[&str]) -> bool {
-    schemes.iter().any(|prefix| {
-        text.split_at_checked(prefix.len())
-            .is_some_and(|(start, tail)| {
-                start.eq_ignore_ascii_case(prefix)
-                    && tail.chars().next().is_some_and(|ch| !ch.is_whitespace())
-            })
-    })
-}
-
-fn url_end(text: &str) -> usize {
-    url_end_with_pipe(text, false)
-}
-
-fn url_end_with_pipe(text: &str, allow_pipe: bool) -> usize {
-    let mut end = 0;
-    let mut parentheses = 0usize;
-    for (at, c) in text.char_indices() {
-        if c.is_whitespace()
-            || matches!(c, '<' | '>' | '[' | ']' | '"' | '\'' | '{' | '}')
-            || c == '|' && !allow_pipe
-        {
-            break;
-        }
-        if c == '(' {
-            parentheses += 1;
-        }
-        if c == ')' {
-            if parentheses == 0 {
-                break;
-            }
-            parentheses -= 1;
-        }
-        end = at + c.len_utf8();
-    }
-    weavon_core::shared::str_to(text, end)
-        .trim_end_matches(['.', ',', ':', ';', '!', '?', '|'])
-        .len()
+fn starts_word(text: &str, start: usize, at: usize) -> bool {
+    at == start
+        || text
+            .get(..at)
+            .is_none_or(|prefix| !prefix.ends_with(is_haskell_alphanum))
 }
 
 fn jira_emoticon(text: &str) -> Option<(usize, char)> {
@@ -842,7 +820,7 @@ fn jira_emoticon(text: &str) -> Option<(usize, char)> {
     .into_iter()
     .find_map(|(code, glyph)| {
         text.strip_prefix(code)
-            .filter(|tail| !tail.starts_with(char::is_alphanumeric))
+            .filter(|tail| !tail.starts_with(is_haskell_alphanum))
             .map(|_| (code.len(), glyph))
     })
 }
@@ -889,7 +867,7 @@ fn entity(text: &str) -> Option<(usize, String)> {
         )?
         .to_string()
     } else {
-        named_entity(&text[1..=close])?.into()
+        named_entity(text.at(1..=close))?.into()
     };
     Some((close + 1, value))
 }
@@ -977,7 +955,7 @@ impl InlineBuffer {
 }
 
 fn wrap(mark: &str, content: Vec<Inline>) -> Inline {
-    match mark {
+    weavon_ast::match_name! { mark,
         "''" | "//" | "_" | "{_}" => Inline::Emph(content),
         "__" | "+" | "{+}" => Inline::Underline(content),
         "-" | "{-}" => Inline::Strikeout(content),

@@ -7,11 +7,12 @@ use weavon_archive::zip::ArchiveLimits;
 use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::Sha256Digest;
 
-use super::error::{DocxEditError, StaleAddress};
-use super::index::{Package, PackagePart, ParaIdMatch, PartKind, block_locator};
-use super::output::{Budget, Sink};
+use super::attribution::Attribution;
+use super::error::{DocxEditError, EditResult, StaleAddress};
+use super::index::{FreshIds, Package, PackagePart, ParaIdMatch, PartKind, block_locator};
+use super::output::{Budget, Sink, concat_parts};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
-use super::runs::{Cuts, Runs, groups};
+use super::runs::{Cuts, Markup, Runs, groups};
 
 /// The text parts that an [`EditTarget::WholeDocument`] edit searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,6 +70,13 @@ pub struct TextEdit {
     /// target does not use it, because its anchor names the paragraph in a
     /// changed source (rule 12 of `docs/adr/0012-revisions-and-anchors.md`).
     pub expect_source_sha256: Option<Sha256Digest>,
+    /// The author and the date of a tracked change. With `Some`, each match
+    /// is a `w:del` deletion and the new text a `w:ins` insertion after the
+    /// first deleted run of the match (ECMA-376 Part 1 section 17.13.5).
+    /// A reader that accepts each change reads the text of the replacement
+    /// without tracking, and a reader that rejects each change reads the
+    /// source text.
+    pub track: Option<Attribution>,
 }
 
 impl TextEdit {
@@ -81,6 +89,7 @@ impl TextEdit {
             new: new.into(),
             replace_all: false,
             expect_source_sha256: None,
+            track: None,
         }
     }
 
@@ -97,16 +106,26 @@ impl TextEdit {
         self.expect_source_sha256 = Some(digest);
         self
     }
+
+    /// Makes the edit a tracked change by `by`.
+    #[must_use]
+    pub fn with_tracked_changes(mut self, by: Attribution) -> Self {
+        self.track = Some(by);
+        self
+    }
 }
 
 /// Replaces text in the DOCX package `bytes`, and returns the edited package
 /// after the check before publish.
 ///
 /// The new text takes the formatting of the run where each match starts.
-/// Each ZIP entry other than the edited parts is a byte copy of the source
-/// entry. `source_id` names the package in the receipt and in each locator.
+/// A tracked edit gives each new `w:del`, `w:ins`, and copied `w:rPrChange`
+/// a `w:id` that no element of a text part has. Each ZIP entry other than
+/// the edited parts is a byte copy of the source entry. `source_id` names
+/// the package in the receipt and in each locator.
 /// Each edited part can have `limits.max_entry` bytes, and the edited parts
-/// together can have `limits.max_total` bytes.
+/// together can have `limits.max_total` bytes. Without tracking, a
+/// replacement of text with the same text returns `bytes`.
 ///
 /// # Errors
 ///
@@ -120,6 +139,15 @@ pub fn edit_docx_text(
     edit: &TextEdit,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
+    edit_docx_text_inner(bytes, source_id, edit, limits).map_err(|err| *err)
+}
+
+fn edit_docx_text_inner(
+    bytes: &[u8],
+    source_id: &str,
+    edit: &TextEdit,
+    limits: ArchiveLimits,
+) -> EditResult<DocxEditOutput> {
     check_texts(edit)?;
     let mut package = Package::open(bytes, source_id, limits)?;
     let actual = package.index.revision.digest;
@@ -138,45 +166,63 @@ pub fn edit_docx_text(
     if let EditTarget::Part(path) = &edit.target {
         package.load_part(path)?;
     }
-    let mut found = Found::default();
-    for target in resolve(&package, &edit.target)? {
-        find(&package, target, edit, &mut found)?;
+    let mut found = find_matches(&package, edit)?;
+    if edit.old == edit.new && edit.track.is_none() {
+        found.clear();
     }
-    match found.count {
-        0 => return Err(DocxEditError::NoMatch),
-        count if found.refused(edit) => {
-            return Err(DocxEditError::ManyMatches {
-                count,
-                candidates: found.candidates,
-            });
-        }
-        _ => {}
-    }
+    let mut ids = package.fresh_ids();
+    let markup = edit.track.as_ref().map(Markup::Track);
     let mut budget = Budget::new(limits);
-    let mut edits = Vec::with_capacity(found.parts.len());
-    for (part, groups) in found.parts {
-        edits.push(write_part(&package, part, &groups, &mut budget)?);
+    let mut edits = Vec::with_capacity(found.len());
+    for (part, groups) in found {
+        edits.push(write_part(
+            &package,
+            part,
+            &groups,
+            markup,
+            &mut ids,
+            &mut budget,
+        )?);
     }
     publish(package.source, &package.index.revision, edits, limits)
 }
 
-fn check_texts(edit: &TextEdit) -> Result<(), DocxEditError> {
+pub(super) fn find_matches<'p, 'e>(
+    package: &'p Package<'_>,
+    edit: &'e TextEdit,
+) -> EditResult<MatchedParts<'p, 'e>> {
+    let mut found = Found::default();
+    for target in resolve(package, &edit.target)? {
+        find(package, target, edit, &mut found)?;
+    }
+    match found.count {
+        0 => Err(Box::new(DocxEditError::NoMatch)),
+        count if found.refused(edit) => Err(Box::new(DocxEditError::ManyMatches {
+            count,
+            candidates: found.candidates,
+        })),
+        _ => Ok(found.parts),
+    }
+}
+
+fn check_texts(edit: &TextEdit) -> EditResult<()> {
     if edit.old.is_empty() {
-        return Err(DocxEditError::Replace(ReplaceError::EmptyOld));
+        return Err(DocxEditError::replace_err(ReplaceError::EmptyOld));
     }
     check_new_text(&edit.new)
 }
 
 /// Refuses text that a `w:t` cannot hold, and a CR, which a `w:t` holds
 /// only as a reference.
-pub(super) fn check_new_text(text: &str) -> Result<(), DocxEditError> {
-    let invalid = first_invalid_xml_char(text)
-        .map(|(offset, _)| offset)
-        .into_iter()
-        .chain(text.find('\r'))
-        .min();
+pub(super) fn check_new_text(text: &str) -> EditResult<()> {
+    let mut invalid = first_invalid_xml_char(text).map(|(offset, _)| offset);
+    if let Some(cr) = text.find('\r') {
+        invalid = Some(invalid.map_or(cr, |at| at.min(cr)));
+    }
     match invalid {
-        Some(offset) => Err(DocxEditError::Replace(ReplaceError::InvalidChar { offset })),
+        Some(offset) => Err(DocxEditError::replace_err(ReplaceError::InvalidChar {
+            offset,
+        })),
         None => Ok(()),
     }
 }
@@ -186,17 +232,19 @@ pub(super) struct Target<'p> {
     pub(super) paragraphs: Range<usize>,
 }
 
-struct GroupEdit<'e> {
+pub(super) struct GroupEdit<'e> {
     paragraphs: Range<usize>,
     runs: Runs,
     cuts: Cuts<'e>,
 }
 
+pub(super) type MatchedParts<'p, 'e> = Vec<(&'p PackagePart, Vec<GroupEdit<'e>>)>;
+
 #[derive(Default)]
 struct Found<'p, 'e> {
     count: usize,
     candidates: Vec<Locator>,
-    parts: Vec<(&'p PackagePart, Vec<GroupEdit<'e>>)>,
+    parts: MatchedParts<'p, 'e>,
 }
 
 impl Found<'_, '_> {
@@ -213,7 +261,7 @@ fn target_loc(package: &Package<'_>, target: &EditTarget) -> Loc {
             block_locator(source_id, None, *block).map_or_else(|_| source(), Loc::Locator)
         }
         EditTarget::Part(path) => {
-            PlainPath::new(format!("{source_id}/{path}")).map_or_else(source, Loc::Path)
+            PlainPath::new(concat_parts(&[source_id, "/", path])).map_or_else(source, Loc::Path)
         }
         EditTarget::WholeDocument(_) | EditTarget::ParaId { .. } => source(),
     }
@@ -222,25 +270,29 @@ fn target_loc(package: &Package<'_>, target: &EditTarget) -> Loc {
 pub(super) fn resolve<'p>(
     package: &'p Package<'_>,
     target: &EditTarget,
-) -> Result<Vec<Target<'p>>, DocxEditError> {
+) -> EditResult<Vec<Target<'p>>> {
     let whole = |part: &'p PackagePart| Target {
         part,
         paragraphs: 0..package.paragraphs(part).len(),
     };
     match target {
-        EditTarget::WholeDocument(scope) => Ok(package
-            .parts
-            .iter()
-            .filter(|part| match scope {
-                EditScope::Body => part.kind == PartKind::Document,
-                EditScope::BodyHeadersFooters => matches!(
-                    part.kind,
-                    PartKind::Document | PartKind::Header | PartKind::Footer
-                ),
-                EditScope::AllParts => part.kind != PartKind::Other,
-            })
-            .map(whole)
-            .collect()),
+        EditTarget::WholeDocument(scope) => {
+            let mut out = Vec::new();
+            for part in &package.parts {
+                let keep = match scope {
+                    EditScope::Body => part.kind == PartKind::Document,
+                    EditScope::BodyHeadersFooters => matches!(
+                        part.kind,
+                        PartKind::Document | PartKind::Header | PartKind::Footer
+                    ),
+                    EditScope::AllParts => part.kind != PartKind::Other,
+                };
+                if keep {
+                    out.push(whole(part));
+                }
+            }
+            Ok(out)
+        }
         EditTarget::Part(path) => Ok(vec![whole(part(package, path)?)]),
         EditTarget::Block(block) => {
             let main = package.main_part()?;
@@ -302,14 +354,12 @@ pub(super) fn resolve<'p>(
     }
 }
 
-fn part<'p>(package: &'p Package<'_>, path: &str) -> Result<&'p PackagePart, DocxEditError> {
+fn part<'p>(package: &'p Package<'_>, path: &str) -> EditResult<&'p PackagePart> {
     package
         .parts
         .iter()
         .find(|part| part.path == path)
-        .ok_or_else(|| DocxEditError::MissingPart {
-            part: path.to_owned(),
-        })
+        .ok_or_else(|| DocxEditError::missing_part(path))
 }
 
 fn find<'p, 'e>(
@@ -317,7 +367,7 @@ fn find<'p, 'e>(
     target: Target<'p>,
     edit: &'e TextEdit,
     found: &mut Found<'p, 'e>,
-) -> Result<(), DocxEditError> {
+) -> EditResult<()> {
     let part = target.part;
     let paragraphs = package.paragraphs(part);
     let ranges: Vec<_> = paragraphs
@@ -342,7 +392,7 @@ fn find<'p, 'e>(
             }
             continue;
         }
-        let runs = Runs::read(&part.bytes, &part.path, &group)?;
+        let runs = Runs::read(&part.bytes, &part.path, &part.tree, &group)?;
         let mut cuts = Vec::new();
         for at in wanted {
             let own = at - group.paragraphs.start;
@@ -362,7 +412,10 @@ fn find<'p, 'e>(
                     let cut = runs
                         .cut(own, start..start + matched.len(), &edit.new)
                         .ok_or_else(|| {
-                            DocxEditError::verify(Some(&part.path), "a match is not in one segment")
+                            DocxEditError::verify_box(
+                                Some(&part.path),
+                                "a match is not in one segment",
+                            )
                         })?;
                     cuts.push(cut);
                 }
@@ -387,12 +440,14 @@ fn find<'p, 'e>(
     Ok(())
 }
 
-fn write_part<'p>(
+pub(super) fn write_part<'p>(
     package: &'p Package<'_>,
     part: &'p PackagePart,
     groups: &[GroupEdit<'_>],
+    markup: Option<Markup<'_>>,
+    ids: &mut FreshIds,
     budget: &mut Budget,
-) -> Result<PartEdit<'p>, DocxEditError> {
+) -> EditResult<PartEdit<'p>> {
     let base = package.paragraphs(part);
     let mut origins: Vec<Origin> = base
         .iter()
@@ -409,7 +464,12 @@ fn write_part<'p>(
             .get(group.paragraphs.start)
             .map_or(at..at, |paragraph| paragraph.xml_range.clone());
         out.copy(at..range.start)?;
-        group.runs.write(&part.bytes, &group.cuts, &mut out)?;
+        match markup {
+            Some(markup) => group
+                .runs
+                .write_marked(part, &group.cuts, markup, ids, &mut out)?,
+            None => group.runs.write(&part.bytes, &group.cuts, &mut out)?,
+        }
         at = range.end;
         let texts = group.runs.edited_texts(&group.cuts);
         for (origin, text) in origins
@@ -425,7 +485,7 @@ fn write_part<'p>(
     Ok(PartEdit {
         path: part.path.clone(),
         kind: part.kind,
-        base_bytes: &part.bytes,
+        source_bytes: Some(&part.bytes),
         base,
         bytes: out.into_bytes(),
         origins,

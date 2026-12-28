@@ -102,6 +102,11 @@ def code_ranges(codes):
     return out
 
 
+def byte_runs(ranges):
+    """Splits ranges into pairs of a first number and at most 255 numbers after it."""
+    return [(start, min(high - start, 255)) for low, high in ranges for start in range(low, high + 1, 256)]
+
+
 def rust_char(code):
     return "'\\u{%X}'" % code
 
@@ -115,6 +120,14 @@ def write_decompositions(out, full):
     for code, pair in zip(codes, spans):
         out.write("    (%s, %s),\n" % (rust_char(code), span(pair)))
     out.write("];\n\n")
+
+
+DOCS = (
+    "/// Runs of the characters from U+0300 to U+FFFF that can change in NFC: with a\n"
+    "/// decomposition, a combining class, or a place as the second character of a\n"
+    "/// composition. `packed::in_runs` reads them.\n",
+    "\n/// The same runs for plane 1.\n",
+)
 
 
 def write_tables(classes, decompositions, pairs):
@@ -140,13 +153,15 @@ def write_tables(classes, decompositions, pairs):
     with open(QUICK_TABLE, "w", encoding="utf-8") as out:
         out.write("//! The quick-check table for NFC from the Unicode Character Database 18.0.0.\n")
         out.write("//! `tools/shared_nfc.py` writes this file. Do not edit it.\n\n")
-        rows = code_ranges(unsafe)
-        out.write("/// Ranges of the characters that can change in NFC: with a decomposition, a\n")
-        out.write("/// combining class, or a place as the second character of a composition.\n")
-        out.write("pub(super) static UNSAFE: [(u32, u32); %d] = [\n" % len(rows))
-        for low, high in rows:
-            out.write("    (0x%04X, 0x%04X),\n" % (low, high))
-        out.write("];\n")
+        for plane, name in ((0, "UNSAFE"), (1, "PLANE_1_UNSAFE")):
+            rows = byte_runs(code_ranges(c & 0xFFFF for c in unsafe if c >> 16 == plane and c >= 0x300))
+            out.write(DOCS[plane])
+            out.write("pub(super) static %s: [[u8; 3]; %d] = [\n" % (name, len(rows)))
+            for low, more in rows:
+                out.write("    [0x%02X, 0x%02X, %d],\n" % (low & 0xFF, low >> 8, more))
+            out.write("];\n")
+        if code_ranges(c for c in unsafe if c >> 16 > 1) != [[0x2F800, 0x2FA1D]]:
+            sys.exit("change `is_unsafe` in nfc.rs for the characters after plane 1")
 
 
 def test_inputs(classes, decompositions, exclusions):

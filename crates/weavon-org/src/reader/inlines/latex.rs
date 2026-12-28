@@ -1,4 +1,6 @@
 use weavon_ast::{Attr, Format, Inline, MathType};
+use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alpha;
 
 use super::index::Index;
 use super::{Token, TokenItem, entities, token};
@@ -33,7 +35,7 @@ impl Parser<'_> {
             return self.math_environment(text, index, pos);
         }
         let digits = command.bytes().take_while(u8::is_ascii_digit).count();
-        let digit_boundary = digits > 0 && !command.get(digits..)?.starts_with(char::is_alphabetic);
+        let digit_boundary = digits > 0 && !command.get(digits..)?.starts_with(is_haskell_alpha);
         let exact = (1..=4)
             .contains(&digits)
             .then(|| entities::get(text.get(pos + 1..end + digits)?))
@@ -103,13 +105,13 @@ impl Parser<'_> {
                 };
                 return Some((end, TokenItem::Latex(vec![item], "")));
             }
-            if matches!(name, "dots" | "ldots" | "cdots")
+            if weavon_ast::is_name!(name, "dots" | "ldots" | "cdots")
                 && let Some(value) = entities::get(name)
             {
                 return token(end, Inline::Str(weavon_core::shared::text_from(value)));
             }
-            let number = Inline::Str(command.get(..digits)?.into());
-            let item = match name {
+            let number = Inline::Str(command.get(..digits)?.into_text());
+            let item = weavon_ast::match_name! { name,
                 "textbf" => Inline::Strong(vec![number]),
                 "textit" => Inline::Emph(vec![number]),
                 "texttt" => Inline::code(

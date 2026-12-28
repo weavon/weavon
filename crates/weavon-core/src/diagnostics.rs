@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use weavon_ast::SortCold as _;
 
-use crate::json::Json;
+use crate::json::write_json_string as quoted;
 use crate::locator::Loc;
 use crate::spans::{ByteSpan, SourceMap, SourceRange};
 
@@ -80,7 +80,7 @@ impl DiagnosticFormat {
     /// Returns the format for a `--diagnostics` value: `human`, `json` or
     /// `sarif`.
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
+        weavon_ast::match_name! { value,
             "human" => Some(Self::Human),
             "json" => Some(Self::Json),
             "sarif" => Some(Self::Sarif),
@@ -208,13 +208,13 @@ fn terminal_char(c: char) -> Option<char> {
         '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)),
         '\u{7f}' => Some('\u{2421}'),
         '\u{80}'..='\u{9f}' => Some(char::REPLACEMENT_CHARACTER),
+        _ if bidi_control(c) => Some(char::REPLACEMENT_CHARACTER),
         _ => None,
     }
 }
 
-/// Returns `text` with each control character other than a line break and
-/// a tab replaced by one visible character, so that a message or a file name
-/// from a document cannot control the terminal.
+/// Shows bidi controls and control characters other than line breaks and
+/// tabs as visible characters, so document text cannot control the terminal.
 pub fn terminal_text(text: &str) -> Cow<'_, str> {
     if text.chars().all(|c| terminal_char(c).is_none()) {
         return Cow::Borrowed(text);
@@ -226,6 +226,21 @@ pub fn terminal_text(text: &str) -> Cow<'_, str> {
     )
 }
 
+/// Returns `text` safe to show in one terminal line. A control character
+/// becomes its Unicode picture, also a line break and a tab. A bidi
+/// embedding, override or isolate character becomes U+FFFD, so that the
+/// text keeps its order.
+pub fn terminal_line(text: &str) -> String {
+    terminal_text(text)
+        .chars()
+        .map(|c| match c {
+            '\n' => '\u{240A}',
+            '\t' => '\u{2409}',
+            c => c,
+        })
+        .collect()
+}
+
 /// Returns `bytes` with the same pictures as [`terminal_text`] for each
 /// control character, and each other byte kept. A byte in `0x80..=0x9F`
 /// that is not part of a UTF-8 character becomes U+FFFD, because a terminal
@@ -235,6 +250,12 @@ pub fn terminal_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
     let mut changed = false;
     for chunk in bytes.utf8_chunks() {
         let valid = terminal_text(chunk.valid());
+        if chunk.valid().len() == bytes.len() {
+            return match valid {
+                Cow::Borrowed(_) => Cow::Borrowed(bytes),
+                Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+            };
+        }
         changed |= matches!(valid, Cow::Owned(_));
         out.extend_from_slice(valid.as_bytes());
         for &byte in chunk.invalid() {
@@ -395,10 +416,13 @@ fn render_one_human(out: &mut TerminalText, diagnostic: &Diagnostic, sources: &S
     let title = if diagnostic.code.is_empty() {
         severity.as_str().to_owned()
     } else {
-        format!("{}[{}]", severity.as_str(), diagnostic.code)
+        weavon_ast::join_text!(severity.as_str(), "[", diagnostic.code, "]")
     };
     out.paint(severity.paint(), &title);
-    out.paint(Paint::Bold, &format!(": {}", diagnostic.message));
+    out.paint(
+        Paint::Bold,
+        &weavon_ast::join_text!(": ", diagnostic.message),
+    );
     out.push("\n");
 
     let primary = diagnostic
@@ -457,11 +481,14 @@ fn snippet_text(c: char) -> Option<Cow<'static, str>> {
     }
 }
 
+fn bidi_control(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn reorders_or_hides_text(c: char) -> bool {
-    let bidi_format = matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     let zero_width = matches!(c, '\u{200B}' | '\u{2060}' | '\u{FEFF}');
     let tag = matches!(c, '\u{E0000}'..='\u{E007F}');
-    bidi_format || zero_width || tag
+    bidi_control(c) || zero_width || tag
 }
 
 #[derive(Clone, Copy)]
@@ -552,14 +579,31 @@ fn render_snippet(
 // ---------------------------------------------------------------------------
 // JSON form
 
-fn json_location(range: &SourceRange) -> Json {
-    Json::Object(vec![
-        ("file", Json::string(&range.file_name)),
-        ("start_line", Json::Number(range.start.line.into())),
-        ("start_col", Json::Number(range.start.col.into())),
-        ("end_line", Json::Number(range.end.line.into())),
-        ("end_col", Json::Number(range.end.col.into())),
-    ])
+fn location(out: &mut String, range: Option<&SourceRange>) {
+    if let Some(r) = range {
+        out.push_str("{\"file\":");
+        quoted(out, &r.file_name);
+        let _ = write!(
+            out,
+            ",\"start_line\":{},\"start_col\":{},\"end_line\":{},\"end_col\":{}}}",
+            r.start.line, r.start.col, r.end.line, r.end.col
+        );
+    } else {
+        out.push_str("null");
+    }
+}
+
+fn optional(out: &mut String, value: Option<&str>) {
+    match value {
+        Some(text) => quoted(out, text),
+        None => out.push_str("null"),
+    }
+}
+
+fn separator(out: &mut String) {
+    if !out.ends_with('[') {
+        out.push(',');
+    }
 }
 
 /// Writes diagnostics as one JSON array on one line, with a final newline.
@@ -569,69 +613,37 @@ fn json_location(range: &SourceRange) -> Json {
 /// keys `file`, `start_line`, `start_col`, `end_line` and `end_col`. Lines and
 /// columns start at 1, and columns count characters. A missing location, help
 /// or suggestion is `null`. Each element of `secondary` has a `location` and
-/// a `label`.
+/// a `label`. An error with an `E_` code also has `schema_version`, `address`
+/// and `fix`.
 pub fn render_json(diagnostics: &[Diagnostic], sources: &SourceMap) -> String {
-    let items = diagnostics
-        .iter()
-        .map(|diagnostic| {
-            let secondary = diagnostic
-                .secondary
-                .iter()
-                .map(|labeled| secondary_json(sources, Some(labeled.span), None, &labeled.label))
-                .collect();
-            diagnostic_json(
-                diagnostic,
-                sources,
-                Vec::new(),
-                secondary,
-                diagnostic.suggestion.as_deref(),
-            )
-        })
-        .collect();
-    Json::Array(items).render_line()
+    let mut out = String::from("[");
+    for diagnostic in diagnostics {
+        envelope::write_diagnostic(&mut out, diagnostic, sources, None);
+    }
+    out.push_str("]\n");
+    out
 }
 
 fn secondary_json(
+    out: &mut String,
     sources: &SourceMap,
     span: Option<ByteSpan>,
     loc: Option<&Loc>,
     label: &str,
-) -> Json {
-    let location = span
-        .and_then(|span| sources.lookup_range(span))
-        .map_or(Json::Null, |range| json_location(&range));
-    let mut fields = vec![("location", location)];
+) {
+    separator(out);
+    out.push_str("{\"location\":");
+    location(
+        out,
+        span.and_then(|span| sources.lookup_range(span)).as_ref(),
+    );
     if let Some(loc) = loc {
-        fields.push(("loc", Json::String(loc.to_string())));
+        out.push_str(",\"loc\":");
+        quoted(out, &loc.to_string());
     }
-    fields.push(("label", Json::string(label)));
-    Json::Object(fields)
-}
-
-fn diagnostic_json(
-    diagnostic: &Diagnostic,
-    sources: &SourceMap,
-    after_message: Vec<(&'static str, Json)>,
-    secondary: Vec<Json>,
-    suggestion: Option<&str>,
-) -> Json {
-    let location = diagnostic
-        .primary
-        .and_then(|span| sources.lookup_range(span))
-        .map_or(Json::Null, |range| json_location(&range));
-    let mut fields = vec![
-        ("code", Json::string(&diagnostic.code)),
-        ("severity", Json::string(diagnostic.severity.as_str())),
-        ("message", Json::string(&diagnostic.message)),
-    ];
-    fields.extend(after_message);
-    fields.extend([
-        ("location", location),
-        ("secondary", Json::Array(secondary)),
-        ("help", Json::optional(diagnostic.help.as_deref())),
-        ("suggestion", Json::optional(suggestion)),
-    ]);
-    Json::Object(fields)
+    out.push_str(",\"label\":");
+    quoted(out, label);
+    out.push('}');
 }
 
 // ---------------------------------------------------------------------------
@@ -662,29 +674,25 @@ fn file_uri(name: &str) -> String {
     uri
 }
 
-fn sarif_location(range: &SourceRange, label: Option<&str>) -> Json {
-    let mut fields = vec![(
-        "physicalLocation",
-        Json::Object(vec![
-            (
-                "artifactLocation",
-                Json::Object(vec![("uri", Json::String(file_uri(&range.file_name)))]),
-            ),
-            (
-                "region",
-                Json::Object(vec![
-                    ("startLine", Json::Number(range.start.line.into())),
-                    ("startColumn", Json::Number(range.start.col.into())),
-                    ("endLine", Json::Number(range.end.line.into())),
-                    ("endColumn", Json::Number(range.end.col.into())),
-                ]),
-            ),
-        ]),
-    )];
+fn sarif_message(out: &mut String, text: &str) {
+    out.push_str(",\"message\":{\"text\":");
+    quoted(out, text);
+    out.push('}');
+}
+
+fn sarif_location(out: &mut String, range: &SourceRange, label: Option<&str>) {
+    separator(out);
+    out.push_str("{\"physicalLocation\":{\"artifactLocation\":{\"uri\":");
+    quoted(out, &file_uri(&range.file_name));
+    let _ = write!(
+        out,
+        "}},\"region\":{{\"startLine\":{},\"startColumn\":{},\"endLine\":{},\"endColumn\":{}}}}}",
+        range.start.line, range.start.col, range.end.line, range.end.col
+    );
     if let Some(label) = label {
-        fields.push(("message", Json::Object(vec![("text", Json::string(label))])));
+        sarif_message(out, label);
     }
-    Json::Object(fields)
+    out.push('}');
 }
 
 /// Writes diagnostics as a SARIF 2.1.0 log with one run, on one line with a
@@ -702,80 +710,70 @@ pub fn render_sarif(diagnostics: &[Diagnostic], sources: &SourceMap, tool_versio
         .collect();
     codes.sort_cold();
     codes.dedup();
-    let rules = codes
-        .iter()
-        .map(|code| Json::Object(vec![("id", Json::string(code))]))
-        .collect();
-    let results = diagnostics
-        .iter()
-        .map(|diagnostic| {
-            let rule_index = codes
-                .binary_search(&diagnostic.code.as_str())
-                .unwrap_or_default();
-            let locations = diagnostic
-                .primary
-                .and_then(|span| sources.lookup_range(span))
-                .map(|range| sarif_location(&range, None))
-                .into_iter()
-                .collect();
-            let mut fields = vec![
-                ("ruleId", Json::string(&diagnostic.code)),
-                ("ruleIndex", Json::Number(rule_index as u64)),
-                ("level", Json::string(diagnostic.severity.sarif_level())),
-                (
-                    "message",
-                    Json::Object(vec![("text", Json::string(&diagnostic.message))]),
-                ),
-                ("locations", Json::Array(locations)),
-            ];
-            let related: Vec<Json> = diagnostic
-                .secondary
-                .iter()
-                .filter_map(|labeled| {
-                    sources
-                        .lookup_range(labeled.span)
-                        .map(|range| sarif_location(&range, Some(&labeled.label)))
-                })
-                .collect();
-            if !related.is_empty() {
-                fields.push(("relatedLocations", Json::Array(related)));
+    let mut out = String::from("{\"$schema\":");
+    quoted(&mut out, SARIF_SCHEMA);
+    out.push_str(
+        ",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"weavon\",\"version\":",
+    );
+    quoted(&mut out, tool_version);
+    out.push_str(",\"rules\":[");
+    for code in &codes {
+        separator(&mut out);
+        out.push_str("{\"id\":");
+        quoted(&mut out, code);
+        out.push('}');
+    }
+    out.push_str("]}},\"columnKind\":\"unicodeCodePoints\",\"results\":[");
+    for diagnostic in diagnostics {
+        separator(&mut out);
+        let index = codes
+            .binary_search(&diagnostic.code.as_str())
+            .unwrap_or_default();
+        out.push_str("{\"ruleId\":");
+        quoted(&mut out, &diagnostic.code);
+        let _ = write!(out, ",\"ruleIndex\":{index},\"level\":");
+        quoted(&mut out, diagnostic.severity.sarif_level());
+        sarif_message(&mut out, &diagnostic.message);
+        out.push_str(",\"locations\":[");
+        if let Some(range) = diagnostic
+            .primary
+            .and_then(|span| sources.lookup_range(span))
+        {
+            sarif_location(&mut out, &range, None);
+        }
+        out.push(']');
+        let mut related = false;
+        for labeled in &diagnostic.secondary {
+            if let Some(range) = sources.lookup_range(labeled.span) {
+                if !related {
+                    out.push_str(",\"relatedLocations\":[");
+                    related = true;
+                }
+                sarif_location(&mut out, &range, Some(&labeled.label));
             }
-            let mut properties = Vec::new();
+        }
+        if related {
+            out.push(']');
+        }
+        if diagnostic.help.is_some() || diagnostic.suggestion.is_some() {
+            out.push_str(",\"properties\":{");
             if let Some(help) = &diagnostic.help {
-                properties.push(("help", Json::string(help)));
+                out.push_str("\"help\":");
+                quoted(&mut out, help);
             }
             if let Some(suggestion) = &diagnostic.suggestion {
-                properties.push(("suggestion", Json::string(suggestion)));
+                if diagnostic.help.is_some() {
+                    out.push(',');
+                }
+                out.push_str("\"suggestion\":");
+                quoted(&mut out, suggestion);
             }
-            if !properties.is_empty() {
-                fields.push(("properties", Json::Object(properties)));
-            }
-            Json::Object(fields)
-        })
-        .collect();
-    Json::Object(vec![
-        ("$schema", Json::string(SARIF_SCHEMA)),
-        ("version", Json::string("2.1.0")),
-        (
-            "runs",
-            Json::Array(vec![Json::Object(vec![
-                (
-                    "tool",
-                    Json::Object(vec![(
-                        "driver",
-                        Json::Object(vec![
-                            ("name", Json::string("weavon")),
-                            ("version", Json::string(tool_version)),
-                            ("rules", Json::Array(rules)),
-                        ]),
-                    )]),
-                ),
-                ("columnKind", Json::string("unicodeCodePoints")),
-                ("results", Json::Array(results)),
-            ])]),
-        ),
-    ])
-    .render_line()
+            out.push('}');
+        }
+        out.push('}');
+    }
+    out.push_str("]}]}\n");
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -844,6 +842,16 @@ pub fn did_you_mean<'a>(
     input: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
+    let mut iter = candidates.into_iter();
+    did_you_mean_dyn(input, &mut iter)
+}
+
+#[cold]
+#[inline(never)]
+fn did_you_mean_dyn<'a>(
+    input: &str,
+    candidates: &mut dyn Iterator<Item = &'a str>,
+) -> Option<&'a str> {
     let wanted = normalize_name(input);
     if wanted.is_empty() {
         return None;
@@ -871,7 +879,6 @@ pub fn did_you_mean<'a>(
 mod tests {
     use super::*;
     use crate::json::write_json_string;
-    use crate::spans::FileId;
 
     fn sample() -> (SourceMap, Vec<Diagnostic>) {
         let mut map = SourceMap::new();
@@ -906,7 +913,7 @@ mod tests {
 
     #[test]
     fn the_builder_sets_each_field() {
-        let span = ByteSpan::new(FileId(0), 1, 2);
+        let span = ByteSpan::new(SourceMap::new().add_file("a", "abc"), 1, 2);
         let diagnostic = Diagnostic::hint("c", "m")
             .with_span(span)
             .with_secondary(span, "l")
@@ -946,6 +953,22 @@ warning[broken-anchor]: no heading has the id 'nosuch'
 error[io]: cannot read \"a\\b\"\n\u{2401}
 ";
         assert_eq!(render_human(&diagnostics, &map, false), expected);
+    }
+
+    #[test]
+    fn terminal_output_replaces_bidi_controls_and_keeps_rtl_text() {
+        for c in ['\u{61c}', '\u{200e}', '\u{200f}']
+            .into_iter()
+            .chain('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}')
+        {
+            let input = format!("שלום{c}سلام\n\t");
+            assert_eq!(terminal_text(&input), "שלום�سلام\n\t");
+            assert_eq!(
+                &*terminal_bytes(input.as_bytes()),
+                "שלום�سلام\n\t".as_bytes()
+            );
+        }
     }
 
     #[test]
@@ -1080,10 +1103,13 @@ warning[c]: m
     #[test]
     fn escapes_json_strings_as_rfc_8259_requires() {
         let mut out = String::new();
-        write_json_string(&mut out, "q\"b\\n\n\r\t\u{8}\u{c}\u{1f}é\u{2028}");
+        write_json_string(
+            &mut out,
+            "q\"b\\n/\n\r\t\u{8}\u{c}\u{1f}\u{7f}\u{80}\u{9f}\u{a0}é😀\u{2028}",
+        );
         assert_eq!(
             out,
-            r#""q\"b\\n\n\r\t\b\f\u001fé"#.to_owned() + "\u{2028}\""
+            r#""q\"b\\n/\n\r\t\b\f\u001f\u007f\u0080\u009f"#.to_owned() + "\u{a0}é😀\u{2028}\""
         );
     }
 

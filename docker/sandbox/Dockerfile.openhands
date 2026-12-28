@@ -1,0 +1,7 @@
+FROM python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3
+ARG WEAVON_VERSION
+ARG WEAVON_SHA256
+COPY devcontainer-feature/weavon/install.sh /tmp/install-weavon.sh
+RUN VERSION="$WEAVON_VERSION" sh /tmp/install-weavon.sh \
+    && rm /tmp/install-weavon.sh \
+    && weavon --version

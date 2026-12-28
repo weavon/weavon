@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use crate::OrderedMap;
 
-pub use compact_str::CompactString;
+use compact_str::CompactString;
 
 /// The string type of the document model.
 ///
@@ -8,8 +8,15 @@ pub use compact_str::CompactString;
 /// 24 bytes on 64-bit targets) are stored inline without a heap allocation.
 pub type Text = CompactString;
 
+/// Converts a string slice to a [`Text`] through one shared function, so that a
+/// cold call site does not inline `CompactString::new`.
+#[inline(never)]
+pub fn text_from(s: &str) -> Text {
+    Text::new(s)
+}
+
 /// The version of the document model, as `pandoc -t json` writes it.
-pub const API_VERSION: [i64; 4] = [1, 23, 1, 2];
+pub const PANDOC_API_VERSION: &[i64] = &[1, 24];
 
 /// A document: metadata and a list of blocks.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -20,9 +27,9 @@ pub struct Pandoc {
     pub blocks: Vec<Block>,
 }
 
-/// Document metadata: a map from a field name to a value.
+/// Document metadata: a map from a field name to a value, in the order of the fields.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Meta(pub BTreeMap<Text, MetaValue>);
+pub struct Meta(pub OrderedMap<MetaValue>);
 
 impl Meta {
     /// Returns the value of a metadata field.
@@ -45,7 +52,7 @@ impl Meta {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MetaValue {
     /// A map from a field name to a value.
-    MetaMap(BTreeMap<Text, MetaValue>),
+    MetaMap(OrderedMap<MetaValue>),
     /// A list of values.
     MetaList(Vec<MetaValue>),
     /// A Boolean value.
@@ -59,7 +66,7 @@ pub enum MetaValue {
 }
 
 /// A block element.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Block {
     /// Plain text that is not a paragraph.
     Plain(Vec<Inline>),
@@ -124,7 +131,7 @@ impl Block {
 }
 
 /// An inline element.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum Inline {
     /// Text without spaces.
     Str(Text),
@@ -168,6 +175,121 @@ pub enum Inline {
     Span(Box<(Attr, Vec<Inline>)>),
 }
 
+// Derived impls are `#[inline]`, so each crate that clones or compares nodes
+// keeps its own copy of them. The impls in this file keep one copy in the
+// program.
+
+/// Copies a text through one shared function, because `Text::clone` is long and
+/// always inline.
+#[inline(never)]
+fn copy(text: &Text) -> Text {
+    text.clone()
+}
+
+/// Copies a list through one shared function for each element type.
+#[inline(never)]
+fn copy_list<T: Clone>(list: &[T]) -> Vec<T> {
+    list.to_vec()
+}
+
+/// Compares two lists through one shared function for each element type.
+#[inline(never)]
+fn same_list<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+    a == b
+}
+
+/// Copies a list of lists with [`copy_list`].
+#[inline(never)]
+fn copy_lists<T: Clone>(lists: &[Vec<T>]) -> Vec<Vec<T>> {
+    lists.iter().map(|list| copy_list(list)).collect()
+}
+
+impl Clone for Block {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Plain(x) => Self::Plain(copy_list(x)),
+            Self::Para(x) => Self::Para(copy_list(x)),
+            Self::LineBlock(x) => Self::LineBlock(copy_lists(x)),
+            Self::CodeBlock(x) => Self::CodeBlock(Box::new((x.0.clone(), copy(&x.1)))),
+            Self::RawBlock(x) => Self::RawBlock(Box::new((x.0.clone(), copy(&x.1)))),
+            Self::BlockQuote(x) => Self::BlockQuote(copy_list(x)),
+            Self::OrderedList(x) => Self::OrderedList(Box::new((x.0, copy_lists(&x.1)))),
+            Self::BulletList(x) => Self::BulletList(copy_lists(x)),
+            Self::DefinitionList(x) => Self::DefinitionList(
+                x.iter()
+                    .map(|(term, items)| (copy_list(term), copy_lists(items)))
+                    .collect(),
+            ),
+            Self::Header(x) => Self::Header(Box::new((x.0, x.1.clone(), copy_list(&x.2)))),
+            Self::HorizontalRule => Self::HorizontalRule,
+            Self::Table(x) => Self::Table(x.clone()),
+            Self::Figure(x) => Self::Figure(Box::new((x.0.clone(), x.1.clone(), copy_list(&x.2)))),
+            Self::Div(x) => Self::Div(Box::new((x.0.clone(), copy_list(&x.1)))),
+        }
+    }
+}
+
+impl Clone for Inline {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Str(x) => Self::Str(x.clone()),
+            Self::Emph(x) => Self::Emph(copy_list(x)),
+            Self::Underline(x) => Self::Underline(copy_list(x)),
+            Self::Strong(x) => Self::Strong(copy_list(x)),
+            Self::Strikeout(x) => Self::Strikeout(copy_list(x)),
+            Self::Superscript(x) => Self::Superscript(copy_list(x)),
+            Self::Subscript(x) => Self::Subscript(copy_list(x)),
+            Self::SmallCaps(x) => Self::SmallCaps(copy_list(x)),
+            Self::Quoted(kind, x) => Self::Quoted(*kind, copy_list(x)),
+            Self::Cite(x) => Self::Cite(Box::new((copy_list(&x.0), copy_list(&x.1)))),
+            Self::Code(x) => Self::Code(Box::new((x.0.clone(), copy(&x.1)))),
+            Self::Space => Self::Space,
+            Self::SoftBreak => Self::SoftBreak,
+            Self::LineBreak => Self::LineBreak,
+            Self::Math(kind, x) => Self::Math(*kind, copy(x)),
+            Self::RawInline(x) => Self::RawInline(Box::new((x.0.clone(), copy(&x.1)))),
+            Self::Link(x) => Self::Link(copy_link(x)),
+            Self::Image(x) => Self::Image(copy_link(x)),
+            Self::Note(x) => Self::Note(copy_list(x)),
+            Self::Span(x) => Self::Span(Box::new((x.0.clone(), copy_list(&x.1)))),
+        }
+    }
+}
+
+#[inline(never)]
+fn copy_link(link: &(Attr, Vec<Inline>, Target)) -> Box<(Attr, Vec<Inline>, Target)> {
+    Box::new((link.0.clone(), copy_list(&link.1), link.2.clone()))
+}
+
+impl PartialEq for Inline {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Str(a), Self::Str(b)) => a == b,
+            (Self::Emph(a), Self::Emph(b))
+            | (Self::Underline(a), Self::Underline(b))
+            | (Self::Strong(a), Self::Strong(b))
+            | (Self::Strikeout(a), Self::Strikeout(b))
+            | (Self::Superscript(a), Self::Superscript(b))
+            | (Self::Subscript(a), Self::Subscript(b))
+            | (Self::SmallCaps(a), Self::SmallCaps(b)) => same_list(a, b),
+            (Self::Quoted(x, a), Self::Quoted(y, b)) => x == y && same_list(a, b),
+            (Self::Cite(a), Self::Cite(b)) => same_list(&a.0, &b.0) && same_list(&a.1, &b.1),
+            (Self::Code(a), Self::Code(b)) => a == b,
+            (Self::Space, Self::Space)
+            | (Self::SoftBreak, Self::SoftBreak)
+            | (Self::LineBreak, Self::LineBreak) => true,
+            (Self::Math(x, a), Self::Math(y, b)) => x == y && a == b,
+            (Self::RawInline(a), Self::RawInline(b)) => a == b,
+            (Self::Link(a), Self::Link(b)) | (Self::Image(a), Self::Image(b)) => {
+                a.0 == b.0 && same_list(&a.1, &b.1) && a.2 == b.2
+            }
+            (Self::Note(a), Self::Note(b)) => same_list(a, b),
+            (Self::Span(a), Self::Span(b)) => a.0 == b.0 && same_list(&a.1, &b.1),
+            _ => false,
+        }
+    }
+}
+
 impl Inline {
     /// Makes an [`Inline::Cite`].
     pub fn cite(citations: Vec<Citation>, inlines: Vec<Inline>) -> Self {
@@ -201,7 +323,7 @@ impl Inline {
 }
 
 /// The attributes of an element: an identifier, classes and key-value pairs.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, PartialEq, Eq, Default, Hash)]
 pub struct Attr {
     /// The identifier. An empty string means no identifier.
     pub id: Text,
@@ -209,6 +331,20 @@ pub struct Attr {
     pub classes: Vec<Text>,
     /// The key-value pairs, in source order.
     pub attributes: Vec<(Text, Text)>,
+}
+
+impl Clone for Attr {
+    fn clone(&self) -> Self {
+        Self {
+            id: copy(&self.id),
+            classes: self.classes.iter().map(copy).collect(),
+            attributes: self
+                .attributes
+                .iter()
+                .map(|(key, value)| (copy(key), copy(value)))
+                .collect(),
+        }
+    }
 }
 
 impl Attr {
@@ -241,12 +377,21 @@ impl Attr {
 }
 
 /// The target of a link or an image: a URL and a title.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, PartialEq, Eq, Default, Hash)]
 pub struct Target {
     /// The URL.
     pub url: Text,
     /// The title. An empty string means no title.
     pub title: Text,
+}
+
+impl Clone for Target {
+    fn clone(&self) -> Self {
+        Self {
+            url: copy(&self.url),
+            title: copy(&self.title),
+        }
+    }
 }
 
 impl Target {
@@ -262,8 +407,14 @@ impl Target {
 /// The name of an output format, for raw content.
 ///
 /// Two names are equal when they differ only in letter case, as in Pandoc.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Format(pub Text);
+
+impl Clone for Format {
+    fn clone(&self) -> Self {
+        Self(copy(&self.0))
+    }
+}
 
 impl Format {
     /// Makes a format name.

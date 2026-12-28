@@ -1,7 +1,8 @@
-//! Google Docs HTML detection (SWAR hot path) and cold normalization re-exports.
-
+use crate::text::find_any;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_html_reader_cold::gdocs::verify_google_docs_tokens;
 pub use weavon_html_reader_cold::gdocs::{normalize_google_docs_html, unwrap_google_redirect};
+use weavon_tagsoup::{CompactKind, CompactTokens};
 
 /// Returns `true` when `input` carries real Google Docs HTML export or clipboard markers.
 ///
@@ -9,98 +10,130 @@ pub use weavon_html_reader_cold::gdocs::{normalize_google_docs_html, unwrap_goog
 /// or mention marker substrings in body text or HTML comments are NOT classified
 /// as Google Docs HTML so their styles and markup stay intact.
 pub fn is_google_docs_html(input: &str) -> bool {
-    #[inline(always)]
-    fn has_zero_byte_raw(x: u64) -> u64 {
-        x.wrapping_sub(0x0101_0101_0101_0101) & !x
+    has_marker_text(input) && verify_google_docs_tokens(input)
+}
+
+pub(crate) fn is_google_docs_page(input: &str, tokens: &CompactTokens) -> bool {
+    has_marker_element(input, tokens) && is_google_docs_html(input)
+}
+
+const WIDE_SPAN_LEN: usize = u32::MAX as usize;
+
+fn contains_lst_kix(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 8 <= bytes.len() {
+        if bytes[i] == b'l' && bytes[i + 7] == b'_' && &bytes[i..i + 8] == b"lst-kix_" {
+            return true;
+        }
+        i += 1;
     }
+    false
+}
 
-    const DASH: u64 = u64::from_le_bytes([b'-'; 8]);
-    const UNDERSCORE: u64 = u64::from_le_bytes([b'_'; 8]);
-    const LT: u64 = u64::from_le_bytes([b'<'; 8]);
-    const SEMI: u64 = u64::from_le_bytes([b';'; 8]);
+fn has_marker_element(input: &str, tokens: &CompactTokens) -> bool {
+    for token in &tokens.tokens {
+        if token.kind() != CompactKind::Open {
+            continue;
+        }
+        let tlen = token.text.len();
+        if (tlen == 5 || tlen == WIDE_SPAN_LEN)
+            && tokens
+                .resolve(input, token.text)
+                .eq_ignore_ascii_case("style")
+        {
+            return true;
+        }
+        let raw = tokens.raw_attrs(token.attr_range());
+        if raw.is_empty() {
+            continue;
+        }
+        let is_four = tlen == 4 || tlen == WIDE_SPAN_LEN;
+        for attr in raw {
+            let klen = attr.key.len();
+            if klen != 2 && klen != 5 && klen != 7 && klen != WIDE_SPAN_LEN {
+                continue;
+            }
+            let vlen = attr.value.len();
+            if vlen < 8 {
+                continue;
+            }
+            let key = tokens.resolve(input, attr.key);
+            match key.len() {
+                2 if vlen >= 19 && key.eq_ignore_ascii_case("id") => {
+                    if tokens
+                        .resolve(input, attr.value)
+                        .starts_with("docs-internal-guid-")
+                    {
+                        return true;
+                    }
+                }
+                5 if key.eq_ignore_ascii_case("class") => {
+                    let val = tokens.resolve(input, attr.value);
+                    if contains_lst_kix(val.as_bytes())
+                        || (is_four
+                            && val.contains("doc-content")
+                            && tokens
+                                .resolve(input, token.text)
+                                .eq_ignore_ascii_case("body"))
+                    {
+                        return true;
+                    }
+                }
+                7 if is_four
+                    && vlen >= UTF8_CONTENT.len()
+                    && key.eq_ignore_ascii_case("content")
+                    && tokens
+                        .resolve(input, token.text)
+                        .eq_ignore_ascii_case("meta")
+                    && tokens
+                        .resolve(input, attr.value)
+                        .trim()
+                        .eq_ignore_ascii_case(UTF8_CONTENT) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
 
+const UTF8_CONTENT: &str = "text/html; charset=utf-8";
+
+#[cold]
+#[inline(never)]
+fn has_marker_text(input: &str) -> bool {
     let bytes = input.as_bytes();
-    let len = bytes.len();
-    let mut has_candidate = false;
-
-    let check_at = |i: usize, has_candidate: &mut bool| -> bool {
-        match bytes[i] {
-            b'-' => {
-                if (i >= 13
-                    && i + 6 <= len
-                    && bytes[i + 1] == b'g'
-                    && &bytes[i + 1..i + 6] == b"guid-"
-                    && &bytes[i - 13..i] == b"docs-internal")
-                    || (i >= 3
-                        && i + 8 <= len
-                        && &bytes[i - 3..i] == b"doc"
-                        && &bytes[i + 1..i + 8] == b"content")
-                {
-                    *has_candidate = true;
-                    return true;
-                }
-            }
-            b'_' => {
-                if i >= 7 && bytes[i - 1] == b'x' && &bytes[i - 7..i] == b"lst-kix" {
-                    *has_candidate = true;
-                    return true;
-                }
-            }
-            b'<' => {
-                if i + 6 <= len
-                    && (bytes[i + 1] | 0x20) == b's'
-                    && bytes[i + 1..i + 6].eq_ignore_ascii_case(b"style")
-                {
-                    *has_candidate = true;
-                    return true;
-                }
-            }
-            b';' if i >= 18
-                && i + 16 <= len
-                && bytes[i + 1] == b' '
-                && matches!(bytes[i - 10], b'"' | b'\'')
-                && bytes[i + 15] == bytes[i - 10]
-                && bytes[i + 1..i + 15].eq_ignore_ascii_case(b" charset=utf-8")
-                && bytes[i - 9..i].eq_ignore_ascii_case(b"text/html")
-                && bytes[i - 18..i - 10].eq_ignore_ascii_case(b"content=") =>
-            {
-                *has_candidate = true;
-                return true;
-            }
-            _ => {}
-        }
-        false
+    let around = |index: usize, before: &[u8], after: &[u8]| {
+        bytes.at(..index).ends_with(before) && bytes.at(index..).starts_with(after)
     };
-
-    let (chunks, tail) = bytes.as_chunks::<8>();
-    let mut base = 0usize;
-    'scan: for chunk in chunks {
-        let w = u64::from_le_bytes(*chunk);
-        let mut mask = (has_zero_byte_raw(w ^ DASH)
-            | has_zero_byte_raw(w ^ UNDERSCORE)
-            | has_zero_byte_raw(w ^ LT)
-            | has_zero_byte_raw(w ^ SEMI))
-            & 0x8080_8080_8080_8080;
-        while mask != 0 {
-            let offset = (mask.trailing_zeros() >> 3) as usize;
-            if check_at(base + offset, &mut has_candidate) {
-                break 'scan;
-            }
-            mask &= mask - 1;
+    find_any(bytes, *b"-<", |index| match bytes.get(index + 1) {
+        Some(b'g') => around(index, b"docs-internal", b"-guid-"),
+        Some(b'c') => around(index, b"doc", b"-content"),
+        Some(b'k') => around(index, b"lst", b"-kix_"),
+        Some(b's' | b'S') => bytes
+            .get(index..index + 6)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"<style")),
+        Some(b'8') => {
+            let end = index + 2;
+            index
+                .checked_sub(UTF8_CONTENT.len() - 2)
+                .and_then(|start| start.checked_sub(9))
+                .and_then(|start| bytes.get(start..=end))
+                .and_then(|content| content.split_at_checked(8))
+                .is_some_and(|(name, value)| {
+                    name.eq_ignore_ascii_case(b"content=")
+                        && matches!(value.first(), Some(b'"' | b'\''))
+                        && value.first() == value.last()
+                        && value.get(1..value.len() - 1).is_some_and(|value| {
+                            value.eq_ignore_ascii_case(UTF8_CONTENT.as_bytes())
+                        })
+                })
         }
-        base += 8;
-    }
-    if !has_candidate {
-        for offset in 0..tail.len() {
-            if check_at(base + offset, &mut has_candidate) {
-                break;
-            }
-        }
-    }
-    if !has_candidate {
-        return false;
-    }
-    verify_google_docs_tokens(input)
+        _ => false,
+    })
+    .is_some()
 }
 
 #[cfg(test)]
@@ -139,6 +172,29 @@ mod tests {
         assert!(!is_google_docs_html(
             r#"<html><head><title>Plain</title></head><body><h1 id="intro">Hello</h1><p class="lead">World</p></body></html>"#
         ));
+    }
+
+    #[test]
+    fn a_page_and_its_tokens_give_the_same_answer_as_its_text() {
+        let guid = r#"<b id="docs-internal-guid-1">x</b>"#;
+        let kix = r#"<ul class="lst-kix_a-0"><li>x</li></ul>"#;
+        for (page, expected) in [
+            (guid.to_owned(), true),
+            (guid.to_uppercase(), false),
+            (kix.to_owned(), true),
+            (kix.replace("ul", "body"), true),
+            (guid.replace("docs", "&#100;ocs"), false),
+            (format!("<!-- {guid} -->"), false),
+            (guid.replace('<', "&lt;"), false),
+            ("<p>docs-internal-guid-1 lst-kix_a</p>".to_owned(), false),
+        ] {
+            for before in 0..9 {
+                let page = format!("{}{page}", "é".repeat(before));
+                let (tokens, _) = weavon_tagsoup::tokenize_compact(&page);
+                assert_eq!(is_google_docs_html(&page), expected, "{page}");
+                assert_eq!(is_google_docs_page(&page, &tokens), expected, "{page}");
+            }
+        }
     }
 
     #[test]

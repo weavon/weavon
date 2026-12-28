@@ -2,7 +2,9 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use weavon_ast::slicing::SliceExt as _;
 
+use weavon_core::shared::png_dpi_from_ppm;
 use weavon_core::shared::xml_scan::{self, AttributeNames, Attributes, Kind, Scanner};
 
 /// An image format.
@@ -104,7 +106,13 @@ pub fn image_size(bytes: &[u8], svg_dpi: u32) -> Result<ImageSize, ImageError> {
             "WebP",
         ),
     };
-    size.ok_or_else(|| ImageError(format!("could not determine {name} size")))
+    size.ok_or_else(|| {
+        ImageError(weavon_ast::join_text!(
+            "could not determine ",
+            name,
+            " size"
+        ))
+    })
 }
 
 impl ImageSize {
@@ -146,8 +154,8 @@ fn png_size(bytes: &[u8]) -> Option<ImageSize> {
             }
             b"pHYs" if data.get(8) == Some(&1) => {
                 let dpi_at = |offset| -> Option<u32> {
-                    let ppm = u64::from(u32::from_be_bytes(take(data, offset)?));
-                    Some((ppm * 254 / 10_000) as u32)
+                    let ppm = u32::from_be_bytes(take(data, offset)?);
+                    u32::try_from(png_dpi_from_ppm(ppm)).ok()
                 };
                 dpi = Some((dpi_at(0)?, dpi_at(4)?));
             }
@@ -181,7 +189,7 @@ fn jpeg_size(bytes: &[u8]) -> Option<ImageSize> {
                 let segment = rest.get(..length)?.get(2..)?;
                 if marker == 0xe0 && segment.starts_with(b"JFIF\0") {
                     // The unit is dots per inch (1) or dots per centimeter
-                    // (2). <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> divides integers, so 59 dots per
+                    // (2). <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> divides integers, so 59 dots per
                     // centimeter is 149 dpi.
                     let factor = match segment.get(7) {
                         Some(1) => Some((1, 1)),
@@ -217,7 +225,7 @@ pub(crate) fn svg_root(bytes: &[u8]) -> Option<(&str, usize)> {
     let mut reader = Scanner::new(bytes);
     loop {
         let event = reader.read().ok()?;
-        let body = std::str::from_utf8(&bytes[event.body]).ok()?;
+        let body = std::str::from_utf8(bytes.at(event.body)).ok()?;
         match event.kind {
             Kind::Start | Kind::Empty => {
                 let name = xml_scan::split_name(body).0;
@@ -242,7 +250,7 @@ fn svg_size(bytes: &[u8], dpi: u32) -> Option<ImageSize> {
         if names.insert(&attr).is_some() {
             return None;
         }
-        match attr.name {
+        weavon_ast::match_name! { attr.name,
             "width" | "height" => {
                 let value = svg_attribute_value(attr.value)?;
                 let px = svg_length(&value, dpi);
@@ -251,12 +259,12 @@ fn svg_size(bytes: &[u8], dpi: u32) -> Option<ImageSize> {
                 } else {
                     height = px;
                 }
-            }
+            },
             "viewBox" => {
                 let value = svg_attribute_value(attr.value)?;
                 viewbox_size = numbers(&value, |c: char| c.is_ascii_whitespace() || c == ',')
                     .and_then(|[_, _, width, height]| Some((pixels(width)?, pixels(height)?)));
-            }
+            },
             _ => {}
         }
     }
@@ -272,9 +280,9 @@ fn svg_attribute_value(raw: &str) -> Option<Cow<'_, str>> {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     loop {
-        out.push_str(&rest[..at]);
-        let byte = rest.as_bytes()[at];
-        rest = &rest[at + 1..];
+        out.push_str(rest.at(..at));
+        let byte = rest.as_bytes().copy_at(at);
+        rest = rest.at(at + 1..);
         if byte == b'&' {
             let (name, after) = rest.split_once(';')?;
             out.push(xml_scan::predefined_or_char_reference(name)?.ok()?);
@@ -373,33 +381,39 @@ fn pdf_size(bytes: &[u8]) -> Option<ImageSize> {
     None
 }
 
+/// Reads the size from one WebP chunk. The outer `None` means that a chunk of
+/// this `kind` has no size.
+pub(crate) fn webp_frame(kind: &[u8], data: &[u8]) -> Option<Option<ImageSize>> {
+    let sides: fn(&[u8]) -> Option<(u32, u32)> = match kind {
+        b"VP8X" => |data| {
+            let side = |offset| -> Option<u32> {
+                let [a, b, c] = take(data, offset)?;
+                Some(u32::from_le_bytes([a, b, c, 0]) + 1)
+            };
+            Some((side(4)?, side(7)?))
+        },
+        b"VP8L" if data.first() == Some(&0x2f) => |data| {
+            let bits = u32::from_le_bytes(take(data, 1)?);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        },
+        b"VP8 " if data.get(3..6) == Some(&[0x9d, 0x01, 0x2a]) => |data| {
+            let side = |offset| -> Option<u32> {
+                Some(u32::from(u16::from_le_bytes(take(data, offset)?) & 0x3fff))
+            };
+            Some((side(6)?, side(8)?))
+        },
+        _ => return None,
+    };
+    Some(sides(data).map(|(width, height)| ImageSize::pixels(width, height)))
+}
+
 fn webp_size(bytes: &[u8]) -> Option<ImageSize> {
     let mut chunks = bytes.get(12..)?;
     while let Some(header) = chunks.get(..8) {
         let len = u32::from_le_bytes(take(header, 4)?) as usize;
         let data = chunks.get(8..)?.get(..len)?;
-        match &header[..4] {
-            b"VP8X" => {
-                let read = |offset| -> Option<u32> {
-                    let [a, b, c] = take(data, offset)?;
-                    Some(u32::from_le_bytes([a, b, c, 0]) + 1)
-                };
-                return Some(ImageSize::pixels(read(4)?, read(7)?));
-            }
-            b"VP8L" if data.first() == Some(&0x2f) => {
-                let bits = u32::from_le_bytes(take(data, 1)?);
-                return Some(ImageSize::pixels(
-                    (bits & 0x3fff) + 1,
-                    ((bits >> 14) & 0x3fff) + 1,
-                ));
-            }
-            b"VP8 " if data.get(3..6) == Some(&[0x9d, 0x01, 0x2a]) => {
-                let dim = |offset| -> Option<u32> {
-                    Some(u32::from(u16::from_le_bytes(take(data, offset)?) & 0x3fff))
-                };
-                return Some(ImageSize::pixels(dim(6)?, dim(8)?));
-            }
-            _ => {}
+        if let Some(size) = webp_frame(&header[..4], data) {
+            return size;
         }
         chunks = chunks.get(8..)?.get(len..)?.get(len % 2..)?;
     }
@@ -493,17 +507,20 @@ mod tests {
             png.extend(data);
             png.extend([0; 4]);
         }
-        for (unit, dpi) in [(0, (72, 72)), (1, (299, 254))] {
+        for (unit, density, dpi) in [
+            (0, [11_811_u32, 10_000], (72, 72)),
+            (1, [11_811, 10_000], (300, 254)),
+            (1, [2_500, 7_500], (64, 190)),
+        ] {
             let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
             chunk(
                 &mut png,
                 b"IHDR",
                 &[0, 0, 0, 30, 0, 0, 0, 20, 8, 2, 0, 0, 0],
             );
-            let mut density = 11_811_u32.to_be_bytes().to_vec();
-            density.extend(10_000_u32.to_be_bytes());
-            density.push(unit);
-            chunk(&mut png, b"pHYs", &density);
+            let mut data = density.map(u32::to_be_bytes).concat();
+            data.push(unit);
+            chunk(&mut png, b"pHYs", &data);
             chunk(&mut png, b"IEND", &[]);
             check(&png, ImageType::Png, 30, 20, dpi);
         }

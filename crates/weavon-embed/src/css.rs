@@ -1,7 +1,13 @@
-use weavon_core::{Result, Text};
+use crate::Result;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::Text;
+use weavon_core::shared::IntoText;
 
 use crate::data_uri::data_uri;
-use crate::fetch::{Fetched, Fetcher, Resource, http_parts, path_part, scheme_parts};
+use crate::fetch::{
+    DEADLINE_CHECK_BYTES, Fetched, Fetcher, Resource, http_parts, join_segments, path_part,
+    scheme_parts,
+};
 
 pub(crate) enum Base {
     Document,
@@ -13,15 +19,15 @@ pub(crate) enum Base {
 impl Base {
     fn resolve(&self, url: &str) -> Text {
         if url.starts_with('#') || scheme_parts(url).is_some() {
-            return url.into();
+            return url.into_text();
         }
         match self {
             Self::Url(base) => resolve_http(base, url),
-            _ if url.starts_with('/') => url.into(),
-            Self::Document => url.into(),
+            _ if url.starts_with('/') => url.into_text(),
+            Self::Document => url.into_text(),
             Self::Path(dir) | Self::MediaBag(dir) if url.is_empty() => dir.clone(),
             Self::Path(dir) | Self::MediaBag(dir) => {
-                format!("{}/{url}", dir.trim_end_matches('/')).into()
+                join_segments("", &[dir.trim_end_matches('/'), url])
             }
         }
     }
@@ -29,28 +35,28 @@ impl Base {
 
 fn resolve_http(base: &str, relative: &str) -> Text {
     let Some((origin, rest)) = http_parts(base) else {
-        return relative.into();
+        return relative.into_text();
     };
     if relative.starts_with("//") {
         let scheme = scheme_parts(origin).map_or("http", |(scheme, _)| scheme);
-        return format!("{scheme}:{relative}").into();
+        return weavon_ast::join_text!(scheme, ":", relative).into_text();
     }
     let path = path_part(relative);
     if path.is_empty() {
         return if relative.is_empty() {
-            base.into()
+            base.into_text()
         } else {
-            format!("{origin}{}{relative}", path_part(rest)).into()
+            format!("{origin}{}{relative}", path_part(rest)).into_text()
         };
     }
     let directory = path_part(rest).rsplit_once('/').map_or("", |(dir, _)| dir);
     let full = if path.starts_with('/') {
         path.to_owned()
     } else {
-        format!("{directory}/{path}")
+        weavon_ast::join_text!(directory, "/", path)
     };
     let mut segments = Vec::new();
-    let mut parts = full[1..].split('/').peekable();
+    let mut parts = full.at(1..).split('/').peekable();
     while let Some(part) = parts.next() {
         match part {
             ".." => {
@@ -66,7 +72,9 @@ fn resolve_http(base: &str, relative: &str) -> Text {
             segments.push("");
         }
     }
-    format!("{origin}/{}{}", segments.join("/"), &relative[path.len()..]).into()
+    let mut resolved = join_segments(&weavon_ast::join_text!(origin, "/"), &segments);
+    resolved.push_str(relative.at(path.len()..));
+    resolved
 }
 
 pub(crate) fn process(
@@ -75,6 +83,9 @@ pub(crate) fn process(
     import_key: Option<&str>,
     fetcher: &mut Fetcher<'_>,
 ) -> Result<(Vec<u8>, usize)> {
+    if import_key.is_some() {
+        fetcher.charge_css_bytes(bytes.len())?;
+    }
     let mut output = CssOutput::default();
     let mut stack = import_key.into_iter().map(Text::new).collect();
     scan(bytes, base, fetcher, &mut stack, 0, &mut output)?;
@@ -89,14 +100,21 @@ struct CssOutput {
 
 impl CssOutput {
     fn emit(&mut self, bytes: &[u8], added: bool, fetcher: &Fetcher<'_>) -> Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
         if added {
             let text_bytes = if self.bytes.is_empty() {
                 bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
             } else {
                 bytes
             };
-            let count = text_bytes.iter().filter(|&&byte| byte != b'\r').count();
-            self.added = self.added.saturating_add(count);
+            let dropped = if text_bytes.contains(&b'\r') {
+                text_bytes.iter().filter(|&&byte| byte == b'\r').count()
+            } else {
+                0
+            };
+            self.added = self.added.saturating_add(text_bytes.len() - dropped);
             fetcher.check_budget(self.added)?;
         }
         self.bytes.extend_from_slice(bytes);
@@ -105,7 +123,7 @@ impl CssOutput {
 }
 
 fn scan(
-    mut input: &[u8],
+    input: &[u8],
     base: &Base,
     fetcher: &mut Fetcher<'_>,
     stack: &mut Vec<Text>,
@@ -115,70 +133,78 @@ fn scan(
     let external = !stack.is_empty();
     let start = output.bytes.len();
     let mut delimiters = Delimiters::default();
-    let mut steps = 0usize;
-    while let Some((&byte, rest)) = input.split_first() {
-        if steps.is_multiple_of(1024) {
+    let mut copied = 0;
+    let mut position = 0;
+    let mut next_check = 0;
+    while position < input.len() {
+        if position >= next_check {
             fetcher.check_deadline()?;
+            next_check = position + DEADLINE_CHECK_BYTES;
         }
-        steps = steps.wrapping_add(1);
-        if let Some(comment) = input.strip_prefix(b"/*")
-            && let Some(end) = delimiters.comment_end(comment)
-        {
-            input = &comment[end + 2..];
-        } else if whitespace(byte) {
+        let end = input.len().min(next_check);
+        let Some(found) = input
+            .at(position..end)
+            .iter()
+            .position(|&byte| whitespace(byte) || matches!(byte, b'/' | b'@' | b'u'))
+        else {
+            position = end;
+            continue;
+        };
+        position += found;
+        let rest = input.at(position..);
+        if whitespace(rest[0]) {
             // Imported CSS collapses whitespace at the boundaries of its own imports.
             let follows_whitespace = depth > 0
+                && copied == position
                 && output.bytes.len() > start
                 && output.bytes.last().is_some_and(|&byte| whitespace(byte));
-            if !follows_whitespace {
-                output.emit(&input[..1], external, fetcher)?;
+            let kept = usize::from(!follows_whitespace);
+            let end = input.len() - trim_start(rest).len();
+            if end > position + kept {
+                output.emit(input.at(copied..position + kept), external, fetcher)?;
+                copied = end;
             }
-            input = trim_start(rest);
-        } else if let Some(after) = input.strip_prefix(b"@import") {
-            if let Some((target, tail)) = import_target(after, &mut delimiters) {
-                let url = target.resolve(base);
-                let expanded = match url {
-                    Some(url) => import(&url, fetcher, stack, depth, output)?,
-                    None => false,
-                };
-                if !expanded {
-                    output.emit(&input[..input.len() - tail.len()], external, fetcher)?;
-                }
-                input = tail;
-            } else {
-                output.emit(b"@import", external, fetcher)?;
-                input = after;
+            position = end;
+        } else if let Some(comment) = rest.strip_prefix(b"/*")
+            && let Some(end) = delimiters.comment_end(comment)
+        {
+            output.emit(input.at(copied..position), external, fetcher)?;
+            position += end + 4;
+            copied = position;
+        } else if let Some(after) = rest.strip_prefix(b"@import") {
+            let Some((target, tail)) = import_target(after, &mut delimiters) else {
+                position += b"@import".len();
+                continue;
+            };
+            output.emit(input.at(copied..position), external, fetcher)?;
+            copied = position;
+            position = input.len() - tail.len();
+            if let Some(url) = target.resolve(base, fetcher)?
+                && import(&url, fetcher, stack, depth, output)?
+            {
+                copied = position;
             }
-        } else if let Some((target, tail)) = url_target(input, &mut delimiters) {
-            output.emit(b"url(", external, fetcher)?;
-            let uri = match target.resolve(base) {
+        } else if let Some((target, tail)) = url_target(rest, &mut delimiters) {
+            output.emit(input.at(copied..position + 4), external, fetcher)?;
+            position = input.len() - tail.len();
+            copied = position - 1;
+            let uri = match target.resolve(base, fetcher)? {
                 Some(url) => encode_url(&url, fetcher, stack, depth)?,
                 None => None,
             };
             if let Some(uri) = uri {
                 output.emit(uri.as_bytes(), true, fetcher)?;
             } else {
-                if let Some(quote) = target.quote {
-                    output.emit(&[quote], external, fetcher)?;
-                }
-                output.emit(target.value, external, fetcher)?;
-                if let Some(quote) = target.quote {
-                    output.emit(&[quote], external, fetcher)?;
+                let quote = target.quote.as_slice();
+                for part in [quote, target.value, quote] {
+                    output.emit(part, external, fetcher)?;
                 }
             }
-            output.emit(b")", external, fetcher)?;
-            input = tail;
         } else {
-            // Copy text up to the next possible rule in one step.
-            let end = rest
-                .iter()
-                .position(|&byte| whitespace(byte) || matches!(byte, b'/' | b'@' | b'u'))
-                .map_or(input.len(), |index| index + 1);
-            output.emit(&input[..end], external, fetcher)?;
-            input = &input[end..];
+            position += 1;
         }
     }
-    Ok(())
+    output.emit(input.at(copied..), external, fetcher)
 }
 
 fn import(
@@ -208,12 +234,12 @@ fn encode_url(
     fetcher: &mut Fetcher<'_>,
     stack: &mut Vec<Text>,
     depth: usize,
-) -> Result<Option<Text>> {
+) -> Result<Option<String>> {
     let Fetched::Item(item) = fetcher.fetch(url, None)? else {
         return Ok(None);
     };
     if !item.mime.starts_with("text/css") {
-        return data_uri(&item.mime, &item.bytes).map(|s| Some(Text::from(s)));
+        return data_uri(&item.mime, &item.bytes).map(Some);
     }
     if stack.contains(&item.import_key) {
         fetcher.warning(url, "the CSS resources form a cycle");
@@ -225,7 +251,7 @@ fn encode_url(
     }
     let mut output = CssOutput::default();
     expand(&item, fetcher, stack, depth, &mut output)?;
-    data_uri(&item.mime, &output.bytes).map(|s| Some(Text::from(s)))
+    data_uri(&item.mime, &output.bytes).map(Some)
 }
 
 fn expand(
@@ -249,12 +275,16 @@ struct Target<'a> {
 }
 
 impl Target<'_> {
-    fn resolve(self, base: &Base) -> Option<Text> {
-        let url = std::str::from_utf8(self.value).ok()?;
+    fn resolve(self, base: &Base, fetcher: &mut Fetcher<'_>) -> Result<Option<Text>> {
+        let Ok(url) = std::str::from_utf8(self.value) else {
+            return Ok(None);
+        };
         if url.starts_with("data:") || url.starts_with('#') {
-            return None;
+            return Ok(None);
         }
-        Some(base.resolve(url))
+        let resolved = base.resolve(url);
+        fetcher.charge_css_bytes(resolved.len().saturating_sub(url.len()))?;
+        Ok(Some(resolved))
     }
 }
 
@@ -309,10 +339,10 @@ fn url_target<'a>(input: &'a [u8], delimiters: &mut Delimiters) -> Option<(Targe
     let end = Delimiters::search(input, b')', &mut delimiters.paren)?;
     Some((
         Target {
-            value: trim(&input[..end]),
+            value: trim(input.at(..end)),
             quote: None,
         },
-        &input[end + 1..],
+        input.at(end + 1..),
     ))
 }
 
@@ -329,10 +359,10 @@ fn quoted_target<'a>(
     let end = Delimiters::search(rest, quote, missing)?;
     Some((
         Target {
-            value: trim(&rest[..end]),
+            value: trim(rest.at(..end)),
             quote: Some(quote),
         },
-        &rest[end + 1..],
+        rest.at(end + 1..),
     ))
 }
 
@@ -345,7 +375,7 @@ fn trim_start(bytes: &[u8]) -> &[u8] {
         .iter()
         .position(|&byte| !whitespace(byte))
         .unwrap_or(bytes.len());
-    &bytes[start..]
+    bytes.at(start..)
 }
 
 fn trim(bytes: &[u8]) -> &[u8] {
@@ -354,5 +384,5 @@ fn trim(bytes: &[u8]) -> &[u8] {
         .iter()
         .rposition(|&byte| !whitespace(byte))
         .map_or(0, |index| index + 1);
-    &bytes[..end]
+    bytes.at(..end)
 }

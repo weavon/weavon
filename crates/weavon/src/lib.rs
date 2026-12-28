@@ -1,4 +1,4 @@
-//! Weavon: a document converter that is compatible with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Weavon: a document converter that is compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! ```
 //! # #[cfg(all(feature = "format-markdown", feature = "format-html"))]
@@ -39,6 +39,9 @@
 //! | `format-markup` | `native`, roff, POD, AsciiDoc, Djot and the other markup formats |
 //! | `citeproc` | The CSL citation processor and the bibliography readers |
 //! | `reader-pdf` | The native-only `pdf` reader for born-digital PDF, `read_pdf` and the `PdfPageFallback` hook (opt-in, not in `all-formats`) |
+//!
+//! The hidden `parts` module connects Weavon's own readers and writers.
+//! Its contents can change in a patch release.
 
 #![forbid(unsafe_code)]
 
@@ -90,7 +93,7 @@ impl StrErr {
     #[cold]
     #[inline(never)]
     pub(crate) fn at_line_str(line: usize, msg: &str) -> Self {
-        Self(Box::new(format!("line {line}: {msg}")))
+        Self(Box::new(weavon_ast::join_text!("line ", line, ": ", msg)))
     }
 }
 
@@ -108,6 +111,7 @@ pub mod citations_lock;
 pub mod config;
 pub mod crossref;
 pub mod diagrams;
+pub mod document_tools;
 #[cfg(feature = "format-markdown")]
 pub mod fmt;
 pub mod formats;
@@ -117,6 +121,8 @@ pub mod include;
 pub mod json_format;
 pub mod lint;
 pub mod log_json;
+#[doc(hidden)]
+pub mod parts;
 pub mod pipeline;
 pub mod rag;
 pub mod redact;
@@ -127,9 +133,14 @@ pub use weavon_ast as ast;
 #[cfg(feature = "citeproc")]
 /// Reads BibTeX, BibLaTeX or RIS bibliography references for the citation filter.
 pub use weavon_bibtex::references as bibliography_references;
-/// CSL citation filter and processor.
+/// Citation processing for a document.
 #[cfg(feature = "citeproc")]
-pub use weavon_citeproc as citeproc;
+pub mod citeproc {
+    /// Runs the citation filter with callbacks supplied by the caller.
+    pub mod filter {
+        pub use weavon_citeproc::filter::{Hooks, process_citations};
+    }
+}
 pub use weavon_core::*;
 /// The born-digital PDF reader (ADR 34 item 6). Give a [`PdfPageFallback`]
 /// to [`read_pdf_with_fallback`] to extract pages that have no text, for
@@ -189,8 +200,12 @@ pub fn convert(input: &str, from: &str, to: &str) -> Result<String> {
     match result.output {
         Output::Text(text) => Ok(text.into_string()),
         Output::Binary(_) => Err(Error::Option(
-            format!("format '{to}' produces binary output; use weavon::convert_bytes instead")
-                .into(),
+            weavon_ast::join_text!(
+                "format '",
+                to,
+                "' produces binary output; use weavon::convert_bytes instead"
+            )
+            .into(),
         )),
     }
 }

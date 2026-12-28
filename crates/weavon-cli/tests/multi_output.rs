@@ -277,6 +277,112 @@ fn compat_mode_keeps_the_last_output() {
     assert_eq!(work.text("second.html"), "<p>Text.</p>\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn two_outputs_that_reach_one_new_file_through_links_are_refused() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("dangling");
+    work.write("in.md", b"Text.\n");
+    fs::create_dir(work.0.join("sub")).unwrap();
+    symlink("new.html", work.0.join("one.html")).unwrap();
+    symlink("../one.html", work.0.join("sub/two.html")).unwrap();
+    symlink(work.0.join("new.html"), work.0.join("full.html")).unwrap();
+    for pair in [
+        ["new.html", "one.html"],
+        ["one.html", "new.html"],
+        ["new.html", "full.html"],
+        ["new.html", "sub/two.html"],
+        ["sub/two.html", "full.html"],
+    ] {
+        let run = work.run(&["in.md", "-o", pair[0], "-o", pair[1]]);
+        assert_eq!(run.status.code(), Some(6), "{pair:?}");
+        let want = format!("the output {} is given two times", pair[1]);
+        assert!(stderr(&run).contains(&want), "{pair:?} {}", stderr(&run));
+        assert!(!work.exists("new.html"), "{pair:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn outputs_keep_their_access_mode_and_a_link_or_a_read_only_file_is_refused() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let work = Work::new("modes");
+    work.write("in.md", b"Text.\n");
+    let set_mode = |name: &str, mode: u32| {
+        work.write(name, b"old");
+        fs::set_permissions(work.0.join(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mode = |name: &str| {
+        let metadata = fs::metadata(work.0.join(name)).unwrap();
+        metadata.permissions().mode() & 0o777
+    };
+    set_mode("private.html", 0o600);
+    set_mode("shared.txt", 0o664);
+    let run = work.run(&["in.md", "-o", "private.html", "-o", "shared.txt"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(work.text("private.html"), "<p>Text.</p>\n");
+    assert_eq!(work.text("shared.txt"), "Text.\n");
+    assert_eq!((mode("private.html"), mode("shared.txt")), (0o600, 0o664));
+
+    set_mode("locked.html", 0o444);
+    work.write("target.html", b"target");
+    symlink("target.html", work.0.join("link.html")).unwrap();
+    symlink("missing.html", work.0.join("dangling.html")).unwrap();
+    symlink("loop.html", work.0.join("loop.html")).unwrap();
+    for (output, code, want) in [
+        ("locked.html", 1, "locked.html: withFile: permission denied"),
+        ("link.html", 6, "link.html is a symbolic link"),
+        ("dangling.html", 6, "dangling.html is a symbolic link"),
+        ("loop.html", 6, "loop.html is a symbolic link"),
+        ("/dev/null", 6, "a regular file, not '/dev/null'"),
+    ] {
+        let options: &[&str] = if output == "/dev/null" {
+            &["-t", "html"]
+        } else {
+            &[]
+        };
+        let args = [&["in.md", "-o", "first.html", "-o", output], options].concat();
+        let run = work.run(&args);
+        assert_eq!(run.status.code(), Some(code), "{output}: {}", stderr(&run));
+        assert!(stderr(&run).contains(want), "{output}: {}", stderr(&run));
+        assert!(!work.exists("first.html"), "{output}");
+    }
+    assert_eq!(
+        (work.text("locked.html"), mode("locked.html")),
+        ("old".into(), 0o444)
+    );
+    assert_eq!(work.text("target.html"), "target");
+    assert!(!work.exists("missing.html"));
+    assert_no_temporary_files(&work);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_outputs_in_a_linked_folder_are_written() {
+    let work = Work::new("linked-folder");
+    work.write("in.md", b"Text.\n");
+    fs::create_dir(work.0.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", work.0.join("site")).unwrap();
+    let run = work.run(&["in.md", "-o", "site/a.html", "-o", "site/b.txt"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(work.text("real/a.html"), "<p>Text.</p>\n");
+    assert_eq!(work.text("real/b.txt"), "Text.\n");
+}
+
+#[test]
+fn an_output_name_near_the_limit_of_the_file_system_is_written() {
+    let work = Work::new("long-name");
+    work.write("in.md", b"Text.\n");
+    let long = format!("{}.html", "n".repeat(235));
+    for _ in 0..2 {
+        let run = work.run(&["in.md", "-o", &long, "-o", "b.txt"]);
+        assert!(run.status.success(), "{}", stderr(&run));
+    }
+    assert_eq!(work.text(&long), "<p>Text.</p>\n");
+}
+
 #[test]
 fn a_wrong_list_of_outputs_is_refused_before_any_write() {
     let work = Work::new("refused");
@@ -765,6 +871,118 @@ fn a_defaults_file_cannot_replace_the_last_output() {
     ]);
     assert!(run.status.success(), "{}", stderr(&run));
     assert!(work.exists("a.html") && work.exists("b.md") && !work.exists("c.html"));
+}
+
+#[test]
+fn x_charts_multi_output_shares_one_read_for_stdin_and_warnings() {
+    let work = Work::new("x-charts-shared-read");
+    let doc = b"text\n\n[dup]: /x\n[dup]: /y\n\n```chart\ntype: bar\ntitle: T\nlabels: [a, b]\nseries:\n  - name: S\n    data: [1, 2]\n```\n";
+
+    let stdin_tex = work.run_with_stdin(
+        &[
+            "--no-config",
+            "-f",
+            "markdown+x_charts",
+            "-o",
+            "o.html",
+            "-o",
+            "o.tex",
+        ],
+        doc,
+    );
+    assert!(stdin_tex.status.success(), "{}", stderr(&stdin_tex));
+    assert!(
+        work.text("o.html").contains("<svg"),
+        "{}",
+        work.text("o.html")
+    );
+    assert!(
+        work.text("o.tex").contains("\\includegraphics"),
+        "{}",
+        work.text("o.tex")
+    );
+    assert_eq!(
+        stderr(&stdin_tex)
+            .matches("Duplicate link reference")
+            .count(),
+        1,
+        "{}",
+        stderr(&stdin_tex)
+    );
+
+    let stdin_docx = work.run_with_stdin(
+        &[
+            "--no-config",
+            "-f",
+            "markdown+x_charts",
+            "-o",
+            "d.html",
+            "-o",
+            "d.docx",
+        ],
+        doc,
+    );
+    assert!(stdin_docx.status.success(), "{}", stderr(&stdin_docx));
+    assert!(work.exists("d.html") && work.exists("d.docx"));
+
+    work.write("in.md", doc);
+    let file_run = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown+x_charts",
+        "in.md",
+        "-o",
+        "f.html",
+        "-o",
+        "f.tex",
+    ]);
+    assert!(file_run.status.success(), "{}", stderr(&file_run));
+    assert_eq!(
+        stderr(&file_run)
+            .matches("Duplicate link reference")
+            .count(),
+        1,
+        "{}",
+        stderr(&file_run)
+    );
+}
+
+#[test]
+fn deprecated_markdown_github_reader_warns_once_across_multiple_outputs() {
+    let work = Work::new("markdown-github-multi-output");
+    work.write("a.md", b"hi\n");
+    let warning = "[WARNING] Deprecated: markdown_github. Use gfm instead.";
+
+    let run = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown_github",
+        "a.md",
+        "-o",
+        "o.html",
+        "-o",
+        "o.tex",
+    ]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stderr(&run).matches(warning).count(), 1, "{}", stderr(&run));
+
+    let separate = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown_github+x_include",
+        "a.md",
+        "-o",
+        "s.html",
+        "-o",
+        "s.tex",
+    ]);
+    assert!(separate.status.success(), "{}", stderr(&separate));
+    assert_eq!(
+        stderr(&separate).matches(warning).count(),
+        1,
+        "{}",
+        stderr(&separate)
+    );
 }
 
 fn assert_no_temporary_files(work: &Work) {

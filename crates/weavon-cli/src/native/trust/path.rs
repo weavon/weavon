@@ -1,4 +1,6 @@
+use crate::lists::CollectVec as _;
 use weavon::Host;
+use weavon::ast::slicing::SliceExt as _;
 
 #[derive(Debug)]
 pub(super) enum Root {
@@ -78,7 +80,7 @@ impl PathStyle {
         let (root, rest) = if self.windows {
             let bytes = path.as_bytes();
             if path.starts_with(r"\\") || path.starts_with("//") {
-                let mut parts = path[2..].splitn(3, |c: char| self.is_separator(c));
+                let mut parts = path.at(2..).splitn(3, |c: char| self.is_separator(c));
                 let server = parts.next().unwrap_or_default();
                 let share = parts.next().unwrap_or_default();
                 (
@@ -86,11 +88,11 @@ impl PathStyle {
                     parts.next().unwrap_or_default().to_owned(),
                 )
             } else if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-                let drive = path[..2].to_owned();
-                if path[2..].starts_with(['\\', '/']) {
-                    (Root::Absolute(drive), path[2..].to_owned())
+                let drive = path.at(..2).to_owned();
+                if path.at(2..).starts_with(['\\', '/']) {
+                    (Root::Absolute(drive), path.at(2..).to_owned())
                 } else {
-                    (Root::DriveRelative(drive), path[2..].to_owned())
+                    (Root::DriveRelative(drive), path.at(2..).to_owned())
                 }
             } else if path.starts_with(['\\', '/']) {
                 (Root::CurrentDrive, path.clone())
@@ -106,7 +108,7 @@ impl PathStyle {
             .split(|c: char| self.is_separator(c))
             .filter(|part| !part.is_empty())
             .map(str::to_owned)
-            .collect();
+            .collect_vec();
         (root, parts)
     }
 
@@ -193,8 +195,8 @@ impl PathStyle {
 
     pub(super) fn parent(self, path: &str) -> (&str, &str) {
         match path.rfind(|c: char| self.is_separator(c)) {
-            Some(0) => (&path[..1], &path[1..]),
-            Some(at) => (&path[..at], &path[at + 1..]),
+            Some(0) => (path.at(..1), path.at(1..)),
+            Some(at) => (path.at(..at), path.at(at + 1..)),
             None => (".", path),
         }
     }
@@ -206,7 +208,9 @@ impl PathStyle {
         let parts = self.split(&absolute).1;
         let cwd_parts = self.split(cwd).1;
         if self.is_inside(&absolute, cwd) && parts.len() > cwd_parts.len() {
-            return parts[cwd_parts.len()..].join(&self.separator().to_string());
+            return parts
+                .at(cwd_parts.len()..)
+                .join(&self.separator().to_string());
         }
         self.plain(&absolute)
     }
@@ -223,7 +227,7 @@ impl PathStyle {
         let resolved_cwd = host.canonical_path(cwd).ok();
         let cwd_ref = resolved_cwd.as_ref().map_or(cwd, weavon::ast::Text::as_str);
         let (folder, name) = self.parent(&absolute);
-        let resolved = match name {
+        let resolved = weavon::ast::match_name! { name,
             "" | "." | ".." => host.canonical_path(&absolute).ok().map(String::from),
             _ => host.canonical_path(folder).ok().map(|p| {
                 let dir = p.as_str().trim_end_matches(|c| self.is_separator(c));
@@ -247,12 +251,12 @@ fn drive_folder(drive: &str) -> String {
     std::path::absolute(drive)
         .ok()
         .and_then(|folder| folder.to_str().map(str::to_owned))
-        .unwrap_or_else(|| format!("{drive}\\"))
+        .unwrap_or_else(|| weavon::ast::join_text!(drive, "\\"))
 }
 
 /// Another system has no current folder for a drive, so a drive-relative
 /// path starts at the root of the drive.
 #[cfg(not(windows))]
 fn drive_folder(drive: &str) -> String {
-    format!("{drive}\\")
+    weavon::ast::join_text!(drive, "\\")
 }

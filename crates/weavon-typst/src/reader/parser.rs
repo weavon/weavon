@@ -1,3 +1,4 @@
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 mod keywords;
 
 use crate::CrateResult as Result;
@@ -46,7 +47,8 @@ pub(super) enum Kind<'a> {
     Set(Box<Expr<'a>>, Option<Box<Expr<'a>>>),
     Show(Option<Box<Expr<'a>>>, Box<Expr<'a>>),
     Include(Box<Expr<'a>>),
-    Import(Box<Expr<'a>>, Vec<&'a str>),
+    /// The source, the name of the module, and the path and the name of each item.
+    Import(Box<Expr<'a>>, Option<&'a str>, Vec<(Vec<&'a str>, &'a str)>),
     Break,
     Continue,
     Return(Option<Box<Expr<'a>>>),
@@ -63,15 +65,26 @@ pub(super) struct Arg<'a> {
     pub expr: Expr<'a>,
 }
 
-pub(super) fn parse<'a>(source: &'a str, name: &str, depth: usize) -> Result<Vec<Mark<'a>>> {
-    (Parser {
+/// Gives the marks of a source and their weight. The weight of plain markup is
+/// about the `Flow::weight` of its content. A comment outside an equation has no
+/// weight.
+pub(super) fn parse<'a>(
+    source: &'a str,
+    name: &str,
+    depth: usize,
+) -> Result<(Vec<Mark<'a>>, usize)> {
+    let mut parser = Parser {
         source,
         pos: 0,
+        last_item: 0,
+        last_item_line: 0,
         max_depth: depth,
-    }
-    .markup(None, depth)
-    .map_err(|error| with_source_name(weavon_core::Error::from(error), name)))
-    .map_err(Into::into)
+        weight: 0,
+    };
+    let marks = parser
+        .markup(None, depth)
+        .map_err(|error| with_source_name(weavon_core::Error::from(error), name))?;
+    Ok((marks, parser.weight))
 }
 
 pub(super) fn with_source_name(error: Error, name: &str) -> Error {
@@ -96,15 +109,24 @@ pub(super) fn error(source: &str, pos: usize, message: &str) -> Error {
 struct Parser<'a> {
     source: &'a str,
     pos: usize,
+    last_item: usize,
+    last_item_line: usize,
     max_depth: usize,
+    weight: usize,
 }
 
 impl<'a> Parser<'a> {
     fn tail(&self) -> &'a str {
         weavon_core::shared::str_from(self.source, self.pos)
     }
+    fn byte(&self) -> Option<u8> {
+        self.source.as_bytes().get(self.pos).copied()
+    }
     fn peek(&self) -> Option<char> {
-        self.tail().chars().next()
+        match self.byte()? {
+            byte if byte.is_ascii() => Some(char::from(byte)),
+            _ => self.tail().chars().next(),
+        }
     }
     fn step(&mut self) -> Option<char> {
         let c = self.peek()?;
@@ -112,23 +134,33 @@ impl<'a> Parser<'a> {
         Some(c)
     }
     fn take(&mut self, token: &str) -> bool {
-        if self.tail().starts_with(token) {
+        let found = (self.source.as_bytes().get(self.pos..))
+            .is_some_and(|tail| tail.starts_with(token.as_bytes()));
+        if found {
             self.pos += token.len();
-            true
-        } else {
-            false
         }
+        found
     }
     fn scan(&mut self, predicate: impl Fn(char) -> bool) -> &'a str {
         self.scan_dyn(&predicate)
     }
     #[inline(never)]
     fn scan_dyn(&mut self, predicate: &dyn Fn(char) -> bool) -> &'a str {
-        let start = self.pos;
-        while self.peek().is_some_and(predicate) {
-            self.step();
+        let tail = self.tail();
+        let len = tail.find(|c| !predicate(c)).unwrap_or(tail.len());
+        self.pos += len;
+        weavon_core::shared::str_to(tail, len)
+    }
+    /// Adds `nodes` marks or expressions and `bytes` of text. A node weighs as
+    /// much as a text item without its text in `Flow::weight`.
+    fn weigh(&mut self, nodes: usize, bytes: usize) {
+        self.weight = self.weight.saturating_add(nodes * 64 + bytes);
+    }
+    fn blanks(&mut self) {
+        let bytes = self.source.as_bytes();
+        while matches!(bytes.get(self.pos), Some(b' ' | b'\t')) {
+            self.pos += 1;
         }
-        weavon_core::shared::str_range(self.source, start, self.pos)
     }
     fn fail(&self, message: &str) -> Error {
         if self.pos == self.source.len() {
@@ -174,6 +206,9 @@ impl<'a> Parser<'a> {
     }
     fn whitespace(&mut self, lines: bool) -> Result<()> {
         loop {
+            if matches!(self.byte(), Some(b'!'..=b'.' | b'0'..=b'~')) {
+                return Ok(());
+            }
             self.scan(|c| c.is_whitespace() && (lines || c != '\n'));
             if !self.comment()? {
                 return Ok(());
@@ -181,7 +216,7 @@ impl<'a> Parser<'a> {
         }
     }
     fn word(&mut self) -> &'a str {
-        if self.peek().is_some_and(|c| c.is_alphabetic() || c == '_') {
+        if self.peek().is_some_and(|c| is_haskell_alpha(c) || c == '_') {
             self.scan(is_name)
         } else {
             ""
@@ -221,6 +256,7 @@ impl<'a> Parser<'a> {
             return Err(crate::BoxError::from(self.fail("Unclosed raw text.")));
         };
         self.pos += end + ticks.len();
+        self.weigh(0, end);
         let value = weavon_core::shared::str_range(self.source, start, start + end);
         if ticks.len() >= 3
             && let Some((lang, code)) = value.split_once('\n')
@@ -242,6 +278,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.step() {
                 Some('"') => {
+                    self.weigh(0, self.pos - start);
                     return Ok(weavon_core::shared::str_range(self.source, start, self.pos));
                 }
                 Some('\\') => {
@@ -258,6 +295,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.peek() {
                 Some('$') => {
+                    self.weigh(0, self.pos - start);
                     let math = weavon_core::shared::str_range(self.source, start, self.pos);
                     self.step();
                     return Ok(math);
@@ -285,7 +323,8 @@ impl<'a> Parser<'a> {
         let mut marks = Vec::new();
         let mut line_start = end.is_none() || end == Some(']');
         let mut had_leading_space = false;
-        let mut indent = 0;
+        // A line that holds only a comment is not a blank line.
+        let mut comment = false;
         while let Some(c) = self.peek() {
             if Some(c) == end || c == '\n' && end == Some('\r') || c == ']' && end == Some('\r') {
                 if end != Some('\r') {
@@ -301,9 +340,11 @@ impl<'a> Parser<'a> {
                 {
                     marks[0] = Mark::Space;
                 }
+                self.weigh(marks.len(), 0);
                 return Ok(marks);
             }
-            if self.comment()? {
+            if c == '/' && self.comment()? {
+                comment = true;
                 continue;
             }
             if c == '\n' || c == '\r' {
@@ -311,23 +352,31 @@ impl<'a> Parser<'a> {
                 if c == '\r' {
                     self.take("\n");
                 }
-                indent = self.scan(|c| c == ' ' || c == '\t').len();
+                let line = self.pos;
+                self.blanks();
+                let indent = self.pos - line;
                 if matches!(marks.last(), Some(Mark::Space)) {
                     marks.pop();
                 }
+                let blank = match marks.last() {
+                    Some(Mark::Break(_)) => !comment,
+                    last => matches!(last, Some(Mark::Paragraph(_))),
+                };
                 if matches!(marks.last(), Some(Mark::Break(_) | Mark::Paragraph(_))) {
                     marks.pop();
-                    marks.push(Mark::Paragraph(indent));
-                } else {
-                    marks.push(Mark::Break(indent));
                 }
+                marks.push(if blank {
+                    Mark::Paragraph(indent)
+                } else {
+                    Mark::Break(indent)
+                });
+                comment = false;
                 line_start = true;
                 continue;
             }
             if c == ' ' || c == '\t' {
-                let n = self.scan(|c| c == ' ' || c == '\t').len();
+                self.blanks();
                 if line_start {
-                    indent += n;
                     if end == Some(']') && marks.is_empty() {
                         had_leading_space = true;
                         marks.push(Mark::Space);
@@ -343,7 +392,7 @@ impl<'a> Parser<'a> {
             }
             if line_start
                 && matches!(c, '-' | '+' | '/' | '0'..='9')
-                && self.list_mark(c, &mut marks, indent, depth)?
+                && self.list_mark(c, &mut marks, depth)?
             {
                 line_start = false;
                 continue;
@@ -359,7 +408,7 @@ impl<'a> Parser<'a> {
                 '$' => Mark::Math(self.math()?, start),
                 '*' | '_'
                     if !weavon_core::shared::str_to(self.source, start)
-                        .ends_with(char::is_alphanumeric) =>
+                        .ends_with(is_haskell_alphanum) =>
                 {
                     self.step();
                     if self.tail().contains(c) {
@@ -410,9 +459,10 @@ impl<'a> Parser<'a> {
                         .scan(|c| !c.is_whitespace() && !matches!(c, '[' | ']' | '<' | '>' | '"'))
                         .trim_end_matches(['.', ',', ';', ')']);
                     self.pos = start + url.len();
+                    self.weigh(0, url.len());
                     Mark::Link(url)
                 }
-                _ => self.text_mark(start, end),
+                _ => self.text_mark(start),
             };
             marks.push(mark);
         }
@@ -421,6 +471,7 @@ impl<'a> Parser<'a> {
                 self.fail(&format!("Unclosed Typst markup. Expected {end:?}.")),
             ));
         }
+        self.weigh(marks.len(), 0);
         Ok(marks)
     }
 
@@ -428,7 +479,7 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         let level = self.scan(|c| c == '=').len();
         if self.take(" ") {
-            self.scan(|c| c == ' ' || c == '\t');
+            self.blanks();
             let mut title = self.markup(Some('\r'), depth - 1)?;
             let mut id = "";
             let mut separate = None;
@@ -442,7 +493,7 @@ impl<'a> Parser<'a> {
             } else {
                 let before = self.pos;
                 if self.take("\r\n") || self.take("\n") || self.take("\r") {
-                    self.scan(|c| c == ' ' || c == '\t');
+                    self.blanks();
                     if let Some(label) = self.label() {
                         id = label;
                     } else {
@@ -463,14 +514,15 @@ impl<'a> Parser<'a> {
         Ok(false)
     }
 
-    fn list_mark(
-        &mut self,
-        c: char,
-        marks: &mut Vec<Mark<'a>>,
-        indent: usize,
-        depth: usize,
-    ) -> Result<bool> {
+    fn list_mark(&mut self, c: char, marks: &mut Vec<Mark<'a>>, depth: usize) -> Result<bool> {
         let start = self.pos;
+        let since = weavon_core::shared::str_range(self.source, self.last_item, start);
+        if let Some(at) = since.rfind('\n') {
+            self.last_item_line = self.last_item + at + 1;
+        }
+        self.last_item = start;
+        // The next lines of the item start after this column.
+        let indent = start - self.last_item_line;
         let marker = if c.is_ascii_digit() {
             self.scan(|c| c.is_ascii_digit());
             if self.take(".") {
@@ -488,7 +540,7 @@ impl<'a> Parser<'a> {
             }
             if marker == "/" {
                 let term = self.markup(Some(':'), depth - 1)?;
-                self.scan(|c| c == ' ' || c == '\t');
+                self.blanks();
                 let desc = self.markup(Some('\r'), depth - 1)?;
                 marks.push(Mark::Term(indent, term, desc));
             } else {
@@ -543,16 +595,18 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn text_mark(&mut self, start: usize, end: Option<char>) -> Mark<'a> {
+    fn text_mark(&mut self, start: usize) -> Mark<'a> {
         self.step();
-        self.scan(|c| {
-            !c.is_whitespace()
-                && !matches!(
+        let tail = self.tail();
+        self.pos += tail
+            .find(|c: char| {
+                matches!(
                     c,
                     '#' | '`' | '$' | '*' | '_' | '<' | '@' | '\\' | '/' | ']' | ':' | '('
-                )
-                && Some(c) != end
-        });
+                ) || c.is_whitespace()
+            })
+            .unwrap_or(tail.len());
+        self.weigh(0, self.pos - start);
         Mark::Text(weavon_core::shared::str_range(self.source, start, self.pos))
     }
 
@@ -562,6 +616,7 @@ impl<'a> Parser<'a> {
                 self.fail("The Typst expression is nested too deeply."),
             ));
         }
+        self.weigh(1, 0);
         let start = self.pos;
         let kind = self.atom(depth - 1)?;
         let mut left = Expr {
@@ -694,6 +749,9 @@ impl<'a> Parser<'a> {
     }
 
     fn operator(&mut self) -> Option<(&'a str, u8)> {
+        if matches!(self.byte(), Some(b',' | b')' | b']' | b'}' | b'\n')) {
+            return None;
+        }
         for (op, precedence) in [
             ("==", 4),
             ("!=", 4),
@@ -719,7 +777,7 @@ impl<'a> Parser<'a> {
         for (word, binding) in [("or", 2), ("and", 3), ("in", 4), ("not", 4)] {
             if self.keyword(word) {
                 if word == "not" {
-                    self.scan(|c| c == ' ' || c == '\t');
+                    self.blanks();
                     if !self.keyword("in") {
                         self.pos = start;
                         return None;
@@ -743,7 +801,11 @@ impl<'a> Parser<'a> {
         while !self.take(")") {
             let spread = self.take("..");
             let start = self.pos;
-            let name = self.word();
+            let name = if self.peek() == Some('"') {
+                self.string()?
+            } else {
+                self.word()
+            };
             self.whitespace(false)?;
             let name = if !name.is_empty() && self.take(":") {
                 Some(name)
@@ -873,7 +935,12 @@ impl<'a> Parser<'a> {
                     self.step();
                     self.scan(|c| c.is_ascii_digit());
                 }
-                self.scan(|c| c.is_ascii_alphabetic() || c == '%');
+                self.scan(|c| c.is_ascii_alphanumeric() || c == '%');
+                let number = weavon_core::shared::str_range(self.source, pos, self.pos);
+                if number.ends_with('e') && self.tail().starts_with(['+', '-']) {
+                    self.step();
+                    self.scan(|c| c.is_ascii_digit());
+                }
                 Kind::Literal(weavon_core::shared::str_range(self.source, pos, self.pos))
             }
             _ => return self.keyword_expr(depth),
@@ -882,8 +949,8 @@ impl<'a> Parser<'a> {
 }
 
 fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-')
+    is_haskell_alphanum(c) || matches!(c, '_' | '-')
 }
 fn is_label(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')
+    is_haskell_alphanum(c) || matches!(c, '_' | '-' | ':' | '.')
 }

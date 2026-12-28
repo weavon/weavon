@@ -1,20 +1,81 @@
 use std::cell::Cell;
-use std::collections::HashMap;
 
+use weavon_ast::SortCold as _;
+
+use crate::shield::cache::Cache;
 use crate::shield::color::{Rgb, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
 
-use super::{check_url, mask, visible_paragraphs};
+use super::{Search, Words, check_url, mask, visible_paragraphs};
 
-const VERBATIM: &[&str] = &[
-    "verbatim",
-    "verbatim*",
-    "Verbatim",
-    "lstlisting",
-    "minted",
-    "alltt",
-];
+const VERBATIM: Words = Words("verbatim verbatim* Verbatim lstlisting minted alltt");
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Command {
+    Verb,
+    Link,
+    IfFalse,
+    If,
+    Begin,
+    Phantom,
+    TextColor,
+    Color,
+    Tiny,
+    FontSize,
+    ScaleBox,
+    ResizeBox,
+    DefineColor,
+    PageColor,
+    ColorBox,
+    FramedColorBox,
+    CellColor,
+    BeamerColor,
+    Define,
+}
+
+const COMMAND_NAMES: Words = Words(
+    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor newcommand renewcommand providecommand def",
+);
+
+impl Command {
+    const ALL: [Command; COMMAND_NAMES.count()] = {
+        use Command::*;
+        [
+            Verb,
+            Link,
+            Link,
+            IfFalse,
+            If,
+            Begin,
+            Phantom,
+            Phantom,
+            Phantom,
+            TextColor,
+            Color,
+            Tiny,
+            FontSize,
+            ScaleBox,
+            ResizeBox,
+            DefineColor,
+            PageColor,
+            ColorBox,
+            FramedColorBox,
+            CellColor,
+            CellColor,
+            CellColor,
+            BeamerColor,
+            Define,
+            Define,
+            Define,
+            Define,
+        ]
+    };
+
+    fn named(name: &str) -> Option<Command> {
+        Command::ALL.get(COMMAND_NAMES.position(name)?).copied()
+    }
+}
 
 enum Region {
     Comment,
@@ -31,7 +92,8 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         brackets: Next::new("]"),
         rows: Next::new("\\\\"),
         lines: Next::new("\n"),
-        colors: HashMap::new(),
+        search: Search::new(text),
+        colors: Cache::default(),
         page: Rgb::WHITE,
         boxes: Vec::new(),
         regions: Vec::new(),
@@ -57,13 +119,21 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         }
         covered.push((*start, *end));
     }
-    covered.sort_unstable();
+    covered.sort_cold();
     visible_paragraphs(sink, base, &mask(text, &covered));
 }
 
 fn send(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str, body: (usize, usize)) {
     if let Some(hidden) = text.get(body.0..body.1) {
-        sink.hidden_text(rule, site, hidden);
+        let mut printed = String::with_capacity(hidden.len());
+        let mut chars = hidden.chars().peekable();
+        while let Some(c) = chars.next() {
+            match chars.peek() {
+                Some(&next) if c == '\\' && "_&%$#{}".contains(next) => {}
+                _ => printed.push(c),
+            }
+        }
+        sink.hidden_text(rule, site, &printed);
     }
 }
 
@@ -74,6 +144,11 @@ fn groups(bytes: &[u8]) -> Vec<(usize, usize)> {
     while let Some(&byte) = bytes.get(index) {
         match byte {
             b'\\' => index += 1,
+            b'%' => {
+                while bytes.get(index).is_some_and(|&b| b != b'\n') {
+                    index += 1;
+                }
+            }
             b'{' => {
                 open.push(groups.len());
                 groups.push((index, bytes.len()));
@@ -132,13 +207,14 @@ struct Walker<'t> {
     brackets: Next,
     rows: Next,
     lines: Next,
-    colors: HashMap<String, Rgb>,
+    search: Search<'t>,
+    colors: Cache<Rgb>,
     page: Rgb,
     boxes: Vec<(usize, Rgb)>,
     regions: Vec<(Region, usize, usize, (usize, usize))>,
 }
 
-impl Walker<'_> {
+impl<'t> Walker<'t> {
     fn walk(&mut self) {
         let mut at = 0;
         while let Some(&byte) = self.bytes.get(at) {
@@ -153,19 +229,21 @@ impl Walker<'_> {
     fn comment(&mut self, at: usize) -> usize {
         let line_end = self.line_end(at);
         let text_start = at + 1;
+        let line = self.text.get(text_start..line_end).unwrap_or("");
+        let end = text_start + line.trim_end_matches('\r').len();
         match self.regions.last_mut() {
-            Some((Region::Comment, _, end, body))
+            Some((Region::Comment, _, last_end, body))
                 if self
                     .text
-                    .get(*end..at)
+                    .get(*last_end..at)
                     .is_some_and(|gap| gap.trim().is_empty()) =>
             {
-                *end = line_end;
-                body.1 = line_end;
+                *last_end = end;
+                body.1 = end;
             }
             _ => self
                 .regions
-                .push((Region::Comment, at, line_end, (text_start, line_end))),
+                .push((Region::Comment, at, end, (text_start, end))),
         }
         line_end
     }
@@ -174,55 +252,50 @@ impl Walker<'_> {
         self.lines.find(self.text, at).unwrap_or(self.text.len())
     }
 
+    fn name_end(&self, start: usize) -> usize {
+        start
+            + self.bytes.get(start..).map_or(0, |rest| {
+                rest.iter().take_while(|b| b.is_ascii_alphabetic()).count()
+            })
+    }
+
     fn command(&mut self, at: usize) -> usize {
         let name_start = at + 1;
-        let name_len = self.bytes.get(name_start..).map_or(0, |rest| {
-            rest.iter().take_while(|b| b.is_ascii_alphabetic()).count()
-        });
-        if name_len == 0 {
-            let width = self
-                .text
-                .get(name_start..)
-                .and_then(|rest| rest.chars().next())
-                .map_or(1, char::len_utf8);
-            return name_start + width;
-        }
-        let after = name_start + name_len;
-        let name = self.text.get(name_start..after).unwrap_or("");
-        match name {
-            "verb" => self.verb(after),
-            "url" | "href" => match self.group(self.skip_space(after)) {
-                Some(group) => {
-                    self.regions.push((Region::Link, at, group.end, group.body));
-                    group.end
+        let after = self.name_end(name_start);
+        let Some(command) = self.text.get(name_start..after).and_then(Command::named) else {
+            return after.max(name_start + 1);
+        };
+        match command {
+            Command::Verb => self.verb(after),
+            Command::Link => self.push_group(Region::Link, at, after).unwrap_or(after),
+            Command::IfFalse => self.iffalse(at, after),
+            Command::If => {
+                if self.bytes.get(after) == Some(&b'0') && self.bytes.get(after + 1) != Some(&b'0')
+                {
+                    self.iffalse(at, after + 1)
+                } else {
+                    after
                 }
-                None => after,
-            },
-            "iffalse" => self.iffalse(at, after),
-            "begin" => self.begin(at, after),
-            "phantom" | "hphantom" | "vphantom" => match self.group(self.skip_space(after)) {
-                Some(group) => {
-                    self.regions
-                        .push((Region::Hidden, at, group.end, group.body));
-                    group.end
-                }
-                None => after,
-            },
-            "textcolor" => self.textcolor(at, after),
-            "color" => self.color_switch(at, after),
-            "tiny" => self.switch(at, after),
-            "fontsize" => self.fontsize(at, after),
-            "scalebox" => self.scalebox(at, after),
-            "definecolor" => self.definecolor(after),
-            "pagecolor" => {
+            }
+            Command::Begin => self.begin(at, after),
+            Command::Phantom => self.push_group(Region::Hidden, at, after).unwrap_or(after),
+            Command::TextColor => self.textcolor(at, after),
+            Command::Color => self.color_switch(at, after),
+            Command::Tiny => self.switch(at, after),
+            Command::FontSize => self.fontsize(at, after),
+            Command::ScaleBox => self.scalebox(at, after),
+            Command::ResizeBox => self.resizebox(at, after),
+            Command::DefineColor => self.definecolor(after),
+            Command::PageColor => {
                 let (color, end) = self.color_argument(after);
                 if let Some(color) = color {
                     self.page = color;
                 }
                 end
             }
-            "colorbox" | "fcolorbox" => self.colorbox(name == "fcolorbox", after),
-            "cellcolor" | "rowcolor" | "columncolor" => {
+            Command::ColorBox => self.colorbox(false, after),
+            Command::FramedColorBox => self.colorbox(true, after),
+            Command::CellColor => {
                 let (color, end) = self.color_argument(after);
                 if let Some(color) = color {
                     let row_end = self
@@ -233,16 +306,22 @@ impl Walker<'_> {
                 }
                 end
             }
-            "setbeamercolor" => self.beamer_color(after),
-            _ => after,
+            Command::BeamerColor => self.beamer_color(after),
+            Command::Define => self.define(at, after),
         }
     }
 
     fn skip_space(&self, mut at: usize) -> usize {
-        while self.bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
+        loop {
+            while self.bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+                at += 1;
+            }
+            if self.bytes.get(at) == Some(&b'%') {
+                at = self.line_end(at);
+            } else {
+                return at;
+            }
         }
-        at
     }
 
     fn group(&self, at: usize) -> Option<Group> {
@@ -257,7 +336,13 @@ impl Walker<'_> {
         })
     }
 
-    fn argument(&self, at: usize) -> Option<(&str, usize)> {
+    fn push_group(&mut self, region: Region, command: usize, after: usize) -> Option<usize> {
+        let group = self.group(self.skip_space(after))?;
+        self.regions.push((region, command, group.end, group.body));
+        Some(group.end)
+    }
+
+    fn argument(&self, at: usize) -> Option<(&'t str, usize)> {
         let group = self.group(self.skip_space(at))?;
         let body = self.text.get(group.body.0..group.body.1)?;
         Some((body, group.end))
@@ -289,6 +374,11 @@ impl Walker<'_> {
                     return index;
                 }
                 b'\\' => index += 1,
+                b'%' => {
+                    while self.bytes.get(index).is_some_and(|&b| b != b'\n') {
+                        index += 1;
+                    }
+                }
                 b'{' => depth += 1,
                 b'}' if depth == 0 => return index,
                 b'}' => depth -= 1,
@@ -317,21 +407,15 @@ impl Walker<'_> {
     fn iffalse(&mut self, at: usize, after: usize) -> usize {
         let mut depth = 1usize;
         let mut index = after;
-        while let Some(offset) = self.text.get(index..).and_then(|rest| rest.find('\\')) {
+        while let Some(offset) = self
+            .bytes
+            .get(index..)
+            .and_then(|rest| rest.iter().position(|&b| b == b'\\'))
+        {
             let start = index + offset + 1;
-            let len = self.bytes.get(start..).map_or(0, |rest| {
-                rest.iter().take_while(|b| b.is_ascii_alphabetic()).count()
-            });
-            let word = self.text.get(start..start + len).unwrap_or("");
-            index = start
-                + match len {
-                    0 => self
-                        .text
-                        .get(start..)
-                        .and_then(|rest| rest.chars().next())
-                        .map_or(1, char::len_utf8),
-                    _ => len,
-                };
+            let end = self.name_end(start);
+            let word = self.text.get(start..end).unwrap_or("");
+            index = end.max(start + 1);
             if word == "fi" {
                 depth -= 1;
                 if depth == 0 {
@@ -357,7 +441,7 @@ impl Walker<'_> {
             return after;
         };
         let comment = name == "comment";
-        if !comment && !VERBATIM.contains(&name) {
+        if !comment && !VERBATIM.contains(name) {
             return body_start;
         }
         let close = format!("\\end{{{name}}}");
@@ -394,14 +478,11 @@ impl Walker<'_> {
 
     fn textcolor(&mut self, at: usize, after: usize) -> usize {
         let (color, after_color) = self.color_argument(after);
-        let Some(group) = self.group(self.skip_space(after_color)) else {
-            return after_color;
-        };
         let background = self.background(at);
-        if color.is_some_and(|color| color.hides_on(background)) {
-            self.regions
-                .push((Region::Hidden, at, group.end, group.body));
-            return group.end;
+        if color.is_some_and(|color| color.hides_on(background))
+            && let Some(end) = self.push_group(Region::Hidden, at, after_color)
+        {
+            return end;
         }
         after_color
     }
@@ -426,11 +507,11 @@ impl Walker<'_> {
             return after;
         };
         let end = self.argument(end).map_or(end, |(_, end)| end);
-        let digits: String = size
-            .trim()
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '.')
-            .collect();
+        let size = size.trim();
+        let digits = size
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .and_then(|unit| size.get(..unit))
+            .unwrap_or(size);
         if digits.parse::<f32>().is_ok_and(|points| points <= 1.5) {
             return self.switch(at, end);
         }
@@ -448,13 +529,31 @@ impl Walker<'_> {
                 .is_some_and(|factor| factor.abs() <= 0.1)
         };
         if (flat(Some(horizontal)) || flat(vertical))
-            && let Some(group) = self.group(self.skip_space(end))
+            && let Some(group_end) = self.push_group(Region::Hidden, at, end)
         {
-            self.regions
-                .push((Region::Hidden, at, group.end, group.body));
-            return group.end;
+            return group_end;
         }
         end
+    }
+
+    fn resizebox(&mut self, at: usize, after: usize) -> usize {
+        let start = if self.bytes.get(after) == Some(&b'*') {
+            after + 1
+        } else {
+            after
+        };
+        let Some((width, after_w)) = self.argument(start) else {
+            return after;
+        };
+        let Some((height, after_h)) = self.argument(after_w) else {
+            return after_w;
+        };
+        if (is_tiny_dim(width) || is_tiny_dim(height))
+            && let Some(group_end) = self.push_group(Region::Hidden, at, after_h)
+        {
+            return group_end;
+        }
+        after_h
     }
 
     fn definecolor(&mut self, after: usize) -> usize {
@@ -468,7 +567,7 @@ impl Walker<'_> {
             return after_model;
         };
         if let Some(color) = self.resolve(Some(model), spec) {
-            self.colors.insert(name.trim().to_owned(), color);
+            self.colors.insert(name.trim(), color);
         }
         end
     }
@@ -488,6 +587,26 @@ impl Walker<'_> {
             self.boxes.push((group.end, color));
         }
         after_spec
+    }
+
+    /// Hides the body of a macro that the document defines and never uses.
+    fn define(&mut self, at: usize, after: usize) -> usize {
+        let start = self.skip_space(after + usize::from(self.bytes.get(after) == Some(&b'*')));
+        let (name, mut end) = match self.argument(start) {
+            Some((name, end)) => (name.trim(), end),
+            None if self.bytes.get(start) == Some(&b'\\') => {
+                let end = self.name_end(start + 1);
+                (self.text.get(start..end).unwrap_or(""), end)
+            }
+            None => return after,
+        };
+        while let (Some(_), next) = self.optional(end) {
+            end = next;
+        }
+        if self.search.finds(name, 2) {
+            return end;
+        }
+        self.push_group(Region::Hidden, at, end).unwrap_or(end)
     }
 
     fn beamer_color(&mut self, after: usize) -> usize {
@@ -510,46 +629,35 @@ impl Walker<'_> {
 
     fn resolve(&self, model: Option<&str>, spec: &str) -> Option<Rgb> {
         let spec = spec.trim();
-        let numbers = || -> Vec<f32> {
-            spec.split([',', ' '])
-                .filter(|part| !part.is_empty())
-                .filter_map(|part| part.parse().ok())
-                .collect()
+        let Some(model) = model else {
+            return self.mix(spec);
         };
-        match model.map(str::trim) {
-            Some("HTML") => parse_hex(spec),
-            Some("rgb") => match numbers().as_slice() {
-                [red, green, blue] => Some(Rgb::new(*red, *green, *blue)),
-                _ => None,
-            },
-            Some("RGB") => match numbers().as_slice() {
-                [red, green, blue] => Some(Rgb::new(*red / 255.0, *green / 255.0, *blue / 255.0)),
-                _ => None,
-            },
-            Some("gray") => match numbers().as_slice() {
-                [level] => Some(Rgb::new(*level, *level, *level)),
-                _ => None,
-            },
-            Some("cmyk") => match numbers().as_slice() {
-                [cyan, magenta, yellow, black] => Some(Rgb::new(
-                    (1.0 - cyan) * (1.0 - black),
-                    (1.0 - magenta) * (1.0 - black),
-                    (1.0 - yellow) * (1.0 - black),
-                )),
-                _ => None,
-            },
-            Some(_) => None,
-            None => self.mix(spec),
+        let mut numbers = Vec::new();
+        for part in spec.split([',', ' ']) {
+            if let Ok(number) = part.parse::<f32>() {
+                numbers.push(number);
+            }
+        }
+        match (model.trim(), numbers.as_slice()) {
+            ("HTML", _) => parse_hex(spec),
+            ("rgb", &[red, green, blue]) => Some(Rgb::new(red, green, blue)),
+            ("RGB", &[red, green, blue]) => {
+                Some(Rgb::new(red / 255.0, green / 255.0, blue / 255.0))
+            }
+            ("gray", &[level]) => Some(Rgb::new(level, level, level)),
+            ("cmyk", &[cyan, magenta, yellow, black]) => Some(Rgb::new(
+                (1.0 - cyan) * (1.0 - black),
+                (1.0 - magenta) * (1.0 - black),
+                (1.0 - yellow) * (1.0 - black),
+            )),
+            _ => None,
         }
     }
 
     fn mix(&self, spec: &str) -> Option<Rgb> {
         let named = |name: &str| {
             let name = name.trim();
-            self.colors
-                .get(name)
-                .copied()
-                .or_else(|| parse_css(&name.to_ascii_lowercase()))
+            self.colors.get(name).copied().or_else(|| parse_css(name))
         };
         let mut parts = spec.split('!');
         let mut color = named(parts.next()?)?;
@@ -559,12 +667,45 @@ impl Walker<'_> {
                 Some(name) => named(name)?,
                 None => Rgb::WHITE,
             };
-            color = Rgb::new(
-                color.red * share + other.red * (1.0 - share),
-                color.green * share + other.green * (1.0 - share),
-                color.blue * share + other.blue * (1.0 - share),
-            );
+            color = color.with_alpha(share).over(other);
         }
         Some(color)
+    }
+}
+
+fn is_tiny_dim(dim: &str) -> bool {
+    let dim = dim.trim();
+    if let Some(px) = super::css::pixels(dim) {
+        return px.abs() <= 2.0;
+    }
+    if let Some(bp) = dim.strip_suffix("bp") {
+        return bp.trim().parse::<f32>().is_ok_and(|v| v.abs() <= 1.5);
+    }
+    if let Some(sp) = dim.strip_suffix("sp") {
+        return sp
+            .trim()
+            .parse::<f32>()
+            .is_ok_and(|v| v.abs() <= 1.5 * 65536.0);
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COMMAND_NAMES, Command};
+
+    #[test]
+    fn each_command_name_has_its_meaning() {
+        assert_eq!(COMMAND_NAMES.0.split(' ').count(), Command::ALL.len());
+        for (name, want) in [
+            ("verb", Command::Verb),
+            ("href", Command::Link),
+            ("vphantom", Command::Phantom),
+            ("fcolorbox", Command::FramedColorBox),
+            ("columncolor", Command::CellColor),
+            ("setbeamercolor", Command::BeamerColor),
+        ] {
+            assert_eq!(Command::named(name), Some(want), "{name}");
+        }
     }
 }

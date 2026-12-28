@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use weavon_ast::slicing::SliceExt as _;
+
 const MAX_PATTERN_CHARS: usize = 1024;
 const MAX_PROGRAM: usize = 4096;
 const MAX_REPEAT: u32 = 256;
@@ -42,7 +44,6 @@ impl Class {
     }
 }
 
-#[derive(Debug, Clone)]
 enum Node {
     Char(char),
     Any,
@@ -74,10 +75,9 @@ impl Pattern {
         if parser.at != chars.len() {
             return Err("the pattern has an unmatched `)`");
         }
-        let unanchored = strip_anchors(node.clone());
         Ok(Pattern {
-            program: compile(&node)?,
-            unanchored: compile(&unanchored)?,
+            program: compile(std::slice::from_ref(&node))?,
+            unanchored: compile(strip_anchors(&node))?,
         })
     }
 
@@ -93,12 +93,13 @@ impl Pattern {
             let Some(range) = find(&self.unanchored, text, from) else {
                 break;
             };
-            let next = text[range.start..]
+            let next = text
+                .at(range.start..)
                 .chars()
                 .next()
                 .map_or(text.len(), |c| range.start + c.len_utf8());
-            let alone = !text[..range.start].ends_with(char::is_alphanumeric)
-                && !text[range.end..].starts_with(char::is_alphanumeric);
+            let alone = !text.at(..range.start).ends_with(char::is_alphanumeric)
+                && !text.at(range.end..).starts_with(char::is_alphanumeric);
             if alone && !range.is_empty() && self.is_match(&text[range.clone()]) {
                 from = range.end;
                 found.push(range);
@@ -113,20 +114,18 @@ impl Pattern {
     }
 }
 
-fn strip_anchors(node: Node) -> Node {
-    match node {
-        Node::Concat(mut nodes) => {
-            if matches!(nodes.first(), Some(Node::Start)) {
-                nodes.remove(0);
-            }
-            if matches!(nodes.last(), Some(Node::End)) {
-                nodes.pop();
-            }
-            Node::Concat(nodes)
-        }
-        Node::Start | Node::End => Node::Concat(Vec::new()),
-        other => other,
+fn strip_anchors(node: &Node) -> &[Node] {
+    let mut nodes = match node {
+        Node::Concat(nodes) => nodes,
+        other => std::slice::from_ref(other),
+    };
+    if let [Node::Start, rest @ ..] = nodes {
+        nodes = rest;
     }
+    if let [rest @ .., Node::End] = nodes {
+        nodes = rest;
+    }
+    nodes
 }
 
 struct Parser<'a> {
@@ -358,9 +357,11 @@ impl Parser<'_> {
     }
 }
 
-fn compile(node: &Node) -> Result<Vec<Inst>, &'static str> {
+fn compile(nodes: &[Node]) -> Result<Vec<Inst>, &'static str> {
     let mut program = Vec::new();
-    emit(node, &mut program)?;
+    for node in nodes {
+        emit(node, &mut program)?;
+    }
     program.push(Inst::Match);
     Ok(program)
 }
@@ -481,9 +482,9 @@ fn find(program: &[Inst], text: &str, from: usize) -> Option<Range<usize>> {
     let mut best: Option<Range<usize>> = None;
     let mut at = from;
     let mut generation = 0;
-    let mut before = text[..from].chars().next_back();
+    let mut before = text.at(..from).chars().next_back();
     loop {
-        let after = text[at..].chars().next();
+        let after = text.at(at..).chars().next();
         let around = (before, after, at == 0, at == text.len());
         if best.is_none() {
             add(program, &mut current, generation, 0, at, around);
@@ -515,7 +516,7 @@ fn find(program: &[Inst], text: &str, from: usize) -> Option<Range<usize>> {
             };
             if advance && let Some(c) = after {
                 let end = at + c.len_utf8();
-                let next_after = text[end..].chars().next();
+                let next_after = text.at(end..).chars().next();
                 let around = (Some(c), next_after, false, end == text.len());
                 add(program, &mut next, generation, pc + 1, start, around);
             }

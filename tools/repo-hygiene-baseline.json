@@ -10,10 +10,10 @@
         "count": 1,
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
       },
-      "site/data/benchmarks-0.3.1.json": {
+      "site/data/benchmarks-0.3.3.json": {
         "count": 1,
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)",
-        "moved_from": "site/data/benchmarks-0.3.0.json"
+        "moved_from": "site/data/benchmarks-0.3.2.json"
       },
       "site/faster-pandoc.html": {
         "count": 1,
@@ -61,12 +61,7 @@
       }
     },
     "local-paths": {},
-    "doc-paths": {
-      "tools/compat/README.md": {
-        "count": 1,
-        "reason": "I-DOCS-01: the README names the scorecard folder spec/proof, which does not exist yet"
-      }
-    }
+    "doc-paths": {}
   },
   "counts": {
     "file-lines": {
@@ -507,12 +502,6 @@
         "reason": "a file name extension, not a format name"
       },
       {
-        "path": "crates/weavon-highlight/src/xml.rs",
-        "fn": "namespace",
-        "name": "xml",
-        "reason": "the reserved XML namespace prefix xml, not a format name"
-      },
-      {
         "path": "crates/weavon-html-reader-cold/src/readability.rs",
         "fn": "bonus",
         "name": "html",
@@ -525,28 +514,10 @@
         "reason": "the HTML element html, not a format name"
       },
       {
-        "path": "crates/weavon-html-reader/src/parse.rs",
-        "fn": "closes",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-html-reader/src/parse.rs",
-        "fn": "is_html_block_tag",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-html-reader/src/parse/blocks.rs",
-        "fn": "block_element",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-html-reader/src/parse/blocks.rs",
-        "fn": "block_untracked",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
+        "path": "crates/weavon-archive/src/mathml.rs",
+        "fn": "is_supported",
+        "name": "ms",
+        "reason": "the MathML element ms, not a format name"
       },
       {
         "path": "crates/weavon-html/examples/runner.rs",
@@ -717,18 +688,6 @@
         "reason": "the POD command =pod, not a format name"
       },
       {
-        "path": "crates/weavon-rtf/src/reader.rs",
-        "fn": "control",
-        "name": "ansi",
-        "reason": "an RTF control word, not a format name"
-      },
-      {
-        "path": "crates/weavon-rtf/src/reader.rs",
-        "fn": "control",
-        "name": "plain",
-        "reason": "an RTF control word, not a format name"
-      },
-      {
         "path": "crates/weavon-server/src/convert.rs",
         "fn": "configure_highlighting",
         "name": "haddock",
@@ -757,12 +716,6 @@
         "fn": "validate_ignored",
         "name": "json",
         "reason": "the filter type json, not a format name"
-      },
-      {
-        "path": "crates/weavon-server/src/params.rs",
-        "fn": "validate_ignored",
-        "name": "native",
-        "reason": "the line ending native of --eol, not a format name"
       },
       {
         "path": "crates/weavon-server/src/preview.rs",
@@ -883,18 +836,6 @@
         "fn": "is_literal_tag",
         "name": "latex",
         "reason": "a wiki tag name, not a format name"
-      },
-      {
-        "path": "crates/weavon/src/cache.rs",
-        "fn": "get_or_parse_bibliography",
-        "name": "bibtex",
-        "reason": "a file name extension, not a format name"
-      },
-      {
-        "path": "crates/weavon/src/cache.rs",
-        "fn": "get_or_parse_bibliography",
-        "name": "ris",
-        "reason": "a file name extension, not a format name"
       },
       {
         "path": "crates/weavon/src/charts/data.rs",

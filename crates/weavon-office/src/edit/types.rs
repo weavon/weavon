@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use weavon_core::Limits;
-use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry, DiagnosticFix};
 use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::{Receipt, Sha256Digest};
+use weavon_core::{Diagnostic, DiagnosticEntry, DiagnosticFix};
 
 use crate::charts::{ChartError, ChartErrorKind};
+use crate::texts;
 
 /// The version of the block division that numbers the blocks `pN/bM` of a
 /// PPTX file in an edit. It is the `segmentation_version` of the revisions
@@ -212,7 +213,10 @@ impl EditErrorKind {
 /// Why an edit returned no bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct EditError {
+pub struct EditError(Box<ErrorParts>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ErrorParts {
     kind: EditErrorKind,
     message: String,
     loc: Option<Loc>,
@@ -220,78 +224,84 @@ pub struct EditError {
 }
 
 impl EditError {
-    pub(super) fn new(kind: EditErrorKind, message: impl Into<String>) -> Self {
-        EditError {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn new(kind: EditErrorKind, message: String) -> Self {
+        EditError(Box::new(ErrorParts {
             kind,
-            message: message.into(),
+            message,
             loc: None,
             secondary: Vec::new(),
-        }
+        }))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn said(kind: EditErrorKind, id: u16, values: &[&dyn fmt::Display]) -> Self {
+        EditError::new(kind, texts::said(id, values))
     }
 
     pub(super) fn at(mut self, locator: Locator) -> Self {
-        self.loc = Some(Loc::Locator(locator));
+        self.0.loc = Some(Loc::Locator(locator));
         self
     }
 
-    pub(super) fn with_secondary(mut self, locator: Locator, label: impl Into<String>) -> Self {
-        self.secondary.push((Loc::Locator(locator), label.into()));
+    pub(super) fn with_secondary(mut self, locator: Locator, label: String) -> Self {
+        self.0.secondary.push((Loc::Locator(locator), label));
         self
     }
 
-    pub(super) fn in_output(self) -> Self {
-        EditError {
-            kind: EditErrorKind::VerifyFailed,
-            ..self
-        }
+    pub(super) fn in_output(mut self) -> Self {
+        self.0.kind = EditErrorKind::VerifyFailed;
+        self
     }
 
     pub(super) fn in_source(mut self, source_id: &str) -> Self {
-        if self.loc.is_none() {
-            self.loc = PlainPath::new(source_id).map(Loc::Path);
+        if self.0.loc.is_none() {
+            self.0.loc = PlainPath::new(source_id).map(Loc::Path);
         }
         self
     }
 
     /// Returns the kind.
     pub fn kind(&self) -> EditErrorKind {
-        self.kind
+        self.0.kind
     }
 
     /// Returns the stable code of the kind.
     pub fn code(&self) -> &'static str {
-        self.kind.code()
+        self.0.kind.code()
     }
 
     /// Returns the text for a person.
     pub fn message(&self) -> &str {
-        &self.message
+        &self.0.message
     }
 
     /// Returns the part of the input that the error is about. It is a
     /// locator, or the path of the source for an error about the whole file.
     pub fn loc(&self) -> Option<&Loc> {
-        self.loc.as_ref()
+        self.0.loc.as_ref()
     }
 
     /// Returns the other parts of the input that the error names, each with
     /// a label. For `E_AMBIGUOUS_LOCATOR`, these are the parts that the
     /// locator or the name can select.
     pub fn secondary(&self) -> &[(Loc, String)] {
-        &self.secondary
+        &self.0.secondary
     }
 
     /// Returns the diagnostic of the error, with `loc`, the secondary parts
     /// and, for a stale input, the fix.
     pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
-        let mut entry = DiagnosticEntry::from(Diagnostic::error(self.code(), &self.message));
-        if let Some(loc) = &self.loc {
+        let mut entry = DiagnosticEntry::from(Diagnostic::error(self.code(), &self.0.message));
+        if let Some(loc) = &self.0.loc {
             entry = entry.with_loc(loc.clone());
         }
-        for (loc, label) in &self.secondary {
+        for (loc, label) in &self.0.secondary {
             entry = entry.with_secondary_loc(loc.clone(), label.clone());
         }
-        if self.kind == EditErrorKind::Stale {
+        if self.0.kind == EditErrorKind::Stale {
             entry = entry.with_fix(DiagnosticFix::new(
                 "Read the file again, then send the edit with its current SHA-256.",
             ));
@@ -302,7 +312,7 @@ impl EditError {
 
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.code(), self.message)
+        write!(f, "{}: {}", self.code(), self.0.message)
     }
 }
 
@@ -315,7 +325,7 @@ impl From<ChartError> for EditError {
             ChartErrorKind::InvalidValue => EditErrorKind::InvalidValue,
             ChartErrorKind::Limit => EditErrorKind::Limit,
         };
-        EditError::new(kind, error.message())
+        EditError::new(kind, error.message().to_owned())
     }
 }
 
@@ -348,33 +358,10 @@ impl Budget {
     }
 
     pub(super) fn exceeded(&self) -> EditError {
-        limit(format!(
+        edit_err!(
+            Limit,
             "The edit makes more than {} bytes of new text",
             self.limit
-        ))
+        )
     }
-}
-
-pub(super) fn not_found(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::NotFound, message)
-}
-
-pub(super) fn invalid_value(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::InvalidValue, message)
-}
-
-pub(super) fn unsupported(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::Unsupported, message)
-}
-
-pub(super) fn limit(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::Limit, message)
-}
-
-pub(super) fn parse_error(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::Parse, message)
-}
-
-pub(super) fn verify_failed(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::VerifyFailed, message)
 }

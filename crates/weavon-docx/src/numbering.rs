@@ -2,12 +2,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 use weavon_archive::xml::{XmlBudget, XmlParseError};
 use weavon_ast::{ListNumberDelim, ListNumberStyle, Text};
 
 use crate::ns::DocxNs;
-use crate::symbol::decode_symbol;
+use crate::symbol::SymbolDecoder;
 use crate::xml::{
     CompactDoc, ElemRef, FULL_PARSE_COST_PER_BYTE, MAX_INDEX, decode_owned_utf8,
     first_invalid_xml_char, load_u64_slice, prolog_has_doctype,
@@ -20,8 +23,9 @@ mod scan;
 use self::bodies::{parse_abstract_num_body, parse_num_body, parse_overrides_slice};
 use self::lazy::try_parse_lazy;
 use self::scan::{
-    consume_close_tag, parse_ascii_i64, parse_ascii_u32, read_tag_name, scan_single_w_attr,
-    scan_tag_attrs, skip_balanced_element, skip_ws,
+    consume_close_tag, next_child, parse_ascii_i64, parse_ascii_u32, read_tag_name,
+    scan_single_w_attr, scan_tag_attrs, scan_val_and_skip, skip_balanced_element,
+    skip_element_after_name, skip_tag_attrs, skip_ws,
 };
 
 /// Maximum dense lookup table size for numeric `w:numId` values before falling back to a map.
@@ -93,11 +97,63 @@ impl NumDef {
     }
 }
 
+#[derive(Debug, Clone)]
+struct TextMap<V> {
+    index: HashMap<Text, usize>,
+    values: Vec<V>,
+}
+
+impl<V> Default for TextMap<V> {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<V> TextMap<V> {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            index: HashMap::with_capacity(cap),
+            values: Vec::with_capacity(cap),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    #[inline]
+    fn get(&self, key: &str) -> Option<&V> {
+        self.values.get(*self.index.get(key)?)
+    }
+
+    fn insert(&mut self, key: Text, val: V) {
+        if let Some(&idx) = self.index.get(key.as_str()) {
+            self.values[idx] = val;
+        } else {
+            let idx = self.values.len();
+            self.values.push(val);
+            self.index.insert(key, idx);
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: Text, val: V) {
+        if !self.index.contains_key(key.as_str()) {
+            let idx = self.values.len();
+            self.values.push(val);
+            self.index.insert(key, idx);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct EagerNumbering {
-    abstract_nums: HashMap<Text, Vec<(i64, LevelDef)>>,
-    nums: HashMap<Text, NumDef>,
-    style_to_num: HashMap<Text, (Text, i64)>,
+    abstract_nums: TextMap<Vec<(i64, LevelDef)>>,
+    nums: TextMap<NumDef>,
+    style_to_num: TextMap<(Text, i64)>,
 }
 
 const NO_FAST_START_OV: i32 = i32::MIN;
@@ -139,7 +195,7 @@ impl ParsedOverrides {
     #[inline]
     fn start_override(&self, ilvl: i64) -> Option<i64> {
         if (0..=8).contains(&ilvl) {
-            self.start_0_8[ilvl as usize]
+            self.start_0_8.copy_at(ilvl as usize)
         } else {
             self.extra
                 .iter()
@@ -162,7 +218,7 @@ impl ParsedOverrides {
     fn insert(&mut self, ilvl: i64, start_override: Option<i64>, lvl_override: Option<LevelDef>) {
         if (0..=8).contains(&ilvl) {
             let idx = ilvl as usize;
-            self.start_0_8[idx] = start_override;
+            *self.start_0_8.at_mut(idx) = start_override;
             let bit = 1u16 << idx;
             if let Some(lvl) = lvl_override {
                 self.has_lvl_mask |= bit;
@@ -198,18 +254,18 @@ impl ParsedOverrides {
 #[derive(Debug, Default)]
 struct LazyOverrideCache {
     dense_slots: Vec<u32>,
-    sparse_slots: HashMap<u32, u32>,
+    sparse_slots: Vec<(u32, u32)>,
     parsed: Vec<ParsedOverrides>,
 }
 
 #[derive(Debug)]
 struct LazyNumbering {
     source: String,
-    abstract_nums: HashMap<Text, Vec<(i64, LevelDef)>>,
+    abstract_nums: TextMap<Vec<(i64, LevelDef)>>,
     dense_base: u32,
     dense_nums: Vec<NumIndexEntry>,
-    sparse_nums: HashMap<Text, NumIndexEntry>,
-    style_to_num: HashMap<Text, (Text, i64)>,
+    sparse_nums: TextMap<NumIndexEntry>,
+    style_to_num: TextMap<(Text, i64)>,
     cache: RefCell<LazyOverrideCache>,
 }
 
@@ -230,19 +286,21 @@ impl LazyNumbering {
         self.sparse_nums.get(num_id).copied().map(|e| (None, e))
     }
 
-    fn resolve_full(&self, num_id: &str, ilvl: i64) -> Option<ResolvedListItem<'_>> {
+    fn resolve_full(&self, num_id: &str, ilvl: i64, native: bool) -> Option<ResolvedListItem<'_>> {
         if num_id.len() == 1 && num_id.as_bytes()[0] == b'0' {
             return None;
         }
         let (dense_idx, entry) = self.lookup_entry(num_id)?;
-        let abs_id = &self.source[entry.abs_start as usize..entry.abs_end as usize];
+        let abs_id = self
+            .source
+            .at(entry.abs_start as usize..entry.abs_end as usize);
         let abs_levels = self.abstract_nums.get(abs_id)?;
         if (ilvl == 0 || ilvl == 1) && entry.simple_overrides {
-            let lvl = find_abs_level(abs_levels, ilvl)?;
+            let lvl = find_abs_level(abs_levels, ilvl, native)?;
             let raw = entry.fast_starts[ilvl as usize];
             let start_ov = (raw != NO_FAST_START_OV).then_some(i64::from(raw));
             let start = start_ov.unwrap_or(lvl.start);
-            let kind = resolve_level_kind(lvl, start)?;
+            let kind = resolve_level_kind(lvl, start, native)?;
             return Some(ResolvedListItem {
                 kind,
                 abstract_id: abs_id,
@@ -250,19 +308,19 @@ impl LazyNumbering {
                 has_start_override: start_ov.is_some(),
             });
         }
-        let mut cache = self.cache.borrow_mut();
+        let mut cache = self.cache.write_ref();
         let ov_slot = if entry.ov_start < entry.ov_end {
             Some(self.ensure_overrides_cached(&mut cache, dense_idx, entry))
         } else {
             None
         };
-        let ov = ov_slot.map(|idx| &cache.parsed[idx]);
+        let ov = ov_slot.map(|idx| cache.parsed.at(idx));
         let start_ov = ov.and_then(|o| o.start_override(ilvl));
         let lvl = ov
             .and_then(|o| o.lvl_override(ilvl))
-            .or_else(|| find_abs_level(abs_levels, ilvl))?;
+            .or_else(|| find_abs_level(abs_levels, ilvl, native))?;
         let start = start_ov.unwrap_or(lvl.start);
-        let kind = resolve_level_kind(lvl, start)?;
+        let kind = resolve_level_kind(lvl, start, native)?;
         Some(ResolvedListItem {
             kind,
             abstract_id: abs_id,
@@ -281,26 +339,33 @@ impl LazyNumbering {
             if cache.dense_slots.is_empty() {
                 cache.dense_slots.resize(self.dense_nums.len(), u32::MAX);
             }
-            let existing = cache.dense_slots[idx];
+            let existing = cache.dense_slots.copy_at(idx);
             if existing != u32::MAX {
                 existing as usize
             } else {
                 let parsed = parse_overrides_slice(
-                    &self.source[entry.ov_start as usize..entry.ov_end as usize],
+                    self.source
+                        .at(entry.ov_start as usize..entry.ov_end as usize),
                 );
                 let pos = cache.parsed.len() as u32;
                 cache.parsed.push(parsed);
-                cache.dense_slots[idx] = pos;
+                *cache.dense_slots.at_mut(idx) = pos;
                 pos as usize
             }
-        } else if let Some(&existing) = cache.sparse_slots.get(&entry.ov_start) {
+        } else if let Some(&(_, existing)) = cache
+            .sparse_slots
+            .iter()
+            .find(|&&(k, _)| k == entry.ov_start)
+        {
             existing as usize
         } else {
-            let parsed =
-                parse_overrides_slice(&self.source[entry.ov_start as usize..entry.ov_end as usize]);
+            let parsed = parse_overrides_slice(
+                self.source
+                    .at(entry.ov_start as usize..entry.ov_end as usize),
+            );
             let pos = cache.parsed.len() as u32;
             cache.parsed.push(parsed);
-            cache.sparse_slots.insert(entry.ov_start, pos);
+            cache.sparse_slots.push((entry.ov_start, pos));
             pos as usize
         }
     }
@@ -326,7 +391,7 @@ impl LazyNumbering {
                 return lvl.indent;
             }
         }
-        find_abs_level(abs_levels, ilvl)?.indent
+        find_abs_level(abs_levels, ilvl, true)?.indent
     }
 
     #[cfg(test)]
@@ -350,7 +415,7 @@ impl LazyNumbering {
 enum NumberingInner {
     #[default]
     Empty,
-    Eager(EagerNumbering),
+    Eager(Box<EagerNumbering>),
     Lazy(Box<LazyNumbering>),
 }
 
@@ -366,7 +431,7 @@ impl Numbering {
     /// for DTDs, entities, tight budgets, or non-standard namespace prefixes.
     pub(crate) fn parse_bytes(bytes: Vec<u8>, limits: &XmlBudget) -> Result<Self, XmlParseError> {
         let (source, start_offset) = decode_owned_utf8(bytes)?;
-        let content = &source[start_offset..];
+        let content = source.at(start_offset..);
         let fast = source.len() <= MAX_INDEX
             && first_invalid_xml_char(content).is_none()
             && !prolog_has_doctype(content)
@@ -392,11 +457,26 @@ impl Numbering {
         let ns = DocxNs::from_doc(doc);
         let root = doc.root();
         let mut out = EagerNumbering::default();
+        let style_link = |abs, name| {
+            ns.w_child(abs, name)
+                .and_then(|link| ns.w_attr(link, "val"))
+        };
+        let mut styles = TextMap::default();
+        for abs in ns.w_children(root, "abstractNum") {
+            if let Some(style) = style_link(abs, "styleLink") {
+                styles.insert(text_from(style), abs);
+            }
+        }
 
         for abs in ns.w_children(root, "abstractNum") {
             let Some(abs_id) = ns.w_attr(abs, "abstractNumId") else {
                 continue;
             };
+            // A definition without levels uses those of the numbering style.
+            let abs = style_link(abs, "numStyleLink")
+                .filter(|_| ns.w_child(abs, "lvl").is_none())
+                .and_then(|style| styles.get(style).copied())
+                .unwrap_or(abs);
             let mut levels: Vec<(i64, LevelDef)> = Vec::new();
             for lvl in ns.w_children(abs, "lvl") {
                 if let Some((ilvl, def)) = parse_lvl(lvl, &ns) {
@@ -407,7 +487,7 @@ impl Numbering {
                     }
                 }
             }
-            out.abstract_nums.insert(Text::from(abs_id), levels);
+            out.abstract_nums.insert(text_from(abs_id), levels);
         }
 
         for num in ns.w_children(root, "num") {
@@ -468,21 +548,20 @@ impl Numbering {
                 for (ilvl, lvl) in levels {
                     if let Some(ps) = &lvl.p_style {
                         out.style_to_num
-                            .entry(ps.clone())
-                            .or_insert_with(|| (Text::from(num_id), *ilvl));
+                            .insert_if_absent(ps.clone(), (text_from(num_id), *ilvl));
                     }
                 }
             }
             out.nums.insert(
-                Text::from(num_id),
+                text_from(num_id),
                 NumDef {
-                    abstract_num_id: Text::from(abs_id),
+                    abstract_num_id: text_from(abs_id),
                     overrides,
                 },
             );
         }
         Self {
-            inner: NumberingInner::Eager(out),
+            inner: NumberingInner::Eager(Box::new(out)),
         }
     }
 
@@ -513,7 +592,12 @@ impl Numbering {
     /// Resolves `(num_id, ilvl)` to full list info (`kind`, `abstract_id`, `indent`,
     /// `has_start_override`) in a single lookup.
     #[inline]
-    pub(crate) fn resolve_full(&self, num_id: &str, ilvl: i64) -> Option<ResolvedListItem<'_>> {
+    pub(crate) fn resolve_full(
+        &self,
+        num_id: &str,
+        ilvl: i64,
+        native: bool,
+    ) -> Option<ResolvedListItem<'_>> {
         match &self.inner {
             NumberingInner::Empty => None,
             NumberingInner::Eager(e) => {
@@ -525,10 +609,10 @@ impl Numbering {
                 let ov = num.get_override(ilvl);
                 let lvl = ov
                     .and_then(|o| o.lvl_override.as_ref())
-                    .or_else(|| find_abs_level(abs, ilvl))?;
+                    .or_else(|| find_abs_level(abs, ilvl, native))?;
                 let start_ov = ov.and_then(|o| o.start_override);
                 let start = start_ov.unwrap_or(lvl.start);
-                let kind = resolve_level_kind(lvl, start)?;
+                let kind = resolve_level_kind(lvl, start, native)?;
                 Some(ResolvedListItem {
                     kind,
                     abstract_id: num.abstract_num_id.as_str(),
@@ -536,7 +620,7 @@ impl Numbering {
                     has_start_override: start_ov.is_some(),
                 })
             }
-            NumberingInner::Lazy(l) => l.resolve_full(num_id, ilvl),
+            NumberingInner::Lazy(l) => l.resolve_full(num_id, ilvl, native),
         }
     }
 
@@ -544,7 +628,7 @@ impl Numbering {
     /// is `"0"` (explicitly no list), unknown, or has `numFmt="none"`.
     #[cfg(test)]
     pub(crate) fn resolve(&self, num_id: &str, ilvl: i64) -> Option<ListKind> {
-        self.resolve_full(num_id, ilvl).map(|r| r.kind)
+        self.resolve_full(num_id, ilvl, true).map(|r| r.kind)
     }
 
     /// Returns `true` if `(num_id, ilvl)` has an explicit `startOverride`.
@@ -583,24 +667,25 @@ impl EagerNumbering {
         let ov = num.get_override(ilvl);
         let lvl = ov
             .and_then(|o| o.lvl_override.as_ref())
-            .or_else(|| find_abs_level(abs, ilvl))?;
+            .or_else(|| find_abs_level(abs, ilvl, true))?;
         Some((lvl, ov))
     }
 }
 
+/// Returns the definition of a level. Without one, the native reader uses the
+/// first level, and Pandoc finds no list.
 #[inline]
-fn find_abs_level(abs: &[(i64, LevelDef)], ilvl: i64) -> Option<&LevelDef> {
+fn find_abs_level(abs: &[(i64, LevelDef)], ilvl: i64, native: bool) -> Option<&LevelDef> {
     abs.iter()
         .find_map(|(k, v)| (*k == ilvl).then_some(v))
         .or_else(|| {
-            (0..=8)
-                .contains(&ilvl)
+            (native && (0..=8).contains(&ilvl))
                 .then(|| abs.iter().find_map(|(k, v)| (*k == 0).then_some(v)))
                 .flatten()
         })
 }
 
-fn resolve_level_kind(lvl: &LevelDef, start: i64) -> Option<ListKind> {
+fn resolve_level_kind(lvl: &LevelDef, start: i64, native: bool) -> Option<ListKind> {
     match lvl.num_fmt.as_deref()? {
         "none" => None,
         "bullet" => {
@@ -609,19 +694,26 @@ fn resolve_level_kind(lvl: &LevelDef, start: i64) -> Option<ListKind> {
             if lvl.lvl_text.trim().is_empty() {
                 return None;
             }
-            let checkbox = detect_checkbox(&lvl.lvl_text, lvl.font.as_deref());
+            let checkbox = detect_checkbox(&lvl.lvl_text, lvl.font.as_deref(), native);
             Some(ListKind::Bullet { checkbox })
         }
         fmt => {
-            let style = match fmt {
-                "decimal" | "decimalZero" => ListNumberStyle::Decimal,
+            let style = weavon_ast::match_name! { fmt,
+                "decimal" => ListNumberStyle::Decimal,
+                "decimalZero" => {
+                    if native {
+                        ListNumberStyle::Decimal
+                    } else {
+                        ListNumberStyle::DefaultStyle
+                    }
+                },
                 "lowerLetter" => ListNumberStyle::LowerAlpha,
                 "upperLetter" => ListNumberStyle::UpperAlpha,
                 "lowerRoman" => ListNumberStyle::LowerRoman,
                 "upperRoman" => ListNumberStyle::UpperRoman,
                 _ => ListNumberStyle::DefaultStyle,
             };
-            let delim = parse_delimiter(&lvl.lvl_text);
+            let delim = parse_delimiter(&lvl.lvl_text, native);
             Some(ListKind::Ordered {
                 start,
                 style,
@@ -684,7 +776,7 @@ fn parse_lvl(el: ElemRef<'_>, ns: &DocxNs) -> Option<(i64, LevelDef)> {
         LevelDef {
             start: start.unwrap_or(1),
             num_fmt,
-            lvl_text: Text::from(lvl_text.unwrap_or("")),
+            lvl_text: text_from(lvl_text.unwrap_or("")),
             font,
             p_style,
             indent,
@@ -692,12 +784,11 @@ fn parse_lvl(el: ElemRef<'_>, ns: &DocxNs) -> Option<(i64, LevelDef)> {
     ))
 }
 
-fn detect_checkbox(lvl_text: &str, font: Option<&str>) -> Option<&'static str> {
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> finds only a checkbox that is not in a symbol font.
+fn detect_checkbox(lvl_text: &str, font: Option<&str>, native: bool) -> Option<&'static str> {
     let ch = lvl_text.chars().next()?;
-    let decoded = if (0xF000..=0xF0FF).contains(&u32::from(ch)) {
-        decode_symbol(font, &format!("{:X}", u32::from(ch)))
-            .and_then(|s| s.chars().next())
-            .unwrap_or(ch)
+    let decoded = if native {
+        SymbolDecoder::native(font).char(ch)
     } else {
         ch
     };
@@ -708,8 +799,20 @@ fn detect_checkbox(lvl_text: &str, font: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn parse_delimiter(lvl_text: &str) -> ListNumberDelim {
+fn parse_delimiter(lvl_text: &str, native: bool) -> ListNumberDelim {
     let trimmed = lvl_text.trim();
+    // Pandoc finds a delimiter only when the text has nothing else but the number.
+    let number = lvl_text
+        .trim_start_matches('(')
+        .trim_end_matches(['.', ')']);
+    let is_number = number.strip_prefix('%').is_some_and(|level| {
+        level.len() == 1
+            && lvl_text.len() <= number.len() + if lvl_text.starts_with('(') { 2 } else { 1 }
+            && !(lvl_text.starts_with('(') && lvl_text.ends_with('.'))
+    });
+    if !native && !is_number {
+        return ListNumberDelim::DefaultDelim;
+    }
     if trimmed.matches('%').count() > 1 {
         return ListNumberDelim::DefaultDelim;
     }

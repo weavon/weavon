@@ -1,13 +1,15 @@
 use crate::CrateResult as Result;
 use weavon_archive::xml::XmlElement;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, ListAttributes, Row, Table,
     TableBody, TableFoot, TableHead,
 };
-use weavon_core::Error;
 
 use super::{Converter, RawBlock, is_ignored_container, merge_raw_blocks};
 use crate::ns::{TABLE, TEXT, XML, is_el};
+use crate::reader::Body;
 use crate::reader::styles::ListLevelKind;
 
 impl<'a, 'b> Converter<'a, 'b> {
@@ -25,7 +27,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .attr(TEXT, "continue-numbering")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         let continue_list = el.attr(TEXT, "continue-list");
-        let level_kind = style_name.and_then(|sn| self.styles.list_level(sn, level));
+        let level_kind = style_name
+            .and_then(|sn| self.styles.nearest_list_level(sn, level))
+            .or((self.body != Body::Text).then_some(ListLevelKind::Bullet));
         let native = self.context.compat_mode().is_native();
         let numbered = matches!(level_kind, Some(ListLevelKind::Number { .. }));
         let mut blocks = Vec::new();
@@ -189,7 +193,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut blocks = merge_raw_blocks(raw_blocks);
         if blocks.len() == 1
             && let Some(Block::Para(_)) = blocks.first()
-            && let Block::Para(inlines) = blocks.remove(0)
+            && let Block::Para(inlines) = blocks.remove_at(0)
         {
             blocks.push(Block::Plain(inlines));
         }
@@ -266,7 +270,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let mut cells = std::mem::take(&mut row.cells).into_iter();
             let mut column = 0;
             while column < width {
-                if occupied_until[column] > index {
+                if occupied_until.copy_at(column) > index {
                     self.charge_table_cells(1)?;
                     column += 1;
                     continue;
@@ -310,14 +314,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         let row_repeat = usize::try_from(table_count(row_el, "number-rows-repeated").max(1))
             .unwrap_or(usize::MAX);
         if row_repeat > self.context.limits.max_table_cells {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_owned(weavon_data::concat4(
-                    "ODT table row repeat ",
-                    &weavon_data::usize_str(row_repeat),
-                    " exceeds limit of ",
-                    &weavon_data::usize_str(self.context.limits.max_table_cells),
-                )),
-            )));
+            return Err(crate::parse_err_fmt(format_args!(
+                "{} table row repeat {row_repeat} exceeds limit of {}",
+                self.body.label(),
+                self.context.limits.max_table_cells
+            ))
+            .into());
         }
 
         let (row, row_cols) = self.with_repeat(row_repeat, |converter| {
@@ -353,7 +355,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 })?;
                 if blocks.len() == 1
                     && let Some(Block::Para(_)) = blocks.first()
-                    && let Block::Para(inlines) = blocks.remove(0)
+                    && let Block::Para(inlines) = blocks.remove_at(0)
                 {
                     blocks.push(Block::Plain(inlines));
                 }
@@ -383,6 +385,6 @@ impl<'a, 'b> Converter<'a, 'b> {
 
 fn table_count(el: &XmlElement, attr_name: &str) -> i64 {
     el.attr(TABLE, attr_name)
-        .and_then(|raw| raw.trim().parse().ok())
+        .and_then(|raw| weavon_data::parse_i64(raw.trim()))
         .unwrap_or(1)
 }

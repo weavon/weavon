@@ -1,27 +1,33 @@
-//! `weavon setup`: drop-in mode, font packs and shell completions after
-//! any install method.
+//! `weavon setup`: drop-in mode, font packs, signed packs and shell
+//! completions after any install method.
 
 mod fonts;
+mod packs;
 
+use crate::BoxError;
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::CollectVec as _;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use weavon::{
-    AddressPolicy, ConfiguredNativeHost, Error, FetchRequest, Host, NetworkPolicy, Result,
-    WEAVON_VERSION,
+    AddressPolicy, ConfiguredNativeHost, Error, FetchRequest, Host, NetworkPolicy, WEAVON_VERSION,
 };
 use weavon_data::fonts::{FONT_PACK_GROUPS, FONT_PACKS, FontPackSpec, OFFICE_FONTS, OFFICE_GROUP};
 
 use super::args::{Arg, Args};
 use super::font_archive;
 use fonts::{FontSource, default_fonts_dir, install_font_packs, is_list};
+use packs::Packs;
 
 mod pandoc;
 
 use pandoc::Spelling;
 
-const KNOWN: &str = "undo fonts from dir force help as-pandoc unlink";
+const KNOWN: MessageId =
+    text_id!("undo fonts plugins models from dir root-key force help as-pandoc unlink");
 
 /// What `weavon setup` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +36,8 @@ enum Action {
     Link(Spelling),
     Undo(Spelling),
     Fonts(String),
+    Packs(Packs),
+    RemovePacks(Packs),
 }
 
 #[inline(never)]
@@ -39,92 +47,129 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut undo = false;
     let mut dir = None;
     let mut from = None;
+    let mut root_key = None;
     let mut force = false;
+    let mut plugin_names = false;
     while let Some(arg) = args.next_arg() {
         let chosen = match arg {
-            Arg::Positional(word) if word == "pandoc" => Action::Link(Spelling::New),
-            Arg::Option(name, value) if name == "--as-pandoc" => {
-                args.flag(&name, value)?;
+            Arg::Positional(name) if plugin_names => {
+                if let Action::Packs(Packs::Plugins(names)) = &mut action {
+                    if !names.is_empty() {
+                        names.push(',');
+                    }
+                    names.push_str(name);
+                }
+                continue;
+            }
+            Arg::Positional("plugin") => {
+                plugin_names = true;
+                Action::Packs(Packs::Plugins(String::new()))
+            }
+            Arg::Positional("ocr") => Action::Packs(Packs::Ocr),
+            Arg::Positional("pandoc") => Action::Link(Spelling::New),
+            Arg::Option(name @ "--as-pandoc", value) => {
+                args.flag(name, value)?;
                 Action::Link(Spelling::Old { force: false })
             }
-            Arg::Option(name, value) if name == "--unlink" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--unlink", value) => {
+                args.flag(name, value)?;
                 Action::Undo(Spelling::Old { force: false })
             }
-            Arg::Option(name, value) if name == "--fonts" => {
-                Action::Fonts(args.value(&name, value)?)
+            Arg::Option(name @ "--fonts", value) => {
+                Action::Fonts(args.text(name, value)?.to_owned())
             }
-            Arg::Option(name, value) if name == "--undo" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--plugins", value) => {
+                Action::Packs(Packs::Plugins(args.text(name, value)?.to_owned()))
+            }
+            Arg::Option(name @ "--models", value) => match args.text(name, value)? {
+                "ocr" => Action::Packs(Packs::Ocr),
+                _ => return Err(usage_error(cold!("--models accepts only ocr"))),
+            },
+            Arg::Option(name @ "--undo", value) => {
+                args.flag(name, value)?;
                 undo = true;
                 continue;
             }
-            Arg::Option(name, value) if name == "--dir" => {
-                dir = Some(PathBuf::from(args.value(&name, value)?));
+            Arg::Option(name @ "--dir", value) => {
+                dir = Some(PathBuf::from(args.text(name, value)?));
                 continue;
             }
-            Arg::Option(name, value) if name == "--from" => {
-                from = Some(PathBuf::from(args.value(&name, value)?));
+            Arg::Option(name @ "--from", value) => {
+                from = Some(PathBuf::from(args.text(name, value)?));
                 continue;
             }
-            Arg::Option(name, value) if name == "--force" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--root-key", value) => {
+                root_key = Some(PathBuf::from(args.text(name, value)?));
+                continue;
+            }
+            Arg::Option(name @ "--force", value) => {
+                args.flag(name, value)?;
                 force = true;
                 continue;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         };
         if action != Action::Status && action != chosen {
-            return Err(usage_error(
-                "use only one of pandoc, --fonts, --as-pandoc, or --unlink",
-            ));
+            return Err(usage_error(cold!(
+                "use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink"
+            )));
         }
         action = chosen;
     }
     if undo {
-        if action != Action::Link(Spelling::New) {
-            return Err(usage_error(
-                "--undo works only with pandoc. Run 'weavon setup pandoc --undo'",
-            ));
-        }
-        action = Action::Undo(Spelling::New);
+        action = match action {
+            Action::Link(Spelling::New) => Action::Undo(Spelling::New),
+            Action::Packs(packs) => Action::RemovePacks(packs),
+            _ => {
+                return Err(usage_error(cold!(
+                    "--undo works only with pandoc, plugin, or ocr. Run 'weavon setup pandoc --undo'"
+                )));
+            }
+        };
     }
     let is_fonts = matches!(action, Action::Fonts(_));
+    let is_packs = matches!(action, Action::Packs(_));
     if force {
         match &mut action {
             Action::Link(Spelling::Old { force: forced }) => *forced = true,
             Action::Fonts(_) => {}
             _ => {
-                return Err(usage_error(
-                    "--force works only with --as-pandoc or --fonts",
-                ));
+                return Err(usage_error(cold!(
+                    "--force works only with --as-pandoc or --fonts"
+                )));
             }
         }
     }
-    if from.is_some() && !is_fonts {
-        return Err(usage_error("--from works only with --fonts"));
+    if from.is_some() && !is_fonts && !is_packs {
+        return Err(usage_error(cold!(
+            "--from works only with --fonts, plugin, or ocr"
+        )));
+    }
+    if root_key.is_some() && !is_packs {
+        return Err(usage_error(cold!(
+            "--root-key works only with plugin or ocr"
+        )));
     }
     if from.is_some() && matches!(&action, Action::Fonts(spec) if is_list(spec)) {
-        return Err(usage_error("--from does not work with --fonts list"));
+        return Err(usage_error(cold!("--from does not work with --fonts list")));
     }
     if dir.is_some() && action == Action::Status {
-        return Err(usage_error("--dir works only with pandoc or --fonts"));
+        return Err(usage_error(cold!(
+            "--dir works only with pandoc, --fonts, plugin, or ocr"
+        )));
     }
     let text = match action {
+        Action::Packs(packs) => packs::run(&packs, from.as_deref(), root_key.as_deref(), dir)?,
+        Action::RemovePacks(packs) => {
+            packs::undo(&packs, &dir.unwrap_or_else(crate::pack_loader::packs_dir))?
+        }
         Action::Fonts(spec) => {
             let fonts_dir = dir.unwrap_or_else(default_fonts_dir);
-            let offline = std::env::var("WEAVON_OFFLINE")
-                .ok()
-                .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"));
-            let mut host = ConfiguredNativeHost::new(if offline {
-                NetworkPolicy::Disabled
-            } else {
-                NetworkPolicy::Enabled
-            });
+            let mut host = network_host();
             let source = match &from {
                 Some(folder) => FontSource::Folder(folder),
-                None => FontSource::Network(&mut host),
+                None => FontSource::Network(host.as_dyn()),
             };
             install_font_packs(&spec, &fonts_dir, force, source)?
         }
@@ -140,10 +185,19 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-fn usage_error(message: &str) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "weavon setup: {message}.\nTry weavon setup --help for more information."
-    ))
+fn network_host() -> ConfiguredNativeHost {
+    ConfiguredNativeHost::new(if crate::native::offline_from_env() {
+        NetworkPolicy::Disabled
+    } else {
+        NetworkPolicy::Enabled
+    })
+}
+
+fn usage_error(message: &str) -> BoxError {
+    opt_err!(
+        "weavon setup: {}.\nTry weavon setup --help for more information.",
+        message
+    )
 }
 
 fn status(program: &Path, path_var: &OsStr) -> String {
@@ -156,23 +210,24 @@ fn status(program: &Path, path_var: &OsStr) -> String {
     row(&mut out, "Install CJK", "weavon setup --fonts cjk");
     row(&mut out, "Office fonts", "weavon setup --fonts office");
     row(&mut out, "Install all", "weavon setup --fonts all");
+    packs::status(&mut out);
     out.push_str("\nShell completions\n");
     let shell = std::env::var_os("SHELL").and_then(|shell| {
         Path::new(&shell)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
-    let lines: Vec<(&str, &str)> = super::completions::INSTALL
+    let lines: Vec<(&str, MessageId)> = super::completions::INSTALL
         .into_iter()
         .filter(|(name, _)| shell.as_deref().is_none_or(|shell| shell == *name))
-        .collect();
+        .collect_vec();
     let lines = if lines.is_empty() {
         super::completions::INSTALL.to_vec()
     } else {
         lines
     };
     for (name, command) in lines {
-        row(&mut out, name, command);
+        row(&mut out, name, crate::cold_text::message(command));
     }
     out
 }
@@ -184,16 +239,56 @@ fn row(out: &mut String, label: &str, command: &str) {
 /// Returns `path` in a form that a shell reads as one word.
 pub(super) fn quote(path: &Path) -> String {
     let text = path.display().to_string();
+    let safe: &[u8] = if cfg!(windows) {
+        b"/._-~+:\\"
+    } else {
+        b"/._-+:"
+    };
     let plain = !text.is_empty()
         && text
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._-~+:\\".contains(&b));
+            .all(|b| b.is_ascii_alphanumeric() || safe.contains(&b));
     if plain {
         text
     } else if cfg!(windows) {
-        weavon_data::concat3("\"", &text, "\"")
+        quote_for_windows(&text)
     } else {
         weavon_data::concat3("'", &(text.replace('\'', "'\\''")), "'")
+    }
+}
+
+/// A backslash before a double quote is doubled, as the argument parser of
+/// Windows programs needs.
+fn quote_for_windows(text: &str) -> String {
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in text.chars() {
+        if c == '"' {
+            out.extend(std::iter::repeat_n('\\', backslashes));
+            out.push('"');
+        }
+        out.push(c);
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes));
+    out.push('"');
+    out
+}
+
+fn at_path(path: &Path, error: &std::io::Error) -> String {
+    let shown = path.display().to_string();
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
+        return say!("{}: not a regular file (a symbolic link)", shown);
+    }
+    let text = error.to_string();
+    let has_path = text
+        .strip_prefix(&shown)
+        .is_some_and(|rest| rest.starts_with(": "));
+    if has_path {
+        text
+    } else {
+        weavon_data::concat3(&shown, ": ", &text)
     }
 }
 
@@ -201,7 +296,7 @@ pub(super) fn quote(path: &Path) -> String {
 mod tests {
     use super::fonts::{
         MAX_FONT_PACK_BYTES, create_private_file, install_packs, list_font_packs,
-        read_bounded_regular_file, select_font_packs, sha256_hex, write_private_temp,
+        select_font_packs, sha256_hex, write_private_temp,
     };
     use super::*;
     use weavon::ast::sort::SortCold;
@@ -267,7 +362,14 @@ mod tests {
         #[cfg(unix)]
         {
             assert_eq!(quote(Path::new("/a b/it's")), "'/a b/it'\\''s'");
+            assert_eq!(quote(Path::new(r"/a\b")), r"'/a\b'");
+            assert_eq!(quote(Path::new("~a/b")), "'~a/b'");
         }
+        #[cfg(windows)]
+        assert_eq!(quote(Path::new(r"C:\a~1\b")), r"C:\a~1\b");
+        assert_eq!(quote_for_windows(r"C:\a b\"), r#""C:\a b\\""#);
+        assert_eq!(quote_for_windows(r#"a"b"#), r#""a""b""#);
+        assert_eq!(quote_for_windows(r#"a\"b"#), r#""a\\""b""#);
     }
 
     #[test]
@@ -335,7 +437,10 @@ mod tests {
             fn supports_single_hop_fetch(&self) -> bool {
                 true
             }
-            fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+            fn fetch(
+                &mut self,
+                request: &FetchRequest<'_>,
+            ) -> weavon::Result<weavon::FetchResponse> {
                 Ok(weavon::FetchResponse {
                     status: 200,
                     final_url: request.url.into(),
@@ -422,7 +527,7 @@ mod tests {
         fn supports_single_hop_fetch(&self) -> bool {
             true
         }
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<weavon::FetchResponse> {
             assert_eq!(request.max_redirects, 0);
             self.seen.push(request.url.to_owned());
             let first = self.seen.len() == 1;
@@ -574,7 +679,7 @@ mod tests {
         fn supports_single_hop_fetch(&self) -> bool {
             true
         }
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<weavon::FetchResponse> {
             self.seen.push((
                 request.url.to_owned(),
                 request.addresses,
@@ -777,14 +882,6 @@ mod tests {
 
     #[test]
     fn a_file_above_the_limit_is_refused_before_it_is_read() {
-        let dir = Dir::new("fonts-bounded");
-        let path = dir.0.join("f");
-        std::fs::write(&path, b"0123456789").unwrap();
-        assert_eq!(read_bounded_regular_file(&path, 10).unwrap(), b"0123456789");
-        let err = read_bounded_regular_file(&path, 9).unwrap_err();
-        assert!(err.to_string().contains("larger than 9 bytes"), "{err}");
-        assert!(read_bounded_regular_file(&dir.0, 10).is_err());
-
         // A sparse file one byte above the pack limit: the length check on
         // the open file refuses it, so no memory holds 64 MiB.
         let from = Dir::new("fonts-bounded-src");

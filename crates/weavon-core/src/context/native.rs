@@ -8,18 +8,16 @@ use std::sync::OnceLock;
 
 use weavon_ast::Text;
 
+use crate::byte_source::ByteSource;
 use crate::compat::CompatMode;
 use crate::error::Result;
 use crate::logging::LogMessage;
 
 use super::files::{
     copy_real_file, is_plain_file_name, list_real_directory, map_windows_open_error,
-    read_real_file_limited, real_path_kind, write_real_media_file,
+    read_real_file_limited, real_path_kind, temporary_folder_names, write_real_media_file,
 };
-use super::net::{
-    NetworkGuard, check_native_url_guard, curl_fetch_once, effective_address_policy,
-    follow_redirects, http_error, http_scheme,
-};
+use super::net::{NetworkGuard, http_error, native_fetch, native_fetch_stream};
 use super::{
     Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
     ProcessRequest, StandardStream, Timestamp,
@@ -83,7 +81,7 @@ pub(super) fn path_text(path: &std::path::Path) -> io::Result<Text> {
     path.to_str().map(Text::from).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{}: the path is not UTF-8", path.display()),
+            weavon_ast::join_text!(path.display(), ": the path is not UTF-8"),
         )
     })
 }
@@ -137,8 +135,8 @@ pub(super) fn os_text(text: &std::ffi::OsStr) -> Text {
 /// assert_eq!(NetworkPolicy::default(), NetworkPolicy::Disabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, false), NetworkPolicy::Enabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, true), NetworkPolicy::Disabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, false), NetworkPolicy::Enabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, true), NetworkPolicy::Disabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, false), NetworkPolicy::Enabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, true), NetworkPolicy::Disabled);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkPolicy {
@@ -158,31 +156,6 @@ impl NetworkPolicy {
             NetworkPolicy::Enabled
         }
     }
-}
-
-/// Fetches `request` through `curl` when `network` permits it, enforcing
-/// `guard` on every hop and following each redirect in Rust.
-fn native_fetch(
-    network: NetworkPolicy,
-    guard: &NetworkGuard,
-    request: &FetchRequest<'_>,
-    idle_timeout: Option<std::time::Duration>,
-) -> Result<FetchResponse> {
-    if network == NetworkPolicy::Disabled {
-        return Err(http_error(request.url, "network access is not available"));
-    }
-    follow_redirects(
-        request,
-        |hop| {
-            let addresses = effective_address_policy(guard, hop.addresses, hop.url);
-            let guarded = hop.with_addresses(addresses);
-            curl_fetch_once(&mut NativeHost, &guarded, idle_timeout)
-        },
-        |url| match http_scheme(url) {
-            Some(_) => check_native_url_guard(guard, url),
-            None => Err(http_error(url, "only http and https URLs can be fetched")),
-        },
-    )
 }
 
 /// Returns the processor time of the process, from the clock
@@ -225,12 +198,6 @@ pub(super) fn processor_time() -> io::Result<std::time::Duration> {
     Err(super::files::not_available("the processor time"))
 }
 
-/// On Windows, opening a directory as a file returns `PermissionDenied`; map
-/// it to `IsADirectory` to match POSIX/GHC error kinds.
-fn map_windows_dir_error(path: &str, error: io::Error) -> io::Error {
-    map_windows_open_error(path, error)
-}
-
 /// A host that uses the real file system, clock and environment.
 ///
 /// The host has no network: each fetch fails. [`ConfiguredNativeHost`] is
@@ -245,6 +212,11 @@ fn map_windows_dir_error(path: &str, error: io::Error) -> io::Error {
 pub struct NativeHost;
 
 impl Host for NativeHost {
+    #[inline(never)]
+    fn as_dyn(&mut self) -> &mut dyn Host {
+        self
+    }
+
     /// Returns `count` bytes from the random number generator of the
     /// operating system.
     ///
@@ -265,7 +237,7 @@ impl Host for NativeHost {
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        std::fs::read(path).map_err(|error| map_windows_dir_error(path, error))
+        read_real_file_limited(path, usize::MAX)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
@@ -276,12 +248,21 @@ impl Host for NativeHost {
         super::files::read_real_regular_file(path, max_bytes)
     }
 
+    #[cfg(any(unix, windows))]
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        let source = super::FileByteSource::from_file(super::files::open_real_regular_file(path)?)?;
+        if source.len() > max_bytes {
+            return Err(super::files::too_large(max_bytes));
+        }
+        Ok(Box::new(source))
+    }
+
     fn file_exists(&mut self, path: &str) -> bool {
-        std::path::Path::new(path).is_file()
+        crate::os_path::decode(path).is_file()
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        std::fs::write(path, contents).map_err(|error| map_windows_dir_error(path, error))
+        std::fs::write(path, contents).map_err(|error| map_windows_open_error(path, error))
     }
 
     fn write_media_file(
@@ -345,7 +326,9 @@ impl Host for NativeHost {
     fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
         match stream {
             StandardStream::Output => write_stream(stream, bytes),
-            StandardStream::Error => write_stream(stream, &crate::terminal_bytes(bytes)),
+            StandardStream::Error => {
+                write_stream(stream, &crate::diagnostics::terminal_bytes(bytes))
+            }
         }
     }
 
@@ -499,22 +482,19 @@ impl Host for NativeHost {
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        use std::hash::{BuildHasher, RandomState};
         if !is_plain_file_name(template) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{template}: the template is not a plain file name"),
+                weavon_ast::join_text!(template, ": the template is not a plain file name"),
             ));
         }
         #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        let seed = RandomState::new();
         let mut last_error = None;
-        for attempt in 0..100_u32 {
-            let suffix = seed.hash_one(attempt);
-            let path = std::path::Path::new(parent).join(format!("{template}-{suffix:016x}"));
+        for name in temporary_folder_names(template) {
+            let path = std::path::Path::new(parent).join(name);
             match builder.create(&path) {
                 Ok(()) => return path_text(&path),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -547,7 +527,10 @@ pub(super) fn success_body(url: &str, response: FetchResponse) -> Result<(Vec<u8
     if response.is_success() {
         Ok((response.body, response.content_type))
     } else {
-        Err(http_error(url, format!("HTTP status {}", response.status)))
+        Err(http_error(
+            url,
+            weavon_ast::join_text!("HTTP status ", response.status),
+        ))
     }
 }
 
@@ -557,22 +540,15 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
     if name.is_empty() || name.contains(['=', '\0']) || value.is_some_and(|v| v.contains('\0')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{name}: not a valid environment variable"),
+            weavon_ast::join_text!(name, ": not a valid environment variable"),
         ));
     }
     Ok(())
 }
 
-fn run_process_inner(
-    request: &ProcessRequest<'_>,
-    deadline: Option<std::time::Instant>,
-    cancel: Option<&crate::CancelToken>,
-    idle_timeout: Option<std::time::Duration>,
-) -> io::Result<ProcessOutput> {
+pub(super) fn start_process(request: &ProcessRequest<'_>) -> io::Result<std::process::Child> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     let mut command = Command::new(request.program);
     command
@@ -592,6 +568,25 @@ fn run_process_inner(
             None => command.env_remove(name),
         };
     }
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = request.input.to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
+    Ok(child)
+}
+
+fn run_process_inner(
+    request: &ProcessRequest<'_>,
+    deadline: Option<std::time::Instant>,
+    cancel: Option<&crate::CancelToken>,
+    idle_timeout: Option<std::time::Duration>,
+) -> io::Result<ProcessOutput> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     let started = std::time::Instant::now();
     let last_activity_ms = Arc::new(AtomicU64::new(0));
     let check_abort = |stdout_done: bool| -> io::Result<()> {
@@ -624,29 +619,29 @@ fn run_process_inner(
         Ok(())
     };
     check_abort(false)?;
-    let mut child = command.spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = request.input.to_vec();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
-    }
-    let (ready, done) = std::sync::mpsc::channel();
+    let mut child = start_process(request)?;
+    let collector = PipeCollector::new(2);
     spawn_pipe_reader(
         0,
-        child.stdout.take(),
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stdout_bytes,
         "Standard output",
         idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
-        ready.clone(),
+        collector.clone(),
     );
     spawn_pipe_reader(
         1,
-        child.stderr.take(),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stderr_bytes,
         "Standard error",
         None,
-        ready,
+        collector.clone(),
     );
     let stop = |child: &mut std::process::Child, error: io::Error| {
         let _ = child.kill();
@@ -659,14 +654,8 @@ fn run_process_inner(
     let mut finished = 0;
     let mut stdout_done = false;
     while finished < 2 {
-        let received = match step {
-            Some(step) => done.recv_timeout(step),
-            None => done
-                .recv()
-                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-        };
-        match received {
-            Ok((index, Ok(bytes))) => {
+        match collector.recv(step) {
+            PipeRecv::Item(index, Ok(bytes)) => {
                 if index == 0 {
                     stdout_done = true;
                 }
@@ -675,13 +664,13 @@ fn run_process_inner(
                 }
                 finished += 1;
             }
-            Ok((_, Err(error))) => return stop(&mut child, error),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            PipeRecv::Item(_, Err(error)) => return stop(&mut child, error),
+            PipeRecv::Timeout => {
                 if let Err(error) = check_abort(stdout_done) {
                     return stop(&mut child, error);
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            PipeRecv::Disconnected => {
                 return stop(
                     &mut child,
                     io::Error::other("process pipe channel disconnected"),
@@ -710,68 +699,6 @@ fn run_process_inner(
     })
 }
 
-/// Reads a pipe of a child process on a detached thread and sends the bytes
-/// with the index of the pipe.
-fn spawn_pipe_reader(
-    index: usize,
-    pipe: Option<impl io::Read + Send + 'static>,
-    limit: Option<u64>,
-    name: &'static str,
-    activity: Option<(
-        std::time::Instant,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    )>,
-    ready: std::sync::mpsc::Sender<(usize, io::Result<Vec<u8>>)>,
-) {
-    std::thread::spawn(move || {
-        let _ = ready.send((index, read_process_pipe(pipe, limit, name, activity)));
-    });
-}
-
-/// Reads a pipe of a child process in chunks, enforcing an optional byte limit
-/// and updating `activity` on each received chunk.
-fn read_process_pipe(
-    pipe: Option<impl io::Read>,
-    limit: Option<u64>,
-    name: &str,
-    activity: Option<(
-        std::time::Instant,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    )>,
-) -> io::Result<Vec<u8>> {
-    use std::sync::atomic::Ordering;
-
-    let mut bytes = Vec::new();
-    let Some(mut pipe) = pipe else {
-        return Ok(bytes);
-    };
-    let mut chunk = [0u8; 16384];
-    loop {
-        match io::Read::read(&mut pipe, &mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                if let Some((started, ref last_ms)) = activity {
-                    let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    last_ms.store(elapsed, Ordering::Relaxed);
-                }
-                if let Some(limit) = limit {
-                    let new_len = (bytes.len() as u64).saturating_add(n as u64);
-                    if new_len > limit {
-                        return Err(io::Error::new(
-                            io::ErrorKind::FileTooLarge,
-                            format!("{name} exceeds {limit} bytes."),
-                        ));
-                    }
-                }
-                bytes.extend_from_slice(&chunk[..n]);
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(bytes)
-}
-
 #[cfg(unix)]
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
@@ -785,6 +712,10 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
+
+pub(super) use super::native_pipe::{
+    PipeCollector, PipeRecv, read_process_pipe, spawn_pipe_reader,
+};
 
 /// A [`NativeHost`] with a [`NetworkPolicy`] of its own.
 ///
@@ -823,6 +754,13 @@ impl ConfiguredNativeHost {
         idle_timeout: Option<std::time::Duration>,
     ) -> Result<FetchResponse> {
         native_fetch(self.network, &NetworkGuard::AllowAny, request, idle_timeout)
+    }
+
+    fn fetch_one_stream(
+        &self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        native_fetch_stream(self.network, &NetworkGuard::AllowAny, request)
     }
 }
 
@@ -863,6 +801,13 @@ impl GuardedNativeHost {
     ) -> Result<FetchResponse> {
         native_fetch(self.network, &self.guard, request, idle_timeout)
     }
+
+    fn fetch_one_stream(
+        &self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        native_fetch_stream(self.network, &self.guard, request)
+    }
 }
 
 /// Implements each listed method of [`Host`] with the method of
@@ -880,6 +825,11 @@ macro_rules! native_methods {
 macro_rules! configured_native_host {
     ($host:ty) => {
         impl Host for $host {
+            #[inline(never)]
+            fn as_dyn(&mut self) -> &mut dyn Host {
+                self
+            }
+
             fn supports_single_hop_fetch(&self) -> bool {
                 true
             }
@@ -894,6 +844,13 @@ macro_rules! configured_native_host {
                 idle_timeout: Option<std::time::Duration>,
             ) -> Result<FetchResponse> {
                 self.fetch_hops(request, idle_timeout)
+            }
+
+            fn fetch_stream(
+                &mut self,
+                request: &FetchRequest<'_>,
+            ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+                self.fetch_one_stream(request)
             }
 
             fn fetch_url(
@@ -922,6 +879,7 @@ macro_rules! configured_native_host {
                 fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>>;
                 fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>>;
                 fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>>;
+                fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>>;
                 fn file_exists(&mut self, path: &str) -> bool;
                 fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()>;
                 fn write_media_file(&mut self, root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()>;

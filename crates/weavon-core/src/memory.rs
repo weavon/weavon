@@ -62,7 +62,10 @@ impl MemoryLimit {
             .and_then(NonZeroU64::new)
             .map(Self::from_mib)
             .ok_or_else(|| {
-                format!("--max-memory must be a whole number of MiB from 1, not '{value}'")
+                say!(
+                    "--max-memory must be a whole number of MiB from 1, not '{}'",
+                    value
+                )
             })
     }
 
@@ -86,12 +89,16 @@ impl MemoryLimit {
         let mib = self.bytes() / MIB;
         let advice = match options {
             LimitOptions::MemoryAndInput => {
-                " Raise the limit with --max-memory, or raise --max-input."
+                cold!(" Raise the limit with --max-memory, or raise --max-input.")
             }
-            LimitOptions::Memory => " Raise the limit with --max-memory.",
+            LimitOptions::Memory => cold!(" Raise the limit with --max-memory."),
             LimitOptions::None => "",
         };
-        format!("The conversion needs more than {mib} MiB of memory.{advice}")
+        say!(
+            "The conversion needs more than {} MiB of memory.{}",
+            display: mib,
+            advice
+        )
     }
 }
 

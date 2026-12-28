@@ -5,17 +5,20 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::Text;
 
+use super::open_folder::OpenFolder;
 use super::{Host, PathKind, Timestamp};
 
-pub(super) fn too_large(max_bytes: usize) -> io::Error {
+#[inline(never)]
+pub(super) fn too_large(max_bytes: u64) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
-        format!("the file is larger than {max_bytes} bytes"),
+        say!("the file is larger than {} bytes", display: max_bytes),
     )
 }
 
@@ -24,7 +27,7 @@ pub(super) fn too_large(max_bytes: usize) -> io::Error {
 /// an ASCII control character.
 pub(super) fn is_plain_file_name(name: &str) -> bool {
     let mut components = Path::new(name).components();
-    !matches!(name, "" | "." | "..")
+    !weavon_ast::is_name!(name, "" | "." | "..")
         && !name
             .bytes()
             .any(|b| matches!(b, b'/' | b'\\' | b':') || b.is_ascii_control())
@@ -32,6 +35,21 @@ pub(super) fn is_plain_file_name(name: &str) -> bool {
             (components.next(), components.next()),
             (Some(Component::Normal(_)), None)
         )
+}
+
+/// Returns `true` when the ZIP entry name `name` stays in the folder that a
+/// tool unpacks the archive to. Such a name has no `..` segment, no leading
+/// `/`, no drive letter, no backslash, which a Windows tool reads as a
+/// separator (APPNOTE 4.4.17), and no NUL byte, which ends the name for a
+/// tool that reads it as a C string.
+pub fn is_relative_entry_name(name: &[u8]) -> bool {
+    !name.starts_with(b"/")
+        && !name.contains(&b'\\')
+        && !name.contains(&0)
+        && name.get(1) != Some(&b':')
+        && !name
+            .split(|&byte| byte == b'/')
+            .any(|segment| segment == b"..")
 }
 
 /// Returns `true` if `segment` is a safe file or directory name for one
@@ -51,17 +69,25 @@ pub(super) fn is_windows_device_name(segment: &str) -> bool {
     let stem = segment.split('.').next().unwrap_or_default();
     let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
     let port_number = |rest: &str| {
-        matches!(
+        weavon_ast::is_name!(
             rest,
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"
         )
     };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+    weavon_ast::is_name!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || stem
             .strip_prefix("COM")
             .or_else(|| stem.strip_prefix("LPT"))
             .is_some_and(port_number)
 }
+
+const RESERVED_MEDIA_SEGMENTS: &[&str] = &[
+    ".git",
+    "weavon.yaml",
+    "weavon.yml",
+    ".weavon.yaml",
+    ".weavon.yml",
+];
 
 pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, Vec<&str>)> {
     let mut segments = rel_path.rsplit('/');
@@ -69,11 +95,16 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
     let dirs: Vec<_> = segments.rev().collect();
     if !std::iter::once(filename)
         .chain(dirs.iter().copied())
-        .all(is_safe_media_segment)
+        .all(|name| {
+            is_safe_media_segment(name)
+                && !RESERVED_MEDIA_SEGMENTS
+                    .iter()
+                    .any(|reserved| name.eq_ignore_ascii_case(reserved))
+        })
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("unsafe media extraction path: {rel_path}"),
+            say!("unsafe media extraction path: {}", rel_path),
         ));
     }
     Ok((filename, dirs))
@@ -82,112 +113,45 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
 /// The path separators of the platform.
 pub(super) const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
-/// Removes the trailing separators and `.` components of `root_dir`, so that
-/// the last component names the folder and `O_NOFOLLOW` checks it. The root
-/// `/` stays. On Windows, a root such as `C:/` also stays, because `C:` alone
-/// is the current folder of drive C.
+/// Removes trailing separators and dots without changing a drive root.
 pub(super) fn media_root(root_dir: &str) -> io::Result<&str> {
     match Path::new(root_dir).components().as_path().to_str() {
         Some(root) if !root.is_empty() => Ok(root),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "empty media extraction directory",
+            cold!("empty media extraction directory"),
         )),
     }
 }
 
-/// Writes `contents` to `rel_path` inside `root_dir` on the real filesystem,
-/// refusing to traverse or overwrite symbolic links in `root_dir`, any
-/// intermediate subdirectory, or the target file.
+/// Creates a media file under the selected root. The root can be a link.
+/// Each component below the root must be a real directory or a regular file.
 pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()> {
     let (filename, dirs) = validate_relative_media_path(rel_path)?;
-    let root = media_root(root_dir)?;
+    let root = Path::new(media_root(root_dir)?);
+    std::fs::create_dir_all(root)?;
 
     #[cfg(unix)]
-    {
-        use nix::errno::Errno;
-        use nix::fcntl::{OFlag, open, openat};
-        use nix::sys::stat::{Mode, SFlag, fstatat, mkdirat};
-        use nix::unistd::{UnlinkatFlags, unlinkat};
-        use std::io::Write;
-
-        let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let mut dir_fd = match open(root, dir_flags, Mode::empty()) {
-            Ok(fd) => fd,
-            Err(Errno::ENOENT) => {
-                std::fs::create_dir_all(root)?;
-                open(root, dir_flags, Mode::empty()).map_err(io::Error::from)?
-            }
-            Err(err) => return Err(io::Error::from(err)),
-        };
-
-        for seg in dirs {
-            match mkdirat(&dir_fd, seg, Mode::from_bits_truncate(0o755)) {
-                Ok(()) | Err(Errno::EEXIST) => {}
-                Err(err) => return Err(io::Error::from(err)),
-            }
-            dir_fd = openat(&dir_fd, seg, dir_flags, Mode::empty()).map_err(io::Error::from)?;
+    let folder = {
+        let mut folder = OpenFolder::open_nofollow(&root.canonicalize()?)?;
+        for segment in dirs {
+            folder = folder.open_or_create_folder(segment.as_ref(), 0o755)?;
         }
-
-        match fstatat(&dir_fd, filename, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW) {
-            Ok(stat)
-                if SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG =>
-            {
-                match unlinkat(&dir_fd, filename, UnlinkatFlags::NoRemoveDir) {
-                    Ok(()) | Err(Errno::ENOENT) => {}
-                    Err(err) => return Err(io::Error::from(err)),
-                }
-            }
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "media destination is not a regular file",
-                ));
-            }
-            Err(Errno::ENOENT) => {}
-            Err(err) => return Err(io::Error::from(err)),
-        }
-        let file_flags =
-            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let file_fd = openat(
-            &dir_fd,
-            filename,
-            file_flags,
-            Mode::from_bits_truncate(0o666),
-        )
-        .map_err(io::Error::from)?;
-        let mut file = std::fs::File::from(file_fd);
-        file.write_all(contents)?;
-        Ok(())
-    }
+        folder
+    };
 
     #[cfg(not(unix))]
-    {
-        use std::io::Write;
-        let root_path = Path::new(root);
-        match std::fs::symlink_metadata(root_path) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("{root}: refuses to follow symlink or non-directory"),
-                ));
-            }
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(root_path)?;
-            }
-            Err(err) => return Err(err),
-        }
-        let mut cur = root_path.to_path_buf();
+    let folder = {
+        let mut cur = root.canonicalize()?;
         for seg in dirs {
             cur.push(seg);
             match std::fs::symlink_metadata(&cur) {
                 Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        format!(
-                            "{}: refuses to follow symlink or non-directory",
-                            cur.display()
+                        weavon_ast::join_text!(
+                            cur.display(),
+                            ": refuses to follow symlink or non-directory"
                         ),
                     ));
                 }
@@ -198,28 +162,28 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
                 Err(err) => return Err(err),
             }
         }
-        cur.push(filename);
-        match std::fs::symlink_metadata(&cur) {
-            Ok(meta) if meta.is_file() => match std::fs::remove_file(&cur) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err),
-            },
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "media destination is not a regular file",
-                ));
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
+        OpenFolder::open(&cur)?
+    };
+    create_media_file(&folder, filename.as_ref(), contents)
+}
+
+pub(super) fn create_media_file(
+    folder: &OpenFolder,
+    name: &std::ffi::OsStr,
+    contents: &[u8],
+) -> io::Result<()> {
+    use std::io::Write as _;
+    match folder.create_file(name, 0o666) {
+        Ok(mut file) => file.write_all(contents),
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists
+                && folder
+                    .read_file(name, contents.len())
+                    .is_ok_and(|bytes| bytes == contents) =>
+        {
+            Ok(())
         }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&cur)?;
-        file.write_all(contents)?;
-        Ok(())
+        Err(error) => Err(error),
     }
 }
 
@@ -231,19 +195,19 @@ pub(super) fn check_nofollow_symlink_metadata(
     if sym_meta.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     if sym_meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{}: is a directory", path.display()),
+            weavon_ast::join_text!(path.display(), ": is a directory"),
         ));
     }
     if !sym_meta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     Ok(())
@@ -277,7 +241,7 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
         if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("{}: not a regular file", path.display()),
+                weavon_ast::join_text!(path.display(), ": not a regular file"),
             ));
         }
         file
@@ -288,17 +252,41 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
         check_nofollow_symlink_metadata(path, &sym_meta)?;
         std::fs::File::open(path)?
     };
+    require_regular(file, path)
+}
+
+#[cfg(unix)]
+pub(super) fn open_regular_in(
+    folder: &std::fs::File,
+    name: &std::ffi::OsStr,
+    path: &Path,
+) -> io::Result<std::fs::File> {
+    use nix::fcntl::{AtFlags, OFlag, openat};
+    use nix::sys::stat::{Mode, SFlag, fstatat};
+    let base = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let file = open_nonblock(
+        |nonblock| Ok(openat(folder, name, base | nonblock, Mode::empty())?.into()),
+        || {
+            fstatat(folder, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok_and(|stat| {
+                SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG
+            })
+        },
+    )?;
+    require_regular(file, path)
+}
+
+pub(super) fn require_regular(file: std::fs::File, path: &Path) -> io::Result<std::fs::File> {
     let meta = file.metadata()?;
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{}: is a directory", path.display()),
+            say!("{}: is a directory", display: path.display()),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{}: not a regular file", path.display()),
+            say!("{}: not a regular file", display: path.display()),
         ));
     }
     Ok(file)
@@ -312,10 +300,13 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            let limit = u64::try_from(max).unwrap_or(u64::MAX);
+            if file.metadata()?.len() > limit {
+                return Err(too_large(limit));
+            }
+            file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() > max {
-                return Err(too_large(max));
+                return Err(too_large(limit));
             }
         }
         None => {
@@ -325,72 +316,57 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     Ok(bytes)
 }
 
-/// Reads a real regular file without blocking on FIFOs or devices.
+pub(super) fn read_open_file(file: std::fs::File, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let limit = max_bytes.map_or(u64::MAX, |max| (max as u64).saturating_add(1));
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    match max_bytes {
+        Some(max) if bytes.len() > max => Err(too_large(max as u64)),
+        _ => Ok(bytes),
+    }
+}
+
+/// Opens a real regular file without blocking on FIFOs or devices.
 ///
 /// Opens with `O_NONBLOCK` on Unix and verifies `file.metadata()?.is_file()` on
-/// the opened handle BEFORE reading (never clearing `O_NONBLOCK` on a
-/// non-regular file).
-pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-    use std::io::Read;
+/// the opened handle (never clearing `O_NONBLOCK` on a non-regular file).
+pub(super) fn open_real_regular_file(path: &str) -> io::Result<std::fs::File> {
     #[cfg(unix)]
-    let file = open_nonblock_unix(Path::new(path), false)?;
+    let file = open_nonblock_unix(&crate::os_path::decode(path), false)?;
     #[cfg(not(unix))]
     let file = std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))?;
-    let meta = file.metadata()?;
-    if meta.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::IsADirectory,
-            format!("{path}: is a directory"),
-        ));
-    }
-    if !meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{path}: not a regular file"),
-        ));
-    }
-    let mut bytes = Vec::new();
-    match max_bytes {
-        Some(max) => {
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
-            if bytes.len() > max {
-                return Err(too_large(max));
-            }
-        }
-        None => {
-            let mut file = file;
-            file.read_to_end(&mut bytes)?;
-        }
-    }
-    Ok(bytes)
+    require_regular(file, Path::new(path))
+}
+
+pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+    read_open_file(open_real_regular_file(path)?, max_bytes)
 }
 
 /// Reads at most `max_bytes` bytes of a real file and stops the read after
-/// one more byte, so that a large file or an endless stream does not fill
-/// the memory. On Unix, the open of a FIFO without a writer does not wait.
+/// one more byte, so that a large file or an endless pipe does not fill the
+/// memory.
+///
+/// On Unix, refuses a device other than `/dev/null`, a socket, and a named pipe
+/// without a writer, and does not wait for a writer to open the pipe. A path
+/// that names an open descriptor, such as `/dev/stdin`, can also be a terminal,
+/// a socket or a pipe whose writer ended.
 pub fn read_real_file_limited(path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
     use std::io::Read;
-    let file = open_without_waiting(path)?;
     let limit = u64::try_from(max_bytes)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
-    let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes)?;
+    let (mut bytes, file) = open_input(path)?;
+    file.take(limit - bytes.len() as u64)
+        .read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
-        return Err(too_large(max_bytes));
+        return Err(too_large(max_bytes as u64));
     }
     Ok(bytes)
 }
 
 /// Opens a file with `O_NONBLOCK` on Unix so a FIFO without a writer never
 /// stalls the caller. When `nofollow` is `true`, also sets `O_NOFOLLOW`.
-///
-/// On macOS APFS, opening a freshly copied `UF_COMPRESSED` (`decmpfs`) regular
-/// file with `O_NONBLOCK` can transiently return `ENOATTR` (errno 93). Retry
-/// once with `O_NONBLOCK`, and if that still returns `ENOATTR` for a confirmed
-/// non-symlink regular file, fall back to a blocking open (still preserving
-/// `O_NOFOLLOW` when requested).
 #[cfg(unix)]
 fn open_nonblock_unix(path: &Path, nofollow: bool) -> io::Result<std::fs::File> {
     use nix::fcntl::OFlag;
@@ -400,35 +376,48 @@ fn open_nonblock_unix(path: &Path, nofollow: bool) -> io::Result<std::fs::File> 
     } else {
         OFlag::empty()
     };
-    let open_nb = || {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags((base_flags | OFlag::O_NONBLOCK).bits())
-            .open(path)
-    };
-    match open_nb() {
-        Ok(file) => Ok(file),
-        #[cfg(target_os = "macos")]
-        Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ENOATTR as i32) => {
-            match open_nb() {
-                Ok(file) => Ok(file),
-                Err(err2)
-                    if err2.raw_os_error() == Some(nix::errno::Errno::ENOATTR as i32)
-                        && std::fs::symlink_metadata(path)
-                            .is_ok_and(|meta| meta.file_type().is_file()) =>
-                {
-                    let mut opts = std::fs::OpenOptions::new();
-                    opts.read(true);
-                    if !base_flags.is_empty() {
-                        opts.custom_flags(base_flags.bits());
-                    }
-                    opts.open(path)
-                }
-                Err(err2) => Err(err2),
-            }
+    open_nonblock(
+        |nonblock| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags((base_flags | nonblock).bits())
+                .open(path)
+        },
+        || std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()),
+    )
+}
+
+/// On macOS APFS, opening a freshly copied `UF_COMPRESSED` (`decmpfs`) regular
+/// file with `O_NONBLOCK` can transiently return `ENOATTR` (errno 93). Retry
+/// once with `O_NONBLOCK`, and if that still returns `ENOATTR` for a file that
+/// `is_regular` confirms, fall back to a blocking open.
+#[cfg(unix)]
+pub(super) fn open_nonblock(
+    open: impl Fn(nix::fcntl::OFlag) -> io::Result<std::fs::File>,
+    is_regular: impl Fn() -> bool,
+) -> io::Result<std::fs::File> {
+    use nix::fcntl::OFlag;
+    let file = open(OFlag::O_NONBLOCK);
+    #[cfg(not(target_os = "macos"))]
+    let _ = is_regular;
+    #[cfg(target_os = "macos")]
+    let file = {
+        let is_transient = |file: &io::Result<std::fs::File>| {
+            let code = file.as_ref().err().and_then(io::Error::raw_os_error);
+            code == Some(nix::errno::Errno::ENOATTR as i32)
+        };
+        let file = if is_transient(&file) {
+            open(OFlag::O_NONBLOCK)
+        } else {
+            file
+        };
+        if is_transient(&file) && is_regular() {
+            open(OFlag::empty())
+        } else {
+            file
         }
-        Err(err) => Err(err),
-    }
+    };
+    file
 }
 
 /// Canonicalizes `path` as [`std::fs::canonicalize`] does, but without the
@@ -450,7 +439,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         let mut names = unc.split('\\');
         let server = names.next().unwrap_or_default();
         let share = names.next().unwrap_or_default();
-        if matches!(server, "" | "." | "?") || share.is_empty() {
+        if weavon_ast::is_name!(server, "" | "." | "?") || share.is_empty() {
             return None;
         }
         (format!(r"\\{unc}"), unc)
@@ -466,7 +455,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         if rest.len() == 3 {
             return Some(rest.to_owned());
         }
-        (rest.to_owned(), &rest[3..])
+        (rest.to_owned(), rest.at(3..))
     };
     let changes_meaning = |part: &str| {
         part.is_empty()
@@ -499,101 +488,93 @@ pub(super) fn map_windows_open_error(path: impl AsRef<Path>, error: io::Error) -
     error
 }
 
-/// Opens a file to read. On Unix the open uses `O_NONBLOCK`, so that it
-/// does not wait for the writer of a FIFO; a file that is not regular then
-/// goes back to blocking reads.
-fn open_without_waiting(path: &str) -> io::Result<std::fs::File> {
-    #[cfg(unix)]
-    {
-        use nix::fcntl::{FcntlArg, OFlag, fcntl};
-        let file = open_nonblock_unix(Path::new(path), false)?;
-        if !file.metadata()?.is_file() {
-            fcntl(&file, FcntlArg::F_SETFL(OFlag::empty())).map_err(io::Error::from)?;
-        }
-        Ok(file)
+/// Opens an input file. Returns the file with the bytes that the test for a
+/// writer took from a named pipe.
+#[cfg(unix)]
+fn open_input(path: &str) -> io::Result<(Vec<u8>, std::fs::File)> {
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+    use std::io::{IsTerminal, Read};
+    use std::os::unix::fs::FileTypeExt;
+
+    let refused = |reason: &'static str| io::Error::new(io::ErrorKind::InvalidInput, reason);
+    let mut start = Vec::new();
+    let mut file = open_nonblock_unix(&crate::os_path::decode(path), false)?;
+    let meta = file.metadata()?;
+    let kind = meta.file_type();
+    if kind.is_file() || kind.is_dir() || is_null_device(&meta) {
+        return Ok((start, file));
     }
-    #[cfg(not(unix))]
-    std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))
+    let descriptor = is_open_descriptor(path);
+    if !(kind.is_fifo() || descriptor && (kind.is_socket() || file.is_terminal())) {
+        return Err(refused(cold!("not a regular file")));
+    }
+    if !descriptor {
+        let mut first = [0];
+        match file.read(&mut first) {
+            Ok(0) => {
+                return Err(refused(cold!(
+                    "not a regular file, but a pipe without a writer"
+                )));
+            }
+            Ok(_) => start.extend(first),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+    }
+    fcntl(&file, FcntlArg::F_SETFL(OFlag::empty())).map_err(io::Error::from)?;
+    Ok((start, file))
+}
+
+#[cfg(not(unix))]
+fn open_input(path: &str) -> io::Result<(Vec<u8>, std::fs::File)> {
+    let file = std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))?;
+    Ok((Vec::new(), file))
+}
+
+#[cfg(unix)]
+fn is_null_device(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    meta.file_type().is_char_device()
+        && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == meta.rdev())
+}
+
+#[cfg(unix)]
+fn is_open_descriptor(path: &str) -> bool {
+    path == "/dev/stdin" || path.starts_with("/dev/fd/") || path.starts_with("/proc/self/fd/")
 }
 
 pub(super) fn unsupported(path: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{path}: file access is not available"),
+        say!("{}: file access is not available", path),
     )
 }
 
 pub(super) fn not_available(what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{what}: system access is not available"),
+        say!("{}: system access is not available", what),
     )
 }
 
 pub(super) fn copy_real_file(from: &str, to: &str) -> io::Result<()> {
     let destination = Path::new(to);
-    if destination.file_name().is_none() {
+    let Some(name) = destination.file_name() else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{to}: the destination has no file name"),
+            say!("{}: the destination has no file name", to),
         ));
-    }
+    };
     let folder = match destination.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let (temporary, file) = new_copy_file(folder)?;
-    let copied = (|| {
-        {
-            let mut file = file;
-            let mut input = std::fs::File::open(from)?;
-            let metadata = input.metadata()?;
-            if metadata.is_dir() {
-                return Err(io::Error::from(io::ErrorKind::IsADirectory));
-            }
-            io::copy(&mut input, &mut file)?;
-            // A file system without permissions (exFAT) refuses the change;
-            // the copy is still correct.
-            let _ = file.set_permissions(metadata.permissions());
-        }
-        std::fs::rename(&temporary, to)
-    })();
-    if copied.is_err() {
-        remove_copy_file(&temporary);
-    }
-    copied
+    OpenFolder::open(folder)?.copy_file(std::fs::File::open(from)?, name)
 }
 
-/// Makes a new temporary file in `folder` with a name that other users
-/// cannot guess.
-fn new_copy_file(folder: &Path) -> io::Result<(PathBuf, std::fs::File)> {
-    use std::hash::{BuildHasher, RandomState};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let seed = RandomState::new();
-    let process = std::process::id();
-    let mut last_error = io::Error::from(io::ErrorKind::AlreadyExists);
-    for _ in 0..100 {
-        let suffix = seed.hash_one((process, COUNT.fetch_add(1, Ordering::Relaxed)));
-        let path = folder.join(format!(".copyFile{process}-{suffix:016x}.tmp"));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => return Ok((path, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last_error = error,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(last_error)
-}
-
-/// Removes a temporary copy. Windows refuses to remove a read-only file, and
-/// the copy has the permissions of its source.
-fn remove_copy_file(path: &Path) {
-    #[cfg(windows)]
+/// Windows refuses to remove a read-only file.
+#[cfg(windows)]
+pub(super) fn make_writable(path: &Path) {
     if let Ok(metadata) = std::fs::metadata(path) {
         let mut permissions = metadata.permissions();
         #[allow(
@@ -603,24 +584,51 @@ fn remove_copy_file(path: &Path) {
         permissions.set_readonly(false);
         let _ = std::fs::set_permissions(path, permissions);
     }
-    let _ = std::fs::remove_file(path);
 }
 
 pub(super) fn list_real_directory(path: &str) -> io::Result<Vec<Text>> {
-    std::fs::read_dir(path)?
-        .map(|entry| {
-            let name = entry?.file_name();
-            name.into_string().map(Text::from).map_err(|name| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{}: the name is not UTF-8", name.display()),
-                )
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(path)? {
+        out.push(name_text(entry?.file_name())?);
+    }
+    out.sort_cold();
+    Ok(out)
+}
+
+pub(super) fn name_text(name: std::ffi::OsString) -> io::Result<Text> {
+    name.into_string().map(Text::from).map_err(|name| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            say!("{}: the name is not UTF-8", display: name.display()),
+        )
+    })
+}
+
+pub(super) fn verbatim_canonical_path(path: &Path) -> io::Result<std::path::PathBuf> {
+    std::fs::canonicalize(path)
+}
+
+pub(super) fn copy_file_names() -> impl Iterator<Item = String> {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let seed = RandomState::new();
+    let process = std::process::id();
+    (0..100).map(move |_| {
+        let suffix = seed.hash_one((process, COUNT.fetch_add(1, Ordering::Relaxed)));
+        format!(".copyFile{process}-{suffix:016x}.tmp")
+    })
+}
+
+pub(super) fn temporary_folder_names(template: &str) -> impl Iterator<Item = String> {
+    use std::hash::{BuildHasher, RandomState};
+    let seed = RandomState::new();
+    (0..100_u32).map(move |attempt| format!("{template}-{:016x}", seed.hash_one(attempt)))
 }
 
 pub(super) fn real_path_kind(path: &str, follow_links: bool) -> io::Result<PathKind> {
+    let path = crate::os_path::decode(path);
     let metadata = if follow_links {
         std::fs::metadata(path)
     } else {
@@ -674,7 +682,7 @@ impl PureHost {
         let prefix = match path.trim_end_matches('/') {
             "" if path.starts_with('/') => crate::shared::text_from("/"),
             "" | "." => Text::default(),
-            directory => crate::shared::text_owned(format!("{directory}/")),
+            directory => crate::shared::text_owned(weavon_ast::join_text!(directory, "/")),
         };
         self.files
             .range::<str, _>((
@@ -700,6 +708,11 @@ impl PureHost {
 }
 
 impl Host for PureHost {
+    #[inline(never)]
+    fn as_dyn(&mut self) -> &mut dyn Host {
+        self
+    }
+
     fn is_sandboxed(&self) -> bool {
         self.sandboxed
     }
@@ -716,7 +729,7 @@ impl Host for PureHost {
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let bytes = self.lookup(path).ok_or_else(|| not_found(path))?;
         if bytes.len() > max_bytes {
-            return Err(too_large(max_bytes));
+            return Err(too_large(max_bytes as u64));
         }
         Ok(bytes.clone())
     }
@@ -810,6 +823,9 @@ impl Host for PureHost {
     }
 }
 
-fn not_found(path: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("{path}: does not exist"))
+pub(super) fn not_found(path: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        weavon_ast::join_text!(path, ": does not exist"),
+    )
 }

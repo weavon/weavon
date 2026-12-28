@@ -4,12 +4,13 @@
 //! element type and each closure. A binary with 100 call sites contains 100
 //! copies of 1 KB to 3 KB each. The methods of [`SortCold`] sort a list of
 //! indices with one non-generic function, and then move the elements to their
-//! new positions. Only the small move step is generic.
+//! new positions. Only the comparison and swap depend on the element type.
 //!
 //! The result is the same as the result of the stable standard sort. Each
 //! comparison is a dynamic call, so use these methods on cold paths only, not
 //! in the hot loops of a reader or a writer.
 
+use crate::slicing::SliceExt as _;
 use std::cmp::Ordering;
 
 /// Stable sort methods that share one copy of the sort code. See the
@@ -29,13 +30,19 @@ pub trait SortCold<T> {
 
 impl<T> SortCold<T> for [T] {
     #[inline]
-    fn sort_cold_by<F: FnMut(&T, &T) -> Ordering>(&mut self, mut compare: F) {
-        sort_dyn(self, &mut compare);
+    fn sort_cold_by<F: FnMut(&T, &T) -> Ordering>(&mut self, compare: F) {
+        sort_indices(
+            self.len(),
+            &mut Slice {
+                values: self,
+                compare,
+            },
+        );
     }
 
     #[inline]
     fn sort_cold_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
-        sort_dyn(self, &mut |a: &T, b: &T| key(a).cmp(&key(b)));
+        self.sort_cold_by(|a, b| key(a).cmp(&key(b)));
     }
 
     #[inline]
@@ -43,42 +50,83 @@ impl<T> SortCold<T> for [T] {
     where
         T: Ord,
     {
-        sort_dyn(self, &mut |a: &T, b: &T| a.cmp(b));
+        self.sort_cold_by(T::cmp);
     }
 }
 
-fn sort_dyn<T>(items: &mut [T], compare: &mut dyn FnMut(&T, &T) -> Ordering) {
-    if items.len() < 2 {
+trait Items {
+    fn compare(&mut self, a: usize, b: usize) -> Ordering;
+    fn swap(&mut self, a: usize, b: usize);
+}
+
+struct Slice<'a, T, F> {
+    values: &'a mut [T],
+    compare: F,
+}
+
+impl<T, F: FnMut(&T, &T) -> Ordering> Items for Slice<'_, T, F> {
+    fn compare(&mut self, a: usize, b: usize) -> Ordering {
+        let (a, b) = pair(self.values, a, b);
+        (self.compare)(a, b)
+    }
+
+    fn swap(&mut self, a: usize, b: usize) {
+        self.values.swap(a, b);
+    }
+}
+
+/// Item types of one size share one copy of this function.
+#[inline(never)]
+fn pair<T>(values: &[T], a: usize, b: usize) -> (&T, &T) {
+    (values.at(a), values.at(b))
+}
+
+#[inline(never)]
+fn sort_indices(len: usize, items: &mut dyn Items) {
+    if len < 2 {
         return;
     }
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    {
-        let items: &[T] = items;
-        sort_indices(&mut order, &mut |a, b| compare(&items[a], &items[b]));
-    }
-    permute(items, &mut order);
-}
-
-/// The one shared copy of the sort algorithm.
-#[inline(never)]
-fn sort_indices(order: &mut [usize], compare: &mut dyn FnMut(usize, usize) -> Ordering) {
-    order.sort_by(|&a, &b| compare(a, b));
-}
-
-/// Moves `items[order[i]]` to position `i` for each `i`. Each cycle of the
-/// permutation is followed one time, and `order` marks the visited positions.
-fn permute<T>(items: &mut [T], order: &mut [usize]) {
-    for start in 0..items.len() {
+    let mut order: Vec<usize> = (0..len).collect();
+    merge_sort(&mut order, &mut Vec::new(), items);
+    for start in 0..len {
         let mut position = start;
         loop {
-            let source = order[position];
-            order[position] = position;
+            let source = order.copy_at(position);
+            *order.at_mut(position) = position;
             if source == start {
                 break;
             }
             items.swap(position, source);
             position = source;
         }
+    }
+}
+
+fn merge_sort(order: &mut [usize], left: &mut Vec<usize>, items: &mut dyn Items) {
+    if order.len() < 2 {
+        return;
+    }
+    let mid = order.len() / 2;
+    let (a, b) = order.split_at_mut(mid);
+    merge_sort(a, left, items);
+    merge_sort(b, left, items);
+    if items.compare(a.copy_at(mid - 1), b.copy_at(0)) != Ordering::Greater {
+        return;
+    }
+    left.clear();
+    left.extend_from_slice(a);
+    let mut right = mid;
+    let mut dest = 0;
+    for &index in left.iter() {
+        while let Some(&next) = order.get(right)
+            && items.compare(next, index) == Ordering::Less
+        {
+            *order.at_mut(dest) = next;
+            dest += 1;
+            right += 1;
+        }
+        *order.at_mut(dest) = index;
+        dest += 1;
     }
 }
 

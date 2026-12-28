@@ -14,7 +14,8 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Kept, check_fuel, push, release, sort_by};
+use weavon_plugin_sdk::{Failure, fueled, has_room, proceed};
 
 use crate::proto::{Message, Value, take, varint};
 use crate::{MAX_IWA_BYTES, MAX_OBJECTS, MAX_TOTAL_IWA_BYTES, snappy};
@@ -81,6 +82,8 @@ pub(crate) struct Object {
     id: ObjectId,
     pub(crate) kind: u32,
     pub(crate) file: usize,
+    /// Tells that no object before this one has the same identifier.
+    is_first: bool,
     refs: Vec<ObjectId>,
     payload: Vec<u8>,
 }
@@ -91,15 +94,26 @@ impl Object {
     }
 }
 
+fn copy(payload: &[u8]) -> Result<Vec<u8>, Failure> {
+    let mut copy = Vec::new();
+    if !has_room(copy.try_reserve_exact(payload.len())) {
+        return Err(Failure::Limit);
+    }
+    copy.extend_from_slice(payload);
+    Ok(copy)
+}
+
 fn read_file(
     file: usize,
-    data: &[u8],
+    compressed: Vec<u8>,
     cap: u64,
     objects: &mut Vec<Object>,
 ) -> Result<u64, Failure> {
-    let data = snappy::decompress(data, cap)?;
+    let data = snappy::decompress(&compressed, cap)?;
+    drop(compressed);
     let mut pos = 0;
     while pos < data.len() {
+        check_fuel(0)?;
         let len = varint(&data, &mut pos)?;
         let mut id = None;
         let mut first = None;
@@ -123,35 +137,44 @@ fn read_file(
             return Err(Failure::Limit);
         }
         let payload = if types::WITH_PAYLOAD.contains(&info.kind) {
-            payload.to_vec()
+            copy(payload)?
         } else {
             Vec::new()
         };
-        objects.push(Object {
+        let object = Object {
             id,
             kind: info.kind,
             file,
+            is_first: false,
             refs: info.refs,
             payload,
-        });
+        };
+        push(objects, object)?;
     }
     Ok(data.len() as u64)
 }
 
-fn index(objects: &[Object]) -> Vec<(ObjectId, usize)> {
-    let mut index: Vec<(ObjectId, usize)> = objects
-        .iter()
-        .enumerate()
-        .map(|(position, object)| (object.id, position))
-        .collect();
-    index.sort_unstable();
+/// The first object with each identifier, in the order of the identifiers.
+fn index(objects: &[Object]) -> Result<Vec<(ObjectId, usize)>, Failure> {
+    const UNITS_PER_OBJECT: u64 = 30;
+    const UNITS_PER_COMPARISON: u64 = 25;
+    let units = objects.len() as u64 * UNITS_PER_OBJECT;
+    let mut index = Vec::new();
+    check_fuel(units)?;
+    if !has_room(index.try_reserve_exact(objects.len())) {
+        return Err(Failure::Limit);
+    }
+    let positions = objects.iter().enumerate();
+    index.extend(positions.map(|(position, object)| (object.id, position)));
+    sort_by(&mut index, UNITS_PER_COMPARISON, Ord::cmp);
+    check_fuel(units)?;
     index.dedup_by_key(|(id, _)| *id);
-    index
+    Ok(index)
 }
 
 #[derive(Debug)]
 pub(crate) struct Store {
-    objects: Vec<Object>,
+    objects: Kept<Vec<Object>>,
     index: Vec<(ObjectId, usize)>,
 }
 
@@ -159,34 +182,26 @@ impl Store {
     pub(crate) fn read(
         files: impl IntoIterator<Item = Result<(usize, Vec<u8>), Failure>>,
     ) -> Result<Self, Failure> {
-        let mut objects = Vec::new();
+        const UNITS_PER_OBJECT: u64 = 30;
+        const UNITS_PER_COMPARISON: u64 = 12;
+        let mut objects = Kept::new(Vec::new());
         let mut decompressed: u64 = 0;
         for file in files {
             let (file, data) = file?;
             let cap = MAX_IWA_BYTES.min(MAX_TOTAL_IWA_BYTES.saturating_sub(decompressed));
-            decompressed += read_file(file, &data, cap, &mut objects)?;
+            decompressed += read_file(file, data, cap, &mut objects)?;
         }
-        objects.sort_by_key(|object| object.file);
-        Ok(Store::first_of_each_id(objects))
-    }
-
-    fn first_of_each_id(mut objects: Vec<Object>) -> Self {
-        let mut first = index(&objects);
-        if first.len() < objects.len() {
-            let mut keep = vec![false; objects.len()];
-            for (_, position) in &first {
-                if let Some(keep) = keep.get_mut(*position) {
-                    *keep = true;
-                }
+        sort_by(&mut objects, UNITS_PER_COMPARISON, |a, b| {
+            a.file.cmp(&b.file)
+        });
+        let index = index(&objects)?;
+        check_fuel(index.len() as u64 * UNITS_PER_OBJECT)?;
+        for (_, position) in &index {
+            if let Some(object) = objects.get_mut(*position) {
+                object.is_first = true;
             }
-            let mut keep = keep.into_iter();
-            objects.retain(|_| keep.next().unwrap_or(false));
-            first = index(&objects);
         }
-        Store {
-            objects,
-            index: first,
-        }
+        Ok(Store { objects, index })
     }
 
     pub(crate) fn get(&self, id: ObjectId) -> Option<&Object> {
@@ -226,10 +241,21 @@ impl Store {
         depth: usize,
         allow: impl Fn(&Object) -> bool,
     ) -> Vec<ObjectId> {
+        const UNITS_PER_REF: u64 = 40;
+        const UNITS_TO_RELEASE: u64 = 40;
         let mut found = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut queue: VecDeque<(ObjectId, usize)> = start.iter().map(|id| (*id, 0)).collect();
-        while let Some((id, level)) = queue.pop_front() {
+        let mut seen = Kept::new(BTreeSet::new());
+        let mut queue = VecDeque::new();
+        let add = |queue: &mut VecDeque<(ObjectId, usize)>, ids: &[ObjectId], level| {
+            let has_fuel = proceed(ids.len() as u64 * UNITS_PER_REF);
+            if has_fuel && has_room(queue.try_reserve(ids.len())) {
+                queue.extend(ids.iter().map(|id| (*id, level)));
+            }
+        };
+        add(&mut queue, start, 0);
+        while let Some((id, level)) = queue.pop_front()
+            && proceed(0)
+        {
             let Some(object) = self.get(id).filter(|object| allow(object)) else {
                 continue;
             };
@@ -239,9 +265,11 @@ impl Store {
             if object.kind == kind {
                 found.push(id);
             } else if level < depth {
-                queue.extend(object.refs.iter().map(|next| (*next, level + 1)));
+                add(&mut queue, &object.refs, level + 1);
             }
         }
+        let units = seen.len() as u64 * UNITS_TO_RELEASE;
+        release(seen, units);
         found
     }
 
@@ -251,8 +279,9 @@ impl Store {
 }
 
 fn typed(objects: &[Object], kind: u32) -> impl Iterator<Item = (ObjectId, &Object)> {
-    objects
-        .iter()
-        .filter(move |object| object.kind == kind)
+    const OBJECTS_PER_QUESTION: usize = 256;
+    fueled(objects.chunks(OBJECTS_PER_QUESTION))
+        .flatten()
+        .filter(move |object| object.is_first && object.kind == kind)
         .map(|object| (object.id, object))
 }

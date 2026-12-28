@@ -2,8 +2,12 @@
 //! from the command line and the environment. The writer adds the variables
 //! that depend on the document and renders the template.
 
-use weavon::ast::{Block, Inline, MetaValue, Pandoc};
-use weavon::{Context, Error, FormatId, LogMessage, Result};
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::ast::{Block, Inline, MetaValue, Pandoc, Text};
+use weavon::shared::IntoText;
+use weavon::{Context, Error, FormatId, LogMessage};
 use weavon_templates::{CompileError, Context as Variables, Template, Val};
 
 use std::collections::VecDeque;
@@ -28,11 +32,14 @@ pub struct TemplateText {
 }
 
 /// Where a run reads a template and its partials. Pandoc reads them with
-/// full file access, so `--sandbox` does not limit these reads.
+/// full file access, so `--sandbox` limits these reads only with
+/// `current_folder_only`.
 #[derive(Debug, Clone, Copy)]
 pub struct TemplateFiles<'a> {
     /// True with `--sandbox`: the reads go past the host of the sandbox.
     pub native: bool,
+    /// Read a file only from the current folder.
+    pub current_folder_only: bool,
     /// The user data folder.
     pub data_dir: &'a str,
     /// The resource path, for a template file and its partials.
@@ -46,6 +53,7 @@ impl<'a> TemplateFiles<'a> {
     pub fn new(settings: &'a Settings, data_dir: &'a str) -> Self {
         TemplateFiles {
             native: settings.sandbox,
+            current_folder_only: settings.native.current_folder_only,
             data_dir,
             resource_path: &settings.resource_path,
             depfile: settings.native.depfile.as_ref(),
@@ -54,7 +62,9 @@ impl<'a> TemplateFiles<'a> {
 
     /// Reads a template file or a partial.
     pub fn read(&self, path: &str, context: &mut Context) -> std::io::Result<Vec<u8>> {
-        if self.native {
+        if self.current_folder_only {
+            crate::convert::read_outside_as_missing(path, usize::MAX)
+        } else if self.native {
             let bytes = weavon::Host::read_file(&mut weavon::NativeHost, path)?;
             if let Some(depfile) = self.depfile {
                 depfile.record(path);
@@ -97,6 +107,13 @@ pub(crate) fn bundled_template(name: &str, format: &str, native: bool) -> Option
     Some(source.into_owned())
 }
 
+fn template_dirs<'a>(user: &'a str, extra: &'a [Text]) -> impl Iterator<Item = &'a str> {
+    (user != crate::NO_FOLDER)
+        .then_some(user)
+        .into_iter()
+        .chain(extra.iter().map(Text::as_str))
+}
+
 /// Returns the default template of an output format: the file of the user
 /// data folder, else the template of `weavon-data`. A format without a
 /// default template (`json`, `native`) gives an empty template. A file of
@@ -106,7 +123,7 @@ pub fn default_template(
     format: &str,
     files: &TemplateFiles,
     context: &mut Context,
-) -> Result<TemplateText> {
+) -> weavon::Result<TemplateText> {
     let template_format = default_template_format(format);
     let name = crate::info::template_name(template_format);
     // Pandoc names the template by the output format for partial paths and
@@ -121,14 +138,9 @@ pub fn default_template(
             is_file: false,
         });
     }
-    let extra_dirs: Vec<String> = context
-        .state
-        .data_dirs
-        .iter()
-        .map(|d| d.as_str().to_owned())
-        .collect();
+    let extra_dirs = context.state.data_dirs.clone();
     let mut text = None;
-    for dir in std::iter::once(files.data_dir).chain(extra_dirs.iter().map(String::as_str)) {
+    for dir in template_dirs(files.data_dir, &extra_dirs) {
         if let Ok(bytes) = files.read(&crate::convert::data_path(dir, &name), context) {
             crate::convert::check_utf8(&name, &bytes)?;
             text =
@@ -177,33 +189,33 @@ fn scan_template_refs(source: &str, refs: &mut TemplateRefs) {
             continue;
         }
         if bytes.get(next..next + 2) == Some(b"--") {
-            i = match source[next + 2..].find('\n') {
+            i = match source.at(next + 2..).find('\n') {
                 Some(offset) => next + 2 + offset + 1,
                 None => bytes.len(),
             };
             continue;
         }
         let (directive, after) = if bytes[next] == b'{' {
-            let rest = &source[next + 1..];
+            let rest = source.at(next + 1..);
             match rest.find('}') {
-                Some(offset) => (&rest[..offset], next + 1 + offset + 1),
+                Some(offset) => (rest.at(..offset), next + 1 + offset + 1),
                 None => {
                     i = next;
                     continue;
                 }
             }
         } else if bytes[next].is_ascii_alphabetic() || matches!(bytes[next], b' ' | b'\t') {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> permits white space inside the delimiters, as in
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> permits white space inside the delimiters, as in
             // `$ pagetitle $`.
-            let rest = &source[next..];
+            let rest = source.at(next..);
             let first = rest.trim_start_matches([' ', '\t']);
             if !first.starts_with(|c: char| c.is_ascii_alphabetic()) {
                 i = next;
                 continue;
             }
             let line_end = rest.find('\n').unwrap_or(rest.len());
-            match rest[..line_end].find('$') {
-                Some(offset) => (&rest[..offset], next + offset + 1),
+            match rest.at(..line_end).find('$') {
+                Some(offset) => (rest.at(..offset), next + offset + 1),
                 None => {
                     i = next;
                     continue;
@@ -254,8 +266,8 @@ pub fn compile(
     template: &TemplateText,
     files: &TemplateFiles,
     context: &mut Context,
-) -> Result<Template> {
-    compile_with_refs(template, files, context).map(|(compiled, _)| compiled)
+) -> weavon::Result<Template> {
+    Ok(compile_with_refs(template, files, context).map(|(compiled, _)| compiled)?)
 }
 
 /// Compiles a template and collects static `lang` / `pagetitle` references
@@ -275,19 +287,21 @@ pub(crate) fn compile_with_refs(
             crate::convert::resource_candidates(path, files.resource_path)
                 .into_iter()
                 .map(|candidate| (candidate, true))
-                .collect()
+                .collect_vec()
         } else {
             Vec::new()
         };
-        candidates.push((crate::convert::data_path(files.data_dir, &data_path), false));
-        for dir in &context.state.data_dirs {
-            candidates.push((crate::convert::data_path(dir.as_str(), &data_path), false));
+        for dir in template_dirs(files.data_dir, &context.state.data_dirs) {
+            candidates.push((crate::convert::data_path(dir, &data_path), false));
         }
         for (candidate, is_local) in candidates {
             match files.read(&candidate, context) {
                 Ok(bytes) => {
                     if is_local {
-                        context.report(LogMessage::LoadedResource(path.into(), candidate.into()));
+                        context.report(LogMessage::LoadedResource(
+                            path.into_text(),
+                            candidate.into_text(),
+                        ));
                     }
                     crate::convert::check_utf8(path, &bytes)?;
                     let partial = String::from_utf8_lossy(&crate::convert::clean_template(bytes))
@@ -301,23 +315,18 @@ pub(crate) fn compile_with_refs(
         }
         let partial = weavon_data::data_file(&data_path)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-            .ok_or_else(|| Error::CouldNotFindDataFile(data_path.into()))?;
+            .ok_or_else(|| Error::CouldNotFindDataFile(data_path.into_text()))?;
         scan_template_refs(&partial, &mut refs);
         Ok(partial)
     };
     let compiled = Template::compile(&template.path, &template.text, max_depth, &mut load)
         .map_err(|error| match error {
             CompileError::Syntax(text) => {
-                Error::Template(weavon_data::concat3("'", &text, "'").into())
+                Error::Template(weavon_data::concat3("'", &text, "'").into_text())
             }
-            CompileError::Partial(error) => error,
+            CompileError::Partial(error) => error.into(),
             CompileError::TooDeep => Error::Template(
-                weavon_data::concat3(
-                    "'",
-                    &(template.path),
-                    "': the template is nested too deeply",
-                )
-                .into(),
+                say!("'{}': the template is nested too deeply", (template.path)).into_text(),
             ),
         })?;
     Ok((compiled, refs))
@@ -327,9 +336,13 @@ pub(crate) fn compile_with_refs(
 /// file that exists and cannot be read (a folder) is an error. For a
 /// relative name, a file of the resource path that cannot be read sends the
 /// search on, also when the folder of the resource path is absolute.
-pub fn unreadable_absolute_path(name: &str, path: &str, error: &std::io::Error) -> Result<()> {
+pub fn unreadable_absolute_path(
+    name: &str,
+    path: &str,
+    error: &std::io::Error,
+) -> weavon::Result<()> {
     if std::path::Path::new(name).has_root() && error.kind() != std::io::ErrorKind::NotFound {
-        return Err(weavon::error::io_error(path, "withBinaryFile", error));
+        return Err(crate::io_error(path, "withBinaryFile", error).into());
     }
     Ok(())
 }
@@ -350,6 +363,8 @@ pub struct Includes {
 /// `-V` adds a value to the earlier values of the same name; `--variable-json`
 /// and the `variables` key of a defaults file replace them. The options
 /// `--css` and the include files add their values after the `-V` values.
+/// `--epub-cover-image` and `--title-prefix` apply only when no variable of
+/// that name is set.
 /// `sourcefile` adds each input file; `outputfile`, `curdir` and
 /// `pandoc-version` apply only when no `-V` sets them. A JSON value with
 /// more than `max_depth` levels is an error.
@@ -359,23 +374,32 @@ pub fn variables(
     includes: &Includes,
     curdir: &str,
     max_depth: usize,
-) -> Result<Variables> {
+) -> weavon::Result<Variables> {
     let mut vars = Variables::new();
     for (name, value) in &settings.variables {
         match value {
             VarValue::Text(text) => add(&mut vars, name, Val::text(text.as_str())),
             VarValue::Json(json) => {
                 let value = json_val(json, max_depth).ok_or_else(|| {
-                    crate::app_err_fmt(format_args!(
-                            "The value of the template variable '{name}' has more than {max_depth} levels."
-                        ))
+                    app_err!(
+                        "The value of the template variable '{}' has more than {} levels.",
+                        display: name,
+                        max_depth
+                    )
                 })?;
                 vars.insert(name.as_str(), value);
             }
         }
     }
-    if let Some(path) = &settings.epub_cover_image {
-        vars.insert("epub-cover-image", Val::text(path.as_str()));
+    for (name, option) in [
+        ("epub-cover-image", &settings.epub_cover_image),
+        ("title-prefix", &settings.title_prefix),
+    ] {
+        if let Some(value) = option
+            && vars.get(name).is_none()
+        {
+            vars.insert(name, Val::text(value.as_str()));
+        }
     }
     let lists: [(&str, &Vec<String>); 4] = [
         ("css", &settings.css),
@@ -391,14 +415,14 @@ pub fn variables(
     let sources: Vec<&str> = if inputs.is_empty() {
         vec!["-"]
     } else {
-        inputs.iter().map(String::as_str).collect()
+        inputs.iter().map(String::as_str).collect_vec()
     };
     // `sourcefile` is a list, also for one input (oracle matrix of the Lua
     // writer options).
     if vars.get("sourcefile").is_none() {
         vars.insert(
             "sourcefile",
-            Val::List(sources.into_iter().map(Val::text).collect()),
+            Val::List(sources.into_iter().map(Val::text).collect_vec()),
         );
     } else {
         for source in sources {
@@ -474,7 +498,10 @@ pub fn number_display(token: &str) -> Option<String> {
         None => (false, token.strip_prefix('+').unwrap_or(token)),
     };
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
-        Some(at) => (&unsigned[..at], unsigned[at + 1..].parse::<i64>().ok()?),
+        Some(at) => (
+            unsigned.at(..at),
+            unsigned.at(at + 1..).parse::<i64>().ok()?,
+        ),
         None => (unsigned, 0),
     };
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -485,10 +512,11 @@ pub fn number_display(token: &str) -> Option<String> {
     let length = i64::try_from(digits.len()).ok()?;
     let point = i64::try_from(whole.len()).ok()?.saturating_add(exponent);
     let after_point = usize::try_from(point.clamp(0, length)).ok()?;
-    if digits[after_point..].bytes().all(|b| b == b'0') && point.saturating_sub(length) <= MAX_ZEROS
+    if digits.at(after_point..).bytes().all(|b| b == b'0')
+        && point.saturating_sub(length) <= MAX_ZEROS
     {
         let zeros = usize::try_from(point.saturating_sub(length).max(0)).ok()?;
-        let integer = format!("{}{}", &digits[..after_point], "0".repeat(zeros));
+        let integer = weavon::ast::join_text!(&digits[..after_point], "0".repeat(zeros));
         let integer = integer.trim_start_matches('0');
         return Some(match (integer.is_empty(), negative) {
             (true, _) => "0".to_owned(),
@@ -623,7 +651,7 @@ pub fn page_title_fallback(vars: &mut Variables, doc: &Pandoc, context: &mut Con
     };
     let source = first.map(|v| val_text(&v)).unwrap_or_default();
     let fallback = base_name(&source);
-    context.report(LogMessage::NoTitleElement(fallback.as_str().into()));
+    context.report(LogMessage::NoTitleElement(fallback.as_str().into_text()));
     vars.insert("pagetitle", Val::text(fallback));
 }
 
@@ -658,7 +686,7 @@ fn val_text(val: &Val) -> String {
 fn base_name(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rfind('.')
-        .map_or(file, |index| &file[..index])
+        .map_or(file, |index| file.at(..index))
         .to_owned()
 }
 
@@ -682,26 +710,25 @@ pub(crate) fn find_template(
     files: &TemplateFiles,
     context: &mut Context,
 ) -> Result<(weavon_templates::Template, TemplateRefs)> {
-    let extra_dirs: Vec<String> = context
-        .state
-        .data_dirs
-        .iter()
-        .map(|d| d.as_str().to_owned())
-        .collect();
-    let candidates = template_candidates_with_extra(
-        name,
-        format,
-        files.data_dir,
-        &extra_dirs,
-        files.resource_path,
-    );
+    let mode = context.compat_mode();
+    let names = template_names(name, format);
     // The first file of a name that can be read is the one attempt for that
     // name: when the attempt fails, the search goes on with the next name,
     // not with the next file of the same name.
-    for group in candidates.chunk_by(|left, right| left.name == right.name) {
-        for candidate in group {
+    for tried in &names {
+        let resource = crate::convert::resource_name(tried, mode)?;
+        for candidate in &candidates_of_name(
+            tried,
+            &resource,
+            files.data_dir,
+            &context.state.data_dirs,
+            files.resource_path,
+        ) {
             let attempt = match files.read(&candidate.path, context) {
                 Ok(bytes) => compile_template_file(candidate, bytes, files, context),
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                    return Err(crate::io_error(&candidate.path, "withBinaryFile", &error));
+                }
                 Err(_) if candidate.in_data_dir => continue,
                 Err(error) => match crate::template::unreadable_absolute_path(
                     &candidate.name,
@@ -709,20 +736,21 @@ pub(crate) fn find_template(
                     &error,
                 ) {
                     Ok(()) => continue,
-                    Err(error) => Err(error),
+                    Err(error) => Err(error.into()),
                 },
             };
             match attempt {
                 Ok(found) => return Ok(found),
-                Err(_) if candidate.name == name && !has_extension(name) => break,
+                Err(_) if tried == name && names.len() > 1 => break,
                 Err(error) => return Err(error),
             }
         }
     }
-    let last = candidates.last().map_or(name, |c| c.name.as_str());
+    let last = names.last().map_or(name, String::as_str);
     Err(Error::CouldNotFindDataFile(
-        weavon_data::concat2("templates/", file_name(last)).into(),
-    ))
+        weavon_data::concat2("templates/", file_name(last)).into_text(),
+    )
+    .into())
 }
 
 /// Decodes and compiles the template file that the search found. Error
@@ -736,8 +764,8 @@ fn compile_template_file(
 ) -> Result<(weavon_templates::Template, TemplateRefs)> {
     if !candidate.in_data_dir {
         context.report(LogMessage::LoadedResource(
-            candidate.name.as_str().into(),
-            candidate.path.as_str().into(),
+            candidate.name.as_str().into_text(),
+            candidate.path.as_str().into_text(),
         ));
     }
     check_utf8(&candidate.name, &bytes)?;
@@ -782,36 +810,43 @@ pub fn template_candidates(
     data_dir: &str,
     resource_path: &VecDeque<String>,
 ) -> Vec<TemplateCandidate> {
-    template_candidates_with_extra(name, format, data_dir, &[], resource_path)
+    template_names(name, format)
+        .iter()
+        .flat_map(|name| candidates_of_name(name, name, data_dir, &[], resource_path))
+        .collect()
 }
 
-fn template_candidates_with_extra(
-    name: &str,
-    format: &str,
-    data_dir: &str,
-    extra_data_dirs: &[String],
-    resource_path: &VecDeque<String>,
-) -> Vec<TemplateCandidate> {
+fn template_names(name: &str, format: &str) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     if !has_extension(name) {
         names.push(weavon_data::concat3(name, ".", format));
     }
+    names
+}
+
+/// The files for one template name. `resource` is the name in the resource
+/// path, which can be a decoded form of `name`.
+fn candidates_of_name(
+    name: &str,
+    resource: &str,
+    data_dir: &str,
+    extra_data_dirs: &[Text],
+    resource_path: &VecDeque<String>,
+) -> Vec<TemplateCandidate> {
     let mut candidates = Vec::new();
-    for name in names {
-        for path in resource_candidates(&name, resource_path) {
-            candidates.push(TemplateCandidate {
-                name: name.clone(),
-                path,
-                in_data_dir: false,
-            });
-        }
-        for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
-            candidates.push(TemplateCandidate {
-                path: data_path(dir, &weavon_data::concat2("templates/", file_name(&name))),
-                name: name.clone(),
-                in_data_dir: true,
-            });
-        }
+    for path in resource_candidates(resource, resource_path) {
+        candidates.push(TemplateCandidate {
+            name: resource.to_owned(),
+            path,
+            in_data_dir: false,
+        });
+    }
+    for dir in template_dirs(data_dir, extra_data_dirs) {
+        candidates.push(TemplateCandidate {
+            path: data_path(dir, &weavon_data::concat2("templates/", file_name(name))),
+            name: name.to_owned(),
+            in_data_dir: true,
+        });
     }
     candidates
 }
@@ -836,7 +871,7 @@ mod tests {
 
     impl crate::cli::Environment for NoDefaults {
         fn warn(&mut self, _: &str) {}
-        fn apply_defaults(&mut self, _: &mut Settings, _: &str) -> Result<()> {
+        fn apply_defaults(&mut self, _: &mut Settings, _: &str) -> weavon::Result<()> {
             Ok(())
         }
     }
@@ -848,7 +883,7 @@ mod tests {
 
     const LIST: &str = "$for(x)$<$x$>$endfor$";
 
-    // Expected values: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `-t plain --template=t.tpl`.
+    // Expected values: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `-t plain --template=t.tpl`.
     #[test]
     fn variable_options_add_or_replace_values() {
         let none = Includes::default();
@@ -916,7 +951,7 @@ mod tests {
                 ],
                 &includes
             ),
-            "css=[z;a.css;] h=[V;H;] b=[V;B;] a=[V;A;] tp=[O;V;]"
+            "css=[z;a.css;] h=[V;H;] b=[V;B;] a=[V;A;] tp=[V;]"
         );
         assert_eq!(
             render(
@@ -924,7 +959,15 @@ mod tests {
                 &["-V", "title-prefix=V", "--title-prefix=O"],
                 &Includes::default()
             ),
-            "css=[] h=[] b=[] a=[] tp=[V;O;]"
+            "css=[] h=[] b=[] a=[] tp=[V;]"
+        );
+        assert_eq!(
+            render(
+                source,
+                &["--title-prefix=A", "--title-prefix=B"],
+                &Includes::default()
+            ),
+            "css=[] h=[] b=[] a=[] tp=[B;]"
         );
     }
 
@@ -932,10 +975,10 @@ mod tests {
     fn environment_variables_yield_to_the_options() {
         let none = Includes::default();
         let source = "s=[$for(sourcefile)$$sourcefile$;$endfor$] o=$outputfile$ c=$curdir$ v=$pandoc-version$";
-        assert_eq!(render(source, &[], &none), "s=[x.md;] o=- c=/cwd v=3.14");
+        assert_eq!(render(source, &[], &none), "s=[x.md;] o=- c=/cwd v=3.15");
         assert_eq!(
             render(source, &["-o", "out.txt"], &none),
-            "s=[x.md;] o=out.txt c=/cwd v=3.14"
+            "s=[x.md;] o=out.txt c=/cwd v=3.15"
         );
         assert_eq!(
             render(
@@ -1133,10 +1176,28 @@ mod tests {
     fn files() -> TemplateFiles<'static> {
         TemplateFiles {
             native: false,
+            current_folder_only: false,
             data_dir: "/u",
             resource_path: &RESOURCE_PATH,
             depfile: None,
         }
+    }
+
+    #[test]
+    fn a_disabled_user_folder_cannot_supply_an_empty_template() {
+        let files = TemplateFiles {
+            data_dir: crate::NO_FOLDER,
+            ..files()
+        };
+        let device = data_path(crate::NO_FOLDER, "templates/x.html");
+        let mut context = context_with(&[(&device, ""), ("/extra/templates/x.html", "extra")]);
+        assert!(matches!(
+            find_template("x", "html", &files, &mut context),
+            Err(error) if error.exit_code() == 97
+        ));
+        context.state.data_dirs.push("/extra".into());
+        let (template, _) = find_template("x", "html", &files, &mut context).unwrap();
+        assert_eq!(template.render(&Variables::new()).render(None), "extra");
     }
 
     fn file(path: &str, text: &str) -> TemplateText {
@@ -1291,7 +1352,7 @@ mod tests {
                 pagetitle: false
             }
         );
-        // White space inside the delimiters, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> permits.
+        // White space inside the delimiters, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> permits.
         for text in [
             "<title>$ pagetitle $</title>",
             "<title>${ pagetitle }</title>",

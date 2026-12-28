@@ -10,20 +10,22 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use weavon_pages::{PageItem, PathOp, Rect, Transform2D};
+use weavon_cos::{Token, read::Counted};
+use weavon_pages::{PathOp, Rect, Transform2D};
 
 use crate::PdfResult as Result;
 
 use super::budget::{Budget, MAX_PAGE_TOKENS};
 use super::cmap::Font;
 use super::document::{Document, Page};
-use super::parser::{Dict, Object, Parser, Token, is_delimiter, is_white};
+use super::parser::{Dict, Object, is_white};
 
 mod bidi;
 mod function;
 mod graphics;
 mod items;
 mod text_ops;
+mod widgets;
 
 use bidi::normalize_rtl_runs;
 pub(crate) use bidi::{
@@ -34,7 +36,7 @@ pub(crate) use bidi::{
 use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use function::{Function, Functions};
 use graphics::matrix_of;
-use items::{Geometry, Paint, Painting, Place, Recorder, Segment};
+use items::{Geometry, PageGeometry, Paint, Painting, Place, Recorder, Segment};
 
 /// The largest depth of the graphics state stack.
 const MAX_STATE_DEPTH: usize = 64;
@@ -162,6 +164,16 @@ pub(crate) struct PageContent {
     pub(crate) truncated: bool,
     /// The number of content streams that did not decode.
     pub(crate) skipped_streams: usize,
+    pub(super) skip_reasons: Vec<String>,
+}
+
+impl PageContent {
+    fn skip_stream(&mut self, reason: String) {
+        self.skipped_streams += 1;
+        if self.skip_reasons.len() < 4 && !self.skip_reasons.contains(&reason) {
+            self.skip_reasons.push(reason);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -208,6 +220,9 @@ pub(crate) struct ResourceCache {
     fonts: Vec<(u32, Rc<Font>)>,
     forms: Vec<(u32, Rc<Vec<u8>>)>,
     functions: Functions,
+    /// The sorted object numbers of the fields and widgets that the
+    /// `/AcroForm` of the document reaches.
+    form_nodes: Option<Rc<[u32]>>,
 }
 
 #[derive(Default)]
@@ -302,19 +317,20 @@ pub(crate) fn interpret_items(
     budget: &mut Budget,
     page: &Page,
     page_to_display: Transform2D,
-    visible: Rect,
+    visible: Option<Rect>,
     max_output: usize,
-) -> Result<(PageContent, Vec<PageItem>)> {
-    let geometry = Geometry::new(page_to_display, max_output);
+) -> Result<(PageContent, PageGeometry)> {
+    let mut geometry = Geometry::new(page_to_display, max_output);
+    geometry.preflight = visible.is_none();
     let mut interpreter = Interpreter::new(document, cache, budget, Some(geometry));
-    interpreter.state.clip = Some(visible);
+    interpreter.state.clip = visible.or_else(|| Rect::new(-1e12, -1e12, 1e12, 1e12));
     interpreter.run_page(page)?;
     interpreter.document.check_deadline()?;
-    let items = interpreter
+    let geometry = interpreter
         .geometry
-        .map(|geometry| geometry.items)
+        .map(Geometry::finish)
         .unwrap_or_default();
-    Ok((interpreter.out, items))
+    Ok((interpreter.out, geometry))
 }
 
 impl<'d, 'a> Interpreter<'d, 'a> {
@@ -362,11 +378,13 @@ impl<'d, 'a> Interpreter<'d, 'a> {
                         data.extend_from_slice(&bytes);
                         data.push(b'\n');
                     }
-                    Err(_) => self.out.skipped_streams += 1,
+                    Err(reason) => self.out.skip_stream(reason),
                 }
             }
         }
-        self.run(&data, &page.resources, 0)
+        let initial = self.state.clone();
+        self.run(&data, &page.resources, 0)?;
+        self.run_widgets(page, &initial)
     }
 }
 
@@ -396,34 +414,34 @@ impl Interpreter<'_, '_> {
             return Ok(());
         }
         let max_depth = self.document.max_depth();
-        let mut parser = Parser::new(data, 0, max_depth);
+        let mut parser = Counted::new(data, 0, max_depth, self.tokens_left());
         let mut operands: Vec<Object> = Vec::new();
         let mut counted = 0usize;
         let mut limited = false;
         loop {
-            let used = parser.lexer.tokens - counted;
-            counted = parser.lexer.tokens;
+            let used = parser.tokens() - counted;
+            counted = parser.tokens();
             self.tokens += used;
             self.budget.take_tokens(used);
             if self.stopped {
                 break;
             }
             take_step(&mut self.steps, self.document)?;
-            parser.lexer.max_tokens = counted.saturating_add(self.tokens_left());
-            let token = match parser.lexer.next() {
+            parser.set_token_limit(counted.saturating_add(self.tokens_left()));
+            let token = match parser.next_token() {
                 Ok(Some(token)) => token,
                 Ok(None) => break,
                 Err(_) => {
-                    limited = parser.lexer.at_token_limit();
+                    limited = parser.at_token_limit();
                     break;
                 }
             };
             let Token::Keyword(operator) = token else {
-                match parser.object_from(token, 0) {
+                match parser.value_as::<Object>(token, 0) {
                     Ok(object) if operands.len() < MAX_OPERANDS => operands.push(object),
                     Ok(_) => {}
                     Err(_) => {
-                        limited = parser.lexer.at_token_limit();
+                        limited = parser.at_token_limit();
                         break;
                     }
                 }
@@ -436,7 +454,7 @@ impl Interpreter<'_, '_> {
             }
             operands.clear();
         }
-        let used = parser.lexer.tokens - counted;
+        let used = parser.tokens() - counted;
         self.tokens += used;
         self.budget.take_tokens(used);
         // A token limit stops the page. Another lexer error ends this data
@@ -541,7 +559,14 @@ impl Interpreter<'_, '_> {
                 if self.marked_overflow > 0 {
                     self.marked_overflow -= 1;
                 } else if let Some(frame) = self.marked.pop() {
+                    let artifact = frame.artifact;
                     self.finish_marked(frame);
+                    if artifact
+                        && !self.is_artifact()
+                        && let Some(geometry) = &mut self.geometry
+                    {
+                        geometry.end_artifact();
+                    }
                 }
             }
             b"Do" => {
@@ -635,7 +660,7 @@ impl Interpreter<'_, '_> {
     ) -> Result<(Option<i64>, Option<String>)> {
         Ok(match operands.get(1) {
             Some(Object::Dict(dict)) => (
-                dict.get("MCID").and_then(Object::as_i64),
+                dict.get_i64("MCID"),
                 dict.get("ActualText")
                     .and_then(Object::as_bytes)
                     .map(super::text::text_string),
@@ -766,8 +791,12 @@ impl Interpreter<'_, '_> {
             self.marked_overflow += 1;
             return;
         }
+        let artifact = tag == Some("Artifact");
+        if artifact && let Some(geometry) = &mut self.geometry {
+            geometry.begin_artifact();
+        }
         self.marked.push(Marked {
-            artifact: tag == Some("Artifact"),
+            artifact,
             mcid,
             actual_text,
             actual_emitted: false,
@@ -945,6 +974,18 @@ mod tests {
         assert!(cancelled, "the string ran to its end");
         assert!(interpreter.out.runs.is_empty());
         assert_eq!(budget.text_left(0), text_left, "the string kept its text");
+    }
+
+    #[test]
+    fn a_span_with_two_strings_ends_at_its_last_string() {
+        let line = |shown: &str| {
+            let content = format!("BT /F1 10 Tf 72 700 Td {shown} (ef) Tj ET\n");
+            let runs = single_page_content(&content).runs;
+            runs.iter().map(|run| run.text.as_str()).collect::<String>()
+        };
+        assert_eq!(line("(abcd) Tj"), "abcdef");
+        let span = "/Span <</ActualText (abcd)>> BDC (abc) Tj 1 Ts (d) Tj 0 Ts EMC";
+        assert_eq!(line(span), "abcdef");
     }
 
     #[test]

@@ -1,4 +1,7 @@
 use super::*;
+use weavon_ast::source::{NodeKind, SourceSpan};
+
+const XLINK: &str = "http://www.w3.org/1999/xlink";
 
 impl<'a> Read<'a, '_> {
     pub(crate) fn blocks(
@@ -17,90 +20,60 @@ impl<'a> Read<'a, '_> {
         depth: usize,
         skip: &[&str],
     ) -> Result<Vec<Block>> {
-        struct Frame<'a, 's> {
-            nodes: std::slice::Iter<'a, Node>,
-            level: i64,
-            depth: usize,
-            skip: &'s [&'s str],
-            previous_base: i64,
-            section: Option<Attr>,
-            plain: Vec<Inline>,
-            out: Vec<Block>,
-        }
-        let mut stack = vec![Frame {
-            nodes: nodes.iter(),
-            level,
-            depth,
-            skip,
-            previous_base: self.section_base,
-            section: None,
-            plain: Vec::new(),
-            out: Vec::new(),
-        }];
-        while let Some(frame) = stack.last_mut() {
-            let Some(node) = frame.nodes.next() else {
-                let Some(mut finished) = stack.pop() else {
-                    break;
-                };
-                flush_plain(&mut finished.plain, &mut finished.out);
-                self.section_base = finished.previous_base;
-                if let Some(parent) = stack.last_mut() {
-                    if let Some(section) = finished.section {
-                        parent.out.push(Block::div(section, finished.out));
-                    } else {
-                        parent.out.extend(finished.out);
-                    }
-                } else {
-                    return Ok(finished.out);
-                }
-                continue;
-            };
-            self.check(frame.depth)?;
+        let mut plain = Vec::new();
+        let mut plain_span = None;
+        let mut out = Vec::new();
+        for node in nodes {
+            self.check(depth)?;
             let Node::Element(el) = node else {
-                if let Node::Text(value) = node {
-                    text(&mut frame.plain, value, self.dialect != Dialect::Fb2);
+                if let Node::Text(value) = node
+                    && (self.dialect != Dialect::Fb2 || self.context.compat_mode().is_native())
+                {
+                    text(&mut plain, value);
+                    let span = self
+                        .trace
+                        .as_ref()
+                        .and_then(|trace| trace.span(std::slice::from_ref(node)));
+                    plain_span = plain_span.or(span);
                 }
                 continue;
             };
             let tag = name(el);
-            if frame.skip.contains(&tag) {
+            if skip.contains(&tag) {
                 continue;
             }
-            flush_plain(&mut frame.plain, &mut frame.out);
-            let depth = frame.depth + 1;
-            let level = frame.level;
+            let span = plain_span.take();
+            if flush_plain(&mut plain, &mut out) {
+                self.mark_span(NodeKind::Plain, span);
+            }
+            let next_depth = depth + 1;
             let previous_base = self.section_base;
-            let (section, inner_level, skip) = if self.dialect == Dialect::Fb2 && tag == "section" {
+            if self.dialect == Dialect::Fb2 && tag == "section" {
                 let mut a = id(el);
-                a.classes.push(weavon_core::shared::text_from("section"));
-                (Some(a), level + 1, &[][..])
+                add_class(&mut a, "section");
+                let children = self.blocks_skipping(&el.children, level + 1, next_depth, &[])?;
+                self.section_base = previous_base;
+                self.mark(NodeKind::Div, el);
+                out.push(Block::div(a, children));
             } else if self.dialect != Dialect::Fb2 && self.is_section(tag) {
-                let (_, level) = self.section_start(el, level, depth, &mut frame.out)?;
-                (None, level, SECTION_SKIP)
+                let (_, inner_level) = self.section_start(el, level, next_depth, &mut out)?;
+                let children =
+                    self.blocks_skipping(&el.children, inner_level, next_depth, SECTION_SKIP)?;
+                self.section_base = previous_base;
+                out.extend(children);
             } else {
-                self.block(el, level, depth, &mut frame.out)?;
-                continue;
-            };
-            stack.push(Frame {
-                nodes: el.children.iter(),
-                level: inner_level,
-                depth,
-                skip,
-                previous_base,
-                section,
-                plain: Vec::new(),
-                out: Vec::new(),
-            });
+                self.block(el, level, next_depth, &mut out)?;
+            }
         }
-        Ok(Vec::new())
+        if flush_plain(&mut plain, &mut out) {
+            self.mark_span(NodeKind::Plain, plain_span);
+        }
+        Ok(out)
     }
 
     pub(super) fn enter(&mut self) -> Result<()> {
         if self.call_depth == self.depth {
-            return Err(crate::BoxError::from(limit_error(
-                "XML conversion call depth",
-                self.depth,
-            )));
+            return Err(limit_error("XML conversion call depth", self.depth));
         }
         self.call_depth += 1;
         Ok(())
@@ -132,7 +105,8 @@ impl<'a> Read<'a, '_> {
         let docbook = self.dialect.docbook();
         let tag = name(el);
         if tag == "p" && attr(el, "specific-use") == "wrapper" {
-            return self.container_children(el, level, depth, out);
+            let container = InlineContainer::JatsWrapper;
+            return self.split_children(el, level, depth, out, container);
         }
         let paragraph = match (tag, docbook) {
             ("p", false) => Some(InlineContainer::JatsParagraph),
@@ -140,7 +114,9 @@ impl<'a> Read<'a, '_> {
             _ => None,
         };
         if let Some(container) = paragraph
-            && el.elements().any(|child| container.is_block(child))
+            && el
+                .elements()
+                .any(|child| container.is_block(child) || self.supplement_href(child).is_some())
         {
             return self.split_children(el, level, depth, out, container);
         }
@@ -149,7 +125,12 @@ impl<'a> Read<'a, '_> {
             "para" | "simpara" | "p" | "bibliomisc" => {
                 |state, el, _, depth| Ok(Block::Para(state.inlines(&el.children, depth)?))
             }
-            "blockquote" | "disp-quote" | "epigraph" => Self::quote,
+            "blockquote" | "disp-quote" | "epigraph" => {
+                if !docbook && let Some(title) = el.child_local("title") {
+                    self.block(title, level, depth, out)?;
+                }
+                Self::quote
+            }
             "itemizedlist" | "orderedlist" | "list" | "simplelist" | "calloutlist"
             | "procedure" | "substeps" => Self::list,
             "abstract" if docbook => |state, el, level, depth| {
@@ -159,10 +140,12 @@ impl<'a> Read<'a, '_> {
                     depth,
                 )?))
             },
-            "disp-formula" if !docbook => Self::display_formula,
+            "disp-formula" if !docbook => return self.display_formula(el, level, depth, out),
             "equation" | "informalequation" if docbook => |state, el, _, _| {
                 let equation = Block::Para(state.docbook_equation(el));
+                state.mark(NodeKind::Math, el);
                 Ok(if name(el) == "informalequation" {
+                    state.mark(NodeKind::Para, el);
                     Block::div(docbook::element_attr(el), vec![equation])
                 } else {
                     equation
@@ -176,6 +159,13 @@ impl<'a> Read<'a, '_> {
             "table-wrap" | "caption" | "note" | "tip" | "caution" | "warning" | "important" => {
                 Self::captioned_div
             }
+            "boxed-text"
+                if self.dialect.jats()
+                    && self.context.compat_mode().is_native()
+                    && !attr(el, "id").is_empty() =>
+            {
+                Self::captioned_div
+            }
             "example" | "informalexample" | "formalpara" | "sidebar" if docbook => Self::titled_div,
             "question" | "answer" if docbook => return self.question_answer(el, level, depth, out),
             _ => {
@@ -186,48 +176,67 @@ impl<'a> Read<'a, '_> {
             }
         };
         let block = convert(self, el, level, depth)?;
+        if matches!(&block, Block::Para(content) if content.is_empty()) && tag != "equation" {
+            return Ok(());
+        }
         let block = if docbook
             && let Some(role) = el.attr_local("role")
-            && (matches!(
+            && (weavon_ast::is_name!(
                 tag,
                 "para" | "simpara" | "blockquote" | "abstract" | "equation"
             ) || matches!(tag, "orderedlist" | "itemizedlist")
                 && el.child_local("title").is_none())
         {
+            self.mark(NodeKind::of_block(&block), el);
             Block::div(docbook::role_wrapper(role), vec![block])
         } else {
             block
         };
+        self.mark(NodeKind::of_block(&block), el);
         out.push(block);
         Ok(())
     }
 
-    fn display_formula(&mut self, el: &'a Element, level: i64, depth: usize) -> Result<Block> {
-        let mut content = self.blocks_skipping(
-            &el.children,
-            level,
-            depth,
-            &["label", "alternatives", "tex-math", "math"],
-        )?;
-        if let Some(math) = self.math(el) {
-            content.push(Block::Para(vec![math]));
+    fn display_formula(
+        &mut self,
+        el: &'a Element,
+        level: i64,
+        depth: usize,
+        out: &mut Vec<Block>,
+    ) -> Result<()> {
+        let has_math = el.elements().any(is_math);
+        let math = if has_math { self.math(el) } else { None };
+        let math = math.map(|math| Block::Para(vec![math]));
+        if has_math && self.context.compat_mode().is_compat() {
+            if math.is_some() {
+                self.mark(NodeKind::Math, el);
+                self.mark(NodeKind::Para, el);
+            }
+            out.extend(math);
+            return Ok(());
         }
-        Ok(Block::div(class("disp-formula"), content))
+        let mut content =
+            self.blocks_skipping(&el.children, level, depth, &["label", "tex-math", "math"])?;
+        if math.is_some() {
+            self.mark(NodeKind::Math, el);
+            self.mark(NodeKind::Para, el);
+        }
+        content.extend(math);
+        self.mark(NodeKind::Div, el);
+        let mut attributes = id(el);
+        add_class(&mut attributes, "disp-formula");
+        out.push(Block::div(attributes, content));
+        Ok(())
     }
 
     fn captioned_div(&mut self, el: &'a Element, level: i64, depth: usize) -> Result<Block> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
         let mut attributes = id(el);
-        attributes.classes.push(weavon_core::shared::text_from(tag));
+        add_class(&mut attributes, tag);
         let mut children = Vec::new();
         if docbook {
-            let title = if let Some(title) = el.child_local("title") {
-                self.inlines(&title.children, depth)?
-            } else {
-                Vec::new()
-            };
-            children.push(docbook::title_div(title));
+            children.push(self.title_div(el, depth)?);
         }
         children.extend(self.blocks_skipping(
             &el.children,
@@ -252,6 +261,29 @@ impl<'a> Read<'a, '_> {
     ) -> Result<bool> {
         let docbook = self.dialect.docbook();
         let tag = name(el);
+        if let Some(href) = self.supplement_href(el) {
+            let mut label = match el.child_local("label") {
+                Some(label) => self.inlines(&label.children, depth)?,
+                None => Vec::new(),
+            };
+            if label.is_empty() {
+                label.push(str(href));
+            }
+            let title = el.attr(XLINK, "title").unwrap_or_default();
+            let link = Inline::link(Attr::default(), label, Target::new(href, title));
+            let mut children = vec![Block::Para(vec![link])];
+            self.mark_open(NodeKind::Link, el);
+            self.mark_open(NodeKind::Para, el);
+            children.extend(self.blocks_skipping(
+                &el.children,
+                level,
+                depth,
+                &["label", "title"],
+            )?);
+            self.mark(NodeKind::Div, el);
+            out.push(Block::div(id(el), children));
+            return Ok(true);
+        }
         let block = match tag {
             "info" | "articleinfo" | "bookinfo" if docbook => {
                 self.docbook_meta(el, depth)?;
@@ -272,57 +304,58 @@ impl<'a> Read<'a, '_> {
                 )
             }
             "programlisting" | "screen" | "synopsis" | "preformat" | "code" => code_block(el),
-            "mediaobject" if docbook => {
-                let Some(image) = self.image(el, depth)? else {
-                    return Ok(true);
-                };
+            "mediaobject" | "graphic" if docbook == (tag == "mediaobject") => {
+                let image = self.image(el, depth)?;
+                self.mark(NodeKind::Image, el);
                 Block::Para(vec![image])
             }
-            "graphic" if !docbook => {
-                if let Some(image) = self.image(el, depth)? {
-                    Block::Para(vec![image])
-                } else {
-                    return Ok(true);
-                }
-            }
             "alternatives" if !docbook => {
-                if el
-                    .elements()
-                    .any(|child| matches!(name(child), "graphic" | "table"))
-                {
+                let Some(Inline::Math(_, tex)) = self.math(el) else {
                     return Ok(false);
-                }
-                if let Some(math) = self.math(el) {
-                    Block::Para(vec![math])
-                } else {
-                    self.inline_block(el, depth, out)?;
-                    return Ok(true);
-                }
+                };
+                self.mark(NodeKind::Math, el);
+                Block::Para(vec![Inline::Math(MathType::DisplayMath, tex)])
             }
             "bridgehead" if docbook => {
-                Block::Para(vec![Inline::Strong(self.inlines(&el.children, depth)?)])
+                let title = self.inlines(&el.children, depth)?;
+                self.mark(NodeKind::Strong, el);
+                Block::Para(vec![Inline::Strong(title)])
             }
             "literallayout" if docbook => self.literal_layout(el, depth)?,
             "ref-list" if !docbook => {
                 self.references(el, depth, out)?;
                 return Ok(true);
             }
-            "label" | "fn-group" | "titleabbrev" | "indexterm" | "processing-meta" | "title"
-            | "include" => return Ok(true),
-            _ if is_inline_element(tag, docbook) => {
+            "label" | "fn-group" | "titleabbrev" | "processing-meta" | "title" | "include" => {
+                return Ok(true);
+            }
+            "indexterm" if self.context.compat_mode().is_native() => return Ok(true),
+            _ if is_inline_element(tag, docbook) && self.context.compat_mode().is_native() => {
                 self.inline_block(el, depth, out)?;
                 return Ok(true);
             }
             _ => return Ok(false),
         };
+        self.mark(NodeKind::of_block(&block), el);
         out.push(block);
         Ok(true)
+    }
+
+    fn supplement_href(&self, el: &'a Element) -> Option<&'a str> {
+        (name(el) == "supplementary-material"
+            && self.dialect.jats()
+            && self.context.compat_mode().is_native())
+        .then(|| el.attr(XLINK, "href"))
+        .flatten()
+        .filter(|href| !href.trim().is_empty())
     }
 
     fn inline_block(&mut self, el: &'a Element, depth: usize, out: &mut Vec<Block>) -> Result<()> {
         let mut lines = Vec::new();
         self.inline(el, depth, &mut lines)?;
-        flush_plain(&mut lines, out);
+        if flush_plain(&mut lines, out) {
+            self.mark(NodeKind::Plain, el);
+        }
         Ok(())
     }
 
@@ -393,35 +426,67 @@ impl<'a> Read<'a, '_> {
         out: &mut Vec<Block>,
         container: InlineContainer,
     ) -> Result<()> {
-        let inline_block = match container {
-            InlineContainer::TableCell => Block::Plain,
-            InlineContainer::DocBookParagraph | InlineContainer::JatsParagraph => Block::Para,
+        let part = |state: &mut Self, nodes: &'a [Node], out: &mut Vec<Block>| -> Result<()> {
+            let inlines = state.inlines(nodes, depth)?;
+            if !inlines.is_empty() {
+                let block = match container {
+                    InlineContainer::TableCell => Block::Plain(inlines),
+                    _ => Block::Para(inlines),
+                };
+                state.mark_nodes(NodeKind::of_block(&block), nodes);
+                out.push(block);
+            }
+            Ok(())
         };
         let mut start = 0;
         for (index, node) in el.children.iter().enumerate() {
             if let Node::Element(child) = node
-                && container.is_block(child)
+                && (container.is_block(child) || self.supplement_href(child).is_some())
             {
-                let inlines =
-                    self.inlines(el.children.get(start..index).unwrap_or_default(), depth)?;
-                if !inlines.is_empty() {
-                    out.push(inline_block(inlines));
-                }
+                part(self, el.children.get(start..index).unwrap_or_default(), out)?;
                 self.check(depth)?;
-                self.block(child, level, depth + 1, out)?;
+                if matches!(container, InlineContainer::JatsWrapper) && name(child) == "title" {
+                    out.push(Block::Para(self.inlines(&child.children, depth)?));
+                    self.mark(NodeKind::Para, child);
+                } else {
+                    self.block(child, level, depth + 1, out)?;
+                }
                 start = index + 1;
             }
         }
-        let inlines = self.inlines(el.children.get(start..).unwrap_or_default(), depth)?;
-        if !inlines.is_empty() {
-            out.push(inline_block(inlines));
-        }
-        Ok(())
+        part(self, el.children.get(start..).unwrap_or_default(), out)
     }
 
     fn is_section(&self, name: &str) -> bool {
-        weavon_data::cold::contains_line(weavon_data::cold::XMLF_SECTIONS, name)
-            || self.dialect.jats() && matches!(name, "back" | "ack" | "app" | "app-group")
+        weavon_ast::is_name!(
+            name,
+            "chapter"
+                | "appendix"
+                | "part"
+                | "section"
+                | "sect1"
+                | "sect2"
+                | "sect3"
+                | "sect4"
+                | "sect5"
+                | "simplesect"
+                | "refsect1"
+                | "refsect2"
+                | "refsect3"
+                | "sec"
+                | "bibliography"
+                | "bibliodiv"
+                | "index-group"
+                | "index"
+                | "index-div"
+                | "toc-group"
+                | "toc"
+                | "toc-div"
+                | "toc-entry"
+                | "dedication"
+                | "foreword"
+                | "preface"
+        ) || self.dialect.jats() && weavon_ast::is_name!(name, "back" | "ack" | "app" | "app-group")
             || self.dialect.docbook() && name == "qandadiv"
     }
 
@@ -452,20 +517,25 @@ impl<'a> Read<'a, '_> {
             .or_else(|| el.child_local("index-title-group")?.child_local("title"))
             .or_else(|| el.child_local("toc-title-group")?.child_local("title"));
         if let Some(title) = title {
-            if attr(title, "suppress") != "yes" {
+            let text = self.inlines(&title.children, depth)?;
+            let is_dropped = text.is_empty() && !docbook && self.context.compat_mode().is_compat();
+            if attr(title, "suppress") != "yes" && !is_dropped {
+                self.mark(NodeKind::Header, title);
                 out.push(Block::header(
                     weavon_data::parse_i64(attr(title, "display-as")).unwrap_or(level),
                     heading_attr(el, docbook),
-                    self.inlines(&title.children, depth)?,
+                    text,
                 ));
             }
         } else if docbook {
+            self.mark_open(NodeKind::Header, el);
             out.push(Block::header(level, heading_attr(el, docbook), Vec::new()));
-        } else if matches!(tag, "dedication" | "foreword" | "preface") {
+        } else if weavon_ast::is_name!(tag, "dedication" | "foreword" | "preface") {
             let mut title = tag.to_owned();
             if let Some(first) = title.get_mut(..1) {
                 first.make_ascii_uppercase();
             }
+            self.mark_open(NodeKind::Header, el);
             out.push(Block::header(level, id(el), words(&title)));
         }
         let previous = self.section_base;
@@ -486,8 +556,9 @@ impl<'a> Read<'a, '_> {
             if docbook { &skip } else { &skip[1..] },
         )?;
         if let Some(attribution) = el.child_local(key) {
-            let mut label = vec![Inline::Str(weavon_core::shared::text_from("— "))];
+            let mut label = vec![str("— ")];
             append(&mut label, self.inlines(&attribution.children, depth)?);
+            self.mark(NodeKind::Para, attribution);
             blocks.push(Block::Para(label));
         }
         Ok(Block::BlockQuote(blocks))
@@ -496,9 +567,18 @@ impl<'a> Read<'a, '_> {
     fn list(&mut self, el: &'a Element, level: i64, depth: usize) -> Result<Block> {
         let tag = name(el);
         let typ = attr(el, "list-type");
+        let title = if self.dialect.docbook()
+            && !matches!(tag, "procedure" | "substeps")
+            && el.child_local("title").is_some()
+        {
+            Some(self.title_div(el, depth)?)
+        } else {
+            None
+        };
         let mut items = Vec::new();
+        let mut span: Option<SourceSpan> = None;
         for child in el.elements().filter(|child| {
-            matches!(
+            weavon_ast::is_name!(
                 name(child),
                 "listitem" | "list-item" | "member" | "callout" | "step"
             )
@@ -513,9 +593,12 @@ impl<'a> Read<'a, '_> {
                 }
             }
             items.push(item);
+            self.mark(NodeKind::Item, child);
+            let item = self.trace.as_ref().and_then(|trace| trace.element(child));
+            span = span.map_or(item, |span| item.map(|item| span.cover(item)));
         }
         let jats_style = style(typ);
-        let list = if matches!(tag, "orderedlist" | "procedure" | "substeps")
+        let list = if weavon_ast::is_name!(tag, "orderedlist" | "procedure" | "substeps")
             || jats_style != ListNumberStyle::DefaultStyle
         {
             Block::ordered_list(
@@ -540,13 +623,10 @@ impl<'a> Read<'a, '_> {
         } else {
             Block::BulletList(items)
         };
-        if self.dialect.docbook()
-            && !matches!(tag, "procedure" | "substeps")
-            && let Some(title) = el.child_local("title")
-        {
+        if let Some(title) = title {
+            self.mark_span(NodeKind::of_block(&list), span);
             let mut attributes = docbook::element_attr(el);
             attributes.classes.clear();
-            let title = docbook::title_div(self.inlines(&title.children, depth)?);
             Ok(Block::div(attributes, vec![title, list]))
         } else {
             Ok(list)
@@ -562,36 +642,38 @@ impl<'a> Read<'a, '_> {
         };
         for entry in el
             .elements()
-            .filter(|el| matches!(name(el), "varlistentry" | "def-item" | "glossentry"))
+            .filter(|el| weavon_ast::is_name!(name(el), "varlistentry" | "def-item" | "glossentry"))
         {
             let mut terms = Vec::new();
-            for term in entry.children_local(term_tag) {
-                let term = self.inlines(&term.children, depth)?;
+            let mut span: Option<SourceSpan> = None;
+            for element in entry.children_local(term_tag) {
+                let term = self.inlines(&element.children, depth)?;
                 if self.dialect.docbook() {
                     if !terms.is_empty() {
-                        append(
-                            &mut terms,
-                            [Inline::Str(weavon_core::shared::text_from("; "))],
-                        );
+                        append(&mut terms, [str("; ")]);
                     }
                     append(&mut terms, term);
                 } else {
                     if !terms.is_empty() {
-                        terms.extend([
-                            Inline::Str(weavon_core::shared::text_from(",")),
-                            Inline::Space,
-                        ]);
+                        terms.extend([str(","), Inline::Space]);
                     }
                     terms.extend(term);
                 }
+                span = self.trace.as_ref().and_then(|trace| {
+                    let term = trace.element(element)?;
+                    Some(span.map_or(term, |span| span.cover(term)))
+                });
             }
+            self.mark_span(NodeKind::Term, span);
             let mut definitions = Vec::new();
             for def in entry
                 .elements()
-                .filter(|el| matches!(name(el), "def" | "listitem" | "glossdef"))
+                .filter(|el| weavon_ast::is_name!(name(el), "def" | "listitem" | "glossdef"))
             {
                 definitions.push(self.blocks(&def.children, level, depth)?);
+                self.mark(NodeKind::Item, def);
             }
+            self.mark(NodeKind::DefItem, entry);
             items.push((terms, definitions));
         }
         Ok(Block::DefinitionList(items))
@@ -606,26 +688,58 @@ impl<'a> Read<'a, '_> {
             } else {
                 self.join_inlines(title.elements(), depth)?
             };
-            caption.long.push(Block::Plain(contents));
+            caption.long = plain_caption(contents);
+            if !caption.long.is_empty() {
+                self.mark(NodeKind::Plain, title);
+                self.mark(NodeKind::Caption, title);
+            }
         }
+        let mut figure_alt = None;
+        if self.dialect.jats() && self.context.compat_mode().is_native() {
+            let mut graphics = el.children_local("graphic");
+            let mut alternatives = el.children_local("alt-text");
+            if let (Some(graphic), None, Some(alt), None) = (
+                graphics.next(),
+                graphics.next(),
+                alternatives.next(),
+                alternatives.next(),
+            ) && !attr(graphic, "href").is_empty()
+                && graphic.child_local("alt-text").is_none()
+                && graphic.attr_local("alt").is_none()
+                && !el.elements().any(|child| {
+                    matches!(name(child), "alternatives" | "media" | "fig" | "fig-group")
+                })
+            {
+                let text = self.inlines(&alt.children, depth)?;
+                if !text.is_empty() {
+                    figure_alt = Some(text);
+                }
+            }
+        }
+        let use_figure_alt = figure_alt.is_some();
         let mut body = Vec::new();
         for child in el.elements() {
             match name(child) {
                 "title" | "caption" | "label" => {}
+                "alt-text" if use_figure_alt => {}
                 "mediaobject" if docbook => {
-                    if let Some(image) = self.image(child, depth)? {
-                        body.push(Block::Plain(vec![image]));
-                    }
+                    let image = self.image(child, depth)?;
+                    self.mark(NodeKind::Image, child);
+                    self.mark(NodeKind::Plain, child);
+                    body.push(Block::Plain(vec![image]));
                 }
                 "graphic" | "alternatives" if !docbook => {
-                    for graphic in (name(child) == "graphic")
-                        .then_some(child)
-                        .into_iter()
-                        .chain(child.children_local("graphic"))
-                    {
-                        if let Some(image) = self.image(graphic, depth)? {
-                            body.push(Block::Para(vec![image]));
+                    let own = (name(child) == "graphic").then_some(child);
+                    for graphic in own.into_iter().chain(child.children_local("graphic")) {
+                        let mut image = self.image(graphic, depth)?;
+                        if let Inline::Image(image) = &mut image
+                            && let Some(alt) = figure_alt.take()
+                        {
+                            image.1 = alt;
                         }
+                        self.mark(NodeKind::Image, graphic);
+                        self.mark(NodeKind::Para, graphic);
+                        body.push(Block::Para(vec![image]));
                     }
                 }
                 "legend" => body.extend(self.blocks(&child.children, level, depth)?),
@@ -653,12 +767,12 @@ impl<'a> Read<'a, '_> {
         depth: usize,
     ) -> Result<Vec<Inline>> {
         let mut lines = Vec::new();
-        for child in elements {
+        for (index, child) in elements.enumerate() {
             let line = self.inlines(&child.children, depth)?;
-            if !lines.is_empty() {
-                lines.push(Inline::LineBreak);
+            if index > 0 {
+                append(&mut lines, [Inline::LineBreak]);
             }
-            lines.extend(line);
+            append(&mut lines, line);
         }
         Ok(lines)
     }
@@ -676,14 +790,10 @@ const SECTION_SKIP: &[&str] = &[
 pub(super) fn code_block(el: &Element) -> Block {
     let mut attributes = id(el);
     if let Some(language) = el.attr_local("language") {
-        attributes
-            .classes
-            .push(weavon_core::shared::text_from(language));
+        add_class(&mut attributes, language);
     }
     if attr(el, "linenumbering") == "numbered" {
-        attributes
-            .classes
-            .push(weavon_core::shared::text_from("numberLines"));
+        add_class(&mut attributes, "numberLines");
     }
     let code = el.all_text();
     Block::code_block(
@@ -696,6 +806,7 @@ pub(super) fn code_block(el: &Element) -> Block {
 enum InlineContainer {
     DocBookParagraph,
     JatsParagraph,
+    JatsWrapper,
     TableCell,
 }
 
@@ -704,9 +815,10 @@ impl InlineContainer {
         match self {
             Self::DocBookParagraph => docbook_nested_block(child),
             Self::JatsParagraph => jats_nested_block(child),
+            Self::JatsWrapper => true,
             Self::TableCell => {
                 jats_nested_block(child)
-                    || matches!(
+                    || weavon_ast::is_name!(
                         name(child),
                         "para"
                             | "simpara"
@@ -722,5 +834,46 @@ impl InlineContainer {
 }
 
 fn docbook_nested_block(el: &Element) -> bool {
-    weavon_data::cold::contains_line(weavon_data::cold::XMLF_DOCBOOK_NESTED, name(el))
+    weavon_ast::is_name!(
+        name(el),
+        "para"
+            | "simpara"
+            | "itemizedlist"
+            | "orderedlist"
+            | "variablelist"
+            | "blockquote"
+            | "table"
+            | "informaltable"
+            | "programlisting"
+            | "screen"
+            | "note"
+            | "tip"
+            | "caution"
+            | "warning"
+            | "important"
+            | "example"
+            | "informalexample"
+            | "figure"
+            | "informalfigure"
+            | "mediaobject"
+            | "literallayout"
+            | "bridgehead"
+            | "formalpara"
+            | "abstract"
+            | "glosslist"
+            | "epigraph"
+            | "calloutlist"
+            | "procedure"
+            | "substeps"
+            | "bibliography"
+            | "chapter"
+            | "part"
+            | "preface"
+            | "section"
+            | "sect1"
+            | "sect2"
+            | "sect3"
+            | "sect4"
+            | "sect5"
+    )
 }

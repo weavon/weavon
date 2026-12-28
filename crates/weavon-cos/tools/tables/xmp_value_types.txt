@@ -1,0 +1,18 @@
+# Extension schema value types (XMP specification of September 2005, 4.1.1),
+# using the type codes of xmp_schemas.txt.
+# Non-comment lines are joined with a single space.
+t=text
+uri
+url
+rational
+propername
+agentname
+renditionclass
+locale
+i=integer
+r=real
+b=boolean
+d=date
+m=mimetype
+x=xpath
+4=resourceref

@@ -1,9 +1,11 @@
 //! Syntax highlighting for LaTeX code.
 
 use weavon_ast::Attr;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::LogMessage;
 #[cfg(test)]
 use weavon_core::WriterOptions;
+use weavon_core::shared::IntoText as _;
 use weavon_highlight::{FormatOptions, Registry, SliceSession, format_latex_block};
 pub(super) use weavon_latex_core::highlight::highlight_escape;
 use weavon_latex_core::highlight::stream_latex_highlight_ascii;
@@ -21,8 +23,8 @@ pub(super) enum HighlightOutcome {
 
 impl LatexWriter<'_> {
     /// Formats highlighted code into `self.highlight_buf`. Returns `None` when
-    /// options and classes do not select highlighting. Reports tokenizer errors
-    /// before falling back to plain LaTeX code.
+    /// the options select `listings` or the classes do not select highlighting.
+    /// Reports tokenizer errors before falling back to plain LaTeX code.
     pub(super) fn highlight_into(
         &mut self,
         attr: &Attr,
@@ -32,7 +34,6 @@ impl LatexWriter<'_> {
         if self.options.listings {
             return None;
         }
-        self.options.highlight_style.as_ref()?;
         let embedded_syntax = if self.registry.is_none() {
             match attr.classes.as_slice() {
                 [] => None,
@@ -42,12 +43,12 @@ impl LatexWriter<'_> {
                     {
                         *syntax
                     } else {
-                        let found = Registry::embedded().lookup_classes(&attr.classes);
+                        let found = Registry::embedded().lookup_classes_lazy(&attr.classes);
                         self.last_embedded_syntax = Some((single.clone(), found));
                         found
                     }
                 }
-                _ => Registry::embedded().lookup_classes(&attr.classes),
+                _ => Registry::embedded().lookup_classes_lazy(&attr.classes),
             }
         } else {
             None
@@ -55,7 +56,7 @@ impl LatexWriter<'_> {
         let custom_syntax = self
             .registry
             .as_ref()
-            .and_then(|r| r.lookup_classes(&attr.classes));
+            .and_then(|r| r.lookup_classes_lazy(&attr.classes));
         let has_syntax = embedded_syntax.is_some() || custom_syntax.is_some();
         let number_lines = has_number_lines(attr);
         if !has_syntax && !number_lines {
@@ -83,7 +84,7 @@ impl LatexWriter<'_> {
             );
             opts.number_lines = true;
             let header = format_latex_block(&opts, &[]);
-            let prefix = &header[..header.len() - BLOCK_END.len()];
+            let prefix = header.at(..header.len() - BLOCK_END.len());
             header_ascii = prefix
                 .bytes()
                 .all(|b| (0x20..=0x7e).contains(&b) || b == b'\n');
@@ -130,7 +131,7 @@ impl LatexWriter<'_> {
                 self.highlight_buf = output;
                 self.highlight_ascii = false;
                 self.warnings
-                    .push(LogMessage::CouldNotHighlight(error.into()));
+                    .push(LogMessage::CouldNotHighlight(error.into_text()));
                 return Some(HighlightOutcome::Failed);
             }
         };

@@ -3,13 +3,14 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv6Addr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::CompatMode;
 
 pub(crate) const LUA_FILTER_HEADER: &str = "x-weavon-lua-filter";
-const LUA_HEADER_BYTES: usize =
+pub(crate) const LUA_HEADER_BYTES: usize =
     crate::MAX_LUA_FILTER_BYTES.div_ceil(3) * 4 + LUA_FILTER_HEADER.len() + 4;
-const MAX_HEADER_BYTES: usize = 64 << 10;
+pub(crate) const MAX_HEADER_BYTES: usize = 64 << 10;
 const MAX_HEADER_COUNT: usize = 128;
 const MAX_FRAMING_BYTES: usize = 64 << 10;
 const MAX_TRAILER_COUNT: usize = 128;
@@ -159,11 +160,12 @@ impl Response {
         } else {
             "Connection: close\r\n"
         };
-        let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\n{connection}",
-            self.status,
+        let mut head = say!(
+            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\n{}",
+            &self.status.to_string(),
             self.reason(),
-            self.body.len(),
+            &self.body.len().to_string(),
+            connection
         );
         for (name, value) in &self.headers {
             // A CR or LF in a value would start a new header field. No caller
@@ -175,7 +177,7 @@ impl Response {
             if value.contains(['\r', '\n']) {
                 continue;
             }
-            head.push_str(&format!("{name}: {value}\r\n"));
+            head.push_str(&weavon_ast::join_text!(name, ": ", value, "\r\n"));
         }
         head.push_str("\r\n");
         head
@@ -249,7 +251,7 @@ pub(crate) fn refusal(request: &Request, allowlist: &[String], loopback: bool) -
         && !wildcard
         && request
             .headers("host")
-            .any(|host| !crate::sse::is_loopback_authority(host))
+            .any(|host| !crate::sse::is_loopback_host_header(host))
     {
         return Some(Refusal::Host);
     }
@@ -289,6 +291,7 @@ pub(crate) fn is_valid_cors_origin(origin: &str) -> bool {
     let port_ok = port.is_empty()
         || port.strip_prefix(':').is_some_and(|digits| {
             (1..=5).contains(&digits.len())
+                && !digits.starts_with('0')
                 && digits.bytes().all(|byte| byte.is_ascii_digit())
                 && digits.parse::<u16>().is_ok_and(|value| value > 0)
         });
@@ -358,6 +361,7 @@ impl Write for Socket<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReadError {
     BadRequest,
+    NullTarget,
     HeaderLimit,
     LuaHeaderLimit,
     BodyLimit,
@@ -375,7 +379,7 @@ pub(crate) fn timeout_status(native: bool) -> u16 {
 impl ReadError {
     pub(crate) fn status(&self, native: bool) -> Option<u16> {
         Some(match self {
-            Self::BadRequest | Self::LuaHeaderLimit => 400,
+            Self::BadRequest | Self::NullTarget | Self::LuaHeaderLimit => 400,
             Self::HeaderLimit => 431,
             Self::BodyLimit => 413,
             Self::Expectation => 417,
@@ -482,7 +486,7 @@ fn read_line(
         if take > *remaining {
             return Err(limit_error);
         }
-        line.extend_from_slice(&bytes[..take]);
+        line.extend_from_slice(bytes.at(..take));
         reader.consume(take);
         *remaining -= take;
         if newline.is_some() {
@@ -509,7 +513,13 @@ fn read_head(reader: &mut impl BufRead, allow_inline_lua: bool) -> ReadResult<Re
     if !is_token(method.as_bytes()) {
         return Err(ReadError::BadRequest);
     }
-    let target = request_target(method, target).ok_or(ReadError::BadRequest)?;
+    let target = request_target(method, target).ok_or_else(|| {
+        if target.contains('\0') {
+            ReadError::NullTarget
+        } else {
+            ReadError::BadRequest
+        }
+    })?;
     let lua_header = allow_inline_lua && method == "POST" && crate::v1::is_convert_target(&target);
     // Reserve space for Base64 expansion while keeping the regular header limit.
     let mut total_remaining = remaining + if lua_header { LUA_HEADER_BYTES } else { 0 };
@@ -598,7 +608,7 @@ fn request_target<'a>(method: &str, target: &'a str) -> Option<Cow<'a, str>> {
     }
     Some(match rest.as_bytes().first() {
         Some(b'/') => Cow::Borrowed(rest),
-        Some(b'?') => Cow::Owned(format!("/{rest}")),
+        Some(b'?') => Cow::Owned(weavon_ast::join_text!("/", rest)),
         _ => Cow::Borrowed("/"),
     })
 }
@@ -639,7 +649,7 @@ fn parse_field(line: &[u8]) -> ReadResult<(String, String)> {
         .position(|&byte| byte == b':')
         .ok_or(ReadError::BadRequest)?;
     let name = &line[..colon];
-    let value = &line[colon + 1..];
+    let value = line.at(colon + 1..);
     if !is_token(name)
         || value
             .iter()
@@ -704,7 +714,7 @@ fn append_bytes(reader: &mut impl Read, body: &mut Vec<u8>, mut count: usize) ->
     let mut buffer = [0; 8192];
     while count > 0 {
         let length = count.min(buffer.len());
-        reader.read_exact(&mut buffer[..length])?;
+        reader.read_exact(buffer.at_mut(..length))?;
         body.extend_from_slice(&buffer[..length]);
         count -= length;
     }
@@ -758,7 +768,7 @@ fn valid_chunk_extensions(mut bytes: &[u8]) -> bool {
         if name_len == 0 {
             return false;
         }
-        bytes = &rest[name_len..];
+        bytes = rest.at(name_len..);
         if let Some(value) = skip_space(bytes).strip_prefix(b"=") {
             let value = skip_space(value);
             if let Some(quoted) = value.strip_prefix(b"\"") {
@@ -771,7 +781,7 @@ fn valid_chunk_extensions(mut bytes: &[u8]) -> bool {
                 if length == 0 {
                     return false;
                 }
-                bytes = &value[length..];
+                bytes = value.at(length..);
             }
         }
     }
@@ -779,10 +789,10 @@ fn valid_chunk_extensions(mut bytes: &[u8]) -> bool {
 }
 
 fn skip_space(bytes: &[u8]) -> &[u8] {
-    &bytes[bytes
+    bytes.at(bytes
         .iter()
         .take_while(|&&byte| matches!(byte, b' ' | b'\t'))
-        .count()..]
+        .count()..)
 }
 
 fn quoted_tail(mut bytes: &[u8]) -> Option<&[u8]> {
@@ -819,7 +829,7 @@ fn read_trailers(
             break;
         }
         let (name, _) = parse_field(line)?;
-        if matches!(
+        if weavon_ast::is_name!(
             name.as_str(),
             "transfer-encoding" | "content-length" | "host"
         ) {
@@ -997,10 +1007,10 @@ mod tests {
         let none = with_origins(&[]);
 
         assert_eq!(
-            allowed_origin(&single, CompatMode::Pandoc3_14, &[]),
+            allowed_origin(&single, CompatMode::Pandoc, &[]),
             Some(AllowedOrigin::Wildcard)
         );
-        assert_eq!(allowed_origin(&none, CompatMode::Pandoc3_14, &[]), None);
+        assert_eq!(allowed_origin(&none, CompatMode::Pandoc, &[]), None);
 
         assert_eq!(allowed_origin(&single, CompatMode::Native, &[]), None);
         let allowlist = vec!["https://app.example".to_owned()];

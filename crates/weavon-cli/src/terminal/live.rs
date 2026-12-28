@@ -169,12 +169,6 @@ impl Progress {
             if slot.is_some() {
                 return None;
             }
-            let _ = weavon::set_stream_writer(|stream, bytes| {
-                let _ = match stream {
-                    StandardStream::Output => write_stdout(bytes),
-                    _ => write_stderr(bytes),
-                };
-            });
             let now = Instant::now();
             *slot = Some(Board {
                 kind,
@@ -190,20 +184,18 @@ impl Progress {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let ticker = thread::Builder::new()
-            .name("weavon-progress".into())
-            .stack_size(256 << 10)
-            .spawn(move || {
-                while !flag.load(Ordering::Acquire) {
-                    thread::park_timeout(FRAME);
-                    if flag.load(Ordering::Acquire) {
-                        return;
-                    }
-                    if let Some(board) = board().as_mut() {
-                        board.paint(&mut screen());
-                    }
+        let work = move || {
+            while !flag.load(Ordering::Acquire) {
+                thread::park_timeout(FRAME);
+                if flag.load(Ordering::Acquire) {
+                    return;
                 }
-            });
+                if let Some(board) = board().as_mut() {
+                    board.paint(&mut screen());
+                }
+            }
+        };
+        let ticker = crate::start_thread("weavon-progress", 256 << 10, Box::new(work));
         match ticker {
             Ok(ticker) => Some(Progress {
                 stop,
@@ -284,6 +276,15 @@ impl Drop for Progress {
     }
 }
 
+pub(crate) fn install_stream_writer() {
+    let _ = weavon::set_stream_writer(|stream, bytes| {
+        let _ = match stream {
+            StandardStream::Output => write_stdout(bytes),
+            _ => write_stderr(bytes),
+        };
+    });
+}
+
 /// Writes `bytes` to standard error above the drawing. Text that does not
 /// end a line stops the drawing until a later write ends the line.
 ///
@@ -298,7 +299,7 @@ pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
 /// output is a terminal, for example the output of `print` in a Lua filter.
 fn write_stdout(bytes: &[u8]) -> io::Result<()> {
     write_above(bytes, io::stdout().is_terminal(), |bytes| {
-        let mut stdout = io::stdout().lock();
+        let mut stdout = super::TextStdout;
         stdout.write_all(bytes).and_then(|()| stdout.flush())
     })
 }
@@ -353,9 +354,9 @@ pub(crate) fn relay_stage(stage: &str, message: Option<&str>) {
     let Kind::Convert { input, output } = &board.kind else {
         return;
     };
-    let label = match stage {
+    let label = weavon::ast::match_name! { stage,
         "read" => format!("Reading {input}"),
-        "include" => format!("Including the files of {input}"),
+        "include" => say!("Including the files of {}", input),
         "filter" => format!(
             "Running {}",
             message.map_or("a filter".into(), super::file_name)

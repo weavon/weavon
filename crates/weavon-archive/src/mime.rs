@@ -3,6 +3,7 @@
 //! `tools/mime-table/probe.py` writes the table, `data/mime.tsv`, from the
 //! declared Pandoc oracle.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Returns the MIME type for an extension without its leading dot.
@@ -12,17 +13,9 @@ use std::sync::OnceLock;
 /// extension of the remaining file name. Decompress `gz` and `svgz` in the
 /// fetch layer.
 pub fn by_extension(ext: &str) -> Option<&'static str> {
-    let table = table();
-    let index = table
-        .rows
-        .binary_search_by(|&(candidate, _)| {
-            table
-                .text(candidate)
-                .bytes()
-                .cmp(ext.bytes().map(|byte| byte.to_ascii_lowercase()))
-        })
-        .ok()?;
-    table.rows.get(index).map(|&(_, mime)| table.text(mime))
+    static TABLE: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| rows().collect());
+    table.get(ext.to_ascii_lowercase().as_str()).copied()
 }
 
 /// Returns the MIME type for the extension of a file path: the text after
@@ -44,83 +37,53 @@ pub fn preferred_extension(mime: &str) -> Option<&'static str> {
             return Some(v);
         }
     }
-    let table = table();
-    table
-        .rows
-        .iter()
-        .rfind(|&&(_, kind)| table.text(kind) == mime)
-        .map(|&(ext, _)| table.text(ext))
+    let line = lines().find(|line| line.split('\t').next() == Some(mime))?;
+    extensions(line).last()
 }
 
-/// Start and end byte offsets in the packed text.
-type Span = (u16, u16);
-
-#[derive(Default)]
-struct Table {
-    text: &'static str,
-    rows: Vec<(Span, Span)>,
+/// The lines of the table. `build.rs` writes one for each MIME type: the type
+/// and its extensions.
+fn lines() -> impl Iterator<Item = &'static str> {
+    crate::cold_tables::get(crate::cold_tables::MIME_TYPES).lines()
 }
 
-fn table() -> &'static Table {
-    static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| Table::load().unwrap_or_default())
+/// The extensions of a line, in their order. An empty one is the last part of
+/// the type.
+fn extensions(line: &'static str) -> impl Iterator<Item = &'static str> {
+    let mut parts = line.split('\t');
+    let mime = parts.next().unwrap_or_default();
+    let own = mime.rsplit(['/', '.', '-']).next().unwrap_or_default();
+    parts.map(move |ext| if ext.is_empty() { own } else { ext })
 }
 
-impl Table {
-    fn load() -> Option<Self> {
-        let text = crate::cold_tables::get(crate::cold_tables::MIME_TYPES);
-        let mut rows = Vec::new();
-        let mut offset = 0usize;
-        for line in text.split('\n') {
-            if line.is_empty() {
-                offset += 1;
-                continue;
-            }
-            let tab = line.find('\t')?;
-            let ext_start = u16::try_from(offset).ok()?;
-            let ext_end = u16::try_from(offset + tab).ok()?;
-            let mime_start = u16::try_from(offset + tab + 1).ok()?;
-            let mime_end = u16::try_from(offset + line.len()).ok()?;
-            rows.push(((ext_start, ext_end), (mime_start, mime_end)));
-            offset += line.len() + 1;
-        }
-        Some(Self { text, rows })
-    }
-
-    fn text(&self, (start, end): Span) -> &'static str {
-        self.text
-            .get(usize::from(start)..usize::from(end))
-            .unwrap_or_default()
-    }
+/// Each extension with its MIME type.
+fn rows() -> impl Iterator<Item = (&'static str, &'static str)> {
+    lines().flat_map(|line| {
+        let mime = line.split('\t').next().unwrap_or_default();
+        extensions(line).map(move |ext| (ext, mime))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entries() -> impl Iterator<Item = (&'static str, &'static str)> {
-        let table = table();
-        table
-            .rows
-            .iter()
-            .map(move |&(extension, mime)| (table.text(extension), table.text(mime)))
-    }
-
     #[test]
     fn the_cold_table_is_the_data_file() {
-        let rows: Vec<(&str, &str)> = include_str!("../data/mime.tsv")
+        let rows: Vec<_> = include_str!("../data/mime.tsv")
             .lines()
             .filter(|line| !line.starts_with('#'))
             .filter_map(|line| line.split_once('\t'))
             .collect();
         assert!(rows.len() > 1000);
-        assert!(entries().eq(rows));
+        let mut entries: Vec<_> = super::rows().collect();
+        entries.sort_unstable();
+        assert_eq!(entries, rows);
     }
 
     #[test]
     fn lookup_accepts_ascii_case_variants() {
-        assert!(entries().zip(entries().skip(1)).all(|(a, b)| a.0 < b.0));
-        for (extension, mime) in entries() {
+        for (extension, mime) in rows() {
             assert_eq!(by_extension(extension), Some(mime));
             assert_eq!(by_extension(&extension.to_ascii_uppercase()), Some(mime));
             assert_eq!(by_extension(&format!("{extension}\0")), None);

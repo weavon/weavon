@@ -6,9 +6,22 @@ pub(crate) struct Legacy {
     pub(crate) classes: Vec<(u32, u8)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub(crate) code_points: Vec<u32>,
     pub(crate) weights: Vec<(u16, u16, u8)>,
+}
+
+impl Legacy {
+    pub(crate) fn full_decomposition(&self, cp: u32) -> Vec<u32> {
+        match self.decompositions.iter().find(|&&(from, _)| from == cp) {
+            Some((_, parts)) => parts
+                .iter()
+                .flat_map(|&part| self.full_decomposition(part))
+                .collect(),
+            None => vec![cp],
+        }
+    }
 }
 
 struct Reader<'a>(&'a [u8]);

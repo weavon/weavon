@@ -1,13 +1,15 @@
 use crate::CrateResult as Result;
+use std::{borrow::Cow, rc::Rc};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::reference::{Date, DateParts, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
+use weavon_core::shared::chunks::inspect_tree;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
 use weavon_core::{Context, Extension, WrapOption, WriterOptions};
-use weavon_layout::{Doc, braces, hang, literal, space};
-use weavon_templates::Val;
+use weavon_layout::{Doc, Sink, Tape, doc_to_tape};
+use weavon_templates::{Template, Val};
 
 use crate::{Fields, bib::MONTHS, depth_error, words};
 
@@ -17,6 +19,7 @@ pub(crate) fn write(
     context: &mut Context,
     latex: bool,
 ) -> Result<Text> {
+    crate::check_deadline(context)?;
     let body = entries(doc, options, context, latex)?;
     let Some(template) = &options.template else {
         return Ok(weavon_core::shared::text_owned(body));
@@ -30,10 +33,9 @@ pub(crate) fn write(
         &mut |_| Ok(Doc::default()),
     )?;
     fields.insert("body", Val::text(body.strip_suffix('\n').unwrap_or(&body)));
-    (context
-        .render_template_owned(template, fields, None)
-        .map(Into::into))
-    .map_err(Into::into)
+    Ok(context
+        .render_template_owned(template, fields, None)?
+        .into())
 }
 
 fn entries(
@@ -58,7 +60,9 @@ fn entries(
     let mut output = String::new();
     // Each field renders the whole template, so its text has a total budget.
     let mut template_budget = context.limits.max_input_size;
+    let mut frame = Frame::Unknown;
     for entry in entries {
+        crate::check_deadline(context)?;
         let MetaValue::MetaMap(map) = entry else {
             continue;
         };
@@ -68,16 +72,22 @@ fn entries(
         else {
             continue;
         };
-        check_metadata(entry, context.limits.max_nesting_depth)?;
+        let limit = context.limits.max_nesting_depth.min(128);
+        if inspect_tree(&[], map.values(), limit, |_| {}).is_err() {
+            return Err(depth_error());
+        }
         let mut writer = EntryWriter {
             map,
             options: &options,
             context,
             latex,
-            fields: Vec::new(),
+            fields: Sink::new(width, usize::MAX),
+            has_fields: false,
             template_budget: &mut template_budget,
+            frame: &mut frame,
         };
         let kind = writer.fields()?;
+        let fields = writer.fields.finish().unwrap_or_default();
         output.push_str(&weavon_data::concat5(
             "@",
             kind,
@@ -85,145 +95,24 @@ fn entries(
             &stringify_meta(id),
             ",\n",
         ));
-        let count = writer.fields.len();
-        for (index, field) in writer.fields.into_iter().enumerate() {
-            let field = if index + 1 < count {
-                field + literal(",")
-            } else {
-                field
-            };
-            output.push_str(&field.render(width));
+        if !fields.is_empty() {
+            output.push_str(&fields);
             output.push('\n');
         }
         output.push_str("}\n");
+        if output.len() as u64 > context.limits.max_output_size {
+            return Err(crate::app_err("the bibliography exceeds the output size limit").into());
+        }
     }
     Ok(output)
 }
 
-enum Node<'a> {
-    Meta(&'a MetaValue),
-    Inlines(&'a [Inline]),
-    Blocks(&'a [Block]),
-}
+const FIELD_MARK: &str = "weavonfieldmark";
 
-fn check_metadata(root: &MetaValue, limit: usize) -> Result<()> {
-    let limit = limit.min(128);
-    let mut stack = vec![(Node::Meta(root), 0)];
-    while let Some((node, depth)) = stack.pop() {
-        if depth > limit {
-            return Err(crate::BoxError::from(depth_error()));
-        }
-        let next = depth + 1;
-        match node {
-            Node::Meta(MetaValue::MetaMap(map)) => {
-                stack.extend(map.values().map(|value| (Node::Meta(value), next)));
-            }
-            Node::Meta(MetaValue::MetaList(items)) => {
-                stack.extend(items.iter().map(|value| (Node::Meta(value), next)));
-            }
-            Node::Meta(MetaValue::MetaInlines(parts)) => stack.push((Node::Inlines(parts), next)),
-            Node::Meta(MetaValue::MetaBlocks(blocks)) => stack.push((Node::Blocks(blocks), next)),
-            Node::Meta(_) => {}
-            Node::Inlines(parts) => {
-                for part in parts {
-                    match part {
-                        Inline::Emph(parts)
-                        | Inline::Underline(parts)
-                        | Inline::Strong(parts)
-                        | Inline::Strikeout(parts)
-                        | Inline::Superscript(parts)
-                        | Inline::Subscript(parts)
-                        | Inline::SmallCaps(parts)
-                        | Inline::Quoted(_, parts) => stack.push((Node::Inlines(parts), next)),
-                        Inline::Span(b) => {
-                            let (_, parts) = &**b;
-                            stack.push((Node::Inlines(parts), next))
-                        }
-                        Inline::Image(b) | Inline::Link(b) => {
-                            let (_, parts, _) = &**b;
-                            stack.push((Node::Inlines(parts), next))
-                        }
-                        Inline::Cite(b) => {
-                            let (citations, parts) = &**b;
-                            stack.push((Node::Inlines(parts), next));
-                            for citation in citations {
-                                stack.push((Node::Inlines(&citation.prefix), next));
-                                stack.push((Node::Inlines(&citation.suffix), next));
-                            }
-                        }
-                        Inline::Note(blocks) => stack.push((Node::Blocks(blocks), next)),
-                        _ => {}
-                    }
-                }
-            }
-            Node::Blocks(blocks) => {
-                for block in blocks {
-                    let mut push = |node| stack.push((node, next));
-                    match block {
-                        Block::Plain(parts) | Block::Para(parts) => push(Node::Inlines(parts)),
-                        Block::Header(b) => {
-                            let (_, _, parts) = &**b;
-                            push(Node::Inlines(parts))
-                        }
-                        Block::LineBlock(lines) => {
-                            for line in lines {
-                                push(Node::Inlines(line));
-                            }
-                        }
-                        Block::BlockQuote(blocks) => push(Node::Blocks(blocks)),
-                        Block::Div(b) => {
-                            let (_, blocks) = &**b;
-                            push(Node::Blocks(blocks))
-                        }
-                        Block::BulletList(items) => {
-                            for blocks in items {
-                                push(Node::Blocks(blocks));
-                            }
-                        }
-                        Block::OrderedList(b) => {
-                            let (_, items) = &**b;
-                            for blocks in items {
-                                push(Node::Blocks(blocks));
-                            }
-                        }
-                        Block::DefinitionList(items) => {
-                            for (term, definitions) in items {
-                                push(Node::Inlines(term));
-                                for blocks in definitions {
-                                    push(Node::Blocks(blocks));
-                                }
-                            }
-                        }
-                        Block::Figure(b) => {
-                            let (_, caption, body) = &**b;
-                            if let Some(short) = &caption.short {
-                                push(Node::Inlines(short));
-                            }
-                            push(Node::Blocks(&caption.long));
-                            push(Node::Blocks(body));
-                        }
-                        Block::Table(table) => {
-                            if let Some(short) = &table.caption.short {
-                                push(Node::Inlines(short));
-                            }
-                            push(Node::Blocks(&table.caption.long));
-                            let rows = table.head.rows.iter().chain(&table.foot.rows).chain(
-                                table
-                                    .bodies
-                                    .iter()
-                                    .flat_map(|body| body.head.iter().chain(&body.body)),
-                            );
-                            for cell in rows.flat_map(|row| &row.cells) {
-                                push(Node::Blocks(&cell.content));
-                            }
-                        }
-                        Block::CodeBlock(_) | Block::RawBlock(_) | Block::HorizontalRule => {}
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
+enum Frame {
+    Unknown,
+    NotReusable,
+    Around { before: Rc<str>, after: Rc<str> },
 }
 
 struct EntryWriter<'a> {
@@ -231,8 +120,10 @@ struct EntryWriter<'a> {
     options: &'a WriterOptions,
     context: &'a mut Context,
     latex: bool,
-    fields: Vec<Doc>,
+    fields: Sink,
+    has_fields: bool,
     template_budget: &'a mut u64,
+    frame: &'a mut Frame,
 }
 
 impl EntryWriter<'_> {
@@ -255,7 +146,7 @@ impl EntryWriter<'_> {
             other => match weavon_data::cold::lookup(weavon_data::cold::BIBTEX_WRITE_KIND, other) {
                 Some(mapped)
                     if self.latex
-                        || matches!(
+                        || weavon_ast::is_name!(
                             mapped,
                             "article" | "book" | "booklet" | "inproceedings" | "unpublished"
                         ) =>
@@ -265,7 +156,7 @@ impl EntryWriter<'_> {
                 _ => "misc",
             },
         };
-        for (key, target) in [
+        for &(key, target) in &[
             ("author", "author"),
             ("editor", "editor"),
             ("translator", "translator"),
@@ -277,7 +168,7 @@ impl EntryWriter<'_> {
         }
         self.normal("publisher", "publisher")?;
         if let Some(value) = self.map.get("title") {
-            let mut content = inlines(value);
+            let mut content = inlines(value).into_owned();
             if lang.is_empty() || lang == "en" || lang.starts_with("en-") {
                 let mut first = true;
                 protect_title(&mut content, &mut first);
@@ -293,14 +184,14 @@ impl EntryWriter<'_> {
             }
             self.render("title", &content)?;
         }
-        match bib_kind {
+        weavon_ast::match_name! { bib_kind,
             "article" | "review" => self.normal("container-title", "journal")?,
             "inbook" | "incollection" | "inreference" | "inproceedings" => {
                 self.normal("container-title", "booktitle")?;
-            }
+            },
             _ => {}
         }
-        for (key, target) in [
+        for &(key, target) in &[
             ("collection-title", "series"),
             ("edition", "edition"),
             ("volume", "volume"),
@@ -308,7 +199,7 @@ impl EntryWriter<'_> {
         ] {
             self.normal(key, target)?;
         }
-        for key in ["issue", "collection-number", "number"] {
+        for &key in &["issue", "collection-number", "number"] {
             if self.map.contains_key(key) {
                 self.normal(key, "number")?;
                 break;
@@ -323,13 +214,13 @@ impl EntryWriter<'_> {
             "phdthesis" => "phdthesis",
             _ => "",
         };
-        self.field("type", literal(thesis_type));
+        self.text_field("type", thesis_type);
         self.dates()?;
         self.normal("publisher-place", "address")?;
         if !self.latex {
             self.normal("note", "note")?;
         }
-        for (key, target) in [
+        for &(key, target) in &[
             ("URL", "url"),
             ("DOI", "doi"),
             ("ISBN", "isbn"),
@@ -343,9 +234,7 @@ impl EntryWriter<'_> {
                 .get(key)
                 .or_else(|| self.map.get(target))
                 .map(stringify_meta);
-            if let Some(text) = text.filter(|text| !text.is_empty()) {
-                self.field(target, literal(text));
-            }
+            self.text_field(target, &text.unwrap_or_default());
         }
         if self.latex {
             self.normal("note", "note")?;
@@ -359,7 +248,7 @@ impl EntryWriter<'_> {
                 "article-newspaper" => "newspaper",
                 _ => "",
             };
-            self.field("entrysubtype", literal(subtype));
+            self.text_field("entrysubtype", subtype);
         }
         Ok(bib_kind)
     }
@@ -375,51 +264,139 @@ impl EntryWriter<'_> {
         Ok(())
     }
 
-    fn field(&mut self, key: &str, contents: Doc) {
-        if !contents.is_empty() {
-            self.push_field(key, contents);
+    fn text_field(&mut self, key: &str, text: &str) {
+        if !text.is_empty() {
+            self.push_field(key, |out| out.text(text));
         }
     }
 
-    fn push_field(&mut self, key: &str, contents: Doc) {
-        self.fields.push(hang(
-            4,
-            literal(weavon_data::concat3("  ", key, " = ")),
-            braces(contents),
-        ));
+    fn push_field(&mut self, key: &str, contents: impl FnOnce(&mut Sink)) {
+        let out = &mut self.fields;
+        if std::mem::replace(&mut self.has_fields, true) {
+            out.text(",");
+            out.newline();
+        }
+        out.text_parts(&["  ", key, " = "]);
+        out.open_nest(4);
+        out.text("{");
+        contents(out);
+        out.text("}");
+        out.close();
     }
 
     fn render(&mut self, key: &str, inlines: &[Inline]) -> Result<()> {
         if inlines.is_empty() {
             return Ok(());
         }
-        let contents = if self.options.template.is_some() {
-            // Pandoc renders each field as a standalone LaTeX document with
-            // the template, and then joins the words of that text.
-            let field = Pandoc {
-                meta: Meta::default(),
-                blocks: vec![Block::Plain(inlines.to_vec())],
-            };
-            let text = weavon_latex::write_latex(&field, self.options, self.context)?;
-            *self.template_budget = self
-                .template_budget
-                .checked_sub(text.len() as u64)
-                .ok_or_else(|| {
-                    crate::app_err("the standalone fields exceed the input size limit")
-                })?;
-            let mut words = text.split_whitespace().map(literal);
-            let first = words.next().unwrap_or_default();
-            words.fold(first, |doc, word| doc + space() + word)
-        } else {
-            weavon_latex::inlines_to_doc(inlines, self.options, self.context)?
-        };
-        self.field(key, contents);
+        let plain = plain_latex_len(inlines).filter(|_| !self.options.prefer_ascii);
+        if self.options.template.is_some() {
+            return self.render_standalone(key, inlines, plain);
+        }
+        if plain.is_some() {
+            self.push_field(key, |out| write_plain(out, inlines));
+            return Ok(());
+        }
+        let doc = weavon_latex::inlines_to_doc(inlines, self.options, self.context)?;
+        let contents = doc_to_tape(&doc).unwrap_or_else(|| {
+            let mut contents = Tape::default();
+            contents.text(&doc.render(None));
+            contents
+        });
+        if !contents.is_empty() {
+            self.push_field(key, |out| out.append(&contents));
+        }
         Ok(())
+    }
+
+    /// Pandoc renders each field as a standalone LaTeX document with the
+    /// template, and then joins the words of that text.
+    fn render_standalone(
+        &mut self,
+        key: &str,
+        inlines: &[Inline],
+        plain: Option<usize>,
+    ) -> Result<()> {
+        if let (Some(len), Frame::Around { before, after }) = (plain, &*self.frame) {
+            let (before, after) = (Rc::clone(before), Rc::clone(after));
+            self.charge(before.len() + len + after.len())?;
+            self.push_field(key, |out| {
+                let start = out.mark();
+                write_words(out, &before);
+                if out.wrote_since(start) {
+                    out.space();
+                }
+                write_plain(out, inlines);
+                if !after.trim().is_empty() {
+                    out.space();
+                    write_words(out, &after);
+                }
+            });
+            return Ok(());
+        }
+        let messages = |context: &Context| (context.log().len(), context.diagnostics().len());
+        let before = messages(self.context);
+        let text = self.latex_document(inlines.to_vec())?;
+        self.charge(text.len())?;
+        let template_reports_nothing = messages(self.context) == before;
+        if plain.is_some() && matches!(self.frame, Frame::Unknown) {
+            *self.frame = if template_reports_nothing {
+                self.frame()?
+            } else {
+                Frame::NotReusable
+            };
+        }
+        if !text.trim().is_empty() {
+            self.push_field(key, |out| write_words(out, &text));
+        }
+        Ok(())
+    }
+
+    fn frame(&mut self) -> Result<Frame> {
+        // A pipe or a partial can change the text of the field, and `^` can indent its lines.
+        let source = self.options.template.as_ref().map_or("", Template::source);
+        if source.contains(['/', '^']) || source.contains("()") {
+            return Ok(Frame::NotReusable);
+        }
+        let mark = weavon_core::shared::text_from(FIELD_MARK);
+        let text = self.latex_document(vec![Inline::Str(mark)])?;
+        Ok(match text.split_once(FIELD_MARK) {
+            Some((before, after))
+                if !after.contains(FIELD_MARK)
+                    && before.chars().next_back().is_none_or(char::is_whitespace)
+                    && after.chars().next().is_none_or(char::is_whitespace) =>
+            {
+                Frame::Around {
+                    before: before.into(),
+                    after: after.into(),
+                }
+            }
+            _ => Frame::NotReusable,
+        })
+    }
+
+    fn charge(&mut self, len: usize) -> Result<()> {
+        *self.template_budget = self
+            .template_budget
+            .checked_sub(len as u64)
+            .ok_or_else(|| crate::app_err("the standalone fields exceed the input size limit"))?;
+        Ok(())
+    }
+
+    fn latex_document(&mut self, inlines: Vec<Inline>) -> Result<Text> {
+        let field = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Plain(inlines)],
+        };
+        Ok(weavon_latex::write_latex(
+            &field,
+            self.options,
+            self.context,
+        )?)
     }
 
     fn dates(&mut self) -> Result<()> {
         if self.latex {
-            for (key, target) in [
+            for &(key, target) in &[
                 ("issued", "date"),
                 ("event-date", "eventdate"),
                 ("accessed", "urldate"),
@@ -450,7 +427,7 @@ impl EntryWriter<'_> {
                         value.push('~');
                     }
                     if value.is_empty() {
-                        self.push_field(target, literal(value));
+                        self.push_field(target, |_| {});
                     } else {
                         self.render(target, &words(&value))?;
                     }
@@ -468,7 +445,7 @@ impl EntryWriter<'_> {
                         .unwrap_or_default()
                 })
                 .collect::<Vec<_>>();
-            self.field("year", literal(years.join("--")));
+            self.text_field("year", &years.join("--"));
             let mut months = Some(Vec::with_capacity(date.parts.len()));
             for p in &date.parts {
                 let Some(&month) = p.0.get(1) else {
@@ -484,16 +461,60 @@ impl EntryWriter<'_> {
                 }
             }
             if let Some(months) = months {
-                self.field("month", literal(months.join("--")));
+                self.text_field("month", &months.join("--"));
             }
         }
         Ok(())
     }
 }
 
-fn inlines(value: &MetaValue) -> Vec<Inline> {
-    match value {
-        MetaValue::MetaInlines(parts) => parts.clone(),
+fn plain_latex_len(inlines: &[Inline]) -> Option<usize> {
+    let mut after_space = true;
+    let mut len = 0;
+    for inline in inlines {
+        len += match inline {
+            Inline::Str(text) if crate::is_plain_latex_word(text) => text.len(),
+            Inline::Space if !after_space => 1,
+            Inline::Span(b) if b.0.id.is_empty() && b.0.attributes.is_empty() => {
+                let marks = |class: &Text| matches!(class.as_str(), "nocase" | "bibtex-protected");
+                if !b.0.classes.iter().all(marks) {
+                    return None;
+                }
+                plain_latex_len(&b.1)? + 2
+            }
+            _ => return None,
+        };
+        after_space = matches!(inline, Inline::Space);
+    }
+    (!after_space || inlines.is_empty()).then_some(len)
+}
+
+fn write_plain(out: &mut Sink, inlines: &[Inline]) {
+    for inline in inlines {
+        match inline {
+            Inline::Str(text) => out.text_sized(text, text.len()),
+            Inline::Span(b) => {
+                out.text("{");
+                write_plain(out, &b.1);
+                out.text("}");
+            }
+            _ => out.space(),
+        }
+    }
+}
+
+fn write_words(out: &mut Sink, text: &str) {
+    for (index, word) in text.split_whitespace().enumerate() {
+        if index > 0 {
+            out.space();
+        }
+        out.text(word);
+    }
+}
+
+fn inlines(value: &MetaValue) -> Cow<'_, [Inline]> {
+    let made = match value {
+        MetaValue::MetaInlines(parts) => return Cow::Borrowed(parts),
         MetaValue::MetaBlocks(blocks) => {
             let mut out = Vec::new();
             for block in blocks {
@@ -508,7 +529,8 @@ fn inlines(value: &MetaValue) -> Vec<Inline> {
         }
         MetaValue::MetaString(text) => words(text),
         MetaValue::MetaBool(_) | MetaValue::MetaMap(_) | MetaValue::MetaList(_) => Vec::new(),
-    }
+    };
+    Cow::Owned(made)
 }
 
 fn protect_title(parts: &mut [Inline], first: &mut bool) {
@@ -622,7 +644,7 @@ fn date(value: &MetaValue) -> Option<Date> {
                             parts
                                 .iter()
                                 .take(3)
-                                .map(|p| stringify_meta(p).parse().unwrap_or(0))
+                                .map(|p| weavon_data::parse_i64(&stringify_meta(p)).unwrap_or(0))
                                 .collect(),
                         ))
                     })
@@ -661,7 +683,7 @@ fn date(value: &MetaValue) -> Option<Date> {
 fn date_parts(map: &Fields) -> Option<DateParts> {
     let get = |key| {
         map.get(key)
-            .and_then(|value| stringify_meta(value).parse::<i64>().ok())
+            .and_then(|value| weavon_data::parse_i64(&stringify_meta(value)))
     };
     let year = get("year")?;
     let mut parts = vec![year];

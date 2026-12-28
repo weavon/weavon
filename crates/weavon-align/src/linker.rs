@@ -1,19 +1,22 @@
 //! The driver of the link: the sequences of rules 2 to 8, the containers of
 //! rule 10 and the meta values of rule 12, on an explicit work list.
 
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use weavon_ast::slicing::SliceExt as _;
 
+use weavon_ast::SortCold as _;
 use weavon_ast::align::Budget;
 use weavon_ast::{Block, Pandoc};
 use weavon_scene::tokens::{LeafTokens, node_tokens};
 use weavon_scene::tree::{self, NodeKind, NodeRef, Slot, TreeNode};
-use weavon_scene::{Attach, BlockKey, NodeIx, Role, SceneDoc, StoryId, StoryKind, TableId};
+use weavon_scene::{Attach, BlockKey, NodeIx, NoteId, Role, RunKind, SceneDoc, StoryId, StoryKind};
 
 use crate::inline::link_leaf;
 use crate::seq::{Alignment, align};
 use crate::similar::{Bag, How, Rarity, Side, Units};
-use crate::{At, Class, Format, LinkWarning, Linked, Placed, SectionSpan, StoryRef, StorySpan};
+use crate::{
+    At, Class, Format, Gap, LinkWarning, Linked, Placed, SectionSpan, StoryRef, StorySpan,
+};
 
 mod table;
 
@@ -35,15 +38,11 @@ struct SrcAt {
 impl SrcAt {
     fn merge(self, other: Self) -> Self {
         let sections = match (self.sections, other.sections) {
-            (Some(a), Some(b)) => Some(SectionSpan {
-                first: a.first.min(b.first),
-                last: a.last.max(b.last),
-            }),
+            (Some(a), Some(b)) => Some(merge_sections(a, b)),
             (a, b) => a.or(b),
         };
         let story = match (self.story, other.story) {
-            (Some(a), Some(b)) if a == b => Some(a),
-            (Some(_), Some(_)) => Some(StorySpan::Mixed),
+            (Some(a), Some(b)) => Some(merge_stories(a, b)),
             (a, b) => a.or(b),
         };
         Self { sections, story }
@@ -69,14 +68,84 @@ enum Job {
     },
 }
 
-/// A unit of a sequence of rule 10 (a list item, a note, a table row or
-/// column, a definition): its key and its nodes.
-struct UnitSet {
-    key: u64,
+#[derive(Default)]
+struct UnitList {
+    keys: Vec<u64>,
+    roles: Vec<Role>,
     members: Vec<u32>,
+    ends: Vec<usize>,
+}
+
+impl UnitList {
+    fn end(&mut self, key: u64, role: Role) {
+        self.keys.push(key);
+        self.roles.push(role);
+        self.ends.push(self.members.len());
+    }
+
+    fn members(&self, unit: usize) -> &[u32] {
+        let start = unit
+            .checked_sub(1)
+            .map_or(0, |last| self.ends.copy_at(last));
+        self.members.at(start..self.ends.copy_at(unit))
+    }
+
+    fn units(&self) -> Units<'_> {
+        Units {
+            keys: &self.keys,
+            roles: &self.roles,
+        }
+    }
 }
 
 type Groups = Vec<(Slot, Vec<u32>)>;
+
+fn pick(groups: &Groups, like: Slot) -> Groups {
+    let kind = std::mem::discriminant(&like);
+    groups
+        .iter()
+        .filter(|(slot, _)| std::mem::discriminant(slot) == kind)
+        .cloned()
+        .collect()
+}
+
+fn members(groups: Groups) -> Vec<u32> {
+    groups
+        .into_iter()
+        .flat_map(|(_, members)| members)
+        .collect()
+}
+
+fn key_of(members: &[u32], keys: &[u64]) -> u64 {
+    combine(members.iter().map(|&m| keys.copy_at(m as usize)))
+}
+
+struct NodeView {
+    end: u32,
+    slot: Slot,
+    transparent: bool,
+}
+
+fn view(scene: &SceneDoc, nodes: &[TreeNode<'_>], side: Side, u: u32) -> NodeView {
+    match side {
+        Side::Tree => {
+            let node = nodes.at(u as usize);
+            NodeView {
+                end: node.end,
+                slot: node.slot,
+                transparent: node.is_transparent(),
+            }
+        }
+        Side::Source => {
+            let node = scene.mirror().at(u as usize);
+            NodeView {
+                end: node.end.index() as u32,
+                slot: node.slot,
+                transparent: node.transparent,
+            }
+        }
+    }
+}
 
 pub(crate) struct Linker<'s, 't, 'c> {
     scene: &'s SceneDoc,
@@ -89,11 +158,10 @@ pub(crate) struct Linker<'s, 't, 'c> {
     src_bags: Vec<Option<Bag>>,
     rarity: Rarity,
     src_at: Vec<SrcAt>,
-    by_class: HashMap<(Class, u64), Vec<u32>>,
+    by_class: Vec<(Class, u64, u32)>,
     placed: Vec<Option<Placed>>,
     inline: Vec<Option<crate::InlineLink>>,
-    pub(crate) cells: HashMap<(TableId, u32), (u32, Slot)>,
-    pub(crate) note_pairs: Vec<(u32, u32, u32, u32)>,
+    homes: Vec<(StoryId, Gap)>,
     jobs: Vec<Job>,
     budget: Budget<'c>,
     stopped: bool,
@@ -195,33 +263,31 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         for (i, node) in mirror.iter().enumerate() {
             if let Some(attach) = &node.attach {
                 let (at, class) = own_at(scene, attach);
-                src_at[i] = at;
-                src_class[i] = class;
-                own_class[i] = class.is_some();
+                *src_at.at_mut(i) = at;
+                *src_class.at_mut(i) = class;
+                *own_class.at_mut(i) = class.is_some();
             }
         }
         for i in (0..mirror.len()).rev() {
             if let Some(parent) = mirror[i].parent {
                 let p = parent.index();
-                src_at[p] = src_at[p].merge(src_at[i]);
-                if !own_class[p] && src_class[i].is_some() {
-                    src_class[p] = src_class[i];
+                *src_at.at_mut(p) = src_at.at(p).merge(src_at.copy_at(i));
+                if !own_class.copy_at(p) && src_class.at(i).is_some() {
+                    *src_class.at_mut(p) = src_class.copy_at(i);
                 }
             }
         }
         budget.spend(mirror.len() * 4);
         let src_keys: Vec<u64> = mirror.iter().map(|n| key64(n.key)).collect();
-        let mut by_class: HashMap<(Class, u64), Vec<u32>> = HashMap::new();
+        let mut by_class = Vec::new();
         for (i, node) in mirror.iter().enumerate() {
             if node.kind == NodeKind::Block
-                && let Some(class) = src_class[i]
+                && let Some(class) = src_class.copy_at(i)
             {
-                by_class
-                    .entry((class, src_keys[i]))
-                    .or_default()
-                    .push(i as u32);
+                by_class.push((class, src_keys.copy_at(i), i as u32));
             }
         }
+        by_class.sort_cold();
         let meta_start = nodes
             .iter()
             .position(|n| n.parent.is_none() && n.kind() == NodeKind::Meta)
@@ -241,8 +307,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
             by_class,
             placed: vec![None; len],
             inline: vec![None; len],
-            cells: HashMap::new(),
-            note_pairs: Vec::new(),
+            homes: vec![(scene.body(), Gap::TOP)],
             jobs: Vec::new(),
             budget,
             stopped: false,
@@ -271,7 +336,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
     fn link_all(&mut self, doc: &Pandoc) {
         let ctx = self.top_ctx();
         let tree_top: Vec<u32> = (0..self.meta_start)
-            .filter(|&i| self.nodes[i as usize].parent.is_none())
+            .filter(|&i| self.nodes.at(i as usize).parent.is_none())
             .collect();
         let src_top: Vec<u32> = self
             .scene
@@ -288,7 +353,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         });
         let names: Vec<&str> = doc.meta.0.keys().map(|k| k.as_str()).collect();
         for m in self.meta_start..self.nodes.len() as u32 {
-            let node = &self.nodes[m as usize];
+            let node = self.nodes.at(m as usize);
             let Slot::Meta { key } = node.slot else {
                 continue;
             };
@@ -299,19 +364,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
                 .get(key as usize)
                 .and_then(|name| self.scene.meta_root(name))
                 .map(|ix| ix.index() as u32);
-            let format = match source {
-                Some(s) if self.src_keys[s as usize] == self.tree_keys[m as usize] => {
-                    self.unchanged(s)
-                }
-                Some(s) => self.edited(s),
-                None => self.new_format(node.role),
-            };
-            let at = match source {
-                Some(s) => self.resolve(s, ctx),
-                None => ctx.at,
-            };
-            self.set(m, format, at);
-            self.descend(m, ctx);
+            self.link_one(m, source, ctx);
         }
         while let Some(job) = self.jobs.pop() {
             if self.budget.is_empty() || self.budget.stopped() {
@@ -325,8 +378,25 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         }
     }
 
+    fn link_one(&mut self, t: u32, source: Option<u32>, ctx: Ctx) {
+        let (format, at) = match source {
+            Some(s) => {
+                let equal = self.src_keys.at(s as usize) == self.tree_keys.at(t as usize);
+                let format = if equal {
+                    self.unchanged(s)
+                } else {
+                    self.edited(s)
+                };
+                (format, self.resolve(s, ctx))
+            }
+            None => (self.new_format(self.nodes.at(t as usize).role), ctx.at),
+        };
+        self.set(t, format, at);
+        self.descend(t, ctx);
+    }
+
     fn node_ix(&self, s: u32) -> NodeIx {
-        self.src_ix[s as usize]
+        self.src_ix.copy_at(s as usize)
     }
 
     fn unchanged(&self, s: u32) -> Format {
@@ -349,10 +419,12 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
     }
 
     fn set(&mut self, t: u32, format: Format, at: At) {
-        let custom_style = self.nodes[t as usize]
+        let custom_style = self
+            .nodes
+            .at(t as usize)
             .custom_style
             .and_then(|name| self.scene.style_named(name));
-        self.placed[t as usize] = Some(Placed {
+        *self.placed.at_mut(t as usize) = Some(Placed {
             format,
             at,
             custom_style,
@@ -360,7 +432,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
     }
 
     fn resolve(&self, s: u32, ctx: Ctx) -> At {
-        let src = self.src_at[s as usize];
+        let src = self.src_at.copy_at(s as usize);
         clamp(
             At {
                 sections: src.sections.unwrap_or(ctx.at.sections),
@@ -374,52 +446,36 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         let mut out = Vec::with_capacity(units.len());
         let mut stack: Vec<u32> = units.iter().rev().copied().collect();
         while let Some(u) = stack.pop() {
-            let (transparent, end) = match side {
-                Side::Tree => {
-                    let n = &self.nodes[u as usize];
-                    (n.is_transparent(), n.end)
-                }
-                Side::Source => {
-                    let n = &self.scene.mirror()[u as usize];
-                    (n.transparent, n.end.index() as u32)
-                }
-            };
-            if !transparent {
+            if self.view(side, u).transparent {
+                divs.push(u);
+                stack.extend(self.child_list(side, u).into_iter().rev());
+            } else {
                 out.push(u);
-                continue;
             }
-            divs.push(u);
-            let children = self.child_list(side, u, end);
-            stack.extend(children.into_iter().rev());
         }
         self.budget.spend(out.len() + divs.len());
         out
     }
 
-    fn child_list(&self, side: Side, u: u32, end: u32) -> Vec<u32> {
+    fn view(&self, side: Side, u: u32) -> NodeView {
+        view(self.scene, &self.nodes, side, u)
+    }
+
+    fn child_list(&self, side: Side, u: u32) -> Vec<u32> {
+        let end = self.view(side, u).end;
         let mut out = Vec::new();
         let mut next = u + 1;
         while next < end {
             out.push(next);
-            next = match side {
-                Side::Tree => self.nodes[next as usize].end,
-                Side::Source => self.scene.mirror()[next as usize].end.index() as u32,
-            };
+            next = self.view(side, next).end;
         }
         out
     }
 
     fn groups(&self, side: Side, u: u32) -> Groups {
-        let end = match side {
-            Side::Tree => self.nodes[u as usize].end,
-            Side::Source => self.scene.mirror()[u as usize].end.index() as u32,
-        };
         let mut out: Groups = Vec::new();
-        for child in self.child_list(side, u, end) {
-            let slot = match side {
-                Side::Tree => self.nodes[child as usize].slot,
-                Side::Source => self.scene.mirror()[child as usize].slot,
-            };
+        for child in self.child_list(side, u) {
+            let slot = self.view(side, child).slot;
             match out.last_mut() {
                 Some((last, members)) if *last == slot => members.push(child),
                 _ => out.push((slot, vec![child])),
@@ -429,55 +485,42 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
     }
 
     fn blocks(&mut self, src: &[u32], tree: &[u32], ctx: Ctx) {
-        let mut src_divs = Vec::new();
         let mut tree_divs = Vec::new();
-        let src = self.flatten(Side::Source, src, &mut src_divs);
+        let src = self.flatten(Side::Source, src, &mut Vec::new());
         let tree = self.flatten(Side::Tree, tree, &mut tree_divs);
         let mirror = self.scene.mirror();
-        let src_keys: Vec<u64> = src.iter().map(|&s| self.src_keys[s as usize]).collect();
-        let src_roles: Vec<Role> = src.iter().map(|&s| mirror[s as usize].role).collect();
-        let tree_keys: Vec<u64> = tree.iter().map(|&t| self.tree_keys[t as usize]).collect();
-        let tree_roles: Vec<Role> = tree.iter().map(|&t| self.nodes[t as usize].role).collect();
+        let mut src_units = UnitList::default();
+        for &s in &src {
+            src_units.members.push(s);
+            src_units.end(
+                self.src_keys.copy_at(s as usize),
+                mirror.at(s as usize).role,
+            );
+        }
+        let mut tree_units = UnitList::default();
+        for &t in &tree {
+            tree_units.members.push(t);
+            tree_units.end(
+                self.tree_keys.copy_at(t as usize),
+                self.nodes.at(t as usize).role,
+            );
+        }
         self.budget.spend(4 * (src.len() + tree.len()) + 1);
-        let alignment = {
-            let (nodes, tree_bags, src_bags, rarity) =
-                (&self.nodes, &self.tree_bags, &self.src_bags, &self.rarity);
-            let scene = self.scene;
-            let mut bags = |side: Side, u: u32, budget: &mut Budget<'_>| match side {
-                Side::Source => node_bag(scene, nodes, side, src[u as usize], src_bags, budget),
-                Side::Tree => node_bag(scene, nodes, side, tree[u as usize], tree_bags, budget),
-            };
-            align(
-                &Units {
-                    keys: &src_keys,
-                    roles: &src_roles,
-                },
-                &Units {
-                    keys: &tree_keys,
-                    roles: &tree_roles,
-                },
-                &mut bags,
-                rarity,
-                &mut self.budget,
-            )
-        };
+        let alignment = self.align_units(&src_units, &tree_units, ctx.class);
         self.place(&src, &tree, &alignment, ctx);
         for &d in tree_divs.iter().rev() {
-            let mut at: Option<At> = None;
-            for child in self.child_list(Side::Tree, d, self.nodes[d as usize].end) {
-                if let Some(placed) = &self.placed[child as usize] {
-                    at = Some(match at {
-                        None => placed.at,
-                        Some(a) => merge_at(a, placed.at),
-                    });
-                }
-            }
-            let role = self.nodes[d as usize].role;
+            let at = self
+                .child_list(Side::Tree, d)
+                .iter()
+                .filter_map(|&child| self.placed.at(child as usize).as_ref())
+                .map(|placed| placed.at)
+                .reduce(merge_at);
+            let role = self.nodes.at(d as usize).role;
             self.set(d, Format::New { role, style: None }, at.unwrap_or(ctx.at));
         }
         for &t in &tree {
             let child_ctx = Ctx {
-                at: self.placed[t as usize].as_ref().map_or(ctx.at, |p| p.at),
+                at: self.placed.at(t as usize).as_ref().map_or(ctx.at, |p| p.at),
                 class: ctx.class,
             };
             self.descend(t, child_ctx);
@@ -489,27 +532,27 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         let n = tree.len();
         let mut pos: Vec<Option<u32>> = vec![None; n];
         for &(s, t) in &alignment.positional {
-            pos[t as usize] = Some(s);
+            *pos.at_mut(t as usize) = Some(s);
         }
         let mut prev: Vec<Option<(u32, At)>> = vec![None; n];
         let mut last: Option<(u32, At)> = None;
         for u in 0..n {
-            prev[u] = last;
-            if let Some(s) = pos[u] {
-                last = Some((src[s as usize], self.resolve(src[s as usize], ctx)));
+            *prev.at_mut(u) = last;
+            if let Some(s) = pos.copy_at(u) {
+                last = Some((src.copy_at(s as usize), self.resolve(src[s as usize], ctx)));
             }
         }
         let mut next: Option<(u32, At)> = None;
         let mut at_of: Vec<At> = vec![ctx.at; n];
         let mut anchor: Vec<Option<u32>> = vec![None; n];
         for u in (0..n).rev() {
-            if let Some(s) = pos[u] {
-                let at = self.resolve(src[s as usize], ctx);
-                at_of[u] = at;
+            if let Some(s) = pos.copy_at(u) {
+                let at = self.resolve(src.copy_at(s as usize), ctx);
+                *at_of.at_mut(u) = at;
                 next = Some((src[s as usize], at));
                 continue;
             }
-            let at = match (prev[u], next) {
+            let at = match (prev.copy_at(u), next) {
                 (None, None) => At {
                     sections: SectionSpan::one(ctx.at.sections.first),
                     stories: ctx.at.stories,
@@ -531,39 +574,49 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
                     },
                 },
             };
-            at_of[u] = clamp(at, ctx);
-            anchor[u] = prev[u].or(next).map(|(s, _)| s);
+            *at_of.at_mut(u) = clamp(at, ctx);
+            *anchor.at_mut(u) = prev.at(u).or(next).map(|(s, _)| s);
         }
         self.budget.spend(3 * n + 1);
         for (u, &t) in tree.iter().enumerate() {
-            let format = match alignment.pairs[u] {
-                Some((s, How::Chain | How::Key)) => self.unchanged(src[s as usize]),
-                Some((s, How::Edited)) => self.edited(src[s as usize]),
+            let format = match alignment.pairs.copy_at(u) {
+                Some((s, How::Chain | How::Key)) => self.unchanged(src.copy_at(s as usize)),
+                Some((s, How::Edited)) => self.edited(src.copy_at(s as usize)),
                 None => {
-                    let class = match at_of[u].stories {
+                    let class = match at_of.at(u).stories {
                         StorySpan::One {
                             story: StoryRef::TextBox { .. },
                         } => Class::TextBox,
                         _ => ctx.class,
                     };
-                    match self.nearest(class, self.tree_keys[t as usize], anchor[u].unwrap_or(0)) {
+                    match self.nearest(
+                        class,
+                        self.tree_keys.copy_at(t as usize),
+                        anchor.at(u).unwrap_or(0),
+                    ) {
                         Some(s) => self.unchanged(s),
-                        None => self.new_format(self.nodes[t as usize].role),
+                        None => self.new_format(self.nodes.at(t as usize).role),
                     }
                 }
             };
-            self.set(t, format, at_of[u]);
+            self.set(t, format, at_of.copy_at(u));
         }
     }
 
     /// Rule 3, second scope.
     fn nearest(&mut self, class: Class, key: u64, anchor: u32) -> Option<u32> {
-        let list = self.by_class.get(&(class, key))?;
+        let order = |&(c, k, _): &(Class, u64, u32)| (c, k).cmp(&(class, key));
+        let start = self.by_class.partition_point(|entry| order(entry).is_lt());
+        let end = self.by_class.partition_point(|entry| order(entry).is_le());
+        let list = self.by_class.at(start..end);
+        if list.is_empty() {
+            return None;
+        }
         self.budget
             .spend(64 - (list.len() as u64).leading_zeros() as usize + 1);
-        let k = list.partition_point(|&s| s < anchor);
-        let after = list.get(k).copied();
-        let before = k.checked_sub(1).map(|k| list[k]);
+        let k = list.partition_point(|&(_, _, s)| s < anchor);
+        let after = list.get(k).map(|&(_, _, s)| s);
+        let before = k.checked_sub(1).map(|k| list.at(k).2);
         match (before, after) {
             (Some(b), Some(a)) if a - anchor < anchor - b => Some(a),
             (Some(b), _) => Some(b),
@@ -572,21 +625,23 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
     }
 
     fn descend(&mut self, t: u32, ctx: Ctx) {
-        let source = self.placed[t as usize]
+        let source = self
+            .placed
+            .at(t as usize)
             .as_ref()
             .and_then(|p| p.format.source())
             .map(|ix| ix.index() as u32);
-        let node = &self.nodes[t as usize];
+        let node = self.nodes.at(t as usize);
         if node.is_leaf()
             && let Some(s) = source
-            && let Some(tokens) = &self.tokens[t as usize]
+            && let Some(tokens) = self.tokens.at(t as usize)
             && let Some(leaf) = self
                 .scene
                 .node_ix(s as usize)
                 .and_then(|ix| self.scene.leaf(ix))
         {
             let first = ctx.at.sections.first;
-            self.inline[t as usize] =
+            *self.inline.at_mut(t as usize) =
                 Some(link_leaf(self.scene, tokens, leaf, first, &mut self.budget));
         }
         if node.end > t + 1 || matches!(node.node, NodeRef::Block(Block::Table(_))) {
@@ -604,7 +659,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
             .map(|s| self.groups(Side::Source, s))
             .unwrap_or_default();
         self.budget.spend(tree_groups.len() + src_groups.len() + 1);
-        match self.nodes[t as usize].node {
+        match self.nodes.at(t as usize).node {
             NodeRef::Block(Block::Table(table)) => {
                 let rows: Vec<u32> = tree::table_rows(table)
                     .map(|row| row.cells.len() as u32)
@@ -616,90 +671,57 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
             }
             _ => {}
         }
-        let pick = |groups: &Groups, f: &dyn Fn(&Slot) -> bool| -> Groups {
-            groups.iter().filter(|(slot, _)| f(slot)).cloned().collect()
-        };
-        for slot in [Slot::Top, Slot::Blocks, Slot::Caption] {
-            let tree_members: Vec<u32> = pick(&tree_groups, &|s| *s == slot)
-                .into_iter()
-                .flat_map(|(_, m)| m)
-                .collect();
-            if tree_members.is_empty() {
-                continue;
+        for slot in [
+            Slot::Top,
+            Slot::Blocks,
+            Slot::Caption,
+            Slot::Meta { key: 0 },
+        ] {
+            let tree = members(pick(&tree_groups, slot));
+            if !tree.is_empty() {
+                let src = members(pick(&src_groups, slot));
+                self.jobs.push(Job::Blocks { src, tree, ctx });
             }
-            let src_members: Vec<u32> = pick(&src_groups, &|s| *s == slot)
-                .into_iter()
-                .flat_map(|(_, m)| m)
-                .collect();
-            self.jobs.push(Job::Blocks {
-                src: src_members,
-                tree: tree_members,
-                ctx,
-            });
         }
-        let is_meta = |s: &Slot| matches!(s, Slot::Meta { .. });
-        let tree_meta: Vec<u32> = pick(&tree_groups, &is_meta)
-            .into_iter()
-            .flat_map(|(_, m)| m)
-            .collect();
-        if !tree_meta.is_empty() {
-            let src_meta = pick(&src_groups, &is_meta)
-                .into_iter()
-                .flat_map(|(_, m)| m)
-                .collect();
-            self.jobs.push(Job::Blocks {
-                src: src_meta,
-                tree: tree_meta,
-                ctx,
-            });
-        }
-        let is_item = |s: &Slot| matches!(s, Slot::Item { .. });
-        self.unit_jobs(
-            &pick(&tree_groups, &is_item),
-            &pick(&src_groups, &is_item),
-            ctx,
-        );
-        let is_note = |s: &Slot| matches!(s, Slot::Note { .. });
-        let tree_notes = pick(&tree_groups, &is_note);
-        if !tree_notes.is_empty() {
-            let src_notes = pick(&src_groups, &is_note);
-            let note_ctx = Ctx {
-                class: Class::Note,
-                ..ctx
-            };
-            let pairs = self.unit_jobs(&tree_notes, &src_notes, note_ctx);
-            if let Some(s) = src {
-                for (k, pair) in pairs.into_iter().enumerate() {
-                    if let (Some(j), Slot::Note { note: tn }) = (pair, tree_notes[k].0)
-                        && let Slot::Note { note: sn } = src_notes[j].0
-                    {
-                        self.note_pairs.push((s, sn, t, tn));
-                    }
-                }
+        let item = Slot::Item { item: 0 };
+        self.unit_jobs(&pick(&tree_groups, item), &pick(&src_groups, item), ctx);
+        let note = Slot::Note { note: 0 };
+        let (tree_notes, src_notes) = (pick(&tree_groups, note), pick(&src_groups, note));
+        let note_ctx = Ctx {
+            class: Class::Note,
+            ..ctx
+        };
+        let pairs = self.unit_jobs(&tree_notes, &src_notes, note_ctx);
+        for (pair, &(slot, _)) in pairs.into_iter().zip(&tree_notes) {
+            if let (Some((j, _)), Some(s)) = (pair, src)
+                && let Slot::Note { note } = src_notes.at(j as usize).0
+                && let Some(note) = nth_note(self.scene, s, note)
+            {
+                self.homes
+                    .push((self.scene.note_story(note), Gap::start(t, slot)));
             }
         }
     }
 
-    fn unit_jobs(&mut self, tree: &Groups, src: &Groups, ctx: Ctx) -> Vec<Option<usize>> {
+    fn unit_jobs(&mut self, tree: &Groups, src: &Groups, ctx: Ctx) -> Vec<Option<(u32, How)>> {
         if tree.is_empty() {
             return Vec::new();
         }
-        let sets = |groups: &Groups, keys: &[u64]| -> Vec<UnitSet> {
-            groups
-                .iter()
-                .map(|(_, members)| UnitSet {
-                    key: combine(members.iter().map(|&m| keys[m as usize])),
-                    members: members.clone(),
-                })
-                .collect()
+        let units = |groups: &Groups, keys: &[u64]| {
+            let mut units = UnitList::default();
+            for (_, members) in groups {
+                units.members.extend_from_slice(members);
+                units.end(key_of(members, keys), Role::Body);
+            }
+            units
         };
-        let tree_sets = sets(tree, &self.tree_keys);
-        let src_sets = sets(src, &self.src_keys);
-        let pairs = self.align_sets(&src_sets, &tree_sets);
-        for (k, (_, members)) in tree.iter().enumerate() {
-            let src_members = pairs[k].map(|j| src[j].1.clone()).unwrap_or_default();
+        let src_units = units(src, &self.src_keys);
+        let pairs = self
+            .align_units(&src_units, &units(tree, &self.tree_keys), ctx.class)
+            .pairs;
+        for (pair, (_, members)) in pairs.iter().zip(tree) {
             self.jobs.push(Job::Blocks {
-                src: src_members,
+                src: pair.map_or(Vec::new(), |(s, _)| src_units.members(s as usize).to_vec()),
                 tree: members.clone(),
                 ctx,
             });
@@ -707,56 +729,41 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         pairs
     }
 
-    /// Rules 2 to 5 on the units of rule 10.
-    fn align_sets(&mut self, src: &[UnitSet], tree: &[UnitSet]) -> Vec<Option<usize>> {
-        let src_keys: Vec<u64> = src.iter().map(|u| u.key).collect();
-        let tree_keys: Vec<u64> = tree.iter().map(|u| u.key).collect();
-        let src_roles = vec![Role::Body; src.len()];
-        let tree_roles = vec![Role::Body; tree.len()];
-        let (nodes, tree_bags, src_bags, rarity, scene) = (
-            &self.nodes,
-            &self.tree_bags,
-            &self.src_bags,
-            &self.rarity,
-            self.scene,
-        );
+    fn align_units(&mut self, src: &UnitList, tree: &UnitList, class: Class) -> Alignment {
+        let (scene, nodes) = (self.scene, &self.nodes);
+        let (src_bags, tree_bags) = (&self.src_bags, &self.tree_bags);
         let mut bags = |side: Side, u: u32, budget: &mut Budget<'_>| {
-            let (set, store) = match side {
-                Side::Source => (&src[u as usize], src_bags),
-                Side::Tree => (&tree[u as usize], tree_bags),
+            let (units, store) = match side {
+                Side::Source => (src, src_bags),
+                Side::Tree => (tree, tree_bags),
             };
-            let parts: Vec<Bag> = set
-                .members
+            let mut parts: Vec<Bag> = units
+                .members(u as usize)
                 .iter()
                 .map(|&m| node_bag(scene, nodes, side, m, store, budget))
                 .collect();
-            Bag::union(&parts)
+            match parts.pop() {
+                Some(bag) if parts.is_empty() => bag,
+                last => Bag::union(parts.iter().chain(&last)),
+            }
         };
-        let alignment = align(
-            &Units {
-                keys: &src_keys,
-                roles: &src_roles,
-            },
-            &Units {
-                keys: &tree_keys,
-                roles: &tree_roles,
-            },
+        align(
+            &src.units(),
+            &tree.units(),
+            class == Class::Cell,
             &mut bags,
-            rarity,
+            &self.rarity,
             &mut self.budget,
-        );
-        alignment
-            .pairs
-            .into_iter()
-            .map(|p| p.map(|(s, _)| s as usize))
-            .collect()
+        )
     }
 
     fn finish(mut self, doc: &'t Pandoc) -> Linked<'s, 't> {
         let ctx = self.top_ctx();
         let mut placed: Vec<Placed> = Vec::with_capacity(self.nodes.len());
         for i in 0..self.nodes.len() {
-            let fallback = self.nodes[i]
+            let fallback = self
+                .nodes
+                .at(i)
                 .parent
                 .and_then(|p| placed.get(p as usize).map(|p: &Placed| p.at))
                 .unwrap_or(ctx.at);
@@ -798,13 +805,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
             warnings,
             steps: 0,
         };
-        crate::draw::finish(
-            &mut linked,
-            &self.cells,
-            &self.note_pairs,
-            self.meta_start,
-            &mut self.budget,
-        );
+        crate::draw::finish(&mut linked, &self.homes, self.meta_start, &mut self.budget);
         linked.steps = self.budget.spent();
         linked
     }
@@ -817,18 +818,41 @@ fn clamp(mut at: At, ctx: Ctx) -> At {
     at
 }
 
+fn merge_sections(a: SectionSpan, b: SectionSpan) -> SectionSpan {
+    SectionSpan {
+        first: a.first.min(b.first),
+        last: a.last.max(b.last),
+    }
+}
+
+fn merge_stories(a: StorySpan, b: StorySpan) -> StorySpan {
+    if a == b { a } else { StorySpan::Mixed }
+}
+
 fn merge_at(a: At, b: At) -> At {
     At {
-        sections: SectionSpan {
-            first: a.sections.first.min(b.sections.first),
-            last: a.sections.last.max(b.sections.last),
-        },
-        stories: if a.stories == b.stories {
-            a.stories
-        } else {
-            StorySpan::Mixed
-        },
+        sections: merge_sections(a.sections, b.sections),
+        stories: merge_stories(a.stories, b.stories),
     }
+}
+
+fn nth_note(scene: &SceneDoc, s: u32, n: u32) -> Option<NoteId> {
+    let Some(Attach::Paras { pieces }) = &scene.mirror().get(s as usize)?.attach else {
+        return None;
+    };
+    pieces
+        .get()
+        .iter()
+        .flat_map(|piece| {
+            let runs = &scene.para(piece.para).runs;
+            let range = piece.runs.start as usize..(piece.runs.end as usize).min(runs.len());
+            runs.get(range).unwrap_or(&[]).iter()
+        })
+        .filter_map(|run| match run.kind {
+            RunKind::NoteRef { note } => Some(note),
+            _ => None,
+        })
+        .nth(n as usize)
 }
 
 fn node_bag(
@@ -839,16 +863,13 @@ fn node_bag(
     store: &[Option<Bag>],
     budget: &mut Budget<'_>,
 ) -> Bag {
-    if let Some(bag) = &store[u as usize] {
+    if let Some(bag) = store.at(u as usize) {
         budget.spend(bag.tokens().len() + 1);
         return bag.clone();
     }
-    let end = match side {
-        Side::Tree => nodes[u as usize].end,
-        Side::Source => scene.mirror()[u as usize].end.index() as u32,
-    };
+    let end = view(scene, nodes, side, u).end;
     let parts: Vec<&Bag> = (u + 1..end)
-        .filter_map(|i| store[i as usize].as_ref())
+        .filter_map(|i| store.at(i as usize).as_ref())
         .collect();
     budget.spend(parts.iter().map(|b| b.tokens().len()).sum::<usize>() + (end - u) as usize);
     Bag::union(parts)

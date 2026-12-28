@@ -1,10 +1,13 @@
 //! Text helpers: PDF text strings, the joining of text runs into inlines
 //! and the inline clean-up.
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
+use weavon_core::shared::IntoText;
+use weavon_cos::BaseEncoding;
 
 use super::content::TextRun;
-use super::encoding::pdf_doc;
 
 /// Decodes a PDF text string: UTF-16BE or UTF-8 with a byte order mark,
 /// or `PDFDocEncoding`.
@@ -12,7 +15,7 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units = rest
             .chunks(2)
-            .map(|pair| u16::from_be_bytes([pair[0], *pair.get(1).unwrap_or(&0)]));
+            .map(|pair| u16::from_be_bytes([pair.copy_at(0), *pair.get(1).unwrap_or(&0)]));
         return char::decode_utf16(units)
             .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect();
@@ -22,7 +25,11 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     }
     bytes
         .iter()
-        .map(|&byte| pdf_doc(byte).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .map(|&byte| {
+            BaseEncoding::PdfDoc
+                .decode(byte)
+                .unwrap_or(char::REPLACEMENT_CHARACTER)
+        })
         .collect()
 }
 
@@ -98,11 +105,13 @@ pub(crate) fn separator(first: &TextRun, second: &TextRun) -> Separator {
         {
             return Separator::Dehyphen;
         }
-        Some('-')
+        Some('-' | '\u{2010}')
             if tail.next().is_some_and(char::is_alphabetic)
                 && second.text.chars().next().is_some_and(char::is_lowercase) =>
         {
-            if should_preserve_compound_hyphen(&first.text, &second.text) {
+            let prefix_token = first.text.split_whitespace().last().unwrap_or("");
+            let stem = prefix_token.strip_suffix(['-', '\u{2010}']).unwrap_or("");
+            if weavon_cos::should_preserve_compound_hyphen(stem, &second.text) {
                 return Separator::None;
             }
             return Separator::Dehyphen;
@@ -110,57 +119,6 @@ pub(crate) fn separator(first: &TextRun, second: &TextRun) -> Separator {
         _ => {}
     }
     Separator::Space
-}
-
-fn should_preserve_compound_hyphen(first: &str, second: &str) -> bool {
-    let prefix_token = first.split_whitespace().last().unwrap_or("");
-    let stem = prefix_token.strip_suffix('-').unwrap_or("");
-    if stem.is_empty() {
-        return false;
-    }
-    if stem.contains('-') {
-        return true;
-    }
-    let next_word: String = second
-        .chars()
-        .take_while(|c| c.is_alphabetic())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if next_word.len() < 2 {
-        return false;
-    }
-    if crate::cold_tables::text(crate::cold_tables::INFLECTION_SUFFIXES)
-        .split(' ')
-        .any(|s| s == next_word.as_str())
-    {
-        return false;
-    }
-    let stem_lower: String = stem
-        .chars()
-        .skip_while(|c| !c.is_alphabetic())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if crate::cold_tables::text(crate::cold_tables::COMPOUND_PAIRS)
-        .split(' ')
-        .any(|pair| {
-            pair.split_once('-')
-                .is_some_and(|(p, s)| p == stem_lower && next_word.starts_with(s))
-        })
-    {
-        return true;
-    }
-    if next_word.len() < 3 {
-        return false;
-    }
-    if stem_lower == "anti" && next_word.starts_with('i') {
-        return true;
-    }
-    if stem_lower == "user" && !matches!(next_word.as_str(), "name" | "names" | "land") {
-        return true;
-    }
-    crate::cold_tables::text(crate::cold_tables::COMPOUND_PREFIXES)
-        .split(' ')
-        .any(|p| p == stem_lower.as_str())
 }
 
 /// The styles to ignore, for example bold in a heading where each run is
@@ -303,7 +261,7 @@ fn styled(out: &mut Vec<Inline>, style: Style, text: &str) {
         out.push(Inline::Space);
     }
     if style.monospace {
-        let code = Inline::code(Attr::default(), core.into());
+        let code = Inline::code(Attr::default(), core.into_text());
         if style.superscript {
             out.push(Inline::Superscript(vec![code]));
         } else {
@@ -350,7 +308,7 @@ pub(crate) fn clean(inlines: Vec<Inline>) -> Vec<Inline> {
         out.pop();
     }
     if matches!(out.first(), Some(Inline::Space)) {
-        out.remove(0);
+        out.remove_at(0);
     }
     out
 }
@@ -432,5 +390,45 @@ mod tests {
         assert_eq!(text_string(b"\xFE\xFF\x00A\x03\xB1"), "Aα");
         assert_eq!(text_string(b"\xEF\xBB\xBFcaf\xC3\xA9"), "café");
         assert_eq!(text_string(b"\x93fi\x94"), "\u{FB01}fi\u{FB02}");
+    }
+
+    #[test]
+    fn preserves_unicode_u2010_internal_hyphens_across_line_breaks() {
+        for (first_text, second_text, expected) in [
+            (
+                "mother\u{2010}in\u{2010}",
+                "law",
+                "mother\u{2010}in\u{2010}law",
+            ),
+            (
+                "state\u{2010}of\u{2010}",
+                "the\u{2010}art",
+                "state\u{2010}of\u{2010}the\u{2010}art",
+            ),
+            ("end\u{2010}to\u{2010}", "end", "end\u{2010}to\u{2010}end"),
+            ("doc\u{2010}", "ument", "document"),
+        ] {
+            let first = run(first_text, 0.0, 100.0, 60.0, false);
+            let second = run(second_text, 0.0, 86.0, 40.0, false);
+            let inlines = assemble(&[&first, &second], Ignore::default());
+            assert_eq!(plain(&inlines), expected, "{first_text} + {second_text}");
+        }
+    }
+
+    #[test]
+    fn preserves_numeric_prefix_compound_hyphens_across_line_breaks() {
+        for (first_text, second_text, expected) in [
+            ("10-year-", "old", "10-year-old"),
+            ("5-a-", "side", "5-a-side"),
+            ("(10-year-", "old)", "(10-year-old)"),
+            ("10\u{2010}year\u{2010}", "old", "10\u{2010}year\u{2010}old"),
+            ("-doc-", "ument", "-document"),
+            ("doc-", "ument", "document"),
+        ] {
+            let first = run(first_text, 0.0, 100.0, 60.0, false);
+            let second = run(second_text, 0.0, 86.0, 40.0, false);
+            let inlines = assemble(&[&first, &second], Ignore::default());
+            assert_eq!(plain(&inlines), expected, "{first_text} + {second_text}");
+        }
     }
 }

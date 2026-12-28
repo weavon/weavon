@@ -1,15 +1,18 @@
+use std::ops::Range;
+
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 #[inline(always)]
 pub(super) fn is_plain_other_payload(
     p: u32,
     tokens: &[Tok],
     pos: usize,
-    is_bracket: bool,
+    delimiter: u32,
     is_quote: bool,
     code_text: bool,
 ) -> bool {
-    if (is_bracket && p == u32::from(b']')) || (is_quote && p == u32::from(b'\'')) {
+    if p == delimiter || (is_quote && p == u32::from(b'\'')) {
         return false;
     }
     if !code_text {
@@ -32,11 +35,12 @@ pub(super) fn coalesce_plain_text(
     tokens: &[Tok],
     mut pos: usize,
     mut end_byte: usize,
-    is_bracket: bool,
+    delimiter: u32,
     is_quote: bool,
     code_text: bool,
 ) -> (usize, usize) {
-    while let Some(&next) = tokens.get(pos) {
+    let window = tokens.at(..tokens.len().min(pos + MAX_FAST_SCAN_TOKENS));
+    while let Some(&next) = window.get(pos) {
         if !next.span.is_source() || next.span.byte_start() != end_byte {
             break;
         }
@@ -50,7 +54,7 @@ pub(super) fn coalesce_plain_text(
                     next.raw_payload(),
                     tokens,
                     pos,
-                    is_bracket,
+                    delimiter,
                     is_quote,
                     code_text,
                 ) =>
@@ -64,6 +68,11 @@ pub(super) fn coalesce_plain_text(
     (pos, end_byte)
 }
 
+#[inline(never)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal fast command scanner avoiding extra struct wrapping"
+)]
 pub(super) fn try_fast_inline_cmd(
     w: &[u8],
     tokens: &[Tok],
@@ -71,6 +80,8 @@ pub(super) fn try_fast_inline_cmd(
     arg_start: usize,
     code_text: bool,
     can_fast_label: bool,
+    can_fast_footnote: bool,
+    note_count: Option<&mut u64>,
     out: &mut Inlines,
 ) -> Option<(usize, usize, LastInline)> {
     match w {
@@ -92,10 +103,10 @@ pub(super) fn try_fast_inline_cmd(
         }
         b"texttt" => {
             let (close_pos, inner_extra, text_slice) =
-                scan_plain_code_group(tokens, input, arg_start)?;
+                scan_plain_source_group(tokens, input, arg_start, true)?;
             let last_inline = if !text_slice.is_empty() {
                 out.0
-                    .push(Inline::code(Attr::default(), Text::new(text_slice)));
+                    .push(Inline::code(Attr::default(), text_from(text_slice)));
                 LastInline::Other
             } else {
                 LastInline::of(out)
@@ -104,11 +115,14 @@ pub(super) fn try_fast_inline_cmd(
         }
         b"url" => {
             let (close_pos, inner_extra, url_slice) = scan_plain_url_arg(tokens, input, arg_start)?;
-            let url = Text::new(url_slice);
+            let url = text_from(url_slice);
             out.0.push(Inline::link(
-                Attr::new("", vec!["uri".into()], vec![]),
+                Attr::new("", vec!["uri".into_text()], vec![]),
                 vec![Inline::Str(url.clone())],
-                weavon_ast::Target::new(url, ""),
+                weavon_ast::Target {
+                    url,
+                    title: Text::default(),
+                },
             ));
             Some((close_pos + 1, inner_extra, LastInline::Other))
         }
@@ -125,16 +139,44 @@ pub(super) fn try_fast_inline_cmd(
             out.0.push(Inline::link(
                 Attr::default(),
                 text_inlines.0,
-                weavon_ast::Target::new(Text::new(url_slice), ""),
+                weavon_ast::Target {
+                    url: text_from(url_slice),
+                    title: Text::default(),
+                },
             ));
             Some((text_close + 1, url_extra + text_extra, LastInline::Other))
         }
+        b"footnote" if can_fast_footnote => {
+            let (close_pos, inner_extra, mut inner) =
+                scan_plain_group_inlines(tokens, input, arg_start, code_text)?;
+            let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
+            while inner.0.last().is_some_and(is_space) {
+                inner.0.pop();
+            }
+            let trimmed = if inner.0.is_empty() {
+                Vec::new()
+            } else if !inner.0.first().is_some_and(is_space) {
+                inner.0
+            } else {
+                inner.drain_trimmed_exact()
+            };
+            let blocks = if trimmed.is_empty() {
+                Vec::new()
+            } else {
+                vec![Block::Para(trimmed)]
+            };
+            if let Some(count) = note_count {
+                *count += 1;
+            }
+            out.0.push(Inline::Note(blocks));
+            Some((close_pos + 1, inner_extra, LastInline::Other))
+        }
         b"label" if can_fast_label => {
             let (close_pos, inner_extra, label_slice) =
-                scan_plain_arg_text(tokens, input, arg_start)?;
-            let label = Text::new(label_slice);
+                scan_plain_source_group(tokens, input, arg_start, false)?;
+            let label = text_from(label_slice);
             out.0.push(Inline::span(
-                Attr::new(label.clone(), vec![], vec![("label".into(), label)]),
+                Attr::new(label.clone(), vec![], vec![("label".into_text(), label)]),
                 vec![],
             ));
             Some((close_pos + 1, inner_extra, LastInline::Other))
@@ -143,51 +185,138 @@ pub(super) fn try_fast_inline_cmd(
     }
 }
 
-#[inline]
-fn scan_plain_group_inlines(
+#[inline(never)]
+pub fn scan_plain_group_inlines(
     tokens: &[Tok],
     input: &str,
     start_pos: usize,
     code_text: bool,
 ) -> Option<(usize, usize, Inlines)> {
-    // Common case: single TextRun inside `{...}`, e.g. `\emph{lower tank}` or `\href{...}{operating limits}`.
     if let Some(&first) = tokens.get(start_pos)
-        && first.tag() == KindTag::TextRun
+        && first.tag() == KindTag::Letters
         && first.span.is_source()
         && tokens
             .get(start_pos + 1)
             .is_some_and(|close| close.tag() == KindTag::Close && close.span.len() == 1)
     {
         let start_byte = first.span.byte_start();
-        let run = &input[start_byte..start_byte + first.span.len()];
-        let words = first.raw_payload() as usize;
-        let mut vec = Vec::with_capacity(words * 2 - 1);
-        let run_bytes = run.as_bytes();
-        let mut w_start = 0usize;
-        for (idx, &b) in run_bytes.iter().enumerate() {
-            if b == b' ' {
-                if !vec.is_empty() {
-                    vec.push(Inline::Space);
-                }
-                vec.push(Inline::Str(Text::new(&run[w_start..idx])));
-                w_start = idx + 1;
-            }
-        }
-        if !vec.is_empty() {
-            vec.push(Inline::Space);
-        }
-        vec.push(Inline::Str(Text::new(&run[w_start..])));
-        return Some((start_pos + 1, words * 2 - 2, Inlines(vec)));
+        let slice = input.at(start_byte..start_byte + first.span.len());
+        return Some((
+            start_pos + 1,
+            0,
+            Inlines(vec![Inline::Str(text_from(slice))]),
+        ));
     }
-    let mut pos = start_pos;
-    let mut extra_bumps = 0usize;
-    let mut inner = Inlines(Vec::with_capacity(4));
-    let mut last_inline = LastInline::Empty;
-    while let Some(&tok) = tokens.get(pos) {
+    let cap = tokens
+        .get(start_pos)
+        .filter(|tok| tok.tag() == KindTag::TextRun)
+        .map_or(16, |tok| (tok.raw_payload() as usize * 2 + 8).max(16));
+    let mut inner = Inlines(Vec::with_capacity(cap));
+    let end = tokens.len().min(start_pos + MAX_FAST_SCAN_TOKENS);
+    let (pos, extra_bumps) = scan_plain_inlines(
+        tokens,
+        input,
+        start_pos..end,
+        NO_DELIMITER,
+        code_text,
+        &mut inner,
+    );
+    tokens
+        .get(pos)
+        .is_some_and(|tok| tok.tag() == KindTag::Close && tok.span.len() == 1)
+        .then_some((pos, extra_bumps, inner))
+}
+
+/// Reads the inlines of a table cell into the empty list `out`. Returns the
+/// number of `bump` steps for `tokens`, or `None` for a cell that holds more
+/// than plain source text.
+pub fn plain_cell_inlines(
+    tokens: &[Tok],
+    input: &str,
+    code_text: bool,
+    context: &Context,
+    out: &mut Inlines,
+) -> R<Option<usize>> {
+    let mut pos = 0;
+    let mut bumps = tokens.len();
+    loop {
+        let end = tokens.len().min(pos + MAX_FAST_SCAN_TOKENS);
+        let (scanned, extra_bumps) =
+            scan_plain_inlines(tokens, input, pos..end, NO_DELIMITER, code_text, out);
+        bumps += extra_bumps;
+        pos = scanned;
+        if pos < end {
+            return Ok(None);
+        }
+        if pos == tokens.len() {
+            return Ok(Some(bumps));
+        }
+        if context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+    }
+}
+
+/// Returns the index where [`scan_plain_inlines`] would stop on `range`, without
+/// building any [`Inline`] values.
+pub fn scan_plain_inlines_end(
+    tokens: &[Tok],
+    range: Range<usize>,
+    delimiter: u32,
+    code_text: bool,
+) -> usize {
+    let mut pos = range.start;
+    let window = tokens.at(..range.end);
+    while let Some(&tok) = window.get(pos) {
         match tok.tag() {
-            KindTag::Close if tok.span.len() == 1 => {
-                return Some((pos, extra_bumps, inner));
+            KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Tilde => pos += 1,
+            KindTag::TextRun if tok.span.is_source() => pos += 1,
+            tag @ (KindTag::Letters | KindTag::Other)
+                if tok.span.is_source()
+                    && (tag == KindTag::Letters
+                        || is_plain_other_payload(
+                            tok.raw_payload(),
+                            tokens,
+                            pos,
+                            delimiter,
+                            false,
+                            code_text,
+                        )) =>
+            {
+                let (next_pos, _) = coalesce_plain_text(
+                    tokens,
+                    pos + 1,
+                    tok.span.byte_start() + tok.span.len(),
+                    delimiter,
+                    false,
+                    code_text,
+                );
+                pos = next_pos;
             }
+            _ => break,
+        }
+    }
+    pos
+}
+
+/// Returns the place where the scan ends and the number of `bump` steps above
+/// one for each token. The last text can end up to [`MAX_FAST_SCAN_TOKENS`] tokens after
+/// `range`.
+#[inline(never)]
+pub fn scan_plain_inlines(
+    tokens: &[Tok],
+    input: &str,
+    range: Range<usize>,
+    delimiter: u32,
+    code_text: bool,
+    inner: &mut Inlines,
+) -> (usize, usize) {
+    let mut pos = range.start;
+    let mut extra_bumps = 0usize;
+    let mut last_inline = LastInline::of(inner);
+    let window = tokens.at(..range.end);
+    while let Some(&tok) = window.get(pos) {
+        match tok.tag() {
             KindTag::Space => {
                 pos += 1;
                 if last_inline != LastInline::Space && last_inline != LastInline::SoftBreak {
@@ -224,123 +353,73 @@ fn scan_plain_group_inlines(
             KindTag::TextRun if tok.span.is_source() => {
                 let start_byte = tok.span.byte_start();
                 let end_byte = start_byte + tok.span.len();
-                let run = &input[start_byte..end_byte];
+                let run = input.at(start_byte..end_byte);
                 let words = tok.raw_payload() as usize;
                 extra_bumps += words * 2 - 2;
                 inner.0.reserve(words * 2);
-                let mut iter = run.split(' ');
-                if let Some(first) = iter.next() {
-                    if last_inline == LastInline::NonEmptyStr {
-                        if let Some(Inline::Str(last)) = inner.0.last_mut() {
-                            last.push_str(first);
-                        }
-                    } else {
-                        inner.0.push(Inline::Str(Text::new(first)));
-                    }
-                    for word in iter {
-                        inner.0.push(Inline::Space);
-                        inner.0.push(Inline::Str(Text::new(word)));
-                    }
-                    last_inline = LastInline::NonEmptyStr;
+                let run_bytes = run.as_bytes();
+                let mut i = 0usize;
+                while i < run_bytes.len() && run_bytes[i] != b' ' {
+                    i += 1;
                 }
-                pos += 1;
-            }
-            KindTag::Letters if tok.span.is_source() => {
-                let start_byte = tok.span.byte_start();
-                let (next_pos, end_byte) = coalesce_plain_text(
-                    tokens,
-                    pos + 1,
-                    start_byte + tok.span.len(),
-                    false,
-                    false,
-                    code_text,
-                );
-                pos = next_pos;
-                let slice = &input[start_byte..end_byte];
                 if last_inline == LastInline::NonEmptyStr {
                     if let Some(Inline::Str(last)) = inner.0.last_mut() {
-                        last.push_str(slice);
+                        last.push_str(run.at(..i));
                     }
                 } else {
-                    inner.0.push(Inline::Str(Text::new(slice)));
-                    last_inline = LastInline::NonEmptyStr;
+                    inner.0.push(Inline::Str(text_from(run.at(..i))));
                 }
+                while i < run_bytes.len() {
+                    let w_start = i + 1;
+                    i = w_start;
+                    while i < run_bytes.len() && run_bytes[i] != b' ' {
+                        i += 1;
+                    }
+                    inner.0.push(Inline::Space);
+                    inner.0.push(Inline::Str(text_from(run.at(w_start..i))));
+                }
+                last_inline = LastInline::NonEmptyStr;
+                pos += 1;
             }
-            KindTag::Other
+            tag @ (KindTag::Letters | KindTag::Other)
                 if tok.span.is_source()
-                    && is_plain_other_payload(
-                        tok.raw_payload(),
-                        tokens,
-                        pos,
-                        false,
-                        false,
-                        code_text,
-                    ) =>
+                    && (tag == KindTag::Letters
+                        || is_plain_other_payload(
+                            tok.raw_payload(),
+                            tokens,
+                            pos,
+                            delimiter,
+                            false,
+                            code_text,
+                        )) =>
             {
                 let start_byte = tok.span.byte_start();
                 let (next_pos, end_byte) = coalesce_plain_text(
                     tokens,
                     pos + 1,
                     start_byte + tok.span.len(),
-                    false,
+                    delimiter,
                     false,
                     code_text,
                 );
                 pos = next_pos;
-                let slice = &input[start_byte..end_byte];
+                let slice = input.at(start_byte..end_byte);
                 if last_inline == LastInline::NonEmptyStr {
                     if let Some(Inline::Str(last)) = inner.0.last_mut() {
                         last.push_str(slice);
                     }
                 } else {
-                    inner.0.push(Inline::Str(Text::new(slice)));
+                    inner.0.push(Inline::Str(text_from(slice)));
                     last_inline = LastInline::NonEmptyStr;
                 }
             }
-            _ => return None,
+            _ => break,
         }
     }
-    None
+    (pos, extra_bumps)
 }
 
-#[inline]
-fn scan_plain_code_group<'a>(
-    tokens: &[Tok],
-    input: &'a str,
-    start_pos: usize,
-) -> Option<(usize, usize, &'a str)> {
-    let mut pos = start_pos;
-    let mut extra_bumps = 0usize;
-    let first = tokens.get(pos)?;
-    if first.tag() == KindTag::Close && first.span.len() == 1 {
-        return Some((pos, 0, ""));
-    }
-    if !first.span.is_source() {
-        return None;
-    }
-    let start_byte = first.span.byte_start();
-    let mut expected_byte = start_byte;
-    while let Some(&tok) = tokens.get(pos) {
-        if tok.tag() == KindTag::Close && tok.span.len() == 1 {
-            return Some((pos, extra_bumps, &input[start_byte..expected_byte]));
-        }
-        if !tok.span.is_source() || tok.span.byte_start() != expected_byte {
-            return None;
-        }
-        match tok.tag() {
-            KindTag::Letters | KindTag::Other => {}
-            KindTag::TextRun => {
-                extra_bumps += tok.raw_payload() as usize * 2 - 2;
-            }
-            _ => return None,
-        }
-        expected_byte += tok.span.len();
-        pos += 1;
-    }
-    None
-}
-
-#[inline]
+#[inline(never)]
 fn scan_plain_url_arg<'a>(
     tokens: &[Tok],
     input: &'a str,
@@ -355,22 +434,21 @@ fn scan_plain_url_arg<'a>(
             .is_some_and(|close| close.tag() == KindTag::Close && close.span.len() == 1)
     {
         let s = tok.span.byte_start();
-        let url_slice = &input[s..s + tok.span.len()];
-        for &b in url_slice.as_bytes() {
-            if b == b'\\' {
-                return None;
-            }
+        let url_slice = input.at(s..s + tok.span.len());
+        if url_slice.len() > BYTES_PER_DEADLINE_CHECK || url_slice.as_bytes().contains(&b'\\') {
+            return None;
         }
         return Some((start_pos + 1, 0, url_slice));
     }
-    scan_plain_arg_text(tokens, input, start_pos)
+    scan_plain_source_group(tokens, input, start_pos, false)
 }
 
-#[inline]
-fn scan_plain_arg_text<'a>(
+#[inline(never)]
+pub fn scan_plain_source_group<'a>(
     tokens: &[Tok],
     input: &'a str,
     start_pos: usize,
+    code_only: bool,
 ) -> Option<(usize, usize, &'a str)> {
     let mut pos = start_pos;
     let mut extra_bumps = 0usize;
@@ -383,22 +461,23 @@ fn scan_plain_arg_text<'a>(
     }
     let start_byte = first.span.byte_start();
     let mut expected_byte = start_byte;
-    while let Some(&tok) = tokens.get(pos) {
+    let window = tokens.at(..tokens.len().min(start_pos + MAX_FAST_SCAN_TOKENS));
+    while let Some(&tok) = window.get(pos) {
         if tok.tag() == KindTag::Close && tok.span.len() == 1 {
-            return Some((pos, extra_bumps, &input[start_byte..expected_byte]));
+            return Some((pos, extra_bumps, input.at(start_byte..expected_byte)));
         }
         if !tok.span.is_source() || tok.span.byte_start() != expected_byte {
             return None;
         }
         match tok.tag() {
-            KindTag::Letters
-            | KindTag::Other
-            | KindTag::Space
+            KindTag::Letters | KindTag::Other => {}
+            KindTag::Space
             | KindTag::Newline
             | KindTag::Tilde
             | KindTag::Sup
             | KindTag::Sub
-            | KindTag::Tab => {}
+            | KindTag::Tab
+                if !code_only => {}
             KindTag::TextRun => {
                 extra_bumps += tok.raw_payload() as usize * 2 - 2;
             }
@@ -410,18 +489,116 @@ fn scan_plain_arg_text<'a>(
     None
 }
 
+#[inline(never)]
+pub(super) fn scan_fast_inline_math(
+    tokens: &[Tok],
+    input: &str,
+    open_pos: usize,
+    is_dollar: bool,
+    allow_tab: bool,
+    macro_mask: u128,
+    env_non_empty: bool,
+) -> Option<(usize, usize, Text)> {
+    let start_tok = open_pos + 1;
+    let limit = tokens.len().min(start_tok + 128);
+    let mut scan = start_tok;
+    let first = *tokens.get(scan)?;
+    if !first.span.is_source() || (is_dollar && first.tag() == KindTag::Dollar) {
+        return None;
+    }
+    let content_start = first.span.byte_start();
+    let mut expected = content_start;
+    let mut extra = 0usize;
+    let mut groups = 0usize;
+    while scan < limit {
+        let tok = tokens[scan];
+        if is_dollar {
+            if tok.tag() == KindTag::Dollar {
+                if groups != 0 {
+                    return None;
+                }
+                let raw = input.at(content_start..expected);
+                return Some((scan + 1, extra, text_from(raw.trim())));
+            }
+        } else if tok.tag() == KindTag::Symbol && tok.raw_payload() == u32::from(b')') {
+            let raw = input.at(content_start..expected);
+            return Some((scan + 1, extra, text_from(raw.trim())));
+        }
+        if !tok.span.is_source() || tok.span.byte_start() != expected {
+            return None;
+        }
+        match tok.tag() {
+            KindTag::Letters
+            | KindTag::Other
+            | KindTag::Space
+            | KindTag::Newline
+            | KindTag::Sup
+            | KindTag::Sub
+            | KindTag::Tilde => {}
+            KindTag::Tab if allow_tab => {}
+            KindTag::Open if !tok.is_group_word() => {
+                if is_dollar {
+                    groups += 1;
+                }
+            }
+            KindTag::Close if !tok.is_group_word() => {
+                if is_dollar {
+                    if groups == 0 {
+                        return None;
+                    }
+                    groups -= 1;
+                }
+            }
+            KindTag::Symbol => {
+                let p = tok.raw_payload();
+                if matches!(p, 0x20 | 0x09 | 0x0A)
+                    || (!allow_tab && p == u32::from(b'\\'))
+                    || (macro_mask & (1u128 << p.min(127))) != 0
+                {
+                    return None;
+                }
+            }
+            KindTag::TextRun => {
+                extra += tok.raw_payload() as usize * 2 - 2;
+            }
+            KindTag::Word if tok.depth == 0 && !tok.frozen => {
+                let s = tok.span.byte_start();
+                let bytes = input.at(s..s + tok.span.len()).as_bytes();
+                if bytes.len() < 2 || bytes[0] != b'\\' {
+                    return None;
+                }
+                let w = &bytes[1..];
+                let b0 = w[0];
+                if (!allow_tab && matches!(w, b"begin" | b"end" | b"parbox" | b"tabularnewline"))
+                    || matches!(w, b"else" | b"fi")
+                    || (macro_mask & (1u128 << b0.min(127))) != 0
+                    || (env_non_empty && matches!(b0, b'b' | b'e'))
+                    || is_builtin_expandable_prefix(b0, w.get(1).copied().unwrap_or(0), w.len())
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        expected += tok.span.len();
+        scan += 1;
+    }
+    None
+}
+
 /// Moves the spaces at the ends of `content` out of the element, as the
 /// `extractSpaces` rule of Pandoc does for `\emph{ x }`, leaving `content`
 /// empty with capacity intact for scratch reuse.
+#[inline(never)]
 pub fn push_extracting_spaces_from(
     out: &mut Inlines,
     content: &mut Inlines,
-    wrap: impl FnOnce(Vec<Inline>) -> Inline,
+    wrap: fn(Vec<Inline>) -> Inline,
 ) {
     let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
     let has_lead = content.0.first().is_some_and(is_space);
     let lead = if has_lead {
-        Some(content.0[0].clone())
+        Some(content.0.at(0).clone())
     } else {
         None
     };

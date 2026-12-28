@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::fmt;
+
+use crate::map::CosMap;
 
 /// The number and the generation of an indirect object, as in `12 0 R`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -28,6 +29,12 @@ impl fmt::Display for ObjRef {
 pub struct Name(Vec<u8>);
 
 impl Name {
+    /// Decodes the name as UTF-8 and replaces invalid sequences.
+    pub fn into_string_lossy(self) -> String {
+        String::from_utf8(self.0)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+    }
+
     /// Returns the name with these bytes.
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
         Name(bytes.into())
@@ -36,6 +43,11 @@ impl Name {
     /// Returns the bytes of the name.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Returns the bytes of the name.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
     }
 }
 
@@ -75,9 +87,9 @@ pub struct PdfString {
 }
 
 impl PdfString {
-    /// Decodes UTF-16BE or UTF-8 if the string starts with the corresponding
-    /// byte order mark. Otherwise, it uses PDFDocEncoding. Invalid characters
-    /// become U+FFFD.
+    /// Decodes UTF-16BE, UTF-16LE or UTF-8 if the string starts with the
+    /// corresponding byte order mark. Otherwise, it uses PDFDocEncoding.
+    /// Invalid characters become U+FFFD.
     pub fn to_text(&self) -> String {
         crate::text::decode(&self.bytes)
     }
@@ -103,6 +115,11 @@ impl PdfString {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Dict(Vec<(Name, Object)>);
 
+/// Consumes a dictionary in entry order, including explicit null values.
+pub fn into_entries(dict: Dict) -> Vec<(Name, Object)> {
+    dict.0
+}
+
 const SMALL_DICT: usize = 16;
 
 impl Dict {
@@ -123,6 +140,7 @@ impl Dict {
 
     /// Returns the value of `key`. A key with the value `null` counts as
     /// absent (ISO 32000-1, 7.3.7).
+    #[inline(never)]
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
         self.0
             .iter()
@@ -134,7 +152,11 @@ impl Dict {
     /// Sets the value of `key`, and returns the old value. A key that
     /// exists keeps its place in the order.
     pub fn insert(&mut self, key: impl Into<Name>, value: Object) -> Option<Object> {
-        let key = key.into();
+        self.insert_inner(key.into(), value)
+    }
+
+    #[inline(never)]
+    fn insert_inner(&mut self, key: Name, value: Object) -> Option<Object> {
         match self.0.iter_mut().find(|(name, _)| *name == key) {
             Some((_, slot)) => Some(std::mem::replace(slot, value)),
             None => {
@@ -144,7 +166,13 @@ impl Dict {
         }
     }
 
+    #[inline(never)]
+    pub(crate) fn insert_name(&mut self, key: &str, name: &str) {
+        self.insert_inner(Name::from(key), Object::Name(Name::from(name)));
+    }
+
     /// Removes `key`, and returns its value.
+    #[inline(never)]
     pub fn remove(&mut self, key: &[u8]) -> Option<Object> {
         let index = self.0.iter().position(|(name, _)| name.as_bytes() == key)?;
         Some(self.0.remove(index).1)
@@ -156,21 +184,25 @@ impl Dict {
     }
 
     /// Returns the value of `key` when it is an integer.
+    #[inline(never)]
     pub fn get_int(&self, key: &[u8]) -> Option<i64> {
         self.get(key).and_then(Object::as_int)
     }
 
     /// Returns the value of `key` when it is a name.
+    #[inline(never)]
     pub fn get_name(&self, key: &[u8]) -> Option<&Name> {
         self.get(key).and_then(Object::as_name)
     }
 
     /// Returns the value of `key` when it is an indirect reference.
+    #[inline(never)]
     pub fn get_ref(&self, key: &[u8]) -> Option<ObjRef> {
         self.get(key).and_then(Object::as_reference)
     }
 
     /// Returns `true` when `key` has the name `name`, as in `/Type /Page`.
+    #[inline(never)]
     pub fn has_name(&self, key: &[u8], name: &[u8]) -> bool {
         self.get_name(key)
             .is_some_and(|found| found.as_bytes() == name)
@@ -181,7 +213,12 @@ impl FromIterator<(Name, Object)> for Dict {
     /// Collects the entries. A later entry with a repeated key replaces the
     /// value of the first one and keeps its place.
     fn from_iter<I: IntoIterator<Item = (Name, Object)>>(iter: I) -> Self {
-        let entries: Vec<(Name, Object)> = iter.into_iter().collect();
+        Dict::from_entries(iter.into_iter().collect())
+    }
+}
+
+impl Dict {
+    fn from_entries(entries: Vec<(Name, Object)>) -> Self {
         let mut out: Vec<(Name, Object)> = Vec::with_capacity(entries.len());
         if entries.len() <= SMALL_DICT {
             for (key, value) in entries {
@@ -191,7 +228,7 @@ impl FromIterator<(Name, Object)> for Dict {
                 }
             }
         } else {
-            let mut places: HashMap<Name, usize> = HashMap::with_capacity(entries.len());
+            let mut places: CosMap<Name, usize> = CosMap::with_capacity(entries.len());
             for (key, value) in entries {
                 match places.get(&key) {
                     Some(&place) => out[place].1 = value,
@@ -227,6 +264,18 @@ pub enum Object {
     Dict(Dict),
     /// An indirect reference, as in `12 0 R`.
     Ref(ObjRef),
+}
+
+impl From<i64> for Object {
+    fn from(value: i64) -> Self {
+        Self::Int(value)
+    }
+}
+
+impl From<f64> for Object {
+    fn from(value: f64) -> Self {
+        Self::Real(value)
+    }
 }
 
 impl Object {

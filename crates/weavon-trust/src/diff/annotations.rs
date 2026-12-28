@@ -1,0 +1,144 @@
+use std::collections::HashSet;
+
+use weavon_cos::{Dict, ObjRef, Object, Page};
+
+use super::{Diff, FieldList, is_window, last_places};
+use crate::budget::Step;
+use crate::report::{ChangeKind, FindingKind};
+
+/// The types of ISO 32000-2, Table 171, other than `/Widget`. A reader does
+/// not list an annotation of a different type, but can show its appearance.
+const TYPES: [&[u8]; 27] = [
+    b"Text",
+    b"Link",
+    b"FreeText",
+    b"Line",
+    b"Square",
+    b"Circle",
+    b"Polygon",
+    b"PolyLine",
+    b"Highlight",
+    b"Underline",
+    b"Squiggly",
+    b"StrikeOut",
+    b"Caret",
+    b"Stamp",
+    b"Ink",
+    b"Popup",
+    b"FileAttachment",
+    b"Sound",
+    b"Movie",
+    b"Screen",
+    b"PrinterMark",
+    b"TrapNet",
+    b"Watermark",
+    b"3D",
+    b"Redact",
+    b"Projection",
+    b"RichMedia",
+];
+
+impl Diff<'_> {
+    /// Each signed annotation stays as it was, in the same order, because a
+    /// reader draws the last one on top. The window of a note can change,
+    /// because a user can move it.
+    pub(super) fn annotations(
+        &mut self,
+        index: usize,
+        before: &Page,
+        after: &Page,
+        old_fields: &FieldList<'_>,
+        new_fields: &FieldList<'_>,
+    ) -> Step<()> {
+        let old = self.budget.array(self.before, before.get(b"Annots"))?;
+        let new = self.budget.array(self.after, after.get(b"Annots"))?;
+        let places = last_places(&mut new.iter().map(Object::as_reference));
+        let mut known: HashSet<ObjRef> = HashSet::new();
+        let mut kept = vec![false; new.len()];
+        let mut lowest_place = 0;
+        for annotation in &old {
+            let r = annotation.as_reference();
+            let old_dict = self.budget.entries(self.before, Some(annotation))?;
+            if is_window(&old_dict) || r.is_some_and(|r| !known.insert(r)) {
+                continue;
+            }
+            let place = match r {
+                Some(r) => places.get(&r).copied().filter(|&at| at >= lowest_place),
+                None => self.place_of_direct(annotation, &new, lowest_place)?,
+            };
+            let Some(place) = place else {
+                self.finding(FindingKind::AnnotationRemoved, r, Some(index));
+                continue;
+            };
+            lowest_place = place + 1;
+            kept[place] = true;
+            if r.is_none_or(|r| !old_fields.has(r)) {
+                let new_dict = self.budget.entries(self.after, Some(&new[place]))?;
+                let ignored: &[&[u8]] = &[b"M", b"P", b"Popup"];
+                if !self.changed_keys(&old_dict, &new_dict, ignored)?.is_empty() {
+                    self.finding(FindingKind::AnnotationChanged, r, Some(index));
+                }
+            }
+        }
+        for (at, annotation) in new.iter().enumerate() {
+            let r = annotation.as_reference();
+            if kept[at] || r.is_some_and(|r| known.contains(&r)) {
+                continue;
+            }
+            let dict = self.budget.entries(self.after, Some(annotation))?;
+            let is_field = r.is_some_and(|r| new_fields.has(r));
+            self.new_annotation(index, r, &dict, is_field)?;
+        }
+        Ok(())
+    }
+
+    fn place_of_direct(
+        &mut self,
+        annotation: &Object,
+        new: &[Object],
+        lowest_place: usize,
+    ) -> Step<Option<usize>> {
+        for (at, candidate) in new.iter().enumerate().skip(lowest_place) {
+            if candidate.as_reference().is_none() && self.same(Some(annotation), Some(candidate))? {
+                return Ok(Some(at));
+            }
+        }
+        Ok(None)
+    }
+
+    fn new_annotation(
+        &mut self,
+        page: usize,
+        r: Option<ObjRef>,
+        dict: &Dict,
+        is_field: bool,
+    ) -> Step<()> {
+        if dict.has_name(b"Subtype", b"Widget") {
+            if !is_field {
+                self.finding(FindingKind::FieldAdded, r, Some(page));
+            }
+        } else {
+            self.change(ChangeKind::Annotation, r, Some(page));
+            if !TYPES.iter().any(|name| dict.has_name(b"Subtype", name)) {
+                self.finding(FindingKind::AnnotationType, r, Some(page));
+            }
+        }
+        if self.has_action(dict)? {
+            self.finding(FindingKind::Action, r, Some(page));
+        }
+        self.annotation_overlay(page, r, dict)
+    }
+
+    fn has_action(&mut self, annotation: &Dict) -> Step<bool> {
+        if annotation.get(b"AA").is_some() {
+            return Ok(true);
+        }
+        let Some(action) = self.budget.dict(self.after, annotation.get(b"A"))? else {
+            return Ok(false);
+        };
+        let goes_to_a_place = action
+            .get_name(b"S")
+            .is_some_and(|name| matches!(name.as_bytes(), b"GoTo" | b"URI" | b"Named"));
+        Ok(!goes_to_a_place || action.get(b"Next").is_some())
+    }
+}

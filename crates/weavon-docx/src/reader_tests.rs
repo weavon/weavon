@@ -1,6 +1,9 @@
-//! Reader rules found with black-box probes of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: emoji runs,
+//! Reader rules found with black-box probes of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: emoji runs,
 //! horizontal rules, table rows, captions, list continuations, comment ends
 //! and table styles. Each input is a small document written for the test.
+
+mod p315;
+mod rtl_runs;
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, Pandoc, Table};
@@ -215,7 +218,7 @@ fn goback_bookmark_drops_empty_para_merges_words_and_preserves_multi_child_stron
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not end on this input. Weavon stops at the note
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not end on this input. Weavon stops at the note
 /// cycle (I-DOCX-01).
 #[test]
 fn notes_with_the_same_id_expand_until_the_reference_cycles() {
@@ -383,6 +386,31 @@ fn table_row(header: Option<bool>, cells: &[&str]) -> String {
 }
 
 #[test]
+fn native_keeps_explicit_table_direction_without_reordering_cells() {
+    use weavon_core::CompatMode;
+
+    let row = table_row(None, &["first", "second"]);
+    let grid = r#"<w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid>"#;
+    for (property, direction) in [
+        ("<w:bidiVisual/>", Some("rtl")),
+        (r#"<w:bidiVisual w:val="0"/>"#, Some("ltr")),
+        ("", None),
+    ] {
+        let body = format!("<w:tbl><w:tblPr>{property}</w:tblPr>{grid}{row}</w:tbl>");
+        for (mode, expected) in [(CompatMode::Native, direction), (CompatMode::Pandoc, None)] {
+            let doc = read_in_mode(&body, mode);
+            let Block::Table(table) = &doc.blocks[0] else {
+                panic!("expected a table");
+            };
+            assert_eq!(table.attr.get("dir"), expected);
+            let (head, rows) = table_text(&doc.blocks[0]);
+            assert!(head.is_empty());
+            assert_eq!(rows, [vec!["first", "second"]]);
+        }
+    }
+}
+
+#[test]
 fn head_has_the_rows_before_the_first_header_row_and_each_header_row() {
     let grid = r#"<w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid>"#;
     // The `w:tblHeader` flag of each row (`1` true, `0` false, `-` absent),
@@ -444,10 +472,25 @@ fn rows_take_the_width_of_the_first_body_row() {
             vec!["d".to_owned(), empty(), empty()],
         ]
     );
-    // Without a header row, the first row gives the width.
     let blocks = read(
         &format!(
             "<w:tbl>{grid}{}{}</w:tbl>",
+            table_row(None, &["one"]),
+            table_row(None, &["y", "z"]),
+        ),
+        &Parts::default(),
+    );
+    let Block::Table(table) = &blocks[0] else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(table.col_specs.len(), 3);
+    assert_eq!(
+        table_text(&blocks[0]).1,
+        [vec!["one", "", ""], vec!["y", "z", ""]]
+    );
+    let blocks = read(
+        &format!(
+            "<w:tbl>{}{}</w:tbl>",
             table_row(None, &["one"]),
             table_row(None, &["y", "z"]),
         ),
@@ -1240,7 +1283,7 @@ fn discarded_cells_and_columns_do_not_change_the_kept_cells() {
 
     // The formula counts the whole grid; a zero width is the default.
     let two = 2000.0 / 9350.0;
-    assert_eq!(widths(&table(&["2000", "0"], &[&["a"]])), [Some(two)]);
+    assert_eq!(widths(&table(&["2000", "0"], &[&["a"]])), [Some(two), None]);
     assert_eq!(
         widths(&table(&["0", "2000"], &[&["a", "b"]])),
         [None, Some(two)]
@@ -1249,7 +1292,10 @@ fn discarded_cells_and_columns_do_not_change_the_kept_cells() {
         widths(&table(&["2000", "0"], &[&["a", "b"]])),
         [Some(two), None]
     );
-    assert_eq!(widths(&table(&["8000", "8000"], &[&["a"]])), [Some(0.5)]);
+    assert_eq!(
+        widths(&table(&["8000", "8000"], &[&["a"]])),
+        [Some(0.5), Some(0.5)]
+    );
     assert_eq!(
         widths(&table(&["2000", "-500"], &[&["a", "b"]])),
         [Some(two), Some(-500.0 / 9350.0)]
@@ -1480,7 +1526,7 @@ fn native_positional_tabs_keep_words_separate() {
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of a heading and keeps an empty
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the edge spaces of a heading and keeps an empty
 /// heading, which takes an identifier. A heading after it gets the next
 /// identifier, and a link to its bookmark follows. Native mode trims the
 /// edges and drops the empty heading.
@@ -1510,7 +1556,7 @@ fn heading_edges_and_empty_headings_follow_pandoc_in_compat_mode() {
             weavon_ast::Target::new(target, ""),
         )])
     };
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     assert_eq!(
         compat.blocks,
         vec![
@@ -1537,7 +1583,7 @@ fn heading_edges_and_empty_headings_follow_pandoc_in_compat_mode() {
     assert_eq!(headings[0], &heading("intro", text("Intro")));
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps an empty heading and an empty leading metadata
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps an empty heading and an empty leading metadata
 /// paragraph with a bottom border, and gives no horizontal rule for them.
 /// The next heading gets the identifier `section-1`. Native mode drops the
 /// empty heading and gives the rule.
@@ -1550,7 +1596,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
         paragraph(r#"<w:pStyle w:val="Heading1"/>"#, "Section"),
     ]
     .concat();
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     assert_eq!(
         compat.blocks,
         vec![
@@ -1569,7 +1615,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
         paragraph("", "Body"),
     ]
     .concat();
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     assert_eq!(
         compat.meta.0.get("title"),
         Some(&weavon_ast::MetaValue::MetaInlines(vec![]))
@@ -1577,7 +1623,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
     assert_eq!(compat.blocks, vec![Block::Para(text("Body"))]);
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of the leading metadata paragraphs and
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the edge spaces of the leading metadata paragraphs and
 /// a metadata paragraph with only a space. Native mode trims them.
 #[test]
 fn leading_metadata_paragraphs_keep_their_edges_in_compat_mode() {
@@ -1591,7 +1637,7 @@ fn leading_metadata_paragraphs_keep_their_edges_in_compat_mode() {
         Some(weavon_ast::MetaValue::MetaInlines(inlines)) => Some(inlines.clone()),
         _ => None,
     };
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     let mut title = text("My Title");
     title.push(Inline::Space);
     assert_eq!(inlines(&compat, "title"), Some(title));
@@ -1635,7 +1681,7 @@ fn native_headings_drop_bookmarks_that_no_field_uses() {
     .concat();
     for mode in [
         weavon_core::CompatMode::Native,
-        weavon_core::CompatMode::Pandoc3_14,
+        weavon_core::CompatMode::Pandoc,
     ] {
         let doc = read_in_mode(&body, mode);
         assert_eq!(
@@ -1857,7 +1903,7 @@ fn deferred_heading_bookmarks_preserve_str_boundaries_and_duplicate_precedence()
         ..Parts::default()
     };
     let read_compat = |body: &str| {
-        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
         crate::oracle_dump::read_docx(&docx(body, &parts), &ReaderOptions::default(), &mut ctx)
             .unwrap()
             .blocks

@@ -1,20 +1,27 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Row, Table};
-use weavon_layout::{Doc, chomp, cr, literal, real_length};
+use weavon_layout::{real_length, tape_to_doc};
 
 use super::Render;
 
 const MAX_TABLE_OUTPUT_BYTES: u64 = 64 << 20;
 
 impl Render<'_> {
-    pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
-        let caption = self.caption(&table.caption, depth)?;
+    pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<()> {
+        let outer = self.out.begin();
+        self.caption(&table.caption.long, false, depth)?;
+        let caption = self.out.end(outer);
         let cols = table.col_specs.len();
         let has_header = table
             .head
             .rows
             .first()
             .is_some_and(|row| row.cells.iter().any(|cell| !cell.content.is_empty()));
+        if has_header && cols == 0 {
+            self.out.append(caption);
+            return Ok(());
+        }
         let head_rows = if has_header {
             table.head.rows.as_slice()
         } else {
@@ -47,7 +54,7 @@ impl Render<'_> {
         let size_error = || crate::parse_err("Org tables exceed the output size limit.");
         let line_width = widths
             .iter()
-            .try_fold(2usize, |bytes, width| {
+            .try_fold(if cols > 0 { 2usize } else { 5 }, |bytes, width| {
                 bytes.checked_add(*width)?.checked_add(3)
             })
             .ok_or_else(size_error)?;
@@ -69,8 +76,7 @@ impl Render<'_> {
             }
         }
         if has_header {
-            let rule_width = if cols > 0 { line_width } else { 3 };
-            size = size.checked_add(rule_width).ok_or_else(size_error)?;
+            size = size.checked_add(line_width).ok_or_else(size_error)?;
         }
         let limit = self
             .context
@@ -86,6 +92,9 @@ impl Render<'_> {
         for (i, (row, height)) in rendered.iter().zip(heights).enumerate() {
             for line in 0..height {
                 output.push('|');
+                if cols == 0 {
+                    output.push_str("  |");
+                }
                 for (cell, width) in row.iter().zip(&widths) {
                     let data = cell.get(line).map_or("", String::as_str);
                     output.push(' ');
@@ -94,6 +103,11 @@ impl Render<'_> {
                     output.push('|');
                 }
                 output.push('\n');
+            }
+            if i == 0 && height > 1 {
+                self.out.row_lines(&output);
+                self.out.cr();
+                output.clear();
             }
             if i == 0 && has_header {
                 output.push('|');
@@ -106,7 +120,10 @@ impl Render<'_> {
                 output.push_str("|\n");
             }
         }
-        Ok(literal(output.trim_end_matches('\n')) + cr() + caption)
+        self.out.text(output.trim_end_matches('\n'));
+        self.out.cr();
+        self.out.append(caption);
+        Ok(())
     }
 
     fn charge_cells(&mut self, cells: usize) -> Result<()> {
@@ -140,10 +157,12 @@ impl Render<'_> {
             let height = usize::try_from(cell.row_span.max(1)).unwrap_or(usize::MAX);
             let width = usize::try_from(cell.col_span.max(1)).unwrap_or(usize::MAX);
             let end = column.saturating_add(width).min(spans.len());
-            let content = self.blocks(&cell.content, depth + 1)?;
-            offsets[column] = content.offset();
-            columns[column] = chomp(content)
-                .render(None)
+            let outer = self.out.begin();
+            self.blocks(&cell.content, depth + 1)?;
+            let content = self.out.end_tape(outer);
+            *offsets.at_mut(column) = tape_to_doc(&content).offset();
+            *columns.at_mut(column) = (self.out.render(&content))
+                .trim_end_matches('\n')
                 .split('\n')
                 .map(str::to_owned)
                 .collect();

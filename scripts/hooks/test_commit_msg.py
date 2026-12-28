@@ -122,6 +122,15 @@ class CommitMsgHookTests(unittest.TestCase):
         for locale in ("C", "en_US.UTF-8"):
             self.assertEqual(run_hook(message, locale), expected, f"locale={locale}")
 
+    def test_co_author_name_with_repeated_separators_kept(self) -> None:
+        for tool in ("claude 0", "gemini 0"):
+            message = (
+                "fix(hooks): match tool names in linear time\n"
+                "\n"
+                f"Co-Authored-By: {tool}\t{'--' * 50}! <noreply@example.org>\n"
+            )
+            self.assertEqual(run_hook(message), message, tool)
+
     def test_split_trailer_paragraphs_and_human_co_author_kept(self) -> None:
         message = (
             "feat(cli): add option\n"

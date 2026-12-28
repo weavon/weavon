@@ -1,11 +1,15 @@
 //! Layout and SVG drawing of state diagrams.
 
 use super::{NodeKind, NoteSide, StateDiagram, StateScope};
+use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::{
-    BoxLayout, Direction, EdgeLabel, compute_layout, rect_boundary, self_loop_points,
+    BoxLayout, Connections, Direction, EdgeLabel, End, Endpoint, Layout, Shape, compute_layout,
+    label_room, node_boxes as place_boxes, route,
 };
+use crate::diagrams::metrics::MERMAID_LINE_HEIGHT as LINE_HEIGHT;
+use crate::diagrams::metrics::Metrics;
 use crate::diagrams::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+    Anchor, FONT_SIZE, Marker, Paint, Stroke, Svg, label_lines, text_width,
 };
 
 const COMP_HEADER_H: f64 = 28.0;
@@ -29,6 +33,7 @@ pub(super) fn compute_scope_layout(
     diagram: &StateDiagram,
     scope_idx: usize,
     children: &[Option<ScopeLayout>],
+    budget: &Budget,
 ) -> crate::StrResult<ScopeLayout> {
     let Some(scope) = diagram.scopes.get(scope_idx) else {
         return Err("missing state scope".into());
@@ -38,7 +43,13 @@ pub(super) fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let has_labels = scope.edges.iter().any(|e| e.label.is_some());
+    let label_room = label_room(
+        &scope
+            .edges
+            .iter()
+            .map(|edge| edge.label.as_deref())
+            .collect::<Vec<_>>(),
+    );
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
         edge_middle: vec![Vec::new(); scope.edges.len()],
@@ -51,20 +62,29 @@ pub(super) fn compute_scope_layout(
     // Each region has a layout of its own. A transition between two regions
     // is a straight line.
     for region in scope.regions() {
-        let (inside, pairs): (Vec<usize>, Vec<(usize, usize)>) = scope
-            .edges
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| region.contains(&e.from) && region.contains(&e.to))
-            .map(|(i, e)| (i, (e.from - region.start, e.to - region.start)))
-            .unzip();
+        budget.step()?;
+        let mut inside = Vec::new();
+        let mut pairs = Vec::new();
+        for (i, edge) in scope.edges.iter().enumerate() {
+            if region.contains(&edge.from) && region.contains(&edge.to) {
+                inside.push(i);
+                pairs.push((
+                    Endpoint::Node(edge.from - region.start),
+                    Endpoint::Node(edge.to - region.start),
+                ));
+            }
+        }
         let part = compute_layout(
-            scope.direction,
+            Layout {
+                direction: scope.direction,
+                metrics: &Metrics::MERMAID,
+            },
             sizes.get(region.clone()).unwrap_or_default(),
             &pairs,
             &[],
-            has_labels,
+            label_room,
             diagram.limits,
+            budget,
         )?;
         let extent = part
             .edge_middle
@@ -84,10 +104,12 @@ pub(super) fn compute_scope_layout(
                 *center = (x + dx, y + dy);
             }
         }
-        for (&edge, middle) in inside.iter().zip(part.edge_middle) {
-            if let Some(slot) = layout.edge_middle.get_mut(edge) {
-                *slot = middle.into_iter().map(|(x, y)| (x + dx, y + dy)).collect();
+        for (&edge, mut middle) in inside.iter().zip(part.edge_middle) {
+            for (x, y) in &mut middle {
+                *x += dx;
+                *y += dy;
             }
+            layout.edge_middle[edge] = middle;
         }
         let (x0, y0, x1, y1) = extent;
         let moved = (x0 + dx, y0 + dy, x1 + dx, y1 + dy);
@@ -173,21 +195,26 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
     }
 }
 
-pub(super) fn draw_scope(
-    diagram: &StateDiagram,
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the recursion passes one drawing state as separate parts"
+)]
+pub(super) fn draw_scope<'a>(
+    diagram: &'a StateDiagram,
     scope_idx: usize,
     layouts: &[Option<ScopeLayout>],
     offset: (f64, f64),
     svg: &mut Svg,
-    edge_labels: &mut Vec<EdgeLabel>,
+    edge_labels: &mut Vec<EdgeLabel<'a>>,
     node_boxes: &mut Vec<(f64, f64, f64, f64)>,
-) {
+    budget: &Budget,
+) -> crate::StrResult<()> {
     let theme = svg.theme();
     let (Some(sl), Some(scope)) = (
         layouts.get(scope_idx).and_then(Option::as_ref),
         diagram.scopes.get(scope_idx),
     ) else {
-        return;
+        return Ok(());
     };
     let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
 
@@ -198,6 +225,7 @@ pub(super) fn draw_scope(
         .zip(&sl.layout.node_center)
         .zip(&sl.sizes)
     {
+        budget.step()?;
         let (cx, cy) = shift(center);
         let left = cx - w / 2.0;
         let top = cy - h / 2.0;
@@ -258,11 +286,26 @@ pub(super) fn draw_scope(
                 label,
                 scope: child,
             } => {
-                svg.rect(left, top, w, h, 10.0, theme.surface_alt, false);
-                svg.rect(left, top, w, COMP_HEADER_H, 10.0, theme.node_fill, false);
-                svg.line(
+                let palette_index = child.saturating_sub(1);
+                let (outer_fill, header_fill, stroke) = match theme.neo_color(palette_index) {
+                    Some((fill, stroke)) => (fill, fill, stroke),
+                    None => (theme.surface_alt, theme.node_fill, theme.ink),
+                };
+                svg.rect_styled(left, top, w, h, 10.0, outer_fill, stroke, false);
+                svg.rect_styled(
+                    left,
+                    top,
+                    w,
+                    COMP_HEADER_H,
+                    10.0,
+                    header_fill,
+                    stroke,
+                    false,
+                );
+                svg.line_styled(
                     (left, top + COMP_HEADER_H),
                     (left + w, top + COMP_HEADER_H),
+                    stroke,
                     false,
                 );
                 svg.text(
@@ -285,7 +328,12 @@ pub(super) fn draw_scope(
                                 ((left, y + inner_y), (left + w, y + inner_y))
                             }
                         };
-                        svg.line_styled(from, to, theme.grid_axis, true);
+                        let divider_stroke = if theme.neo_color(palette_index).is_some() {
+                            stroke
+                        } else {
+                            theme.grid_axis
+                        };
+                        svg.line_styled(from, to, divider_stroke, true);
                     }
                     draw_scope(
                         diagram,
@@ -295,47 +343,54 @@ pub(super) fn draw_scope(
                         svg,
                         edge_labels,
                         node_boxes,
-                    );
+                        budget,
+                    )?;
                 }
             }
         }
     }
 
     // Draw transitions in this scope.
-    for (edge, edge_mid) in scope.edges.iter().zip(&sl.layout.edge_middle) {
-        let (Some(&fc), Some(&tc), Some(&fs), Some(&ts), Some(fn_node), Some(tn_node)) = (
-            sl.layout.node_center.get(edge.from),
-            sl.layout.node_center.get(edge.to),
-            sl.sizes.get(edge.from),
-            sl.sizes.get(edge.to),
-            scope.nodes.get(edge.from),
-            scope.nodes.get(edge.to),
-        ) else {
-            continue;
-        };
-        let from_center = shift(fc);
-        let to_center = shift(tc);
-        let mut points = if edge.from == edge.to {
-            self_loop_points(from_center, fs)
-        } else {
-            let middle: Vec<(f64, f64)> = edge_mid.iter().map(|&p| shift(p)).collect();
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = state_boundary(fn_node, fs, from_center, first_toward);
-            let end = state_boundary(tn_node, ts, to_center, last_from);
-            let mut pts = vec![start];
-            pts.extend(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(&points, Stroke::Solid, None, Some(Marker::Arrow));
+    let mut edges = Connections::new(scope.edges.len());
+    for edge in &scope.edges {
+        edges.push(
+            Endpoint::Node(edge.from),
+            Endpoint::Node(edge.to),
+            edge.label.as_deref(),
+        );
+    }
+    let boxes = place_boxes(&sl.layout.node_center, &sl.sizes);
+    let routes = route(
+        Layout {
+            direction: scope.direction,
+            metrics: &Metrics::MERMAID,
+        },
+        &edges.pairs,
+        &sl.layout.edge_middle,
+        &|end| state_end(scope, sl, end.node()?),
+        &edges.labels,
+        &boxes,
+        budget,
+    )?;
+    for (edge, mut points) in scope.edges.iter().zip(routes) {
+        budget.step()?;
+        for point in &mut points {
+            *point = shift(*point);
+        }
+        svg.polyline_rounded(
+            &points,
+            Paint::default(),
+            Stroke::Solid,
+            None,
+            Some(Marker::Arrow),
+        );
         if let Some(label) = &edge.label {
-            edge_labels.push((points, label.clone()));
+            edge_labels.push((points, label.as_str()));
         }
     }
 
     draw_notes(scope, sl, offset, svg);
+    Ok(())
 }
 
 fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mut Svg) {
@@ -349,7 +404,7 @@ fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mu
         };
         let (cx, cy) = (center.0 + offset.0, center.1 + offset.1);
         let lines = label_lines(&note.text);
-        let (text_w, text_h) = label_size(&lines);
+        let (text_w, text_h) = Metrics::MERMAID.label_size(&lines);
         let note_w = text_w + 20.0;
         let note_h = text_h + 10.0;
         let left = match note.side {
@@ -382,25 +437,15 @@ fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mu
     }
 }
 
-fn state_boundary(
-    node: &NodeKind,
-    size: (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let radius = match node {
-        NodeKind::Start => Some(START_R),
-        NodeKind::End => Some(END_OUTER_R),
-        _ => None,
+/// The outline that a transition meets at a state.
+fn state_end(scope: &StateScope, sl: &ScopeLayout, index: usize) -> Option<End> {
+    let (shape, inset) = match scope.nodes.get(index)? {
+        NodeKind::Start | NodeKind::End => (Shape::Circle, 2.0),
+        NodeKind::Choice => (Shape::Diamond, 0.0),
+        NodeKind::ForkJoin => (Shape::Box, 2.0),
+        NodeKind::Simple { .. } | NodeKind::Composite { .. } => (Shape::Box, 0.0),
     };
-    if let Some(r) = radius {
-        let dx = toward.0 - center.0;
-        let dy = toward.1 - center.1;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 1e-9 {
-            return center;
-        }
-        return (center.0 + dx * r / dist, center.1 + dy * r / dist);
-    }
-    rect_boundary(size, center, toward)
+    let mut end = sl.layout.node_end(index, &sl.sizes, shape)?;
+    end.size = (end.size.0 - inset * 2.0, end.size.1 - inset * 2.0);
+    Some(end)
 }

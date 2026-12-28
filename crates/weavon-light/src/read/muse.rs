@@ -1,6 +1,8 @@
 //! Muse block helpers: white space, regions and anchor columns.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline};
 
@@ -67,7 +69,7 @@ impl State<'_> {
                     weavon_core::shared::text_owned(strip_shared_margin(text.trim_matches('\n'))),
                 ));
                 i = end;
-                if let Some((_, tail)) = lines[end - 1].split_once("}}}")
+                if let Some((_, tail)) = lines.at(end - 1).split_once("}}}")
                     && !tail.trim().is_empty()
                 {
                     i = paragraph_end(format, lines, i);
@@ -230,14 +232,14 @@ fn div_attributes(mut rest: &str) -> Option<Attr> {
         match key {
             "id" if !id => {
                 id = true;
-                attr.id = value.into();
+                attr.id = value.into_text();
             }
             "class" if !class => {
                 class = true;
                 attr.classes = value.split_whitespace().map(Into::into).collect();
             }
             "id" | "class" => {}
-            _ => attr.attributes.push((key.into(), value.into())),
+            _ => attr.attributes.push((key.into_text(), value.into_text())),
         }
         rest = tail;
     }
@@ -267,23 +269,28 @@ pub(super) fn region_line(line: &str) -> bool {
 pub(super) fn match_regions(lines: &[&str]) -> Vec<Option<usize>> {
     let raw = raw_lines(lines);
     let mut matched = vec![None; lines.len()];
-    let mut visible = BTreeSet::new();
-    let mut by_tag: BTreeMap<(BlockRegion, usize), BTreeSet<usize>> = BTreeMap::new();
-    for index in (0..lines.len()).rev().filter(|&index| !raw[index]) {
-        if let Some(tag) = region_close(lines[index]) {
-            visible.insert(index);
-            by_tag.entry(tag).or_default().insert(index);
+    let mut visible: Vec<(usize, BlockRegion, usize, Option<usize>)> = Vec::new();
+    let mut heads: [HashMap<usize, usize>; 4] = Default::default();
+    for index in (0..lines.len()).rev().filter(|&index| !raw.copy_at(index)) {
+        if let Some((region, indent)) = region_close(lines.copy_at(index)) {
+            let pos = visible.len();
+            let prev = heads[region as usize].insert(indent, pos);
+            visible.push((index, region, indent, prev));
         } else if let Some((region, _, indent)) = region_open(lines[index])
-            && let Some(&close) = by_tag.get(&(region, indent)).and_then(BTreeSet::first)
+            && let Some(&pos) = heads[region as usize].get(&indent)
         {
-            matched[index] = Some(close);
-            let inside: Vec<usize> = visible.range(index..=close).copied().collect();
-            for line in inside {
-                visible.remove(&line);
-                if let Some(tag) = region_close(lines[line])
-                    && let Some(set) = by_tag.get_mut(&tag)
-                {
-                    set.remove(&line);
+            *matched.at_mut(index) = Some(visible.copy_at(pos).0);
+            while visible.len() > pos {
+                if let Some((_, r, i, prev)) = visible.pop() {
+                    let map = &mut heads[r as usize];
+                    match prev {
+                        Some(p) => {
+                            map.insert(i, p);
+                        }
+                        None => {
+                            map.remove(&i);
+                        }
+                    }
                 }
             }
         }
@@ -309,7 +316,7 @@ fn raw_lines(lines: &[&str]) -> Vec<bool> {
         };
         match end {
             Some(end) => {
-                raw[index..=end].fill(true);
+                raw.at_mut(index..=end).fill(true);
                 index = end + 1;
             }
             None => index += 1,
@@ -331,7 +338,7 @@ pub(super) fn raw_open<'a>(
     index: usize,
     last_brace_close: Option<usize>,
 ) -> Option<(&'a str, &'static str)> {
-    let line = lines[index];
+    let line = lines.copy_at(index);
     let trim = line.trim();
     Some(if line.starts_with("; ") {
         ("", "")
@@ -364,7 +371,7 @@ pub(super) fn raw_region_end(
     let last = lines.len() - 1;
     Some(
         (index + 1..=last)
-            .find(|&next| lines[next].contains(close))
+            .find(|&next| lines.at(next).contains(close))
             .unwrap_or(last),
     )
 }

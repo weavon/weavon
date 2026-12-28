@@ -1,3 +1,4 @@
+use crate::shared::IntoText;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Row, Table};
 
 use crate::{Error, Result};
@@ -11,9 +12,19 @@ enum Node<'a> {
 /// Checks tree depth before recursive operations. Calls `visit_table` for each table.
 pub fn inspect_tree<'a>(
     blocks: &'a [Block],
-    meta: impl Iterator<Item = &'a MetaValue>,
+    mut meta: impl Iterator<Item = &'a MetaValue>,
     max_depth: usize,
     mut visit_table: impl FnMut(&Table),
+) -> Result<()> {
+    inspect_tree_dyn(blocks, &mut meta, max_depth, &mut visit_table)
+}
+
+#[inline(never)]
+fn inspect_tree_dyn<'a>(
+    blocks: &'a [Block],
+    meta: &mut dyn Iterator<Item = &'a MetaValue>,
+    max_depth: usize,
+    visit_table: &mut dyn FnMut(&Table),
 ) -> Result<()> {
     use Node::{Block as B, Inline as I, Meta as M};
     let mut pending = Vec::new();
@@ -21,7 +32,9 @@ pub fn inspect_tree<'a>(
     pending.extend(meta.map(|m| (1, M(m))));
     while let Some((depth, node)) = pending.pop() {
         if depth > max_depth {
-            return Err(Error::Parse("the document is nested too deeply".into()));
+            return Err(Error::Parse(
+                "the document is nested too deeply".into_text(),
+            ));
         }
         let child = depth + 1;
         let mut add_inlines = |items: &'a [Inline]| {
@@ -122,6 +135,11 @@ fn rows(table: &Table) -> impl Iterator<Item = &Row> {
 
 /// Visits the attributes of a block and of its table parts, if it is a table.
 pub fn block_attrs(block: &mut Block, mut visit: impl FnMut(&mut Attr)) {
+    block_attrs_dyn(block, &mut visit);
+}
+
+#[inline(never)]
+fn block_attrs_dyn(block: &mut Block, visit: &mut dyn FnMut(&mut Attr)) {
     match block {
         Block::Header(b) => visit(&mut b.1),
         Block::Div(b) => visit(&mut b.0),

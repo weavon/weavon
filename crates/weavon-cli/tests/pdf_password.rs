@@ -152,6 +152,30 @@ fn a_missing_or_wrong_password_exits_64_and_does_not_show_the_password() {
 }
 
 #[test]
+fn a_command_that_reads_a_password_names_its_option() {
+    let hint = "--password-env NAME";
+    let locked = "rc4-128.pdf";
+    for args in [
+        &["extract", locked][..],
+        &["inspect", locked],
+        &["--no-config", "-t", "plain", locked],
+    ] {
+        let run = weavon(args, &[]);
+        assert_eq!(run.code, 64, "{args:?}");
+        assert!(run.stderr.contains(hint), "{args:?} {}", run.stderr);
+    }
+    let run = weavon(&["chunk", locked], &[]);
+    assert_eq!(run.code, 64);
+    assert!(!run.stderr.contains(hint), "{}", run.stderr);
+    for command in ["extract", "inspect"] {
+        let run = weavon(&[command, locked, "--password", SECRET], &[]);
+        assert_eq!(run.code, 6, "{command}");
+        assert!(run.stderr.contains("'--password-env'"), "{}", run.stderr);
+        assert!(!run.stderr.contains(SECRET), "{}", run.stderr);
+    }
+}
+
+#[test]
 fn perms_that_do_not_match_exit_64() {
     let run = convert(
         "aes-256-r6-bad-perms.pdf",

@@ -158,6 +158,27 @@ class WeakenedChecksTest(unittest.TestCase):
         self.write("spec/size-budgets.json", json.dumps(budgets))
         self.assertEqual(self.findings(), [])
 
+    def test_an_issue_cannot_waive_a_higher_size_goal(self) -> None:
+        path = "spec/size-budgets.json"
+        raw = json.loads((Path(__file__).resolve().parents[1] / path).read_text(encoding="utf-8"))
+        for entry in raw["targets"].values():
+            entry["issue"] = "I-SIZE-01"
+        self.write(path, json.dumps(raw))
+        self.commit("record size goals")
+        expected = []
+        for target, entry in raw["targets"].items():
+            old = entry["goal"]
+            entry["goal"] += 1
+            expected.append(f"{path}:1: '{target}:goal' cannot increase ({old} to {old + 1})")
+        self.write(path, json.dumps(raw))
+        self.assertEqual(hygiene_weakened.check_weakened(self.root, "topic"), expected)
+
+    def test_a_lower_size_goal_needs_no_issue(self) -> None:
+        raw = json.loads(size_budgets())
+        raw["targets"][GNU]["goal"] -= 1
+        self.write("spec/size-budgets.json", json.dumps(raw))
+        self.assertEqual(self.findings(), [])
+
     def test_a_later_start_version_of_the_goal_fails(self) -> None:
         self.write("spec/size-budgets.json", size_budgets(goal_from="0.3.3"))
         self.assertEqual(

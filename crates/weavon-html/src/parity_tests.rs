@@ -30,7 +30,7 @@ fn raw_tex_math_environments_are_display_math() {
         ),
         (
             HtmlMathMethod::MathMl,
-            "<p>a\n<math display=\"block\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding=\"application/x-tex\">\\begin{equation}x=1\\end{equation}</annotation></semantics></math></p>\n<math display=\"block\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mtable><mtr><mtd columnalign=\"right\" style=\"text-align: right\"><mi>y</mi></mtd></mtr></mtable><annotation encoding=\"application/x-tex\">\\begin{align*}y\\end{align*}</annotation></semantics></math>\n<p>b</p>\n",
+            "<p>a\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding=\"application/x-tex\">\\begin{equation}x=1\\end{equation}</annotation></semantics></math></p>\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mtable displaystyle=\"true\"><mtr><mtd columnalign=\"right\" style=\"text-align: right\"><mi>y</mi></mtd></mtr></mtable><annotation encoding=\"application/x-tex\">\\begin{align*}y\\end{align*}</annotation></semantics></math>\n<p>b</p>\n",
         ),
         (
             HtmlMathMethod::WebTex("https://latex.codecogs.com/png.latex?".into()),
@@ -125,7 +125,7 @@ fn the_abstract_title_is_the_translated_term() {
     assert_eq!((output.as_str(), log.len()), ("Zusammenfassung", 0));
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> looks up the term for a document without an abstract and
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> looks up the term for a document without an abstract and
 /// when a variable replaces the title, so the warnings of a missing
 /// translation are the same.
 #[test]

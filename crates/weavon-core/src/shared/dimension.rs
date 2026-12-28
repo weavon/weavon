@@ -28,7 +28,7 @@ pub enum Unit {
 }
 
 impl Dimension {
-    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does: digits, an optional fraction
+    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does: digits, an optional fraction
     /// (`.` and digits), optional spaces and a unit: `px`, `cm`, `mm`, `in`,
     /// `inch`, `pt`, `pc`, `em` or `%`. A number without a unit is in pixels.
     /// A number too large for an `f64` gives an infinite length, as in
@@ -53,12 +53,12 @@ impl Dimension {
             }
             None => ("", rest),
         };
-        let unit = match rest.trim_start_matches(char::is_whitespace) {
+        let unit = weavon_ast::match_name! { rest.trim_start_matches(char::is_whitespace),
             "" | "px" => {
                 let digits = integer.trim_start_matches('0');
                 let digits = if digits.is_empty() { "0" } else { digits };
                 return Some(Dimension::Pixel(digits.to_owned()));
-            }
+            },
             "cm" => Unit::Centimeter,
             "mm" => Unit::Millimeter,
             "in" | "inch" => Unit::Inch,
@@ -71,13 +71,13 @@ impl Dimension {
         let number = if fraction.is_empty() {
             integer.to_owned()
         } else {
-            format!("{integer}.{fraction}")
+            weavon_ast::join_text!(integer, ".", fraction)
         };
         Some(Dimension::Length(number.parse().ok()?, unit))
     }
 
     /// Parses a length as [`Dimension::parse`] does, but a number too large
-    /// for a finite `f64` is no length. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes `Infinity` for
+    /// for a finite `f64` is no length. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes `Infinity` for
     /// it, which is not a valid length in an XML length attribute.
     pub fn parse_finite(text: &str) -> Option<Dimension> {
         Dimension::parse(text).filter(|dimension| match dimension {
@@ -89,8 +89,10 @@ impl Dimension {
     /// Returns the CSS form of the length, for example `50.0%` or `2.5in`.
     pub fn css(&self) -> String {
         match self {
-            Dimension::Pixel(digits) => format!("{digits}px"),
-            Dimension::Length(value, Unit::Percent) => format!("{}%", show_double(*value)),
+            Dimension::Pixel(digits) => weavon_ast::join_text!(digits, "px"),
+            Dimension::Length(value, Unit::Percent) => {
+                weavon_ast::join_text!(show_double(*value), "%")
+            }
             Dimension::Length(value, unit) => {
                 let name = match unit {
                     Unit::Centimeter => "cm",
@@ -127,12 +129,14 @@ fn show_double(value: f64) -> String {
         return if text.contains('.') {
             text
         } else {
-            format!("{text}.0")
+            weavon_ast::join_text!(text, ".0")
         };
     }
     let text = format!("{value:e}");
     match text.split_once('e') {
-        Some((mantissa, exponent)) if !mantissa.contains('.') => format!("{mantissa}.0e{exponent}"),
+        Some((mantissa, exponent)) if !mantissa.contains('.') => {
+            weavon_ast::join_text!(mantissa, ".0e", exponent)
+        }
         _ => text,
     }
 }

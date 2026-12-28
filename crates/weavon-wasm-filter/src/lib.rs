@@ -35,6 +35,7 @@
 //! | `input_size` | `() -> i64` | Gives the input size in bytes. |
 //! | `read_at` | `(offset: i64, ptr: i32, len: i32) -> i32` | Copies up to `len` input bytes from `offset` to `ptr`, and gives the byte count. The count is 0 at the end of the input. |
 //! | `write` | `(ptr: i32, len: i32) -> i32` | Adds `len` bytes from `ptr` to the output, and gives 0. |
+//! | `remaining_fuel` | `() -> i64` | Gives the fuel that the run can still use, at most `i64::MAX`. |
 //!
 //! A call that fails a check gives a negative [`PluginErrorCode`] and moves
 //! no byte. The module exports `memory` and `weavon_plugin_run() -> i32`.
@@ -84,6 +85,9 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
+use weavon_ast::slicing::CopyExt as _;
 
 mod decode;
 mod exec;
@@ -187,7 +191,11 @@ impl std::error::Error for WasmError {}
 #[cold]
 #[inline(never)]
 pub(crate) fn limit_error(what: &str, limit: u64) -> WasmError {
-    WasmError::Limit(format!("{what} exceeds the limit of {limit}"))
+    WasmError::Limit(weavon_ast::join_text!(
+        what,
+        " exceeds the limit of ",
+        limit
+    ))
 }
 
 /// The number of work units between two checks of the cancel token and the
@@ -293,7 +301,11 @@ fn detect(module: &decode::Module<'_>) -> std::result::Result<Abi, WasmError> {
     let optional =
         |name: &str, params: &[decode::ValType], signature: &str| match typed(name, params, &[]) {
             Some(Some(func)) => Ok(Some(func)),
-            Some(None) => Err(WasmError::Abi(format!("{name} must have type {signature}"))),
+            Some(None) => Err(WasmError::Abi(weavon_ast::join_text!(
+                name,
+                " must have type ",
+                signature
+            ))),
             None => Ok(None),
         };
     if let Some(run) = typed("weavon_filter_run", &[I32, I32], &[I64]) {
@@ -363,7 +375,7 @@ fn run(
         Ok(None) => Ok(0),
         Err(WasmError::Exit(code)) => Ok(code),
         Err(WasmError::Trap(message)) if instance.memory_limit_hit => Err(WasmError::Limit(
-            format!("{message}; memory.grow failed at the memory limit"),
+            weavon_ast::join_text!(message, "; memory.grow failed at the memory limit"),
         )),
         Err(error) => Err(error),
     }
@@ -395,7 +407,7 @@ fn reactor(
     instance.charge(u64::from(len) >> 6)?;
     exec::slice_mut(&mut instance.memory, u64::from(pointer), u64::from(len))
         .map_err(|_| WasmError::Abi("weavon_filter_alloc gave a pointer outside memory".into()))?
-        .copy_from_slice(input);
+        .copy_all(input);
     let result = first(instance.invoke(run, &[u64::from(pointer), u64::from(len)])?);
     let (out_pointer, out_len) = (result >> 32, result & 0xFFFF_FFFF);
     if out_len > max_output as u64 {

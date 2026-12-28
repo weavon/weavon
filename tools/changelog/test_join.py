@@ -74,7 +74,7 @@ class JoinTests(unittest.TestCase):
         self.assertEqual(repo.run("--check"), (0, "", ""))
 
     def test_release_writes_the_value_of_each_fact_span_without_its_marker(self) -> None:
-        repo = Repo(self.root, fragments={"compat.md": "### Fixed\n\n- Match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.\n"})
+        repo = Repo(self.root, fragments={"compat.md": "### Fixed\n\n- Match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.\n"})
         self.assertEqual(repo.run("--release", "0.3.1", "--date", "2026-12-10")[0], 0)
         self.assertRegex(repo.changelog(), r"## \[0\.3\.1\] - 2026-12-10\n\n### Fixed\n\n- Match Pandoc \d+\.\d+\.\n")
         self.assertNotIn("fact:", repo.changelog())
@@ -139,7 +139,7 @@ class JoinTests(unittest.TestCase):
         fragment = (
             "### Fixed\n\n"
             "- Keep `a: b`, `x!` and `1\u20132` in code.\n"
-            "- Match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> in the reader.\n"
+            "- Match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> in the reader.\n"
             "- See https://example.com/a:b for the rule.\n"
             "- Lua filters accept these short names:\n"
             "  - `wrap_text`\n"

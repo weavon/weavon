@@ -1,6 +1,8 @@
 //! Cold HTML table grid builder: span clipping, column widths, row-head
 //! detection, and Pandoc `Table` normalization.
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody,
@@ -45,7 +47,7 @@ pub fn parse_col_width(width_attr: Option<&str>, style_attr: Option<&str>) -> Wi
         ),
     };
     match text.as_deref() {
-        Some(text) if text.ends_with('%') => read_decimal(&text[..text.len() - 1])
+        Some(text) if text.ends_with('%') => read_decimal(text.at(..text.len() - 1))
             .map_or(Width::Unknown, |value| Width::Fraction(value / 100.0)),
         Some(text) if relative_allowed && text.ends_with('*') => {
             let factor = read_integer(&text[..text.len() - 1]).unwrap_or(1);
@@ -60,11 +62,13 @@ pub fn build_cell(clean: &[(&str, &str)], attr: Attr, content: Vec<Block>) -> Ce
     let find = |name: &str| clean.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
     let span = |name: &str| find(name).and_then(read_integer).unwrap_or(1);
     let (row_span, col_span) = (span("rowspan"), span("colspan"));
-    let alignment = |name: &str| match name {
-        "left" => Some(Alignment::AlignLeft),
-        "right" => Some(Alignment::AlignRight),
-        "center" => Some(Alignment::AlignCenter),
-        _ => None,
+    let alignment = |name: &str| {
+        weavon_ast::match_name! { name,
+            "left" => Some(Alignment::AlignLeft),
+            "right" => Some(Alignment::AlignRight),
+            "center" => Some(Alignment::AlignCenter),
+            _ => None,
+        }
     };
     let mut align = find("align").and_then(alignment);
     let mut style_out: Option<Text> = None;
@@ -149,8 +153,8 @@ impl CellBudget {
 pub struct ReadCell {
     /// Whether the cell came from `<th>`.
     pub is_header: bool,
-    /// Whether the cell had an explicit closing `</td>`/`</th>` tag.
-    pub explicitly_closed: bool,
+    /// Native HTML `rowspan="0"` reaches the end of its group.
+    pub spans_to_group_end: bool,
     /// Parsed Pandoc cell.
     pub cell: Cell,
 }
@@ -285,16 +289,19 @@ fn row_head_columns(rows: &[ReadRow], column_count: usize) -> usize {
         let count = cells
             .iter()
             .take_while(|cell| cell.is_header)
-            .filter(|cell| cell.cell.row_span >= 1)
+            .filter(|cell| cell.spans_to_group_end || cell.cell.row_span >= 1)
             .fold(carried, |sum, cell| sum.wrapping_add(cell.cell.col_span));
         if *first.get_or_insert(count) != count {
             return 0;
         }
         for cell in cells
             .iter()
-            .filter(|cell| cell.is_header && cell.cell.row_span > 1)
+            .filter(|cell| cell.is_header && (cell.spans_to_group_end || cell.cell.row_span > 1))
         {
             carried = carried.wrapping_add(cell.cell.col_span);
+            if cell.spans_to_group_end {
+                continue;
+            }
             let end = usize::try_from(cell.cell.row_span)
                 .map_or(usize::MAX, |span| index.saturating_add(span));
             if let Some(slot) = ends.get_mut(end) {
@@ -309,13 +316,12 @@ fn row_head_columns(rows: &[ReadRow], column_count: usize) -> usize {
 
 /// Makes one table body. The first rows that have only `th` cells are the
 /// head of the body.
-fn body(attr: Attr, rows: Vec<ReadRow>, column_count: usize) -> TableBody {
+fn body(attr: Attr, mut rows: Vec<ReadRow>, column_count: usize) -> TableBody {
     let head_count = rows
         .iter()
         .take_while(|row| row.1.iter().all(|cell| cell.is_header))
         .count();
-    let mut rows = rows;
-    let body_rows = rows.split_off(head_count);
+    let body_rows = rows.split_from(head_count);
     let row_head = row_head_columns(&body_rows, column_count);
     TableBody {
         attr,
@@ -331,7 +337,11 @@ fn clip_rows(rows: &mut [ReadRow]) {
     for (index, row) in rows.iter_mut().enumerate() {
         let high = i64::try_from(total - index).unwrap_or(i64::MAX);
         for cell in &mut row.1 {
-            cell.cell.row_span = cell.cell.row_span.max(1).min(high);
+            cell.cell.row_span = if cell.spans_to_group_end {
+                high
+            } else {
+                cell.cell.row_span.max(1).min(high)
+            };
         }
     }
 }
@@ -426,7 +436,7 @@ mod tests {
     use super::*;
 
     // `colspan=N` and N empty bodies: each empty body has no rows and makes
-    // no grid. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives an empty `TableBody` for each.
+    // no grid. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives an empty `TableBody` for each.
     #[test]
     fn an_empty_body_makes_no_grid() {
         let slots = |count: usize| {
@@ -447,7 +457,7 @@ mod tests {
     fn plain_cell(row_span: i64, col_span: i64) -> ReadCell {
         ReadCell {
             is_header: false,
-            explicitly_closed: true,
+            spans_to_group_end: false,
             cell: Cell {
                 row_span,
                 col_span,
@@ -456,7 +466,7 @@ mod tests {
         }
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `<table><tr><td rowspan="3">a</td><td>b</td></tr><tr></tr>
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: `<table><tr><td rowspan="3">a</td><td>b</td></tr><tr></tr>
     // <tr><td>c</td><td>d</td><td>e</td></tr></table>` has three columns, a
     // padded first row, a second row of two empty cells and no cell `e`.
     #[test]
@@ -516,7 +526,7 @@ mod tests {
             .collect()
     }
 
-    // Each expected value is the row head that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives for the
+    // Each expected value is the row head that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives for the
     // same body rows (the matrix `tables rowhead-*`).
     #[test]
     fn the_row_head_counts_carried_and_leading_header_spans() {

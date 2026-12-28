@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "fold-dotted-i#e2e:csljson": {
       "key": "e3b152694f75c772",
@@ -10,11 +10,11 @@
     "fold-dotted-i#read": {
       "key": "ffc6c881d531a8d1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "fold-dotted-i#write:csljson": {
-      "key": "00075b136e786c85",
+      "key": "8dde07516635b365",
       "exit": 0,
       "stdout": "[\n  {\n    \"ff\": \"y\",\n    \"id\": \"k\",\n    \"i̇\": \"u\",\n    \"k\": \"v\",\n    \"s\": \"w\",\n    \"ss\": \"x\",\n    \"type\": \"\",\n    \"σ\": \"z\"\n  }\n]\n",
       "stderr": ""
@@ -28,11 +28,11 @@
     "fold-final-sigma#read": {
       "key": "37967aebc803a67e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"ς\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"folded\"}]}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"ς\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"folded\"}]}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "fold-final-sigma#write:csljson": {
-      "key": "46ac063cd55e844b",
+      "key": "138ba70a565dd463",
       "exit": 0,
       "stdout": "[\n  {\n    \"ff\": \"y\",\n    \"id\": \"k\",\n    \"i̇\": \"u\",\n    \"k\": \"v\",\n    \"s\": \"w\",\n    \"ss\": \"x\",\n    \"type\": \"\",\n    \"ς\": \"folded\"\n  }\n]\n",
       "stderr": ""
@@ -46,11 +46,11 @@
     "fold-kelvin#read": {
       "key": "40457e71c76ac0a8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "fold-kelvin#write:csljson": {
-      "key": "00075b136e786c85",
+      "key": "8dde07516635b365",
       "exit": 0,
       "stdout": "[\n  {\n    \"ff\": \"y\",\n    \"id\": \"k\",\n    \"i̇\": \"u\",\n    \"k\": \"v\",\n    \"s\": \"w\",\n    \"ss\": \"x\",\n    \"type\": \"\",\n    \"σ\": \"z\"\n  }\n]\n",
       "stderr": ""
@@ -64,11 +64,11 @@
     "fold-ligature#read": {
       "key": "1b48489b01c08d6b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "fold-ligature#write:csljson": {
-      "key": "00075b136e786c85",
+      "key": "8dde07516635b365",
       "exit": 0,
       "stdout": "[\n  {\n    \"ff\": \"y\",\n    \"id\": \"k\",\n    \"i̇\": \"u\",\n    \"k\": \"v\",\n    \"s\": \"w\",\n    \"ss\": \"x\",\n    \"type\": \"\",\n    \"σ\": \"z\"\n  }\n]\n",
       "stderr": ""
@@ -82,11 +82,11 @@
     "fold-long-s#read": {
       "key": "7b9c06ac8e29ac61",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "fold-long-s#write:csljson": {
-      "key": "00075b136e786c85",
+      "key": "8dde07516635b365",
       "exit": 0,
       "stdout": "[\n  {\n    \"ff\": \"y\",\n    \"id\": \"k\",\n    \"i̇\": \"u\",\n    \"k\": \"v\",\n    \"s\": \"w\",\n    \"ss\": \"x\",\n    \"type\": \"\",\n    \"σ\": \"z\"\n  }\n]\n",
       "stderr": ""
@@ -100,11 +100,11 @@
     "fold-sharp-s#read": {
       "key": "4692abf856860b43",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ff\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"i̇\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"u\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"v\"}]},\"s\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"w\"}]},\"ss\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"σ\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "fold-sharp-s#write:csljson": {
-      "key": "00075b136e786c85",
+      "key": "8dde07516635b365",
       "exit": 0,
       "stdout": "[\n  {\n    \"ff\": \"y\",\n    \"id\": \"k\",\n    \"i̇\": \"u\",\n    \"k\": \"v\",\n    \"s\": \"w\",\n    \"ss\": \"x\",\n    \"type\": \"\",\n    \"σ\": \"z\"\n  }\n]\n",
       "stderr": ""
@@ -118,11 +118,11 @@
     "note-brace#read": {
       "key": "22006c18c4c278f5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"tail\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"tail\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "note-brace#write:csljson": {
-      "key": "ed5d4e18a6fca2f0",
+      "key": "9ee8743a0424f608",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"note\": \"tail\",\n    \"title\": \"T\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -136,11 +136,11 @@
     "note-deep#read": {
       "key": "0d479012c7515602",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"x\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"x\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "note-deep#write:csljson": {
-      "key": "e45db964cf74cc8b",
+      "key": "4a89ab20e2534b6b",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"note\": \"x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -154,11 +154,11 @@
     "note-names#read": {
       "key": "531d24ec0e47c335",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"C\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"C\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "note-names#write:csljson": {
-      "key": "e6c69267cdcae07d",
+      "key": "998348275c35443d",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"C\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -172,11 +172,11 @@
     "note-nested#read": {
       "key": "9dd2c374e472e748",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"x\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"x\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "note-nested#write:csljson": {
-      "key": "e45db964cf74cc8b",
+      "key": "4a89ab20e2534b6b",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"note\": \"x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -190,11 +190,11 @@
     "note-unclosed#read": {
       "key": "7df9d0480d017718",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"{:note:note: x\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"note\":{\"t\":\"MetaString\",\"c\":\"{:note:note: x\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "note-unclosed#write:csljson": {
-      "key": "01ad8b42790431eb",
+      "key": "ba1b1af3047526eb",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"note\": \"{:note:note: x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -208,11 +208,11 @@
     "number-flag-00#read": {
       "key": "c7ce1cdb6d93193a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-00#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -226,11 +226,11 @@
     "number-flag-01#read": {
       "key": "14b4bb376851fabc",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-01#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -244,11 +244,11 @@
     "number-flag-02#read": {
       "key": "3a02fe09c16f5c51",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-02#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -262,11 +262,11 @@
     "number-flag-03#read": {
       "key": "c780b06bb37f4884",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-03#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -280,11 +280,11 @@
     "number-flag-04#read": {
       "key": "5aa44c0a23dc8e48",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-04#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -298,11 +298,11 @@
     "number-flag-05#read": {
       "key": "2fbe56fc5d81afa0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-05#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -316,11 +316,11 @@
     "number-flag-06#read": {
       "key": "660c2104478a8e0d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-06#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -334,11 +334,11 @@
     "number-flag-07#read": {
       "key": "5c47e4f41d806bca",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-07#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -352,11 +352,11 @@
     "number-flag-08#read": {
       "key": "60bc6e539d69ac3b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-08#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -370,11 +370,11 @@
     "number-flag-09#read": {
       "key": "5081aa573d5918ee",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-09#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -388,11 +388,11 @@
     "number-flag-10#read": {
       "key": "7366de4a942623aa",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-10#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -406,11 +406,11 @@
     "number-flag-11#read": {
       "key": "640227739ec3852f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-11#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -424,11 +424,11 @@
     "number-flag-12#read": {
       "key": "68a4baabc804d953",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-12#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -442,11 +442,11 @@
     "number-flag-13#read": {
       "key": "40611b963c84b3c5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-flag-13#write:csljson": {
-      "key": "c965a6f3ae0219c2",
+      "key": "a53bc3a39fd34482",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -472,11 +472,11 @@
     "number-id-01#read": {
       "key": "2b9ae4e1c55f61dc",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"9007199254740993\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"9007199254740993\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-id-01#write:csljson": {
-      "key": "ef79861bcc7c1b88",
+      "key": "8783669f44f6fc88",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"9007199254740993\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -526,11 +526,11 @@
     "number-id-05#read": {
       "key": "14d45c241d917148",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"-9223372036854775808\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"-9223372036854775808\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-id-05#write:csljson": {
-      "key": "33a4df385756f774",
+      "key": "75e32f665fd19a6c",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"-9223372036854775808\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -580,11 +580,11 @@
     "number-id-09#read": {
       "key": "527d1831e87ab0ee",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"1000\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"1000\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-id-09#write:csljson": {
-      "key": "5bd96964b5d0f295",
+      "key": "88ff4d01e2f5b15d",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"1000\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -598,11 +598,11 @@
     "number-id-10#read": {
       "key": "f6cf76a5b54e8b92",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"1000\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"1000\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-id-10#write:csljson": {
-      "key": "5bd96964b5d0f295",
+      "key": "88ff4d01e2f5b15d",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"1000\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -616,11 +616,11 @@
     "number-id-11#read": {
       "key": "bf21d7d27dd7cb4b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"0\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"0\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-id-11#write:csljson": {
-      "key": "66c7a5f7907720b7",
+      "key": "c596f6a405122c37",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"0\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -670,11 +670,11 @@
     "number-volume-01#read": {
       "key": "b4693a08e1896220",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"9007199254740993\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"9007199254740993\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-volume-01#write:csljson": {
-      "key": "3c23fa5d65ec6f30",
+      "key": "9bd86caba7163a48",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"type\": \"\",\n    \"volume\": \"9007199254740993\"\n  }\n]\n",
       "stderr": ""
@@ -724,11 +724,11 @@
     "number-volume-05#read": {
       "key": "4175a4673c47e4a4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"-9223372036854775808\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"-9223372036854775808\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-volume-05#write:csljson": {
-      "key": "2f63942fa5fe0134",
+      "key": "9c462e7581e3c0f4",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"type\": \"\",\n    \"volume\": \"-9223372036854775808\"\n  }\n]\n",
       "stderr": ""
@@ -778,11 +778,11 @@
     "number-volume-09#read": {
       "key": "599fff1bf7658cfa",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"1000\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"1000\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-volume-09#write:csljson": {
-      "key": "723216868c53c6ab",
+      "key": "9381cf2d573d2d2b",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"type\": \"\",\n    \"volume\": \"1000\"\n  }\n]\n",
       "stderr": ""
@@ -796,11 +796,11 @@
     "number-volume-10#read": {
       "key": "6a7cec713ad22e86",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"1000\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"1000\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-volume-10#write:csljson": {
-      "key": "723216868c53c6ab",
+      "key": "9381cf2d573d2d2b",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"type\": \"\",\n    \"volume\": \"1000\"\n  }\n]\n",
       "stderr": ""
@@ -814,11 +814,11 @@
     "number-volume-11#read": {
       "key": "090db730d4fd870b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"0\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"0\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "number-volume-11#write:csljson": {
-      "key": "9ea0c69b433f5af5",
+      "key": "3808fb4d673e242d",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"type\": \"\",\n    \"volume\": \"0\"\n  }\n]\n",
       "stderr": ""
@@ -856,11 +856,11 @@
     "quote-one-family#read": {
       "key": "99d43b708a731bb6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "quote-one-family#write:csljson": {
-      "key": "c79657a6e74e41cf",
+      "key": "efa75df51721b00f",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -874,11 +874,11 @@
     "quote-one-given#read": {
       "key": "e107d09930e2a124",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "quote-one-given#write:csljson": {
-      "key": "ff4d2a354975ab79",
+      "key": "900a00abde023439",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"given\": \"\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -892,11 +892,11 @@
     "quote-two#read": {
       "key": "eaa8e6c3283aef47",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"x\"},\"given\":{\"t\":\"MetaString\",\"c\":\"\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"x\"},\"given\":{\"t\":\"MetaString\",\"c\":\"\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "quote-two#write:csljson": {
-      "key": "98525bdacaa14201",
+      "key": "67fca76584c201b1",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"x\",\n        \"given\": \"\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -910,11 +910,11 @@
     "trim-cheater-0#read": {
       "key": "220cd306f2697783",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\" F \"},\"given\":{\"t\":\"MetaString\",\"c\":\" G \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\" F \"},\"given\":{\"t\":\"MetaString\",\"c\":\" G \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-0#write:csljson": {
-      "key": "8b8c331b10c5576f",
+      "key": "497f3da5acb19e6f",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \" F \",\n        \"given\": \" G \"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -928,11 +928,11 @@
     "trim-cheater-1#read": {
       "key": "fafbccc20d5e085f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\" F \"},\"given\":{\"t\":\"MetaString\",\"c\":\" G \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\" F \"},\"given\":{\"t\":\"MetaString\",\"c\":\" G \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-1#write:csljson": {
-      "key": "ef3060a047f43d93",
+      "key": "ad236b2ae3e08493",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \" F \",\n        \"given\": \" G \"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -946,11 +946,11 @@
     "trim-cheater-2#read": {
       "key": "ca870c0f69881fb5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-2#write:csljson": {
-      "key": "21bc2c86fd1841e5",
+      "key": "75e3dfaca3674a8d",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -964,11 +964,11 @@
     "trim-cheater-3#read": {
       "key": "bc85e6fe21dc9fc1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-3#write:csljson": {
-      "key": "96327e8b6e49b8fd",
+      "key": "0c5f4b3a3371ad45",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -982,11 +982,11 @@
     "trim-cheater-4#read": {
       "key": "fd117430e95f557f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-4#write:csljson": {
-      "key": "96327e8b6e49b8fd",
+      "key": "0c5f4b3a3371ad45",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1000,11 +1000,11 @@
     "trim-cheater-5#read": {
       "key": "adbccb8067c85ea3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"​F​\"},\"given\":{\"t\":\"MetaString\",\"c\":\"​G​\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"​F​\"},\"given\":{\"t\":\"MetaString\",\"c\":\"​G​\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-5#write:csljson": {
-      "key": "cab15bf5f83edeef",
+      "key": "88a46680942b25ef",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"​F​\",\n        \"given\": \"​G​\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1018,11 +1018,11 @@
     "trim-cheater-6#read": {
       "key": "b0a624f8cccb3e8d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-cheater-6#write:csljson": {
-      "key": "96327e8b6e49b8fd",
+      "key": "0c5f4b3a3371ad45",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1036,11 +1036,11 @@
     "trim-note-0#read": {
       "key": "eb76cb5790017c5b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\" x \"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\" x \"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-0#write:csljson": {
-      "key": "68457c97c97f06e6",
+      "key": "4f57456284f3969e",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \" x \",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1054,11 +1054,11 @@
     "trim-note-1#read": {
       "key": "bc993a0d9190d0ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\" x \"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\" x \"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-1#write:csljson": {
-      "key": "1d8828cefe4e5626",
+      "key": "5e1b5fc6af6e129e",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \" x \",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1072,11 +1072,11 @@
     "trim-note-2#read": {
       "key": "d6afc3c099b7285f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-2#write:csljson": {
-      "key": "5a8409c5ff961c46",
+      "key": "34a544100219dd06",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \"x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1090,11 +1090,11 @@
     "trim-note-3#read": {
       "key": "f1f616d4deb00765",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-3#write:csljson": {
-      "key": "1a733984b0cb3108",
+      "key": "a6e10ce3e4018b90",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \"x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1108,11 +1108,11 @@
     "trim-note-4#read": {
       "key": "0a7c7ecf789694fb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-4#write:csljson": {
-      "key": "1a733984b0cb3108",
+      "key": "a6e10ce3e4018b90",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \"x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1126,11 +1126,11 @@
     "trim-note-5#read": {
       "key": "4bd840545b6959ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"​x​\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"​x​\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-5#write:csljson": {
-      "key": "8a30670190c665f6",
+      "key": "fd5599277ef8adae",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \"​x​\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1144,11 +1144,11 @@
     "trim-note-6#read": {
       "key": "bec3354926ef9fbd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-note-6#write:csljson": {
-      "key": "1a733984b0cb3108",
+      "key": "a6e10ce3e4018b90",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"title\": \"x\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1162,11 +1162,11 @@
     "trim-raw-0#read": {
       "key": "9a191c065ba58d75",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\" 2001 / 2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\" 2001 / 2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-0#write:csljson": {
-      "key": "3ce29e80ca8697a5",
+      "key": "b3817c7d23794cbd",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": []\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1180,11 +1180,11 @@
     "trim-raw-1#read": {
       "key": "fd27f67b56d25d94",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\" 2001 / 2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\" 2001 / 2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-1#write:csljson": {
-      "key": "3672eb45adcf04f4",
+      "key": "2b6b8933e50369cc",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": []\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1198,11 +1198,11 @@
     "trim-raw-2#read": {
       "key": "a238fe0e377c8283",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-2#write:csljson": {
-      "key": "b1c8864ea29bccb5",
+      "key": "6da57171c0a5aad5",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": []\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1216,11 +1216,11 @@
     "trim-raw-3#read": {
       "key": "5dd585dcdf2f79a8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-3#write:csljson": {
-      "key": "77cc724125a4a0ee",
+      "key": "3f55b506405c4a76",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": [\n        [\n          2001\n        ],\n        [\n          2002\n        ]\n      ]\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1234,11 +1234,11 @@
     "trim-raw-4#read": {
       "key": "1d386edbebb89a74",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-4#write:csljson": {
-      "key": "77cc724125a4a0ee",
+      "key": "3f55b506405c4a76",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": [\n        [\n          2001\n        ],\n        [\n          2002\n        ]\n      ]\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1252,11 +1252,11 @@
     "trim-raw-5#read": {
       "key": "32b441e5a991945a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"​2001​/​2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"​2001​/​2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-5#write:csljson": {
-      "key": "2eded6c2e8493e6a",
+      "key": "18612b314dfa0ee2",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": []\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1270,11 +1270,11 @@
     "trim-raw-6#read": {
       "key": "c5403e0e3d3ddce6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001/2002\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-raw-6#write:csljson": {
-      "key": "77cc724125a4a0ee",
+      "key": "3f55b506405c4a76",
       "exit": 0,
       "stdout": "[\n  {\n    \"id\": \"k\",\n    \"issued\": {\n      \"date-parts\": [\n        [\n          2001\n        ],\n        [\n          2002\n        ]\n      ]\n    },\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1288,11 +1288,11 @@
     "trim-suffix-0#read": {
       "key": "21db7a27ad9ed5d9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G, Jr. \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G, Jr. \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-0#write:csljson": {
-      "key": "5c393cca9c524449",
+      "key": "783fac77915d7181",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G, Jr. \"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1306,11 +1306,11 @@
     "trim-suffix-1#read": {
       "key": "9fc63670d0f32259",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G, Jr. \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G, Jr. \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-1#write:csljson": {
-      "key": "9c538f256fcefe49",
+      "key": "8fa85d2d6a0e38c1",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G, Jr. \"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1324,11 +1324,11 @@
     "trim-suffix-2#read": {
       "key": "b9c084910a874dd9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,Jr.\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,Jr.\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-2#write:csljson": {
-      "key": "93d87ec5a7247ca5",
+      "key": "463bda9b913e157d",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G,Jr.\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1342,11 +1342,11 @@
     "trim-suffix-3#read": {
       "key": "6c95c0d948bcfa57",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G, Jr. \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G, Jr. \"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-3#write:csljson": {
-      "key": "56a9c6b36c1550f7",
+      "key": "e342407f43e69c2f",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G, Jr. \"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1360,11 +1360,11 @@
     "trim-suffix-4#read": {
       "key": "03850f8246559559",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,　Jr.　\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,　Jr.　\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-4#write:csljson": {
-      "key": "37c79743b70384c9",
+      "key": "186fbbb12f15e9a1",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G,　Jr.　\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1378,11 +1378,11 @@
     "trim-suffix-5#read": {
       "key": "193622ac8f4324f1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,​Jr.​\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,​Jr.​\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-5#write:csljson": {
-      "key": "21bdf4422e604eb9",
+      "key": "e2d4d7dfd3809f31",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G,​Jr.​\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""
@@ -1396,11 +1396,11 @@
     "trim-suffix-6#read": {
       "key": "0c4430a3b908162f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,\\tJr.\\t\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"F\"},\"given\":{\"t\":\"MetaString\",\"c\":\"G,\\tJr.\\t\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"k\"},\"type\":{\"t\":\"MetaString\",\"c\":\"\"}}}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "trim-suffix-6#write:csljson": {
-      "key": "2a201982934ba0f3",
+      "key": "effd460fda69580b",
       "exit": 0,
       "stdout": "[\n  {\n    \"author\": [\n      {\n        \"family\": \"F\",\n        \"given\": \"G,\\tJr.\\t\"\n      }\n    ],\n    \"id\": \"k\",\n    \"type\": \"\"\n  }\n]\n",
       "stderr": ""

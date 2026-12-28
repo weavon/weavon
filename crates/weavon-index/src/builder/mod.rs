@@ -1,14 +1,16 @@
 mod encode;
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::ops::{Index, IndexMut, Range};
+use std::sync::Arc;
 
+use weavon_ast::SortCold as _;
 use weavon_core::shared::{FastHashMap, sha256};
 
 use crate::analyze::Analyzer;
 use crate::document::{BlockKind, Corpus, DocPath, DocumentText, FileStamp, SourceDocument};
 use crate::entity::{Entity, extract};
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::fold::fold;
 use crate::index::CorpusIndex;
 use crate::limits::{IndexConfig, Interrupt, check_limit};
@@ -83,13 +85,14 @@ pub(crate) struct AnalyzedDoc {
     pub(crate) content_hash: [u8; 32],
     pub(crate) format: String,
     pub(crate) title: String,
+    pub(crate) ids: String,
     pub(crate) blocks: Vec<StoredBlock>,
-    pub(crate) terms: Vec<(Box<str>, FieldTf)>,
+    pub(crate) terms: Vec<(Arc<str>, FieldTf)>,
     pub(crate) tokens: u32,
     pub(crate) entities: Vec<StoredEntity>,
 }
 
-/// The editable form of an index. It holds analyzed documents in path order.
+/// The editable form of an index. It holds analyzed documents.
 ///
 /// [`IndexBuilder::encode`] writes the index file, and
 /// [`IndexBuilder::build`] opens it. Both give the same bytes for the same
@@ -97,22 +100,28 @@ pub(crate) struct AnalyzedDoc {
 pub struct IndexBuilder {
     config: IndexConfig,
     analyzer: Analyzer,
-    docs: BTreeMap<DocPath, AnalyzedDoc>,
+    docs: Vec<(DocPath, AnalyzedDoc)>,
+    places: HashMap<String, usize>,
     entities: u64,
 }
 
 impl IndexBuilder {
     /// Returns a builder with no documents.
     pub fn new(config: IndexConfig) -> Self {
-        IndexBuilder::with_docs(config, BTreeMap::new())
+        IndexBuilder::with_docs(config, Vec::new())
     }
 
-    pub(crate) fn with_docs(config: IndexConfig, docs: BTreeMap<DocPath, AnalyzedDoc>) -> Self {
+    pub(crate) fn with_docs(config: IndexConfig, docs: Vec<(DocPath, AnalyzedDoc)>) -> Self {
+        let mut places = HashMap::new();
+        for (place, (path, _)) in docs.iter().enumerate() {
+            places.insert(path.as_str().to_owned(), place);
+        }
         IndexBuilder {
             analyzer: Analyzer::new(&config),
             config,
-            entities: docs.values().map(|doc| doc.entities.len() as u64).sum(),
+            entities: docs.iter().map(|(_, doc)| doc.entities.len() as u64).sum(),
             docs,
+            places,
         }
     }
 
@@ -141,9 +150,13 @@ impl IndexBuilder {
 
     /// Removes the document `path`. Returns `true` when it was there.
     pub fn remove(&mut self, path: &DocPath) -> bool {
-        let Some(doc) = self.docs.remove(path) else {
+        let Some(place) = self.places.remove(path.as_str()) else {
             return false;
         };
+        let (_, doc) = self.docs.swap_remove(place);
+        if let Some((moved, _)) = self.docs.get(place) {
+            self.places.insert(moved.as_str().to_owned(), place);
+        }
         self.entities -= doc.entities.len() as u64;
         true
     }
@@ -165,10 +178,10 @@ impl IndexBuilder {
         corpus: &mut dyn Corpus,
         interrupt: &Interrupt,
     ) -> Result<UpdateStats, IndexError> {
-        interrupt.check()?;
+        interrupt.poll()?;
         let limits = self.config.limits.clone();
         let mut entries = corpus.list()?;
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
         if let Some(pair) = entries.windows(2).find(|pair| pair[0].path == pair[1].path) {
             return Err(IndexError::DuplicatePath(pair[0].path.to_string()));
         }
@@ -178,25 +191,23 @@ impl IndexBuilder {
             u64::from(limits.max_documents),
         )?;
         let mut stats = UpdateStats::default();
-        let before = self.docs.len();
-        let mut listed = entries.iter().map(|entry| &entry.path).peekable();
-        let entities = &mut self.entities;
-        self.docs.retain(|path, doc| {
-            while listed.next_if(|listed| *listed < path).is_some() {}
-            let kept = listed.next_if(|listed| *listed == path).is_some();
-            if !kept {
-                *entities -= doc.entities.len() as u64;
-            }
-            kept
-        });
-        stats.removed = (before - self.docs.len()) as u32;
-        for entry in entries {
-            interrupt.check()?;
-            if self
-                .docs
-                .get(&entry.path)
-                .is_some_and(|doc| doc.stamp == entry.stamp)
+        let mut gone = Vec::new();
+        for (path, _) in &self.docs {
+            if entries
+                .binary_search_by(|entry| entry.path.cmp(path))
+                .is_err()
             {
+                gone.push(path.clone());
+            }
+        }
+        for path in &gone {
+            self.remove(path);
+        }
+        stats.removed = gone.len() as u32;
+        for entry in entries {
+            interrupt.poll()?;
+            let place = self.places.get(entry.path.as_str()).copied();
+            if place.is_some_and(|place| self.docs[place].1.stamp == entry.stamp) {
                 stats.unchanged += 1;
                 continue;
             }
@@ -207,7 +218,7 @@ impl IndexBuilder {
                 limits.max_document_bytes,
             )?;
             let content_hash = sha256(&bytes);
-            if let Some(doc) = self.docs.get_mut(&entry.path)
+            if let Some((_, doc)) = place.and_then(|place| self.docs.get_mut(place))
                 && doc.content_hash == content_hash
             {
                 doc.stamp = entry.stamp;
@@ -237,12 +248,12 @@ impl IndexBuilder {
     /// [`IndexError::LimitExceeded`] when the index has more terms, postings
     /// or entities than the limits permit, or the interrupt.
     pub fn encode(&self, interrupt: &Interrupt) -> Result<Vec<u8>, IndexError> {
-        encode::encode(
+        Ok(encode::encode(
             &self.docs,
             &self.analyzer.segmenter_id(),
             &self.config.limits,
             interrupt,
-        )
+        )?)
     }
 
     /// Writes the index file and opens it.
@@ -254,26 +265,34 @@ impl IndexBuilder {
         CorpusIndex::open(&self.encode(interrupt)?, &self.config, interrupt)
     }
 
-    fn put(&mut self, document: SourceDocument, interrupt: &Interrupt) -> Result<bool, IndexError> {
+    fn put(&mut self, document: SourceDocument, interrupt: &Interrupt) -> Result<bool> {
         let SourceDocument {
             path,
             stamp,
             content_hash,
             text,
         } = document;
-        let replaced = self.docs.get(&path).map(|doc| doc.entities.len() as u64);
-        if replaced.is_none() {
+        let place = self.places.get(path.as_str()).copied();
+        if place.is_none() {
             check_limit(
                 "max_documents",
                 self.docs.len() as u64 + 1,
                 u64::from(self.config.limits.max_documents),
             )?;
         }
-        let others = self.entities - replaced.unwrap_or(0);
+        let replaced = place.map_or(0, |place| self.docs[place].1.entities.len() as u64);
+        let others = self.entities - replaced;
         let analyzed = self.analyze(stamp, content_hash, text, others, interrupt)?;
         self.entities = others + analyzed.entities.len() as u64;
-        self.docs.insert(path, analyzed);
-        Ok(replaced.is_some())
+        match place {
+            Some(place) => self.docs[place].1 = analyzed,
+            None => {
+                self.places
+                    .insert(path.as_str().to_owned(), self.docs.len());
+                self.docs.push((path, analyzed));
+            }
+        }
+        Ok(place.is_some())
     }
 
     fn analyze(
@@ -283,7 +302,7 @@ impl IndexBuilder {
         text: DocumentText,
         entities_before: u64,
         interrupt: &Interrupt,
-    ) -> Result<AnalyzedDoc, IndexError> {
+    ) -> Result<AnalyzedDoc> {
         let limits = &self.config.limits;
         check_limit("max_text_bytes", text.text_bytes(), limits.max_text_bytes)?;
         check_limit(
@@ -300,7 +319,8 @@ impl IndexBuilder {
             return Err(IndexError::InvalidSourceSpan {
                 start: span.start,
                 end: span.end,
-            });
+            }
+            .into());
         }
         let mut counts: FastHashMap<String, FieldTf> = FastHashMap::default();
         let mut tokens = 0u64;
@@ -320,7 +340,7 @@ impl IndexBuilder {
         };
         add(&text.title, BlockKind::Title);
         for block in &text.blocks {
-            interrupt.check()?;
+            interrupt.poll()?;
             add(&block.text, block.kind);
         }
         let tokens = u32::try_from(tokens).map_err(|_| IndexError::LimitExceeded {
@@ -328,11 +348,11 @@ impl IndexBuilder {
             value: text.text_bytes(),
             max: limits.max_text_bytes,
         })?;
-        let mut terms: Vec<(Box<str>, FieldTf)> = counts
+        let mut terms: Vec<(Arc<str>, FieldTf)> = counts
             .into_iter()
-            .map(|(term, tf)| (term.into_boxed_str(), tf))
+            .map(|(term, tf)| (term.into(), tf))
             .collect();
-        terms.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        terms.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let max_entities = u64::from(limits.max_entities);
         let mut entities = Vec::new();
         for (index, block) in text.blocks.iter().enumerate() {
@@ -351,6 +371,7 @@ impl IndexBuilder {
             content_hash,
             format: text.format,
             title: text.title,
+            ids: text.ids,
             blocks: text
                 .blocks
                 .into_iter()

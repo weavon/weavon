@@ -1,6 +1,7 @@
 //! Cold block rules and `ColdHooks` wiring for `weavon-markdown-core`.
 
 mod cold_blocks;
+mod cold_refs;
 mod html;
 mod html_containers;
 mod raw_ends;
@@ -18,29 +19,30 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, Text};
 use weavon_core::{Extension, Extensions, LogMessage, ReaderOptions, Result};
 
-use crate::inline::FastHashMap;
+use crate::inline::{AbbreviationEnds, FastHashMap};
 use crate::tokens::{TokenIndex, TokenRules, View};
 
 /// Cold-only parser state stored inside `Parser::cold_state`.
 pub(crate) struct ColdState {
     pub(crate) yaml_resolve: weavon_yaml::ResolveOptions,
     pub(crate) div_close: FastHashMap<(usize, usize), (Option<usize>, usize)>,
-    pub(crate) html_close: FastHashMap<HtmlOpener, (Option<HtmlCloser>, usize)>,
+    pub(crate) html_close: FastHashMap<HtmlOpener, (Option<HtmlCloser>, usize, usize)>,
     pub(crate) raw_ends: RawEnds,
-    pub(crate) kept_sources: Vec<Rc<str>>,
+    pub(crate) kept_sources: Vec<Arc<str>>,
     pub(crate) no_raw_end: FastHashMap<(usize, usize, bool), (usize, usize)>,
     pub(crate) no_marker_below: FastHashMap<(usize, usize, Text), (usize, usize)>,
-    pub(crate) macros: weavon_latex_reader::Macros,
-    pub(crate) graphicspath_texts: Vec<Text>,
+    pub(crate) macros: Option<weavon_latex_reader::Macros>,
+    pub(crate) macro_limits: weavon_core::Limits,
     pub(crate) spans: Option<spans::SpanState>,
 }
 
 impl ColdState {
-    fn new(options: &ReaderOptions) -> Self {
+    fn new(options: &ReaderOptions, macro_limits: weavon_core::Limits) -> Self {
         Self {
             yaml_resolve: weavon_yaml::ResolveOptions {
                 preserve_scalar_lexemes: options.preserve_yaml_types,
@@ -51,10 +53,31 @@ impl ColdState {
             kept_sources: Vec::new(),
             no_raw_end: FastHashMap::default(),
             no_marker_below: FastHashMap::default(),
-            macros: weavon_latex_reader::Macros::default(),
-            graphicspath_texts: Vec::new(),
+            macros: None,
+            macro_limits,
             spans: None,
         }
+    }
+
+    fn reset(&mut self) {
+        if !self.div_close.is_empty() {
+            self.div_close.clear();
+        }
+        if !self.html_close.is_empty() {
+            self.html_close.clear();
+        }
+        self.raw_ends.clear();
+        if !self.kept_sources.is_empty() {
+            self.kept_sources.clear();
+        }
+        if !self.no_raw_end.is_empty() {
+            self.no_raw_end.clear();
+        }
+        if !self.no_marker_below.is_empty() {
+            self.no_marker_below.clear();
+        }
+        self.macros = None;
+        self.spans = None;
     }
 }
 
@@ -117,14 +140,47 @@ impl ColdRef<'_> {
 }
 
 /// Constructs a `Parser` wired with cold hooks from `weavon-markdown`.
-pub(crate) fn new_parser(options: &ReaderOptions, source: &str, max_depth: usize) -> Parser {
+#[cfg(test)]
+pub(crate) fn new_parser(
+    options: &ReaderOptions,
+    abbreviation_ends: Arc<AbbreviationEnds>,
+    source: &str,
+    max_depth: usize,
+) -> Parser {
     Parser::new(
         options,
+        abbreviation_ends,
         source,
         max_depth,
         &COLD_HOOKS,
-        Box::new(ColdState::new(options)),
+        Box::new(ColdState::new(options, weavon_core::Limits::default())),
     )
+}
+
+/// Constructs a `Parser` reusing precomputed byte-class tables and macro limits.
+pub(crate) fn new_parser_with_tables(
+    options: &ReaderOptions,
+    tables: ([u8; 256], [u8; 256]),
+    abbreviation_ends: Arc<AbbreviationEnds>,
+    source: &str,
+    max_depth: usize,
+    macro_limits: weavon_core::Limits,
+) -> Parser {
+    Parser::new_with_tables(
+        options,
+        tables,
+        abbreviation_ends,
+        source,
+        max_depth,
+        &COLD_HOOKS,
+        Box::new(ColdState::new(options, macro_limits)),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn test_parser(options: &ReaderOptions) -> Parser {
+    let ends = AbbreviationEnds::new(&options.abbreviations);
+    new_parser(options, Arc::new(ends), "", 128)
 }
 
 fn hook_yaml_block(p: &mut Parser, lines: &[Ln]) -> Result<Option<usize>> {
@@ -187,8 +243,12 @@ fn hook_open_raw_end(
     Cold(p).open_raw_end(lines, range, after, fences)
 }
 
-fn hook_inline_block_tag(p: &Parser, text: &str) -> Option<usize> {
-    ColdRef(p).inline_block_tag(text)
+fn hook_inline_block_tag(p: &mut Parser, text: &str, from: usize) -> Option<usize> {
+    Cold(p).inline_block_tag(text, from)
+}
+
+fn hook_line_cut(p: &mut Parser, text: &str) -> Option<usize> {
+    Cold(p).line_cut(text)
 }
 
 fn hook_define_macros(p: &mut Parser, text: &str) {
@@ -238,7 +298,7 @@ fn hook_inline_critic(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline
     crate::inline::ColdInl(inl).critic(out)
 }
 
-fn hook_span_init(p: &mut Parser, src: Rc<str>) {
+fn hook_span_init(p: &mut Parser, src: Arc<str>) {
     Cold(p).cold_state_mut().spans = Some(spans::SpanState::new(src));
 }
 
@@ -252,7 +312,7 @@ fn hook_span_before_block(
     p: &Parser,
     out: &[Block],
     line: &Ln,
-) -> Option<(usize, weavon_core::spans::RecorderMark, Option<usize>)> {
+) -> Option<(usize, weavon_core::RecorderMark, Option<usize>)> {
     ColdRef(p)
         .cold_state()
         .spans
@@ -266,7 +326,7 @@ fn hook_span_record_block(
     lines: &[Ln],
     out: &[Block],
     count: usize,
-    mark: weavon_core::spans::RecorderMark,
+    mark: weavon_core::RecorderMark,
     start: Option<usize>,
 ) {
     let mut cold = Cold(p);
@@ -326,6 +386,10 @@ fn hook_take_span_recorder(p: &mut Parser) -> Option<weavon_core::SpanRecorder> 
         .spans
         .take()
         .map(spans::SpanState::finish)
+}
+
+fn hook_reset_cold_state(p: &mut Parser) {
+    Cold(p).cold_state_mut().reset();
 }
 
 fn hook_inline_caret(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline>) -> bool {
@@ -390,6 +454,83 @@ fn hook_abbreviation(p: &mut Parser, lines: &[Ln]) -> Option<usize> {
     Cold(p).abbreviation(lines)
 }
 
+fn hook_finish_cold(p: &mut Parser, doc: &mut weavon_ast::Pandoc) {
+    Cold(p).finish_cold(doc);
+}
+fn hook_reference(p: &mut Parser, lines: &[Ln]) -> Option<usize> {
+    Cold(p).reference(lines)
+}
+fn hook_note_definition(p: &mut Parser, lines: &[Ln]) -> Result<Option<usize>> {
+    Cold(p).note_definition(lines)
+}
+fn hook_sort_log(p: &mut Parser) {
+    Cold(p).sort_log();
+}
+fn hook_split_pipes_slow(
+    p: &mut Parser,
+    line: &str,
+    extensions: Extensions,
+    out: &mut crate::tables::SmallBuf<(usize, usize)>,
+) -> bool {
+    crate::tables::split_pipes_slow(line, extensions, p, out)
+}
+fn hook_join_pipe_pi<'a>(
+    p: &mut Parser,
+    line: &str,
+    next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+    scanned_pi_end: &mut bool,
+) -> crate::tables::PipePiJoin {
+    crate::tables::join_pipe_pi(line, next_line, scanned_pi_end, p)
+}
+fn hook_inline_angle(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline>) -> bool {
+    crate::inline::ColdInl(inl).angle(out)
+}
+fn hook_inline_bracketed_span(
+    inl: &mut crate::inline::Inl<'_, '_>,
+    attr: Attr,
+    range: Range<usize>,
+) -> Inline {
+    crate::inline::ColdInl(inl).bracketed_span(attr, range)
+}
+fn hook_inline_fill_brackets(inl: &mut crate::inline::Inl<'_, '_>) {
+    crate::inline::ColdInl(inl).fill_brackets();
+}
+fn hook_new_token_index() -> Box<dyn std::any::Any> {
+    Box::new(TokenIndex::default())
+}
+fn hook_new_bracket_regions() -> Box<dyn std::any::Any> {
+    Box::new(Vec::<crate::tokens::BracketRegion>::new())
+}
+fn hook_token_frontier(idx: &dyn std::any::Any) -> usize {
+    let Some(ti) = idx.downcast_ref::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.frontier()
+}
+fn hook_token_reach(
+    idx: &mut dyn std::any::Any,
+    view: View<'_>,
+    line: usize,
+    rules: TokenRules,
+) -> usize {
+    let Some(ti) = idx.downcast_mut::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.reach(view, line, rules)
+}
+fn hook_token_read_through(idx: &mut dyn std::any::Any, view: View<'_>, line: usize) {
+    let Some(ti) = idx.downcast_mut::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.read_through(view, line);
+}
+fn hook_token_skip_to(idx: &mut dyn std::any::Any, view: View<'_>, line: usize) {
+    let Some(ti) = idx.downcast_mut::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.skip_to(view, line);
+}
+
 pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     yaml_block: hook_yaml_block,
     html_block: hook_html_block,
@@ -403,6 +544,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     open_tex_end: hook_open_tex_end,
     open_raw_end: hook_open_raw_end,
     inline_block_tag: hook_inline_block_tag,
+    line_cut: hook_line_cut,
     try_cold_table: crate::tables::try_cold_table,
     define_macros: hook_define_macros,
     expand_math: hook_expand_math,
@@ -415,7 +557,24 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     ends_inline_text: hook_ends_inline_text,
     checks_nesting,
     tex_text_env_end: hook_tex_text_env_end,
-    anchor_block_refs: crate::native::anchor_block_refs,
+    finish_cold: hook_finish_cold,
+    reference: hook_reference,
+    note_definition: hook_note_definition,
+    mmd_header_attr: cold_refs::mmd_header_attr,
+    implicit_figure: cold_refs::implicit_figure,
+    sort_log: hook_sort_log,
+    split_pipes_slow: hook_split_pipes_slow,
+    join_pipe_pi: hook_join_pipe_pi,
+    inline_angle: hook_inline_angle,
+    inline_bracketed_span: hook_inline_bracketed_span,
+    inline_fill_brackets: hook_inline_fill_brackets,
+    new_token_index: hook_new_token_index,
+    new_bracket_regions: hook_new_bracket_regions,
+    token_frontier: hook_token_frontier,
+    token_reach: hook_token_reach,
+    token_read_through: hook_token_read_through,
+    token_skip_to: hook_token_skip_to,
+    bracket_spans_at: crate::tokens::bracket_spans_at,
     callout_header: crate::native::callout_header,
     inline_embed: hook_inline_embed,
     inline_tag: hook_inline_tag,
@@ -449,4 +608,5 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     span_take_text: hook_span_take_text,
     span_add_inlines: hook_span_add_inlines,
     take_span_recorder: hook_take_span_recorder,
+    reset_cold_state: hook_reset_cold_state,
 };

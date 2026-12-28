@@ -1,17 +1,18 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
-use crate::objstm::{ObjStm, ObjStmCache};
-use crate::parser::{Parsed, parse_indirect};
+use crate::objstm::{Member, ObjStm, ObjStmCache};
+use crate::parser::{Parsed, check_object, parse_indirect};
 use crate::repair;
-use crate::stream;
-use crate::xref::{self, Chain, Revision, Version, XrefEntry, XrefKind};
+use crate::stream::{self, Codec, Step};
+use crate::syntax::ParsePolicy;
+use crate::xref::{self, Chain, Revision, Section, Version, XrefEntry, XrefKind};
 
 /// A PDF file that reads its objects from a [`ByteSource`] when a caller
 /// asks for them.
@@ -26,8 +27,15 @@ pub struct CosDoc<'s> {
     limits: CosLimits,
     version: Version,
     revisions: Vec<Revision>,
-    index: HashMap<u32, XrefEntry>,
+    index: CosMap<u32, XrefEntry>,
     cache: Mutex<ObjStmCache>,
+    decoded: Arc<Mutex<Decoded>>,
+}
+
+#[derive(Default)]
+struct Decoded {
+    total: u64,
+    counted_offsets: CosSet<u64>,
 }
 
 impl std::fmt::Debug for CosDoc<'_> {
@@ -47,7 +55,8 @@ impl<'s> CosDoc<'s> {
     /// When the cross-reference data is damaged, or the trailer names no
     /// catalog that the index finds, a repair scan reads the whole file
     /// for `N G obj` and `trailer` keywords. [`CosLimits::max_repair_len`]
-    /// limits it.
+    /// limits it. With [`ParsePolicy::Repair`], a file that is longer than
+    /// this limit opens also when its catalog is damaged.
     ///
     /// # Errors
     ///
@@ -57,22 +66,26 @@ impl<'s> CosDoc<'s> {
     /// passes a limit, and the errors of the source.
     pub fn open(source: &'s dyn ByteSource, limits: CosLimits) -> Result<Self> {
         limits.check()?;
-        let version = xref::find_header(source)?;
+        let version = xref::find_header(source, limits.policy)?;
         let repairable = source.len() <= limits.max_repair_len;
-        let chain = match xref::read_chain(source, &limits) {
+        let mut decoded = Decoded::default();
+        let chain = xref::read_chain(source, &limits, &mut decoded.total);
+        let decoded = Arc::new(Mutex::new(decoded));
+        let chain = match chain {
             Ok(chain) => chain,
             Err(CosError::Malformed { .. }) if repairable => {
-                return Self::repaired(source, limits, version);
+                return Self::repaired(source, limits, version, decoded);
             }
             Err(error) => return Err(error),
         };
-        let doc = Self::with_chain(source, limits, version, chain);
+        let doc = Self::with_chain(source, limits, version, chain, decoded);
         doc.refuse_encrypted()?;
         match doc.catalog() {
             Ok(_) => Ok(doc),
             Err(CosError::Malformed { .. }) if repairable => {
-                Self::repaired(source, doc.limits, version)
+                Self::repaired(source, doc.limits, version, doc.decoded)
             }
+            Err(CosError::Malformed { .. }) if doc.limits.policy == ParsePolicy::Repair => Ok(doc),
             Err(error) => Err(error),
         }
     }
@@ -82,6 +95,7 @@ impl<'s> CosDoc<'s> {
         limits: CosLimits,
         version: Version,
         chain: Chain,
+        decoded: Arc<Mutex<Decoded>>,
     ) -> Self {
         CosDoc {
             source,
@@ -90,10 +104,16 @@ impl<'s> CosDoc<'s> {
             revisions: chain.revisions,
             index: chain.index,
             cache: Mutex::new(ObjStmCache::default()),
+            decoded,
         }
     }
 
-    fn repaired(source: &'s dyn ByteSource, limits: CosLimits, version: Version) -> Result<Self> {
+    fn repaired(
+        source: &'s dyn ByteSource,
+        limits: CosLimits,
+        version: Version,
+        decoded: Arc<Mutex<Decoded>>,
+    ) -> Result<Self> {
         let scan = repair::scan(source, &limits)?;
         let revisions = vec![Revision {
             xref: XrefKind::Repaired,
@@ -107,9 +127,11 @@ impl<'s> CosDoc<'s> {
                 revisions,
                 index: scan.index,
             },
+            decoded,
         );
         let mut findings = repair::inspect(&doc)?;
-        doc.index.extend(std::mem::take(&mut findings.compressed));
+        doc.index
+            .extend(std::mem::take(&mut findings.compressed).into_vec());
         let size = doc.index.keys().max().map_or(0, |&num| i64::from(num) + 1);
         doc.revisions[0].trailer = repair::trailer(scan.trailer, findings, size)?;
         doc.refuse_encrypted()?;
@@ -118,10 +140,10 @@ impl<'s> CosDoc<'s> {
     }
 
     fn refuse_encrypted(&self) -> Result<()> {
-        match self.trailer().get(b"Encrypt") {
-            Some(_) => Err(CosError::Encrypted),
-            None => Ok(()),
+        if self.revisions.iter().any(|rev| encrypts(&rev.trailer)) {
+            return Err(CosError::Encrypted);
         }
+        Ok(())
     }
 
     pub(crate) fn catalog(&self) -> Result<Dict> {
@@ -187,7 +209,7 @@ impl<'s> CosDoc<'s> {
         self.index.get(&num).copied()
     }
 
-    pub(crate) fn index(&self) -> &HashMap<u32, XrefEntry> {
+    pub(crate) fn index(&self) -> &CosMap<u32, XrefEntry> {
         &self.index
     }
 
@@ -201,7 +223,7 @@ impl<'s> CosDoc<'s> {
 
     /// Returns the indirect object `r`. An object that the index does not
     /// hold, or holds with another generation, is null (ISO 32000-1,
-    /// 7.3.10).
+    /// 7.3.10). [`ParsePolicy::Repair`] does not compare the generations.
     ///
     /// # Errors
     ///
@@ -260,15 +282,26 @@ impl<'s> CosDoc<'s> {
     /// # Errors
     ///
     /// [`CosError::UnsupportedFilter`] for a filter other than
-    /// `FlateDecode`, `ASCIIHexDecode`, `ASCII85Decode` and
+    /// `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode` and
     /// `RunLengthDecode`, [`CosError::Limit`] when the decoded data passes
-    /// [`CosLimits::max_decoded_len`], and [`CosError::Malformed`] for
+    /// [`CosLimits::max_decoded_len`] or
+    /// [`CosLimits::max_total_decoded_len`], and [`CosError::Malformed`] for
     /// data that the filter cannot decode.
     pub fn decode_stream(&self, stream: &StreamRef) -> Result<Vec<u8>> {
         self.decode_in(stream, &mut Vec::new())
     }
 
     fn decode_in(&self, stream: &StreamRef, stack: &mut Vec<ObjRef>) -> Result<Vec<u8>> {
+        let steps = stream::without_codec(self.filters(stream, stack)?)?;
+        self.decode_steps(stream, &steps)
+    }
+
+    pub(crate) fn decode_to_codec(&self, stream: &StreamRef) -> Result<(Vec<u8>, Codec)> {
+        let (steps, codec) = self.filters(stream, &mut Vec::new())?;
+        Ok((self.decode_steps(stream, &steps)?, codec))
+    }
+
+    fn filters(&self, stream: &StreamRef, stack: &mut Vec<ObjRef>) -> Result<(Vec<Step>, Codec)> {
         let mut resolve = |object: &Object| match self.resolve_in(object, stack)?.1 {
             Indirect::Object(object) => Ok(object),
             Indirect::Stream(_) => Err(CosError::malformed(
@@ -276,14 +309,106 @@ impl<'s> CosDoc<'s> {
                 "a filter value is a stream",
             )),
         };
-        let chain = stream::filter_chain(&stream.dict, stream.data_offset, &mut resolve)?;
-        stream::decode_data(
-            self.source,
-            stream.data_offset,
-            stream.data_len,
-            &chain,
-            &self.limits,
-        )
+        stream::split_at_image_codec(&stream.dict, stream.data_offset, &mut resolve)
+    }
+
+    fn decode_steps(&self, stream: &StreamRef, steps: &[Step]) -> Result<Vec<u8>> {
+        let (offset, len) = (stream.data_offset, stream.data_len);
+        let decode =
+            |limits: &CosLimits| stream::decode_data(self.source, offset, len, steps, limits);
+        if steps.is_empty() && self.limits.policy == ParsePolicy::Strict {
+            return decode(&self.limits);
+        }
+        self.decode_counted(Some(offset), decode)
+    }
+
+    /// Returns the bytes that the filters of the cross-reference streams and
+    /// of the read streams gave. Each stream counts one time. With
+    /// [`ParsePolicy::Repair`], a stream without a filter also counts.
+    pub fn decoded_len(&self) -> u64 {
+        self.decoded().total
+    }
+
+    /// Lets the streams that are not decoded yet give at most `more` bytes
+    /// together. The call can lower [`CosLimits::max_total_decoded_len`] but
+    /// not raise it.
+    pub fn limit_decoded_len(&mut self, more: u64) {
+        let total = self.decoded_len().saturating_add(more);
+        self.limits.max_total_decoded_len = self.limits.max_total_decoded_len.min(total);
+    }
+
+    fn decoded(&self) -> MutexGuard<'_, Decoded> {
+        self.decoded.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns the bytes of object `num` in its object stream, or `None`
+    /// when the object is not in an object stream. The object starts at the
+    /// first byte, and other bytes can follow it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]
+    /// for the object stream.
+    pub fn compressed_bytes(&self, num: u32) -> Result<Option<impl AsRef<[u8]> + use<>>> {
+        let Some(&XrefEntry::Compressed { stream, index }) = self.index.get(&num) else {
+            return Ok(None);
+        };
+        let objstm = self.object_stream(stream, &mut vec![ObjRef::new(num, 0)])?;
+        let range = objstm.range(num, index)?;
+        Ok(Some(Member { objstm, range }))
+    }
+
+    pub(crate) fn decode_counted(
+        &self,
+        data_offset: Option<u64>,
+        decode: impl FnOnce(&CosLimits) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let is_counted = |decoded: &Decoded| {
+            data_offset.is_some_and(|offset| decoded.counted_offsets.contains(&offset))
+        };
+        let used = {
+            let decoded = self.decoded();
+            (!is_counted(&decoded)).then_some(decoded.total)
+        };
+        let Some(used) = used else {
+            return decode(&self.limits);
+        };
+        let data = self.limits.decode_after(used, decode)?;
+        let mut decoded = self.decoded();
+        if !is_counted(&decoded) {
+            let total = decoded.total + data.len() as u64;
+            if total > self.limits.max_total_decoded_len {
+                return Err(CosError::Limit(Limit::TotalDecodedLen));
+            }
+            decoded.total = total;
+            decoded.counted_offsets.extend(data_offset);
+        }
+        Ok(data)
+    }
+
+    pub(crate) fn earlier_revisions(
+        &self,
+        mut visit: impl FnMut(&CosDoc<'_>, &CosSet<u32>) -> Result<()>,
+    ) -> Result<()> {
+        let mut index = CosMap::new();
+        for revision in self.revisions.iter().skip(1).rev() {
+            let Some(section) = Section::of(self.source, revision, &self.limits)? else {
+                continue;
+            };
+            let entries = section.entries(self.limits.policy);
+            let changed = entries.iter().map(|(num, _)| *num).collect();
+            index.extend(entries.into_iter().rev());
+            let chain = Chain {
+                revisions: vec![revision.clone()],
+                index,
+            };
+            let limits = self.limits.clone();
+            let decoded = Arc::clone(&self.decoded);
+            let doc = Self::with_chain(self.source, limits, self.version, chain, decoded);
+            visit(&doc, &changed)?;
+            index = doc.index;
+        }
+        Ok(())
     }
 
     /// Tells whether the index holds `r` at `offset`. A reference in an
@@ -306,14 +431,20 @@ impl<'s> CosDoc<'s> {
             return Err(CosError::Limit(Limit::RefDepth));
         }
         stack.push(r);
+        let any_generation = self.limits.policy == ParsePolicy::Repair;
         let found = match self.index.get(&r.num) {
-            Some(&XrefEntry::InUse { offset, generation }) if generation == r.generation => {
+            Some(&XrefEntry::InUse { offset, generation })
+                if any_generation || generation == r.generation =>
+            {
                 self.load_at(r, offset, stack)
             }
-            Some(&XrefEntry::Compressed { stream, index }) if r.generation == 0 => self
-                .object_stream(stream, stack)
-                .and_then(|objstm| objstm.get(r.num, index, &self.limits))
-                .map(Indirect::Object),
+            Some(&XrefEntry::Compressed { stream, index })
+                if any_generation || r.generation == 0 =>
+            {
+                self.object_stream(stream, stack)
+                    .and_then(|objstm| objstm.get(r.num, index, &self.limits))
+                    .map(Indirect::Object)
+            }
             _ => Ok(Indirect::Object(Object::Null)),
         };
         stack.pop();
@@ -322,12 +453,7 @@ impl<'s> CosDoc<'s> {
 
     fn load_at(&self, r: ObjRef, offset: u64, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
         let (found, object) = self.read_at(offset, stack)?;
-        if found != r {
-            return Err(CosError::malformed(
-                offset,
-                "the object at the offset of an entry has another number",
-            ));
-        }
+        check_object(found, r, self.limits.policy, offset)?;
         Ok(object)
     }
 
@@ -387,6 +513,10 @@ impl<'s> CosDoc<'s> {
             .put(num, Arc::clone(&objstm));
         Ok(objstm)
     }
+}
+
+pub(crate) fn encrypts(trailer: &Dict) -> bool {
+    trailer.get(b"Encrypt").is_some()
 }
 
 pub(crate) fn resolve_readable(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {

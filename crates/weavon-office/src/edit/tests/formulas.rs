@@ -115,4 +115,14 @@ fn row_edits_refuse_formulas_they_cannot_move() {
         code(&book(DATA_ROWS, notes), &super::xlsx::delete("Data", 3, 1)),
         "E_UNSUPPORTED_EDIT"
     );
+    let error = crate::edit::edit_xlsx(
+        &book(DATA_ROWS, notes),
+        &super::xlsx::delete("Data", 3, 1),
+        &super::xlsx::options(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.message(),
+        "The sheet \"Data\" has a formula in D2, and delete-row does not rewrite formulas"
+    );
 }

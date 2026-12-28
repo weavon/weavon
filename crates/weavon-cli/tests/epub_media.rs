@@ -1,5 +1,5 @@
 //! An EPUB file holds each local resource of the book. In compat mode the
-//! media files take <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> numbers, names and tags.
+//! media files take <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> numbers, names and tags.
 
 #![allow(
     clippy::expect_used,
@@ -109,7 +109,8 @@ fn a_native_epub_holds_each_local_resource() {
     assert!(title.contains(r#"src="../media/file0.png""#), "{title}");
     let one = text(&book, "EPUB/text/ch001.xhtml");
     assert!(
-        !one.contains(r#""d.png""#) && !one.contains(r#""c.png""#),
+        one.contains(r#"<video src="../media/file7.png" poster="../media/file4.png">"#)
+            && !one.contains(r#""d.png""#),
         "{one}"
     );
     let two = text(&book, "EPUB/text/ch002.xhtml");
@@ -117,8 +118,13 @@ fn a_native_epub_holds_each_local_resource() {
         two.contains(r#"<img src="../media/file1.png" alt="" />"#),
         "{two}"
     );
+}
+
+#[test]
+fn a_native_epub_keeps_the_poster_of_a_video_only() {
+    let two = text(&epub("--to=epub3"), "EPUB/text/ch002.xhtml");
     assert!(
-        two.contains(r#"poster="../media/"#) && !two.contains(r#""e.png""#),
+        two.contains(r#"<img src="../media/file4.png" alt="" />"#) && !two.contains("poster"),
         "{two}"
     );
 }

@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
+
 use super::super::index::{DocxParagraph, PackagePart};
 use super::super::runs::{Runs, groups};
 use super::super::scan::{NodeKind, PartTree};
@@ -165,7 +167,7 @@ fn read_units(
         {
             continue;
         }
-        let Ok(runs) = Runs::read(&part.bytes, &part.path, &group) else {
+        let Ok(runs) = Runs::read(&part.bytes, &part.path, &part.tree, &group) else {
             continue;
         };
         let mut tags = Vec::new();
@@ -193,7 +195,7 @@ fn read_units(
         if tags.is_empty() {
             continue;
         }
-        tags.sort_by_key(|tag| {
+        tags.sort_cold_by_key(|tag| {
             runs.position(
                 tag.paragraph_index - group.paragraphs.start,
                 tag.own_range.start,
@@ -318,34 +320,33 @@ struct Frame {
 }
 
 fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
-    let tag_paragraphs: BTreeSet<usize> = template
-        .sections
-        .iter()
-        .filter(|section| section.shape == Shape::Paragraphs)
-        .flat_map(|section| [section.open.unit, section.close.unit])
-        .collect();
-    let mut entries: Vec<Entry> = template
-        .sections
-        .iter()
-        .enumerate()
-        .filter(|(_, section)| section.shape != Shape::Inline)
-        .map(|(at, section)| Entry {
-            range: section.extent.clone(),
-            kind: EntryKind::Section(at),
-        })
-        .chain(
-            template
-                .units
-                .iter()
-                .enumerate()
-                .filter(|(at, _)| !tag_paragraphs.contains(at))
-                .map(|(at, unit)| Entry {
-                    range: unit.range.clone(),
-                    kind: EntryKind::Unit(at),
-                }),
-        )
-        .collect();
-    entries.sort_by_key(|entry| {
+    let mut tag_paragraphs: Vec<usize> = Vec::new();
+    for section in &template.sections {
+        if section.shape == Shape::Paragraphs {
+            tag_paragraphs.push(section.open.unit);
+            tag_paragraphs.push(section.close.unit);
+        }
+    }
+    tag_paragraphs.sort_cold();
+    tag_paragraphs.dedup();
+    let mut entries: Vec<Entry> = Vec::new();
+    for (at, section) in template.sections.iter().enumerate() {
+        if section.shape != Shape::Inline {
+            entries.push(Entry {
+                range: section.extent.clone(),
+                kind: EntryKind::Section(at),
+            });
+        }
+    }
+    for (at, unit) in template.units.iter().enumerate() {
+        if tag_paragraphs.binary_search(&at).is_err() {
+            entries.push(Entry {
+                range: unit.range.clone(),
+                kind: EntryKind::Unit(at),
+            });
+        }
+    }
+    entries.sort_cold_by_key(|entry| {
         let sections_first = match entry.kind {
             EntryKind::Section(section) => (0, section),
             EntryKind::Unit(unit) => (1, unit),

@@ -8,6 +8,7 @@ it gives the bytes of each crate (see size_breakdown.py).
 
     size_ledger.py BINARY                                  measure only
     size_ledger.py BINARY --target T [--features next] [--base-binary BASE]
+                   [--base-budget BYTES]
                                                            check the limits of T, and the growth over BASE
     size_ledger.py --attribute DIR [--target T] [--features next]
                                                            build the program and its linker map into DIR, and measure it
@@ -16,6 +17,10 @@ it gives the bytes of each crate (see size_breakdown.py).
                                                            bytes that a change adds on each target
     size_ledger.py --check [--probes FILE]                 probes with no number, and the path to each goal
                                                            from the release sizes of measured_record
+
+growth_exception in spec/size-budgets.json lets one change grow the binary past
+growth_limit. It applies only to the change that raises the budget of a target
+from the previous budget that --base-budget gives for the selected feature set.
 
 tools/measure/size_compare.py writes DIR/TARGET.json, one record for each target.
 --probes FILE reads more probes from a file outside the repository. It has the
@@ -69,8 +74,15 @@ class Probe:
 
 
 @dataclass(frozen=True)
+class GrowthException:
+    base_budgets: dict[tuple[str, str], int]
+    reason: str
+
+
+@dataclass(frozen=True)
 class Budgets:
     growth_limit: int
+    growth_exception: GrowthException | None
     goal_from: Version
     reference_from: Version
     measured_record: Path
@@ -115,6 +127,26 @@ def _int(value: object, where: str) -> int:
     return value
 
 
+def parse_growth_exception(raw: object, targets: Collection[str]) -> GrowthException | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or sorted(raw) != ["from", "reason"]:
+        raise BudgetError("growth_exception must have the keys from and reason")
+    if not isinstance(raw["from"], dict) or not raw["from"] or not set(raw["from"]) <= set(targets):
+        raise BudgetError("growth_exception.from must give the base budget of one or more targets")
+    if not isinstance(raw["reason"], str) or not raw["reason"]:
+        raise BudgetError("growth_exception.reason must be a text")
+    previous = {}
+    for target, value in raw["from"].items():
+        where = f"growth_exception.from.{target}"
+        if isinstance(value, dict) and sorted(value) != sorted(FEATURE_SETS):
+            raise BudgetError(f"{where} must have the feature sets {', '.join(FEATURE_SETS)}")
+        for features in FEATURE_SETS:
+            size = value[features] if isinstance(value, dict) else value
+            previous[target, features] = _int(size, f"{where}.{features}")
+    return GrowthException(previous, raw["reason"])
+
+
 def parse_budgets(raw: dict) -> Budgets:
     try:
         targets = {}
@@ -131,6 +163,7 @@ def parse_budgets(raw: dict) -> Budgets:
             )
         return Budgets(
             growth_limit=_int(raw["growth_limit"], "growth_limit"),
+            growth_exception=parse_growth_exception(raw.get("growth_exception"), targets),
             goal_from=parse_version(raw["goal_from"]),
             reference_from=parse_version(raw["reference_from"]),
             measured_record=Path(raw["measured_record"]),
@@ -210,6 +243,12 @@ def declares_feature(source: Path, features: str) -> bool:
     return features in manifest.get("features", {})
 
 
+def recorded_budget(source: Path, target: str | None, features: str) -> int | None:
+    """The budget in another checkout, whose file can have an older form."""
+    limits = json.loads((source / BUDGETS).read_text(encoding="utf-8"))["targets"].get(target)
+    return limits and limits["budget"].get(features)
+
+
 def dump_budgets(raw: dict) -> str:
     lines = ["{"]
     keys = list(raw)
@@ -242,6 +281,7 @@ def size_verdicts(
     version: Version,
     size: int,
     base_size: int | None = None,
+    base_budget: int | None = None,
 ) -> list[Verdict]:
     limits = budgets.targets[target]
     budget = limits.budget[features]
@@ -253,10 +293,15 @@ def size_verdicts(
         verdicts.append(Verdict(size < limits.reference, f"stripped size {size:,} B, reference under {limits.reference:,} B for {target}"))
     if base_size is not None:
         growth = size - base_size
-        verdicts.append(Verdict(
-            growth <= budgets.growth_limit,
-            f"growth {growth:+,} B over the base ({base_size:,} B), limit +{budgets.growth_limit:,} B",
-        ))
+        text = f"growth {growth:+,} B over the base ({base_size:,} B), limit +{budgets.growth_limit:,} B"
+        exception = budgets.growth_exception
+        excepted = (
+            exception is not None and base_budget is not None
+            and exception.base_budgets.get((target, features)) == base_budget < budget
+        )
+        if excepted:
+            text += f", passed by growth_exception: {exception.reason}"
+        verdicts.append(Verdict(excepted or growth <= budgets.growth_limit, text))
         if -growth > budgets.growth_limit:
             lowest = size + budgets.growth_limit
             verdicts.append(Verdict(
@@ -306,8 +351,8 @@ def probe(step: str, target: str | None, as_json: bool) -> int:
     binary = repo_paths.cargo_target_dir(root=ROOT) / (target or "") / "dist" / "weavon"
     sizes: dict[str, int] = {}
     for variant, without in (("without", step), ("with", None)):
-        env = {**os.environ, **dist_build.build_env(ROOT, triple, os.environ, without=without)}
-        if subprocess.run(dist_build.cargo_command(target), cwd=ROOT, env=env).returncode != 0:
+        env = dist_build.command_env(ROOT, triple, os.environ, without=without)
+        if subprocess.run(dist_build.cargo_command(target, without=without), cwd=ROOT, env=env).returncode != 0:
             print(f"error: the dist build {variant} {step} failed", file=sys.stderr)
             return 2
         sizes[variant] = binary.stat().st_size
@@ -327,7 +372,7 @@ def attribute(root: Path, folder: Path, target: str | None, features: str) -> tu
         print(f"error: size_breakdown.py reads no linker map of {triple}", file=sys.stderr)
         return None
     folder.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, **dist_build.build_env(root, triple, os.environ)}
+    env = dist_build.command_env(root, triple, os.environ)
     linker_map = folder.absolute() / "weavon.map"
     command = dist_build.cargo_command(triple, features, linker_map)
     if subprocess.run(command, cwd=root, env=env).returncode != 0:
@@ -399,6 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", help="Check the limits of TARGET in spec/size-budgets.json")
     parser.add_argument("--features", choices=FEATURE_SETS, default="default", help="Feature set of the binary")
     parser.add_argument("--base-binary", type=Path, help="Binary of the base revision. Fail when the growth is above the limit.")
+    parser.add_argument("--base-budget", type=int, metavar="BYTES", help="Budget of TARGET in the base revision, for growth_exception")
     parser.add_argument("--probe", metavar="NAME", help="Measure a build step or read probe NAME from --measurements")
     parser.add_argument("--measurements", type=Path, metavar="DIR", help="Folder of the TARGET.json records of size_compare.py")
     parser.add_argument("--probes", type=Path, metavar="FILE", help="More probes, from a file outside the repository")
@@ -421,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         return probe(args.probe, args.target, args.json)
     if args.base_binary is not None and args.target is None:
         parser.error("--base-binary needs --target")
+    if args.base_budget is not None and args.base_binary is None:
+        parser.error("--base-budget needs --base-binary")
 
     try:
         raw = json.loads((args.root / BUDGETS).read_text(encoding="utf-8"))
@@ -476,7 +524,9 @@ def main(argv: list[str] | None = None) -> int:
     verdicts: list[Verdict] = []
     if args.target is not None:
         base_bytes = args.base_binary.stat().st_size if args.base_binary else None
-        verdicts = size_verdicts(budgets, args.target, args.features, workspace_version(args.root), stripped_bytes, base_bytes)
+        verdicts = size_verdicts(
+            budgets, args.target, args.features, workspace_version(args.root), stripped_bytes, base_bytes, args.base_budget
+        )
 
     report = {
         "binary": str(args.binary),

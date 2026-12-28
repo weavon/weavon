@@ -34,7 +34,7 @@ pub(super) struct FigureScanState {
 pub(super) fn scan_stream_untagged_images(
     doc: &mut Document<'_>,
     stream: &[u8],
-    resources: &Dict,
+    resources: &Rc<Dict>,
     page_idx: usize,
     page_obj_id: Option<u32>,
     stream_scope: StreamScope,
@@ -46,42 +46,39 @@ pub(super) fn scan_stream_untagged_images(
 ) {
     if depth > MAX_XOBJECT_DEPTH {
         state.incomplete.get_or_insert_with(|| {
-            format!(
-                "Form XObject nesting exceeded {MAX_XOBJECT_DEPTH}-level limit during /Figure audit"
+            say!(
+                "Form XObject nesting exceeded {}-level limit during /Figure audit",
+                MAX_XOBJECT_DEPTH
             )
         });
         return;
     }
     let max_depth = doc.max_depth();
-    let mut parser = Parser::new(stream, 0, max_depth);
-    parser.lexer.max_tokens = 2_000_000;
+    let mut parser = Counted::new(stream, 0, max_depth, MAX_CONTENT_TOKENS);
     let mut operands: Vec<Object> = Vec::new();
     let mut in_inline_dict = false;
     let mut mc_stack: Vec<McFrame> = Vec::new();
 
-    let props_dict = doc
-        .lookup(resources, "Properties")
-        .ok()
-        .and_then(|o| o.as_dict().cloned());
-    let xobj_dict = doc
-        .lookup(resources, "XObject")
-        .ok()
-        .and_then(|o| o.as_dict().cloned());
+    let props_dict = doc.entry_dict(resources, "Properties");
+    let xobj_dict = doc.entry_dict(resources, "XObject");
 
     loop {
-        let token = match parser.lexer.next() {
+        let token = match parser.next_token() {
             Ok(Some(tok)) => tok,
-            Ok(None) | Err(_) => break,
+            Ok(None) | Err(_) => {
+                doc.limited |= parser.at_token_limit();
+                break;
+            }
         };
         if in_inline_dict {
             if matches!(token, Token::Keyword(b"ID")) {
                 in_inline_dict = false;
-                skip_inline_image_data(&mut parser.lexer);
+                parser.skip_inline_image_data();
             }
             continue;
         }
         let Token::Keyword(op) = token else {
-            if let Ok(obj) = parser.object_from(token, 0)
+            if let Ok(obj) = parser.value_as::<Object>(token, 0)
                 && operands.len() < 256
             {
                 operands.push(obj);
@@ -101,7 +98,7 @@ pub(super) fn scan_stream_untagged_images(
                 let tag = operands.first().and_then(Object::as_name).unwrap_or("");
                 let mcid = operands
                     .get(1)
-                    .and_then(|o| marked_content_id(doc, props_dict.as_ref(), o));
+                    .and_then(|o| marked_content_id(doc, props_dict.as_deref(), o));
                 let mcid_in_fig = mcid
                     .is_some_and(|m| is_figure_mcid(figure_mcids, stream_scope, page_obj_id, m));
                 mc_stack.push(McFrame {
@@ -116,9 +113,8 @@ pub(super) fn scan_stream_untagged_images(
                 let in_artifact = initial_artifact || mc_stack.iter().any(|f| f.is_artifact);
                 let in_figure = initial_figure || mc_stack.iter().any(|f| f.is_figure);
                 if !in_artifact && !in_figure {
-                    state
-                        .untagged
-                        .push(format!("page {} inline image", page_idx + 1));
+                    let image = say!("page {} inline image", page_idx + 1);
+                    list(&mut state.untagged, image);
                 }
                 in_inline_dict = true;
             }
@@ -129,17 +125,18 @@ pub(super) fn scan_stream_untagged_images(
                     let in_artifact = initial_artifact || mc_stack.iter().any(|f| f.is_artifact);
                     let in_figure = initial_figure || mc_stack.iter().any(|f| f.is_figure);
                     let ref_id = xobj_ref.ref_id();
-                    if let Ok(Object::Stream(xstream)) = doc.resolve(xobj_ref) {
-                        let subtype = doc
-                            .lookup(&xstream.dict, "Subtype")
-                            .ok()
-                            .and_then(|o| o.as_name().map(str::to_owned));
-                        match subtype.as_deref() {
+                    if let Object::Stream(xstream) = doc.value(xobj_ref) {
+                        let subtype = doc.entry(&xstream.dict, "Subtype");
+                        match subtype.as_name() {
                             Some("Image") => {
                                 if !in_artifact && !in_figure {
-                                    state
-                                        .untagged
-                                        .push(format!("page {} image /{name}", page_idx + 1));
+                                    let image = weavon_ast::join_text!(
+                                        "page ",
+                                        page_idx + 1,
+                                        " image /",
+                                        name
+                                    );
+                                    list(&mut state.untagged, image);
                                 }
                             }
                             Some("Form") => {
@@ -156,9 +153,7 @@ pub(super) fn scan_stream_untagged_images(
                                 if !cyclic && !already_visited {
                                     if state.visited_forms.len() >= MAX_RESOURCE_NODES {
                                         state.incomplete.get_or_insert_with(|| {
-                                            format!(
-                                                "Form XObject traversal exceeded {MAX_RESOURCE_NODES}-node limit during /Figure audit"
-                                            )
+                                            say!("Form XObject traversal exceeded {}-node limit during /Figure audit", MAX_RESOURCE_NODES)
                                         });
                                     } else {
                                         if let Some(id) = ref_id {
@@ -171,10 +166,8 @@ pub(super) fn scan_stream_untagged_images(
                                         }
                                         if let Ok(Ok(form_bytes)) = doc.decode_stream(&xstream) {
                                             let sub_res = doc
-                                                .lookup(&xstream.dict, "Resources")
-                                                .ok()
-                                                .and_then(|o| o.as_dict().cloned())
-                                                .unwrap_or_else(|| resources.clone());
+                                                .entry_dict(&xstream.dict, "Resources")
+                                                .unwrap_or_else(|| Rc::clone(resources));
                                             if let Some(id) = ref_id {
                                                 state.active_forms.push(id);
                                             }
@@ -214,16 +207,12 @@ fn marked_content_id(
     props_dict: Option<&Dict>,
     obj: &Object,
 ) -> Option<i64> {
-    match obj {
-        Object::Dict(d) => doc.lookup(d, "MCID").ok().and_then(|v| v.as_i64()),
-        Object::Name(name) => props_dict
-            .and_then(|p| p.get(name.as_ref()))
-            .and_then(|entry| doc.resolve(entry).ok())
-            .and_then(|o| o.as_dict().cloned())
-            .and_then(|d| doc.lookup(&d, "MCID").ok())
-            .and_then(|v| v.as_i64()),
-        _ => None,
-    }
+    let properties = match obj {
+        Object::Dict(properties) => Rc::clone(properties),
+        Object::Name(name) => doc.entry_dict(props_dict?, name)?,
+        _ => return None,
+    };
+    doc.entry(&properties, "MCID").as_i64()
 }
 
 fn is_figure_mcid(
@@ -232,51 +221,24 @@ fn is_figure_mcid(
     page_obj_id: Option<u32>,
     mcid: i64,
 ) -> bool {
-    match stream_scope {
-        StreamScope::Page => {
-            figure_mcids.contains(&FigureMcid {
-                pg: page_obj_id,
-                stm: None,
-                mcid,
-            }) || figure_mcids.contains(&FigureMcid {
-                pg: None,
-                stm: None,
-                mcid,
-            })
-        }
-        StreamScope::Form(Some(stm_id)) => {
-            figure_mcids.contains(&FigureMcid {
-                pg: page_obj_id,
-                stm: Some(stm_id),
-                mcid,
-            }) || figure_mcids.contains(&FigureMcid {
-                pg: None,
-                stm: Some(stm_id),
-                mcid,
-            })
-        }
-        StreamScope::Form(None) => false,
-    }
+    let stm = match stream_scope {
+        StreamScope::Page => None,
+        StreamScope::Form(None) => return false,
+        StreamScope::Form(form) => form,
+    };
+    [page_obj_id, None]
+        .into_iter()
+        .any(|pg| figure_mcids.contains(&FigureMcid { pg, stm, mcid }))
 }
 
-pub(super) fn check_figure_alt(
-    doc: &mut Document<'_>,
-    catalog: &Dict,
-    pages: &[Page],
-) -> (bool, String) {
-    let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
+pub(super) fn check_figure_alt(doc: &mut Document<'_>, catalog: &Dict, pages: &[Page]) -> Verdict {
+    let Some(root) = doc.entry_dict(catalog, "StructTreeRoot") else {
         return (
             false,
-            "Missing /StructTreeRoot; cannot verify Figure /Alt text.".to_owned(),
+            say!("Missing /StructTreeRoot; cannot verify Figure /Alt text."),
         );
     };
-    let Some(root) = root_obj.as_dict() else {
-        return (
-            false,
-            "Missing /StructTreeRoot; cannot verify Figure /Alt text.".to_owned(),
-        );
-    };
-    let role_map = load_role_map(doc, root);
+    let mut role_map = RoleMap::read(doc, &root);
 
     let mut figure_count = 0usize;
     let mut missing_alt = 0usize;
@@ -302,10 +264,7 @@ pub(super) fn check_figure_alt(
         {
             continue;
         }
-        let Ok(resolved) = doc.resolve(&item) else {
-            continue;
-        };
-        match resolved {
+        match doc.value(&item) {
             Object::Int(mcid) if in_figure => {
                 figure_mcids.insert(FigureMcid {
                     pg: inherited_pg,
@@ -314,13 +273,17 @@ pub(super) fn check_figure_alt(
                 });
             }
             Object::Array(kids) => {
+                if nodes + stack.len() + kids.len() > MAX_STRUCT_NODES {
+                    truncated = true;
+                    break;
+                }
                 for kid in kids.iter().rev() {
                     stack.push((kid.clone(), in_figure, inherited_pg));
                 }
             }
             Object::Dict(dict) => {
-                if dict.get("Type").and_then(Object::as_name) == Some("MCR") {
-                    if in_figure && let Some(mcid) = dict.get("MCID").and_then(Object::as_i64) {
+                if dict.get_name("Type") == Some("MCR") {
+                    if in_figure && let Some(mcid) = dict.get_i64("MCID") {
                         let pg = dict.get("Pg").and_then(Object::ref_id).or(inherited_pg);
                         let stm = dict.get("Stm").and_then(Object::ref_id);
                         figure_mcids.insert(FigureMcid { pg, stm, mcid });
@@ -329,16 +292,15 @@ pub(super) fn check_figure_alt(
                 }
                 let pg = dict.get("Pg").and_then(Object::ref_id).or(inherited_pg);
                 let mut child_in_figure = in_figure;
-                if let Some(tag) = dict.get("S").and_then(Object::as_name) {
-                    let mapped = resolve_role(&role_map, tag);
-                    if mapped == "Figure" {
-                        figure_count += 1;
-                        child_in_figure = true;
-                        let has_alt = has_non_empty_pdf_string(doc, &dict, "Alt")
-                            || has_non_empty_pdf_string(doc, &dict, "ActualText");
-                        if !has_alt {
-                            missing_alt += 1;
-                        }
+                if let Object::Name(tag) = doc.entry(&dict, "S")
+                    && role_map.role(&tag) == Some("Figure")
+                {
+                    figure_count += 1;
+                    child_in_figure = true;
+                    let has_alt = has_non_empty_pdf_string(doc, &dict, "Alt")
+                        || has_non_empty_pdf_string(doc, &dict, "ActualText");
+                    if !has_alt {
+                        missing_alt += 1;
                     }
                 }
                 if let Some(k) = dict.get("K") {
@@ -350,10 +312,12 @@ pub(super) fn check_figure_alt(
     }
 
     if truncated {
+        doc.limited = true;
         return (
             false,
-            format!(
-                "Structure tree exceeded {MAX_STRUCT_NODES}-node limit; /Figure /Alt audit is incomplete."
+            say!(
+                "Structure tree exceeded {}-node limit; /Figure /Alt audit is incomplete.",
+                MAX_STRUCT_NODES
             ),
         );
     }
@@ -379,53 +343,55 @@ pub(super) fn check_figure_alt(
     }
 
     if let Some(reason) = scan_state.incomplete {
-        return (
-            false,
-            format!("{reason}; /Figure /Alt audit is incomplete."),
-        );
+        doc.limited = true;
+        return (false, say!("{}; /Figure /Alt audit is incomplete.", reason));
     }
 
     if !scan_state.untagged.is_empty() {
-        let shown = scan_state
-            .untagged
-            .into_iter()
-            .take(6)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let shown = shown(&scan_state.untagged, ", ");
         let detail = if missing_alt > 0 {
-            format!(
-                "{missing_alt} of {figure_count} /Figure structure element(s) are missing /Alt text, and visible content image(s) lack a /Figure tag: {shown}."
+            say!(
+                "{} of {} /Figure structure element(s) are missing /Alt text, and visible content image(s) lack a /Figure tag: {}.",
+                missing_alt,
+                figure_count,
+                shown
             )
         } else {
-            format!("Visible content image(s) lack a /Figure structure tag and /Alt text: {shown}.")
+            say!(
+                "Visible content image(s) lack a /Figure structure tag and /Alt text: {}.",
+                shown
+            )
         };
         return (false, detail);
     }
 
     if missing_alt == 0 {
         if figure_count == 0 {
-            (true, "No /Figure structure elements found.".to_owned())
+            (true, say!("No /Figure structure elements found."))
         } else {
             (
                 true,
-                format!(
-                    "All {figure_count} /Figure structure element(s) have non-empty /Alt text."
+                say!(
+                    "All {} /Figure structure element(s) have non-empty /Alt text.",
+                    figure_count
                 ),
             )
         }
     } else {
         (
             false,
-            format!(
-                "{missing_alt} of {figure_count} /Figure structure element(s) are missing non-empty /Alt text."
+            say!(
+                "{} of {} /Figure structure element(s) are missing non-empty /Alt text.",
+                missing_alt,
+                figure_count
             ),
         )
     }
 }
 
 pub(super) fn has_non_empty_pdf_string(doc: &mut Document<'_>, dict: &Dict, key: &str) -> bool {
-    match doc.lookup(dict, key) {
-        Ok(Object::Str(bytes)) => !text_string(&bytes).trim().is_empty(),
-        _ => false,
-    }
+    let value = doc.entry(dict, key);
+    value
+        .as_bytes()
+        .is_some_and(|bytes| !text_string(bytes).trim().is_empty())
 }

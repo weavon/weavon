@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "figure-caption-markup#e2e:html": {
       "key": "ef955eea858aeb02",
@@ -16,17 +16,17 @@
     "figure-caption-markup#read": {
       "key": "f98c418984bd727b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Em\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"cap\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Em\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"cap\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Em\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"cap\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Em\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"cap\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
       "stderr": ""
     },
     "figure-caption-markup#write:html": {
-      "key": "6d8bbda709db3a1a",
+      "key": "b1d4829002ebc83a",
       "exit": 0,
       "stdout": "<figure>\n<img src=\"img.png\" alt=\"Em cap\" />\n<figcaption aria-hidden=\"true\"><em>Em</em> cap</figcaption>\n</figure>\n",
       "stderr": ""
     },
     "figure-caption-markup#write:html4": {
-      "key": "ced5bb691e20e621",
+      "key": "1794941b645f3cb1",
       "exit": 0,
       "stdout": "<div class=\"float\">\n<img src=\"img.png\" alt=\"Em cap\" />\n<div class=\"figcaption\"><em>Em</em> cap</div>\n</div>\n",
       "stderr": ""
@@ -46,17 +46,17 @@
     "figure-div#read": {
       "key": "e2bdb0000fc51567",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"fig\",[\"figure\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"content\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"fig\",[\"figure\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"content\"}]}]]}]}\n",
       "stderr": ""
     },
     "figure-div#write:html": {
-      "key": "a6e4a6c94bf3ddf7",
+      "key": "93a57a2fd7693a77",
       "exit": 0,
       "stdout": "<div id=\"fig\" class=\"figure\">\n<p>content</p>\n</div>\n",
       "stderr": ""
     },
     "figure-div#write:html4": {
-      "key": "53cf25e16f8f84a0",
+      "key": "56c4fc6ec26e4510",
       "exit": 0,
       "stdout": "<div id=\"fig\" class=\"figure\">\n<p>content</p>\n</div>\n",
       "stderr": ""
@@ -76,17 +76,17 @@
     "figure-explicit-attrs#read": {
       "key": "e8d63b668c7efaa3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"f\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Cap\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[\"c\"],[[\"k\",\"v\"]]],[{\"t\":\"Str\",\"c\":\"Cap\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"f\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Cap\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[\"c\"],[[\"k\",\"v\"]]],[{\"t\":\"Str\",\"c\":\"Cap\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
       "stderr": ""
     },
     "figure-explicit-attrs#write:html": {
-      "key": "3efd166e67967842",
+      "key": "cf04d560c5a8a012",
       "exit": 0,
       "stdout": "<figure id=\"f\">\n<img src=\"img.png\" class=\"c\" data-k=\"v\" alt=\"Cap\" />\n<figcaption aria-hidden=\"true\">Cap</figcaption>\n</figure>\n",
       "stderr": ""
     },
     "figure-explicit-attrs#write:html4": {
-      "key": "e7798b20a7853027",
+      "key": "3c8d28e9db95f237",
       "exit": 0,
       "stdout": "<div class=\"float\" id=\"f\">\n<img src=\"img.png\" class=\"c\" k=\"v\" alt=\"Cap\" />\n<div class=\"figcaption\">Cap</div>\n</div>\n",
       "stderr": ""
@@ -106,17 +106,17 @@
     "figure-image-with-link-is-not#read": {
       "key": "08b5322d754c5279",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Cap\"}],[\"img.png\",\"\"]]}],[\"u\",\"\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Cap\"}],[\"img.png\",\"\"]]}],[\"u\",\"\"]]}]}]}\n",
       "stderr": ""
     },
     "figure-image-with-link-is-not#write:html": {
-      "key": "7914a43007119db7",
+      "key": "790ec73ec5562c3f",
       "exit": 0,
       "stdout": "<p><a href=\"u\"><img src=\"img.png\" alt=\"Cap\" /></a></p>\n",
       "stderr": ""
     },
     "figure-image-with-link-is-not#write:html4": {
-      "key": "18bbacd568003462",
+      "key": "5f5d796b7e248ada",
       "exit": 0,
       "stdout": "<p><a href=\"u\"><img src=\"img.png\" alt=\"Cap\" /></a></p>\n",
       "stderr": ""
@@ -136,17 +136,17 @@
     "figure-implicit#read": {
       "key": "d164011bffa5c05c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Caption\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Caption\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Caption\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Caption\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
       "stderr": ""
     },
     "figure-implicit#write:html": {
-      "key": "d4bdc5cf2468f8fb",
+      "key": "9a902f66b2cac5fb",
       "exit": 0,
       "stdout": "<figure>\n<img src=\"img.png\" alt=\"Caption\" />\n<figcaption aria-hidden=\"true\">Caption</figcaption>\n</figure>\n",
       "stderr": ""
     },
     "figure-implicit#write:html4": {
-      "key": "bc39513339e8067c",
+      "key": "7f67041d5d82d0cc",
       "exit": 0,
       "stdout": "<div class=\"float\">\n<img src=\"img.png\" alt=\"Caption\" />\n<div class=\"figcaption\">Caption</div>\n</div>\n",
       "stderr": ""
@@ -166,17 +166,17 @@
     "figure-implicit-alt-differs#read": {
       "key": "ac193ebe15059b8d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Caption\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Other\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Caption\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Other\"}],[\"img.png\",\"\"]]}]}]]}]}\n",
       "stderr": ""
     },
     "figure-implicit-alt-differs#write:html": {
-      "key": "a64c91b3d0d9413d",
+      "key": "7809486762c11995",
       "exit": 0,
       "stdout": "<figure>\n<img src=\"img.png\" alt=\"Other\" />\n<figcaption>Caption</figcaption>\n</figure>\n",
       "stderr": ""
     },
     "figure-implicit-alt-differs#write:html4": {
-      "key": "a8c5e931244fd81a",
+      "key": "4456567ed0242132",
       "exit": 0,
       "stdout": "<div class=\"float\">\n<img src=\"img.png\" alt=\"Other\" />\n<div class=\"figcaption\">Caption</div>\n</div>\n",
       "stderr": ""
@@ -196,17 +196,17 @@
     "figure-in-list#read": {
       "key": "1872532b465434b1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Cap\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Cap\"}],[\"img.png\",\"\"]]}]}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Figure\",\"c\":[[\"\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Cap\"}]}]],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Cap\"}],[\"img.png\",\"\"]]}]}]]}]]}]}\n",
       "stderr": ""
     },
     "figure-in-list#write:html": {
-      "key": "246e24620f9448e6",
+      "key": "89cb0fe8ff8b2793",
       "exit": 0,
       "stdout": "<ul>\n<li><figure>\n<img src=\"img.png\" alt=\"Cap\" />\n<figcaption aria-hidden=\"true\">Cap</figcaption>\n</figure></li>\n</ul>\n",
       "stderr": ""
     },
     "figure-in-list#write:html4": {
-      "key": "f0bbd84e4202c3b3",
+      "key": "2d9155d8783d8cc6",
       "exit": 0,
       "stdout": "<ul>\n<li><div class=\"float\">\n<img src=\"img.png\" alt=\"Cap\" />\n<div class=\"figcaption\">Cap</div>\n</div></li>\n</ul>\n",
       "stderr": ""
@@ -226,17 +226,17 @@
     "figure-two-images-para#read": {
       "key": "6e30f11bb827f74c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"a\"}],[\"a.png\",\"\"]]},{\"t\":\"Space\"},{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"b\"}],[\"b.png\",\"\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"a\"}],[\"a.png\",\"\"]]},{\"t\":\"Space\"},{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"b\"}],[\"b.png\",\"\"]]}]}]}\n",
       "stderr": ""
     },
     "figure-two-images-para#write:html": {
-      "key": "1041971e450946c0",
+      "key": "b91e9f6534f5b8a8",
       "exit": 0,
       "stdout": "<p><img src=\"a.png\" alt=\"a\" /> <img src=\"b.png\" alt=\"b\" /></p>\n",
       "stderr": ""
     },
     "figure-two-images-para#write:html4": {
-      "key": "367ae2fc26af9163",
+      "key": "0ca7f217f48a6b2b",
       "exit": 0,
       "stdout": "<p><img src=\"a.png\" alt=\"a\" /> <img src=\"b.png\" alt=\"b\" /></p>\n",
       "stderr": ""

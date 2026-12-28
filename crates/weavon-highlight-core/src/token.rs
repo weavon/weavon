@@ -110,6 +110,7 @@ impl TokenType {
     /// use weavon_highlight_core::TokenType;
     /// assert_eq!(TokenType::DecVal.name(), "DecVal");
     /// ```
+    #[inline(never)]
     pub fn name(self) -> &'static str {
         match self {
             TokenType::Keyword => "Keyword",
@@ -197,7 +198,7 @@ impl TokenType {
 
     /// The name of the LaTeX macro of the token type, without the backslash.
     pub fn latex_macro(self) -> String {
-        format!("{}Tok", self.name())
+        weavon_ast::join_text!(self.name(), "Tok")
     }
 }
 

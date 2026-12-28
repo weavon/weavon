@@ -1,8 +1,8 @@
 //! Reads the YAML metadata block at the start of a document.
 
-use std::collections::BTreeMap;
+use weavon_core::shared::{IntoText, text_from};
 
-use weavon_ast::{Block, Inline, Meta, MetaValue};
+use weavon_ast::{Block, Inline, Meta, MetaValue, OrderedMap};
 use weavon_yaml::{Entrance, Limits, Node, Value, YamlError};
 
 /// Parses a string value as a document. The flag is `true` when the last line
@@ -106,13 +106,13 @@ fn map_value(
     entries: &[(Node, Node)],
     read: ReadValue<'_>,
     depth: usize,
-) -> weavon_core::Result<BTreeMap<weavon_ast::Text, MetaValue>> {
-    let mut map = BTreeMap::new();
+) -> weavon_core::Result<OrderedMap<MetaValue>> {
+    let mut map = OrderedMap::new();
     for (key, value) in entries {
         if let Some(key) = key.scalar_text()
             && !key.ends_with('_')
         {
-            map.insert(weavon_ast::Text::new(key), meta_value(value, read, depth)?);
+            map.insert(text_from(key), meta_value(value, read, depth)?);
         }
     }
     Ok(map)
@@ -127,7 +127,7 @@ fn meta_value(node: &Node, read: ReadValue<'_>, depth: usize) -> weavon_core::Re
     Ok(
         match node
             .value()
-            .map_err(|e| weavon_core::Error::Parse(e.into()))?
+            .map_err(|e| weavon_core::Error::Parse(e.into_text()))?
         {
             Value::Null => MetaValue::MetaString(weavon_ast::Text::default()),
             Value::Bool(value) => MetaValue::MetaBool(value),
@@ -159,7 +159,7 @@ fn string_value(text: &str, read: ReadValue<'_>, depth: usize) -> MetaValue {
     let text = &text.replace('\r', "");
     if blocks {
         // Pandoc reads a block value with two more line endings, which an open block keeps.
-        return MetaValue::MetaBlocks(read(&format!("{text}\n\n"), false));
+        return MetaValue::MetaBlocks(read(&weavon_ast::join_text!(text, "\n\n"), false));
     }
     let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r']);
     MetaValue::MetaInlines(blocks_to_inlines(read(trimmed, true), depth))
@@ -243,7 +243,7 @@ fn write_block(block: Block, depth: usize, out: &mut Vec<Inline>) {
         Block::DefinitionList(items) => {
             for (term, definitions) in items {
                 write_all(term, out);
-                push_join(out, Inline::Str(":".into()));
+                push_join(out, Inline::Str(":".into_text()));
                 push_join(out, Inline::Space);
                 for definition in definitions {
                     write_blocks(definition, depth, out);
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn collections_and_ignored_keys() {
         let meta = meta("---\nlist:\n  - a\nmap:\n  k: v\n  k_: 1\nx_: 2\n---\n").expect("valid");
-        let mut inner = BTreeMap::new();
+        let mut inner = OrderedMap::new();
         inner.insert("k".into(), MetaValue::MetaInlines(vec![str_("v")]));
         let mut expected = Meta::default();
         expected.insert(

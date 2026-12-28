@@ -1,0 +1,14 @@
+{
+  "abi": "weavon-plugin-1",
+  "output": "pandoc-json",
+  "formats": [
+    {"name": "concordance", "extensions": ["dat"], "module": "provenance.wasm"},
+    {"name": "opticon", "extensions": ["opt"], "module": "provenance.wasm"},
+    {"name": "edrm", "extensions": [], "module": "provenance.wasm"},
+    {"name": "bagit", "extensions": [], "module": "provenance.wasm"},
+    {"name": "premis", "extensions": ["premis"], "module": "provenance.wasm"},
+    {"name": "mets", "extensions": ["mets"], "module": "provenance.wasm"},
+    {"name": "c2pa", "extensions": ["c2pa", "jumbf"], "module": "provenance.wasm"},
+    {"name": "audit-trail", "extensions": ["ndjson"], "module": "provenance.wasm"}
+  ]
+}

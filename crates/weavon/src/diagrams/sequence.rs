@@ -7,10 +7,13 @@
 
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
+use super::budget::Budget;
 use super::config::MermaidConfig;
 use super::graph::{Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, one_line};
-use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width};
+use super::metrics::{MERMAID_LINE_HEIGHT as LINE_HEIGHT, Metrics};
+use super::svg::{Anchor, Marker, Stroke, Svg, label_lines, text_width};
 use super::theme::Theme;
 
 #[derive(Debug, Clone)]
@@ -80,8 +83,6 @@ const ARROWS: &[([u8; 4], u8, Stroke, Option<Marker>)] = &[
     (*b"->  ", 2, Stroke::Solid, None),
 ];
 
-const FRAMES: &str = "alt opt loop par critical break rect";
-
 struct Diagram {
     title: Option<String>,
     participants: Vec<Participant>,
@@ -100,9 +101,10 @@ impl Diagram {
             return Ok(index);
         }
         if self.participants.len() >= self.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} participants (the node limit)",
-                self.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.max_nodes,
+                " participants (the node limit)"
             )
             .into());
         }
@@ -127,6 +129,7 @@ pub(crate) fn render_sequence(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let max_edges = limits.max_edges;
     let mut diagram = Diagram {
@@ -145,20 +148,21 @@ pub(crate) fn render_sequence(
     // `true` for a frame, `false` for a `box` that `end` also closes.
     let mut open: Vec<bool> = Vec::new();
     for &(line_number, line) in body {
+        budget.step()?;
         let line = line.trim().trim_end_matches(';').trim();
         let fail = |message: crate::StrErr| message.at_line(line_number);
         let (first, rest) = match line.split_once(char::is_whitespace) {
             Some((first, rest)) => (first, rest.trim()),
             None => (line, ""),
         };
-        match first {
-            "" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {}
+        weavon_ast::match_name! { first,
+            "" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {},
             "title" => {
                 if !rest.is_empty() {
                     check_label(rest).map_err(fail)?;
                     diagram.title = Some(rest.to_owned());
                 }
-            }
+            },
             "activate" | "deactivate" => {
                 let index = diagram.participant(rest).map_err(fail)?;
                 diagram.events.push(if first == "activate" {
@@ -166,7 +170,7 @@ pub(crate) fn render_sequence(
                 } else {
                     Event::Deactivate(index)
                 });
-            }
+            },
             "autonumber" => {
                 let mut words = rest.split_whitespace();
                 match words.next() {
@@ -190,7 +194,7 @@ pub(crate) fn render_sequence(
                         autonumber.get_or_insert(Numbering { next: 1, step: 1 });
                     }
                 }
-            }
+            },
             "participant" | "actor" => {
                 let (id, label) = match rest.split_once(" as ") {
                     Some((id, label)) => (id.trim(), Some(label.trim())),
@@ -203,12 +207,17 @@ pub(crate) fn render_sequence(
                     }
                     participant.actor = first == "actor";
                 }
-            }
+            },
             "box" => {
                 if open.len() >= MAX_GROUP_DEPTH {
-                    return Err(fail(format!(
-                        "the frames are nested more than {MAX_GROUP_DEPTH} deep (the group limit)"
-                    ).into()));
+                    return Err(fail(
+                        weavon_ast::join_text!(
+                            "the frames are nested more than ",
+                            MAX_GROUP_DEPTH,
+                            " deep (the group limit)"
+                        )
+                        .into(),
+                    ));
                 }
                 open.push(false);
                 let (color, title) = split_box_header(rest);
@@ -216,7 +225,7 @@ pub(crate) fn render_sequence(
                     title: title.to_owned(),
                     color,
                 });
-            }
+            },
             "end" => match open.pop() {
                 Some(true) => diagram.events.push(Event::FrameEnd),
                 Some(false) => diagram.events.push(Event::BoxEnd),
@@ -224,50 +233,63 @@ pub(crate) fn render_sequence(
             },
             "else" | "and" => {
                 if !open.last().copied().unwrap_or(false) {
-                    return Err(fail(format!("'{first}' outside a frame").into()));
+                    return Err(fail(
+                        weavon_ast::join_text!("'", first, "' outside a frame").into(),
+                    ));
                 }
                 diagram.events.push(Event::FrameElse {
                     text: rest.to_owned(),
                 });
-            }
-            word if FRAMES.split(' ').any(|f| f == word) => {
+            },
+            "alt" | "opt" | "loop" | "par" | "critical" | "break" | "rect" => {
                 frames += 1;
                 if frames > MAX_GROUPS {
                     return Err(fail(
-                        format!("the diagram has more than {MAX_GROUPS} frames (the group limit)")
-                            .into(),
+                        weavon_ast::join_text!(
+                            "the diagram has more than ",
+                            MAX_GROUPS,
+                            " frames (the group limit)"
+                        )
+                        .into(),
                     ));
                 }
                 if open.len() >= MAX_GROUP_DEPTH {
-                    return Err(fail(format!(
-                        "the frames are nested more than {MAX_GROUP_DEPTH} deep (the group limit)"
-                    ).into()));
+                    return Err(fail(
+                        weavon_ast::join_text!(
+                            "the frames are nested more than ",
+                            MAX_GROUP_DEPTH,
+                            " deep (the group limit)"
+                        )
+                        .into(),
+                    ));
                 }
                 open.push(true);
                 diagram.events.push(Event::FrameStart {
-                    kind: word.to_owned(),
+                    kind: first.to_owned(),
                     text: rest.to_owned(),
                 });
-            }
-            word if word.eq_ignore_ascii_case("note") => {
+            },
+            _ => if first.eq_ignore_ascii_case("note") {
                 let event = parse_note(&mut diagram, rest).map_err(fail)?;
                 diagram.events.push(event);
-            }
-            _ => {
+            } else {
                 let mut event = parse_message(&mut diagram, line).map_err(fail)?;
                 if let Some(Numbering { next, step }) = autonumber.as_mut()
                     && let Event::Message { text, .. } = &mut event
                 {
-                    *text = format!("{next}. {text}");
+                    *text = weavon_ast::join_text!(next, ". ", text);
                     *next = next.saturating_add(*step);
                 }
                 diagram.events.push(event);
             }
         }
         if diagram.events.len() > max_edges {
-            return Err(
-                format!("the diagram has more than {max_edges} events (the edge limit)").into(),
-            );
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                max_edges,
+                " events (the edge limit)"
+            )
+            .into());
         }
     }
     if !open.is_empty() {
@@ -294,6 +316,7 @@ pub(crate) fn render_sequence(
         config.boolean("sequence.mirrorActors").unwrap_or(true),
         ids,
         theme,
+        budget,
     )
 }
 
@@ -310,7 +333,7 @@ fn parse_note(diagram: &mut Diagram, rest: &str) -> crate::StrResult<Event> {
     } else if lower.starts_with("right of ") {
         (NoteSide::Right, 9)
     } else {
-        return Err(format!("unknown note place '{place}'").into());
+        return Err(weavon_ast::join_text!("unknown note place '", place, "'").into());
     };
     let names = place.get(prefix_len..).unwrap_or("");
     let mut indices = Vec::new();
@@ -338,7 +361,7 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         }
         let rest = head.get(index..)?;
         ARROWS.iter().find_map(|&(arrow, len, stroke, marker)| {
-            let arrow = std::str::from_utf8(&arrow[..usize::from(len)]).ok()?;
+            let arrow = std::str::from_utf8(arrow.at(..usize::from(len))).ok()?;
             if rest.starts_with(arrow) {
                 Some((index, (usize::from(len), stroke, marker)))
             } else {
@@ -352,8 +375,8 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         })
     });
     let Some((index, (arrow_len, stroke, marker))) = found else {
-        let shown: String = line.chars().take(24).collect();
-        return Err(format!("cannot read the statement '{shown}'").into());
+        let shown = super::prefix(line, 24);
+        return Err(weavon_ast::join_text!("cannot read the statement '", shown, "'").into());
     };
     let from = diagram.participant(head.get(..index).unwrap_or(""))?;
     let raw_target = head.get(index + arrow_len..).unwrap_or("").trim();
@@ -405,16 +428,18 @@ fn layout(
     mirror_actors: bool,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let Columns { widths, xs } = column_positions(diagram);
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
     let PlacedEvents {
         later,
         frames,
         bottom,
         boxes,
         activations,
-    } = place_events(diagram, &xs, ids, theme);
+    } = place_events(diagram, &xs, ids, theme, budget);
+    budget.check()?;
     // Frames go first, behind the lines.
     let (left_edge, right_edge) = (
         xs.first().copied().unwrap_or(0.0) - widths.first().copied().unwrap_or(80.0) / 2.0,
@@ -478,9 +503,15 @@ fn layout(
     }
     // Participant boxes at the top and, unless the source turns them off,
     // at the bottom.
-    for ((participant, &x), &w) in diagram.participants.iter().zip(&xs).zip(&widths) {
+    for (index, ((participant, &x), &w)) in diagram
+        .participants
+        .iter()
+        .zip(&xs)
+        .zip(&widths)
+        .enumerate()
+    {
         for &top in [TOP, bottom].iter().take(if mirror_actors { 2 } else { 1 }) {
-            draw_participant(&mut svg, participant, x, top, w);
+            draw_participant(&mut svg, participant, index, x, top, w);
         }
     }
     svg.append(later);
@@ -492,26 +523,27 @@ struct Columns {
     xs: Vec<f64>,
 }
 
+fn label_width(text: &str) -> f64 {
+    Metrics::MERMAID.label_size(&label_lines(text)).0
+}
+
 fn column_positions(diagram: &Diagram) -> Columns {
     let count = diagram.participants.len();
     let widths: Vec<f64> = diagram
         .participants
         .iter()
-        .map(|p| (label_size(&label_lines(&p.label)).0 + 24.0).max(80.0))
+        .map(|p| (label_width(&p.label) + 24.0).max(80.0))
         .collect();
     // The space that each gap between two columns needs.
-    let mut gaps: Vec<f64> = widths
+    let mut gaps: Vec<_> = widths
         .windows(2)
-        .filter_map(|w| match w {
-            &[a, b] => Some(a / 2.0 + b / 2.0 + MIN_GAP / 2.0),
-            _ => None,
-        })
+        .map(|pair| pair[0] / 2.0 + pair[1] / 2.0 + MIN_GAP / 2.0)
         .collect();
     for event in &diagram.events {
         match event {
             Event::Message { from, to, text, .. } if from != to => {
                 let (low, high) = ((*from).min(*to), (*from).max(*to));
-                let need = label_size(&label_lines(text)).0 + 32.0;
+                let need = label_width(text) + 32.0;
                 let span = high - low;
                 for gap in gaps.iter_mut().take(high).skip(low) {
                     *gap = gap.max(need / span as f64);
@@ -520,7 +552,7 @@ fn column_positions(diagram: &Diagram) -> Columns {
             Event::Message { from, text, .. } => {
                 if let Some(gap) = gaps.get_mut(*from) {
                     let w = widths.get(*from).copied().unwrap_or(80.0);
-                    let need = w / 2.0 + SELF_WIDTH + label_size(&label_lines(text)).0 + 24.0;
+                    let need = w / 2.0 + SELF_WIDTH + label_width(text) + 24.0;
                     *gap = gap.max(need);
                 }
             }
@@ -545,16 +577,25 @@ struct PlacedEvents {
     activations: Vec<(usize, usize, f64, f64)>,
 }
 
-fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> PlacedEvents {
+fn place_events(
+    diagram: &Diagram,
+    xs: &[f64],
+    ids: &str,
+    theme: &Theme,
+    budget: &Budget,
+) -> PlacedEvents {
     let mut y = TOP + ACTOR_HEIGHT + 16.0;
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
-    let mut later = Svg::new(ids, *theme);
+    let mut later = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
     let mut boxes: Vec<Band> = Vec::new();
     let mut open_boxes: Vec<usize> = Vec::new();
     let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];
     let mut activations: Vec<(usize, usize, f64, f64)> = Vec::new();
     for event in &diagram.events {
+        if budget.spent() {
+            break;
+        }
         match event {
             Event::Message {
                 from,
@@ -565,7 +606,7 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 activation,
             } => {
                 let lines = label_lines(text);
-                let (_, height) = label_size(&lines);
+                let (_, height) = Metrics::MERMAID.label_size(&lines);
                 let text_present = !text.is_empty();
                 let label_room = if text_present { height + 4.0 } else { 4.0 };
                 y += label_room;
@@ -622,7 +663,7 @@ fn place_events(diagram: &Diagram, xs: &[f64], ids: &str, theme: &Theme) -> Plac
                 text,
             } => {
                 let lines = label_lines(text);
-                let (text_w, text_h) = label_size(&lines);
+                let (text_w, text_h) = Metrics::MERMAID.label_size(&lines);
                 let width = (text_w + 20.0).max(80.0);
                 let height = text_h + 12.0;
                 let xf = xs.get(*first).copied().unwrap_or(0.0);
@@ -785,7 +826,7 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
             svg.text(
                 x0 + tab + 8.0,
                 start + (LINE_HEIGHT + 6.0) / 2.0,
-                &[format!("[{text}]")],
+                &[weavon_ast::join_text!("[", text, "]")],
                 Anchor::Start,
                 false,
             );
@@ -796,7 +837,7 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
                 svg.text(
                     (x0 + x1) / 2.0,
                     divider + (LINE_HEIGHT + 4.0) / 2.0,
-                    &[format!("[{label}]")],
+                    &[weavon_ast::join_text!("[", label, "]")],
                     Anchor::Middle,
                     false,
                 );
@@ -842,7 +883,14 @@ fn parse_color(text: &str) -> Option<String> {
         .then(|| text.to_owned())
 }
 
-fn draw_participant(svg: &mut Svg, participant: &Participant, x: f64, top: f64, width: f64) {
+fn draw_participant(
+    svg: &mut Svg,
+    participant: &Participant,
+    index: usize,
+    x: f64,
+    top: f64,
+    width: f64,
+) {
     let theme = svg.theme();
     let lines = label_lines(&participant.label);
     if participant.actor {
@@ -862,13 +910,18 @@ fn draw_participant(svg: &mut Svg, participant: &Participant, x: f64, top: f64, 
             true,
         );
     } else {
-        svg.rect(
+        let (fill, stroke) = match theme.neo_color(index) {
+            Some((fill, stroke)) => (fill, stroke),
+            None => (theme.node_fill, theme.ink),
+        };
+        svg.rect_styled(
             x - width / 2.0,
             top,
             width,
             BOX_HEIGHT,
             4.0,
-            theme.node_fill,
+            fill,
+            stroke,
             false,
         );
         svg.text(x, top + BOX_HEIGHT / 2.0, &lines, Anchor::Middle, true);

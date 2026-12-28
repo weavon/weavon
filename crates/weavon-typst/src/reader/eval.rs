@@ -1,8 +1,12 @@
 mod builtins;
 mod expressions;
+mod files;
 mod markup;
+mod values;
 
 pub(super) use expressions::decode_string;
+pub(super) use files::File;
+use weavon_ast::slicing::SliceExt as _;
 
 use std::ops::Deref;
 use std::rc::Rc;
@@ -37,6 +41,12 @@ impl<V> VecMap<V> {
     pub(super) fn get(&self, key: &str) -> Option<&V> {
         self.0
             .iter()
+            .find(|(k, _)| k.as_ref() == key)
+            .map(|(_, v)| v)
+    }
+
+    fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        (self.0.iter_mut())
             .find(|(k, _)| k.as_ref() == key)
             .map(|(_, v)| v)
     }
@@ -129,6 +139,8 @@ impl<'a, V> IntoIterator for &'a VecMap<V> {
 
 pub(super) type Scope<'a> = VecMap<Value<'a>>;
 type Args<'a> = (Vec<Value<'a>>, Scope<'a>);
+/// An expression and the fields after it.
+type Place<'a> = (&'a Expr<'a>, &'a [&'a str]);
 type EvalResult<'a, T> = std::result::Result<T, Interrupt<'a>>;
 
 enum Interrupt<'a> {
@@ -208,30 +220,35 @@ impl<'a> Bindings<'a> {
         self.levels.iter().flatten().find_map(|map| map.get(name))
     }
 
-    fn insert(&mut self, name: &str, value: Value<'a>, fuel: &mut usize) -> Option<()> {
-        let merge_cost = self
-            .levels
-            .iter()
-            .map_while(Option::as_ref)
-            .map(|map| map.len())
-            .sum();
-        *fuel = fuel.checked_sub(merge_cost)?;
+    /// The entries that the next write moves, and those that it copies.
+    fn merge_cost(&self) -> (usize, usize) {
+        let full = self.levels.iter().map_while(Option::as_ref);
+        full.fold((0, 0), |(moved, copied), map| {
+            let shared = Rc::strong_count(map) > 1;
+            (
+                moved + map.len(),
+                copied + if shared { map.len() } else { 0 },
+            )
+        })
+    }
+
+    fn insert(&mut self, name: &str, value: Value<'a>) {
         let mut pending = Scope::new();
         pending.insert(Rc::from(name), value);
         for level in &mut self.levels {
             let Some(older) = level.take() else {
                 *level = Some(Rc::new(pending));
-                return Some(());
+                return;
             };
             let mut older = Rc::unwrap_or_clone(older);
             older.extend(pending);
             pending = older;
         }
         self.levels.push(Some(Rc::new(pending)));
-        Some(())
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Measured<T> {
     data: T,
     depth: usize,
@@ -245,6 +262,7 @@ impl<T> Deref for Measured<T> {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Dictionary<'a> {
     items: Scope<'a>,
     order: Vec<Rc<str>>,
@@ -286,6 +304,8 @@ pub(super) struct Function<'a> {
     body: &'a Expr<'a>,
     scope: Vec<Bindings<'a>>,
     name: Option<&'a str>,
+    source: &'a str,
+    path: &'a str,
 }
 
 impl Drop for Function<'_> {
@@ -350,17 +370,53 @@ struct Rule<'a> {
 
 struct Budget {
     active: Vec<String>,
+    source_weight: usize,
+    /// The steps that the evaluation can still take.
     fuel: usize,
+    /// The bytes that the evaluation can still copy or make.
     expansion: usize,
+    /// The bytes that can still go to texts, arrays and dictionaries that the
+    /// evaluation makes. Markup, string literals and included files take only
+    /// from `expansion`.
+    values: usize,
+    /// The steps that can still go to copies of arrays, dictionaries, scopes
+    /// and settings. A copy takes much more memory than another step, so this
+    /// part of the budget does not depend on the source.
+    copies: usize,
+}
+
+impl Budget {
+    /// Adds the share of a source. The bytes depend on the weight of all
+    /// sources together, up to a fixed limit, so a comment adds no bytes. The
+    /// share of `expansion` permits two copies of the markup, because a template
+    /// copies the document that it gets. A source adds at most one step for each
+    /// of its bytes.
+    fn add_source(&mut self, source: &str, weight: usize) {
+        let before = self.source_weight;
+        self.source_weight = before.saturating_add(weight);
+        let added = |most| {
+            let share = |weight: usize| weight.saturating_mul(2).min(most);
+            share(self.source_weight) - share(before)
+        };
+        self.expansion += added(512 << 20);
+        self.values += added(48 << 20);
+        self.fuel = self.fuel.saturating_add(source.len().min(weight / 8));
+    }
 }
 
 pub(super) struct Evaluator<'a, 'c> {
+    files: &'a File<'a>,
     source: &'a str,
     pub(super) path: &'a str,
+    /// The file that `read` starts from. A call of an imported function keeps it.
+    home: &'a str,
     budget: &'c mut Budget,
     options: &'c ReaderOptions,
     pub context: &'c mut Context,
+    /// The fields that the elements of the body give.
     pub meta: Meta,
+    /// The fields of `#set document`.
+    pub document: Meta,
     pub settings: Rc<VecMap<Rc<Scope<'a>>>>,
     scopes: Vec<Bindings<'a>>,
     rules: Vec<Rule<'a>>,
@@ -385,72 +441,55 @@ impl Drop for EvaluationScope<'_, '_, '_> {
 pub(super) fn evaluate<'a>(
     source: &'a str,
     path: &'a str,
-    marks: &'a [Mark<'a>],
+    (marks, weight): (&'a [Mark<'a>], usize),
+    files: &'a File<'a>,
     depth: usize,
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
     let mut budget = Budget {
         active: vec![path.to_owned()],
+        source_weight: 0,
         fuel: 1_000_000,
-        expansion: (16 * 1024 * 1024).max(source.len().saturating_mul(16)),
+        expansion: 16 << 20,
+        values: 16 << 20,
+        copies: 1_000_000,
     };
-    let (flow, meta) = evaluate_file(source, path, marks, depth, options, context, &mut budget)?;
+    budget.add_source(source, weight);
+    let mut eval = Evaluator {
+        files,
+        source,
+        path,
+        home: path,
+        budget: &mut budget,
+        options,
+        context,
+        meta: Meta::default(),
+        document: Meta::default(),
+        settings: Rc::default(),
+        scopes: Vec::new(),
+        rules: Vec::new(),
+        max_depth: depth,
+    };
+    let (flow, _) = eval.file(marks, depth)?;
+    let (mut meta, mut document) = (eval.meta, eval.document);
+    for key in ["keywords", "date", "author", "title"] {
+        if let Some((key, value)) = document.0.remove_entry(key) {
+            meta.0.entry(key).or_insert(value);
+        }
+    }
     Ok(Pandoc {
         meta,
         blocks: finish(flow),
     })
 }
 
-fn evaluate_file<'a>(
-    source: &'a str,
-    path: &'a str,
-    marks: &'a [Mark<'a>],
-    depth: usize,
-    options: &ReaderOptions,
-    context: &mut Context,
-    budget: &mut Budget,
-) -> Result<(Flow, Meta)> {
-    let mut eval = Evaluator {
-        source,
-        path,
-        budget,
-        options,
-        context,
-        meta: Meta::default(),
-        settings: Rc::default(),
-        scopes: vec![Bindings::default()],
-        rules: Vec::new(),
-        max_depth: depth,
-    };
-    let flow = eval
-        .markup(marks, depth)
-        .map_err(|interrupt| match interrupt {
-            Interrupt::Error(error) => error,
-            Interrupt::ControlEmpty(_, pos) | Interrupt::ControlEmptyContent(_, pos) => {
-                crate::BoxError::from(eval.fail(pos, "Unexpected Typst control statement."))
-            }
-            Interrupt::ControlValue(boxed) => {
-                crate::BoxError::from(eval.fail(boxed.2, "Unexpected Typst control statement."))
-            }
-            Interrupt::ReturnValue(boxed) => {
-                crate::BoxError::from(eval.fail(boxed.1, "Unexpected Typst control statement."))
-            }
-        })?;
-    if flow.depth() > depth {
-        return Err(crate::BoxError::from(limit_error(0, source)));
-    }
-    Ok((flow, eval.meta))
-}
-
 impl<'a> Value<'a> {
     fn text(&self) -> String {
         match self {
             Self::Bool(b) => b.to_string(),
-            Self::Number(n, unit) => format!("{n}{unit}"),
-            Self::Float(n) if *n == f64::INFINITY => "Infinity".into(),
-            Self::Float(n) if *n == f64::NEG_INFINITY => "-Infinity".into(),
-            Self::Float(n) => format!("{n:?}"),
+            Self::Number(n, unit) => weavon_ast::join_text!(n, unit),
+            Self::Float(n) => weavon_ast::json::show_double(*n),
             Self::Text(text) => text.to_string(),
             Self::Label(id) => id.to_string(),
             Self::Content(flow) => {
@@ -468,6 +507,19 @@ impl<'a> Value<'a> {
             Self::Element(element) => element.depth,
             Self::Content(flow) => flow.depth().max(1),
             _ => 1,
+        }
+    }
+
+    /// Finds the depth again after a change of the items.
+    fn measure(&mut self) {
+        match self {
+            Self::Array(items) => {
+                Rc::make_mut(items).depth = child_depth(items.iter());
+            }
+            Self::Dict(items) => {
+                Rc::make_mut(items).depth = child_depth(items.values());
+            }
+            _ => {}
         }
     }
 
@@ -545,16 +597,37 @@ impl<'a> Evaluator<'a, '_> {
         ) {
             self.spend(weight, pos)?;
         }
+        if matches!(value, Value::Array(_) | Value::Dict(_)) {
+            return self.shown(value, pos);
+        }
         Ok(value.text())
     }
 
-    pub(super) fn work(&mut self, cost: usize, pos: usize) -> Result<()> {
-        self.budget.fuel = self
-            .budget
-            .fuel
-            .checked_sub(cost)
+    /// The text of `repr`.
+    pub(super) fn shown(&mut self, value: &Value<'a>, pos: usize) -> Result<String> {
+        let mut text = String::new();
+        value
+            .repr(&mut text, self.budget.values)
             .ok_or_else(|| limit_error(pos, self.source))?;
+        self.spend(text.len(), pos)?;
+        self.work(text.len() / 64, pos)?;
+        Ok(text)
+    }
+
+    pub(super) fn work(&mut self, cost: usize, pos: usize) -> Result<()> {
+        let left =
+            (self.budget.fuel.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
+        let checks = |fuel| fuel / 4096;
+        if checks(std::mem::replace(&mut self.budget.fuel, left)) != checks(left) {
+            self.context.check_deadline()?;
+        }
         Ok(())
+    }
+
+    fn copy(&mut self, cost: usize, pos: usize) -> Result<()> {
+        self.budget.copies =
+            (self.budget.copies.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
+        self.work(cost, pos)
     }
 
     fn rule(
@@ -565,8 +638,8 @@ impl<'a> Evaluator<'a, '_> {
     ) -> Result<Option<Rule<'a>>> {
         for index in (0..self.rules.len()).rev() {
             self.work(cost, pos)?;
-            if matches(&self.rules[index]) {
-                return Ok(Some(self.rules[index].clone()));
+            if matches(self.rules.at(index)) {
+                return Ok(Some(self.rules.at(index).clone()));
             }
         }
         Ok(None)
@@ -576,28 +649,39 @@ impl<'a> Evaluator<'a, '_> {
         parser::with_source_name(parser::error(self.source, pos, message), self.path)
     }
 
-    fn step(&mut self, pos: usize, depth: usize) -> Result<()> {
-        if self.budget.fuel == 0 || depth == 0 {
-            return Err(crate::BoxError::from(limit_error(pos, self.source)));
-        }
-        self.budget.fuel -= 1;
-        Ok(())
+    /// Stops the evaluation with an error.
+    #[cold]
+    #[inline(never)]
+    fn stop<T>(&self, pos: usize, message: &str) -> EvalResult<'a, T> {
+        Err(self.fail(pos, message).into())
     }
 
-    pub(super) fn spend(&mut self, value: usize, pos: usize) -> Result<()> {
-        self.budget.expansion = self
-            .budget
-            .expansion
-            .checked_sub(value)
+    fn step(&mut self, pos: usize, depth: usize) -> Result<()> {
+        if depth == 0 {
+            return Err(crate::BoxError::from(limit_error(pos, self.source)));
+        }
+        self.work(1, pos)
+    }
+
+    /// Takes the bytes of a text, an array or a dictionary that the evaluation
+    /// makes.
+    pub(super) fn spend(&mut self, bytes: usize, pos: usize) -> Result<()> {
+        self.budget.values =
+            (self.budget.values.checked_sub(bytes)).ok_or_else(|| limit_error(pos, self.source))?;
+        self.spend_markup(bytes, pos)
+    }
+
+    pub(super) fn spend_markup(&mut self, bytes: usize, pos: usize) -> Result<()> {
+        self.budget.expansion = (self.budget.expansion.checked_sub(bytes))
             .ok_or_else(|| limit_error(pos, self.source))?;
         Ok(())
     }
 
     fn lookup(&mut self, name: &str, pos: usize) -> Result<Option<Value<'a>>> {
         for index in (0..self.scopes.len()).rev() {
-            let cost = 1 + self.scopes[index].levels.len() / 4 + name.len() / 64;
+            let cost = 1 + self.scopes.at(index).levels.len() / 4 + name.len() / 64;
             self.work(cost, pos)?;
-            if let Some(value) = self.scopes[index].get(name) {
+            if let Some(value) = self.scopes.at(index).get(name) {
                 return Ok(Some(value.clone()));
             }
         }
@@ -606,10 +690,15 @@ impl<'a> Evaluator<'a, '_> {
 
     fn define(&mut self, name: &str, value: Value<'a>, pos: usize) -> Result<()> {
         self.work(name.len().div_ceil(64), pos)?;
-        if let Some(scope) = self.scopes.last_mut() {
-            scope
-                .insert(name, value, &mut self.budget.fuel)
-                .ok_or_else(|| limit_error(pos, self.source))?;
+        self.write(self.scopes.len().wrapping_sub(1), name, value, pos)
+    }
+
+    /// Writes a variable in the scope at `index`.
+    fn write(&mut self, index: usize, name: &str, value: Value<'a>, pos: usize) -> Result<()> {
+        if let Some((moved, copied)) = self.scopes.get(index).map(Bindings::merge_cost) {
+            self.copy(copied, pos)?;
+            self.work(moved - copied, pos)?;
+            self.scopes.at_mut(index).insert(name, value);
         }
         Ok(())
     }
@@ -636,15 +725,18 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn set(&mut self, name: String, named: Scope<'a>, pos: usize) -> Result<()> {
+        let mut copied = 0;
         let shared = Rc::strong_count(&self.settings) > 1;
         if shared {
-            self.work(self.settings.len(), pos)?;
+            copied += self.settings.len();
         }
         if let Some(settings) = self.settings.get(name.as_str())
             && (shared || Rc::strong_count(settings) > 1)
         {
-            self.work(settings.len(), pos)?;
+            copied += settings.len();
         }
+        self.work(copied, pos)?;
+        self.copy(copied / 8, pos)?;
         let settings = Rc::make_mut(&mut self.settings).entry_or_default(name.into());
         Rc::make_mut(settings).extend(named);
         Ok(())

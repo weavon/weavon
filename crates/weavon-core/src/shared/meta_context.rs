@@ -1,4 +1,4 @@
-//! The template context of a document, with the rules of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! The template context of a document, with the rules of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! [`meta_to_context`] converts the metadata, adds the variables of the
 //! writer options and sets `meta-json`. The writer then adds its own fields
@@ -15,10 +15,12 @@
 //! [`normalize_date`] gives the `YYYY-MM-DD` form of a date for fields such
 //! as `date-meta`.
 
+use crate::shared::IntoText;
 use std::cell::RefCell;
+use weavon_ast::slicing::CellExt as _;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue};
-use weavon_layout::Doc;
+use weavon_templates::Doc;
 use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::{Error, Result};
@@ -27,17 +29,17 @@ use crate::{Error, Result};
 /// variables of the writer options. `blocks` and `inlines` render content in
 /// the output format of the writer. A metadata value deeper than `max_depth`
 /// levels gives an error.
-pub fn meta_to_context(
+pub fn meta_to_context<D: Into<Doc>>(
     meta: &Meta,
     variables: &TemplateContext,
     max_depth: usize,
-    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
-    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
+    blocks: &mut dyn FnMut(&[Block]) -> Result<D>,
+    inlines: &mut dyn FnMut(&[Inline]) -> Result<D>,
 ) -> Result<TemplateContext> {
     let mut converter = Converter {
         max_depth,
-        blocks,
-        inlines,
+        blocks: &mut |items| blocks(items).map(Into::into),
+        inlines: &mut |items| inlines(items).map(Into::into),
     };
     let mut context = TemplateContext::new();
     for (key, value) in &meta.0 {
@@ -61,7 +63,7 @@ struct Converter<'a> {
 impl Converter<'_> {
     fn value(&mut self, value: &MetaValue, depth: usize) -> Result<Val> {
         if depth >= self.max_depth {
-            return Err(Error::App("The metadata is nested too deeply.".into()));
+            return Err(Error::App("The metadata is nested too deeply.".into_text()));
         }
         Ok(match value {
             MetaValue::MetaMap(map) => {
@@ -99,7 +101,7 @@ impl Converter<'_> {
 
 fn keep_error(result: Result<Doc>, error: &RefCell<Option<Error>>) -> Doc {
     result.unwrap_or_else(|e| {
-        error.borrow_mut().get_or_insert(e);
+        error.write_ref().get_or_insert(e);
         Doc::default()
     })
 }
@@ -146,7 +148,7 @@ pub fn check_variable_depth(variables: &TemplateContext, max_depth: usize) -> Re
     while let Some((value, depth)) = pending.pop() {
         if depth > max_depth {
             return Err(Error::App(
-                "The template variables are nested too deeply.".into(),
+                "The template variables are nested too deeply.".into_text(),
             ));
         }
         match value {
@@ -250,16 +252,21 @@ pub fn normalize_date(text: &str) -> Option<String> {
 
 type DateParts = (Option<i64>, Option<u32>, Option<u32>);
 
-/// Matches `chars` against `format`, with backtracking for the parts of
-/// variable length. Each format has at most seven parts, so the recursion
-/// is shallow.
+fn parse_digits(chars: &[char], n: usize) -> Option<i64> {
+    let mut val = 0i64;
+    for &c in chars.get(..n)? {
+        let d = c.to_digit(10)?;
+        val = val.checked_mul(10)?.checked_add(i64::from(d))?;
+    }
+    Some(val)
+}
+
+#[inline(never)]
 fn parse_date(format: &[Part], chars: &[char], date: &mut DateParts) -> bool {
     let Some((part, rest)) = format.split_first() else {
         return chars.is_empty();
     };
     let digits = chars.iter().take_while(|c| c.is_ascii_digit()).count();
-    let number =
-        |n: usize| -> Option<i64> { chars.get(..n)?.iter().collect::<String>().parse().ok() };
     fn skip(s: &[char], n: usize) -> &[char] {
         s.get(n..).unwrap_or_default()
     }
@@ -270,25 +277,25 @@ fn parse_date(format: &[Part], chars: &[char], date: &mut DateParts) -> bool {
         }
         Part::Char(c) => chars.first() == Some(&c) && parse_date(rest, skip(chars, 1), date),
         Part::Year => (1..=digits.min(9)).rev().any(|n| {
-            date.0 = number(n);
+            date.0 = parse_digits(chars, n);
             parse_date(rest, skip(chars, n), date)
         }),
         Part::ShortYear => {
             digits >= 2 && {
-                let y = number(2).unwrap_or(0);
+                let y = parse_digits(chars, 2).unwrap_or(0);
                 date.0 = Some(if y >= 69 { 1900 + y } else { 2000 + y });
                 parse_date(rest, skip(chars, 2), date)
             }
         }
         Part::Month => {
             digits >= 2 && {
-                date.1 = number(2).and_then(|m| u32::try_from(m).ok());
+                date.1 = parse_digits(chars, 2).and_then(|m| u32::try_from(m).ok());
                 parse_date(rest, skip(chars, 2), date)
             }
         }
         Part::Day => {
             digits >= 2 && {
-                date.2 = number(2).and_then(|d| u32::try_from(d).ok());
+                date.2 = parse_digits(chars, 2).and_then(|d| u32::try_from(d).ok());
                 parse_date(rest, skip(chars, 2), date)
             }
         }
@@ -297,26 +304,21 @@ fn parse_date(format: &[Part], chars: &[char], date: &mut DateParts) -> bool {
             let tail = skip(chars, spaces);
             let digits = tail.iter().take_while(|c| c.is_ascii_digit()).count();
             (1..=digits.min(2)).rev().any(|n| {
-                date.2 = tail
-                    .get(..n)
-                    .and_then(|s| s.iter().collect::<String>().parse().ok());
+                date.2 = parse_digits(tail, n).and_then(|d| u32::try_from(d).ok());
                 parse_date(rest, skip(tail, n), date)
             })
         }
         Part::MonthName { full } => MONTHS_TEXT.lines().zip(1..).any(|(name, month)| {
-            let name: Vec<char> = if full {
-                name.chars().collect()
-            } else {
-                name.chars().take(3).collect()
-            };
-            chars.len() >= name.len()
-                && chars
+            let len = if full { name.len() } else { 3 };
+            let target = name.as_bytes().get(..len).unwrap_or_default();
+            chars.len() >= len
+                && chars[..len]
                     .iter()
-                    .zip(&name)
-                    .all(|(a, b)| a.to_lowercase().eq(b.to_lowercase()))
+                    .zip(target)
+                    .all(|(&a, &b)| a.is_ascii() && (a as u8).eq_ignore_ascii_case(&b))
                 && {
                     date.1 = Some(month);
-                    parse_date(rest, skip(chars, name.len()), date)
+                    parse_date(rest, skip(chars, len), date)
                 }
         }),
     }
@@ -340,7 +342,7 @@ mod tests {
     use super::*;
     use weavon_layout::literal;
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`pandoc lua`, `$date-meta$` of `pandoc.write` with a
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`pandoc lua`, `$date-meta$` of `pandoc.write` with a
     /// template): each text and its result; an empty result is no date.
     const DATES: &[(&str, &str)] = &[
         ("202103", "2021-03-01"),

@@ -7,6 +7,7 @@ import re
 import sys
 import unittest
 from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,17 +41,40 @@ FIGURE = re.compile(
             re.escape(f"{_BYTES / 1e6:.2f} MB"),
             re.escape(f"{_BYTES / 2**20:.2f} MiB"),
             re.escape(f"{_BYTES:,}"),
-            rf"\b{re.escape(D.ratio_num(_SPEED['speedGeomean']))}\s*[x×]",
+            rf"\b{re.escape(D.ratio_num(_SPEED['speedGeomean']))}\s*[x×](?!\w)",
             rf"\b(?:{_MIN})\s*[x×]?\s*to\s*(?:{_MAX})\b",
-            rf"\b(?:{_MAX})\s*[x×]",
+            rf"\b(?:{_MAX})\s*[x×](?!\w)",
             *(rf"(?<![\d.,]){re.escape(figure)}" for figure in sorted(measured_figures())),
         ]
     )
 )
-EARLIER_FEATURES = ("Notion", "Confluence", "x_charts", "weavon merge", "mail merge")
+EARLIER_FEATURES = (
+    "Notion",
+    "Confluence",
+    "x_charts",
+    "weavon merge",
+    "mail merge",
+    "Word to PDF",
+    "weavon setup pandoc",
+    "--max-memory",
+    "weavon mcp --max-input",
+    "terminal progress",
+    "weavon edit",
+    "weavon preflight",
+    "weavon index",
+    "weavon grep",
+    "weavon read",
+    "prompt injection",
+    "evidence bundles",
+)
 _MAJOR, _MINOR, _PATCH = D.WEAVON_VERSION.split(".")
 RELEASE_LINE_NAME = rf"(?:\bv|\b(?:Weavon|[Vv]ersion|release) ){_MAJOR}\.{_MINOR}(?![.\d])"
-EARLIER_PATCH_NAMES = [rf"(?<![\w.])v?{_MAJOR}\.{_MINOR}\.{patch}(?!\.?\d)" for patch in range(int(_PATCH))]
+MEASURED_RELEASES = {D.MEASURED_VERSION, D.RELEASE_BINARY_VERSION} - {D.WEAVON_VERSION}
+EARLIER_PATCH_NAMES = [
+    rf"(?<![\w.])v?{_MAJOR}\.{_MINOR}\.{patch}(?!\.?\d)"
+    for patch in range(int(_PATCH))
+    if f"{_MAJOR}.{_MINOR}.{patch}" not in MEASURED_RELEASES
+]
 EARLIER_NAME = re.compile("|".join([RELEASE_LINE_NAME, *EARLIER_PATCH_NAMES]))
 # A chart, a figure, a table, or a fold names its version once, in its title, caption, or legend.
 CONTAINER = re.compile(
@@ -83,12 +107,43 @@ def strings(value: object) -> list[str]:
     return [value] if isinstance(value, str) else []
 
 
+class ScriptStyleSpans(HTMLParser):
+    def __init__(self, raw: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self.raw = raw
+        self.line_starts = [0, *(i + 1 for i, c in enumerate(raw) if c == "\n")]
+        self.start: int | None = None
+        self.spans: list[tuple[int, int]] = []
+
+    def here(self) -> int:
+        line, column = self.getpos()
+        return self.line_starts[line - 1] + column
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("script", "style") and self.start is None:
+            self.start = self.here()
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style") and self.start is not None:
+            self.spans.append((self.start, self.raw.index(">", self.here()) + 1))
+            self.start = None
+
+
+def without_scripts_and_styles(raw: str) -> str:
+    parser = ScriptStyleSpans(raw)
+    parser.feed(raw)
+    parser.close()
+    starts = [start for start, _ in parser.spans]
+    ends = [end for _, end in parser.spans]
+    return " ".join(raw[a:b] for a, b in zip([0, *ends], [*starts, len(raw)]))
+
+
 def html_units(raw: str) -> list[str]:
     """Each attribute text, structured data string, labelled container, and prose sentence of a page."""
     units = [unescape(m) for m in ATTRIBUTE.findall(raw)]
     for data in re.findall(r'<script type="application/ld\+json">(.*?)</script>', raw, re.S):
         units += strings(json.loads(data))
-    body = re.sub(r"<script\b.*?</script>|<style\b.*?</style>", " ", raw, flags=re.S)
+    body = without_scripts_and_styles(raw)
     units += [text(m) for m in CONTAINER.findall(body)]
     for block in BLOCK.split(CONTAINER.sub(" ", body)):
         units += sentences(text(block))
@@ -125,7 +180,28 @@ def claims() -> dict[str, list[str]]:
     return out
 
 
+def newest_feed_entry() -> str:
+    return re.search(r"<entry>.*?</entry>", (SITE / "feed.xml").read_text(encoding="utf-8"), re.S)[0]
+
+
+def live_claims() -> dict[str, list[str]]:
+    published = claims()
+    published["feed.xml"] = sentences(unescape(re.search(r"<summary>(.*?)</summary>", newest_feed_entry(), re.S)[1]))
+    for path in sorted(SITE.glob("data/*.json")):
+        published[f"data/{path.name}"] = strings(json.loads(path.read_text(encoding="utf-8")))
+    for path in sorted(SITE.glob("*.js")):
+        published[path.name] = path.read_text(encoding="utf-8").splitlines()
+    return published
+
+
 class ReleaseAttributionTest(unittest.TestCase):
+    def test_a_ratio_is_not_a_count_before_a_format_name(self) -> None:
+        for ratio in (D.ratio_num(_SPEED["speedGeomean"]), D.ratio_num(_SPEED["speedMax"])):
+            with self.subTest(ratio=ratio):
+                self.assertIsNone(FIGURE.search(f"read {ratio} of {ratio} xlsx"))
+                for claim in (f"{ratio}x faster", f"{ratio} x", f"{ratio}×"):
+                    self.assertIsNotNone(FIGURE.search(claim))
+
     def test_size_and_speed_name_the_measured_release(self) -> None:
         for name, units in claims().items():
             for unit in units:
@@ -150,18 +226,24 @@ class ReleaseAttributionTest(unittest.TestCase):
                         self.assertFalse([f for f in EARLIER_FEATURES if f in unit])
 
     def test_live_text_names_the_current_release(self) -> None:
-        published = claims()
-        feed = (SITE / "feed.xml").read_text(encoding="utf-8")
-        published["feed.xml"] = sentences(unescape(re.search(r"<summary>(.*?)</summary>", feed, re.S)[1]))
-        for path in sorted(SITE.glob("data/*.json")):
-            published[f"data/{path.name}"] = strings(json.loads(path.read_text(encoding="utf-8")))
-        for path in sorted(SITE.glob("*.js")):
-            published[path.name] = path.read_text(encoding="utf-8").splitlines()
-        for name, units in published.items():
+        for name, units in live_claims().items():
             for unit in units:
                 if EARLIER_NAME.search(unit):
                     with self.subTest(file=name, claim=unit[:120]):
                         self.assertIsNone(EARLIER_NAME.search(unit))
+
+    def test_measured_release_is_not_named_as_the_current_release(self) -> None:
+        self.assertEqual(re.search(r"<title>([^<]*)</title>", newest_feed_entry())[1], f"Weavon {D.WEAVON_VERSION}")
+        home = (SITE / "index.html").read_text(encoding="utf-8")
+        heading = re.search(r'<h2\b[^>]*\bid="v03-h"[^>]*>(.*?)</h2>', home, re.S)[1]
+        self.assertEqual(text(heading), f"v{D.WEAVON_VERSION}")
+        for version in sorted(MEASURED_RELEASES):
+            added = re.compile(rf"(?:\b[Vv]ersion |\bWeavon |\bv){re.escape(version)} adds\b")
+            for name, units in live_claims().items():
+                for unit in units:
+                    if added.search(unit):
+                        with self.subTest(file=name, claim=unit[:120]):
+                            self.assertIsNone(added.search(unit))
 
 
 if __name__ == "__main__":

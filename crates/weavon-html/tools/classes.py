@@ -36,7 +36,7 @@ SPANS = ["smallcaps", "underline", "mark", "kbd"]
 CSL = ["refs", "references", "csl-entry", "csl-bib-body", "csl-block", "csl-left-margin", "csl-right-inline",
        "csl-indent", "csl-no-emph", "csl-no-strong", "csl-no-smallcaps", "hanging-indent", "nocase", "citation"]
 
-# The result of `screen` on <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. It lists each name whose oracle
+# The result of `screen` on <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. It lists each name whose oracle
 # output differs from the neutral name, by the place of the name.
 SPECIAL = {
     "div.class": ["cell", "column", "columns", "csl-bib-body", "csl-entry", "fragment", "incremental", "section",

@@ -1,0 +1,54 @@
+tag	punctuation_in_quote	limit_day_ordinals_to_day_1	text_date	numeric_date	source
+af-ZA	false	false	{day:numeric-leading-zeros} {month:long} {year}	{year}-{month:numeric-leading-zeros}-{day:numeric-leading-zeros}	cldr
+ar	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+bal-PK	false	false	{day} {month:long} {year}	{year}-{month:numeric-leading-zeros}-{day:numeric-leading-zeros}	linguistic
+bg-BG	false	false	{day} {month:long} {year} г.	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year} г.	cldr
+brh-PK	false	false	{day} {month:long} {year}	{year}-{month:numeric-leading-zeros}-{day:numeric-leading-zeros}	linguistic
+ca-AD	false	false	{day} {month:long} de {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+cs-CZ	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}. {month:numeric-leading-zeros}. {year}	cldr
+cy-GB	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+da-DK	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+de-AT	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+de-CH	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+el-GR	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+es-CL	false	false	{day} de {month:long} de {year}	{day:numeric-leading-zeros}-{month:numeric-leading-zeros}-{year}	cldr
+es-MX	false	false	{day} de {month:long} de {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+et-EE	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+eu	false	false	{year}(e)ko {month:long}ren {day}(a)	{year}/{month:numeric-leading-zeros}/{day:numeric-leading-zeros}	cldr
+fa-IR	false	false	{day} {month:long} {year}	{year}/{month:numeric-leading-zeros}/{day:numeric-leading-zeros}	cldr
+fi-FI	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+fr-CA	false	true	{day} {month:long} {year}	{year}-{month:numeric-leading-zeros}-{day:numeric-leading-zeros}	cldr
+gl-ES	false	false	{day} de {month:long} de {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+he-IL	false	false	{day} ב{month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+hi-IN	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+hr-HR	false	false	{day}. {month:long} {year}.	{day:numeric-leading-zeros}. {month:numeric-leading-zeros}. {year}.	cldr
+hu-HU	false	false	{year}. {month:long} {day}.	{year}. {month:numeric-leading-zeros}. {day:numeric-leading-zeros}.	cldr
+id-ID	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+is-IS	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+ja-JP	false	false	{year}年{month:numeric}月{day}日	{year}/{month:numeric-leading-zeros}/{day:numeric-leading-zeros}	cldr
+km-KH	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+ko-KR	false	false	{year}년 {month:numeric}월 {day}일	{year}. {month:numeric-leading-zeros}. {day:numeric-leading-zeros}.	cldr
+la	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	linguistic
+lij-IT	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	linguistic
+lt-LT	false	false	{year} m. {month:long} {day} d.	{year}-{month:numeric-leading-zeros}-{day:numeric-leading-zeros}	cldr
+lv-LV	false	false	{year}. gada {day}. {month:long}	{year}.{month:numeric-leading-zeros}.{day:numeric-leading-zeros}.	cldr
+mn-MN	false	false	{year} оны {month:numeric} сарын {day}	{year}.{month:numeric-leading-zeros}.{day:numeric-leading-zeros}	linguistic
+ms-MY	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+nb-NO	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+nl-NL	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}-{month:numeric-leading-zeros}-{year}	cldr
+nn-NO	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+pa-PK	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	linguistic
+pl-PL	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+pt-BR	false	false	{day} de {month:long} de {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+pt-PT	false	false	{day} de {month:long} de {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+ro-RO	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+ru-RU	false	false	{day} {month:long} {year} г.	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+sk-SK	false	false	{day}. {month:long} {year}	{day:numeric-leading-zeros}. {month:numeric-leading-zeros}. {year}	cldr
+sl-SI	false	false	{day:numeric-leading-zeros}. {month:long} {year}	{day:numeric-leading-zeros}. {month:numeric-leading-zeros}. {year}	cldr
+sr-RS	false	false	{day:numeric-leading-zeros}. {month:long} {year}.	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}.	cldr
+sv-SE	false	false	{day} {month:long} {year}	{year}-{month:numeric-leading-zeros}-{day:numeric-leading-zeros}	cldr
+th-TH	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	cldr
+tr-TR	false	false	{day} {month:long} {year}	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	cldr
+uk-UA	false	false	{day} {month:long} {year} р.	{day:numeric-leading-zeros}.{month:numeric-leading-zeros}.{year}	linguistic
+vi-VN	false	false	{day} {month:long} năm {year}	{day:numeric-leading-zeros}/{month:numeric-leading-zeros}/{year}	linguistic
+zh-TW	false	false	{year}年{month:numeric}月{day}日	{year}/{month:numeric-leading-zeros}/{day:numeric-leading-zeros}	cldr

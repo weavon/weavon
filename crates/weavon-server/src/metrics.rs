@@ -1,7 +1,6 @@
 //! Server counters, the cancel tokens of running jobs, and the native
 //! observability routes `/healthz` and `/metrics`.
 
-use std::fmt::Write as _;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,7 +28,7 @@ impl ServerMetrics {
     /// drops. A panic or an early return also drops the guard.
     pub(crate) fn enter(&self) -> InFlight<'_> {
         self.in_flight.fetch_add(1, Ordering::Relaxed);
-        InFlight(&self.in_flight)
+        InFlight(self)
     }
 
     /// Counts a response with status `status`.
@@ -61,62 +60,59 @@ impl ServerMetrics {
     }
 
     /// Writes the counters in the Prometheus text format 0.0.4.
+    #[inline(never)]
     fn exposition(&self) -> String {
+        let counters = [
+            &self.requests,
+            &self.conversions,
+            &self.errors,
+            &self.timeouts,
+            &self.rejected,
+            &self.in_flight,
+        ];
+        let spec = cold!(
+            "weavon_requests_total\tcounter\tHTTP requests that got a response.\nweavon_conversions_total\tcounter\tJobs that the conversion pool completed.\nweavon_errors_total\tcounter\tResponses with a status of 400 or more.\nweavon_timeouts_total\tcounter\tRequests that passed the request deadline.\nweavon_rejected_503_total\tcounter\tRequests that got 503 because a queue was full.\nweavon_in_flight\tgauge\tRequests for which the server has not yet chosen a response."
+        );
         let mut text = String::new();
-        for (name, kind, help, value) in [
-            (
-                "weavon_requests_total",
-                "counter",
-                "HTTP requests that got a response.",
-                &self.requests,
-            ),
-            (
-                "weavon_conversions_total",
-                "counter",
-                "Jobs that the conversion pool completed.",
-                &self.conversions,
-            ),
-            (
-                "weavon_errors_total",
-                "counter",
-                "Responses with a status of 400 or more.",
-                &self.errors,
-            ),
-            (
-                "weavon_timeouts_total",
-                "counter",
-                "Requests that passed the request deadline.",
-                &self.timeouts,
-            ),
-            (
-                "weavon_rejected_503_total",
-                "counter",
-                "Requests that got 503 because a queue was full.",
-                &self.rejected,
-            ),
-            (
-                "weavon_in_flight",
-                "gauge",
-                "Requests that a connection worker serves now.",
-                &self.in_flight,
-            ),
-        ] {
-            let value = value.load(Ordering::Relaxed);
-            let _ = write!(
-                text,
-                "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n"
-            );
+        for (line, counter) in spec.lines().zip(counters) {
+            let mut parts = line.split('\t');
+            let (Some(name), Some(kind), Some(help)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let value = counter.load(Ordering::Relaxed).to_string();
+            text.push_str(&weavon_data::concat_slices(&[
+                "# HELP ",
+                name,
+                " ",
+                help,
+                "\n# TYPE ",
+                name,
+                " ",
+                kind,
+                "\n",
+                name,
+                " ",
+                &value,
+                "\n",
+            ]));
         }
         text
     }
 }
 
 /// Decrements the in-flight gauge when it drops.
-pub(crate) struct InFlight<'a>(&'a AtomicU64);
+pub(crate) struct InFlight<'a>(&'a ServerMetrics);
+
+impl InFlight<'_> {
+    pub(crate) fn respond(self, status: u16) {
+        self.0.respond(status);
+    }
+}
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        self.0.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -188,35 +184,56 @@ pub(crate) fn route(
     if request.method == "OPTIONS" {
         return None;
     }
-    let path = request.target.split(['?', '#']).next().unwrap_or_default();
-    let path = path.strip_suffix('/').unwrap_or(path);
-    let get = matches!(request.method.as_str(), "GET" | "HEAD");
-    let mut response = match path {
-        "/healthz" if get => {
-            let (status, word) = if ready() {
-                (200, "ok")
-            } else {
-                (503, "unavailable")
-            };
-            Response::with_body(
-                status,
-                HEALTH_TYPE,
-                format!(
-                    r#"{{"status":"{word}","version":"{}","mode":"native"}}"#,
-                    weavon::WEAVON_VERSION
-                ),
-            )
-        }
-        "/metrics" if get => Response::with_body(200, METRICS_TYPE, metrics.exposition()),
-        "/healthz" | "/metrics" => {
-            let mut response = Response::empty(405);
-            response.headers.push(("Allow".into(), "GET, HEAD".into()));
-            response
-        }
-        _ => return None,
+    let mut response = if is_health(request) {
+        health(request, ready)
+    } else if path(request) != "/metrics" {
+        return None;
+    } else if is_read(request) {
+        Response::with_body(200, METRICS_TYPE, metrics.exposition())
+    } else {
+        not_a_read()
     };
     response.cors(cors);
     Some(response)
+}
+
+fn path(request: &Request) -> &str {
+    let path = request.target.split(['?', '#']).next().unwrap_or_default();
+    path.strip_suffix('/').unwrap_or(path)
+}
+
+fn is_read(request: &Request) -> bool {
+    matches!(request.method.as_str(), "GET" | "HEAD")
+}
+
+fn not_a_read() -> Response {
+    let mut response = Response::empty(405);
+    response.headers.push(("Allow".into(), "GET, HEAD".into()));
+    response
+}
+
+pub(crate) fn is_health(request: &Request) -> bool {
+    path(request) == "/healthz"
+}
+
+pub(crate) fn health(request: &Request, ready: impl FnOnce() -> bool) -> Response {
+    if !is_read(request) {
+        return not_a_read();
+    }
+    let (status, word) = if ready() {
+        (200, "ok")
+    } else {
+        (503, "unavailable")
+    };
+    Response::with_body(
+        status,
+        HEALTH_TYPE,
+        say!(
+            r#"{"status":"{}","version":"{}","mode":"native"}"#,
+            word,
+            weavon::WEAVON_VERSION
+        ),
+    )
 }
 
 #[cfg(test)]

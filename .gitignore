@@ -22,3 +22,4 @@ bindings/python/weavon/*.so
 bindings/python/weavon/*.pyd
 bindings/python/weavon/*.dylib
 bindings/node/*.node
+/tools/publish/node_modules/

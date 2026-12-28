@@ -14,6 +14,7 @@ exclude = ["tests/", "tools/"]
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-latex-reader = { workspace = true }
+weavon-layout = { workspace = true }
 weavon-markdown-core = { workspace = true }
 weavon-yaml = { workspace = true }
 

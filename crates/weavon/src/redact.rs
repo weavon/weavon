@@ -2,10 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+use weavon_core::shared::IntoText;
 mod image_metadata;
 mod pii;
+mod reading;
 mod scrubber;
 mod secrets;
+mod svg;
 mod terms;
 mod verifier;
 
@@ -72,7 +75,8 @@ pub struct RedactReport {
     pub exif_images: usize,
     /// The number of PNG and GIF images from which metadata was removed.
     pub other_scrubbed_images: usize,
-    /// The number of images omitted because their framing failed validation.
+    /// The number of images omitted because their framing failed validation,
+    /// or because their SVG text cannot be read or cleaned.
     pub skipped_images: usize,
     /// The number of removed collaboration markers and comments.
     pub comments: usize,
@@ -106,8 +110,8 @@ pub struct RedactionLeak {
 ///
 /// # Errors
 ///
-/// Returns an option error for an invalid pattern or an error if the pattern
-/// work limit is exceeded. The document can be partially changed on error.
+/// Returns an option error for an invalid pattern or an empty term, or an error
+/// if the pattern work limit is exceeded. The document can be partially changed on error.
 pub fn redact_document(
     doc: &mut Pandoc,
     media: &mut MediaBag,
@@ -121,41 +125,20 @@ pub fn redact_document(
 ///
 /// # Errors
 ///
-/// Returns an option error for an invalid pattern or an error if the pattern
-/// work limit is exceeded. The document can be partially changed on error.
+/// Returns an option error for an invalid pattern or an empty term, or an error
+/// if the pattern work limit is exceeded. The document can be partially changed on error.
 pub fn redact_document_with_tokens(
     doc: &mut Pandoc,
     media: &mut MediaBag,
     options: &RedactOptions,
 ) -> Result<RedactOutcome> {
-    let mut patterns = Vec::with_capacity(options.patterns.len());
-    for s in &options.patterns {
-        patterns.push(pattern(s)?);
-    }
-    let mut scrub = Scrubber {
-        options,
-        terms: Terms::new(&options.terms, options.case_insensitive),
-        patterns,
-        steps: 100_000_000,
-        exceeded: false,
-        renamed: HashMap::new(),
-        removed_media: HashSet::new(),
-        pii_slug_tokens: HashSet::new(),
-        term_slug_tokens: HashSet::new(),
-        saw_aws_secret_context: false,
-        redacted_tokens: HashSet::new(),
-        removed_metadata_values: HashSet::new(),
-        counts: [0; CATEGORY_COUNT],
-        report: RedactReport::default(),
-    };
+    let mut scrub = Scrubber::new(options)?;
     for term in &options.terms {
-        if !term.is_empty() {
-            scrub.redacted_tokens.insert(term.clone());
-        }
+        scrub.redacted_tokens.insert(term.clone());
     }
     let mut ids = IdentifierSet::new();
     let mut anchors = HashMap::new();
-    visit_anchors(doc, |attr, label, heading| {
+    visit_anchors(doc, &mut |attr, label, heading| {
         if ids.register(&attr.id) && (heading || matches_slug(&attr.id, label)) {
             anchors.insert(attr.id.clone(), stringify(label));
         }
@@ -170,7 +153,7 @@ pub fn redact_document_with_tokens(
     scrub.anchors(doc, &anchors, &mut ids);
     if scrub.exceeded {
         return Err(Error::App(
-            "The redaction patterns exceed the work limit.".into(),
+            "The redaction patterns exceed the work limit.".into_text(),
         ));
     }
     let mut counts = BTreeMap::new();
@@ -180,20 +163,20 @@ pub fn redact_document_with_tokens(
         }
     }
     scrub.report.counts = counts;
-    let mut redacted_tokens: Vec<String> = scrub.redacted_tokens.into_iter().collect();
-    redacted_tokens.sort_cold();
-    let mut removed_metadata_values: Vec<String> =
-        scrub.removed_metadata_values.into_iter().collect();
-    removed_metadata_values.sort_cold();
+    let sorted = |values: HashSet<String>| {
+        let mut values: Vec<String> = values.into_iter().collect();
+        values.sort_cold();
+        values
+    };
     Ok(RedactOutcome {
         report: scrub.report,
-        redacted_tokens,
-        removed_metadata_values,
+        redacted_tokens: sorted(scrub.redacted_tokens),
+        removed_metadata_values: sorted(scrub.removed_metadata_values),
     })
 }
 
-struct Scrubber<'a> {
-    options: &'a RedactOptions,
+struct Scrubber {
+    options: RedactOptions,
     terms: Terms,
     patterns: Vec<Vec<Atom>>,
     steps: usize,
@@ -207,6 +190,33 @@ struct Scrubber<'a> {
     removed_metadata_values: HashSet<String>,
     counts: [usize; CATEGORY_COUNT],
     report: RedactReport,
+}
+
+impl Scrubber {
+    /// Compiles the terms and the patterns. The search and the check of the
+    /// output use the same detector, so they cannot disagree about a value.
+    fn new(options: &RedactOptions) -> Result<Self> {
+        let mut patterns = Vec::with_capacity(options.patterns.len());
+        for s in &options.patterns {
+            patterns.push(pattern(s)?);
+        }
+        Ok(Self {
+            options: options.clone(),
+            terms: Terms::of(options)?,
+            patterns,
+            steps: 100_000_000,
+            exceeded: false,
+            renamed: HashMap::new(),
+            removed_media: HashSet::new(),
+            pii_slug_tokens: HashSet::new(),
+            term_slug_tokens: HashSet::new(),
+            saw_aws_secret_context: false,
+            redacted_tokens: HashSet::new(),
+            removed_metadata_values: HashSet::new(),
+            counts: [0; CATEGORY_COUNT],
+            report: RedactReport::default(),
+        })
+    }
 }
 
 const METADATA: &str = "author creator date title keywords subject description email phone address contributor publisher lastmodifiedby created modified";
@@ -340,7 +350,7 @@ fn raw_fragments(text: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn rewrite_raw_fragments(text: &mut Text, replace: &mut impl FnMut(&str) -> Option<Text>) {
+fn rewrite_raw_fragments(text: &mut Text, replace: &mut dyn FnMut(&str) -> Option<Text>) {
     let mut clean = String::new();
     let mut last = 0;
     for (start, end) in raw_fragments(text) {
@@ -352,7 +362,7 @@ fn rewrite_raw_fragments(text: &mut Text, replace: &mut impl FnMut(&str) -> Opti
     }
     if last != 0 {
         clean.push_str(str_from(text, last));
-        *text = clean.into();
+        *text = clean.into_text();
     }
 }
 
@@ -374,9 +384,11 @@ fn matches_slug(id: &str, label: &[Inline]) -> bool {
     })
 }
 
-fn visit_anchors(doc: &mut Pandoc, visit: impl FnMut(&mut Attr, &[Inline], bool)) {
-    struct Anchors<F>(F);
-    impl<F: FnMut(&mut Attr, &[Inline], bool)> Anchors<F> {
+type VisitAnchor<'a> = &'a mut dyn FnMut(&mut Attr, &[Inline], bool);
+
+fn visit_anchors(doc: &mut Pandoc, visit: VisitAnchor<'_>) {
+    struct Anchors<'a>(VisitAnchor<'a>);
+    impl Anchors<'_> {
         fn attr(&mut self, attr: &mut Attr, label: &[Inline], heading: bool) {
             if !attr.id.is_empty() {
                 (self.0)(attr, label, heading);
@@ -391,7 +403,7 @@ fn visit_anchors(doc: &mut Pandoc, visit: impl FnMut(&mut Attr, &[Inline], bool)
             }
         }
     }
-    impl<F: FnMut(&mut Attr, &[Inline], bool)> VisitorMut for Anchors<F> {
+    impl VisitorMut for Anchors<'_> {
         fn inline(&mut self, inline: &mut Inline) {
             match inline {
                 Inline::Code(b) => self.attr(&mut b.0, &[Inline::Str(b.1.clone())], false),
@@ -971,11 +983,13 @@ mod tests {
             engine("100%25 sure, caf%C3%A9", &pii).0,
             "100%25 sure, caf%C3%A9"
         );
-        assert_eq!(percent_decoded("a%+1b%4"), None);
-        assert_eq!(
-            percent_decoded("x%41%C3%A9"),
-            Some(("xAé".to_owned(), vec![0, 1, 4, 7, 10]))
-        );
+        assert!(percent_decoded("a%+1b%4").is_none());
+        let (decoded, offsets) = percent_decoded("x%41%C3%A9")
+            .ok_or_else(|| Error::Option("expected a decoded string".into()))?;
+        assert_eq!(decoded, "xAé");
+        assert_eq!(offsets.source(0, 1), (0, 1));
+        assert_eq!(offsets.source(1, 2), (1, 4));
+        assert_eq!(offsets.source(2, 4), (4, 10));
 
         let mut doc = Pandoc {
             blocks: vec![Block::Para(vec![Inline::link(
@@ -1004,6 +1018,32 @@ mod tests {
         );
         assert!(
             leaks.iter().any(|leak| leak.category == "EMAIL"),
+            "{leaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_term_with_a_plus_for_its_space_in_a_query_is_redacted_and_verified() -> Result<()> {
+        let options = RedactOptions {
+            terms: vec!["Mallory Quint".into()],
+            profile: RedactProfile::Metadata,
+            ..typed()
+        };
+        assert_eq!(
+            engine(
+                "https://example.com/u/Mallory%20Quint?n=Mallory+Quint&q=C++",
+                &options
+            )
+            .0,
+            "https://example.com/u/[REDACTED:TERM]?n=[REDACTED:TERM]&q=C++"
+        );
+        assert_eq!(engine("Mallory+Quint", &options).0, "Mallory+Quint");
+        let mut verifier = RedactionVerifier::new(&options, &[], &[])?;
+        let mut leaks = Vec::new();
+        verifier.scan_text("out", "https://example.com/u?n=Mallory+Quint", &mut leaks);
+        assert!(
+            leaks.iter().any(|leak| leak.category == "TERM"),
             "{leaks:?}"
         );
         Ok(())

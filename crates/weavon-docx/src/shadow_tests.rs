@@ -123,10 +123,10 @@ fn native_round_trip_preserves_every_source_part() {
     let input = source();
     let mut ctx = Context::pure().with_compat(CompatMode::Native);
     let ast = read(&input, &mut ctx);
-    let shadow = ctx.office_shadow.as_ref().unwrap();
-    assert_eq!(shadow.family, OfficeFamily::Docx);
-    assert_eq!(shadow.live_fields.len(), 3);
-    assert_eq!(shadow.zotero_fields.len(), 1);
+    let shadow = ctx.office_shadow().unwrap();
+    assert_eq!(shadow.family(), OfficeFamily::Docx);
+    assert_eq!(shadow.live_field_count(), 3);
+    assert_eq!(shadow.citation_count(), 1);
     let json = weavon_ast::json::to_json(&ast);
     for feature in [
         "Custom Paragraph",
@@ -144,7 +144,7 @@ fn native_round_trip_preserves_every_source_part() {
     };
     assert_eq!(table.bodies[0].body[0].cells[0].col_span, 2);
     assert_eq!(table.bodies[0].body[0].cells[0].row_span, 2);
-    assert_eq!(shadow.package.entries, entries(&input));
+    assert_eq!(shadow.package().entries, entries(&input));
     let output = DocxWriter
         .write(&ast, &WriterOptions::default(), &mut ctx)
         .unwrap();
@@ -156,9 +156,14 @@ fn native_partial_edit_replays_unchanged_xml_and_regenerates_fields_and_styles()
     let input = source();
     let mut ctx = Context::pure().with_compat(CompatMode::Native);
     let mut ast = read(&input, &mut ctx);
-    let shadow = ctx.office_shadow.as_ref().unwrap();
+    let shadow = ctx.office_shadow().unwrap();
     let preserved: Vec<_> = [0, 2]
-        .map(|i| shadow.blocks[&weavon_core::hash_block(&ast.blocks[i])][0].clone())
+        .map(|i| {
+            shadow
+                .block_occurrences(&weavon_core::hash_block(&ast.blocks[i]))
+                .unwrap()[0]
+                .clone()
+        })
         .to_vec();
     let Block::Div(div) = &mut ast.blocks[1] else {
         panic!("Expected a styled paragraph")
@@ -229,12 +234,12 @@ fn compat_read_and_write_do_not_use_the_shadow() {
     let mut native = Context::pure().with_compat(CompatMode::Native);
     let mut compat = Context::pure();
     let ast = read(&source, &mut compat);
-    assert!(compat.office_shadow.is_none());
+    assert!(compat.office_shadow().is_none());
     let _ = read(&source, &mut native);
     let expected = DocxWriter
         .write(&ast, &WriterOptions::default(), &mut compat)
         .unwrap();
-    compat.office_shadow = native.office_shadow.take();
+    compat.set_office_shadow(native.take_office_shadow());
     let actual = DocxWriter
         .write(&ast, &WriterOptions::default(), &mut compat)
         .unwrap();
@@ -326,9 +331,9 @@ fn fresh_native_docx_generates_fields_without_a_source_package() {
         assert!(xml.contains(needle), "{needle}");
     }
     let _ = read(&output, &mut ctx);
-    let shadow = ctx.office_shadow.unwrap();
-    assert_eq!(shadow.live_fields.len(), 3);
-    assert_eq!(shadow.zotero_fields.len(), 1);
+    let shadow = ctx.office_shadow().unwrap();
+    assert_eq!(shadow.live_field_count(), 3);
+    assert_eq!(shadow.citation_count(), 1);
 }
 
 fn xml_part(files: &BTreeMap<String, Vec<u8>>, path: &str) -> weavon_archive::xml::XmlDoc {
@@ -397,9 +402,9 @@ fn formatting_revisions_also_disable_verbatim_replay() {
     );
     let mut ctx = Context::pure().with_compat(CompatMode::Native);
     let _ = read(&input, &mut ctx);
-    assert!(ctx.office_shadow.is_some());
+    assert!(ctx.office_shadow().is_some());
     let ast = crate::convert::read_docx(&input, &ReaderOptions::default(), &mut ctx).unwrap();
-    assert!(ctx.office_shadow.is_none());
+    assert!(ctx.office_shadow().is_none());
     let output = DocxWriter
         .write(&ast, &WriterOptions::default(), &mut ctx)
         .unwrap();
@@ -420,14 +425,14 @@ fn native_reader_omits_shadow_scaffolding_by_default() {
     );
     let mut ctx = Context::pure().with_compat(CompatMode::Native);
     let ast = crate::convert::read_docx(&input, &ReaderOptions::default(), &mut ctx).unwrap();
-    assert!(ctx.office_shadow.is_none());
+    assert!(ctx.office_shadow().is_none());
     assert_eq!(
         ast.blocks,
         [Block::Para(vec![Inline::Str("Styled".into())])]
     );
 
     let ast = read(&input, &mut ctx);
-    assert!(ctx.office_shadow.is_some());
+    assert!(ctx.office_shadow().is_some());
     assert_eq!(ast.blocks[0], Block::Para(Vec::new()));
     assert!(
         matches!(&ast.blocks[1], Block::Div(div) if div.0.get("custom-style") == Some("Custom Paragraph"))

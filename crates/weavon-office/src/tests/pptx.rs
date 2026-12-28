@@ -607,19 +607,36 @@ fn pptx_reference_skips_unsafe_zip_entries() {
         reference.write_stored(&name, &bytes).unwrap();
     }
     let unsafe_names = [
-        "../outside.txt",
-        "/absolute.txt",
-        "C:drive.txt",
-        "ppt//bad.txt",
+        ("xx/outside.txt", "../outside.txt"),
+        ("xabsolute.txt", "/absolute.txt"),
+        ("Cxdrive.txt", "C:drive.txt"),
+        ("ppt//bad.txt", "ppt//bad.txt"),
     ];
-    for name in unsafe_names {
-        reference.write_stored(name, b"unsafe").unwrap();
+    for (placeholder, _) in unsafe_names {
+        reference.write_stored(placeholder, b"unsafe").unwrap();
     }
     reference
         .write_stored("ppt/media/image9.txt", b"safe")
         .unwrap();
+    let mut bytes = reference.finish().unwrap();
+    for (placeholder, name) in unsafe_names {
+        let (placeholder, name) = (placeholder.as_bytes(), name.as_bytes());
+        let mut at = 0;
+        while let Some(found) = bytes[at..]
+            .windows(placeholder.len())
+            .position(|window| window == placeholder)
+        {
+            at += found;
+            bytes[at..at + name.len()].copy_from_slice(name);
+            at += name.len();
+        }
+    }
+    let patched = Archive::open(&bytes, limits).unwrap();
+    for (_, name) in unsafe_names {
+        assert!(patched.contains(name), "{name}");
+    }
     let host = PureHost {
-        files: BTreeMap::from([("reference.pptx".into(), reference.finish().unwrap())]),
+        files: BTreeMap::from([("reference.pptx".into(), bytes)]),
         ..PureHost::default()
     };
     let mut context = Context::new(Box::new(host));
@@ -630,7 +647,7 @@ fn pptx_reference_skips_unsafe_zip_entries() {
         result.read("ppt/media/image9.txt").unwrap().unwrap(),
         b"safe"
     );
-    for name in unsafe_names {
+    for (_, name) in unsafe_names {
         assert!(!result.contains(name), "{name}");
     }
 }
@@ -730,7 +747,7 @@ fn pptx_highlights_code_with_the_selected_style() {
     };
     let pygments = slide(&options);
     assert!(pygments.contains(r#"<a:pPr lvl="0" indent="0"><a:buNone />"#));
-    assert!(pygments.contains(r#"<a:rPr b="1"><a:solidFill><a:srgbClr val="007020" /></a:solidFill><a:latin typeface="Courier" /></a:rPr><a:t>def</a:t>"#));
+    assert!(pygments.contains(r#"<a:rPr b="1"><a:solidFill><a:srgbClr val="007020" /></a:solidFill><a:latin typeface="Courier New" /></a:rPr><a:t>def</a:t>"#));
     assert!(pygments.contains("<a:br />"));
     options.highlight_method = HighlightMethod::Style("monochrome".into());
     assert_ne!(slide(&options), pygments);
@@ -1078,8 +1095,8 @@ fn pptx_compat_mode_reads_source_date_epoch_as_before() {
         ..Pandoc::default()
     };
     let options = WriterOptions::default();
-    let mut first = clock_context(CompatMode::Pandoc3_14, 1, Some("86400"));
-    let mut second = clock_context(CompatMode::Pandoc3_14, 2, Some("86400"));
+    let mut first = clock_context(CompatMode::Pandoc, 1, Some("86400"));
+    let mut second = clock_context(CompatMode::Pandoc, 2, Some("86400"));
     let pptx = write(&doc, &options, &mut first).unwrap();
     assert_eq!(write(&doc, &options, &mut second).unwrap(), pptx);
     assert!(core_xml(&pptx).contains("1970-01-02T00:00:00Z"));
@@ -1107,7 +1124,7 @@ fn pptx_native_reads_nested_group_shapes() {
             para("after"),
         ]
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also reads group shapes.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also reads group shapes.
     let doc = read("pptx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(
         doc.blocks,
@@ -1197,15 +1214,15 @@ fn native_pptx_round_trip_preserves_layout_notes_columns_and_merges() {
     let mut ctx = shadow_context();
     let doc = read("pptx", &source, &mut ctx).unwrap();
     let original = pptx_parts(&source);
-    let shadow = ctx.office_shadow.as_ref().unwrap();
-    assert_eq!(shadow.family, weavon_core::OfficeFamily::Pptx);
-    assert_eq!(shadow.slides.len(), 3);
+    let shadow = ctx.office_shadow().unwrap();
+    assert_eq!(shadow.family(), weavon_core::OfficeFamily::Pptx);
+    assert_eq!(shadow.slides().len(), 3);
     assert_eq!(
-        shadow.slides[0].layout_name.as_deref(),
+        shadow.slides()[0].layout_name.as_deref(),
         Some("Custom Split")
     );
     assert!(
-        pptx_xml(&original, shadow.slides[0].notes_path.as_deref().unwrap())
+        pptx_xml(&original, shadow.slides()[0].notes_path.as_deref().unwrap())
             .contains("Speaker notes")
     );
     let Block::Header(heading) = &doc.blocks[0] else {
@@ -1249,7 +1266,7 @@ fn native_pptx_partial_edit_selects_the_named_layout_and_replays_other_slides() 
     let original = pptx_parts(&source);
     let mut ctx = shadow_context();
     let mut doc = read("pptx", &source, &mut ctx).unwrap();
-    let layout_path = ctx.office_shadow.as_ref().unwrap().slides[0]
+    let layout_path = ctx.office_shadow().unwrap().slides()[0]
         .layout_path
         .clone()
         .unwrap();
@@ -1288,7 +1305,7 @@ fn native_pptx_partial_edit_selects_the_named_layout_and_replays_other_slides() 
     let mut reread = shadow_context();
     let _ = read("pptx", &output, &mut reread).unwrap();
     assert_eq!(
-        reread.office_shadow.as_ref().unwrap().slides[0]
+        reread.office_shadow().unwrap().slides()[0]
             .layout_name
             .as_deref(),
         Some("Custom Split")
@@ -1296,7 +1313,7 @@ fn native_pptx_partial_edit_selects_the_named_layout_and_replays_other_slides() 
     assert!(
         pptx_xml(
             &changed,
-            reread.office_shadow.as_ref().unwrap().slides[0]
+            reread.office_shadow().unwrap().slides()[0]
                 .notes_path
                 .as_deref()
                 .unwrap()
@@ -1311,11 +1328,11 @@ fn compat_pptx_read_and_write_do_not_use_the_shadow() {
     let mut ctx = Context::pure();
     ctx.set_preserve_office_shadow(true);
     let doc = read("pptx", &source, &mut ctx).unwrap();
-    assert!(ctx.office_shadow.is_none());
+    assert!(ctx.office_shadow().is_none());
     let expected = write(&doc, &WriterOptions::default(), &mut ctx).unwrap();
     let mut other = shadow_context();
     let _ = read("pptx", &source, &mut other).unwrap();
-    ctx.office_shadow = other.office_shadow.take();
+    ctx.set_office_shadow(other.take_office_shadow());
     let actual = write(&doc, &WriterOptions::default(), &mut ctx).unwrap();
     assert_eq!(pptx_parts(&expected), pptx_parts(&actual));
 }
@@ -1418,14 +1435,14 @@ fn pptx_shadow_is_opt_in_and_uses_one_archive_budget() {
     let source = native_presentation();
     let mut ctx = native();
     let without = read("pptx", &source, &mut ctx).unwrap();
-    assert!(ctx.office_shadow.is_none());
+    assert!(ctx.office_shadow().is_none());
 
     ctx.set_preserve_office_shadow(true);
     let parts = pptx_parts(&source);
     ctx.limits.max_archive_size = parts.values().map(|part| part.len() as u64).sum();
     let with = read("pptx", &source, &mut ctx).unwrap();
     assert_eq!(with, without);
-    assert_eq!(ctx.office_shadow.as_ref().unwrap().package.entries, parts);
+    assert_eq!(ctx.office_shadow().unwrap().package().entries, parts);
 }
 
 #[test]
@@ -1558,7 +1575,7 @@ fn pptx_native_reads_math_shapes_and_tables() {
         cells.contains(&vec![Block::Plain(vec![x_squared])]),
         "{cells:?}"
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also reads mc:AlternateContent shapes and tables.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also reads mc:AlternateContent shapes and tables.
     let compat = read("pptx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(compat.blocks.len(), 6, "{:?}", compat.blocks);
 }
@@ -1612,7 +1629,7 @@ fn pptx_native_keeps_run_formatting_links_and_lists() {
     let bytes = write(&doc, &WriterOptions::default(), &mut native()).unwrap();
     let read_back = read("pptx", &bytes, &mut native()).unwrap();
     assert_eq!(read_back.blocks[1..], doc.blocks[1..]);
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also preserves run formatting, links, and lists.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also preserves run formatting, links, and lists.
     let compat = read("pptx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(compat.blocks[1..], doc.blocks[1..]);
 }
@@ -1663,7 +1680,7 @@ fn pptx_native_reads_slide_jump_links_breaks_and_fallbacks() {
 fn pptx_accepts_undeclared_a14_math_wrapper_in_table_cell() {
     use weavon_ast::MathType;
 
-    // Matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s slide XML output for `# A\n\n| H |\n|---|\n| $x$ |\n`:
+    // Matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s slide XML output for `# A\n\n| H |\n|---|\n| $x$ |\n`:
     // `<a14:m>` is emitted inside the table cell without `xmlns:a14` on `<p:sld>`.
     let slide = concat!(
         r#"<?xml version="1.0" encoding="UTF-8"?>"#,
@@ -1902,7 +1919,7 @@ fn pptx_writes_the_tex_of_refused_math_in_its_own_run() {
         blocks: vec![Block::Para(vec![
             Inline::Str("a".into()),
             Inline::Space,
-            Inline::Math(MathType::InlineMath, r"\text{\textbf{x}}".into()),
+            Inline::Math(MathType::InlineMath, r"\frac{1}".into()),
             Inline::Space,
             Inline::Str("b".into()),
         ])],
@@ -1920,7 +1937,7 @@ fn pptx_writes_the_tex_of_refused_math_in_its_own_run() {
     assert!(
         texts
             .windows(3)
-            .any(|run| run == ["a ", r"$\text{\textbf{x}}$", " b"]),
+            .any(|run| run == ["a ", r"$\frac{1}$", " b"]),
         "{texts:?}"
     );
 }

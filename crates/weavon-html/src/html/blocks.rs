@@ -1,4 +1,5 @@
 use super::*;
+use weavon_html_core::fmt_prefixed_usize;
 
 mod divs;
 mod lists;
@@ -11,11 +12,7 @@ impl Html<'_> {
     /// blocks with a forced line break and leaves out a block that gives no
     /// HTML, for example an empty paragraph.
     pub(crate) fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
-        if self.slides.is_some() && blocks.iter().any(slides::is_pause) {
-            self.block_content(blocks, depth, "\n", &[])
-        } else {
-            self.lines(blocks, depth, "\n", &[])
-        }
+        self.block_content(blocks, depth, "\n", &[])
     }
 
     /// As `blocks`, with `separator` between the blocks and `extra` after
@@ -45,10 +42,7 @@ impl Html<'_> {
             }
             first = false;
             self.block_with(block, depth, extra.to_vec())?;
-            // Outside the section path too, a section div writes the pending notes after it.
-            if self.block_level == 1 && matches!(block, Block::Div(b) if b.0.has_class("section")) {
-                self.flush_notes(ReferenceLocation::EndOfBlock, "")?;
-            }
+            self.flush_after_block(is_section_div(block), &[])?;
         }
         Ok(())
     }
@@ -94,26 +88,11 @@ impl Html<'_> {
             self.revealjs_code_block(attr, &code, &extra);
             return Ok(());
         }
-        if self.options.highlight_style.is_some() {
-            let mut cb_buf = [0u8; 32];
-            let id: &str = if attr.id.is_empty() {
-                self.code_blocks += 1;
-                let mut n = self.code_blocks;
-                let mut digits = [0u8; 20];
-                let mut at = digits.len();
-                loop {
-                    at -= 1;
-                    digits[at] = b'0' + (n % 10) as u8;
-                    n /= 10;
-                    if n == 0 {
-                        break;
-                    }
-                }
-                let dlen = digits.len() - at;
-                cb_buf[0] = b'c';
-                cb_buf[1] = b'b';
-                cb_buf[2..2 + dlen].copy_from_slice(&digits[at..]);
-                std::str::from_utf8(&cb_buf[..2 + dlen]).unwrap_or_default()
+        self.code_blocks += usize::from(attr.id.is_empty());
+        if self.options.highlight_style.is_some() && !attr.classes.is_empty() {
+            let mut id_buf = [0u8; 32];
+            let id = if attr.id.is_empty() {
+                fmt_prefixed_usize(&mut id_buf, b"cb", self.code_blocks)
             } else {
                 attr.id.as_str()
             };
@@ -121,7 +100,7 @@ impl Html<'_> {
                 let mut attr = attr.clone();
                 for class in &mut attr.classes {
                     if class == "haskell" {
-                        *class = "literatehaskell".into();
+                        *class = "literatehaskell".into_text();
                     }
                 }
                 Cow::Owned(attr)
@@ -181,12 +160,9 @@ impl Html<'_> {
     pub(super) fn report_skipped_block(&self, block: &Block) {
         match block {
             Block::RawBlock(..) => {
-                self.warnings
-                    .borrow_mut()
-                    .push(LogMessage::BlockNotRendered(weavon_native::show_block(
-                        block,
-                        self.max_depth,
-                    )));
+                self.warnings.write_ref().push(LogMessage::BlockNotRendered(
+                    weavon_native::show_block(block, self.max_depth),
+                ));
             }
             Block::Plain(inlines) | Block::Para(inlines) => {
                 for inline in inlines {
@@ -201,7 +177,7 @@ impl Html<'_> {
 
     pub(super) fn report_skipped_inline(&self, inline: &Inline) {
         self.warnings
-            .borrow_mut()
+            .write_ref()
             .push(LogMessage::InlineNotRendered(weavon_native::show_inline(
                 inline,
                 self.max_depth,
@@ -216,27 +192,43 @@ impl Html<'_> {
         })
     }
 
-    fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
+    pub(super) fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
         self.block_with(block, depth, Attrs::new())
     }
 
-    /// Writes a block. `extra` are attributes after the own attributes of
-    /// its outer element; a block without an element drops them.
+    /// Writes a block of a list of blocks. `extra` are attributes after the
+    /// own attributes of its outer element; a block without an element drops
+    /// them.
     pub(super) fn block_with(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         let depth = self.enter(depth)?;
-        // `div` counts its own level.
-        let container = !matches!(block, Block::Div(..));
-        self.block_level += usize::from(container);
-        let result = self.render_block(block, depth, extra);
-        self.block_level -= usize::from(container);
-        result
+        self.with_level(!is_section_div(block), |w| {
+            w.block_at_level(block, depth, extra)
+        })
     }
 
-    /// Writes a block; `block_with` keeps the level count.
-    fn render_block(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
+    pub(super) fn with_level(
+        &mut self,
+        adds_level: bool,
+        write: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let step = usize::from(adds_level);
+        self.block_level += step;
+        let written = write(self);
+        self.block_level -= step;
+        written
+    }
+
+    pub(super) fn block_at_level(
+        &mut self,
+        block: &Block,
+        depth: usize,
+        extra: Attrs,
+    ) -> Result<()> {
         match block {
-            Block::Plain(inlines) => self.inlines(inlines, depth)?,
-            Block::Para(inlines) if self.plain_paragraphs => self.inlines(inlines, depth)?,
+            Block::Plain(inlines) => self.inlines_with(inlines, depth, &extra)?,
+            Block::Para(inlines) if self.plain_paragraphs => {
+                self.inlines_with(inlines, depth, &extra)?
+            }
             Block::Para(inlines) => {
                 if extra.is_empty() {
                     self.out.text_sized("<p>", 3);
@@ -263,7 +255,7 @@ impl Html<'_> {
                         blocks.as_slice()
                 {
                     self.push_incremental(!self.incremental);
-                    let result = self.render_block(list, depth, extra);
+                    let result = self.block_at_level(list, depth, extra);
                     self.pop_incremental();
                     return result;
                 }
@@ -310,7 +302,7 @@ impl Html<'_> {
         })
     }
 
-    fn raw_accepted(&self, format: &Format) -> bool {
+    pub(super) fn raw_accepted(&self, format: &Format) -> bool {
         format == FormatId::Html
             || format == FormatId::Html4
             || (self.html5() && format == FormatId::Html5)
@@ -369,9 +361,7 @@ impl Html<'_> {
         } else {
             vec![("class".to_owned(), "float".to_owned())]
         };
-        // The attributes come after the content in Pandoc, and so do their warnings.
-        let (own, later) = self.warn_later(|w| w.attrs(attr));
-        attrs.extend(own);
+        attrs.extend(self.attrs(attr));
         attrs.extend(extra);
         let name = if self.html5() { "figure" } else { "div" };
         self.block_element(name, &attrs, |w| {
@@ -390,9 +380,7 @@ impl Html<'_> {
                 }
             }
             Ok(())
-        })?;
-        self.report_later(later);
-        Ok(())
+        })
     }
 
     fn caption_repeats_alt(&self, caption: &Caption, content: &[Block]) -> bool {
@@ -408,6 +396,10 @@ impl Html<'_> {
             .map_or_else(|| stringify(alt), Text::new);
         shown_alt == stringify_blocks(&caption.long)
     }
+}
+
+fn is_section_div(block: &Block) -> bool {
+    matches!(block, Block::Div(b) if b.0.has_class("section"))
 }
 
 /// Returns the smallest heading level in the document, if there is a heading.

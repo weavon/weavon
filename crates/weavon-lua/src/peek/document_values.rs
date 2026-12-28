@@ -3,6 +3,7 @@ use weavon_ast::{
     Alignment, Attr, CitationMode, ColSpec, ColWidth, Format, ListAttributes, ListNumberDelim,
     ListNumberStyle, MathType, Meta, MetaValue, Pandoc, QuoteType, Text,
 };
+use weavon_core::shared::IntoText;
 
 use super::{
     Cx, Peek, PeekError, all_choices, depth_message, haskell_type_name, is_none_or_nil,
@@ -11,7 +12,7 @@ use super::{
 use crate::object::Node;
 use crate::tree::{
     SCaption, SCaptionData, SCell, SCellData, SCitation, SMeta, SMetaValue, SPandoc, SRow,
-    SRowData, STableBody, STableBodyData, STableFoot, STableHead,
+    SRowData, STableBody, STableBodyData, STableSection,
 };
 
 impl Cx<'_> {
@@ -19,7 +20,7 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => match self.object("AttributeList", value)? {
                 Node::AttributeList(pairs) => Ok(pairs.get().to_vec()),
-                _ => Err(mismatch("AttributeList", value)),
+                _ => Err(mismatch(self.lua, "AttributeList", value)),
             },
             Value::Table(table) if table.raw_len() == 0 => {
                 self.key_value_pairs(value, |k| self.text(k), |v| self.text(v))
@@ -54,7 +55,7 @@ impl Cx<'_> {
         if let Some((_, class)) = pairs.iter().find(|(key, _)| key == "class") {
             for class in class.split_whitespace() {
                 self.charge(1, class.len())?;
-                attr.classes.push(class.into());
+                attr.classes.push(class.into_text());
             }
         }
         attr.attributes = pairs
@@ -70,12 +71,12 @@ impl Cx<'_> {
         let read = || match value {
             Value::String(text) => Ok(Attr::new(self.lua_text(text)?, Vec::new(), Vec::new())),
             Value::UserData(_) => match self.object("Attr", value)? {
-                Node::Attr(attr) => Ok(attr.get().clone()),
-                _ => Err(mismatch("Attr", value)),
+                Node::Attr(attr) => Ok(attr.into_attr()),
+                _ => Err(mismatch(self.lua, "Attr", value)),
             },
             Value::Table(table) => self.attr_table(value, table),
-            other => Err(PeekError::failure(format!(
-                "Cannot get Attr from {}",
+            other => Err(PeekError::failure(weavon_ast::join_text!(
+                "Cannot get Attr from ",
                 haskell_type_name(other)
             ))),
         };
@@ -93,32 +94,34 @@ impl Cx<'_> {
             Value::Table(table) => self.attr_table(id, table).map_err(PeekError::thrown),
             Value::UserData(_) => {
                 let attr = match self.object("Attr", id) {
-                    Ok(Node::Attr(attr)) => Ok(attr.get().clone()),
-                    Ok(_) => Err(mismatch("Attr", id)),
+                    Ok(Node::Attr(attr)) => Ok(attr.into_attr()),
+                    Ok(_) => Err(mismatch(self.lua, "Attr", id)),
                     Err(error) => Err(error),
                 };
                 or_else(attr, || match self.object("AttributeList", id)? {
                     Node::AttributeList(pairs) => {
                         Ok(Attr::new("", Vec::new(), pairs.get().to_vec()))
                     }
-                    _ => Err(mismatch("AttributeList", id)),
+                    _ => Err(mismatch(self.lua, "AttributeList", id)),
                 })
                 .map_err(PeekError::thrown)
             }
             other if is_none_or_nil(other) => Ok(Attr::default()),
-            other => Err(PeekError::throw(format!(
-                "Cannot create Attr from {}",
+            other => Err(PeekError::throw(weavon_ast::join_text!(
+                "Cannot create Attr from ",
                 haskell_type_name(other)
             ))),
         }
     }
 
     pub(crate) fn citation_mode(&self, value: &Value) -> Peek<CitationMode> {
-        self.read(value, |name| match name {
-            "AuthorInText" => Some(CitationMode::AuthorInText),
-            "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
-            "NormalCitation" => Some(CitationMode::NormalCitation),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "AuthorInText" => Some(CitationMode::AuthorInText),
+                "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
+                "NormalCitation" => Some(CitationMode::NormalCitation),
+                _ => None,
+            }
         })
     }
 
@@ -139,35 +142,41 @@ impl Cx<'_> {
     }
 
     pub(crate) fn alignment(&self, value: &Value) -> Peek<Alignment> {
-        self.read(value, |name| match name {
-            "AlignLeft" => Some(Alignment::AlignLeft),
-            "AlignRight" => Some(Alignment::AlignRight),
-            "AlignCenter" => Some(Alignment::AlignCenter),
-            "AlignDefault" => Some(Alignment::AlignDefault),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "AlignLeft" => Some(Alignment::AlignLeft),
+                "AlignRight" => Some(Alignment::AlignRight),
+                "AlignCenter" => Some(Alignment::AlignCenter),
+                "AlignDefault" => Some(Alignment::AlignDefault),
+                _ => None,
+            }
         })
     }
 
     pub(crate) fn number_style(&self, value: &Value) -> Peek<ListNumberStyle> {
-        self.read(value, |name| match name {
-            "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
-            "Example" => Some(ListNumberStyle::Example),
-            "Decimal" => Some(ListNumberStyle::Decimal),
-            "LowerRoman" => Some(ListNumberStyle::LowerRoman),
-            "UpperRoman" => Some(ListNumberStyle::UpperRoman),
-            "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
-            "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
+                "Example" => Some(ListNumberStyle::Example),
+                "Decimal" => Some(ListNumberStyle::Decimal),
+                "LowerRoman" => Some(ListNumberStyle::LowerRoman),
+                "UpperRoman" => Some(ListNumberStyle::UpperRoman),
+                "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
+                "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
+                _ => None,
+            }
         })
     }
 
     pub(crate) fn number_delim(&self, value: &Value) -> Peek<ListNumberDelim> {
-        self.read(value, |name| match name {
-            "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
-            "Period" => Some(ListNumberDelim::Period),
-            "OneParen" => Some(ListNumberDelim::OneParen),
-            "TwoParens" => Some(ListNumberDelim::TwoParens),
-            _ => None,
+        self.read(value, |name| {
+            weavon_ast::match_name! { name,
+                "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
+                "Period" => Some(ListNumberDelim::Period),
+                "OneParen" => Some(ListNumberDelim::OneParen),
+                "TwoParens" => Some(ListNumberDelim::TwoParens),
+                _ => None,
+            }
         })
     }
 
@@ -179,7 +188,7 @@ impl Cx<'_> {
     pub(crate) fn scitation(&self, value: &Value) -> Peek<SCitation> {
         match self.object("Citation", value)? {
             Node::Citation(citation) => Ok(citation),
-            _ => Err(mismatch("Citation", value)),
+            _ => Err(mismatch(self.lua, "Citation", value)),
         }
     }
 
@@ -187,7 +196,7 @@ impl Cx<'_> {
     pub(crate) fn list_attributes(&self, value: &Value) -> Peek<ListAttributes> {
         let object = match self.object("ListAttributes", value) {
             Ok(Node::ListAttributes(attributes)) => Ok(attributes),
-            Ok(_) => Err(mismatch("ListAttributes", value)),
+            Ok(_) => Err(mismatch(self.lua, "ListAttributes", value)),
             Err(error) => Err(error),
         };
         let result = or_else(object, || {
@@ -205,7 +214,7 @@ impl Cx<'_> {
     pub(crate) fn scaption_fuzzy(&self, value: &Value) -> Peek<SCaption> {
         let object = match self.object("Caption", value) {
             Ok(Node::Caption(caption)) => Ok(caption),
-            Ok(_) => Err(mismatch("Caption", value)),
+            Ok(_) => Err(mismatch(self.lua, "Caption", value)),
             Err(error) => Err(error),
         };
         let result = or_else(object, || {
@@ -219,6 +228,7 @@ impl Cx<'_> {
         });
         let result = or_else(result, || {
             Err(mismatch(
+                self.lua,
                 "Caption, list of Blocks, or compatible element",
                 value,
             ))
@@ -231,7 +241,7 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => match self.object("Cell", value)? {
                 Node::Cell(cell) => Ok(cell),
-                _ => Err(mismatch("Cell", value)),
+                _ => Err(mismatch(self.lua, "Cell", value)),
             },
             Value::Table(_) => {
                 self.charge(1, 0)?;
@@ -244,7 +254,7 @@ impl Cx<'_> {
                 };
                 SCell::new(self, data)
             }
-            _ => Err(mismatch("Cell or table", value)),
+            _ => Err(mismatch(self.lua, "Cell or table", value)),
         }
     }
 
@@ -253,7 +263,7 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => match self.object("Row", value)? {
                 Node::Row(row) => Ok(row),
-                _ => Err(mismatch("Row", value)),
+                _ => Err(mismatch(self.lua, "Row", value)),
             },
             Value::Table(_) => {
                 self.charge(1, 0)?;
@@ -264,7 +274,7 @@ impl Cx<'_> {
                 )?;
                 SRow::new(self, SRowData { attr, cells })
             }
-            _ => Err(mismatch("Row or table", value)),
+            _ => Err(mismatch(self.lua, "Row or table", value)),
         }
     }
 
@@ -273,18 +283,18 @@ impl Cx<'_> {
     }
 
     /// Reads a shared `TableHead` object.
-    pub(crate) fn stable_head(&self, value: &Value) -> Peek<STableHead> {
+    pub(crate) fn stable_head(&self, value: &Value) -> Peek<STableSection> {
         match self.object("TableHead", value)? {
             Node::TableHead(head) => Ok(head),
-            _ => Err(mismatch("TableHead", value)),
+            _ => Err(mismatch(self.lua, "TableHead", value)),
         }
     }
 
     /// Reads a shared `TableFoot` object.
-    pub(crate) fn stable_foot(&self, value: &Value) -> Peek<STableFoot> {
+    pub(crate) fn stable_foot(&self, value: &Value) -> Peek<STableSection> {
         match self.object("TableFoot", value)? {
             Node::TableFoot(foot) => Ok(foot),
-            _ => Err(mismatch("TableFoot", value)),
+            _ => Err(mismatch(self.lua, "TableFoot", value)),
         }
     }
 
@@ -293,7 +303,7 @@ impl Cx<'_> {
         let read = || match value {
             Value::UserData(_) => match self.object("TableBody", value)? {
                 Node::TableBody(body) => Ok(body),
-                _ => Err(mismatch("TableBody", value)),
+                _ => Err(mismatch(self.lua, "TableBody", value)),
             },
             Value::Table(_) => {
                 let attr = self.field(value, "attr", |item| self.attr(item))?;
@@ -311,13 +321,13 @@ impl Cx<'_> {
                     },
                 )
             }
-            _ => Err(mismatch("Cell or table", value)),
+            _ => Err(mismatch(self.lua, "Cell or table", value)),
         };
         retrieving("TableBody", read())
     }
 
     /// Reads the `bodies` argument of `pandoc.Table`: one table body, or
-    /// else a list of table bodies. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives "all choices failed"
+    /// else a list of table bodies. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives "all choices failed"
     /// when neither form converts.
     pub(crate) fn stable_bodies(&self, value: &Value) -> Peek<Vec<STableBody>> {
         let one = self.stable_body_fuzzy(value).map(|body| vec![body]);
@@ -345,7 +355,10 @@ impl Cx<'_> {
     }
 
     pub(crate) fn meta_value(&self, value: &Value, depth: usize) -> Peek<MetaValue> {
-        self.smeta_value(value, depth).map(|value| value.to_ast())
+        let smeta = self.smeta_value(value, depth)?;
+        let (_, expanded_nodes, expanded_bytes, _) = smeta.stats();
+        crate::tree::check_materialize_ast(self.lua, expanded_nodes, expanded_bytes)?;
+        Ok(smeta.to_ast())
     }
 
     fn smeta_value_seen(
@@ -364,12 +377,12 @@ impl Cx<'_> {
             Value::Integer(number) => {
                 let text = number.to_string();
                 self.charge(1, text.len())?;
-                Ok(SMetaValue::MetaString(text.into()))
+                Ok(SMetaValue::MetaString(text.into_text()))
             }
             Value::Number(number) => {
                 let text = weavon_ast::json::show_double(*number);
                 self.charge(1, text.len())?;
-                Ok(SMetaValue::MetaString(text.into()))
+                Ok(SMetaValue::MetaString(text.into_text()))
             }
             Value::UserData(_) => or_else(
                 self.sinline(value)
@@ -437,7 +450,10 @@ impl Cx<'_> {
 
     /// Reads the metadata of a document as `weavon_ast::Meta`.
     pub(crate) fn meta(&self, value: &Value) -> Peek<Meta> {
-        self.smeta(value).map(|meta| meta.to_ast())
+        let smeta = self.smeta(value)?;
+        let (_, expanded_nodes, expanded_bytes, _) = smeta.stats();
+        crate::tree::check_materialize_ast(self.lua, expanded_nodes, expanded_bytes)?;
+        Ok(smeta.to_ast())
     }
 
     /// Reads a shared `Pandoc` object (`O(1)` when unmodified).
@@ -445,7 +461,7 @@ impl Cx<'_> {
         let _scope = self.begin_conversion();
         let read = || match self.object("Pandoc", value)? {
             Node::Pandoc(doc) => Ok(doc),
-            _ => Err(mismatch("Pandoc", value)),
+            _ => Err(mismatch(self.lua, "Pandoc", value)),
         };
         retrieving("Pandoc", read())
     }

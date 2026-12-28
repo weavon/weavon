@@ -1,0 +1,46 @@
+>>[a b^^Ic]
+>>[\a b\ c\% d]
+>>[a b]
+>>[ab]
+>>[\a b]
+>>\t=macro:->a \par b \par \par c
+>>\t=macro:->a\par b
+>>\t=macro:->\par 
+>>[AZ^^^5e41]
+>>[^^A]
+>>65,4413
+>>30^41A
+>>[a^b:z!]
+>>[\aA ]
+>>\^^M=macro:->cr
+>>[\Ab \^^@c]
+>>[\a \|\|]
+>>[a[b]c]
+>>\a=macro:*1-><*1>
+>><x>
+>>\a=macro:*1#2->#2#1
+>>[a]
+>>[ab]
+>>[a b ]
+>>[a+b]
+>>[a]
+>>\a:b=macro:->x
+>>\a=macro:#1->y#1
+>>y:b
+>>[~]
+>>T
+>>~=macro:->T
+>>%
+>>[a  b]
+>>a__b
+>>a<eol>b
+>>[a^^Mb]
+>>\x^^M=macro:->y
+>>[ab]
+>>[a!b]
+>>first
+>>same line
+>>after
+>>first
+>>same line
+>>after

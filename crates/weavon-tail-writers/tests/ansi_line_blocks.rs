@@ -1,5 +1,5 @@
 //! Checks how the ANSI writer writes the empty lines of a line block. The
-//! expected values are the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! expected values are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Block, Inline, Meta, Pandoc};
 use weavon_core::{Context, Output, WriterOptions};

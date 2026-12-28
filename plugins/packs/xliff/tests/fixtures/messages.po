@@ -1,0 +1,48 @@
+# German translation of the shop.
+# Copyright (C) 2026 The shop
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: shop 1.2\n"
+"POT-Creation-Date: 2026-05-04 10:00+0200\n"
+"Last-Translator: Ana Ruiz <ana@shop.example>\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. The label of a button.
+#: src/cart.c:12 src/order.c:40
+msgid "Buy"
+msgstr "Kaufen"
+
+# Is this a verb?
+msgctxt "menu"
+msgid "Order"
+msgstr "Bestellen"
+
+#: src/cart.c:80
+#, c-format, fuzzy
+#| msgid "%d thing"
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] "%d Artikel"
+msgstr[1] "%d Artikel"
+
+msgid ""
+"The first line.\n"
+"The \"second\" line\twith a tab and a backslash \\.\n"
+msgstr ""
+"Die erste Zeile.\n"
+"Die \"zweite\" Zeile\tmit einem Tab und \x41\102.\n"
+
+msgid "Not yet"
+msgstr ""
+
+#~ msgid "Old"
+#~ msgstr ""
+#~ "Alt"
+
+#~| msgid "Older one"
+#~ msgid "Older"
+#~ msgstr "Älter"

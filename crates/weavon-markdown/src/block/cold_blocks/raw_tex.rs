@@ -1,4 +1,8 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::is_haskell_alpha;
+use weavon_core::shared::{IntoText, text_from};
+use weavon_latex_reader::{CommandClass, RawKind};
 
 /// The commands that define macros for `latex_macros`.
 const DEFINITIONS: &[&str] = &[
@@ -13,6 +17,18 @@ const DEFINITIONS: &[&str] = &[
     "\\DeclareMathOperator",
     "\\newenvironment",
     "\\renewenvironment",
+    "\\NewDocumentCommand",
+    "\\RenewDocumentCommand",
+    "\\ProvideDocumentCommand",
+    "\\DeclareDocumentCommand",
+    "\\NewExpandableDocumentCommand",
+    "\\RenewExpandableDocumentCommand",
+    "\\ProvideExpandableDocumentCommand",
+    "\\DeclareExpandableDocumentCommand",
+    "\\NewDocumentEnvironment",
+    "\\RenewDocumentEnvironment",
+    "\\ProvideDocumentEnvironment",
+    "\\DeclareDocumentEnvironment",
 ];
 
 /// How the arguments of the last command of a text can continue on the
@@ -50,6 +66,7 @@ pub(in super::super) fn raw_tex_commands(
     first: &str,
     rest: &[Ln],
     ends: &mut RawEnds,
+    clock: &Clock,
 ) -> Option<(usize, usize, Text)> {
     let may_span_lines = first.starts_with("\\parbox") || first.starts_with("\\makeatletter");
     // The text that the parse reads, where a line break before arguments
@@ -78,15 +95,7 @@ pub(in super::super) fn raw_tex_commands(
         let in_group = groups.open();
         // A line of arguments counts when the command before it takes them.
         let args = if !in_group && lead.starts_with(['{', '[']) {
-            let open = match kept_open {
-                Some(open) => open,
-                // A comment after a bare `\parbox` ends it (oracle:
-                // `\parbox%`, `{a}{b}` is text).
-                None if comment.is_some() && last.trim_end().ends_with("\\parbox") => {
-                    Arguments::Closed
-                }
-                None => arguments_after(last),
-            };
+            let open = kept_open.unwrap_or_else(|| arguments_after(last));
             (open != Arguments::Closed).then(|| (open, argument_groups(content)))
         } else {
             None
@@ -102,10 +111,17 @@ pub(in super::super) fn raw_tex_commands(
         {
             break;
         }
+        let def_target = !in_group && lead.starts_with('\\') && is_definition_head(last);
         // The comment before arguments is a part of the space before them.
-        let space = comment.filter(|_| args.is_some());
+        let space = comment.filter(|_| args.is_some() || def_target);
         if k == budget {
-            if !commands_reach_end(&parsed, space, &groups, in_group || args.is_some()) {
+            if !commands_reach_end(
+                &parsed,
+                space,
+                &groups,
+                in_group || args.is_some() || def_target,
+                clock,
+            ) {
                 break;
             }
             budget *= 2;
@@ -114,10 +130,13 @@ pub(in super::super) fn raw_tex_commands(
         if let Some((from, to)) = space {
             blank_bytes(&mut parsed, from, to);
         }
-        parsed.push(match args {
-            Some((Arguments::AfterSpace, _)) => ' ',
-            _ => '\n',
-        });
+        parsed.push(
+            if def_target || matches!(args, Some((Arguments::AfterSpace, _))) {
+                ' '
+            } else {
+                '\n'
+            },
+        );
         let line_start = parsed.len();
         parsed.push_str(t);
         joined.push('\n');
@@ -126,12 +145,13 @@ pub(in super::super) fn raw_tex_commands(
         comment = sign.map(|k| (line_start + k, line_start + t.len()));
         blank_group_comment(&mut parsed, &groups, &mut comment);
         last = content;
-        kept_open = args.and_then(|(open, only)| only.then_some(open));
+        kept_open = args
+            .and_then(|(open, only)| only.then_some(open))
+            .or_else(|| def_target.then_some(Arguments::AfterSpace));
     }
-    crate::step(parsed.len());
-    let (end, raw_len) = crate::raw_tex::block_commands(&parsed)?;
+    let (end, raw_len) = crate::raw_tex::block_commands(&parsed, clock)?;
     // The raw TeX is a part of the text; it keeps the line breaks.
-    let raw = Text::new(joined.get(..raw_len)?);
+    let raw = text_from(joined.get(..raw_len)?);
     let before = joined.get(..end)?;
     let line = before.matches('\n').count();
     let col = end - before.rfind('\n').map_or(0, |k| k + 1);
@@ -152,6 +172,7 @@ fn commands_reach_end(
     space: Option<(usize, usize)>,
     groups: &Groups,
     arguments_follow: bool,
+    clock: &Clock,
 ) -> bool {
     let mut text = String::with_capacity(parsed.len() + groups.open.len());
     text.push_str(parsed);
@@ -165,8 +186,7 @@ fn commands_reach_end(
             .rev()
             .map(|&b| if b == b'{' { '}' } else { ']' }),
     );
-    crate::step(text.len());
-    match crate::raw_tex::block_commands(&text) {
+    match crate::raw_tex::block_commands(&text, clock) {
         Some((end, _)) => {
             end >= text
                 .get(..parsed.len())
@@ -254,13 +274,24 @@ fn blank_group_comment(parsed: &mut String, groups: &Groups, comment: &mut Optio
     }
 }
 
+/// Tells whether `line` ends with a bare macro-definition command (other than
+/// `\let`) whose defined control sequence can follow on the next line.
+fn is_definition_head(line: &str) -> bool {
+    let s = line.trim_end_matches([' ', '\t', '*']);
+    let name_start = s.trim_end_matches(is_haskell_alpha);
+    let name = s.get(name_start.len()..).unwrap_or("");
+    name_start.ends_with('\\')
+        && !name.is_empty()
+        && name != "let"
+        && DEFINITIONS.iter().any(|d| d.get(1..) == Some(name))
+}
+
 /// Tells how the arguments of the command at the end of `line` can
 /// continue on the next line. Only a star, options and argument groups
 /// follow the command on the line.
 fn arguments_after(line: &str) -> Arguments {
     let mut s = line.trim_end_matches([' ', '\t']);
     crate::step(s.len());
-    let mut groups = 0;
     loop {
         let (open, close) = match s.as_bytes().last() {
             Some(b'}') => (b'{', b'}'),
@@ -288,9 +319,8 @@ fn arguments_after(line: &str) -> Arguments {
             return Arguments::Closed;
         };
         s = s.get(..start).unwrap_or("").trim_end_matches([' ', '\t']);
-        groups += 1;
     }
-    let name_start = s.trim_end_matches(char::is_alphabetic);
+    let name_start = s.trim_end_matches(is_haskell_alpha);
     let name = s.get(name_start.len()..).unwrap_or("");
     if !name_start.ends_with('\\') || name.is_empty() {
         return Arguments::Closed;
@@ -301,10 +331,10 @@ fn arguments_after(line: &str) -> Arguments {
         .strip_suffix('\\')
         .unwrap_or("")
         .trim_end_matches([' ', '\t', '*']);
-    let definer_start = definer.trim_end_matches(char::is_alphabetic);
+    let definer_start = definer.trim_end_matches(is_haskell_alpha);
     let definer_name = definer.get(definer_start.len()..).unwrap_or("");
     if definer_start.ends_with('\\')
-        && !matches!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
+        && !weavon_ast::is_name!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
         && DEFINITIONS.iter().any(|d| d.get(1..) == Some(definer_name))
     {
         Arguments::AfterLineBreak
@@ -312,9 +342,7 @@ fn arguments_after(line: &str) -> Arguments {
         || weavon_latex_reader::command_class(name) == weavon_latex_reader::CommandClass::Block
     {
         Arguments::AfterSpace
-    } else if groups > 0 && DEFINITIONS.iter().any(|d| d.get(1..) == Some(name)) {
-        // The first argument of a definition is on its line (oracle:
-        // `\renewcommand`, `{\x}`, `{y}` is text).
+    } else if DEFINITIONS.iter().any(|d| d.get(1..) == Some(name)) {
         Arguments::AfterLineBreak
     } else {
         Arguments::Closed
@@ -358,79 +386,89 @@ fn argument_groups(line: &str) -> bool {
     }
 }
 
-/// Tells whether the text from byte `i` of `text` starts with raw TeX that
-/// Pandoc reads as a block in a paragraph: a command of class `Block` or an
-/// environment that is not math, with its end. `ends` gets the last
-/// position of each `\end{name}` of `text` at the first environment.
-/// `environments` gets the environments of `text` at the first one whose
-/// content `checks_nesting` checks.
-pub(in super::super) fn tex_block_at<'t>(
+const MAX_LONG_COMMANDS: usize = 16;
+
+pub(in super::super) struct TexBlocks<'t> {
     text: &'t str,
-    i: usize,
-    ends: &mut Option<HashMap<&'t str, usize>>,
-    environments: &mut Option<TexText>,
-) -> bool {
-    use weavon_latex_reader::{CommandClass, RawKind};
-    let rest = text.get(i..).unwrap_or("");
-    let name_len = rest
-        .get(1..)
-        .unwrap_or("")
-        .find(|c: char| !c.is_alphabetic())
-        .unwrap_or(rest.len().saturating_sub(1));
-    let name = rest.get(1..1 + name_len).unwrap_or("");
-    let window = if name == "begin" {
-        let Some(env) = rest
+    last_ends: Option<HashMap<&'t str, usize>>,
+    environments: Option<TexText>,
+    long_commands_left: usize,
+}
+
+impl<'t> TexBlocks<'t> {
+    pub(in super::super) fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            last_ends: None,
+            environments: None,
+            long_commands_left: MAX_LONG_COMMANDS,
+        }
+    }
+
+    /// Tells whether raw TeX that Pandoc reads as a block in a paragraph
+    /// starts at byte `i`: a command of class `Block` or an environment that
+    /// is not math, with its end.
+    pub(in super::super) fn starts_at(&mut self, i: usize, clock: &Clock) -> bool {
+        let rest = self.text.get(i..).unwrap_or("");
+        let name = rest.get(1..).unwrap_or("");
+        let name = name.at(..name
+            .find(|c: char| !is_haskell_alpha(c))
+            .unwrap_or(name.len()));
+        if name == "begin" {
+            return self.environment_starts_at(i, rest);
+        }
+        if weavon_latex_reader::command_class(name) != CommandClass::Block {
+            return false;
+        }
+        let mut raw = crate::raw_tex::inline_command(rest);
+        if raw.is_none()
+            && rest.len() > crate::inline::RAW_TEX_WINDOW
+            && self.long_commands_left > 0
+            && clock.can_read_now()
+        {
+            self.long_commands_left -= 1;
+            raw = crate::raw_tex::parse_command(rest, &mut || clock.can_read());
+        }
+        raw.is_some_and(|raw| raw.kind == RawKind::Command(CommandClass::Block))
+    }
+
+    fn environment_starts_at(&mut self, i: usize, rest: &str) -> bool {
+        let Some((env, after)) = rest
             .strip_prefix("\\begin{")
-            .and_then(|r| r.get(..r.find('}')?))
+            .and_then(|r| r.split_once(['}', '{', '\\', '\n']))
+            .filter(|(env, _)| rest.as_bytes().get(env.len() + 7) == Some(&b'}'))
         else {
             return false;
         };
         if MATH_ENVIRONMENTS.contains(&env.trim_end_matches('*')) {
             return false;
         }
-        let ends = ends.get_or_insert_with(|| {
+        let text = self.text;
+        let last_ends = self.last_ends.get_or_insert_with(|| {
             crate::step(text.len());
             let mut ends = HashMap::new();
             for (k, _) in text.match_indices("\\end{") {
                 let after = text.get(k + 5..).unwrap_or("");
-                if let Some(close) = after.find('}') {
+                let close = after.find(['}', '{', '\\', '\n']).unwrap_or(0);
+                if after.as_bytes().get(close) == Some(&b'}') {
                     ends.insert(after.get(..close).unwrap_or(""), k);
                 }
             }
             ends
         });
-        let after = rest.get("\\begin{}".len() + env.len()..).unwrap_or("");
         if checks_nesting(env, after)
-            && environments
+            && self
+                .environments
                 .get_or_insert_with(|| TexText::new(text))
                 .env_end(i, env)
                 .is_none()
         {
             return false;
         }
-        match ends.get(env) {
-            Some(&end) if end > i => rest.get(..end - i + env.len() + 6).unwrap_or(rest),
-            _ => return false,
-        }
-    } else if weavon_latex_reader::command_class(name) == CommandClass::Block {
-        let mut window = rest.len().min(1024);
-        while !rest.is_char_boundary(window) {
-            window -= 1;
-        }
-        rest.get(..window).unwrap_or("")
-    } else {
-        return false;
-    };
-    crate::step(window.len().min(64));
-    let raw = if name == "begin" {
-        weavon_latex_reader::raw_tex_inline(window)
-    } else {
-        crate::raw_tex::inline_command(window)
-    };
-    matches!(
-        raw.map(|raw| raw.kind),
-        Some(RawKind::Environment { math: false } | RawKind::Command(CommandClass::Block))
-    )
+        last_ends.get(env).is_some_and(|end| *end > i)
+            && weavon_latex_reader::raw_tex_inline(&format!("\\begin{{{env}}}\\end{{{env}}}"))
+                .is_some_and(|raw| raw.kind == RawKind::Environment { math: false })
+    }
 }
 
 impl Cold<'_> {
@@ -454,16 +492,16 @@ impl Cold<'_> {
             return Ok(Some(used));
         }
         while out.len() == start + 1 {
-            let Some(more) = self.raw_tex_unit(&lines[used..], out)? else {
+            let Some(more) = self.raw_tex_unit(lines.at(used..), out)? else {
                 break;
             };
             used += more;
-            let [Block::RawBlock(first), Block::RawBlock(second), ..] = &mut out[start..] else {
+            let [Block::RawBlock(first), Block::RawBlock(second), ..] = out.at_mut(start..) else {
                 break;
             };
             first.1.push('\n');
             first.1.push_str(&second.1);
-            out.remove(start + 1);
+            out.remove_at(start + 1);
         }
         Ok(Some(used))
     }
@@ -484,20 +522,20 @@ impl Cold<'_> {
         }
         // Commands: this line and the lines after it that start with a
         // backslash, as a command can follow a command on the next line.
-        if !s
-            .get(1..)
-            .is_some_and(|r| r.starts_with(char::is_alphabetic))
-        {
+        if !s.get(1..).is_some_and(|r| r.starts_with(is_haskell_alpha)) {
             return Ok(None);
         }
+        let clock = self.clock();
         let Some((line, col, raw)) = raw_tex_commands(
             s,
             lines.get(1..).unwrap_or(&[]),
             &mut self.cold_state_mut().raw_ends,
+            &clock,
         ) else {
+            self.can_read_now();
             return Ok(None);
         };
-        self.phase2_extra += 1;
+        self.defer_raw_tex(&raw);
         self.keep_graphicspath(&raw, true);
         out.push(Block::raw_block(Format::new("tex"), raw));
         let line_text = if line == 0 {
@@ -539,9 +577,9 @@ impl Cold<'_> {
         };
         let line_text = |k: usize| lines.get(k).map_or("", Ln::t);
         let raw = if j == 0 {
-            Text::new(first.t().get(open..close_at).unwrap_or(""))
+            text_from(first.t().get(open..close_at).unwrap_or(""))
         } else {
-            let mut raw = Text::new(first.t().get(open..).unwrap_or(""));
+            let mut raw = text_from(first.t().get(open..).unwrap_or(""));
             for k in 1..j {
                 crate::step(1);
                 raw.push('\n');
@@ -551,7 +589,7 @@ impl Cold<'_> {
             raw.push_str(line_text(j).get(..close_at).unwrap_or(""));
             raw
         };
-        self.phase2_extra += 1;
+        self.defer_raw_tex(&raw);
         self.keep_graphicspath(&raw, true);
         out.push(Block::raw_block(Format::new("tex"), raw));
         let rest_len = line_text(j).len().saturating_sub(close_at);
@@ -567,10 +605,30 @@ impl Cold<'_> {
             return;
         }
         let macros = block && self.ext(Extension::LatexMacros);
-        let texts = &mut self.cold_state_mut().graphicspath_texts;
+        let texts = &mut self.graphicspath_texts;
         if raw.contains("graphicspath") || (macros && !texts.is_empty()) {
-            texts.push(raw.into());
+            texts.push((raw.into_text(), true));
         }
+    }
+
+    pub(crate) fn keep_dropped_graphicspath(&mut self, text: &str) {
+        if !self.counting && text.contains("graphicspath") {
+            self.graphicspath_texts.push((text.into_text(), false));
+        }
+    }
+
+    fn ensure_macros(&mut self) -> &mut weavon_latex_reader::Macros {
+        let deadline = self.deadline;
+        let cancel = self.cancel.clone();
+        let state = self.cold_state_mut();
+        let limits = state.macro_limits;
+        state.macros.get_or_insert_with(|| {
+            let mut context = weavon_core::Context::pure();
+            context.limits = limits;
+            context.set_deadline(deadline);
+            context.set_cancel_token(cancel);
+            weavon_latex_reader::Macros::with_limits_of(&context)
+        })
     }
 
     /// Keeps the macro definitions of the raw TeX `raw` for the math that
@@ -581,29 +639,69 @@ impl Cold<'_> {
             && DEFINITIONS.iter().any(|d| raw.contains(d))
         {
             crate::step(raw.len());
-            self.cold_state_mut().macros.define(raw);
+            self.note_ordered_tex(raw);
+            if !self.is_part() {
+                self.has_macros = true;
+                self.ensure_macros().define(raw);
+            }
         }
     }
 
     /// Expands the macros of the raw TeX read so far.
     pub(crate) fn expand_math(&mut self, math: &str) -> Text {
-        if !self.ext(Extension::LatexMacros) {
-            return Text::new(math);
+        if !self.ext(Extension::LatexMacros) || !self.has_macros {
+            return text_from(math);
         }
-        self.cold_state_mut().macros.expand_math(math)
+        self.ensure_macros().expand_math(math)
     }
 
     /// Expands the macros in one raw TeX command.
     pub(crate) fn expand_raw_inline(&mut self, text: &str) -> Text {
         if self.ext(Extension::LatexMacros) {
-            self.cold_state_mut().macros.expand_inline(text)
-        } else {
-            text.into()
+            self.note_ordered_tex(text);
+            if self.has_macros || text.starts_with("\\ifstrequal") {
+                return self.ensure_macros().expand_inline(text);
+            }
         }
+        text.into_text()
     }
 
     /// Expands the macros in one raw TeX block.
     pub(crate) fn expand_raw_block(&mut self, text: &str) -> Text {
-        self.cold_state_mut().macros.expand_block(text)
+        if !text.contains('\\') {
+            return text.into_text();
+        }
+        self.has_macros = true;
+        self.ensure_macros().expand_block(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weavon_core::CancelToken;
+
+    #[test]
+    fn no_long_command_starts_after_a_stop() {
+        let tail = "a".repeat(20_000);
+        for text in [
+            format!("{}{tail}", r"\section{".repeat(16)),
+            format!("{}{}", r"\section{".repeat(16), "<a ".repeat(7_000)),
+        ] {
+            let mut parser = crate::block::test_parser(&ReaderOptions::default());
+            let token = CancelToken::new();
+            parser.cancel = Some(token.clone());
+            let clock = parser.clock();
+            assert!(clock.can_read());
+            token.cancel();
+            crate::STEPS.with(|steps| steps.set(0));
+            let mut blocks = TexBlocks::new(&text);
+            for (i, _) in text.match_indices('\\') {
+                assert!(!blocks.starts_at(i, &clock));
+            }
+            let steps = crate::STEPS.with(std::cell::Cell::get);
+            // Each command reads a short window before the long scan.
+            assert!(steps < text.len() as u64, "{steps} steps");
+        }
     }
 }

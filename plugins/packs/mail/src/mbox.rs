@@ -7,10 +7,14 @@
 //! form.
 
 use weavon_core::byte_source::ByteSource;
+use weavon_plugin_kit::text::{find_byte, position};
+use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_sdk::Failure;
 
+use crate::bytes::find_line;
 use crate::model::Mail;
 use crate::source::{read_exact, read_vec};
-use crate::{MAX_MESSAGE_BYTES, MAX_MESSAGES, MailError, rfc5322};
+use crate::{MAX_MESSAGE_BYTES, MAX_MESSAGES, rfc5322};
 
 pub(crate) const SEPARATOR: &[u8] = b"From ";
 
@@ -20,8 +24,8 @@ const MAX_SEPARATOR_LINE: u64 = 4 << 10;
 
 pub(crate) fn for_each_message(
     source: &dyn ByteSource,
-    emit: &mut dyn FnMut(Mail) -> Result<(), MailError>,
-) -> Result<(), MailError> {
+    emit: &mut dyn FnMut(Mail) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     let mut messages = Messages {
         source,
         emit,
@@ -29,61 +33,60 @@ pub(crate) fn for_each_message(
         count: 0,
     };
     let len = source.len();
-    let mut window = Vec::with_capacity(WINDOW + CARRY);
-    let mut window_start = 0u64;
+    let mut buffer = vec![0; WINDOW + CARRY];
+    let mut carried = 0;
     let mut next = 0u64;
     messages.separator(0)?;
     while next < len {
-        let carried = window.len();
         let size = usize::try_from(len - next).map_or(WINDOW, |rest| rest.min(WINDOW));
-        window.resize(carried + size, 0);
+        let window = buffer.get_mut(..carried + size).unwrap_or_default();
+        let window_start = next - carried as u64;
         read_exact(source, next, window.get_mut(carried..).unwrap_or_default())?;
         next += size as u64;
-        for at in separators(&window, carried) {
+        for at in separators(window, carried) {
             messages.separator(window_start + at as u64)?;
         }
-        let keep = window.len().saturating_sub(CARRY);
-        window.drain(..keep);
-        window_start += keep as u64;
+        carried = window.len().min(CARRY);
+        window.copy_within(window.len() - carried.., 0);
     }
     messages.end(len)
 }
 
 fn separators(window: &[u8], carried: usize) -> impl Iterator<Item = usize> + '_ {
-    window
-        .iter()
-        .enumerate()
-        .filter(|&(_, &byte)| byte == b'\n')
-        .map(|(newline, _)| newline + 1)
-        .filter(move |&start| {
-            let line = window.get(start..start + SEPARATOR.len());
-            let before = window.get(..start - 1).unwrap_or_default();
-            start + SEPARATOR.len() > carried
-                && line == Some(SEPARATOR)
-                && (before.ends_with(b"\n") || before.ends_with(b"\n\r"))
-        })
+    let mut from = 0;
+    let lines = std::iter::from_fn(move || {
+        let start = find_line(window, SEPARATOR[0], from)?;
+        from = start + 1;
+        Some(start)
+    });
+    lines.filter(move |&start| {
+        let (before, line) = window.split_at(start);
+        start + SEPARATOR.len() > carried
+            && line.starts_with(SEPARATOR)
+            && (before.ends_with(b"\n\n") || before.ends_with(b"\n\r\n"))
+    })
 }
 
 struct Messages<'a> {
     source: &'a dyn ByteSource,
-    emit: &'a mut dyn FnMut(Mail) -> Result<(), MailError>,
+    emit: &'a mut dyn FnMut(Mail) -> Result<(), Failure>,
     start: Option<u64>,
     count: usize,
 }
 
 impl Messages<'_> {
-    fn separator(&mut self, at: u64) -> Result<(), MailError> {
+    fn separator(&mut self, at: u64) -> Result<(), Failure> {
         self.end(at)?;
         let mut line = [0; 1 << 8];
         let mut offset = at;
         loop {
             let len = (self.source.len() - offset).min(line.len() as u64);
             if offset - at > MAX_SEPARATOR_LINE {
-                return Err(MailError::Malformed);
+                return Err(Failure::Malformed);
             }
             let chunk = line.get_mut(..len as usize).unwrap_or_default();
             read_exact(self.source, offset, chunk)?;
-            if let Some(newline) = chunk.iter().position(|&byte| byte == b'\n') {
+            if let Some(newline) = find_byte(chunk, b'\n') {
                 self.start = Some(offset + newline as u64 + 1);
                 return Ok(());
             }
@@ -95,38 +98,44 @@ impl Messages<'_> {
         }
     }
 
-    fn end(&mut self, at: u64) -> Result<(), MailError> {
+    fn end(&mut self, at: u64) -> Result<(), Failure> {
         let Some(start) = self.start.take().filter(|&start| start < at) else {
             return Ok(());
         };
         if self.count == MAX_MESSAGES {
-            return Err(MailError::Limit);
+            return Err(Failure::Limit);
         }
         self.count += 1;
         let bytes = read_vec(self.source, start, at - start, MAX_MESSAGE_BYTES as u64)?;
-        (self.emit)(rfc5322::parse(&unquote(bytes))?)
+        (self.emit)(rfc5322::parse(&unquote(bytes)?)?)
     }
 }
 
-fn unquote(bytes: Vec<u8>) -> Vec<u8> {
-    let quoted = |line: &[u8]| {
-        let marks = line.iter().take_while(|&&byte| byte == b'>').count();
-        marks > 0
-            && line
-                .get(marks..)
-                .is_some_and(|rest| rest.starts_with(SEPARATOR))
-    };
-    if !bytes.split(|&byte| byte == b'\n').any(quoted) {
-        return bytes;
-    }
-    let mut out = Vec::with_capacity(bytes.len());
-    for (index, line) in bytes.split(|&byte| byte == b'\n').enumerate() {
-        if index > 0 {
-            out.push(b'\n');
+/// Removes one mark of each quoted line. The text moves in its own memory, so the run does
+/// not need the memory of a second text.
+fn unquote(mut bytes: Vec<u8>) -> Result<Vec<u8>, Failure> {
+    let (mut len, mut taken) = (0, 0);
+    let mut from = 0;
+    while let Some(start) = find_line(&bytes, b'>', from) {
+        let line = bytes.get(start..).unwrap_or_default();
+        let marks = position(line, |&byte| byte != b'>').unwrap_or(line.len());
+        from = start + marks;
+        let is_quoted = line
+            .get(marks..)
+            .is_some_and(|text| text.starts_with(SEPARATOR));
+        if is_quoted {
+            check_fuel((start - taken) as u64)?;
+            bytes.copy_within(taken..start, len);
+            len += start - taken;
+            taken = start + 1;
         }
-        out.extend_from_slice(if quoted(line) { &line[1..] } else { line });
     }
-    out
+    if taken > 0 {
+        check_fuel((bytes.len() - taken) as u64)?;
+        bytes.copy_within(taken.., len);
+        bytes.truncate(len + bytes.len() - taken);
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -151,6 +160,14 @@ mod tests {
     #[test]
     fn unquote_removes_one_mark() {
         let text = b">From a\n>>From b\n> From c\nFrom d".to_vec();
-        assert_eq!(unquote(text), b"From a\n>From b\n> From c\nFrom d");
+        assert_eq!(
+            unquote(text),
+            Ok(b"From a\n>From b\n> From c\nFrom d".to_vec())
+        );
+        let text = b"a\n>b >From\n>>>From c\n>From d\n>".to_vec();
+        assert_eq!(
+            unquote(text),
+            Ok(b"a\n>b >From\n>>From c\nFrom d\n>".to_vec())
+        );
     }
 }

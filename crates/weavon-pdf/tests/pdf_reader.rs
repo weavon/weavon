@@ -13,9 +13,9 @@ use weavon_ast::{
 };
 use weavon_core::{Context, MediaItem, ReaderOptions, Severity};
 use weavon_pdf::{
-    EmbeddedPdfOptions, PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback, PdfPageInfo,
-    SCANNED_PAGE_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE, read_pdf, read_pdf_with_fallback,
-    write_embedded_pdf,
+    ComplianceStandard, EmbeddedPdfOptions, PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback,
+    PdfPageInfo, SCANNED_PAGE_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE,
+    check_pdf_compliance, read_pdf, read_pdf_with_fallback, write_embedded_pdf,
 };
 
 // Helpers for documents.

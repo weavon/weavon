@@ -6,7 +6,6 @@
 //! rewrite writes only the objects that the catalog reaches
 //! (`WholeDocument`).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -17,10 +16,11 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::incremental::IncrementalWriter;
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::output::{Layout, Trailer};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
-use crate::stream;
+use crate::stream::{self, Codec, Step};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Node {
@@ -60,13 +60,13 @@ impl Node {
 
 pub(crate) struct Rewrite {
     pub(crate) layout: Layout,
-    pub(crate) redirects: BTreeMap<ObjRef, ObjRef>,
+    pub(crate) redirects: Vec<(ObjRef, ObjRef)>,
     pub(crate) keep_id: bool,
 }
 
 pub(crate) struct Overlay<'d, 's> {
     doc: &'d CosDoc<'s>,
-    changes: BTreeMap<ObjRef, Node>,
+    changes: CosMap<ObjRef, Node>,
     info: Option<Object>,
     next_num: u32,
 }
@@ -75,7 +75,7 @@ impl<'d, 's> Overlay<'d, 's> {
     pub(crate) fn new(doc: &'d CosDoc<'s>) -> Self {
         Overlay {
             doc,
-            changes: BTreeMap::new(),
+            changes: CosMap::new(),
             info: doc.trailer().get(b"Info").cloned(),
             next_num: doc.size().max(1),
         }
@@ -103,6 +103,7 @@ impl<'d, 's> Overlay<'d, 's> {
         self.info = info;
     }
 
+    #[inline(never)]
     pub(crate) fn get(&self, r: ObjRef) -> Result<Node> {
         if let Some(node) = self.changes.get(&r) {
             return Ok(node.clone());
@@ -110,6 +111,7 @@ impl<'d, 's> Overlay<'d, 's> {
         Ok(node_of(self.doc.get_object(r)?))
     }
 
+    #[inline(never)]
     pub(crate) fn resolve(&self, object: &Object) -> Result<Node> {
         let mut current = object.clone();
         let mut seen = Vec::new();
@@ -131,6 +133,7 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn object(&self, value: Option<&Object>) -> Result<Option<Object>> {
         let Some(value) = value else {
             return Ok(None);
@@ -141,6 +144,7 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn dict(&self, value: Option<&Object>) -> Result<Option<Dict>> {
         Ok(match self.object(value)? {
             Some(Object::Dict(dict)) => Some(dict),
@@ -148,6 +152,21 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
+    pub(crate) fn dict_at(&self, r: ObjRef) -> Result<Dict> {
+        Ok(self.dict(Some(&Object::Ref(r)))?.unwrap_or_default())
+    }
+
+    #[inline(never)]
+    pub(crate) fn set_entry(&mut self, r: ObjRef, key: &str, value: Object) -> Result<()> {
+        if let Some(mut dict) = self.dict(Some(&Object::Ref(r)))? {
+            dict.insert(key, value);
+            self.set_object(r, Object::Dict(dict));
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
     pub(crate) fn array(&self, value: Option<&Object>) -> Result<Option<Vec<Object>>> {
         Ok(match self.object(value)? {
             Some(Object::Array(items)) => Some(items),
@@ -155,6 +174,7 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn stream(&self, value: Option<&Object>) -> Result<Option<(ObjRef, Stream)>> {
         let Some(Object::Ref(r)) = value else {
             return Ok(None);
@@ -165,14 +185,17 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn set(&mut self, r: ObjRef, node: Node) {
         self.changes.insert(r, node);
     }
 
+    #[inline(never)]
     pub(crate) fn set_object(&mut self, r: ObjRef, object: Object) {
         self.set(r, Node::Object(object));
     }
 
+    #[inline(never)]
     pub(crate) fn add(&mut self, node: Node) -> Result<ObjRef> {
         self.limits().check()?;
         if self.next_num >= self.limits().max_objects {
@@ -196,15 +219,42 @@ impl<'d, 's> Overlay<'d, 's> {
                 data_len: *len,
             }),
             Data::Owned(data) => {
-                let mut resolve = |object: &Object| match self.resolve(object)? {
-                    Node::Object(object) => Ok(object),
-                    Node::Stream(_) => Err(CosError::malformed(0, "a filter value is a stream")),
-                };
-                let chain = stream::filter_chain(&stream.dict, 0, &mut resolve)?;
-                let src = SliceSource(&data[..]);
-                stream::decode_data(&src, 0, data.len() as u64, &chain, self.limits())
+                let chain = stream::filter_chain(&stream.dict, 0, &mut self.filter_value())?;
+                self.decode_owned(data, &chain)
             }
         }
+    }
+
+    pub(crate) fn decode_to_codec(&self, stream: &Stream) -> Result<(Vec<u8>, Codec)> {
+        match &stream.data {
+            Data::Source { offset, len } => self.doc.decode_to_codec(&StreamRef {
+                dict: stream.dict.clone(),
+                data_offset: *offset,
+                data_len: *len,
+            }),
+            Data::Owned(data) => {
+                let (steps, codec) =
+                    stream::split_at_image_codec(&stream.dict, 0, &mut self.filter_value())?;
+                Ok((self.decode_owned(data, &steps)?, codec))
+            }
+        }
+    }
+
+    fn filter_value(&self) -> impl FnMut(&Object) -> Result<Object> {
+        |object| match self.resolve(object)? {
+            Node::Object(object) => Ok(object),
+            Node::Stream(_) => Err(CosError::malformed(0, "a filter value is a stream")),
+        }
+    }
+
+    fn decode_owned(&self, data: &[u8], steps: &[Step]) -> Result<Vec<u8>> {
+        stream::decode_data(
+            &SliceSource(data),
+            0,
+            data.len() as u64,
+            steps,
+            self.limits(),
+        )
     }
 
     pub(crate) fn raw(&self, stream: &Stream) -> Result<Vec<u8>> {
@@ -218,34 +268,37 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
-    pub(crate) fn reachable(&self) -> Result<BTreeSet<ObjRef>> {
-        let mut seen = BTreeSet::new();
-        let mut queue = VecDeque::from([Object::Ref(self.root()?)]);
-        queue.extend(self.info.iter().cloned());
-        let mut refs = Vec::new();
-        while let Some(object) = queue.pop_front() {
-            self.limits().check()?;
-            refs.clear();
-            collect_refs(&object, &mut refs);
-            for r in refs.drain(..) {
-                if !seen.insert(r) {
-                    continue;
-                }
-                if seen.len() > self.limits().max_objects as usize {
-                    return Err(CosError::Limit(Limit::Objects));
-                }
-                match self.get(r)? {
-                    Node::Object(object) => queue.push_back(object),
-                    Node::Stream(stream) => queue.push_back(Object::Dict(stream.dict)),
-                }
-            }
+    pub(crate) fn reachable(&self) -> Result<Vec<ObjRef>> {
+        self.visit_reachable(&mut |_| {})
+    }
+
+    pub(crate) fn visit_reachable(&self, visit: &mut dyn FnMut(&Object)) -> Result<Vec<ObjRef>> {
+        let mut seen = CosSet::new();
+        let mut refs = vec![self.root()?];
+        if let Some(info) = &self.info {
+            collect_refs(info, &mut refs);
         }
-        Ok(seen)
+        while let Some(r) = refs.pop() {
+            self.limits().check()?;
+            if !seen.insert(r) {
+                continue;
+            }
+            if seen.len() > self.limits().max_objects as usize {
+                return Err(CosError::Limit(Limit::Objects));
+            }
+            let object = match self.get(r)? {
+                Node::Object(object) => object,
+                Node::Stream(stream) => Object::Dict(stream.dict),
+            };
+            visit(&object);
+            collect_refs(&object, &mut refs);
+        }
+        Ok(seen.into_sorted_vec())
     }
 
     pub(crate) fn write_update(&self, out: &mut dyn Write) -> Result<()> {
         let mut writer = IncrementalWriter::new(self.doc)?;
-        for (&r, node) in &self.changes {
+        for (&r, node) in self.changes.sorted_refs() {
             self.limits().check()?;
             match node {
                 Node::Object(object) => writer.set_object(r, object.clone()),
@@ -270,7 +323,7 @@ impl<'d, 's> Overlay<'d, 's> {
             overlay: Some(self),
         };
         let mut copier = Copier::new(limits, Unreadable::Error, Destinations::Keep);
-        for (&from, &to) in &rewrite.redirects {
+        for &(from, to) in &rewrite.redirects {
             let target = copier.enqueue(source, to)?;
             copier.redirect(source, from, Object::Ref(target));
         }

@@ -4,7 +4,6 @@ use std::ops::Range;
 use crate::error::IndexError;
 
 const MAX_PATH_BYTES: usize = 4096;
-const MAX_LOCATOR_BYTES: usize = 256;
 
 /// The path of a document, relative to the root of its corpus.
 ///
@@ -26,7 +25,7 @@ impl DocPath {
         let path = path.into();
         let valid = !path.is_empty()
             && path.len() <= MAX_PATH_BYTES
-            && !path.chars().any(|c| c == '\\' || c.is_control())
+            && !holds_control_or('\\', &path)
             && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
         if valid {
             Ok(DocPath(path))
@@ -85,17 +84,20 @@ impl BlockKind {
 }
 
 /// The part of an ADR 0002 locator that names a block, for example `b3`,
-/// `p1/b2` or `h4.2`. A locator is shown after the path and a `#`.
+/// `p1/b2` or `Sales/A2:D2`. A locator is shown after the path and a `#`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockLocator(pub(crate) String);
 
 impl BlockLocator {
+    /// The length limit of a locator.
+    pub const MAX_BYTES: usize = 4096;
+
     /// Returns the locator `part` after a check of its form.
     ///
     /// # Errors
     ///
-    /// [`IndexError::InvalidLocator`] when the text is empty, longer than 256
-    /// bytes, or holds `#` or a control character.
+    /// [`IndexError::InvalidLocator`] when the text is empty, longer than
+    /// [`Self::MAX_BYTES`], or holds `#` or a control character.
     pub fn new(part: impl Into<String>) -> Result<Self, IndexError> {
         let part = part.into();
         if is_locator(&part) {
@@ -106,8 +108,12 @@ impl BlockLocator {
     }
 
     /// Returns the locator of the part `part` of `weavon_core`.
-    pub fn from_part(part: &weavon_core::locator::Part) -> Self {
-        BlockLocator(part.to_string())
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`BlockLocator::new`].
+    pub fn from_part(part: &weavon_core::locator::Part) -> Result<Self, IndexError> {
+        Self::new(part.to_string())
     }
 
     /// Returns the locator text.
@@ -116,10 +122,34 @@ impl BlockLocator {
     }
 }
 
+/// Returns the ADR 0002 locator `PATH#PART` of the part `part` of the file
+/// `path`. Each `%` of the path becomes `%25` and each `#` becomes `%23`,
+/// so the one `#` of the locator splits the path from the part.
+///
+/// ```
+/// assert_eq!(weavon_index::address("notes#2.md", "b3"), "notes%232.md#b3");
+/// ```
+pub fn address(path: &str, part: &str) -> String {
+    let mut out = String::with_capacity(path.len() + part.len() + 1);
+    for c in path.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
+            c => out.push(c),
+        }
+    }
+    out.push('#');
+    out.push_str(part);
+    out
+}
+
 pub(crate) fn is_locator(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= MAX_LOCATOR_BYTES
-        && !text.chars().any(|c| c == '#' || c.is_control())
+    !text.is_empty() && text.len() <= BlockLocator::MAX_BYTES && !holds_control_or('#', text)
+}
+
+fn holds_control_or(reserved: char, text: &str) -> bool {
+    let is_plain = |byte: u8| byte != reserved as u8 && matches!(byte, b' '..=b'~');
+    !text.bytes().all(is_plain) && text.chars().any(|c| c == reserved || c.is_control())
 }
 
 /// One block of extracted text.
@@ -142,6 +172,10 @@ pub struct DocumentText {
     pub format: String,
     /// The title of the document. It counts for the title field.
     pub title: String,
+    /// The identifiers in the metadata, one on each line, for example
+    /// `doi:10.1000/182` or `arxiv:1706.03762`. The citation graph reads
+    /// them before the first blocks. A search does not find them.
+    pub ids: String,
     /// The blocks in reading order.
     pub blocks: Vec<TextBlock>,
 }
@@ -180,13 +214,14 @@ impl DocumentText {
         DocumentText {
             format: format.to_owned(),
             title: title.to_owned(),
+            ids: String::new(),
             blocks,
         }
     }
 
     pub(crate) fn text_bytes(&self) -> u64 {
         let blocks: usize = self.blocks.iter().map(|block| block.text.len()).sum();
-        (blocks + self.title.len()) as u64
+        (blocks + self.title.len() + self.ids.len()) as u64
     }
 }
 

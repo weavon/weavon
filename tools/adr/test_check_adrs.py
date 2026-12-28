@@ -58,6 +58,21 @@ class CheckAdrsTest(unittest.TestCase):
     def test_the_copy_passes_before_a_fault(self) -> None:
         self.assertEqual(self.run_check(self.root).returncode, 0)
 
+    def test_an_undated_snapshot_of_origin_main_fails(self) -> None:
+        path = self.folder / "0012-revisions-and-anchors.md"
+        text = path.read_text(encoding="utf-8")
+        dated = "When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edit` command"
+        self.assertIn(dated, text)
+        path.write_text(text.replace(dated, "Today, on `origin/main`, Weavon has no `edit` command"), encoding="utf-8")
+        line = text[: text.index(dated)].count("\n") + 1
+        self.assertFailsWith(f"0012-revisions-and-anchors.md:{line}: names origin/main with no date")
+
+    def test_an_undated_snapshot_column_fails(self) -> None:
+        path = self.folder / "0001-commands.md"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("| Command | On `origin/main` on 2026-12-10 | Target |", "| Command | Today, on `origin/main` | Target |"), encoding="utf-8")
+        self.assertFailsWith("0001-commands.md:15: names origin/main with no date")
+
     def test_an_index_link_to_a_missing_file_fails(self) -> None:
         (self.folder / "review-sheet.md").unlink()
         self.assertFailsWith("README.md names review-sheet.md, which does not exist")

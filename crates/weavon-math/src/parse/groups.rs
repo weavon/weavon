@@ -1,10 +1,9 @@
 use weavon_ast::SortCold as _;
 use weavon_ast::Text;
 
-use super::commands::{delimiter_command, lookup_size, sym};
+use super::commands::{delimiter_command, sized_delimiter_command, sym};
 use super::failure::{Braces, Expect, Follow, Lead, Parsed, RowStart};
 use super::{Parser, Stop, char_text, is_tex_space, quoted, single};
-use crate::symbols::{is_delimiter, is_sized_delimiter};
 use crate::tree::{Aligns, Exp, Row};
 
 struct Environment {
@@ -14,10 +13,10 @@ struct Environment {
 }
 
 fn environment(name: &str) -> Option<Environment> {
-    let (open, close, aligns) = match name {
+    let (open, close, aligns) = weavon_ast::match_name! { name,
         "matrix" | "smallmatrix" | "gather" | "gathered" | "multline" => {
             (None, None, Aligns::All("center"))
-        }
+        },
         "pmatrix" => (Some("("), Some(")"), Aligns::All("center")),
         "bmatrix" => (Some("["), Some("]"), Aligns::All("center")),
         "Bmatrix" => (Some("{"), Some("}"), Aligns::All("center")),
@@ -37,30 +36,10 @@ fn environment(name: &str) -> Option<Environment> {
 }
 
 /// The environments that the oracle knows.
-const ENVIRONMENTS: [&str; 22] = [
-    "Bmatrix",
-    "Vmatrix",
-    "align",
-    "alignat",
-    "aligned",
-    "alignedat",
-    "array",
-    "bmatrix",
-    "cases",
-    "eqnarray",
-    "equation",
-    "flalign",
-    "flaligned",
-    "gather",
-    "gathered",
-    "matrix",
-    "multline",
-    "multlined",
-    "pmatrix",
-    "smallmatrix",
-    "split",
-    "vmatrix",
-];
+pub(super) const ENVIRONMENTS: &str = "\
+    Bmatrix Vmatrix align alignat aligned alignedat array bmatrix cases eqnarray \
+    equation flalign flaligned gather gathered matrix multline multlined pmatrix \
+    smallmatrix split vmatrix";
 
 pub(super) enum Delimiter {
     Missing,
@@ -126,15 +105,7 @@ pub(super) fn paired_bars(chars: &[char]) -> Vec<usize> {
     paired
 }
 
-impl Parser {
-    pub(super) fn size(&self, name: &str) -> Option<&'static str> {
-        let base = name
-            .strip_suffix(['l', 'r'])
-            .filter(|base| lookup_size(base).is_some())
-            .unwrap_or(name);
-        lookup_size(base)
-    }
-
+impl Parser<'_> {
     /// The delimiter after `\big` and the other size commands.
     pub(super) fn sized(&mut self, name: &str, percent: &'static str) -> Parsed<Exp> {
         self.skip_space()?;
@@ -143,13 +114,13 @@ impl Parser {
             Some('\\') => {
                 self.pos += 1;
                 let command = self.control_name()?;
-                match delimiter_command(&command, is_sized_delimiter) {
+                match sized_delimiter_command(&command) {
                     Some((class, text)) => sym(class, text),
                     None => return self.not_a_delimiter(),
                 }
             }
             _ => {
-                let found = format!("unexpected control sequence \\{name}");
+                let found = weavon_ast::join_text!("unexpected control sequence \\", name);
                 return self.fail_expect(&found, Expect::SizedDelimiter);
             }
         };
@@ -172,12 +143,12 @@ impl Parser {
         self.pos += 1;
         let text = match c {
             '.' => return Ok(Delimiter::Invisible),
-            '(' | ')' | '[' | ']' | '|' => char_text(c),
+            '(' | ')' | '[' | ']' | '|' | '/' => char_text(c),
             '<' => Text::const_new("\u{27e8}"),
             '>' => Text::const_new("\u{27e9}"),
             '\\' => {
                 let name = self.control_name()?;
-                match delimiter_command(&name, is_delimiter) {
+                match delimiter_command(&name) {
                     Some((_, text)) => Text::new(text),
                     None if strict => return self.not_a_delimiter(),
                     None => {
@@ -274,8 +245,8 @@ impl Parser {
         let spaced = self.skip_white_space();
         let name_start = self.pos;
         // The oracle reads the longest name that it knows.
-        let Some(&base) = ENVIRONMENTS
-            .iter()
+        let Some(base) = ENVIRONMENTS
+            .split(' ')
             .filter(|name| self.at_text(name))
             .max_by_key(|name| name.len())
         else {
@@ -479,7 +450,13 @@ impl Parser {
                 _ => break,
             }
         }
-        rows.push(row);
+        if !matches!(stop, Stop::Cell { .. })
+            || rows.is_empty()
+            || row.len() != 1
+            || !row[0].is_empty()
+        {
+            rows.push(row);
+        }
         Ok(rows)
     }
 
@@ -524,7 +501,9 @@ impl Parser {
                     continue;
                 }
                 None => "unexpected eof".to_string(),
-                Some(c @ ('&' | '$' | '#' | '"')) => format!("unexpected {}", quoted(c)),
+                Some(c @ ('&' | '$' | '#' | '"')) => {
+                    weavon_ast::join_text!("unexpected ", quoted(c))
+                }
                 Some(_) => {
                     items.push(self.scripted()?);
                     continue;
@@ -582,7 +561,12 @@ impl Parser {
             self.pos = start + same;
             let found = self.found();
             self.pos = start;
-            return self.fail(format!("{found}\n  expecting \"{name}\""));
+            return self.fail(weavon_ast::join_text!(
+                found,
+                "\n  expecting \"",
+                name,
+                "\""
+            ));
         }
         self.pos += name.len();
         self.environment_name_end()

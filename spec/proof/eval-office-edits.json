@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "gate": "eval-office-edits",
+  "command": "python3 tools/evals/office_edit_corpus.py verify CORPUS OUTPUTS --report REPORT",
+  "commit": "e2c7aff06241e789f0cde8ff636769b44eb862f1",
+  "measured_utc": "2026-12-26T23:28:21Z",
+  "tool": "tools/evals/office_edit_corpus.py with corpus 5135be57b02facd19443662e83ae59be6088de2641ebe2e4fd5d57daebf0d270 using weavon 0.3.3 (compatible with Pandoc 3.15)",
+  "passed": 1000,
+  "total": 1000
+}

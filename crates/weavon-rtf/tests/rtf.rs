@@ -33,6 +33,32 @@ fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<Vec<u8>> {
 }
 
 #[test]
+fn native_rtf_keeps_named_joiners_and_direction_marks() {
+    let named = r"{\rtf1\ansi\uc1
+ \pard \u1605?\u1740?\zwnj\u1585?\u1608?\u1605?\par
+ \pard \u2325?\u2381?\zwj\u2359?\par
+ \pard A\ltrmark B\rtlmark C\par}";
+    let unicode = r"{\rtf1\ansi\uc1
+ \pard \u1605?\u1740?\u8204?\u1585?\u1608?\u1605?\par
+ \pard \u2325?\u2381?\u8205?\u2359?\par
+ \pard A\u8206?B\u8207?C\par}";
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    assert_eq!(
+        read(named, &mut native).unwrap().blocks,
+        read(unicode, &mut native).unwrap().blocks,
+    );
+    let mut compat = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
+    assert_eq!(
+        read(named, &mut compat).unwrap().blocks,
+        [
+            Block::Para(vec![Inline::Str("میروم".into())]),
+            Block::Para(vec![Inline::Str("क्ष".into())]),
+            Block::Para(vec![Inline::Str("ABC".into())]),
+        ],
+    );
+}
+
+#[test]
 fn reads_character_runs_and_unicode() {
     let input = r"{\rtf1 a{\b b{\i c}d}e\uc2\u55357??\u56832??\par X\u945\tab Y}";
     let doc = read(input, &mut Context::pure()).unwrap();
@@ -55,6 +81,29 @@ fn reads_character_runs_and_unicode() {
             ]),
         ]
     );
+}
+
+#[test]
+fn native_keeps_explicit_rtf_paragraph_direction() {
+    let input = concat!(
+        r"{\rtf1\ansi\uc1\pard\rtlpar Gate 4: \u1497?\u1493?\u1510?\u1488?\u1497?\u1501?.\par",
+        r"\ltrpar Gate 4: \u1497?\u1493?\u1510?\u1488?\u1497?\u1501?.\par",
+        r"\rtlpar Gate 5.\par\pard Next departure.\par}",
+    );
+    let plain = input.replace("\\rtlpar", "").replace("\\ltrpar", "");
+    let compat = read(input, &mut Context::pure()).unwrap();
+    assert_eq!(compat, read(&plain, &mut Context::pure()).unwrap());
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let doc = read(input, &mut native).unwrap();
+    let mut expected = compat.blocks;
+    for index in [0, 2] {
+        let block = std::mem::replace(&mut expected[index], Block::Plain(vec![]));
+        expected[index] = Block::div(
+            Attr::new("", vec![], vec![("dir".into(), "rtl".into())]),
+            vec![block],
+        );
+    }
+    assert_eq!(doc.blocks, expected);
 }
 
 #[test]
@@ -362,6 +411,95 @@ fn table(widths: &[ColWidth], content: Vec<Block>) -> Block {
 }
 
 #[test]
+fn native_table_cell_notes_keep_their_paragraphs() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let block = table(
+        &[ColWidth::ColWidthDefault],
+        vec![Block::Para(vec![
+            text("x"),
+            Inline::Note(vec![para("CellNote"), para("Second")]),
+            text("y"),
+        ])],
+    );
+    let rtf = fragment(vec![block.clone()], &mut native);
+    assert_eq!(read(&rtf, &mut native).unwrap().blocks, [block]);
+}
+
+#[test]
+fn native_cell_notes_ignore_table_depth_from_controls_and_styles() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    for style in [r"\intbl\itap1", r"\s1"] {
+        let rtf = format!(
+            r"{{\rtf1{{\stylesheet{{\s1\itap1 TableStyle;}}}}\trowd\cellx2000\intbl x{{\*\footnote\chftn\~\plain\pard{style} Note\par}}y\cell\row}}"
+        );
+        let expected = table(
+            &[ColWidth::ColWidthDefault],
+            vec![Block::Para(vec![
+                text("x"),
+                Inline::Note(vec![para("Note")]),
+                text("y"),
+            ])],
+        );
+        assert_eq!(
+            read(&rtf, &mut native).unwrap().blocks,
+            [expected],
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn native_cell_note_formatting_does_not_split_a_paragraph() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let input = r"{\rtf1\intbl x{\*\footnote\pard\intbl A{\intbl\itap1 B}C\par}\cell\row}";
+    let expected = table(
+        &[ColWidth::ColWidthDefault],
+        vec![Block::Para(vec![
+            text("x"),
+            Inline::Note(vec![para("ABC")]),
+        ])],
+    );
+    assert_eq!(read(input, &mut native).unwrap().blocks, [expected]);
+}
+
+#[test]
+fn native_cell_notes_keep_prose_around_explicit_and_implicit_rows() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let widths = [ColWidth::ColWidthDefault];
+    let inner = table(&widths, vec![para("Inner")]);
+    let note = Inline::Note(vec![para("Before"), inner, para("After")]);
+    let expected = table(&widths, vec![Block::Para(vec![text("x"), note])]);
+    for row in [
+        r"\trowd\cellx1000\intbl Inner\cell\row",
+        r"{\intbl Inner\cell\row}",
+    ] {
+        let input = format!(
+            r"{{\rtf1\intbl x{{\*\footnote\pard\intbl Before\par{row}\pard\intbl After\par}}\cell\row}}"
+        );
+        assert_eq!(
+            read(&input, &mut native).unwrap().blocks,
+            std::slice::from_ref(&expected)
+        );
+    }
+}
+
+#[test]
+fn native_cell_notes_keep_prose_around_tables_and_nested_notes() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let widths = [ColWidth::ColWidthDefault];
+    let inner = table(&widths, vec![para("Inner")]);
+    let nested = Block::Para(vec![text("Outer"), Inline::Note(vec![inner.clone()])]);
+    for note in [vec![para("Before"), inner, para("After")], vec![nested]] {
+        let outer = table(
+            &widths,
+            vec![Block::Para(vec![text("x"), Inline::Note(note)])],
+        );
+        let rtf = fragment(vec![outer.clone()], &mut native);
+        assert_eq!(read(&rtf, &mut native).unwrap().blocks, [outer]);
+    }
+}
+
+#[test]
 fn keeps_lists_beside_tables_and_checks_container_depth_on_two_mib() {
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
@@ -603,7 +741,7 @@ fn a_tex_parse_error_reports_its_place_and_an_unsupported_formula_does_not() {
     assert_eq!(
         details,
         [
-            "\\text{\\'{\\i}}\n          ^\nunexpected \"i\"\nexpecting \" \", \"!\", \",\", \":\", \";\" or \">\"",
+            "\\text{\\'{\\i}}\n           ^\nunexpected \"}\"\nexpecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"",
             ""
         ]
     );
@@ -761,4 +899,50 @@ fn pandoc_mode_keeps_the_unsupported_code_page_warning() {
         context.log(),
         [LogMessage::UnsupportedCodePage(1251)]
     ));
+}
+
+#[test]
+fn native_reads_the_code_page_of_the_selected_font() {
+    for (input, word) in [
+        (
+            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fnil\fcharset204 Arial;}}\f0 Caf\'e9 \f1 \'cf\'f0\'e8\'e2\'e5\'f2 \f0 R\'e9sum\'e9\par}",
+            "Привет",
+        ),
+        (
+            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f2\fnil\fcharset238 Arial;}}\f0 Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}",
+            "Łódź",
+        ),
+        (
+            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl\f0\fnil\fcharset0 Arial;\f2\fnil\cpg1250\fcharset204 Arial;}Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}",
+            "Łódź",
+        ),
+    ] {
+        let doc = read(
+            input,
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap();
+        assert_eq!(
+            doc.blocks,
+            [Block::Para(vec![
+                Inline::Str("Café".into()),
+                Inline::Space,
+                Inline::Str(word.into()),
+                Inline::Space,
+                Inline::Str("Résumé".into()),
+            ])],
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn two_styles_with_each_other_as_the_base_take_both_formats() {
+    let text = r"{\rtf1{\stylesheet{\s1\sbasedon2\b A;}{\s2\sbasedon1\i B;}}\pard\s1 x\par}";
+    assert_eq!(
+        read(text, &mut Context::pure()).unwrap().blocks,
+        [Block::Para(vec![Inline::Strong(vec![Inline::Emph(vec![
+            Inline::Str("x".into())
+        ])])])],
+    );
 }

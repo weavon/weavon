@@ -10,13 +10,19 @@ use weavon_ast::{
     ListNumberDelim, ListNumberStyle, Meta, MetaValue, Pandoc, Row, Table, TableBody, TableFoot,
     TableHead, Target, drop_deep,
 };
-use weavon_core::{CompatMode, Context, Error, MediaItem, PureHost, Timestamp, WriterOptions};
+use weavon_core::{
+    CapabilityPolicy, CompatMode, Context, Error, MediaItem, PolicyHost, PureHost, Timestamp,
+    WriterOptions,
+};
 use weavon_pdf::{
     EmbeddedPdfOptions, PageSize, write_embedded_pdf, write_embedded_pdf_from_writer_options,
 };
 
+#[path = "shared/glyph_strings.rs"]
+mod glyph_strings;
 #[path = "embedded_pdf/pdf_checks.rs"]
 mod pdf_checks;
+use glyph_strings::with_hex_codes;
 use pdf_checks::*;
 
 const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
@@ -245,14 +251,11 @@ fn raw_streams(pdf: &[u8]) -> Vec<RawStream> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(start) = find(pdf, b">>\nstream\n", from) {
-        let dict_start = rfind(&pdf[..start], b"<< /Length ").unwrap();
+        let dict_start = rfind(&pdf[..start], b" obj\n").unwrap() + 5;
         let dict = String::from_utf8_lossy(&pdf[dict_start..start + 2]).into_owned();
-        let length: usize = dict[11..]
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let (_, length) = dict.split_once("/Length ").unwrap();
+        let length = length.split([' ', '>']).next().unwrap();
+        let length: usize = length.parse().unwrap();
         let data_start = start + 10;
         let data = data_start..data_start + length;
         assert!(pdf[data.end..].starts_with(b"\nendstream"), "stream length");
@@ -263,8 +266,8 @@ fn raw_streams(pdf: &[u8]) -> Vec<RawStream> {
 }
 
 /// Returns a copy of the file with each compressed non-image stream in
-/// decompressed form. The copy has wrong offsets and lengths, so it is only
-/// for text checks.
+/// decompressed form and hex strings of glyph codes. The copy has wrong offsets
+/// and lengths, so it is only for text checks.
 fn inflate_streams(pdf: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(pdf.len() * 4);
     let mut copied = 0;
@@ -286,7 +289,7 @@ fn inflate(data: &[u8]) -> Vec<u8> {
     flate2::read::ZlibDecoder::new(data)
         .read_to_end(&mut out)
         .expect("valid zlib data");
-    out
+    with_hex_codes(out)
 }
 
 fn utf16_hex(text: &str) -> String {
@@ -324,10 +327,13 @@ fn check_structure(pdf: &[u8]) -> usize {
     let line_end = table.iter().position(|&byte| byte == b'\n').unwrap();
     let size: usize = text(&table[..line_end]).parse().unwrap();
     let entries = &table[line_end + 1..];
-    assert_eq!(&entries[..20], b"0000000000 65535 f \n");
+    let ends_line = |end: &[u8]| end == b" \n" || end == b"\r\n";
+    assert_eq!(&entries[..18], b"0000000000 65535 f");
+    assert!(ends_line(&entries[18..20]));
     for number in 1..size {
         let entry = &entries[number * 20..number * 20 + 20];
-        assert_eq!(&entry[10..], b" 00000 n \n", "entry {number}");
+        assert_eq!(&entry[10..18], b" 00000 n", "entry {number}");
+        assert!(ends_line(&entry[18..]), "entry {number}");
         let offset: usize = text(&entry[..10]).parse().unwrap();
         let expected = format!("{number} 0 obj\n");
         assert!(
@@ -336,9 +342,9 @@ fn check_structure(pdf: &[u8]) -> usize {
         );
     }
     let trailer = text(&entries[size * 20..]);
-    assert!(trailer.starts_with("trailer\n<< "), "trailer");
+    assert!(trailer.starts_with("trailer\n<<"), "trailer");
     assert!(trailer.contains(&format!("/Size {size} ")));
-    assert!(trailer.contains("/Root 1 0 R") && trailer.contains("/Info 3 0 R"));
+    assert!(trailer.contains("/Root 1 0 R") && trailer.contains("/Info "));
     assert!(trailer.contains("/ID [<"));
 
     let streams = raw_streams(pdf);
@@ -482,7 +488,8 @@ fn content_streams(pdf: &[u8]) -> Vec<String> {
     raw_streams(pdf)
         .into_iter()
         .filter(|stream| {
-            stream.dict.ends_with(" /Filter /FlateDecode >>") && !stream.dict.contains("/Subtype")
+            let names = stream.dict.matches('/').count();
+            stream.dict.contains("/Filter /FlateDecode") && names == 3
         })
         .map(|stream| String::from_utf8(inflate(&pdf[stream.data])).unwrap())
         .filter(|content| !content.contains("begincmap"))
@@ -789,7 +796,7 @@ fn context_with_packs(packs: &[(&str, Vec<u8>)], native: bool) -> Context {
     let mode = if native {
         CompatMode::Native
     } else {
-        CompatMode::Pandoc3_14
+        CompatMode::Pandoc
     };
     let mut context = Context::new(Box::new(host)).with_compat(mode);
     context.state.user_data_dir = Some("/data".into());
@@ -833,7 +840,7 @@ const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" heigh
 <rect x=\"5\" y=\"5\" width=\"90\" height=\"40\" fill=\"#3366cc\"/>\
 <defs><clipPath id=\"c\"><rect width=\"5\" height=\"10\"/></clipPath></defs>\
 <g transform=\"translate(10 5)\" clip-path=\"url(#c)\"><text transform=\"translate(2 3)\" x=\"50\" y=\"30\" text-anchor=\"middle\" font-size=\"12\" fill=\"white\">Hi SVG</text></g>\
-<filter id=\"f\"/></svg>";
+<foreignObject width=\"9\" height=\"9\"/></svg>";
 
 /// A host that "compiles" a LaTeX fragment by writing a prepared PDF.
 struct FragmentHost {
@@ -1120,18 +1127,30 @@ fn extracted_text(pdf: &[u8]) -> String {
     weavon_core::shared::stringify_blocks(&read.blocks).into_string()
 }
 
+#[path = "embedded_pdf/archive_rules.rs"]
+mod archive_rules;
+#[path = "embedded_pdf/assembled_tags.rs"]
+mod assembled_tags;
 #[path = "embedded_pdf/assembly.rs"]
 mod assembly;
+#[path = "embedded_pdf/cjk_math_color.rs"]
+mod cjk_math_color;
 #[path = "embedded_pdf/code_and_svg.rs"]
 mod code_and_svg;
 #[path = "embedded_pdf/column_regressions.rs"]
 mod column_regressions;
 #[path = "embedded_pdf/columns_and_checkboxes.rs"]
 mod columns_and_checkboxes;
+#[path = "embedded_pdf/css_inbox.rs"]
+mod css_inbox;
 #[path = "embedded_pdf/css_paged_media.rs"]
 mod css_paged_media;
+#[path = "embedded_pdf/css_probes.rs"]
+mod css_probes;
 #[path = "embedded_pdf/document.rs"]
 mod document;
+#[path = "embedded_pdf/float_placement.rs"]
+mod float_placement;
 #[path = "embedded_pdf/font_collections.rs"]
 mod font_collections;
 #[path = "embedded_pdf/fonts_math_and_svg.rs"]
@@ -1140,6 +1159,8 @@ mod fonts_math_and_svg;
 mod footnotes;
 #[path = "embedded_pdf/fragments.rs"]
 mod fragments;
+#[path = "embedded_pdf/graphics_rules.rs"]
+mod graphics_rules;
 #[path = "embedded_pdf/html.rs"]
 mod html;
 #[path = "embedded_pdf/image_budget.rs"]
@@ -1150,13 +1171,23 @@ mod images;
 mod images_and_bates;
 #[path = "embedded_pdf/line_breaking.rs"]
 mod line_breaking;
+#[path = "embedded_pdf/metadata_schemas.rs"]
+mod metadata_schemas;
+#[path = "embedded_pdf/multicol.rs"]
+mod multicol;
 #[path = "embedded_pdf/named_pages.rs"]
 mod named_pages;
+#[path = "embedded_pdf/office_slides_sheets_svg.rs"]
+mod office_slides_sheets_svg;
 #[path = "embedded_pdf/scripts_and_fonts.rs"]
 mod scripts_and_fonts;
 #[path = "embedded_pdf/tables_and_toc.rs"]
 mod tables_and_toc;
 #[path = "embedded_pdf/tagging.rs"]
 mod tagging;
+#[path = "embedded_pdf/threads.rs"]
+mod threads;
 #[path = "embedded_pdf/word_layout.rs"]
 mod word_layout;
+#[path = "embedded_pdf/word_verapdf.rs"]
+mod word_verapdf;

@@ -129,6 +129,47 @@ fn docbook_emphasis_preserves_edge_spaces() {
 }
 
 #[test]
+fn native_jats_boxed_text_keeps_its_reference_target() {
+    let source = r#"<article article-type="research-article" dtd-version="1.4">
+      <front><article-meta>
+        <title-group><article-title>Field measurement practice</article-title></title-group>
+      </article-meta></front>
+      <body>
+        <p>Follow the <xref rid="box-calibration" ref-type="boxed-text">calibration procedure</xref>.</p>
+        <boxed-text id="box-calibration">
+          <caption><title>Calibration procedure</title></caption>
+          <p>Zero the scale.</p>
+        </boxed-text>
+        <boxed-text><p>Record the temperature.</p></boxed-text>
+      </body>
+    </article>"#;
+    let Reader::Text(reader) = crate::reader("jats").unwrap() else {
+        unreachable!();
+    };
+    let mut context = Context::pure();
+    context.set_compat_mode(weavon_core::CompatMode::Native);
+    let native = reader
+        .read(
+            &Sources::from_text(source),
+            &ReaderOptions::default(),
+            &mut context,
+        )
+        .unwrap();
+    let compat = read("jats", source);
+    assert_eq!(
+        native.blocks,
+        [
+            compat.blocks[0].clone(),
+            Block::div(
+                Attr::new("box-calibration", vec!["boxed-text".into()], vec![]),
+                compat.blocks[1..3].to_vec()
+            ),
+            compat.blocks[3].clone()
+        ]
+    );
+}
+
+#[test]
 fn jats_italic_preserves_edge_spaces() {
     let parsed = read("jats", "<p>\n<italic> Ready  </italic>now\n</p>");
     assert_eq!(
@@ -189,6 +230,42 @@ fn docbook_comment_with_dbfo_marker_preserves_table_widths() {
 }
 
 #[test]
+fn native_jats_keeps_references_from_separate_lists() {
+    let source = r#"<article><back>
+<ref-list><title>References</title><ref id="survey"><element-citation publication-type="journal">
+<article-title>Shoreline survey results</article-title></element-citation></ref></ref-list>
+<ref-list><title>Further reading</title><ref id="handbook"><element-citation publication-type="book">
+<source>Estuary field handbook</source></element-citation></ref></ref-list>
+</back></article>"#;
+    let Reader::Text(reader) = crate::reader("jats").unwrap() else {
+        unreachable!();
+    };
+    let parsed = reader
+        .read(
+            &Sources::from_text(source),
+            &ReaderOptions::default(),
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap();
+    let Some(MetaValue::MetaList(references)) = parsed.meta.get("references") else {
+        panic!("expected references");
+    };
+    let ids = references
+        .iter()
+        .map(|reference| {
+            let MetaValue::MetaMap(fields) = reference else {
+                panic!("expected reference metadata");
+            };
+            let Some(MetaValue::MetaString(id)) = fields.get("id") else {
+                panic!("expected reference ID");
+            };
+            id.as_str()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["survey", "handbook"]);
+}
+
+#[test]
 fn jats_reference_id_removes_one_prefix() {
     let parsed = read(
         "jats",
@@ -207,6 +284,50 @@ fn jats_reference_id_removes_one_prefix() {
 }
 
 #[test]
+fn native_jats_keeps_group_authors_in_references() {
+    let source = r#"<ref-list><ref id="ref-survey"><element-citation publication-type="journal">
+<person-group person-group-type="author"><collab-name>Coastal Survey Working Group</collab-name>
+<name><surname>Chen</surname><given-names>Maya</given-names></name></person-group>
+<person-group person-group-type="editor"><collab-name>Standards Board</collab-name></person-group>
+<article-title>Shoreline survey results</article-title></element-citation></ref></ref-list>"#;
+    let Reader::Text(reader) = crate::reader("jats").unwrap() else {
+        unreachable!();
+    };
+    let parsed = reader
+        .read(
+            &Sources::from_text(source),
+            &ReaderOptions::default(),
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap();
+    let Some(MetaValue::MetaList(references)) = parsed.meta.get("references") else {
+        panic!("expected references");
+    };
+    let [MetaValue::MetaMap(reference)] = references.as_slice() else {
+        panic!("expected one reference");
+    };
+    assert_eq!(
+        reference.get("author"),
+        Some(&MetaValue::MetaList(vec![
+            MetaValue::MetaMap(
+                [(
+                    "literal".into(),
+                    MetaValue::MetaString("Coastal Survey Working Group".into())
+                )]
+                .into()
+            ),
+            MetaValue::MetaMap(
+                [
+                    ("family".into(), MetaValue::MetaString("Chen".into())),
+                    ("given".into(), MetaValue::MetaString("Maya".into())),
+                ]
+                .into()
+            ),
+        ]))
+    );
+}
+
+#[test]
 fn docbook_image_title_from_object_info() {
     let parsed = read(
         "docbook",
@@ -219,6 +340,41 @@ fn docbook_image_title_from_object_info() {
             vec![string("Alt")],
             Target::new("figure.png", "Diagram")
         )])]
+    );
+}
+
+#[test]
+fn native_jats_keeps_group_author_names() {
+    let source = r#"<article-meta><contrib-group>
+<contrib contrib-type="author"><name><surname>Chen</surname><given-names>Maya</given-names></name></contrib>
+<contrib contrib-type="author"><collab-name>Coastal Survey Working Group</collab-name></contrib>
+<contrib contrib-type="author"><collab-wrap><collab-name>Estuary Data Consortium</collab-name>
+<contrib-group><contrib contrib-type="author"><name><surname>Patel</surname></name></contrib></contrib-group>
+</collab-wrap></contrib></contrib-group></article-meta>"#;
+    let Reader::Text(reader) = crate::reader("jats").unwrap() else {
+        unreachable!();
+    };
+    let parsed = reader
+        .read(
+            &Sources::from_text(source),
+            &ReaderOptions::default(),
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap();
+    let Some(MetaValue::MetaList(authors)) = parsed.meta.get("author") else {
+        panic!("expected authors");
+    };
+    let names = authors
+        .iter()
+        .map(weavon_core::shared::stringify_meta)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "Maya Chen",
+            "Coastal Survey Working Group",
+            "Estuary Data Consortium"
+        ]
     );
 }
 
@@ -242,16 +398,16 @@ fn jats_article_meta_root_reads_permissions() {
         parsed.meta.get("copyright"),
         Some(&map(&[
             ("holder", "A"),
-            ("year", "2025"),
-            ("statement", "© A")
+            ("statement", "© A"),
+            ("year", "2025")
         ]))
     );
     assert_eq!(
         parsed.meta.get("license"),
         Some(&map(&[
-            ("type", "open"),
             ("link", "https://example.org/license"),
-            ("text", "Free to share.")
+            ("text", "Free to share."),
+            ("type", "open")
         ]))
     );
 }
@@ -582,4 +738,69 @@ fn tei_formula_keeps_the_tex_unescaped_in_compat_mode() {
         render(Context::pure().with_compat(weavon_core::CompatMode::Native)),
         "<p><formula notation=\"TeX\">\\text{\\&quot;{A}} &lt; x &amp; y</formula></p>"
     );
+}
+
+#[test]
+fn jats_citation_ids_remove_one_ref_prefix() {
+    let source =
+        r#"<p><xref ref-type="bibr" rid="ref-survey plain ref-ref-handbook">1–3</xref></p>"#;
+    let parsed = read("jats", source);
+    let [Block::Para(inlines)] = parsed.blocks.as_slice() else {
+        panic!("expected paragraph");
+    };
+    let [Inline::Cite(citations)] = inlines.as_slice() else {
+        panic!("expected citations");
+    };
+    assert_eq!(
+        citations
+            .0
+            .iter()
+            .map(|citation| citation.id.as_str())
+            .collect::<Vec<_>>(),
+        ["survey", "plain", "ref-handbook"]
+    );
+}
+
+#[test]
+fn jats_native_keeps_linked_supplements() {
+    let source = r#"<article xmlns:xlink="http://www.w3.org/1999/xlink">
+<body><sec><title>Results</title>
+<p>See <xref ref-type="supplementary-material" rid="data">Supplement 1</xref>.</p>
+<supplementary-material id="data" xlink:href="shoreline-data.csv" xlink:title="Raw data">
+<label>Supplement 1</label><caption><title>Measurements</title><p>Unrounded readings.</p></caption>
+</supplementary-material>
+<p>Before <supplementary-material xlink:href="protocol.pdf"/> after.</p>
+<supplementary-material id="no-link"><caption><p>Caption without a file.</p></caption></supplementary-material>
+</sec></body></article>"#;
+    let Reader::Text(reader) = crate::reader("jats").unwrap() else {
+        unreachable!();
+    };
+    let parse = |mode| {
+        reader
+            .read(
+                &Sources::from_text(source),
+                &ReaderOptions::default(),
+                &mut Context::pure().with_compat(mode),
+            )
+            .unwrap()
+    };
+    let native = parse(weavon_core::CompatMode::Native);
+    let Block::Div(supplement) = &native.blocks[2] else {
+        panic!("missing supplement: {:?}", native.blocks);
+    };
+    assert_eq!(supplement.0.id, "data");
+    let Block::Para(link) = &supplement.1[0] else {
+        panic!("missing download link");
+    };
+    let [Inline::Link(link)] = link.as_slice() else {
+        panic!("expected a download link");
+    };
+    assert_eq!(link.2.url, "shoreline-data.csv");
+    assert_eq!(link.2.title, "Raw data");
+    assert!(matches!(supplement.1[1], Block::Div(_)));
+    assert!(matches!(&native.blocks[4], Block::Div(block)
+        if matches!(&block.1[0], Block::Para(inlines)
+            if matches!(inlines.as_slice(), [Inline::Link(link)] if link.2.url == "protocol.pdf"))));
+    let compat = parse(weavon_core::CompatMode::Pandoc);
+    assert!(matches!(&compat.blocks[2], Block::Div(caption) if caption.0.id.is_empty()));
 }

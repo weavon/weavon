@@ -5,8 +5,9 @@ package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. package.pa
 local buffer = { name = "/docs/notes.md", filetype = "markdown", modified = false, lines = { "# A", "", "text" } }
 
 local diagnostic_sets, quickfix, ex_commands, opened, encoded, decode_opts = {}, {}, {}, {}, {}, {}
-local user_commands, files = {}, {}
-local ex_error
+local user_commands, files, autocmds, system_calls = {}, {}, {}, {}
+local lsp_starts, lsp_configs, lsp_enabled = {}, {}, {}
+local ex_error, system_error, lsp_error, root_result, cursor
 local decoded = { ["[]"] = {} }
 
 local function list_extend(dst, src)
@@ -14,6 +15,27 @@ local function list_extend(dst, src)
     table.insert(dst, value)
   end
   return dst
+end
+
+local function tbl_deep_extend(_, ...)
+  local out = {}
+  for i = 1, select("#", ...) do
+    local src = select(i, ...)
+    if type(src) == "table" then
+      for k, v in pairs(src) do
+        if type(v) == "table" and type(out[k]) == "table" and #v == 0 and #out[k] == 0 then
+          out[k] = tbl_deep_extend("force", out[k], v)
+        elseif type(v) == "table" then
+          local copy = {}
+          for ck, cv in pairs(v) do copy[ck] = cv end
+          out[k] = copy
+        else
+          out[k] = v
+        end
+      end
+    end
+  end
+  return out
 end
 
 _G.vim = {
@@ -25,12 +47,35 @@ _G.vim = {
   },
   api = {
     nvim_create_namespace = function(name) return name end,
-    nvim_create_augroup = function() return 1 end,
-    nvim_create_user_command = function(name, fn) user_commands[name] = fn end,
+    nvim_create_augroup = function(name) return name end,
+    nvim_clear_autocmds = function(opts)
+      for i = #autocmds, 1, -1 do
+        if autocmds[i].group == opts.group then table.remove(autocmds, i) end
+      end
+    end,
+    nvim_create_autocmd = function(event, opts)
+      table.insert(autocmds, { event = event, group = opts.group, pattern = opts.pattern, callback = opts.callback })
+    end,
+    nvim_create_user_command = function(name, fn, opts) user_commands[name] = { fn = fn, opts = opts } end,
     nvim_buf_get_name = function() return buffer.name end,
     nvim_buf_get_lines = function() return buffer.lines end,
     nvim_buf_is_valid = function() return true end,
     nvim_get_current_buf = function() return 7 end,
+  },
+  schedule = function(fn) fn() end,
+  system = function(cmd, opts, on_exit)
+    if system_error then error(system_error, 0) end
+    local proc = { cmd = cmd, opts = opts, on_exit = on_exit, killed = {} }
+    function proc:kill(sig) table.insert(self.killed, sig) end
+    table.insert(system_calls, proc)
+    return proc
+  end,
+  lsp = {
+    start = function(config, opts)
+      if lsp_error then error(lsp_error, 0) end
+      table.insert(lsp_starts, { config = config, opts = opts })
+      return #lsp_starts
+    end,
   },
   json = {
     encode = function(value)
@@ -54,9 +99,13 @@ _G.vim = {
   fs = {
     dirname = function(path) return (path:match("^(.*)/[^/]*$")) end,
     basename = function(path) return (path:match("[^/]*$")) end,
+    root = function() return root_result end,
   },
   fn = {
     getcwd = function() return "/work" end,
+    getline = function(line) return buffer.lines[line] or "" end,
+    byteidxcomp = function(text, index) return text == "😃 Text" and index == 2 and 5 or index end,
+    cursor = function(line, column) cursor = { line, column } end,
     fnameescape = function(path) return (path:gsub("[ #%%\\]", "\\%0")) end,
     fnamemodify = function(path, modifier)
       if modifier == ":r" then return (path:gsub("%.[^./]*$", "")) end
@@ -65,6 +114,15 @@ _G.vim = {
     end,
   },
   list_extend = list_extend,
+  tbl_deep_extend = tbl_deep_extend,
+  tbl_filter = function(fn, list)
+    local out = {}
+    for _, item in ipairs(list) do
+      if fn(item) then table.insert(out, item) end
+    end
+    return out
+  end,
+  startswith = function(text, prefix) return text:sub(1, #prefix) == prefix end,
   notify = function(message, level)
     _G.last_notice = message
     _G.last_level = level
@@ -253,14 +311,32 @@ group("locator.parse", function()
   local ok, bound = pcall(locator.parse, "book.xlsx#Sales Q1 2026/A1:Z99 " .. sha)
   check("locator.parse takes a SHA-256 after the address", ok and bound.path == "book.xlsx"
     and bound.part.text == "Sales Q1 2026/A1:Z99" and bound.sha256 == sha:lower())
+  local cell_ok, one_cell = pcall(locator.parse, "book.xlsx#Data/B2")
+  check("locator.parse reads SHEET/CELL as the range of one cell", cell_ok and one_cell.part.text == "Data/B2:B2")
+  local empty_ok, empty = pcall(locator.parse, "book.xlsx#Data/")
+  check("locator.parse refuses a sheet with no cell", not empty_ok and empty == "A cell has a column and a row, for example `B4`.")
   local short_ok, short = pcall(locator.parse, "notes.md#b3 abc123")
   check("locator.parse reads a short digest as part of the part", not short_ok and short:find("Not a valid part", 1, true) == 1)
 end)
 
 group("open_addressed_file", function()
   files["/work/a#1.md"], files["/work/report.pdf"], files["/work/folder.md"] = "file", "file", "directory"
-  weavon.open_addressed_file("a%231.md#b1")
+  decoded.LOCATED = { id = 2, result = { structuredContent = { parts = {
+    { address = "a%231.md#b1", location = { start_line = 1, start_col = 1 } },
+    { address = "a%231.md#b2", location = { start_line = 3, start_col = 3 } },
+  } } } }
+  reply({ stdout = "LOCATED\n" })
+  buffer.lines[3] = "😃 Text"
+  weavon.open_addressed_file("a%231.md#b2")
+  buffer.lines[3] = "text"
+  check("open_addressed_file moves to the byte column of the requested block", same(cursor, { 3, 6 }))
   check("open_addressed_file edits a text file", last(ex_commands) == "edit /work/a\\#1.md")
+  decoded.OUTLINE = { id = 2, result = { structuredContent = { outline = {
+    { address = "a%231.md#b1", location = { start_line = 2, start_col = 1 } },
+  } } } }
+  reply({ stdout = "OUTLINE\n" })
+  weavon.open_addressed_file("a%231.md#b1")
+  check("open_addressed_file uses a heading location", same(cursor, { 2, 1 }))
   weavon.open_addressed_file("report.pdf#page=2&zoom=50")
   check("open_addressed_file gives a PDF to the program of the system", last(opened) == "/work/report.pdf")
   local edits = #ex_commands
@@ -272,6 +348,7 @@ group("open_addressed_file", function()
   check("open_addressed_file shows why a locator is not valid", _G.last_notice == "This format has fixed pages. Use `pN/bM`." and _G.last_level == 4)
   check("open_addressed_file edits no file after an error", #ex_commands == edits)
   ex_error = "Vim:E37: No write since last change (add ! to override)"
+  reply({ stdout = "LOCATED\n" })
   weavon.open_addressed_file("a%231.md#b1")
   ex_error = nil
   check("open_addressed_file shows the error of :edit", _G.last_notice == "Vim:E37: No write since last change (add ! to override)" and _G.last_level == 4)
@@ -298,6 +375,7 @@ group("open_addressed_file with a revision", function()
     and encoded[first + 1].method == "notifications/initialized" and inspect.params.name == "inspect"
     and inspect.params.arguments.path == "notes.md")
   check("open_addressed_file sends one request on each line", mcp.opts.stdin == ("JSON%d\nJSON%d\nJSON%d\n"):format(first, first + 1, first + 2))
+  check("open_addressed_file starts at the top when a server gives no locations", same(cursor, { 1, 1 }))
   check("open_addressed_file edits the file of a current address", last(ex_commands) == "edit /work/notes.md")
   local edits = #ex_commands
   reply({ stdout = "INIT\nCHANGED\n" })
@@ -320,17 +398,146 @@ end)
 group("commands", function()
   weavon.create_commands()
   files["/work/book.xlsx"] = "file"
-  user_commands.WeavonOpen({ args = "book.xlsx#Sales Q1 2026/A1:Z99", fargs = { "book.xlsx#Sales", "Q1", "2026/A1:Z99" } })
+  user_commands.WeavonOpen.fn({ args = "book.xlsx#Sales Q1 2026/A1:Z99", fargs = { "book.xlsx#Sales", "Q1", "2026/A1:Z99" } })
   check(":WeavonOpen reads an address with spaces", last(opened) == "/work/book.xlsx")
   reply({})
-  user_commands.WeavonBuild({ fargs = { "--target", "html" } })
+  user_commands.WeavonBuild.fn({ fargs = { "--target", "html" } })
   check(":WeavonBuild passes its arguments to weavon build", same(last(calls).args, { "build", "--target", "html" }))
   reply({ stdout = "[]" })
-  user_commands.WeavonCheck({ fargs = {} })
+  user_commands.WeavonCheck.fn({ fargs = {} })
   check(":WeavonCheck runs the prompt injection check", same(last(calls).args, list_extend(list_extend({}, INJECTION_ARGS), { "/docs/notes.md" })))
   reply({ stdout = "[]" })
-  user_commands.WeavonLint({ fargs = {} })
+  user_commands.WeavonLint.fn({ fargs = {} })
   check(":WeavonLint runs weavon lint", last(calls).args[1] == "lint" and last(diagnostic_sets).ns == "weavon")
+end)
+
+group("preview", function()
+  local url, port = weavon.parse_preview_url("weavon preview: /docs/notes.md at http://127.0.0.1:43210/\r")
+  check("parse_preview_url extracts the loopback URL and port", url == "http://127.0.0.1:43210/" and port == 43210)
+  check("parse_preview_url rejects unrelated lines", weavon.parse_preview_url("Address already in use") == nil)
+
+  buffer.name, buffer.modified = "", false
+  local before = #system_calls
+  check("preview refuses an unnamed buffer", weavon.preview(0, "") == false and #system_calls == before
+    and _G.last_notice:find("Save the buffer", 1, true) ~= nil and _G.last_level == 4)
+
+  buffer.name = "/docs/notes.md"
+  check("preview refuses an unknown format", weavon.preview(0, "epub") == false and #system_calls == before
+    and _G.last_notice:find("preview format", 1, true) ~= nil and _G.last_level == 4)
+
+  check("preview spawns weavon preview with defaults", weavon.preview(0, "") == true)
+  local proc = last(system_calls)
+  check("preview passes the file, html format, port 0 and --open", same(proc.cmd,
+    { "weavon", "preview", "/docs/notes.md", "--format", "html", "--port", "0", "--open" }) and proc.opts.cwd == "/docs")
+  proc.opts.stderr(nil, "weavon preview: /docs/notes.md at ")
+  proc.opts.stderr(nil, "http://127.0.0.1:51234/\n")
+  local state = weavon.preview_state()
+  check("preview records URL and port across split stderr chunks",
+    state.running and state.port == 51234 and state.url == "http://127.0.0.1:51234/"
+    and _G.last_notice == "Weavon preview at http://127.0.0.1:51234/")
+
+  buffer.modified = true
+  weavon.preview(0, "pdf")
+  local proc2 = last(system_calls)
+  check("starting a second preview stops the first process", same(proc.killed, { "sigterm" }))
+  check("preview warns on unsaved changes without bang",
+    _G.last_notice:find("unsaved changes", 1, true) ~= nil and _G.last_level == 3)
+  check("preview accepts pdf format", same(proc2.cmd,
+    { "weavon", "preview", "/docs/notes.md", "--format", "pdf", "--port", "0", "--open" }))
+
+  local writes = #ex_commands
+  user_commands.WeavonPreview.fn({ fargs = { "slides" }, bang = true })
+  local proc3 = last(system_calls)
+  check(":WeavonPreview! writes the buffer before starting preview", last(ex_commands) == "silent write" and #ex_commands == writes + 1)
+  check(":WeavonPreview! passes slides format and stops the prior server", same(proc2.killed, { "sigterm" })
+    and same(proc3.cmd, { "weavon", "preview", "/docs/notes.md", "--format", "slides", "--port", "0", "--open" }))
+  buffer.modified = false
+
+  weavon.create_autocmds()
+  local wipeout, leave
+  for _, item in ipairs(autocmds) do
+    if item.group == "weavon-preview" and item.event == "BufWipeout" then wipeout = item.callback end
+    if item.group == "weavon-preview" and item.event == "VimLeavePre" then leave = item.callback end
+  end
+  wipeout({ buf = 99 })
+  check("BufWipeout for another buffer keeps the preview running", #proc3.killed == 0 and weavon.preview_state().running)
+  wipeout({ buf = 7 })
+  check("BufWipeout for the previewed buffer stops the server", same(proc3.killed, { "sigterm" }) and not weavon.preview_state().running)
+  check("preview_stop is idempotent when no server runs", weavon.preview_stop() == false)
+
+  weavon.preview(0, "html")
+  local proc4 = last(system_calls)
+  leave()
+  check("VimLeavePre stops the active preview server", same(proc4.killed, { "sigterm" }) and not weavon.preview_state().running)
+
+  weavon.preview(0, "html")
+  local proc5 = last(system_calls)
+  proc5.on_exit({ code = 4, stdout = "", stderr = "weavon preview: Address already in use\n" })
+  check("preview reports an unexpected non-zero exit",
+    _G.last_notice == "weavon preview: Address already in use" and _G.last_level == 4 and not weavon.preview_state().running)
+
+  system_error = "ENOENT: weavon not found"
+  check("preview reports spawn errors cleanly", weavon.preview(0, "html") == false
+    and _G.last_notice:find("ENOENT", 1, true) ~= nil and _G.last_level == 4 and not weavon.preview_state().running)
+  system_error = nil
+
+  check(":WeavonPreview completion filters formats", same(user_commands.WeavonPreview.opts.complete("s"), { "slides" }))
+
+  weavon.setup({ preview = { port = 9000, open = false, args = { "-f", "markdown+x_diagrams" } } })
+  weavon.preview(0, "slides")
+  local proc6 = last(system_calls)
+  check("preview passes custom port, open=false and extra args", same(proc6.cmd,
+    { "weavon", "preview", "/docs/notes.md", "--format", "slides", "--port", "9000", "-f", "markdown+x_diagrams" }))
+  weavon.preview(0, "html")
+  local proc7 = last(system_calls)
+  _G.last_notice = nil
+  proc6.on_exit({ code = 9, stdout = "", stderr = "stale failure\n" })
+  check("a stale exit callback from a replaced preview is ignored",
+    _G.last_notice == nil and weavon.preview_state().running)
+  weavon.preview_stop()
+  check("stopping the replaced preview kills the current process", same(proc7.killed, { "sigterm" }))
+  weavon.setup({ preview = { port = 0, open = true, args = {} } })
+end)
+
+group("lsp", function()
+  root_result = "/project"
+  local cfg = weavon.lsp_config()
+  check("lsp_config builds zero-dependency weavon lsp command", cfg.name == "weavon"
+    and same(cfg.cmd, { "weavon", "lsp", "--stdio" }) and cfg.filetypes[1] == "markdown" and cfg.root_markers[1] == "weavon.yaml")
+
+  local id = weavon.start_lsp(7)
+  check("start_lsp attaches via vim.lsp.start with resolved root_dir",
+    id == 1 and last(lsp_starts).opts.bufnr == 7 and last(lsp_starts).config.root_dir == "/project"
+    and same(last(lsp_starts).config.cmd, { "weavon", "lsp", "--stdio" }))
+
+  root_result = nil
+  user_commands.WeavonLsp.fn({ fargs = {} })
+  check(":WeavonLsp falls back to the file folder when no root marker matches",
+    last(lsp_starts).config.root_dir == "/docs")
+
+  local mode010 = weavon.setup_lsp({ args = { "--stdio", "--preview" } })
+  check("setup_lsp uses a FileType autocmd on Neovim 0.10", mode010 == "autocmd")
+  local ft_cb
+  for _, item in ipairs(autocmds) do
+    if item.group == "weavon-lsp" and item.event == "FileType" then ft_cb = item.callback end
+  end
+  ft_cb({ buf = 7 })
+  check("FileType autocmd starts weavon lsp with configured args",
+    same(last(lsp_starts).config.cmd, { "weavon", "lsp", "--stdio", "--preview" }))
+
+  _G.vim.lsp.config = function(name, config) lsp_configs[name] = config end
+  _G.vim.lsp.enable = function(name) table.insert(lsp_enabled, name) end
+  weavon.setup({ lsp = { enable = true, args = { "--stdio" } } })
+  check("setup_lsp uses native vim.lsp.config and vim.lsp.enable on Neovim 0.11+",
+    lsp_configs.weavon ~= nil and same(lsp_configs.weavon.cmd, { "weavon", "lsp", "--stdio" })
+    and last(lsp_enabled) == "weavon")
+  _G.vim.lsp.config = nil
+  _G.vim.lsp.enable = nil
+
+  lsp_error = "spawn failed"
+  check("start_lsp reports errors cleanly", weavon.start_lsp(7) == nil
+    and _G.last_notice:find("spawn failed", 1, true) ~= nil and _G.last_level == 4)
+  lsp_error = nil
 end)
 
 if failures > 0 then

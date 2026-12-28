@@ -3,13 +3,13 @@ use weavon_ast::Text;
 use super::arguments::{Gap, SYMBOL_TOKENS};
 use super::failure::{Before, Expect, Follow, Parsed, Slot};
 use super::groups::paired_bars;
-use super::text::padded_text;
+use super::text::{function_class, mathop_name_text, padded_text};
 use super::text_commands::text_command;
 use super::{
-    LIMIT_FUNCS, Parser, Stop, Target, char_class, char_text, classed, compound_operator, flatten,
-    is_tex_space, primes, quoted, single,
+    Parser, Stop, Target, char_class, char_text, classed, flatten, is_tex_space, primes, quoted,
+    single, takes_limits,
 };
-use crate::symbols::negation;
+use crate::symbols::{is_delimiter, is_sized_delimiter, negation};
 use crate::tree::{Aligns, Alphabet, Class, Exp, Mark, Space, Wrap};
 
 const fn space(width: &'static str, text: &'static str) -> Space {
@@ -22,80 +22,66 @@ const fn space(width: &'static str, text: &'static str) -> Space {
 pub(super) const THIN: Space = space("0.167em", "\u{2006}");
 pub(super) const MEDIUM: Space = space("0.222em", "\u{a0}");
 pub(super) const THICK: Space = space("0.278em", "\u{2005}");
-pub(super) const NEGATIVE: Space = space("-0.167em", "\u{200a}");
+pub(super) const NEGATIVE: Space = space("-0.167em", "\u{200b}");
 /// The space that the oracle puts next to text with a space at its edge.
 pub(super) const TEXT_EDGE: Space = space("0.333em", "");
 
 /// The slash of `\not` over a group. The inline list cannot show it.
-const SLASH: Mark = Mark {
-    mathml: "\u{338}",
-    inline: None,
-    under: false,
-};
+const SLASH: Mark = mark("\u{338}", None, false);
 
 fn lookup_space(name: &str) -> Option<Space> {
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "\n" | " " | ":" | ">" => MEDIUM,
         "!" | "negthinspace" => NEGATIVE,
         "," | "thinspace" => THIN,
         ";" | "thickspace" => THICK,
-        "negmedspace" => space("-0.222em", "\u{200a}"),
-        "negthickspace" => space("-0.278em", "\u{200a}"),
+        "negmedspace" => space("-0.222em", "\u{200b}"),
+        "negthickspace" => space("-0.278em", "\u{200b}"),
         "enspace" => space("0.5em", "\u{2000}"),
-        "qquad" => space("2.0em", "\u{200a}\u{2001}\u{2001}"),
-        "quad" => space("1.0em", "\u{200a}\u{2001}"),
+        "qquad" => space("2.0em", "\u{2001}\u{2001}"),
+        "quad" => space("1.0em", "\u{2001}"),
         _ => return None,
     })
 }
 
-/// Packed accent table: `name|mathml|inline|u` (empty inline = None, `1` = under).
-const ACCENTS_PACKED: &str = "\
-acute|\u{301}|\u{301}|0\n\
-bar|\u{203e}|\u{304}|0\n\
-breve|\u{306}|\u{306}|0\n\
-check|\u{30c}|\u{30c}|0\n\
-Dot|\u{307}|\u{307}|0\n\
-Vec|\u{2192}|\u{20d7}|0\n\
-ddddot|\u{20dc}||0\n\
-dddot|\u{20db}||0\n\
-ddot|\u{308}||0\n\
-dot|\u{307}|\u{307}|0\n\
-grave|\u{300}|\u{300}|0\n\
-hat|\u{302}|\u{302}|0\n\
-mathring|\u{30a}|\u{30a}|0\n\
-overbrace|\u{23de}||0\n\
-overleftarrow|\u{20d6}|\u{20d6}|0\n\
-overleftrightarrow|\u{20e1}||0\n\
-overbracket|\u{23b4}||0\n\
-overline|\u{af}||0\n\
-overparen|\u{23dc}||0\n\
-overrightarrow|\u{2192}|\u{20d7}|0\n\
-tilde|\u{303}|\u{303}|0\n\
-underbrace|\u{23df}||1\n\
-underbracket|\u{23b5}||1\n\
-underleftarrow|\u{20ee}||0\n\
-underline|_||1\n\
-underparen|\u{23dd}||1\n\
-underrightarrow|\u{20ef}||0\n\
-utilde|\u{330}||0\n\
-vec|\u{2192}|\u{20d7}|0\n\
-widehat|\u{302}|\u{302}|0\n\
-widetilde|\u{303}|\u{303}|0";
+const fn mark(mathml: &'static str, inline: Option<&'static str>, under: bool) -> Mark {
+    Mark {
+        mathml,
+        inline,
+        under,
+    }
+}
 
 fn lookup_accent(name: &str) -> Option<Mark> {
-    for line in ACCENTS_PACKED.lines() {
-        let (k, rest) = line.split_once('|')?;
-        if k == name {
-            let (mathml, rest) = rest.split_once('|')?;
-            let (inline, under) = rest.split_once('|')?;
-            return Some(Mark {
-                mathml,
-                inline: (!inline.is_empty()).then_some(inline),
-                under: under == "1",
-            });
-        }
-    }
-    None
+    Some(weavon_ast::match_name! { name,
+        "acute" => mark("\u{301}", Some("\u{301}"), false),
+        "bar" => mark("\u{203e}", Some("\u{304}"), false),
+        "breve" => mark("\u{306}", Some("\u{306}"), false),
+        "check" => mark("\u{30c}", Some("\u{30c}"), false),
+        "Dot" | "dot" => mark("\u{307}", Some("\u{307}"), false),
+        "Vec" | "overrightarrow" | "vec" => mark("\u{2192}", Some("\u{20d7}"), false),
+        "ddddot" => mark("\u{20dc}", None, false),
+        "dddot" => mark("\u{20db}", None, false),
+        "ddot" => mark("\u{308}", None, false),
+        "grave" => mark("\u{300}", Some("\u{300}"), false),
+        "hat" | "widehat" => mark("\u{302}", Some("\u{302}"), false),
+        "mathring" => mark("\u{30a}", Some("\u{30a}"), false),
+        "overbrace" => mark("\u{23de}", None, false),
+        "overleftarrow" => mark("\u{20d6}", Some("\u{20d6}"), false),
+        "overleftrightarrow" => mark("\u{20e1}", None, false),
+        "overbracket" => mark("\u{23b4}", None, false),
+        "overline" => mark("\u{af}", None, false),
+        "overparen" => mark("\u{23dc}", None, false),
+        "tilde" | "widetilde" => mark("\u{303}", Some("\u{303}"), false),
+        "underbrace" => mark("\u{23df}", None, true),
+        "underbracket" => mark("\u{23b5}", None, true),
+        "underleftarrow" => mark("\u{20ee}", None, false),
+        "underline" => mark("_", None, true),
+        "underparen" => mark("\u{23dd}", None, true),
+        "underrightarrow" => mark("\u{20ef}", None, false),
+        "utilde" => mark("\u{330}", None, false),
+        _ => return None,
+    })
 }
 
 const fn alphabet(
@@ -109,50 +95,76 @@ const fn alphabet(
         other,
         wrap,
         inline_chars,
-        upright_bold: false,
+        font_command: true,
     }
 }
 
-pub(super) const NORMAL: Alphabet = alphabet("normal", "normal", Wrap::Plain, false);
-const BOLD: Alphabet = alphabet("bold-italic", "bold", Wrap::Strong, false);
-const UPRIGHT_BOLD: Alphabet = Alphabet {
-    upright_bold: true,
-    ..BOLD
+pub(crate) const NORMAL: Alphabet = alphabet("normal", "normal", Wrap::Plain, false);
+const BOLD: Alphabet = Alphabet {
+    font_command: false,
+    ..alphabet("bold-italic", "bold", Wrap::Strong, false)
 };
+const BOLD_FONT: Alphabet = alphabet("bold-italic", "bold", Wrap::Strong, false);
 const DOUBLE_STRUCK: Alphabet = alphabet("double-struck", "double-struck", Wrap::Plain, true);
 const SCRIPT: Alphabet = alphabet("script", "script", Wrap::Plain, true);
 
+pub(crate) const UPRIGHT_BOLD: Alphabet = alphabet("bold", "bold", Wrap::Strong, false);
+pub(crate) const BOLD_SCRIPT: Alphabet = alphabet("bold-script", "bold-script", Wrap::Strong, true);
+pub(crate) const BOLD_FRAKTUR: Alphabet =
+    alphabet("bold-fraktur", "bold-fraktur", Wrap::Strong, true);
+pub(crate) const BOLD_ITALIC: Alphabet =
+    alphabet("bold-italic", "bold-italic", Wrap::StrongEmph, false);
+pub(crate) const ITALIC: Alphabet = alphabet("italic", "italic", Wrap::Emph, false);
+pub(crate) const SANS: Alphabet = alphabet("sans-serif", "sans-serif", Wrap::Plain, false);
+pub(crate) const SANS_ITALIC: Alphabet =
+    alphabet("sans-serif-italic", "sans-serif-italic", Wrap::Emph, false);
+pub(crate) const BOLD_SANS: Alphabet =
+    alphabet("bold-sans-serif", "bold-sans-serif", Wrap::Strong, false);
+pub(crate) const SANS_BOLD_ITALIC: Alphabet = alphabet(
+    "sans-serif-bold-italic",
+    "sans-serif-bold-italic",
+    Wrap::StrongEmph,
+    false,
+);
+
 static ALPHABET_POOL: [Alphabet; 13] = [
-    NORMAL,                                                                // 0
-    BOLD,                                                                  // 1
-    UPRIGHT_BOLD,                                                          // 2
-    DOUBLE_STRUCK,                                                         // 3
-    SCRIPT,                                                                // 4
-    alphabet("bold-script", "bold-script", Wrap::Strong, true),            // 5
-    alphabet("bold-fraktur", "bold-fraktur", Wrap::Strong, true),          // 6
-    alphabet("bold-italic", "bold-italic", Wrap::StrongEmph, false),       // 7
-    alphabet("fraktur", "fraktur", Wrap::Plain, true),                     // 8
-    alphabet("italic", "italic", Wrap::Emph, false),                       // 9
-    alphabet("sans-serif", "sans-serif", Wrap::Plain, false),              // 10
-    alphabet("sans-serif-italic", "sans-serif-italic", Wrap::Emph, false), // 11
-    alphabet("monospace", "monospace", Wrap::Code, false),                 // 12
+    NORMAL,                                                // 0
+    BOLD,                                                  // 1
+    BOLD_FONT,                                             // 2
+    DOUBLE_STRUCK,                                         // 3
+    SCRIPT,                                                // 4
+    BOLD_SCRIPT,                                           // 5
+    BOLD_FRAKTUR,                                          // 6
+    BOLD_ITALIC,                                           // 7
+    alphabet("fraktur", "fraktur", Wrap::Plain, true),     // 8
+    ITALIC,                                                // 9
+    SANS,                                                  // 10
+    SANS_ITALIC,                                           // 11
+    alphabet("monospace", "monospace", Wrap::Code, false), // 12
 ];
 
-const ALPHABETS_PACKED: &str = "bm=1 boldsymbol=1 mathbb=3 mathbf=2 mathbfcal=5 mathbffrak=6 mathbfit=7 mathcal=4 mathds=3 mathfrak=8 mathit=9 mathrm=0 mathscr=4 mathsf=10 mathsfit=11 mathtt=12 mathup=0 pmb=1";
-
 pub(super) fn lookup_alphabet(name: &str) -> Option<&'static Alphabet> {
-    for entry in ALPHABETS_PACKED.split(' ') {
-        if let Some((k, idx)) = entry.split_once('=')
-            && k == name
-        {
-            return idx.parse::<usize>().ok().and_then(|i| ALPHABET_POOL.get(i));
-        }
-    }
-    None
+    let index = weavon_ast::match_name! { name,
+        "mathrm" | "mathup" => 0,
+        "bm" | "boldsymbol" | "pmb" => 1,
+        "mathbf" => 2,
+        "mathbb" | "mathds" => 3,
+        "mathcal" | "mathscr" => 4,
+        "mathbfcal" => 5,
+        "mathbffrak" => 6,
+        "mathbfit" => 7,
+        "mathfrak" => 8,
+        "mathit" => 9,
+        "mathsf" => 10,
+        "mathsfit" => 11,
+        "mathtt" => 12,
+        _ => return None,
+    };
+    ALPHABET_POOL.get(index)
 }
 
-fn lookup_text_style(name: &str) -> Option<&'static Alphabet> {
-    let idx = match name {
+pub(super) fn lookup_text_style(name: &str) -> Option<&'static Alphabet> {
+    let idx = weavon_ast::match_name! { name,
         "textbf" => 1,
         "textit" => 9,
         "textsf" => 10,
@@ -162,35 +174,42 @@ fn lookup_text_style(name: &str) -> Option<&'static Alphabet> {
     ALPHABET_POOL.get(idx)
 }
 
-/// The size commands: the name without `l` or `r` at its end, and the size.
-pub(super) fn lookup_size(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "Big" => "180%",
-        "Bigg" => "300%",
-        "big" => "120%",
-        "bigg" => "240%",
+fn lookup_size(name: &str) -> Option<&'static str> {
+    Some(weavon_ast::match_name! { name,
+        "Big" | "Bigl" | "Bigr" => "180%",
+        "Bigg" | "Biggl" | "Biggr" => "300%",
+        "big" | "bigl" | "bigr" => "120%",
+        "bigg" | "biggl" | "biggr" => "240%",
         _ => return None,
     })
 }
 
-/// The class and the text of the delimiter command `name`, when the sorted
-/// list `accepted` holds it.
-pub(super) fn delimiter_command(
-    name: &str,
-    is_accepted: fn(&str) -> bool,
-) -> Option<(Class, &'static str)> {
-    match name {
+/// The class and the text of the delimiter command `name` for `\left`,
+/// `\right`, and `\middle`.
+pub(super) fn delimiter_command(name: &str) -> Option<(Class, &'static str)> {
+    weavon_ast::match_name! { name,
         "{" => Some((Class::Open, "{")),
         "}" => Some((Class::Close, "}")),
-        "|" => Some((Class::Close, "\u{2225}")),
-        _ => is_accepted(name).then(|| symbol(name)).flatten(),
+        "|" => Some((Class::Close, "\u{2016}")),
+        _ => is_delimiter(name).then(|| symbol(name)).flatten(),
+    }
+}
+
+/// The class and the text of the delimiter command `name` for `\big` and
+/// other size commands.
+pub(super) fn sized_delimiter_command(name: &str) -> Option<(Class, &'static str)> {
+    weavon_ast::match_name! { name,
+        "{" => Some((Class::Open, "{")),
+        "}" => Some((Class::Close, "}")),
+        "|" => Some((Class::Close, "\u{2016}")),
+        _ => is_sized_delimiter(name).then(|| symbol(name)).flatten(),
     }
 }
 
 pub(super) fn symbol(name: &str) -> Option<(Class, &'static str)> {
     let (class, text) = crate::symbols::symbol(name)?;
     let class = match class {
-        Class::Func if LIMIT_FUNCS.contains(&name) => Class::FuncLimits,
+        Class::Func if takes_limits(name) => Class::FuncLimits,
         other => other,
     };
     Some((class, text))
@@ -209,9 +228,9 @@ pub(super) fn sym(class: Class, text: &str) -> Exp {
 }
 
 /// The handler of one command or of a family of commands.
-type Handler = fn(&mut Parser, &str) -> Parsed<Option<Exp>>;
+type Handler<'a> = fn(&mut Parser<'a>, &str) -> Parsed<Option<Exp>>;
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn atom(&mut self) -> Parsed<Exp> {
         let Some(c) = self.peek() else {
             return self.fail("unexpected eof");
@@ -261,49 +280,59 @@ impl Parser {
     /// stays small, and a deep formula has one frame of it for each nested
     /// command.
     pub(super) fn known_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
-        let handler: Handler = if lookup_space(name).is_some() {
-            Parser::space_command
-        } else if lookup_accent(name).is_some() {
-            Parser::accent_command
-        } else if lookup_alphabet(name).is_some() {
-            Parser::alphabet_command
-        } else if self.size(name).is_some() {
-            Parser::sized_command
-        } else {
-            match name {
-                "{" | "}" | "|" | "$" | "%" | "#" | "&" | "_" | "^" => Parser::escaped_command,
-                "ensuremath" => Parser::ensuremath_command,
-                "frac" | "dfrac" | "tfrac" | "binom" => Parser::fraction_command,
-                "genfrac" => Parser::genfrac_command,
-                "sqrt" | "surd" => Parser::root_command,
-                "left" => Parser::left_command,
-                "text" | "mbox" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" => {
-                    Parser::text_style_command
-                }
-                "operatorname" => Parser::operatorname_command,
-                "mathop" => Parser::mathop_command,
-                "lVert" => Parser::bars_command,
-                "end" => Parser::end_command,
-                "mathbin" | "mathrel" | "mathord" | "mathpunct" | "mathopen" | "mathclose" => {
-                    Parser::class_name_command
-                }
-                "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" => {
-                    Parser::style_command_argument
-                }
-                "color" => Parser::color_command,
-                "boxed" | "cancel" | "bcancel" | "xcancel" | "phantom" => Parser::enclose_command,
-                "stackrel" | "overset" | "underset" => Parser::stack_command,
-                "underbar" => Parser::underbar_command,
-                "hspace" => Parser::hspace_command,
-                "hyperref" => Parser::hyperref_command,
-                "num" => Parser::num_command,
-                "xrightarrow" | "xleftarrow" => Parser::arrow_command,
-                "substack" => Parser::substack_command,
-                "bmod" | "mod" | "pmod" | "pod" => Parser::modulo_command,
-                "not" => Parser::not_command,
-                "begin" => Parser::begin_command,
-                _ => Parser::symbol_command,
-            }
+        let handler: Handler<'_> = weavon_ast::match_name! { name,
+            "\n" | " " | ":" | ">" | "!" | "negthinspace" | "," | "thinspace" | ";" | "thickspace"
+            | "negmedspace" | "negthickspace" | "enspace" | "qquad" | "quad" => {
+                Parser::space_command
+            },
+            "acute" | "bar" | "breve" | "check" | "Dot" | "dot" | "Vec" | "overrightarrow" | "vec"
+            | "ddddot" | "dddot" | "ddot" | "grave" | "hat" | "widehat" | "mathring" | "overbrace"
+            | "overleftarrow" | "overleftrightarrow" | "overbracket" | "overline" | "overparen"
+            | "tilde" | "widetilde" | "underbrace" | "underbracket" | "underleftarrow"
+            | "underline" | "underparen" | "underrightarrow" | "utilde" => Parser::accent_command,
+            "mathrm" | "mathup" | "bm" | "boldsymbol" | "pmb" | "mathbf" | "mathbb" | "mathds"
+            | "mathcal" | "mathscr" | "mathbfcal" | "mathbffrak" | "mathbfit" | "mathfrak"
+            | "mathit" | "mathsf" | "mathsfit" | "mathtt" => Parser::alphabet_command,
+            "Big" | "Bigl" | "Bigr" | "Bigg" | "Biggl" | "Biggr" | "big" | "bigl" | "bigr" | "bigg"
+            | "biggl" | "biggr" => Parser::sized_command,
+            "{" | "}" | "|" | "$" | "%" | "#" | "&" | "_" | "^" => Parser::escaped_command,
+            "ensuremath" => Parser::ensuremath_command,
+            "frac" | "dfrac" | "tfrac" | "binom" => Parser::fraction_command,
+            "genfrac" => Parser::genfrac_command,
+            "sqrt" | "surd" => Parser::root_command,
+            "left" => Parser::left_command,
+            "text" | "mbox" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" => {
+                Parser::text_style_command
+            },
+            "operatorname" => Parser::operatorname_command,
+            "mathop" => Parser::mathop_command,
+            "lVert" => Parser::bars_command,
+            "end" => Parser::end_command,
+            "mathbin" | "mathrel" | "mathord" | "mathpunct" | "mathopen" | "mathclose" => {
+                Parser::class_name_command
+            },
+            "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" => {
+                Parser::style_command_argument
+            },
+            "color" => Parser::color_command,
+            "boxed" | "cancel" | "bcancel" | "xcancel" | "phantom" => Parser::enclose_command,
+            "stackrel" | "overset" | "underset" => Parser::stack_command,
+            "underbar" => Parser::underbar_command,
+            "hspace" => Parser::hspace_command,
+            "hyperref" => Parser::hyperref_command,
+            "num" => Parser::num_command,
+            "si" | "unit" => Parser::si_command,
+            "SI" | "qty" => Parser::si_qty_command,
+            "ang" => Parser::ang_command,
+            "numrange" => Parser::numrange_command,
+            "SIrange" | "qtyrange" => Parser::sirange_command,
+            "numlist" => Parser::numlist_command,
+            "xrightarrow" | "xleftarrow" => Parser::arrow_command,
+            "substack" => Parser::substack_command,
+            "bmod" | "mod" | "pmod" | "pod" => Parser::modulo_command,
+            "not" => Parser::not_command,
+            "begin" => Parser::begin_command,
+            _ => Parser::symbol_command,
         };
         handler(self, name)
     }
@@ -325,21 +354,54 @@ impl Parser {
             return Ok(None);
         };
         let arg = self.argument()?;
-        Ok(Some(Exp::Styled(alphabet, flatten(arg))))
+        let items = flatten(arg);
+        if !alphabet.font_command {
+            return Ok(Some(Exp::Styled(alphabet, items)));
+        }
+        let is_mathbf = name == "mathbf";
+        let wrap = |run: Vec<Exp>| {
+            if is_mathbf {
+                Exp::Styled(alphabet, vec![Exp::Styled(&NORMAL, run)])
+            } else {
+                Exp::Styled(alphabet, run)
+            }
+        };
+        if !items
+            .iter()
+            .any(|item| matches!(item, Exp::Styled(inner, _) if inner.font_command))
+        {
+            return Ok(Some(wrap(items)));
+        }
+        let mut out = Vec::with_capacity(items.len());
+        let mut run = Vec::new();
+        for item in items {
+            if matches!(&item, Exp::Styled(inner, _) if inner.font_command) {
+                if !run.is_empty() {
+                    out.push(wrap(std::mem::take(&mut run)));
+                }
+                out.push(item);
+            } else {
+                run.push(item);
+            }
+        }
+        if !run.is_empty() {
+            out.push(wrap(run));
+        }
+        Ok(Some(single(out)))
     }
 
     fn sized_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
-        match self.size(name) {
+        match lookup_size(name) {
             Some(percent) => Ok(Some(self.sized(name, percent)?)),
             None => Ok(None),
         }
     }
 
     fn escaped_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
-        Ok(Some(match name {
+        Ok(Some(weavon_ast::match_name! { name,
             "{" => sym(Class::Open, "{"),
             "}" => sym(Class::Close, "}"),
-            "|" => sym(Class::Close, "\u{2225}"),
+            "|" => sym(Class::Close, "\u{2016}"),
             _ => sym(Class::Ord, name),
         }))
     }
@@ -351,13 +413,13 @@ impl Parser {
 
     /// Skips to the brace after the command `name`, and fails when no brace
     /// comes.
-    fn brace_after(&mut self, name: &str) -> Parsed<()> {
+    pub(super) fn brace_after(&mut self, name: &str) -> Parsed<()> {
         self.skip_space()?;
         if self.peek() == Some('{') {
             return Ok(());
         }
         self.fail_expect(
-            &format!("unexpected control sequence \\{name}"),
+            &weavon_ast::join_text!("unexpected control sequence \\", name),
             Expect::Follow {
                 letter: false,
                 next: Follow::Brace,
@@ -366,7 +428,7 @@ impl Parser {
     }
 
     fn fraction_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
-        Ok(Some(match name {
+        Ok(Some(weavon_ast::match_name! { name,
             "dfrac" => Exp::Display(true, Box::new(self.fraction(true)?)),
             "tfrac" => Exp::Display(false, Box::new(self.fraction(true)?)),
             "binom" => Exp::Fenced {
@@ -409,7 +471,7 @@ impl Parser {
     }
 
     fn text_style_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
-        let style = match name {
+        let style = weavon_ast::match_name! { name,
             "text" | "mbox" | "textrm" => None,
             _ => lookup_text_style(name),
         };
@@ -425,25 +487,27 @@ impl Parser {
     }
 
     fn mathop_command(&mut self, _name: &str) -> Parsed<Option<Exp>> {
-        let (start, depth) = (self.pos, self.depth);
-        let arg = self.argument_with(true);
-        if let Some(exp) = arg.as_ref().ok().and_then(|arg| classed(Class::Op, arg)) {
+        self.first_argument(Slot::Math)?;
+        if let Some(len) = self.row_end_len() {
+            self.pos += len;
+            self.skip_space()?;
+            return self.fail_at_cursor(Expect::Space);
+        }
+        let arg = self.expression()?;
+        if let Some(exp) = classed(Class::Op, &arg) {
             return Ok(Some(exp));
         }
-        let end = self.pos;
-        (self.pos, self.depth) = (start, depth);
-        match (self.operator(Class::Func), arg) {
-            (Ok(exp), _) => Ok(Some(exp)),
-            (Err(_), Ok(arg)) => {
-                (self.pos, self.depth) = (end, depth);
-                Ok(Some(match self.target {
-                    Target::Writers => compound_operator(&arg),
-                    Target::Layout => Exp::Limits(Box::new(arg)),
-                }))
-            }
-            // The oracle reports the parse error of the argument, not the missing conversion.
-            (Err(_), Err(failure)) => Err(failure),
+        let slice = match &arg {
+            Exp::Group(items) => items.as_slice(),
+            other => std::slice::from_ref(other),
+        };
+        if let Some(name) = mathop_name_text(slice) {
+            return Ok(Some(Exp::Sym(function_class(Class::Func, &name), name)));
         }
+        Ok(Some(match self.target {
+            Target::Writers => arg,
+            Target::Layout => Exp::Limits(Box::new(arg)),
+        }))
     }
 
     fn bars_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
@@ -468,7 +532,7 @@ impl Parser {
     fn end_command(&mut self, _name: &str) -> Parsed<Option<Exp>> {
         self.skip_space()?;
         let found = match self.peek() {
-            Some(c) => format!("unexpected {}", quoted(c)),
+            Some(c) => weavon_ast::join_text!("unexpected ", quoted(c)),
             None => "unexpected eof".to_string(),
         };
         self.fail_expect(&found, Expect::Space)
@@ -490,7 +554,7 @@ impl Parser {
 
     fn enclose_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
         let body = Box::new(self.argument()?);
-        Ok(Some(match name {
+        Ok(Some(weavon_ast::match_name! { name,
             "phantom" => Exp::Phantom(body),
             "boxed" => Exp::Enclose("box", body),
             "cancel" => Exp::Enclose("updiagonalstrike", body),
@@ -628,8 +692,8 @@ impl Parser {
     }
 
     /// A delimiter of `\genfrac`, with the gap after it. A delimiter is one
-    /// character, after a backslash or not. In braces it can have white
-    /// space around it, or be absent.
+    /// character, or a sized delimiter command after a backslash. In braces it
+    /// can have white space around it, or be absent.
     fn genfrac_delimiter(&mut self, gap: Gap) -> Parsed<(Option<Text>, Gap)> {
         let before = self.skip_gap(gap)?;
         match self.peek() {
@@ -640,8 +704,8 @@ impl Parser {
             Some('{') => {
                 self.pos += 1;
                 let spaced = self.skip_gap(Gap::WhiteSpace)? == Before::Space;
-                let delimiter = match self.peek() {
-                    Some('}') => None,
+                let (delimiter, is_delim) = match self.peek() {
+                    Some('}') => (None, false),
                     None => {
                         let expect = Expect::BracedDelimiter {
                             read: false,
@@ -649,29 +713,62 @@ impl Parser {
                         };
                         return self.fail_expect("unexpected eof", expect);
                     }
-                    Some(_) => Some(self.delimiter_character()?),
+                    Some(_) => {
+                        let (text, is_delim) = self.delimiter_character()?;
+                        (Some(text), is_delim)
+                    }
                 };
-                let spaced = self.skip_gap(Gap::WhiteSpace)? == Before::Space;
-                if self.peek() != Some('}') {
-                    return self.fail_at_cursor(Expect::BracedDelimiter { read: true, spaced });
+                if is_delim {
+                    self.skip_space()?;
+                    if self.peek() != Some('}') {
+                        return self.fail_at_cursor(Expect::BracedDelimiterSkip);
+                    }
+                } else {
+                    let spaced = self.skip_gap(Gap::WhiteSpace)? == Before::Space;
+                    if self.peek() != Some('}') {
+                        return self.fail_at_cursor(Expect::BracedDelimiter { read: true, spaced });
+                    }
                 }
                 self.pos += 1;
                 Ok((delimiter, Gap::Skip))
             }
-            Some(_) => Ok((Some(self.delimiter_character()?), Gap::Nothing)),
+            Some(_) => {
+                let (text, is_delim) = self.delimiter_character()?;
+                let next_gap = if is_delim { Gap::Skip } else { Gap::Nothing };
+                Ok((Some(text), next_gap))
+            }
         }
     }
 
-    /// One character, after a backslash or not.
-    fn delimiter_character(&mut self) -> Parsed<Text> {
+    /// One delimiter token for `\genfrac`: a known sized delimiter command
+    /// after `\`, `\\`, or a single character (with optional `\`). The second
+    /// value is `true` when the token is a recognized delimiter (which skips
+    /// following whitespace and comments).
+    fn delimiter_character(&mut self) -> Parsed<(Text, bool)> {
         if self.peek() == Some('\\') {
             self.pos += 1;
+            let after_slash = self.pos;
+            if let Ok(name) = self.control_name() {
+                if let Some((_, text)) = sized_delimiter_command(&name) {
+                    return Ok((Text::new(text), true));
+                }
+                if name == "\\" {
+                    return Ok((Text::const_new("\\"), true));
+                }
+                self.pos = after_slash;
+            }
+            let Some(c) = self.peek() else {
+                return self.fail("unexpected eof");
+            };
+            self.pos += 1;
+            return Ok((char_text(c), false));
         }
         let Some(c) = self.peek() else {
             return self.fail("unexpected eof");
         };
         self.pos += 1;
-        Ok(char_text(c))
+        let is_delim = matches!(c, '(' | ')' | '[' | ']' | '|' | '.' | '<' | '>' | '/');
+        Ok((char_text(c), is_delim))
     }
 
     /// The thickness or the style of `\genfrac`. The oracle reads it as an
@@ -701,7 +798,7 @@ impl Parser {
     /// `\mathbin` and the other commands that set the class of their
     /// argument.
     fn class_command(&mut self, name: &str) -> Parsed<Exp> {
-        let class = match name {
+        let class = weavon_ast::match_name! { name,
             "mathbin" => Class::Bin,
             "mathrel" => Class::Rel,
             "mathpunct" => Class::Punct,
@@ -719,7 +816,7 @@ impl Parser {
         self.skip_space()?;
         if matches!(self.peek(), None | Some('}')) {
             return self.fail_expect(
-                &format!("unexpected control sequence \\{name}"),
+                &weavon_ast::join_text!("unexpected control sequence \\", name),
                 Expect::Modulo,
             );
         }
@@ -782,26 +879,5 @@ impl Parser {
             }
         };
         Ok(Some(exp))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ALPHABETS_PACKED;
-
-    #[test]
-    fn alphabets_table_is_strictly_sorted() {
-        let names: Vec<&str> = ALPHABETS_PACKED
-            .split(' ')
-            .filter_map(|e| e.split_once('=').map(|(k, _)| k))
-            .collect();
-        for pair in names.windows(2) {
-            assert!(
-                pair[0] < pair[1],
-                "ALPHABETS out of order: {:?} >= {:?}",
-                pair[0],
-                pair[1]
-            );
-        }
     }
 }

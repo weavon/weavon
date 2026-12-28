@@ -1,9 +1,12 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alpha;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn verbatim(&mut self, name: &str) -> Option<Block> {
         let body = match self.peek_raw().copied() {
-            Some(tok) if tok.kind() == Kind::Verbatim => {
+            Some(tok) if tok.tag() == KindTag::Verbatim => {
                 self.bump();
                 self.tok_text_cow(&tok)
             }
@@ -17,21 +20,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let body = trimmed.strip_prefix('\n').unwrap_or(body);
         let end = body.trim_end_matches([' ', '\t']);
         let body = end.strip_suffix('\n').unwrap_or(body);
-        Some(Block::code_block(attr, weavon_ast::Text::new(body)))
+        Some(Block::code_block(attr, text_from(body)))
     }
 
     /// Consumes an unknown command after its name was peeked: the name, a
     /// star, and each option and argument group. Returns the source text.
     pub(super) fn unknown_command_raw(&mut self) -> R<Text> {
         self.start_record();
-        self.unknown_command_tokens(&mut Vec::new());
+        self.unknown_command_tokens(&mut Vec::new())?;
         Ok(self.stop_record())
     }
 
     /// Consumes an unknown command and keeps its tokens in `consumed`. As in
     /// Pandoc, a star comes first. Then overlays such as `<2>` and options
     /// in brackets come in any order, then a dimension, then groups.
-    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) {
+    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
         self.take_raw(consumed);
         let (space, holds_spaces) = consumed.last().map_or((false, false), |tok| {
             let text = self.tok_text_cow(tok);
@@ -45,17 +48,25 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         // A word such as `\bgroup ` that holds its spaces takes no more.
         if !holds_spaces {
-            self.take_raw_while(consumed, |tok| tok.kind() == Kind::Space);
+            self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'))
-        {
+        if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.take_raw_star(consumed);
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
+        let mut opt_rounds = Rounds::default();
         loop {
+            self.round(&mut opt_rounds)?;
             if let Some(len) = self.overlay_len(0, false) {
-                for _ in 0..len {
+                for i in 0..len {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                        return Err(Stop::Late);
+                    }
                     self.take_raw(consumed);
                 }
                 continue;
@@ -64,46 +75,73 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             };
             if self.option_end_ahead(gap).is_none() {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 break;
             }
-            for _ in 0..gap {
+            for i in 0..gap {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Err(Stop::Late);
+                }
                 self.take_raw(consumed);
             }
-            self.take_option(|tok| consumed.push(tok));
+            self.take_option(&mut |tok| consumed.push(tok))?;
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
         self.consume_raw_dimension(Some(consumed));
-        while matches!(
-            self.peek_raw().map(|tok| tok.literal_kind()),
-            Some(Kind::Open)
-        ) {
+        let mut group_steps = 0usize;
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
+        {
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
-                let kind = tok.literal_kind();
+                group_steps += 1;
+                if group_steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                    return Err(Stop::Late);
+                }
+                let tag = tok.literal_tag();
                 if let Some(tok) = self.bump() {
                     consumed.push(tok);
                 }
-                match kind {
-                    Kind::Open => nesting += 1,
-                    Kind::Close => nesting = nesting.saturating_sub(1),
+                match tag {
+                    KindTag::Open => nesting += 1,
+                    KindTag::Close => nesting = nesting.saturating_sub(1),
                     _ => {}
                 }
-                if kind == Kind::Close && nesting == 0 {
+                if tag == KindTag::Close && nesting == 0 {
                     break;
                 }
             }
         }
+        Ok(())
+    }
+
+    fn any_expands_raw(&self, tokens: &[Tok]) -> R<bool> {
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            if self.expands_raw_token(tok) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn take_raw_flag(&mut self, consumed: &mut Vec<Tok>) -> Option<Text> {
         let (current, value) = self.flag_assignment(self.tok_word(self.peek_raw()?)?)?;
         self.take_raw(consumed);
-        self.take_raw_while(consumed, |tok| tok.kind() == Kind::Space);
-        Some(Text::from(format!(r"\def\if{current}{{\if{value}}}")))
+        self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+        Some(weavon_ast::join_text!(r"\def\if", current, r"{\if", value, "}").into())
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.
-    pub(super) fn definition_raw(&mut self) -> Text {
+    pub(super) fn definition_raw(&mut self) -> R<Text> {
         self.start_record();
         let is_def = self
             .peek_raw()
@@ -112,24 +150,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if is_def {
             self.bump();
             while let Some(tok) = self.peek_raw() {
-                if tok.literal_kind() == Kind::Open {
+                if tok.literal_tag() == KindTag::Open {
                     break;
                 }
                 self.bump();
             }
             self.bump();
-            self.tokens_until_close();
+            self.tokens_until_close_or_end_checked()?;
         } else {
-            self.unknown_command_tokens(&mut Vec::new());
+            self.unknown_command_tokens(&mut Vec::new())?;
         }
-        self.stop_record()
+        Ok(self.stop_record())
     }
 
     pub(super) fn expanded_verb(&mut self, out: &mut Inlines) -> R<bool> {
-        if self.has_text_runs {
-            self.materialize_all_text_runs();
-        }
-        let mut tokens = self.scan();
+        self.split_text_runs();
+        let mut tokens = self.ahead();
         let Some(Kind::Other(delimiter)) = tokens.next().map(|tok| tok.kind()) else {
             return Ok(false);
         };
@@ -155,11 +191,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let Some((count, line, column, after)) = closing else {
             return Ok(false);
         };
-        for _ in 0..count {
+        for i in 0..count {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
             self.bump();
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let rest = tokenize_into_arena(&after, &mut self.pool, lhs)?;
+        let rest = self.tokenize(&after, lhs)?;
         if !rest.is_empty() {
             let pending_len = self.pending.len();
             self.pending_origins
@@ -192,7 +231,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if !closed {
                 break;
             }
-            self.skip_bracket_tokens();
+            self.skip_bracket_tokens()?;
             self.skip_spaces();
         }
         self.consume_raw_dimension(None);
@@ -201,25 +240,25 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.round(&mut group_rounds)?;
             if self
                 .peek_raw()
-                .is_some_and(|tok| tok.literal_kind() == Kind::Open)
+                .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
                 self.bump();
                 if raw_tex {
                     let recorded = self.recorders.mark();
-                    let (body, closed) = self.tokens_until_close_or_end();
+                    let (body, closed) = self.tokens_until_close_or_end_checked()?;
                     if !closed {
                         self.ends_inside("unexpected end of input")?;
                     }
-                    if body.iter().any(|tok| self.expands_raw_token(tok)) {
+                    if self.any_expands_raw(&body)? {
                         let body = self.expand_tokens(body)?;
-                        let body = self.tokens_text(&body);
+                        let body = self.tokens_text_checked(&body)?;
                         self.recorders.truncate(recorded);
                         self.recorders.push_str(&body);
                         if closed {
                             self.recorders.push_str("}");
                         }
                     }
-                } else if !self.skip_until_close_or_end() {
+                } else if !self.skip_until_close_or_end_checked()? {
                     self.ends_inside("unexpected end of input")?;
                 }
             } else {
@@ -237,6 +276,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn unknown_block_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw_tex = self.raw_tex();
         let report = !raw_tex && self.field.is_none() && self.context.records_info();
+        let cacheable = self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.flags.is_empty()
+            && self.toggles.is_empty()
+            && self.copies == 0;
+        if cacheable && self.position < self.failed_unknown_block_end {
+            return Ok(false);
+        }
         let mut consumed = Vec::new();
         let mut raw_blocks = Vec::new();
         // A rewind keeps the tokens in the input, where the caches of the
@@ -244,23 +291,95 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let snapshot = self.snapshot();
         let origins = self.pending_origins.clone();
         let flags = self.flags.clone();
+        let conditional_state = self.conditional_state();
+        let mut rounds = Rounds::default();
         let toggles = self.toggles.clone();
+        let start_pos = self.position;
+        let mut safe_end = start_pos;
+        let mut chain_safe = cacheable;
+        let mut chain_len = 0usize;
+        let is_block_alone = self
+            .peek_raw()
+            .and_then(|tok| self.tok_word(tok))
+            .is_some_and(is_spacing_block);
         loop {
+            self.round(&mut rounds)?;
+            chain_len += 1;
+            let cmd_plain_unknown = chain_safe
+                && self.peek_raw().is_some_and(|tok| {
+                    tok.tag() == KindTag::Word
+                        && !tok.is_group_word()
+                        && self.tok_word(tok).is_some_and(|name| {
+                            !known_words::is_maybe_known_word_for(
+                                name.as_bytes(),
+                                self.native_features,
+                            )
+                        })
+                });
             let first = consumed.len();
             if raw_tex || report {
                 self.start_record();
             }
-            self.unknown_command_tokens(&mut consumed);
+            self.raw_block_tokens(&mut consumed)?;
+            if chain_safe {
+                let cmd_tokens = consumed.at(first..);
+                let mut has_inner_cmd = false;
+                let mut has_bracket = false;
+                let mut has_break = false;
+                let mut brace_depth = 0usize;
+                let mut unbalanced_brace = false;
+                let mut expanded_len = 0usize;
+                for tok in cmd_tokens.iter().skip(1) {
+                    if tok.tag() == KindTag::Word
+                        || tok.is_group_word()
+                        || (tok.tag() == KindTag::Symbol && self.can_expand(tok))
+                    {
+                        has_inner_cmd = true;
+                    }
+                    match tok.literal_tag() {
+                        KindTag::Open => brace_depth += 1,
+                        KindTag::Close => {
+                            if brace_depth == 0 {
+                                unbalanced_brace = true;
+                            } else {
+                                brace_depth -= 1;
+                            }
+                        }
+                        KindTag::Newline | KindTag::Par | KindTag::Comment => {
+                            has_break = true;
+                        }
+                        _ if brace_depth == 0 && tok.is_other('[') => {
+                            has_bracket = true;
+                        }
+                        _ => {}
+                    }
+                    expanded_len += tok.bump_count();
+                }
+                if has_inner_cmd
+                    && (!cmd_plain_unknown
+                        || brace_depth != 0
+                        || unbalanced_brace
+                        || (has_bracket && (has_break || expanded_len >= MAX_OPTION_TOKENS)))
+                {
+                    chain_safe = false;
+                }
+                if chain_safe
+                    && self.pending.is_empty()
+                    && self.skips.is_empty()
+                    && self.flags.is_empty()
+                    && self.toggles.is_empty()
+                {
+                    safe_end = self.position;
+                } else {
+                    chain_safe = false;
+                }
+            }
             if raw_tex {
                 let raw = self.stop_record();
-                let command = &consumed[first..];
-                let raw = if command
-                    .iter()
-                    .skip(1)
-                    .any(|tok| self.expands_raw_token(tok))
-                {
+                let command = consumed.at(first..);
+                let raw = if self.any_expands_raw(command.at(1..))? {
                     let expanded = self.expand_tokens(command.to_vec())?;
-                    self.tokens_text(&expanded)
+                    self.tokens_text_checked(&expanded)?
                 } else {
                     raw
                 };
@@ -272,6 +391,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             if !self.native_features && !self.flags.is_empty() {
                 while let Some(raw) = self.take_raw_flag(&mut consumed) {
+                    chain_safe = false;
                     if raw_tex {
                         raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
                     } else if report {
@@ -280,15 +400,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                 }
             }
-            if !self.raw_block_command_ahead()? {
+            if is_block_alone || !self.raw_block_command_ahead()? {
                 break;
             }
         }
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
-        self.flags = flags;
-        if self.raw_blocks_end_ahead() {
+        self.restore_flags(flags, conditional_state);
+        if is_block_alone || self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);
+        }
+        if cacheable
+            && (!report || chain_len > 16)
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && safe_end > start_pos
+        {
+            self.failed_unknown_block_end = safe_end;
         }
         self.toggles = toggles;
         if let Some(snapshot) = snapshot {
@@ -306,6 +434,27 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(false)
     }
 
+    /// Takes the next command of an attempt to read raw blocks.
+    fn raw_block_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
+        let name = self.peek_raw().and_then(|tok| self.tok_word(tok));
+        let takes_glue = matches!(name, Some("hskip" | "vskip"));
+        let takes_nothing = name
+            .is_some_and(|name| is_size_or_fill(name) || matches!(name, "newpage" | "clearpage"));
+        if !takes_glue && !takes_nothing {
+            return self.unknown_command_tokens(consumed);
+        }
+        self.take_raw(consumed);
+        if takes_glue {
+            self.split_text_runs();
+            for _ in 0..self.glue_tokens_ahead().unwrap_or(0) {
+                self.take_raw(consumed);
+            }
+        } else {
+            self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+        }
+        Ok(())
+    }
+
     /// True when the next command joins Pandoc's attempt to read raw blocks.
     fn raw_block_command_ahead(&mut self) -> R<bool> {
         Ok(match self.peek_kind()? {
@@ -314,36 +463,171 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .and_then(|tok| self.tok_word(tok))
                 .is_some_and(|name| {
                     (!self.native_features && name == "global")
-                        || (is_latex_unknown_command(name, self.native_features)
-                            && !self.is_active_definition(name)
+                        || matches!(name, "newpage" | "clearpage" | "pagebreak")
+                        || (is_raw_block_command(name, self.native_features)
                             && !name.starts_with("start"))
                 }),
-            Some(Kind::Open | Kind::Close) => {
-                !self.native_features && self.peek_raw().is_some_and(Tok::is_group_word)
-            }
             _ => false,
         })
     }
 
-    /// True when Pandoc's attempt to read raw blocks succeeds: a line end
-    /// follows after spaces, or a command such as `\startdata`, or a block
-    /// command.
-    fn raw_blocks_end_ahead(&self) -> bool {
-        let mut ahead = self.scan().skip_while(|tok| tok.kind() == Kind::Space);
-        ahead.next().is_some_and(|tok| match tok.kind() {
-            Kind::Par | Kind::Newline => true,
-            Kind::Word => self.tok_word(tok).is_some_and(|name| {
-                name.starts_with("start")
-                    || (is_latex_block_only(name) && !matches!(name, "begin" | "end"))
-            }),
-            _ => false,
-        })
+    fn raw_dimension_tokens(&self) -> Option<usize> {
+        let mut iter = self.ahead();
+        let mut count = 0usize;
+        while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            count += 1;
+        }
+        if iter.next_if(|tok| tok.tag() == KindTag::Newline).is_some() {
+            count += 1;
+            while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+                count += 1;
+            }
+        }
+        let mut dim = 0usize;
+        if iter.next_if(|tok| tok.is_other('=')).is_some() {
+            dim += 1;
+        }
+        if iter.next_if(|tok| tok.is_other('-')).is_some() {
+            dim += 1;
+        }
+        let first = iter.next()?;
+        match first.kind() {
+            Kind::Other('.') => {
+                let frac = iter.next()?;
+                if frac.kind() != Kind::Letters {
+                    return None;
+                }
+                let text = self.tok_first_text(frac);
+                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !unit.is_empty() && !is_raw_dimension_unit(unit) {
+                    return None;
+                }
+                dim += 2;
+            }
+            Kind::Letters => {
+                let text = self.tok_first_text(first);
+                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !unit.is_empty() {
+                    if !is_raw_dimension_unit(unit) {
+                        return None;
+                    }
+                    dim += 1;
+                } else {
+                    dim += 1;
+                    if first.tag() != KindTag::TextRun
+                        && iter.peek().is_some_and(|tok| tok.is_other('.'))
+                    {
+                        iter.next();
+                        if let Some(after) = iter.peek()
+                            && after.kind() == Kind::Letters
+                        {
+                            let after_text = self.tok_first_text(after);
+                            if after_text
+                                .as_bytes()
+                                .first()
+                                .is_some_and(u8::is_ascii_digit)
+                            {
+                                let after_unit =
+                                    after_text.trim_start_matches(|c: char| c.is_ascii_digit());
+                                if !after_unit.is_empty() && !is_raw_dimension_unit(after_unit) {
+                                    return None;
+                                }
+                                dim += 2;
+                            } else if after_text.chars().next().is_some_and(is_haskell_alpha) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(count + dim)
     }
+
+    fn consume_raw_dimension(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> bool {
+        let Some(count) = self.raw_dimension_tokens() else {
+            return false;
+        };
+        for _ in 0..count {
+            if let Some(tok) = self.bump()
+                && let Some(out) = consumed.as_deref_mut()
+            {
+                out.push(tok);
+            }
+        }
+        true
+    }
+
+    /// True when Pandoc's attempt to read raw blocks succeeds: a line end
+    /// follows after spaces, or one of these follows without a space: a
+    /// command such as `\startdata`, a block command, or a rule, a centered
+    /// line or a `\par` that ends its line.
+    fn raw_blocks_end_ahead(&self) -> bool {
+        let mut ahead = self.ahead();
+        loop {
+            let has_space = ahead.peek().is_some_and(|tok| tok.tag() == KindTag::Space);
+            while ahead.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+            let Some(tok) = ahead.next() else {
+                return false;
+            };
+            let arguments = match tok.kind() {
+                Kind::Par if self.tok_text(tok).starts_with('\\') => {
+                    if has_space {
+                        return false;
+                    }
+                    0
+                }
+                Kind::Par | Kind::Newline => return true,
+                Kind::Word if !has_space => match self.tok_word(tok) {
+                    Some("rule") => 2,
+                    Some("centerline") => 1,
+                    Some(name) => {
+                        return name.starts_with("start")
+                            || (is_latex_block_only(name) && !matches!(name, "begin" | "end"));
+                    }
+                    None => return false,
+                },
+                _ => return false,
+            };
+            for _ in 0..arguments {
+                skip_option_gap(&mut ahead, usize::MAX);
+                read_token_group(&mut ahead, |_| {});
+            }
+        }
+    }
+}
+
+/// True for a command that Pandoc reads as a block of its own, also when
+/// text follows on the line.
+pub(super) fn is_spacing_block(name: &str) -> bool {
+    matches!(name, "vspace" | "hspace" | "addcontentsline")
+}
+
+/// True for a command that Pandoc reads as a raw block when a line end
+/// follows.
+pub(super) fn is_raw_block_command(name: &str, native: bool) -> bool {
+    is_latex_unknown_command(name, native) && (native || name != "strut")
+        || is_size_or_fill(name) && name != "rm"
+        || matches!(name, "hskip" | "vskip" | "kern")
+}
+
+fn is_raw_dimension_unit(unit: &str) -> bool {
+    matches!(
+        unit,
+        "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
+    )
 }
 
 /// The options of `lstlisting` (`[language=X]`) and of `minted` (`{X}`) at
 pub(super) fn listing_extension(path: &str) -> Option<&'static str> {
-    match std::path::Path::new(path).extension()?.to_str()? {
+    weavon_ast::match_name! { std::path::Path::new(path).extension()?.to_str()?,
         "tex" | "ltx" => Some("latex"),
         "py" => Some("python"),
         "rs" => Some("rust"),
@@ -357,26 +641,30 @@ pub(super) fn listing_extension(path: &str) -> Option<&'static str> {
 pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) {
     if name == "code" {
         return (
-            Attr::new("", vec!["haskell".into(), "literate".into()], vec![]),
+            Attr::new(
+                "",
+                vec!["haskell".into_text(), "literate".into_text()],
+                vec![],
+            ),
             body,
         );
     }
     let mut attr = Attr::default();
-    if !matches!(name, "Verbatim" | "lstlisting" | "minted") {
+    if !weavon_ast::is_name!(name, "Verbatim" | "lstlisting" | "minted") {
         return (attr, body);
     }
     let mut body = body;
     let mut minted_number_lines = false;
-    if let Some((options, rest)) = split_balanced_bracket(body) {
+    if let Some((options, rest)) = split_balanced_bracket(strip_verbatim_option_gap(body)) {
         body = rest;
-        for (key, value) in key_value_options(options) {
+        let _ = for_each_kv_option(options, None, &mut |key, value| {
             match (name, key, value) {
                 ("lstlisting", "language", _) => attr.classes.push(listings_language(value)),
                 ("Verbatim" | "lstlisting", "numbers", "left") => {
-                    attr.classes.insert(0, "numberLines".into());
+                    attr.classes.insert(0, "numberLines".into_text());
                 }
                 ("minted", "linenos", "true") => minted_number_lines = true,
-                ("lstlisting", "label", _) => attr.id = weavon_ast::Text::new(value),
+                ("lstlisting", "label", _) => attr.id = text_from(value),
                 _ => {}
             }
             let attr_key = if key == "firstnumber" {
@@ -384,25 +672,34 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             } else {
                 key
             };
-            attr.attributes.push((
-                weavon_ast::Text::new(attr_key),
-                weavon_ast::Text::new(value),
-            ));
-        }
+            attr.attributes
+                .push((text_from(attr_key), text_from(value)));
+        });
     }
     if name == "minted"
-        && let Some((language, rest)) = body
-            .trim_start_matches([' ', '\t'])
+        && let Some((language, rest)) = strip_verbatim_option_gap(body)
             .strip_prefix('{')
             .and_then(|rest| rest.split_once('}'))
     {
         body = rest;
-        attr.classes.push(weavon_ast::Text::new(language.trim()));
+        attr.classes.push(text_from(language.trim()));
     }
     if minted_number_lines {
-        attr.classes.push("numberLines".into());
+        attr.classes.push("numberLines".into_text());
     }
     (attr, body)
+}
+
+fn strip_verbatim_option_gap(body: &str) -> &str {
+    let mut rest = body.trim_start_matches([' ', '\t']);
+    if let Some(after_pct) = rest.strip_prefix('%') {
+        if let Some((_, after_nl)) = after_pct.split_once('\n') {
+            rest = after_nl.trim_start_matches([' ', '\t']);
+        }
+    } else if let Some(after_nl) = rest.strip_prefix('\n') {
+        rest = after_nl.trim_start_matches([' ', '\t']);
+    }
+    rest
 }
 
 fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {
@@ -418,7 +715,7 @@ fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {
             '\\' => escaped = true,
             '{' => brace_depth += 1,
             '}' => brace_depth = brace_depth.saturating_sub(1),
-            ']' if brace_depth == 0 => return Some((&inner[..offset], &inner[offset + 1..])),
+            ']' if brace_depth == 0 => return Some((inner.at(..offset), inner.at(offset + 1..))),
             _ => {}
         }
     }

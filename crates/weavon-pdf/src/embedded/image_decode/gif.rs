@@ -1,5 +1,7 @@
 //! GIF87a / GIF89a decoder.
 
+use weavon_ast::slicing::CopyExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
 use super::super::image::{ColorSpace, Failure, skip, skip_str};
@@ -19,7 +21,7 @@ pub(in super::super) fn decode_gif(
     max_bytes: usize,
 ) -> Result<DecodedImage, Failure> {
     if bytes.len() < 13 || !is_gif(bytes) {
-        return skip("the GIF header is invalid");
+        return skip(note!("the GIF header is invalid"));
     }
     let width = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
     let height = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
@@ -48,7 +50,7 @@ pub(in super::super) fn decode_gif(
     let gct = if has_gct {
         let len = gct_size * 3;
         let Some(slice) = bytes.get(pos..pos + len) else {
-            return skip("the GIF global color table is truncated");
+            return skip(note!("the GIF global color table is truncated"));
         };
         pos += len;
         Some(slice)
@@ -78,7 +80,7 @@ pub(in super::super) fn decode_gif(
             _ => pos += 1,
         }
     }
-    skip("the GIF file contains no image frames")
+    skip(note!("the GIF file contains no image frames"))
 }
 
 fn read_gif_extension(
@@ -88,12 +90,12 @@ fn read_gif_extension(
 ) -> Result<usize, Failure> {
     pos += 1;
     let Some(&label) = bytes.get(pos) else {
-        return skip("the GIF extension is truncated");
+        return skip(note!("the GIF extension is truncated"));
     };
     pos += 1;
     if label == 0xF9 {
         let Some(&sz) = bytes.get(pos) else {
-            return skip("the GIF graphics control extension is truncated");
+            return skip(note!("the GIF graphics control extension is truncated"));
         };
         pos += 1;
         if sz >= 4
@@ -138,20 +140,32 @@ fn decode_gif_image(
     let h = height as usize;
     let canvas_pixels = w.checked_mul(h);
     if bytes.len().saturating_sub(pos) < 10 {
-        return skip("the GIF image descriptor is truncated");
+        return skip(note!("the GIF image descriptor is truncated"));
     }
-    let left = usize::from(u16::from_le_bytes([bytes[pos + 1], bytes[pos + 2]]));
-    let top = usize::from(u16::from_le_bytes([bytes[pos + 3], bytes[pos + 4]]));
-    let img_w = usize::from(u16::from_le_bytes([bytes[pos + 5], bytes[pos + 6]]));
-    let img_h = usize::from(u16::from_le_bytes([bytes[pos + 7], bytes[pos + 8]]));
-    let img_packed = bytes[pos + 9];
+    let left = usize::from(u16::from_le_bytes([
+        bytes.copy_at(pos + 1),
+        bytes.copy_at(pos + 2),
+    ]));
+    let top = usize::from(u16::from_le_bytes([
+        bytes.copy_at(pos + 3),
+        bytes.copy_at(pos + 4),
+    ]));
+    let img_w = usize::from(u16::from_le_bytes([
+        bytes.copy_at(pos + 5),
+        bytes.copy_at(pos + 6),
+    ]));
+    let img_h = usize::from(u16::from_le_bytes([
+        bytes.copy_at(pos + 7),
+        bytes.copy_at(pos + 8),
+    ]));
+    let img_packed = bytes.copy_at(pos + 9);
     pos += 10;
     let has_lct = (img_packed & 0x80) != 0;
     let interlaced = (img_packed & 0x40) != 0;
     let lct = if has_lct {
         let len = (1usize << ((img_packed & 0x07) + 1)) * 3;
         let Some(slice) = bytes.get(pos..pos + len) else {
-            return skip("the GIF local color table is truncated");
+            return skip(note!("the GIF local color table is truncated"));
         };
         pos += len;
         Some(slice)
@@ -159,18 +173,18 @@ fn decode_gif_image(
         None
     };
     let Some(palette) = lct.or(gct) else {
-        return skip("the GIF frame has no color table");
+        return skip(note!("the GIF frame has no color table"));
     };
     let Some(&min_code_size) = bytes.get(pos) else {
-        return skip("the GIF image data is truncated");
+        return skip(note!("the GIF image data is truncated"));
     };
     pos += 1;
     if !(2..=8).contains(&min_code_size) {
-        return skip(format!("invalid GIF LZW code size {min_code_size}"));
+        return skip(say!("invalid GIF LZW code size {}", min_code_size));
     }
     let expected_pixels = img_w.saturating_mul(img_h);
     if expected_pixels == 0 || expected_pixels > MAX_INPUT_PIXELS {
-        return skip("the GIF frame dimensions are invalid");
+        return skip(note!("the GIF frame dimensions are invalid"));
     }
     let sub_rect =
         left > 0 || top > 0 || left.saturating_add(img_w) < w || top.saturating_add(img_h) < h;
@@ -186,11 +200,11 @@ fn decode_gif_image(
         }
         let n = usize::from(sub_len);
         if bytes.get(scan_pos..scan_pos + n).is_none() {
-            return skip("the GIF image sub-block is truncated");
+            return skip(note!("the GIF image sub-block is truncated"));
         }
         lzw_payload_bytes = lzw_payload_bytes
             .checked_add(n)
-            .ok_or_else(|| skip_str("the GIF image payload size overflows".to_owned()))?;
+            .ok_or_else(|| skip_str(say!("the GIF image payload size overflows")))?;
         scan_pos += n;
     }
     let frame_canvas_bytes = canvas_pixels.and_then(|p| p.checked_mul(canvas_bpp));
@@ -213,7 +227,7 @@ fn decode_gif_image(
         }
         let n = usize::from(sub_len);
         let Some(chunk) = bytes.get(pos..pos + n) else {
-            return skip("the GIF image sub-block is truncated");
+            return skip(note!("the GIF image sub-block is truncated"));
         };
         lzw_data.extend_from_slice(chunk);
         pos += n;
@@ -244,15 +258,15 @@ fn decode_gif_image(
                     let dst = dy * w + dx;
                     if transparent_idx == Some(idx) {
                         if let Some(a) = alpha.as_mut() {
-                            a[dst] = 0;
+                            *a.at_mut(dst) = 0;
                         }
                     } else {
                         let p = usize::from(idx) * 3;
                         if let Some(rgb) = palette.get(p..p + 3) {
-                            color[dst * 3..dst * 3 + 3].copy_from_slice(rgb);
+                            color.at_mut(dst * 3..dst * 3 + 3).copy_all(rgb);
                         }
                         if let Some(a) = alpha.as_mut() {
-                            a[dst] = 255;
+                            *a.at_mut(dst) = 255;
                         }
                     }
                 }
@@ -282,7 +296,7 @@ fn skip_gif_subblocks(bytes: &[u8], mut pos: usize) -> Result<usize, Failure> {
         pos = pos
             .checked_add(usize::from(len))
             .filter(|&p| p <= bytes.len())
-            .ok_or_else(|| skip_str("the GIF sub-block is truncated".to_owned()))?;
+            .ok_or_else(|| skip_str(say!("the GIF sub-block is truncated")))?;
     }
     Ok(pos)
 }
@@ -300,7 +314,7 @@ fn gif_lzw_decode(
     let mut prefix = [0u16; 4096];
     let mut suffix = [0u8; 4096];
     for i in 0..clear {
-        suffix[usize::from(i)] = i as u8;
+        *suffix.at_mut(usize::from(i)) = i as u8;
     }
     let mut out = Vec::with_capacity(max_pixels.min(262_144));
     let mut stack = Vec::with_capacity(4096);
@@ -349,19 +363,19 @@ fn gif_lzw_decode(
                 stack.push(first_char);
                 cur = prev;
             } else {
-                return skip("corrupt GIF LZW code stream");
+                return skip(note!("corrupt GIF LZW code stream"));
             }
         }
         let mut steps = 0usize;
         while cur >= clear {
             steps += 1;
             if steps > 4096 {
-                return skip("cyclic GIF LZW dictionary");
+                return skip(note!("cyclic GIF LZW dictionary"));
             }
-            stack.push(suffix[usize::from(cur)]);
+            stack.push(suffix.copy_at(usize::from(cur)));
             cur = prefix[usize::from(cur)];
         }
-        first_char = suffix[usize::from(cur)];
+        first_char = suffix.copy_at(usize::from(cur));
         stack.push(first_char);
         for &pixel in stack.iter().rev() {
             if out.len() >= max_pixels {

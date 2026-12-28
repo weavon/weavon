@@ -185,7 +185,7 @@ impl<'a> Collection<'a> {
 /// Returns the offset of the table directory of each face, and the major
 /// version of the `ttcf` header (`None` for a single font).
 fn directories(data: &[u8], limits: &FontLimits) -> Result<(Vec<usize>, Option<u16>), FontError> {
-    let truncated = FontError::BadCollection("the header is truncated");
+    const TRUNCATED: FontError = FontError::BadCollection("the header is truncated");
     if u32_at(data, 0) != Some(TTCF) {
         if data.len() > limits.max_font_bytes {
             return Err(FontError::TooLarge {
@@ -201,12 +201,12 @@ fn directories(data: &[u8], limits: &FontLimits) -> Result<(Vec<usize>, Option<u
             max: limits.max_collection_bytes,
         });
     }
-    let major = u16_at(data, 4).ok_or(truncated.clone())?;
-    let minor = u16_at(data, 6).ok_or(truncated.clone())?;
+    let major = u16_at(data, 4).ok_or(TRUNCATED)?;
+    let minor = u16_at(data, 6).ok_or(TRUNCATED)?;
     if !matches!(major, 1 | 2) || minor != 0 {
         return Err(FontError::BadCollection("the version is not 1.0 or 2.0"));
     }
-    let count = u32_at(data, 8).ok_or(truncated.clone())?;
+    let count = u32_at(data, 8).ok_or(TRUNCATED)?;
     if count == 0 {
         return Err(FontError::BadCollection("the collection has no faces"));
     }
@@ -220,13 +220,13 @@ fn directories(data: &[u8], limits: &FontLimits) -> Result<(Vec<usize>, Option<u
     let header_end = count
         .checked_mul(4)
         .and_then(|n| n.checked_add(12 + dsig_fields))
-        .ok_or(truncated.clone())?;
+        .ok_or(TRUNCATED)?;
     if data.len() < header_end {
-        return Err(truncated.clone());
+        return Err(TRUNCATED);
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let offset = u32_at(data, 12 + 4 * i).ok_or(truncated.clone())?;
+        let offset = u32_at(data, 12 + 4 * i).ok_or(TRUNCATED)?;
         let offset = usize::try_from(offset)
             .map_err(|_| FontError::BadCollection("a face offset is too large"))?;
         // The offset table of the face (12 bytes) must be in the file.

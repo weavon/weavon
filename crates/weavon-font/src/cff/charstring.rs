@@ -12,10 +12,9 @@
 //! chapter. Hostile charstrings stop at fixed limits: the subroutine depth,
 //! the operand stack, the number of steps and the output size.
 
-use crate::error::FontError;
-use crate::face::tag;
+use weavon_ast::slicing::SliceExt as _;
 
-use super::parse::{FdSelect, Index, Kind};
+use super::parse::{Fault, FdSelect, Index, Kind, Result};
 
 /// The largest subroutine nesting depth (Type 2 limit).
 const MAX_DEPTH: usize = 10;
@@ -51,12 +50,14 @@ impl<'a> Subrs<'a> {
         Self { index, bias }
     }
 
-    fn get(&self, number: i32, kind: Kind) -> Result<&'a [u8], FontError> {
+    fn get(&self, number: i32) -> Result<&'a [u8]> {
         let k = usize::try_from(i64::from(number) + i64::from(self.bias))
-            .map_err(|_| kind.bad("a subroutine number is out of range"))?;
+            .map_err(|_| Fault::Bad("a subroutine number is out of range"))?;
         self.index
-            .ok_or(kind.bad("a charstring calls a subroutine that does not exist"))?
-            .get(k, kind)
+            .ok_or(Fault::Bad(
+                "a charstring calls a subroutine that does not exist",
+            ))?
+            .get(k)
     }
 }
 
@@ -100,11 +101,19 @@ pub(super) enum Width {
     Set(Option<i16>),
 }
 
-impl Font<'_> {
+impl<'a> Font<'a> {
+    pub(super) fn outline(&self, gid: u16) -> Result<Vec<Step<(i64, i64)>>> {
+        Ok(self.run(gid, Width::Keep)?.drawn)
+    }
+
     /// Returns the rewritten charstring of glyph `gid`.
-    pub(super) fn rewrite(&self, gid: u16, width: Width) -> Result<Vec<u8>, FontError> {
+    pub(super) fn rewrite(&self, gid: u16, width: Width) -> Result<Vec<u8>> {
+        Ok(self.run(gid, width)?.out)
+    }
+
+    fn run(&self, gid: u16, width: Width) -> Result<Run<'_, 'a>> {
         let mut run = Run::new(self, gid, Mode::Glyph(width), (0, 0))?;
-        let code = self.char_strings.get(usize::from(gid), self.kind)?;
+        let code = self.char_strings.get(usize::from(gid))?;
         if run.exec(code, 0)? == Flow::Return {
             // A `CFF2` charstring ends without `endchar`. A Type 2
             // charstring needs it, but FreeType, CoreGraphics and MuPDF
@@ -113,24 +122,21 @@ impl Font<'_> {
             run.out.push(ENDCHAR);
         }
         if run.out.len() > MAX_OUTPUT {
-            return Err(FontError::Overflow(tag::CFF));
+            return Err(Fault::Overflow);
         }
-        Ok(run.out)
+        Ok(run)
     }
 
     /// Returns the glyph ID of the standard encoding code `code`, for
     /// `seac`.
-    fn seac_glyph(&self, code: i32) -> Result<u16, FontError> {
-        let bad = || {
-            self.kind
-                .bad("seac names a glyph that the font does not have")
-        };
+    fn seac_glyph(&self, code: i32) -> Result<u16> {
+        let bad = Fault::Bad("seac names a glyph that the font does not have");
         let sid = u8::try_from(code)
             .ok()
             .and_then(standard_encoding_sid)
-            .ok_or_else(bad)?;
-        let charset = self.charset.ok_or_else(bad)?;
-        super::parse::glyph_for_sid(self.table, charset, self.num_glyphs, sid).ok_or_else(bad)
+            .ok_or(bad)?;
+        let charset = self.charset.ok_or(bad)?;
+        super::parse::glyph_for_sid(self.table, charset, self.num_glyphs, sid).ok_or(bad)
     }
 }
 
@@ -182,6 +188,23 @@ enum Seg {
     Curve([i32; 6]),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Step<P> {
+    Move(P),
+    Line(P),
+    Curve(P, P, P),
+}
+
+impl<P> Step<P> {
+    pub(super) fn map<Q>(self, f: impl Fn(P) -> Q) -> Step<Q> {
+        match self {
+            Self::Move(p) => Step::Move(f(p)),
+            Self::Line(p) => Step::Line(f(p)),
+            Self::Curve(p1, p2, p) => Step::Curve(f(p1), f(p2), f(p)),
+        }
+    }
+}
+
 /// The state of the rewrite of one glyph.
 struct Run<'f, 'a> {
     font: &'f Font<'a>,
@@ -206,20 +229,21 @@ struct Run<'f, 'a> {
     vsindex: usize,
     steps: usize,
     segs: Vec<Seg>,
+    /// The outline that the charstring draws, in 16.16 fixed.
+    drawn: Vec<Step<(i64, i64)>>,
 }
 
 impl<'f, 'a> Run<'f, 'a> {
-    fn new(font: &'f Font<'a>, gid: u16, mode: Mode, point: (i64, i64)) -> Result<Self, FontError> {
-        let fd = font.fd_select.fd(gid, font.fd_count, font.kind)?;
+    fn new(font: &'f Font<'a>, gid: u16, mode: Mode, point: (i64, i64)) -> Result<Self> {
+        let fd = font.fd_select.fd(gid, font.fd_count)?;
         let local = *font
             .locals
             .binary_search_by_key(&fd, |e| e.fd)
             .ok()
             .and_then(|k| font.locals.get(k))
-            .ok_or(
-                font.kind
-                    .bad("FDSelect selects a Font DICT that does not exist"),
-            )?;
+            .ok_or(Fault::Bad(
+                "FDSelect selects a Font DICT that does not exist",
+            ))?;
         Ok(Self {
             font,
             local: local.subrs,
@@ -241,46 +265,43 @@ impl<'f, 'a> Run<'f, 'a> {
             vsindex: local.vsindex,
             steps: 0,
             segs: Vec::new(),
+            drawn: Vec::new(),
         })
     }
 
-    fn bad(&self, reason: &'static str) -> FontError {
-        self.font.kind.bad(reason)
-    }
-
-    fn step(&mut self) -> Result<(), FontError> {
+    fn step(&mut self) -> Result<()> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
-            return Err(self.bad("a charstring takes too many steps"));
+            return Err(Fault::Bad("a charstring takes too many steps"));
         }
         if self.out.len() > MAX_OUTPUT {
-            return Err(FontError::Overflow(tag::CFF));
+            return Err(Fault::Overflow);
         }
         Ok(())
     }
 
-    fn push(&mut self, v: i32) -> Result<(), FontError> {
+    fn push(&mut self, v: i32) -> Result<()> {
         if self.stack.len() >= self.max_stack {
-            return Err(self.bad("the charstring operand stack is too deep"));
+            return Err(Fault::Bad("the charstring operand stack is too deep"));
         }
         self.stack.push(v);
         Ok(())
     }
 
-    fn pop(&mut self) -> Result<i32, FontError> {
+    fn pop(&mut self) -> Result<i32> {
         self.stack
             .pop()
-            .ok_or(self.bad("a charstring operator has too few operands"))
+            .ok_or(Fault::Bad("a charstring operator has too few operands"))
     }
 
-    fn pop_int(&mut self) -> Result<i32, FontError> {
+    fn pop_int(&mut self) -> Result<i32> {
         Ok(self.pop()? >> 16)
     }
 
     /// Handles the width at the first stack-clearing operator. `extra`
     /// says that the stack has one operand more than the operator takes:
     /// in a Type 2 charstring, that operand is the width.
-    fn first_op(&mut self, extra: bool) -> Result<(), FontError> {
+    fn first_op(&mut self, extra: bool) -> Result<()> {
         if self.started {
             return Ok(());
         }
@@ -315,13 +336,13 @@ impl<'f, 'a> Run<'f, 'a> {
     }
 
     /// Runs `code` at subroutine depth `depth`.
-    fn exec(&mut self, code: &[u8], depth: usize) -> Result<Flow, FontError> {
+    fn exec(&mut self, code: &[u8], depth: usize) -> Result<Flow> {
         let kind = self.font.kind;
         let mut pos = 0usize;
         while let Some(&b0) = code.get(pos) {
             self.step()?;
             pos += 1;
-            let byte = |k: usize| at(code, pos + k, kind);
+            let byte = |k: usize| at(code, pos + k);
             match b0 {
                 32..=246 => self.push((i32::from(b0) - 139) << 16)?,
                 247..=250 => {
@@ -351,9 +372,9 @@ impl<'f, 'a> Run<'f, 'a> {
                     } else {
                         self.font.global
                     };
-                    let sub = subrs.get(number, kind)?;
+                    let sub = subrs.get(number)?;
                     if depth + 1 > MAX_DEPTH {
-                        return Err(self.bad("charstring subroutines are nested too deeply"));
+                        return Err(Fault::Bad("charstring subroutines are nested too deeply"));
                     }
                     if self.exec(sub, depth + 1)? == Flow::End {
                         return Ok(Flow::End);
@@ -367,7 +388,7 @@ impl<'f, 'a> Run<'f, 'a> {
                         return self.seac();
                     }
                     if !self.stack.is_empty() {
-                        return Err(self.bad("endchar has operands that are not valid"));
+                        return Err(Fault::Bad("endchar has operands that are not valid"));
                     }
                     if self.hints() {
                         self.out.push(ENDCHAR);
@@ -376,32 +397,18 @@ impl<'f, 'a> Run<'f, 'a> {
                 }
                 15 if kind.cff2 => {
                     self.vsindex = usize::try_from(self.pop_int()?)
-                        .map_err(|_| self.bad("vsindex has a negative operand"))?;
+                        .map_err(|_| Fault::Bad("vsindex has a negative operand"))?;
                 }
                 16 if kind.cff2 => self.blend()?,
-                1 | 3 | 18 | 23 => {
-                    let odd = self.stack.len() % 2 == 1;
-                    self.first_op(odd)?;
-                    self.stems += self.stack.len() / 2;
-                    let args = std::mem::take(&mut self.stack);
-                    if self.hints() {
-                        self.emit_stems(b0, &args);
-                    }
-                }
+                1 | 3 | 18 | VSTEMHM => self.stems(b0)?,
                 19 | 20 => {
-                    if !self.stack.is_empty() {
-                        let odd = self.stack.len() % 2 == 1;
-                        self.first_op(odd)?;
-                        self.stems += self.stack.len() / 2;
-                        let args = std::mem::take(&mut self.stack);
-                        if self.hints() {
-                            self.emit_stems(VSTEMHM, &args);
-                        }
-                    } else {
+                    if self.stack.is_empty() {
                         self.first_op(false)?;
+                    } else {
+                        self.stems(VSTEMHM)?;
                     }
                     let len = *self.mask_bytes.get_or_insert(self.stems.div_ceil(8));
-                    let mask = code.get(pos..pos + len).ok_or(kind.truncated())?;
+                    let mask = code.get(pos..pos + len).ok_or(Fault::Truncated)?;
                     pos += len;
                     if self.hints() {
                         self.out.push(b0);
@@ -418,9 +425,9 @@ impl<'f, 'a> Run<'f, 'a> {
                         (22, &[dx]) => (dx, 0),
                         (4, &[dy]) => (0, dy),
                         _ => {
-                            return Err(
-                                self.bad("a moveto operator has a wrong number of operands")
-                            );
+                            return Err(Fault::Bad(
+                                "a moveto operator has a wrong number of operands",
+                            ));
                         }
                     };
                     self.moveto(b0, &args, dx, dy);
@@ -435,7 +442,7 @@ impl<'f, 'a> Run<'f, 'a> {
                     pos += 1;
                     self.escape(b1)?;
                 }
-                _ => return Err(self.bad("a charstring has an unknown operator")),
+                _ => return Err(Fault::Bad("a charstring has an unknown operator")),
             }
         }
         Ok(Flow::Return)
@@ -443,27 +450,27 @@ impl<'f, 'a> Run<'f, 'a> {
 
     /// Applies `blend` at the default instance: of `n * (k + 1)` values
     /// and the count `n`, the first `n` values stay.
-    fn blend(&mut self) -> Result<(), FontError> {
+    fn blend(&mut self) -> Result<()> {
         let k = usize::from(
             *self
                 .font
                 .regions
                 .get(self.vsindex)
-                .ok_or(self.bad("vsindex selects no variation data"))?,
+                .ok_or(Fault::Bad("vsindex selects no variation data"))?,
         );
-        let n =
-            usize::try_from(self.pop_int()?).map_err(|_| self.bad("blend has a negative count"))?;
+        let n = usize::try_from(self.pop_int()?)
+            .map_err(|_| Fault::Bad("blend has a negative count"))?;
         let total = n
             .checked_mul(k + 1)
             .filter(|&t| t <= self.stack.len())
-            .ok_or(self.bad("blend has too few operands"))?;
+            .ok_or(Fault::Bad("blend has too few operands"))?;
         let first = self.stack.len() - total;
         self.stack.truncate(first + n);
         Ok(())
     }
 
     /// Runs a two-byte operator `12 b1`.
-    fn escape(&mut self, b1: u8) -> Result<(), FontError> {
+    fn escape(&mut self, b1: u8) -> Result<()> {
         match b1 {
             // dotsection: obsolete, no effect.
             0 => self.stack.clear(),
@@ -482,7 +489,7 @@ impl<'f, 'a> Run<'f, 'a> {
                     11 => a.wrapping_sub(b),
                     12 => {
                         if b == 0 {
-                            return Err(self.bad("a charstring divides by zero"));
+                            return Err(Fault::Bad("a charstring divides by zero"));
                         }
                         ((i64::from(a) << 16) / i64::from(b)) as i32
                     }
@@ -499,9 +506,9 @@ impl<'f, 'a> Run<'f, 'a> {
                     14 => self.push(a.wrapping_neg())?,
                     26 => {
                         if a < 0 {
-                            return Err(
-                                self.bad("a charstring takes the root of a negative number")
-                            );
+                            return Err(Fault::Bad(
+                                "a charstring takes the root of a negative number",
+                            ));
                         }
                         let root = (f64::from(a) / 65536.0).sqrt();
                         self.push((root * 65536.0).round() as i32)?;
@@ -518,11 +525,10 @@ impl<'f, 'a> Run<'f, 'a> {
             20 => {
                 let i = self.pop_int()?;
                 let v = self.pop()?;
-                let err = self.bad("put uses an index outside the transient array");
                 let slot = usize::try_from(i)
                     .ok()
                     .and_then(|i| self.transient.get_mut(i))
-                    .ok_or(err)?;
+                    .ok_or(Fault::Bad("put uses an index outside the transient array"))?;
                 *slot = v;
             }
             21 => {
@@ -530,7 +536,7 @@ impl<'f, 'a> Run<'f, 'a> {
                 let v = usize::try_from(i)
                     .ok()
                     .and_then(|i| self.transient.get(i).copied())
-                    .ok_or(self.bad("get uses an index outside the transient array"))?;
+                    .ok_or(Fault::Bad("get uses an index outside the transient array"))?;
                 self.push(v)?;
             }
             22 => {
@@ -553,23 +559,23 @@ impl<'f, 'a> Run<'f, 'a> {
                 let v = len
                     .checked_sub(k + 1)
                     .and_then(|p| self.stack.get(p).copied())
-                    .ok_or(self.bad("index reads below the operand stack"))?;
+                    .ok_or(Fault::Bad("index reads below the operand stack"))?;
                 self.push(v)?;
             }
             30 => {
                 let j = self.pop_int()?;
                 let n = usize::try_from(self.pop_int()?)
-                    .map_err(|_| self.bad("roll has a negative count"))?;
+                    .map_err(|_| Fault::Bad("roll has a negative count"))?;
                 let len = self.stack.len();
                 let start = len
                     .checked_sub(n)
-                    .ok_or(self.bad("roll reads below the operand stack"))?;
+                    .ok_or(Fault::Bad("roll reads below the operand stack"))?;
                 if n > 0 {
                     let shift = j.rem_euclid(n as i32) as usize;
                     self.stack[start..].rotate_right(shift);
                 }
             }
-            _ => return Err(self.bad("a charstring has an unknown operator")),
+            _ => return Err(Fault::Bad("a charstring has an unknown operator")),
         }
         Ok(())
     }
@@ -598,29 +604,30 @@ impl<'f, 'a> Run<'f, 'a> {
             }
         }
         self.moved = true;
+        self.drawn.push(Step::Move(self.point));
     }
 
     /// Writes a path operator, and moves the current point. An operator
     /// with more operands than Type 2 allows becomes `rlineto` and
     /// `rrcurveto` operators.
-    fn path(&mut self, op: &[u8], args: &[i32]) -> Result<(), FontError> {
+    fn path(&mut self, op: &[u8], args: &[i32]) -> Result<()> {
         if !self.moved && matches!(self.mode, Mode::Component { .. }) {
-            return Err(self.bad("a seac component draws before its first moveto"));
+            return Err(Fault::Bad("a seac component draws before its first moveto"));
         }
         let mut segs = std::mem::take(&mut self.segs);
         segs.clear();
         expand(op, args, &mut segs)
-            .ok_or(self.bad("a path operator has a wrong number of operands"))?;
+            .ok_or(Fault::Bad("a path operator has a wrong number of operands"))?;
         for seg in &segs {
-            let (dx, dy) = match *seg {
-                Seg::Line([dx, dy]) => (i64::from(dx), i64::from(dy)),
-                Seg::Curve(c) => (
-                    i64::from(c[0]) + i64::from(c[2]) + i64::from(c[4]),
-                    i64::from(c[1]) + i64::from(c[3]) + i64::from(c[5]),
-                ),
+            let mut to = |dx: i32, dy: i32| {
+                self.point.0 += i64::from(dx);
+                self.point.1 += i64::from(dy);
+                self.point
             };
-            self.point.0 += dx;
-            self.point.1 += dy;
+            self.drawn.push(match *seg {
+                Seg::Line([dx, dy]) => Step::Line(to(dx, dy)),
+                Seg::Curve([x1, y1, x2, y2, x, y]) => Step::Curve(to(x1, y1), to(x2, y2), to(x, y)),
+            });
         }
         let limit = self.limit();
         if args.len() <= limit {
@@ -659,6 +666,17 @@ impl<'f, 'a> Run<'f, 'a> {
         }
     }
 
+    fn stems(&mut self, op: u8) -> Result<()> {
+        let odd = self.stack.len() % 2 == 1;
+        self.first_op(odd)?;
+        self.stems += self.stack.len() / 2;
+        let args = std::mem::take(&mut self.stack);
+        if self.hints() {
+            self.emit_stems(op, &args);
+        }
+        Ok(())
+    }
+
     /// Writes a stem operator. More stems than one operator can take go
     /// into several operators of the same kind; the first value of each
     /// operator is an absolute edge, as each operator starts at 0.
@@ -689,9 +707,9 @@ impl<'f, 'a> Run<'f, 'a> {
 
     /// Writes the base and the accent of a `seac` glyph
     /// (`adx ady bchar achar endchar`) as one outline.
-    fn seac(&mut self) -> Result<Flow, FontError> {
+    fn seac(&mut self) -> Result<Flow> {
         if !self.hints() {
-            return Err(self.bad("a seac component is itself a seac glyph"));
+            return Err(Fault::Bad("a seac component is itself a seac glyph"));
         }
         let achar = self.pop_int()?;
         let bchar = self.pop_int()?;
@@ -703,13 +721,11 @@ impl<'f, 'a> Run<'f, 'a> {
         for (gid, dx, dy) in [(base, 0, 0), (accent, adx, ady)] {
             let mut part = Run::new(self.font, gid, Mode::Component { dx, dy }, point)?;
             part.steps = self.steps;
-            let code = self
-                .font
-                .char_strings
-                .get(usize::from(gid), self.font.kind)?;
+            let code = self.font.char_strings.get(usize::from(gid))?;
             part.exec(code, 0)?;
             self.steps = part.steps;
             self.out.extend_from_slice(&part.out);
+            self.drawn.append(&mut part.drawn);
             point = part.point;
         }
         self.point = point;
@@ -719,8 +735,8 @@ impl<'f, 'a> Run<'f, 'a> {
 }
 
 /// Reads byte `p` of a charstring.
-fn at(code: &[u8], p: usize, kind: Kind) -> Result<u8, FontError> {
-    code.get(p).copied().ok_or(kind.truncated())
+fn at(code: &[u8], p: usize) -> Result<u8> {
+    code.get(p).copied().ok_or(Fault::Truncated)
 }
 
 /// Clamps a 16.16 fixed value to the `i32` range.
@@ -783,18 +799,18 @@ fn expand(op: &[u8], a: &[i32], out: &mut Vec<Seg>) -> Option<()> {
         [24] => {
             (n >= 8 && (n - 2).is_multiple_of(6)).then_some(())?;
             curves(&a[..n - 2], out);
-            lines(&a[n - 2..], out);
+            lines(a.at(n - 2..), out);
         }
         [25] => {
             (n >= 8 && (n - 6).is_multiple_of(2)).then_some(())?;
             lines(&a[..n - 6], out);
-            curves(&a[n - 6..], out);
+            curves(a.at(n - 6..), out);
         }
         [26] | [27] => {
             let extra = n % 4;
             (n >= 4 && extra <= 1).then_some(())?;
             let mut first = if extra == 1 { a[0] } else { 0 };
-            for c in a[extra..].as_chunks::<4>().0 {
+            for c in a.at(extra..).as_chunks::<4>().0 {
                 out.push(Seg::Curve(if op == [26] {
                     [first, c[0], c[1], c[2], 0, c[3]]
                 } else {

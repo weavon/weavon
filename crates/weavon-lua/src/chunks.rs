@@ -2,19 +2,22 @@
 //! stream; the crate decompresses the bundle once when a Lua state first needs it.
 
 use std::sync::OnceLock;
+use weavon_ast::slicing::SliceExt as _;
 
 static STREAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chunks.bwt"));
 
+const CHUNK_COUNT: usize = 10;
+
 struct Bundle {
     raw: Vec<u8>,
-    ranges: [(usize, usize); 8],
+    ranges: [(usize, usize); CHUNK_COUNT],
 }
 
 fn bundle() -> &'static Bundle {
     static BUNDLE: OnceLock<Bundle> = OnceLock::new();
     BUNDLE.get_or_init(|| {
         let raw = weavon_core::decompress_bwt(STREAM).unwrap_or_default();
-        let mut ranges = [(0, 0); 8];
+        let mut ranges = [(0, 0); CHUNK_COUNT];
         let mut pos = 0usize;
         for slot in &mut ranges {
             let Some(len_bytes) = raw.get(pos..pos + 4) else {
@@ -75,6 +78,15 @@ pub(crate) fn state_index() -> &'static str {
     chunk_at(6)
 }
 
+pub(crate) fn pool_control() -> &'static str {
+    chunk_at(8)
+}
+
+/// Only the Rust functions retain access to the original loaders.
+pub(crate) fn guard_wrappers() -> &'static str {
+    chunk_at(9)
+}
+
 /// Splits `meta_tables.txt` on `---` separator lines, tolerating both LF and
 /// CRLF line endings without allocating.
 fn split_meta_table_part(text: &str, index: usize) -> &str {
@@ -83,18 +95,19 @@ fn split_meta_table_part(text: &str, index: usize) -> &str {
     let mut start = 0usize;
     let mut pos = 0usize;
     while pos <= bytes.len() {
-        let line_end = bytes[pos..]
+        let line_end = bytes
+            .at(pos..)
             .iter()
             .position(|&b| b == b'\n')
             .map_or(bytes.len(), |off| pos + off);
-        let trimmed_end = if line_end > pos && bytes[line_end - 1] == b'\r' {
+        let trimmed_end = if line_end > pos && bytes.copy_at(line_end - 1) == b'\r' {
             line_end - 1
         } else {
             line_end
         };
-        if &text[pos..trimmed_end] == "---" {
+        if text.at(pos..trimmed_end) == "---" {
             if current == index {
-                return text[start..pos].trim_end_matches(['\r', '\n']);
+                return text.at(start..pos).trim_end_matches(['\r', '\n']);
             }
             current += 1;
             start = (line_end + 1).min(bytes.len());
@@ -105,7 +118,7 @@ fn split_meta_table_part(text: &str, index: usize) -> &str {
         pos = line_end + 1;
     }
     if current == index {
-        text[start..].trim_end_matches(['\r', '\n'])
+        text.at(start..).trim_end_matches(['\r', '\n'])
     } else {
         ""
     }
@@ -115,44 +128,36 @@ fn meta_table_part(index: usize) -> &'static str {
     split_meta_table_part(chunk_at(7), index)
 }
 
-/// Packed `Object` type specs table.
-pub(crate) fn type_specs() -> &'static str {
-    meta_table_part(0)
-}
-
-/// Space-separated Pandoc constructor names.
-pub(crate) fn constructors() -> &'static str {
-    meta_table_part(1)
-}
-
-/// Space-separated Pandoc string constant names.
-pub(crate) fn constants() -> &'static str {
-    meta_table_part(2)
-}
-
-/// Space-separated `PANDOC_STATE` field names.
-pub(crate) fn state_keys() -> &'static str {
-    meta_table_part(3)
-}
-
 /// Space-separated filter lookup order names.
 pub(crate) fn lookup_order() -> &'static str {
-    meta_table_part(4)
+    meta_table_part(0)
 }
 
 /// Pipe-separated `pandoc.readers` keys.
 pub(crate) fn reader_names() -> &'static str {
-    meta_table_part(5)
+    meta_table_part(1)
 }
 
 /// Pipe-separated `pandoc.writers` keys.
 pub(crate) fn writer_names() -> &'static str {
-    meta_table_part(6)
+    meta_table_part(2)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_helpers_keep_their_source_and_line_numbers() {
+        assert_eq!(
+            pool_control(),
+            include_str!("pool_control.lua").replace("\r\n", "\n")
+        );
+        assert_eq!(
+            guard_wrappers(),
+            include_str!("guard_wrappers.lua").replace("\r\n", "\n")
+        );
+    }
 
     #[test]
     fn each_chunk_decompresses_to_its_source() {
@@ -181,16 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn meta_tables_parse_all_seven_sections_with_crlf() {
-        let embedded = [
-            type_specs(),
-            constructors(),
-            constants(),
-            state_keys(),
-            lookup_order(),
-            reader_names(),
-            writer_names(),
-        ];
+    fn meta_tables_parse_all_sections_with_crlf() {
+        let embedded = [lookup_order(), reader_names(), writer_names()];
         for (i, part) in embedded.iter().enumerate() {
             assert!(!part.is_empty(), "embedded section {i} must not be empty");
             assert!(
@@ -198,17 +195,12 @@ mod tests {
                 "embedded section {i} must not contain CR"
             );
         }
-        assert_eq!(meta_table_part(7), "");
+        assert_eq!(meta_table_part(3), "");
 
         let raw_lf = chunk_at(7);
         let crlf = raw_lf.replace('\n', "\r\n");
-        let parsed: Vec<&str> = (0..7).map(|i| split_meta_table_part(&crlf, i)).collect();
-        assert_eq!(
-            parsed[0].lines().collect::<Vec<_>>(),
-            embedded[0].lines().collect::<Vec<_>>(),
-            "type_specs lines must match under CRLF"
-        );
-        for i in 1..7 {
+        let parsed: Vec<&str> = (0..3).map(|i| split_meta_table_part(&crlf, i)).collect();
+        for i in 0..3 {
             assert_eq!(parsed[i], embedded[i], "section {i} mismatch under CRLF");
             assert!(
                 !parsed[i].contains('\r'),

@@ -10,6 +10,7 @@
 
 pub mod block;
 pub mod inline;
+pub mod labels;
 pub mod tables;
 pub mod tokens;
 

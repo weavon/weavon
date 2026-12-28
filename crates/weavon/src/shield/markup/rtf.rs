@@ -1,63 +1,96 @@
 use crate::shield::color::Rgb;
 use crate::shield::rules::{self, Rule};
+use crate::shield::tables::Message;
 use crate::shield::{Sink, Site, windows_1252};
 
-const RESET_CHARACTERS: &str = "plain";
+use super::Words;
 
-const SKIP: &[&str] = &[
-    "fonttbl",
-    "stylesheet",
-    "pict",
-    "themedata",
-    "colorschememapping",
-    "datastore",
-    "latentstyles",
-    "listtable",
-    "listoverridetable",
-    "rsidtbl",
-    "xmlnstbl",
-    "generator",
-    "pgdsctbl",
-    "filetbl",
-    "revtbl",
-    "nonshppict",
-    "shppict",
-    "sp",
-    "atnid",
-    "atnauthor",
-    "bkmkstart",
-    "bkmkend",
-    "fldtype",
-    "mmathPr",
-    "wgrffmtfilter",
-    "listtext",
-    "pntext",
-    "pntxta",
-    "pntxtb",
-    "falt",
-    "panose",
-];
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Word {
+    Unicode,
+    Fallback,
+    Paragraph,
+    Character(char),
+    Hidden,
+    Plain,
+    FontSize,
+    Color,
+    Background,
+    ColorTable,
+    Red,
+    Green,
+    Blue,
+    Annotation,
+    Field,
+    ShapeInstruction,
+    ShapeText,
+    Object,
+}
 
-const INFO: &[&str] = &[
-    "info",
-    "title",
-    "subject",
-    "author",
-    "operator",
-    "keywords",
-    "comment",
-    "doccomm",
-    "company",
-    "category",
-    "manager",
-    "hlinkbase",
-    "userprops",
-];
+const WORD_NAMES: Words = Words(
+    "u uc par sect page line row cell tab emdash endash bullet lquote rquote ldblquote rdblquote v webhidden deleted plain fs cf cb highlight chcbpat colortbl red green blue annotation fldinst shpinst shptxt object objdata",
+);
+
+impl Word {
+    const ALL: [Word; WORD_NAMES.count()] = {
+        use Word::*;
+        [
+            Unicode,
+            Fallback,
+            Paragraph,
+            Paragraph,
+            Paragraph,
+            Character('\n'),
+            Character('\n'),
+            Character('\n'),
+            Character('\t'),
+            Character('\u{2014}'),
+            Character('\u{2013}'),
+            Character('\u{2022}'),
+            Character('\u{2018}'),
+            Character('\u{2019}'),
+            Character('\u{201C}'),
+            Character('\u{201D}'),
+            Hidden,
+            Hidden,
+            Hidden,
+            Plain,
+            FontSize,
+            Color,
+            Background,
+            Background,
+            Background,
+            ColorTable,
+            Red,
+            Green,
+            Blue,
+            Annotation,
+            Field,
+            ShapeInstruction,
+            ShapeText,
+            Object,
+            Object,
+        ]
+    };
+
+    fn named(name: &str) -> Option<Word> {
+        Word::ALL.get(WORD_NAMES.position(name)?).copied()
+    }
+}
+
+const SKIP: Words = Words(
+    "pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl pgdsctbl filetbl revtbl nonshppict shppict fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb panose",
+);
+
+const INFO: Words = Words(
+    "info title subject author operator keywords comment doccomm company category manager hlinkbase userprops fonttbl stylesheet sp atnid atnauthor bkmkstart bkmkend generator falt",
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Destination {
     Text,
     Skip,
+    Ignored,
     Info,
     Annotation,
     Field,
@@ -148,10 +181,8 @@ impl Reader<'_, '_, '_, '_> {
                     if self.stack.len() >= self.sink.options.limits.max_nesting_depth {
                         if !self.too_deep {
                             self.too_deep = true;
-                            self.sink.incomplete(
-                                &self.base.sub(at, at + 1),
-                                "The RTF groups nest deeper than the limit, so the scan did not read the deepest groups.".to_owned(),
-                            );
+                            self.sink
+                                .note(&self.base.sub(at, at + 1), Message::RtfDepth);
                         }
                     } else {
                         self.stack.push(self.state);
@@ -164,7 +195,10 @@ impl Reader<'_, '_, '_, '_> {
                         self.state = state;
                     }
                     if closed != self.state.destination
-                        || matches!(closed, Destination::Info | Destination::Annotation)
+                        || matches!(
+                            closed,
+                            Destination::Ignored | Destination::Info | Destination::Annotation
+                        )
                     {
                         self.flush();
                     }
@@ -252,72 +286,63 @@ impl Reader<'_, '_, '_, '_> {
     fn word(&mut self, name: &str, number: Option<i64>, optional: bool, at: usize, end: usize) {
         let flag = number.is_none_or(|n| n != 0);
         let index = number.and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-        match name {
-            "u" => {
+        match Word::named(name) {
+            Some(Word::Unicode) => {
                 let value = number.unwrap_or(0);
                 let unit =
                     u16::try_from(if value < 0 { value + 65_536 } else { value }).unwrap_or(0xFFFD);
                 self.unicode(at, end, unit);
                 self.skip = self.state.fallback;
             }
-            "uc" => self.state.fallback = index,
-            "par" | "line" | "sect" | "page" | "row" | "cell" => {
+            Some(Word::Fallback) => self.state.fallback = index,
+            Some(Word::Paragraph) => {
                 self.character(at, end, '\n', false);
-                if matches!(name, "par" | "sect" | "page")
-                    && self.state.destination == Destination::Text
-                {
+                if self.state.destination == Destination::Text {
                     self.flush();
                 }
             }
-            "tab" => self.character(at, end, '\t', false),
-            "emdash" => self.character(at, end, '\u{2014}', false),
-            "endash" => self.character(at, end, '\u{2013}', false),
-            "bullet" => self.character(at, end, '\u{2022}', false),
-            "lquote" => self.character(at, end, '\u{2018}', false),
-            "rquote" => self.character(at, end, '\u{2019}', false),
-            "ldblquote" => self.character(at, end, '\u{201C}', false),
-            "rdblquote" => self.character(at, end, '\u{201D}', false),
-            "v" | "webhidden" | "deleted" => self.state.hidden = flag,
-            word if word == RESET_CHARACTERS => self.state.reset_characters(),
-            "fs" => self.state.size = u32::try_from(index).unwrap_or(24),
-            "cf" => self.state.color = index,
-            "cb" | "highlight" | "chcbpat" => self.state.background = index,
-            "colortbl" => {
+            Some(Word::Character(c)) => self.character(at, end, c, false),
+            Some(Word::Hidden) => self.state.hidden = flag,
+            Some(Word::Plain) => self.state.reset_characters(),
+            Some(Word::FontSize) => self.state.size = u32::try_from(index).unwrap_or(24),
+            Some(Word::Color) => self.state.color = index,
+            Some(Word::Background) => self.state.background = index,
+            Some(Word::ColorTable) => {
                 self.state.destination = Destination::ColorTable;
                 self.colors.clear();
                 self.color_parts = None;
             }
-            "red" | "green" | "blue" if self.state.destination == Destination::ColorTable => {
-                let slot = match name {
-                    "red" => 0,
-                    "green" => 1,
-                    _ => 2,
+            Some(part @ (Word::Red | Word::Green | Word::Blue))
+                if self.state.destination == Destination::ColorTable =>
+            {
+                let [red, green, blue] = self.color_parts.get_or_insert([0; 3]);
+                let slot = match part {
+                    Word::Red => red,
+                    Word::Green => green,
+                    _ => blue,
                 };
-                if let Some(part) = self.color_parts.get_or_insert([0; 3]).get_mut(slot) {
-                    *part = u8::try_from(index).unwrap_or(255);
-                }
+                *slot = u8::try_from(index).unwrap_or(255);
             }
-            "annotation" => self.state.destination = Destination::Annotation,
-            "fldinst" => self.state.destination = Destination::Field,
-            "shpinst" => {}
-            "shptxt" if self.state.destination != Destination::Skip => {
+            Some(Word::Annotation) => self.state.destination = Destination::Annotation,
+            Some(Word::Field) => self.state.destination = Destination::Field,
+            Some(Word::ShapeInstruction) => {}
+            Some(Word::ShapeText) if self.state.destination != Destination::Skip => {
                 self.state.destination = Destination::Text;
             }
-            "object" | "objdata" => {
+            Some(Word::Object) => {
                 self.state.destination = Destination::Skip;
                 if !self.has_object {
                     self.has_object = true;
-                    self.sink.incomplete(
-                        &self.base.sub(at, end),
-                        "The RTF file has an embedded object, and the scan does not read embedded objects.".to_owned(),
-                    );
+                    self.sink.note(&self.base.sub(at, end), Message::RtfObject);
                 }
             }
-            _ if SKIP.contains(&name) => self.state.destination = Destination::Skip,
-            _ if INFO.contains(&name) && self.state.destination != Destination::Skip => {
+            _ if SKIP.contains(name) => self.state.destination = Destination::Skip,
+            _ if INFO.contains(name) && self.state.destination != Destination::Skip => {
                 self.state.destination = Destination::Info;
             }
-            _ if optional => self.state.destination = Destination::Skip,
+            _ if optional && self.state.destination != Destination::Skip => {
+                self.state.destination = Destination::Ignored;
+            }
             _ => {}
         }
     }
@@ -327,13 +352,8 @@ impl Reader<'_, '_, '_, '_> {
             self.high_surrogate = Some(unit);
             return;
         }
-        let units: Vec<u16> = self
-            .high_surrogate
-            .take()
-            .into_iter()
-            .chain([unit])
-            .collect();
-        for c in char::decode_utf16(units) {
+        let units = [self.high_surrogate.take(), Some(unit)];
+        for c in char::decode_utf16(units.into_iter().flatten()) {
             self.character(at, end, c.unwrap_or(char::REPLACEMENT_CHARACTER), true);
         }
     }
@@ -347,13 +367,10 @@ impl Reader<'_, '_, '_, '_> {
             Destination::Skip => return,
             Destination::ColorTable => {
                 if c == ';' {
-                    let color = self.color_parts.take().map(|[red, green, blue]| {
-                        Rgb::new(
-                            f32::from(red) / 255.0,
-                            f32::from(green) / 255.0,
-                            f32::from(blue) / 255.0,
-                        )
-                    });
+                    let color = self
+                        .color_parts
+                        .take()
+                        .map(|[red, green, blue]| Rgb::from_bytes(red, green, blue));
                     self.colors.push(color);
                 }
                 return;
@@ -361,6 +378,7 @@ impl Reader<'_, '_, '_, '_> {
             Destination::Info => Some(rules::OFFICE_META),
             Destination::Annotation => Some(rules::OFFICE_COMMENT),
             Destination::Field => Some(rules::OFFICE_ATTR),
+            Destination::Ignored => Some(rules::RTF_HIDDEN),
             Destination::Text if self.hides() => Some(rules::RTF_HIDDEN),
             Destination::Text => None,
         };
@@ -381,26 +399,22 @@ impl Reader<'_, '_, '_, '_> {
     }
 
     fn hides(&self) -> bool {
-        let color = self.colors.get(self.state.color).copied().flatten();
+        let entry = |index: usize| self.colors.get(index).copied().flatten();
         let background = match self.state.background {
-            0 => Rgb::WHITE,
-            index => self
-                .colors
-                .get(index)
-                .copied()
-                .flatten()
-                .unwrap_or(Rgb::WHITE),
+            0 => None,
+            index => entry(index),
         };
+        let foreground = entry(self.state.color).unwrap_or(Rgb::BLACK);
         self.state.hidden
             || self.state.size <= 3
-            || color.is_some_and(|color| color.hides_on(background))
+            || foreground.hides_on(background.unwrap_or(Rgb::WHITE))
     }
 
     fn flush(&mut self) {
         let Some(run) = self.run.take() else {
             return;
         };
-        if !run.text.chars().any(char::is_alphanumeric) {
+        if !crate::shield::unicode::has_text(&run.text) {
             return;
         }
         let site = self.base.sub(run.start, run.end);
@@ -410,6 +424,27 @@ impl Reader<'_, '_, '_, '_> {
         match run.rule {
             Some(rule) => self.sink.hidden_text(rule, &site, &run.text),
             None => self.sink.visible_text(&site, &run.text),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Word;
+
+    #[test]
+    fn each_control_word_name_has_its_meaning() {
+        for (name, want) in [
+            ("u", Word::Unicode),
+            ("page", Word::Paragraph),
+            ("line", Word::Character('\n')),
+            ("rdblquote", Word::Character('\u{201D}')),
+            ("deleted", Word::Hidden),
+            ("chcbpat", Word::Background),
+            ("blue", Word::Blue),
+            ("objdata", Word::Object),
+        ] {
+            assert_eq!(Word::named(name), Some(want), "{name}");
         }
     }
 }

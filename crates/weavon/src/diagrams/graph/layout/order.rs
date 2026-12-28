@@ -1,75 +1,346 @@
 //! Layer ordering for the layered layout.
 
-use super::{Item, SWEEPS};
+use super::Item;
+use crate::diagrams::budget::Budget;
 use weavon_ast::SortCold as _;
 
 /// The neighbour slots of each slot, for each layer.
 type Neighbours = Vec<Vec<Vec<usize>>>;
+/// The place of each slot in its layer.
+type Places = Vec<Vec<f64>>;
 
-pub(super) fn order_layers(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>]) -> Vec<Vec<f64>> {
-    let (neighbours_up, neighbours_down) = neighbours(layers, chains);
-    let mut place: Vec<Vec<f64>> = layers
+/// How many down and up sweeps one start gets.
+const SWEEPS: usize = 6;
+/// How many orders the search starts from.
+const STARTS: u64 = 12;
+/// The largest number of items for which the search uses each start.
+const MANY_ITEMS: usize = 1500;
+/// How many passes the adjacent swap does after each sweep.
+const TRANSPOSE_PASSES: usize = 4;
+
+/// Orders each layer so that few edges cross. `paths` gives the groups
+/// around each group, the outermost first and the group itself last. The
+/// members of a group stay together, and two groups have the same order in
+/// each layer.
+pub(super) fn order_layers(
+    layers: &[Vec<Item>],
+    chains: &[Vec<(usize, usize)>],
+    paths: &[Vec<usize>],
+    budget: &Budget,
+) -> Places {
+    let mut links = neighbours(layers, chains);
+    link_borders(layers, paths, &mut links);
+    let search = Search {
+        layers,
+        parts: layers
+            .iter()
+            .map(|layer| parts(layer, paths, &(0..layer.len()).collect::<Vec<_>>(), 0))
+            .collect(),
+        links,
+        paths,
+        budget,
+    };
+    let natural = layers
         .iter()
-        .map(|layer| (0..layer.len()).map(|slot| slot as f64).collect())
+        .map(|layer| layer.iter().map(|item| item.order as f64).collect())
         .collect();
-    for (layer, current) in layers.iter().zip(&mut place) {
-        let order: Vec<usize> = (0..layer.len()).collect();
-        for (new_place, slot) in group_together(order, layer).into_iter().enumerate() {
-            if let Some(value) = current.get_mut(slot) {
-                *value = new_place as f64;
-            }
-        }
-    }
-    let mut best = place.clone();
-    let mut best_crossings = crossings(&best, &neighbours_down);
-    for _ in 0..SWEEPS {
-        for layer_index in 1..layers.len() {
-            if let Some((left, right)) = place.split_at_mut_checked(layer_index)
-                && let (Some(other), Some(current), Some(neigh)) = (
-                    left.last(),
-                    right.first_mut(),
-                    neighbours_up.get(layer_index),
-                )
-            {
-                reorder(layer_index, neigh, other, current, layers);
-            }
-        }
-        remember(&place, &neighbours_down, &mut best, &mut best_crossings);
-        for layer_index in (0..layers.len().saturating_sub(1)).rev() {
-            if let Some((left, right)) = place.split_at_mut_checked(layer_index + 1)
-                && let (Some(current), Some(other), Some(neigh)) = (
-                    left.last_mut(),
-                    right.first(),
-                    neighbours_down.get(layer_index),
-                )
-            {
-                reorder(layer_index, neigh, other, current, layers);
-            }
-        }
-        remember(&place, &neighbours_down, &mut best, &mut best_crossings);
-    }
-    for pass in 0..TRANSPOSE_PASSES {
-        if !transpose_pass(
-            layers,
-            &neighbours_up,
-            &neighbours_down,
-            &mut place,
-            pass % 2 == 1,
-        ) {
+    let (mut best, mut fewest) = search.improve(natural, None);
+    let items: usize = layers.iter().map(Vec::len).sum();
+    let starts = if items > MANY_ITEMS { 2 } else { STARTS };
+    for seed in 1..starts {
+        if fewest == 0 || budget.spent() {
             break;
         }
-        remember(&place, &neighbours_down, &mut best, &mut best_crossings);
+        let start = search.depth_first(seed - 1);
+        let (other, crossings) = search.improve(start, None);
+        if crossings < fewest && !budget.spent() {
+            (best, fewest) = (other, crossings);
+        }
     }
-    best
+    if paths.is_empty() {
+        return best;
+    }
+    let rank = search.group_rank(&best);
+    search.improve(best, Some(&rank)).0
+}
+
+/// Links the items of each group across its ranks where one of the two items
+/// is empty, so an edge that changes its side of the group counts as a
+/// crossing.
+fn link_borders(
+    layers: &[Vec<Item>],
+    paths: &[Vec<usize>],
+    (up, down): &mut (Neighbours, Neighbours),
+) {
+    for group in 0..paths.len() {
+        let mut previous: Option<(usize, bool)> = None;
+        for (index, layer) in layers.iter().enumerate() {
+            let current = layer
+                .iter()
+                .enumerate()
+                .find(|(_, item)| item.group.is_some_and(|own| paths[own].contains(&group)))
+                .map(|(slot, item)| (slot, item.is_empty()));
+            if let (Some((a, empty_a)), Some((b, empty_b))) = (previous, current)
+                && (empty_a || empty_b)
+            {
+                down[index - 1][a].push(b);
+                up[index][b].push(a);
+            }
+            previous = current;
+        }
+    }
+}
+
+/// A part of a layer that stays together: one item, or all items of a group.
+enum Part {
+    Item(usize),
+    Group {
+        group: usize,
+        slots: Vec<usize>,
+        parts: Vec<Part>,
+    },
+}
+
+/// The parts of `slots`, which share their `level` outermost groups.
+fn parts(layer: &[Item], paths: &[Vec<usize>], slots: &[usize], level: usize) -> Vec<Part> {
+    let mut found: Vec<Part> = Vec::new();
+    for &slot in slots {
+        let outer = layer[slot]
+            .group
+            .and_then(|group| paths[group].get(level).copied());
+        let Some(outer) = outer else {
+            found.push(Part::Item(slot));
+            continue;
+        };
+        let known = found.iter_mut().find_map(|part| match part {
+            Part::Group { group, slots, .. } if *group == outer => Some(slots),
+            _ => None,
+        });
+        match known {
+            Some(slots) => slots.push(slot),
+            None => found.push(Part::Group {
+                group: outer,
+                slots: vec![slot],
+                parts: Vec::new(),
+            }),
+        }
+    }
+    for part in &mut found {
+        if let Part::Group {
+            slots,
+            parts: inner,
+            ..
+        } = part
+        {
+            *inner = parts(layer, paths, slots, level + 1);
+        }
+    }
+    found
+}
+
+fn arrange_parts(parts: &[Part], keys: &mut [f64], rank: Option<&[f64]>, next: &mut usize) {
+    let mut order: Vec<(f64, &Part)> = parts
+        .iter()
+        .map(|part| {
+            let key = match part {
+                Part::Item(slot) => keys[*slot],
+                Part::Group { slots, .. } => {
+                    slots.iter().map(|&slot| keys[slot]).sum::<f64>() / slots.len() as f64
+                }
+            };
+            (key, part)
+        })
+        .collect();
+    let by_key = |a: &(f64, &Part), b: &(f64, &Part)| a.0.total_cmp(&b.0);
+    if !order.is_sorted_by(|a, b| by_key(a, b).is_le()) {
+        order.sort_cold_by(by_key);
+    }
+    if let Some(rank) = rank {
+        let mut groups = Vec::new();
+        for &(_, part) in &order {
+            if let Part::Group { group, .. } = part {
+                groups.push((rank[*group], part));
+            }
+        }
+        groups.sort_cold_by(by_key);
+        let slots = order
+            .iter_mut()
+            .filter(|(_, part)| matches!(part, Part::Group { .. }));
+        for (slot, group) in slots.zip(groups) {
+            *slot = group;
+        }
+    }
+    for (_, part) in order {
+        match part {
+            Part::Item(slot) => {
+                keys[*slot] = *next as f64;
+                *next += 1;
+            }
+            Part::Group { parts, .. } => arrange_parts(parts, keys, rank, next),
+        }
+    }
+}
+
+struct Search<'a> {
+    layers: &'a [Vec<Item>],
+    parts: Vec<Vec<Part>>,
+    /// The neighbours in the layer above, and in the layer below.
+    links: (Neighbours, Neighbours),
+    paths: &'a [Vec<usize>],
+    budget: &'a Budget,
+}
+
+impl Search<'_> {
+    /// Sweeps from `start` and returns the best order with its crossings.
+    fn improve(&self, mut start: Places, rank: Option<&[f64]>) -> (Places, usize) {
+        for (layer, keys) in start.iter_mut().enumerate() {
+            arrange_parts(&self.parts[layer], keys, rank, &mut 0);
+        }
+        let mut fewest = crossings(&start, &self.links.1, self.budget);
+        if fewest == 0 {
+            return (start, 0);
+        }
+        let mut best = start.clone();
+        let mut place = start;
+        let count = self.layers.len();
+        for sweep in 0..SWEEPS * 2 {
+            if fewest == 0 || self.budget.spent() {
+                break;
+            }
+            let down = sweep % 2 == 0;
+            for step in 1..count {
+                if self.budget.spent() {
+                    return (best, fewest);
+                }
+                let (layer, other, links) = if down {
+                    (step, step - 1, &self.links.0)
+                } else {
+                    (count - 1 - step, count - step, &self.links.1)
+                };
+                let Ok([own, adjacent]) = place.get_disjoint_mut([layer, other]) else {
+                    continue;
+                };
+                wanted(&links[layer], adjacent, own, sweep % 4 > 1);
+                arrange_parts(&self.parts[layer], own, rank, &mut 0);
+            }
+            for pass in 0..TRANSPOSE_PASSES {
+                if self.budget.spent()
+                    || !transpose_pass(
+                        self.layers,
+                        &self.links.0,
+                        &self.links.1,
+                        &mut place,
+                        pass % 2 == 1,
+                        self.budget,
+                    )
+                {
+                    break;
+                }
+            }
+            let count = crossings(&place, &self.links.1, self.budget);
+            if count < fewest && !self.budget.spent() {
+                fewest = count;
+                for (dest, src) in best.iter_mut().zip(&place) {
+                    dest.copy_from_slice(src);
+                }
+            }
+        }
+        (best, fewest)
+    }
+
+    /// The mean place of each group, from 0 at the start to 1 at the end.
+    fn group_rank(&self, place: &Places) -> Vec<f64> {
+        let mut sums = vec![(0.0, 0.0); self.paths.len()];
+        for (layer, place) in self.layers.iter().zip(place) {
+            for (item, at) in layer.iter().zip(place) {
+                for &group in item.group.map_or(&[][..], |group| &self.paths[group]) {
+                    sums[group].0 += (at + 0.5) / layer.len() as f64;
+                    sums[group].1 += 1.0;
+                }
+            }
+        }
+        sums.into_iter()
+            .enumerate()
+            .map(|(index, (sum, count))| sum / f64::max(count, 1.0) + index as f64 * 1e-9)
+            .collect()
+    }
+
+    /// The order in which a depth-first search meets the items. Each `seed`
+    /// but 0 mixes the order of the roots and of the neighbours.
+    fn depth_first(&self, seed: u64) -> Places {
+        let mixed = |layer: usize, mut slots: Vec<usize>| {
+            if seed > 0 {
+                slots
+                    .sort_cold_by_key(|&slot| mix(seed << 48 | (layer as u64) << 24 | slot as u64));
+            }
+            slots
+        };
+        let mut place: Places = self
+            .layers
+            .iter()
+            .map(|layer| vec![f64::NAN; layer.len()])
+            .collect();
+        let mut next = vec![0.0; self.layers.len()];
+        let mut stack = Vec::new();
+        for start in 0..self.layers.len() {
+            for slot in mixed(start, (0..self.layers[start].len()).collect()) {
+                stack.push((start, slot));
+                while let Some((layer, slot)) = stack.pop() {
+                    if !place[layer][slot].is_nan() {
+                        continue;
+                    }
+                    place[layer][slot] = next[layer];
+                    next[layer] += 1.0;
+                    let below = mixed(layer + 1, self.links.1[layer][slot].clone());
+                    for &next in below.iter().rev() {
+                        stack.push((layer + 1, next));
+                    }
+                }
+            }
+        }
+        place
+    }
+}
+
+/// Mixes the bits of a number, so the order of two results tells nothing
+/// about the order of the numbers (the finalizer of SplitMix64).
+fn mix(value: u64) -> u64 {
+    let value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+/// The place that each slot wants: the mean or the median place of its
+/// neighbours, or its own place when it has none.
+fn wanted(links: &[Vec<usize>], adjacent: &[f64], own: &mut [f64], median: bool) {
+    let mut at = Vec::new();
+    for (list, value) in links.iter().zip(own) {
+        if list.is_empty() {
+            continue;
+        }
+        at.clear();
+        for &slot in list {
+            at.push(adjacent[slot]);
+        }
+        *value = if median && at.len() > 2 {
+            at.sort_cold_by(f64::total_cmp);
+            (at[(at.len() - 1) / 2] + at[at.len() / 2]) / 2.0
+        } else {
+            at.iter().sum::<f64>() / at.len() as f64
+        };
+    }
 }
 
 /// The neighbours of each slot in the layer above and below.
 fn neighbours(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>]) -> (Neighbours, Neighbours) {
-    let mut up: Neighbours = layers
-        .iter()
-        .map(|layer| vec![Vec::new(); layer.len()])
-        .collect();
-    let mut down = up.clone();
+    let empty = || -> Neighbours {
+        layers
+            .iter()
+            .map(|layer| vec![Vec::new(); layer.len()])
+            .collect()
+    };
+    let mut up = empty();
+    let mut down = empty();
     for chain in chains {
         for pair in chain.windows(2) {
             let &[(upper_layer, upper), (lower_layer, lower)] = pair else {
@@ -78,25 +349,12 @@ fn neighbours(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>]) -> (Neighbou
             if upper_layer + 1 != lower_layer {
                 continue;
             }
-            if let Some(list) = down
-                .get_mut(upper_layer)
-                .and_then(|layer| layer.get_mut(upper))
-            {
-                list.push(lower);
-            }
-            if let Some(list) = up
-                .get_mut(lower_layer)
-                .and_then(|layer| layer.get_mut(lower))
-            {
-                list.push(upper);
-            }
+            down[upper_layer][upper].push(lower);
+            up[lower_layer][lower].push(upper);
         }
     }
     (up, down)
 }
-
-/// How many passes the adjacent swap does.
-const TRANSPOSE_PASSES: usize = 4;
 
 /// Swaps adjacent slots while the swap removes crossings. `reverse` visits
 /// the layers from the bottom up. Returns whether anything changed.
@@ -106,50 +364,46 @@ fn transpose_pass(
     down: &Neighbours,
     place: &mut [Vec<f64>],
     reverse: bool,
+    budget: &Budget,
 ) -> bool {
     let mut improved = false;
-    let indices: Vec<usize> = if reverse {
-        (0..layers.len()).rev().collect()
-    } else {
-        (0..layers.len()).collect()
-    };
-    for layer_index in indices {
-        let Some(layer) = layers.get(layer_index) else {
-            continue;
+    for index in 0..layers.len() {
+        let layer_index = if reverse {
+            layers.len() - 1 - index
+        } else {
+            index
         };
-        let Some((above, rest)) = place.split_at_mut_checked(layer_index) else {
-            continue;
-        };
+        if budget.spent() {
+            break;
+        }
+        let layer = &layers[layer_index];
+        let (above, rest) = place.split_at_mut(layer_index);
         let Some((layer_place, below)) = rest.split_first_mut() else {
             continue;
         };
         let sides = [
-            (up.get(layer_index), above.last()),
-            (down.get(layer_index), below.first()),
+            (&up[layer_index], above.last()),
+            (&down[layer_index], below.first()),
         ];
-        let mut order: Vec<usize> = (0..layer.len()).collect();
-        order.sort_cold_by(|&a, &b| {
-            let at = |slot: usize| layer_place.get(slot).copied().unwrap_or(0.0);
-            at(a).total_cmp(&at(b))
-        });
+        let mut order = slots_by_place(layer_place);
         let mut index = 0;
         while let (Some(&a), Some(&b)) = (order.get(index), order.get(index + 1)) {
-            let same_group =
-                layer.get(a).map(|item| item.group) == layer.get(b).map(|item| item.group);
-            if !same_group {
+            if budget.spent() {
+                break;
+            }
+            if layer[a].group != layer[b].group {
                 index += 1;
                 continue;
             }
             let mut before = 0;
             let mut after = 0;
             for (neighbours, adjacent) in sides {
-                let (Some(neighbours), Some(adjacent)) = (neighbours, adjacent) else {
+                let Some(adjacent) = adjacent else {
                     continue;
                 };
-                let first = neighbours.get(a).map_or(&[][..], Vec::as_slice);
-                let second = neighbours.get(b).map_or(&[][..], Vec::as_slice);
-                before += inversions(first, second, adjacent);
-                after += inversions(second, first, adjacent);
+                let (first, second) = (&neighbours[a], &neighbours[b]);
+                before += inversions(first, second, adjacent, budget);
+                after += inversions(second, first, adjacent, budget);
             }
             if after < before {
                 layer_place.swap(a, b);
@@ -164,138 +418,85 @@ fn transpose_pass(
     improved
 }
 
-/// The crossings of the current order, from the places of the edge ends.
-fn crossings(place: &[Vec<f64>], down: &Neighbours) -> usize {
+/// `place` has each number from 0 to `place.len() - 1` one time.
+pub(super) fn slots_by_place(place: &[f64]) -> Vec<usize> {
+    let mut order = vec![0; place.len()];
+    for (slot, &at) in place.iter().enumerate() {
+        order[at as usize] = slot;
+    }
+    order
+}
+
+/// The crossings of an order. `down` gives the neighbours below each slot.
+fn crossings(place: &[Vec<f64>], down: &Neighbours, budget: &Budget) -> usize {
     let mut total = 0;
-    for (layer, lists) in down.iter().enumerate() {
-        let (Some(upper), Some(lower)) = (place.get(layer), place.get(layer + 1)) else {
+    for (index, lists) in down.iter().enumerate() {
+        let (Some(upper), Some(lower)) = (place.get(index), place.get(index + 1)) else {
             continue;
         };
-        let edges: Vec<(f64, f64)> = lists
-            .iter()
-            .enumerate()
-            .flat_map(|(slot, list)| {
-                let at = upper.get(slot).copied().unwrap_or(0.0);
-                list.iter()
-                    .map(move |&child| (at, lower.get(child).copied().unwrap_or(0.0)))
-            })
-            .collect();
-        for (index, &(upper_a, lower_a)) in edges.iter().enumerate() {
-            for &(upper_b, lower_b) in &edges[index + 1..] {
-                if (upper_a < upper_b && lower_a > lower_b)
-                    || (upper_a > upper_b && lower_a < lower_b)
-                {
-                    total += 1;
+        // A Fenwick tree counts the edges from the earlier slots that end at
+        // or before a place.
+        let mut tree = vec![0usize; lower.len() + 1];
+        let mut seen = 0;
+        for slot in slots_by_place(upper) {
+            for &child in &lists[slot] {
+                if budget.spent() {
+                    return total;
+                }
+                let mut before = 0;
+                let mut at = lower[child] as usize + 1;
+                while at > 0 {
+                    before += tree[at];
+                    at &= at - 1;
+                }
+                total += seen - before;
+            }
+            for &child in &lists[slot] {
+                let mut at = lower[child] as usize + 1;
+                while at < tree.len() {
+                    tree[at] += 1;
+                    at += at & at.wrapping_neg();
                 }
             }
+            seen += lists[slot].len();
         }
     }
     total
 }
 
-/// Saves `place` when it has fewer crossings than the saved order.
-fn remember(
-    place: &[Vec<f64>],
-    down: &Neighbours,
-    best: &mut [Vec<f64>],
-    best_crossings: &mut usize,
-) {
-    let count = crossings(place, down);
-    if count < *best_crossings {
-        *best_crossings = count;
-        best.clone_from_slice(place);
-    }
-}
-
 /// The number of pairs where a neighbour `x` in `first` lies after a
 /// neighbour `y` in `second`, by their places in the `adjacent` layer.
-fn inversions(first: &[usize], second: &[usize], adjacent: &[f64]) -> usize {
-    let at = |slot: usize| adjacent.get(slot).copied().unwrap_or(0.0);
-    first
-        .iter()
-        .map(|&x| {
-            second
-                .iter()
-                .filter(|&&y| at(y).total_cmp(&at(x)).is_lt())
-                .count()
-        })
-        .sum()
-}
-
-fn reorder(
-    layer_index: usize,
-    neighbours: &[Vec<usize>],
-    adjacent: &[f64],
-    place: &mut [f64],
-    layers: &[Vec<Item>],
-) {
-    let Some(layer) = layers.get(layer_index) else {
-        return;
-    };
-    let mut keys: Vec<(f64, usize)> = neighbours
-        .iter()
-        .zip(place.iter())
-        .enumerate()
-        .map(|(slot, (list, &current))| {
-            let key = if list.is_empty() {
-                current
-            } else {
-                list.iter().filter_map(|&n| adjacent.get(n)).sum::<f64>() / list.len() as f64
-            };
-            (key, slot)
-        })
-        .collect();
-    let p_of = |i: usize| place.get(i).copied().unwrap_or(0.0);
-    keys.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(p_of(a.1).total_cmp(&p_of(b.1))));
-    let sorted = group_together(keys.iter().map(|&(_, slot)| slot).collect(), layer);
-    for (new_place, slot) in sorted.into_iter().enumerate() {
-        if let Some(slot_val) = place.get_mut(slot) {
-            *slot_val = new_place as f64;
-        }
-    }
-}
-
-/// Orders the slots so that the members of one group are next to each
-/// other, at the place of the first member.
-fn group_together(order: Vec<usize>, layer: &[Item]) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::with_capacity(order.len());
-    let mut done = vec![false; layer.len()];
-    for (position, &slot) in order.iter().enumerate() {
-        let Some(flag) = done.get_mut(slot) else {
-            continue;
-        };
-        if *flag {
-            continue;
-        }
-        *flag = true;
-        out.push(slot);
-        if let Some(group) = layer.get(slot).and_then(|item| item.group) {
-            for &other in order.iter().skip(position + 1) {
-                if let Some(other_flag) = done.get_mut(other)
-                    && !*other_flag
-                    && layer.get(other).and_then(|item| item.group) == Some(group)
-                {
-                    *other_flag = true;
-                    out.push(other);
-                }
+fn inversions(first: &[usize], second: &[usize], adjacent: &[f64], budget: &Budget) -> usize {
+    let mut count = 0;
+    for &x in first {
+        for &y in second {
+            if budget.spent() {
+                return count;
             }
+            count += usize::from(adjacent[y] < adjacent[x]);
         }
     }
-    out
+    count
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagrams::budget::{CHECK_EVERY, ending_at, past};
     use crate::diagrams::graph::layout::Item;
 
     fn item(node: usize) -> Item {
         Item {
             node: Some(node),
+            order: node,
             along: 10.0,
             across: 10.0,
             group: None,
         }
+    }
+
+    fn unbounded() -> Budget {
+        Budget::none()
     }
 
     #[test]
@@ -304,9 +505,9 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![0.0, 1.0], vec![0.0, 1.0]];
-        let before = crossings(&place, &down);
-        transpose_pass(&layers, &up, &down, &mut place, false);
-        let after = crossings(&place, &down);
+        let before = crossings(&place, &down, &unbounded());
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
+        let after = crossings(&place, &down, &unbounded());
         assert_eq!(before, 1, "the test needs a crossing");
         assert_eq!(after, 0);
     }
@@ -317,8 +518,12 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![0.0, 1.0], vec![1.0, 0.0]];
-        assert_eq!(crossings(&place, &down), 0, "the test needs no crossing");
-        transpose_pass(&layers, &up, &down, &mut place, false);
+        assert_eq!(
+            crossings(&place, &down, &unbounded()),
+            0,
+            "the test needs no crossing"
+        );
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
         assert_eq!(place, vec![vec![0.0, 1.0], vec![1.0, 0.0]]);
     }
 
@@ -330,10 +535,14 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
-        assert_eq!(crossings(&place, &down), 1, "the test needs a crossing");
-        transpose_pass(&layers, &up, &down, &mut place, false);
+        assert_eq!(
+            crossings(&place, &down, &unbounded()),
+            1,
+            "the test needs a crossing"
+        );
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
         assert_eq!(place, vec![vec![1.0, 0.0], vec![1.0, 0.0]]);
-        assert_eq!(crossings(&place, &down), 0);
+        assert_eq!(crossings(&place, &down, &unbounded()), 0);
     }
 
     #[test]
@@ -346,9 +555,9 @@ mod tests {
         let chains = vec![vec![(0, 0), (1, 1)], vec![(0, 1), (1, 0)]];
         let (up, down) = neighbours(&layers, &chains);
         let mut place = vec![vec![0.0, 1.0], vec![0.0, 1.0]];
-        transpose_pass(&layers, &up, &down, &mut place, false);
+        transpose_pass(&layers, &up, &down, &mut place, false, &unbounded());
         assert_eq!(place, vec![vec![0.0, 1.0], vec![0.0, 1.0]]);
-        assert_eq!(crossings(&place, &down), 1);
+        assert_eq!(crossings(&place, &down, &unbounded()), 1);
     }
 
     #[test]
@@ -369,9 +578,13 @@ mod tests {
             .iter()
             .map(|layer| (0..layer.len()).map(|slot| slot as f64).collect())
             .collect();
-        let before = crossings(&initial, &down);
+        let before = crossings(&initial, &down, &unbounded());
         assert!(before > 0, "the test needs a crossing");
-        let after = crossings(&order_layers(&layers, &chains), &down);
+        let after = crossings(
+            &order_layers(&layers, &chains, &[], &unbounded()),
+            &down,
+            &unbounded(),
+        );
         assert!(after <= before, "{after} is more than {before}");
     }
 
@@ -388,7 +601,33 @@ mod tests {
             vec![(1, 1), (2, 1)],
         ];
         let (_, down) = neighbours(&layers, &chains);
-        let ordered = order_layers(&layers, &chains);
-        assert_eq!(crossings(&ordered, &down), 0);
+        let ordered = order_layers(&layers, &chains, &[], &unbounded());
+        assert_eq!(crossings(&ordered, &down, &unbounded()), 0);
+    }
+
+    #[test]
+    fn a_spent_budget_stops_the_ordering_of_a_dense_layer_pair() {
+        let layers = vec![
+            (0..64).map(item).collect::<Vec<_>>(),
+            (64..128).map(item).collect(),
+        ];
+        let chains: Vec<Vec<(usize, usize)>> = (0..64)
+            .flat_map(|top| {
+                (0..CHECK_EVERY / 64).map(move |step| vec![(0, top), (1, (63 - top + step) % 64)])
+            })
+            .collect();
+        let initial: Vec<Vec<f64>> = layers
+            .iter()
+            .map(|layer| (0..layer.len()).map(|slot| slot as f64).collect())
+            .collect();
+        assert_ne!(
+            order_layers(&layers, &chains, &[], &unbounded()),
+            initial,
+            "the test needs a reorder"
+        );
+        assert_eq!(
+            order_layers(&layers, &chains, &[], &ending_at(past())),
+            initial
+        );
     }
 }

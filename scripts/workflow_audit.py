@@ -4,10 +4,13 @@ The audit reads each workflow with `workflow_yaml` and checks its structure:
 
 - each required gate call (for example `--profile ci` in ci.yml) is a step that
   runs only `python -B scripts/gate.py ...`;
-- no gate step and no job of a required gate step has `if:` or
-  `continue-on-error:`, so nothing can turn the gate off;
+- required gates reject conditions except for the CI path filter on Rust jobs
+  and reject `continue-on-error:`;
 - a workflow with a pull_request trigger has the exact concurrency setting
-  below, so a push to main never shares a group with a different push.
+  below, so a push to main never shares a group with a different push;
+- each workflow gives its token only read access at the top level, pins each
+  action and container to a hash, checks out without a stored token, keeps
+  event values out of `run:` scripts, and never uses `pull_request_target`.
 """
 
 from __future__ import annotations
@@ -52,17 +55,32 @@ TIMING = ".github/workflows/timing.yml"
 IGNORED = ".github/workflows/ignored-tests.yml"
 NIX = ".github/workflows/nix.yml"
 FUZZ = ".github/workflows/fuzz.yml"
+KANI = ".github/workflows/kani.yml"
 VALIDATE = ".github/workflows/validate.yml"
 RECIPES = ".github/workflows/recipes.yml"
 DASHBOARD = ".github/workflows/dashboard.yml"
 SPEED = ".github/workflows/speed-probe.yml"
 SIZE = ".github/workflows/size.yml"
 CI_RETRY = ".github/workflows/ci-retry.yml"
+GUARD = ".github/workflows/community-safety-guard.yml"
 _RUST = "setup: installs the Rust toolchain of rust-toolchain.toml"
+RUST_JOBS = {"platform", "musl", "plugin-packs", "dist-check", "msrv", "semver", "bindings"}
+
+
+RUST_FILTER = "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}"
+
+
+def rust_filter(rel: str, job_id: str, job: dict) -> bool:
+    return rel == CI and job_id in RUST_JOBS and job.get("needs") == "changes" and job.get("if") == RUST_FILTER
+
+
 NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
+    (CI, "changes", "Select Rust jobs"): "setup: select the jobs for the changed paths",
     (FUZZ, "fuzz", "Install the pinned nightly toolchain"): "setup: installs the nightly toolchain that cargo-fuzz needs",
     (FUZZ, "fuzz", "Install cargo-fuzz"): "setup: installs the pinned cargo-fuzz",
     (FUZZ, "fuzz", "Fuzz ${{ matrix.target }}"): "build: builds and runs one fuzz target; a crash fails the job and keeps its input",
+    (KANI, "prove", "Install Kani"): "setup: installs the pinned Kani and its toolchain",
+    (KANI, "prove", "Prove ${{ matrix.crate }}"): "build: runs the Kani proofs of one crate; a proof that fails stops the job",
     (TIMING, "timing", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (RECIPES, "recipes", "Install the Rust toolchain from rust-toolchain.toml"): _RUST + " for the weavon program of the recipe tests",
     (DASHBOARD, "dashboard", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
@@ -72,7 +90,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (CI, "musl", "Install the Rust toolchain and musl target"): _RUST + " and the musl target",
     (BENCH, "benchmark", "Preserve LF line endings on Windows checkout"): "setup: sets core.autocrlf before the checkout",
     (BENCH, "benchmark", "Install Rust toolchain and wasm32 target"): _RUST + " and the wasm32 target",
-    (BENCH, "benchmark", "Install Pandoc 3.14, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks"): "setup: installs the compared programs",
+    (BENCH, "benchmark", "Install Pandoc 3.15, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks"): "setup: installs the compared programs",
     (BENCH, "benchmark", "Build stripped Weavon dist binary"): "build: the measured binary",
     (BENCH, "benchmark", "Build WebAssembly bundles (core dist, core dist-wasm, pdf dist-wasm)"): "build: the measured WebAssembly bundles",
     (BENCH, "benchmark", "Run full benchmark suite"): "build: writes the result file that the bench-results gate step verifies",
@@ -88,10 +106,10 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (SPEED, "probe", "Record the samply profiles"): "build: writes the profile file, which is not a timing result",
     (CI, "check", "Install the Rust toolchain from rust-toolchain.toml and wasm32 target"): _RUST + " and the wasm32 target",
     (CI, "plugin-packs", "Install the Rust toolchain from rust-toolchain.toml and wasm32 target"): _RUST + " and the wasm32 target",
-    (CI, "check", "Install LuaJIT and Vim for the editor plugin tests"): "setup: installs LuaJIT and Vim for the neovim-plugin and vim-plugin checks",
+    (CI, "check", "Install LuaJIT, Vim and Poppler for the editor and PDF tests"): "setup: installs LuaJIT and Vim for editor tests and pdftotext for Shield tests",
     (CI, "check", "Install Asciidoctor 2.0.26 with a SHA-256 check"): "setup: installs Asciidoctor for the asciidoc-grid check",
     (CI, "check", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the rust-tests check",
-    (CI, "check", "Install the Pandoc 3.14 oracle with a SHA-256 check"): "setup: installs the oracle for the data-file units of the rust-tests check",
+    (CI, "check", "Install the Pandoc 3.15 oracle with a SHA-256 check"): "setup: installs the oracle for the data-file units of the rust-tests check",
     (CI, "platform", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the rust-tests check on Linux",
     (CI, "platform", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (CI, "dist-check", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
@@ -100,6 +118,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (CI, "semver", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (RELEASE, "verify-version", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (RELEASE, "verify-version", "Fetch the annotated release tag"): "setup: restores the annotated tag that actions/checkout replaces",
+    (RELEASE, "verify-version", "Install Poppler for Shield tool tests"): "setup: installs pdftotext for the Shield tool tests",
     (RELEASE, "build", "Install musl toolchain"): "setup: installs musl-gcc for the musl targets",
     (RELEASE, "build", "Install the Rust toolchain and target"): _RUST + " and the target",
     (RELEASE, "build", "Build the stripped binary"): "build: the release-build gate checks the binary",
@@ -113,28 +132,30 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (RELEASE, "release", "Combine the checksums"): "package: joins the checksum files of the archives",
     (RELEASE, "release", "Publish the GitHub Release"): "publish: uploads the archives and the checked notes",
     (PUBLISH, "verify-version", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
-    (PUBLISH, "verify-version", "Choose the tag and the commit"): "setup: chooses the tag that the publish gate checks",
+    (PUBLISH, "verify-version", "Require a release tag"): "setup: rejects a branch before checkout",
     (PUBLISH, "verify-version", "Fetch the annotated release tag"): "setup: restores the annotated tag that actions/checkout replaces",
+    (PUBLISH, "verify-version", "Install Poppler for Shield tool tests"): "setup: installs pdftotext for the Shield tool tests",
     (PUBLISH, "build-python-wheels", "Install the Rust toolchain and target"): _RUST + " and the target",
     (PUBLISH, "build-python-wheels", "Build libweavon_c with unwind support"): "build: the wheel gate checks the library",
     (PUBLISH, "build-python-wheels", "Build the platform wheel"): "build: the wheel gate checks the wheel",
     (PUBLISH, "build-python-wheels-linux", "Configure Python 3.12 and install the Rust toolchain"): "setup: Python and Rust in the manylinux container",
     (PUBLISH, "build-python-wheels-linux", "Build libweavon_c with unwind support"): "build: the wheel gate checks the library",
     (PUBLISH, "build-python-wheels-linux", "Build the manylinux_2_28 wheel"): "build: the wheel gate checks the wheel",
-    (PUBLISH, "publish-pypi", "Build the source distribution"): "build: the PyPI gate checks the upload set",
-    (PUBLISH, "publish-npm", "Install the Rust toolchain and the WebAssembly target"): _RUST + " and the wasm32 target",
-    (PUBLISH, "publish-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
-    (PUBLISH, "publish-npm", "Add the module and licence files to the package"): "package: lists the files of the npm package",
-    (PUBLISH, "publish-npm", "Install npm 11"): "setup: Trusted Publishing needs npm 11.5.1 or later",
+    (PUBLISH, "check-python-dist", "Build the source distribution"): "build: the PyPI gate checks the upload set",
+    (PUBLISH, "build-npm", "Install the Rust toolchain and the WebAssembly target"): _RUST + " and the wasm32 target",
+    (PUBLISH, "build-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
+    (PUBLISH, "build-npm", "Add the licence files to the package"): "package: lists the files of the npm package",
+    (PUBLISH, "build-npm", "Pack the checked package"): "package: packs the checked package for the publish job",
     (PUBLISH, "publish-npm", "Publish to npm with provenance"): "publish: uploads the checked package",
     (PUBLISH, "publish-crates", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (PUBLISH, "publish-crates", "Publish the crates in dependency order"): "publish: uploads the crates",
     (PUBLISH, "publish-vscode", "Install the Rust toolchain from rust-toolchain.toml"): _RUST + " for the weavon program of the tests",
+    (PUBLISH, "publish-vscode", "Install vsce from the lockfile"): "setup: installs the vsce of tools/publish/package-lock.json",
     (PUBLISH, "publish-vscode", "Package the extension"): "package: writes weavon.vsix",
     (PUBLISH, "publish-vscode", "Publish to the VS Code Marketplace"): "publish: uploads weavon.vsix",
     (IGNORED, "ignored", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (IGNORED, "ignored", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the ignored-tests check",
-    (IGNORED, "ignored", "Install the Pandoc 3.14 oracle with a SHA-256 check"): "setup: installs the oracle for the ignored-tests check",
+    (IGNORED, "ignored", "Install the Pandoc 3.15 oracle with a SHA-256 check"): "setup: installs the oracle for the ignored-tests check",
     (NIX, "nix", "Install Nix 2.36.0 with a SHA-256 check"): "setup: installs Nix for the nix-sandbox-tests check",
     (PAGES, "build", "Install the Rust toolchain from rust-toolchain.toml and the wasm32 target"): _RUST + " and the wasm32 target",
     (PAGES, "build", "Build the WebAssembly module with the PDF feature"): "build: the pages gate checks the module",
@@ -151,6 +172,8 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (VALIDATE, "validate", "Build the weavon binary"): "build: the program that converts the validation corpus",
     (VALIDATE, "validate", "Convert the validation corpus"): "build: writes the outputs and the manifest that the validate gate checks; a failed conversion is a record of the manifest",
     (CI_RETRY, "retry", "Re-run the jobs that no hosted runner took"): "retry: re-runs a CI run whose only failures are jobs that no hosted runner took; the CI run decides the verdict",
+    (GUARD, "guard", "Remove a lure from a new author"): "moderate: deletes or hides a comment that asks readers to run a remote script; it decides nothing about the product",
+    (GUARD, "sweep", "Remove lures from the newest review comments"): "moderate: does the same for review comments on pull requests from forks",
 }
 
 
@@ -261,7 +284,7 @@ def audit_gate_steps(
         for token, unconditional in required.items():
             if f" {token} " in call:
                 found.add(token)
-                if unconditional and "if" in job:
+                if unconditional and "if" in job and not rust_filter(rel, step.job, job):
                     problems.append(f"{step.label}: the job of the required gate call {token!r} must not have `if:`")
     for token in required:
         if token not in found:
@@ -269,7 +292,7 @@ def audit_gate_steps(
 
 
 def audit_run_steps(rel: str, steps: list[Step], problems: list[str]) -> None:
-    """Each `run:` step is a gate call or a listed non-check step (setup, build, package, publish, retry)."""
+    """Each `run:` step is a gate call or a listed non-check step (setup, build, package, publish, retry, moderate)."""
     for step in steps:
         if "run" not in step.data or is_gate_step(step):
             continue
@@ -320,33 +343,12 @@ def tool_pins(root: Path, action: str, expected: Callable[[list[str]], str]) -> 
     return problems
 
 
-# The job that each macOS job of a workflow must wait for. The macOS queue is
-# the slowest resource of CI, so a macOS job starts only after the fast Linux
-# job passes on the same commit (docs/CONTRIBUTING.md).
-MACOS_NEEDS = {".github/workflows/ci.yml": "check"}
-
-
 def runs_on(job: dict, system: str) -> bool:
     labels = [str(job.get("runs-on", ""))]
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     for value in matrix.values() if isinstance(matrix, dict) else ():
         labels += [str(item) for item in value] if isinstance(value, list) else [str(value)]
     return any(system in label for label in labels)
-
-
-def audit_macos_needs(rel: str, data: dict, problems: list[str]) -> None:
-    gate_job = MACOS_NEEDS.get(rel)
-    if gate_job is None:
-        return
-    for job_id, job in data["jobs"].items():
-        if job_id == gate_job or not isinstance(job, dict) or not runs_on(job, "macos"):
-            continue
-        needs = job.get("needs")
-        needs = [needs] if isinstance(needs, str) else needs or []
-        if gate_job not in needs:
-            problems.append(f"{rel} job {job_id!r}: a macOS job must have `needs: [{gate_job}]`")
-        if "if" in job:
-            problems.append(f"{rel} job {job_id!r}: a macOS job must not have `if:`, so each commit gets a macOS result")
 
 
 # A POSIX variable such as $TARGET or ${TARGET}. A `${{ }}` expression and a
@@ -391,6 +393,103 @@ def audit_job_timeouts(rel: str, data: dict, problems: list[str]) -> None:
             )
 
 
+# A full commit SHA. A tag or a branch can move to code that nobody reviewed.
+PINNED_REF = re.compile(r"^[0-9a-f]{40}$")
+# The only expression that a `run:` script may contain. Each other value, for
+# example the title of an issue or the name of a branch, goes through `env:`, so
+# the shell reads it as data and never as a command.
+RUN_EXPRESSION = re.compile(r"^matrix\.[\w-]+$")
+# A manual run can check out a ref that the user chooses, but its caches go to
+# the branch of the run, usually main. A cache from a tag push stays with the tag.
+CHOSEN_REF = re.compile(r"\b(inputs|needs)\.")
+SAVE_IF = "${{ github.event_name == 'push' }}"
+
+
+def container_images(job: dict) -> list[str]:
+    """The image of `container:`, with each matrix value when the image is a matrix expression."""
+    container = job.get("container")
+    image = container.get("image") if isinstance(container, dict) else container
+    if not image:
+        return []
+    name = re.fullmatch(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", str(image))
+    if not name:
+        return [str(image)]
+    matrix = job["strategy"]["matrix"]
+    return [*matrix.get(name[1], []), *(row[name[1]] for row in matrix.get("include", []) if name[1] in row)]
+
+
+PIP_INSTALL = re.compile(r"\bpip3? install\b")
+SHELL_OPERATOR = re.compile(r"&&|\|\||[;|]")
+PACKAGE_INSTALL = re.compile(r"\bnpm\s+(install|i|ci|add)\b|\bpip3? install\b")
+
+
+def job_permissions(job: object) -> dict:
+    """The `permissions:` of a job as a mapping. A `write-all` or `read-all` string gives that access to `id-token` and `contents`."""
+    permissions = job.get("permissions") if isinstance(job, dict) else None
+    if isinstance(permissions, str):
+        return dict.fromkeys(("id-token", "contents"), permissions.removesuffix("-all"))
+    return permissions if isinstance(permissions, dict) else {}
+
+
+def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
+    permissions = data.get("permissions")
+    if not isinstance(permissions, dict) or any(access == "write" for access in permissions.values()):
+        problems.append(f"{rel}: set a top-level `permissions:` mapping with no write access, and give write access to one job")
+    if "pull_request_target" in triggers(data):
+        problems.append(f"{rel}: do not use `pull_request_target`, which gives a pull request from a fork a write token")
+    for job_id, job in data["jobs"].items():
+        for image in container_images(job) if isinstance(job, dict) else []:
+            if not re.search(r"@sha256:[0-9a-f]{64}$", image):
+                problems.append(f"{rel} job {job_id!r}: pin the container {image!r} to a sha256 digest")
+    uses = [(f"{rel} job {job_id!r}", job.get("uses")) for job_id, job in data["jobs"].items() if isinstance(job, dict)]
+    uses += [(step.label, step.data.get("uses")) for step in steps]
+    for label, action in uses:
+        if isinstance(action, str) and not action.startswith("./") and not PINNED_REF.match(action.rpartition("@")[2]):
+            problems.append(f"{label}: pin {action!r} to a full commit SHA")
+    chosen_ref_jobs: set[str] = set()
+    for step in steps:
+        if str(step.data.get("uses", "")).startswith("actions/checkout@"):
+            options = step.data.get("with") or {}
+            if options.get("persist-credentials") != "false":
+                problems.append(f"{step.label}: set `persist-credentials: false` so later steps cannot read the token")
+            if "repository" in options and not PINNED_REF.match(options.get("ref", "")):
+                problems.append(f"{step.label}: pin the repository {options['repository']!r} to a full commit SHA")
+            if CHOSEN_REF.search(options.get("ref", "")):
+                chosen_ref_jobs.add(step.job)
+        run = step.data.get("run")
+        for command in run_commands(run) if isinstance(run, str) else []:
+            if any(PIP_INSTALL.search(part) and "--require-hashes" not in part for part in SHELL_OPERATOR.split(command)):
+                problems.append(f"{step.label}: install Python packages with `pip install --require-hashes -r FILE`")
+            if re.search(r"(^|[\s;&|(])(npx|npm\s+(exec|x))\s", command):
+                problems.append(f"{step.label}: install npm programs with `npm ci` from a lockfile, not with npx or npm exec")
+        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", run if isinstance(run, str) else ""):
+            if not RUN_EXPRESSION.match(expression):
+                problems.append(f"{step.label}: pass ${{{{ {expression} }}}} through `env:`, not inside `run:`")
+        if (rel == PUBLISH or step.job in chosen_ref_jobs) and str(step.data.get("uses", "")).startswith("Swatinem/rust-cache@"):
+            if (step.data.get("with") or {}).get("save-if") != SAVE_IF:
+                problems.append(f"{step.label}: set `save-if: {SAVE_IF}` so a manual run cannot save the cache")
+
+
+def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
+    if rel != PUBLISH:
+        return
+    for job_id, job in data["jobs"].items():
+        permissions = job_permissions(job)
+        if permissions.get("id-token") != "write":
+            continue
+        if any(access == "write" for scope, access in permissions.items() if scope != "id-token"):
+            problems.append(f"{rel} job {job_id!r}: a job with `id-token: write` must have no other write access")
+        for step in (step for step in steps if step.job == job_id):
+            if str(step.data.get("uses", "")).startswith("actions/checkout@") or is_gate_step(step):
+                problems.append(
+                    f"{step.label}: a job with `id-token: write` must not check out or build the repository; "
+                    "download the package that an earlier job checked"
+                )
+            run = step.data.get("run")
+            if isinstance(run, str) and any(PACKAGE_INSTALL.search(command) for command in run_commands(run)):
+                problems.append(f"{step.label}: a job with `id-token: write` must not install packages; use the tools of the runner image")
+
+
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:
     problems: list[str] = []
     data = load(root / rel, rel, problems)
@@ -398,9 +497,10 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
         return problems
     steps = steps_of(rel, data, problems)
     audit_concurrency(rel, data, problems)
-    audit_macos_needs(rel, data, problems)
     audit_job_timeouts(rel, data, problems)
     audit_gate_steps(rel, data, steps, required, problems)
     audit_run_steps(rel, steps, problems)
     audit_windows_shell(data, steps, problems)
+    audit_supply_chain(rel, data, steps, problems)
+    audit_id_token_jobs(rel, data, steps, problems)
     return problems

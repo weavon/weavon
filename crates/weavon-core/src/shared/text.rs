@@ -1,6 +1,6 @@
 //! The plain text of a document tree, as the Pandoc function `stringify` gives it.
 //!
-//! The rules come from the oracle (`pandoc.utils.stringify` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->):
+//! The rules come from the oracle (`pandoc.utils.stringify` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->):
 //!
 //! - `Str`, `Code` and `Math` give their text.
 //! - `Space`, `SoftBreak` and `LineBreak` give one space.
@@ -30,31 +30,44 @@ use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue, QuoteType, Row
 /// `IIIII`, `IVI`, `XCXX` and `LXL` are numerals, `ID`, `IC`, `VV` and `IIV`
 /// are not).
 pub fn parse_roman_numeral(s: &str) -> Option<u64> {
-    const PARTS: [(&[u8], u64, bool); 13] = [
-        (b"M", 1000, true),
-        (b"CM", 900, false),
-        (b"D", 500, false),
-        (b"CD", 400, false),
-        (b"C", 100, true),
-        (b"XC", 90, false),
-        (b"L", 50, false),
-        (b"XL", 40, false),
-        (b"X", 10, true),
-        (b"IX", 9, false),
-        (b"V", 5, false),
-        (b"IV", 4, false),
-        (b"I", 1, true),
+    const PARTS: [(u8, u8, u16, bool); 13] = [
+        (b'M', 0, 1000, true),
+        (b'C', b'M', 900, false),
+        (b'D', 0, 500, false),
+        (b'C', b'D', 400, false),
+        (b'C', 0, 100, true),
+        (b'X', b'C', 90, false),
+        (b'L', 0, 50, false),
+        (b'X', b'L', 40, false),
+        (b'X', 0, 10, true),
+        (b'I', b'X', 9, false),
+        (b'V', 0, 5, false),
+        (b'I', b'V', 4, false),
+        (b'I', 0, 1, true),
     ];
-    let upper = s.to_ascii_uppercase();
-    if s.is_empty() || (s != upper && s != s.to_ascii_lowercase()) {
+    let bytes = s.as_bytes();
+    if bytes.is_empty()
+        || !(bytes.iter().all(u8::is_ascii_uppercase) || bytes.iter().all(u8::is_ascii_lowercase))
+    {
         return None;
     }
-    let mut rest = upper.as_bytes();
+    let mut rest = bytes;
     let mut total: u64 = 0;
-    for (part, value, repeats) in PARTS {
-        while let Some(after) = rest.strip_prefix(part) {
-            rest = after;
-            total = total.saturating_add(value);
+    for (first, second, value, repeats) in PARTS {
+        loop {
+            let matched = if second == 0 {
+                rest.first()
+                    .is_some_and(|b| b.to_ascii_uppercase() == first)
+            } else {
+                rest.len() >= 2
+                    && rest[0].to_ascii_uppercase() == first
+                    && rest[1].to_ascii_uppercase() == second
+            };
+            if !matched {
+                break;
+            }
+            rest = &rest[if second == 0 { 1 } else { 2 }..];
+            total = total.saturating_add(u64::from(value));
             if !repeats {
                 break;
             }
@@ -83,9 +96,15 @@ pub fn read_as_int(text: &str) -> Option<i64> {
     })
 }
 
+/// Returns `true` when `text` contains the ASCII character `byte`. On a long
+/// text, `memchr` is faster than `str::contains`.
+pub fn has_byte(text: &str, byte: u8) -> bool {
+    memchr::memchr(byte, text.as_bytes()).is_some()
+}
+
 /// Returns `text` with each `\r\n` and each lone `\r` changed to `\n`.
 pub fn normalize_line_endings(text: &str) -> String {
-    if !text.contains('\r') {
+    if !has_byte(text, b'\r') {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
@@ -384,7 +403,7 @@ mod tests {
 
     use super::*;
 
-    // pandoc.utils.stringify of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // pandoc.utils.stringify of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     #[test]
     fn a_raw_html_line_break_gives_a_space() {
         let raw = |format: &str, text: &str| {
@@ -401,7 +420,7 @@ mod tests {
         assert_eq!(stringify(&raw("html", " <br>")), "ab");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown+gfm_auto_identifiers`: `[x]{.emoji data-emoji=foo}` gives `foo`,
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown+gfm_auto_identifiers`: `[x]{.emoji data-emoji=foo}` gives `foo`,
     // and a second class or attribute keeps the text `x`.
     #[test]
     fn only_an_exact_emoji_span_gives_its_alias() {

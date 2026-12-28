@@ -1,8 +1,8 @@
 mod decode;
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::analyze::Analyzer;
 use crate::builder::{AnalyzedDoc, FieldTf, IndexBuilder, StoredBlock, StoredEntity, UpdateStats};
@@ -37,6 +37,7 @@ pub(crate) struct DocRow {
     pub(crate) stamp: FileStamp,
     pub(crate) format: Str,
     pub(crate) title: Str,
+    pub(crate) ids: Str,
     pub(crate) tokens: u32,
     pub(crate) blocks: Range<u32>,
 }
@@ -209,7 +210,7 @@ impl CorpusIndex {
         query: &Query<'_>,
         interrupt: &Interrupt,
     ) -> Result<Vec<SearchHit<'_>>, IndexError> {
-        search(self, query, interrupt)
+        Ok(search(self, query, interrupt)?)
     }
 
     /// Finds the entities of `kind` whose key equals, or starts with, the
@@ -288,7 +289,7 @@ impl CorpusIndex {
         Postings {
             reader: ByteReader::new(bytes, "postings"),
             left: term.df,
-            doc: None,
+            doc: 0,
         }
     }
 
@@ -297,38 +298,40 @@ impl CorpusIndex {
         &self.tables.blocks[range.start as usize..range.end as usize]
     }
 
-    fn analyzed_docs(&self) -> BTreeMap<DocPath, AnalyzedDoc> {
+    fn analyzed_docs(&self) -> Vec<(DocPath, AnalyzedDoc)> {
         let tables = &self.tables;
-        let mut docs: Vec<AnalyzedDoc> = tables
-            .docs
-            .iter()
-            .map(|row| AnalyzedDoc {
+        let mut docs: Vec<(DocPath, AnalyzedDoc)> = Vec::with_capacity(tables.docs.len());
+        for row in &tables.docs {
+            let mut blocks = Vec::with_capacity(row.blocks.len());
+            for block in &tables.blocks[row.blocks.start as usize..row.blocks.end as usize] {
+                blocks.push(StoredBlock {
+                    kind: block.kind,
+                    locator: block.locator.get(&tables.strings).to_owned(),
+                    text: block.text.get(&tables.text).to_owned(),
+                    source_span: block.source_span.clone(),
+                });
+            }
+            let doc = AnalyzedDoc {
                 stamp: row.stamp,
                 content_hash: row.content_hash,
                 format: row.format.get(&tables.strings).to_owned(),
                 title: row.title.get(&tables.strings).to_owned(),
-                blocks: tables.blocks[row.blocks.start as usize..row.blocks.end as usize]
-                    .iter()
-                    .map(|block| StoredBlock {
-                        kind: block.kind,
-                        locator: block.locator.get(&tables.strings).to_owned(),
-                        text: block.text.get(&tables.text).to_owned(),
-                        source_span: block.source_span.clone(),
-                    })
-                    .collect(),
+                ids: row.ids.get(&tables.strings).to_owned(),
+                blocks,
                 terms: Vec::new(),
                 tokens: row.tokens,
                 entities: Vec::new(),
-            })
-            .collect();
+            };
+            docs.push((row.path.clone(), doc));
+        }
         for term in &tables.terms {
-            let text: Box<str> = term.text.get(&tables.term_text).into();
+            let text: Arc<str> = term.text.get(&tables.term_text).into();
             for (doc, tf) in self.postings(term) {
-                docs[doc as usize].terms.push((text.clone(), tf));
+                docs[doc as usize].1.terms.push((Arc::clone(&text), tf));
             }
         }
         for row in &tables.entities {
-            docs[row.doc as usize].entities.push(StoredEntity {
+            docs[row.doc as usize].1.entities.push(StoredEntity {
                 block: row.block,
                 entity: Entity {
                     kind: row.kind,
@@ -338,12 +341,7 @@ impl CorpusIndex {
                 },
             });
         }
-        tables
-            .docs
-            .iter()
-            .zip(docs)
-            .map(|(row, doc)| (row.path.clone(), doc))
-            .collect()
+        docs
     }
 }
 
@@ -360,7 +358,7 @@ impl std::fmt::Debug for CorpusIndex {
 pub(crate) struct Postings<'a> {
     reader: ByteReader<'a>,
     left: u32,
-    doc: Option<u32>,
+    doc: u32,
 }
 
 impl Iterator for Postings<'_> {
@@ -371,9 +369,7 @@ impl Iterator for Postings<'_> {
             return None;
         }
         self.left -= 1;
-        let delta = self.reader.varint_u32().ok()?;
-        let doc = self.doc.map_or(delta, |previous| previous + delta);
-        self.doc = Some(doc);
+        self.doc += self.reader.varint_u32().ok()?;
         let mask = self.reader.u8().ok()?;
         let mut tf = FieldTf::default();
         for kind in BlockKind::ALL {
@@ -381,7 +377,7 @@ impl Iterator for Postings<'_> {
                 tf[kind] = self.reader.varint_u32().ok()?;
             }
         }
-        Some((doc, tf))
+        Some((self.doc, tf))
     }
 }
 
@@ -416,12 +412,13 @@ impl<'a> DocumentInfo<'a> {
         self.row.tokens
     }
 
-    /// Returns the format, the title and the blocks, for the functions that
+    /// Returns the format, the title, the identifiers and the blocks, for the functions that
     /// read one document, such as [`read_within`](crate::read_within).
     pub fn text(&self) -> DocumentText {
         DocumentText {
             format: self.format().to_owned(),
             title: self.title().to_owned(),
+            ids: self.row.ids.get(&self.index.tables.strings).to_owned(),
             blocks: self
                 .blocks()
                 .map(|(kind, locator, text, source_span)| TextBlock {

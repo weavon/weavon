@@ -47,8 +47,8 @@ NOREPLY_EMAIL_RE = re.compile(
 # Full AI tool/model names only (never bare first names like "Claude" or "Devin").
 AI_FULL_TOOL_NAME_RE = re.compile(
     r"^(?:"
-    r"claude\s+(?:code|opus|sonnet|haiku|fable|\d)(?:[\s.-][\w.-]+)*|"
-    r"gemini\s+(?:cli|code(?:\s+assist)?|pro|flash|neon|\d)(?:[\s.-][\w.-]+)*|"
+    r"claude\s+(?:code|opus|sonnet|haiku|fable|\d)(?:[\s.-][\w.-]+(?:\s[\w.-]+)*)?|"
+    r"gemini\s+(?:cli|code(?:\s+assist)?|pro|flash|neon|\d)(?:[\s.-][\w.-]+(?:\s[\w.-]+)*)?|"
     r"(?:openai\s+codex|codex\s+cli)|"
     r"chatgpt|"
     r"gpt[- ]\d[\w.-]*|"

@@ -1,88 +1,91 @@
 use crate::CrateResult as Result;
-use std::borrow::Cow;
-use std::iter::Peekable;
-use std::slice::Iter;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target, Text};
-use weavon_core::shared::stringify;
+use weavon_core::shared::{Dimension, Unit, stringify};
 use weavon_core::{LogMessage, WrapOption};
-use weavon_layout::{Doc, after_break, cr, literal, space};
 
-use super::{Format, Lead, Renderer, protect, render_parts};
+use super::{Format, Renderer};
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum InlineContext {
+    Normal,
+    SingleLine,
+    Toc,
+}
+
+/// A style inside the same style turns it off.
 #[derive(Clone, Copy)]
 pub(super) struct Font(u8);
 
 impl Font {
     pub(super) const ROMAN: Self = Self(0);
     pub(super) const BOLD: Self = Self(1);
-    pub(super) const ITALIC: Self = Self(2);
-    pub(super) const CODE: Self = Self(4);
-
-    fn with(self, style: Self) -> Self {
-        Self(self.0 | style.0)
-    }
-
-    fn name(self) -> &'static str {
-        ["R", "B", "I", "BI", "CR", "CB", "CI", "CBI"][usize::from(self.0)]
-    }
-
-    fn switch(self) -> Doc {
-        literal(weavon_data::concat3("\\f[", self.name(), "]"))
-    }
+    const ITALIC: Self = Self(2);
+    const CODE: Self = Self(4);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LineBreakMode {
-    Normal,
-    Space,
-    Drop,
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Breaks {
+    Sentences,
+    Lines,
+    /// The outer list has none. A list in it keeps its hard breaks.
+    None,
 }
 
-impl<'doc> Renderer<'_, 'doc> {
-    pub(super) fn meta_inlines(&mut self, text: &'doc [Inline], level: usize) -> Result<Doc> {
-        let mut parts = Vec::new();
-        let mut text = text;
-        if self.format == Format::Man
-            && let [Inline::Space | Inline::SoftBreak, tail @ ..] = text
-            && tail.iter().any(|next| !renders_empty(next, Format::Man))
-        {
-            parts.extend([after_break("\\"), literal(" ")]);
-            text = tail;
+impl Renderer<'_> {
+    fn string(&mut self, text: &str) {
+        if text.bytes().all(plain) && !text.starts_with('.') && !text.starts_with("T}") {
+            self.out.text_sized(text, text.len());
+            self.in_line = true;
+            return;
         }
-        self.inlines_mode(
-            text,
-            Font::ROMAN,
-            level,
-            false,
-            false,
-            LineBreakMode::Normal,
-            &mut parts,
-        )?;
-        Ok(weavon_layout::hcat(parts))
+        let mut escaped = std::mem::take(&mut self.scratch);
+        escaped.clear();
+        self.escape_into(text, &mut escaped);
+        self.guarded(&escaped);
+        self.scratch = escaped;
     }
 
-    pub(super) fn meta_string(&self, text: &str) -> Doc {
-        let escaped = literal(self.escape(text).replace("\n.", "\n\\&."));
-        if text.starts_with('.') {
-            weavon_layout::hcat([after_break("\\&"), escaped])
+    /// Writes escaped text in which no line starts a request.
+    fn guarded(&mut self, escaped: &str) {
+        if escaped.starts_with('.') || escaped.starts_with("T}") {
+            self.at_line_start("\\&");
+        }
+        if escaped.contains("\n.") {
+            self.put(&escaped.replace("\n.", "\n\\&."));
         } else {
-            escaped
+            self.put(escaped);
         }
     }
 
-    pub(super) fn escape<'t>(&self, text: &'t str) -> Cow<'t, str> {
-        let Some(start) = text.find(|ch| self.escaped(ch).is_some()) else {
-            return Cow::Borrowed(text);
-        };
+    pub(super) fn escape(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..start]);
-        for ch in text[start..].chars() {
-            match self.escaped(ch) {
-                Some(escaped) => out.push_str(escaped),
-                None => out.push(ch),
+        self.escape_into(text, &mut out);
+        out
+    }
+
+    pub(super) fn escape_into(&self, text: &str, out: &mut String) {
+        let mut copied = 0;
+        for (pos, byte) in text.bytes().enumerate() {
+            if plain(byte) || (0x80..0xc0).contains(&byte) {
+                continue;
             }
+            let (clean, tail) = (text.at(copied..pos), text.at(pos..));
+            let Some(ch) = tail.chars().next() else {
+                continue;
+            };
+            if let Some(escaped) = self.escaped(ch) {
+                out.push_str(clean);
+                out.push_str(escaped);
+            } else if self.options.prefer_ascii && !ch.is_ascii() {
+                out.push_str(clean);
+                super::glyphs::escape_glyph(ch, out);
+            } else {
+                continue;
+            }
+            copied = pos + ch.len_utf8();
         }
-        Cow::Owned(out)
+        out.push_str(text.at(copied..));
     }
 
     fn escaped(&self, ch: char) -> Option<&'static str> {
@@ -102,469 +105,354 @@ impl<'doc> Renderer<'_, 'doc> {
             '^' => "\\(ha",
             '\u{a0}' => "\\ ",
             '-' if self.format == Format::Man => "\\-",
-            'ä' if self.options.prefer_ascii => "\\(:a",
-            'é' if self.options.prefer_ascii => "\\('e",
-            'ı' if self.options.prefer_ascii => "\\(.i",
-            'å' if self.options.prefer_ascii => "\\(oa",
-            'ö' if self.options.prefer_ascii => "\\(:o",
-            'ü' if self.options.prefer_ascii => "\\(:u",
-            'ß' if self.options.prefer_ascii => "\\(ss",
-            'α' if self.options.prefer_ascii => "\\(*a",
             '@' => "\\(at",
             _ => return None,
         })
     }
 
-    pub(super) fn paragraph(&mut self, text: &'doc [Inline], level: usize) -> Result<String> {
-        self.render_inlines(text, Font::ROMAN, level, true)
+    pub(super) fn text(&mut self, text: &[Inline], breaks: Breaks) -> Result<()> {
+        let outer = std::mem::replace(&mut self.breaks, breaks);
+        self.sentence_end = false;
+        self.inline_list(text, breaks == Breaks::None)?;
+        self.flush_notes()?;
+        self.breaks = outer;
+        Ok(())
     }
 
-    pub(super) fn render_inlines(
-        &mut self,
-        text: &'doc [Inline],
-        font: Font,
-        level: usize,
-        wrap: bool,
-    ) -> Result<String> {
-        self.render_inlines_mode(text, font, level, wrap, wrap, false, LineBreakMode::Normal)
+    pub(super) fn flush_notes(&mut self) -> Result<()> {
+        if self.waiting_notes.is_empty() {
+            return Ok(());
+        }
+        let notes = std::mem::take(&mut self.waiting_notes);
+        for note in notes {
+            self.cr();
+            let start = self.out.mark();
+            self.put(".FS");
+            if let Some((first, rest)) = note.split_first() {
+                self.below(start, |out| out.bare_block(first))?;
+                self.blocks(rest, start)?;
+            }
+            self.line(start, ".FE");
+            self.cr();
+        }
+        self.sentence_end = false;
+        Ok(())
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the inlines, the font, the wrap and break modes are separate inputs"
-    )]
-    pub(super) fn render_inlines_mode(
-        &mut self,
-        text: &'doc [Inline],
-        font: Font,
-        level: usize,
-        wrap: bool,
-        line_start: bool,
-        keep_edges: bool,
-        breaks: LineBreakMode,
-    ) -> Result<String> {
-        let mut parts = Vec::new();
-        self.inlines_mode(text, font, level, wrap, line_start, breaks, &mut parts)?;
-        let parts = if keep_edges {
-            parts.into_iter().map(weavon_layout::nowrap).collect()
-        } else {
-            parts
-        };
-        Ok(render_parts(parts, if wrap { self.width() } else { None }))
+    fn inlines(&mut self, text: &[Inline]) -> Result<()> {
+        self.inline_list(text, false)
     }
 
-    fn inlines(
-        &mut self,
-        text: &'doc [Inline],
-        font: Font,
-        level: usize,
-        wrap: bool,
-        out: &mut Vec<Doc>,
-    ) -> Result<()> {
-        self.inlines_mode(text, font, level, wrap, wrap, LineBreakMode::Normal, out)
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the inlines, the font, the wrap and break modes and the output are separate inputs"
-    )]
-    fn inlines_mode(
-        &mut self,
-        text: &'doc [Inline],
-        font: Font,
-        level: usize,
-        wrap: bool,
-        line_start: bool,
-        breaks: LineBreakMode,
-        out: &mut Vec<Doc>,
-    ) -> Result<()> {
-        self.check_depth(level)?;
-        let mut after_link = false;
-        let mut after_display = false;
-        let mut terminal: Option<&str> = None;
-        let mut iter = text.iter().peekable();
-        while let Some(inline) = iter.next() {
-            let suffix = after_link;
-            let display = after_display;
-            after_link = false;
-            after_display = false;
+    fn inline_list(&mut self, text: &[Inline], flat: bool) -> Result<()> {
+        self.enter()?;
+        let man = self.format == Format::Man;
+        for inline in text {
             match inline {
+                Inline::Str(text) if text.is_empty() => {}
                 Inline::Str(text) => {
-                    if display {
-                        out.push(space());
-                    }
-                    if self.format == Format::Ms && suffix {
-                        out.push(literal("\\&"));
-                    }
-                    if text.starts_with('.') && !(self.format == Format::Ms && suffix) {
-                        out.push(after_break("\\&"));
-                    }
-                    let escaped = if self.small_caps {
-                        Cow::Owned(self.small_caps_text(text))
+                    self.sentence_end = ends_sentence(text);
+                    if self.small_caps {
+                        let text = self.small_caps_text(text);
+                        self.guarded(&text);
                     } else {
-                        self.escape(text)
-                    };
-                    out.push(literal(escaped));
-                    terminal = Some(text);
-                    continue;
-                }
-                Inline::Space | Inline::SoftBreak => {
-                    if suffix {
-                        out.push(literal(if self.format == Format::Man {
-                            "\\ "
-                        } else {
-                            "\\& "
-                        }));
-                    } else if display {
-                        if self.format == Format::Man {
-                            out.push(literal(" "));
-                        }
-                    } else if self.format == Format::Ms
-                        && self.options.wrap_text == WrapOption::WrapPreserve
-                        && matches!(inline, Inline::SoftBreak)
-                        || wrap && !self.csl_entry && terminal.is_some_and(sentence)
-                    {
-                        out.push(cr());
-                    } else if self.format == Format::Man
-                        && line_start
-                        && out.is_empty()
-                        && iter.clone().any(|next| !renders_empty(next, Format::Man))
-                    {
-                        out.push(literal("\\ "));
-                    } else if self.format == Format::Man
-                        && matches!(
-                            iter.peek(),
-                            Some(next)
-                                if matches!(next, Inline::Space | Inline::SoftBreak)
-                                    || renders_empty(next, Format::Man)
-                        )
-                        && iter.clone().any(|next| !renders_empty(next, Format::Man))
-                    {
-                        out.push(literal(" "));
-                    } else {
-                        out.push(space());
+                        self.string(text);
                     }
                 }
-                Inline::LineBreak => match breaks {
-                    LineBreakMode::Drop => {}
-                    LineBreakMode::Space => out.push(literal(" ")),
-                    LineBreakMode::Normal => {
-                        if self.format == Format::Man && !line_start && out.is_empty() {
-                            out.extend([literal("\n"), literal(self.hard_break()), cr()]);
-                        } else {
-                            out.extend([cr(), literal(self.hard_break()), cr()]);
+                Inline::LineBreak if !flat => {
+                    self.sentence_end = false;
+                    self.cr();
+                    self.put(".br");
+                    self.cr();
+                }
+                Inline::Space | Inline::SoftBreak | Inline::LineBreak => {
+                    if !self.waiting_notes.is_empty() {
+                        self.flush_notes()?;
+                    } else if self.breaks == Breaks::Sentences && self.sentence_end
+                        || !(man || flat)
+                            && self.options.wrap_text == WrapOption::WrapPreserve
+                            && matches!(inline, Inline::SoftBreak)
+                    {
+                        self.cr();
+                    } else {
+                        if man {
+                            self.at_line_start("\\");
                         }
+                        self.space();
                     }
-                },
+                    self.sentence_end = false;
+                }
                 Inline::Emph(value) | Inline::Underline(value) => {
-                    self.with_font(value, font, Font::ITALIC, level, wrap, out)?;
+                    self.styled(Font::ITALIC, value)?;
                 }
-                Inline::Strong(value) => {
-                    self.with_font(value, font, Font::BOLD, level, wrap, out)?
-                }
+                Inline::Strong(value) => self.styled(Font::BOLD, value)?,
                 Inline::Code(b) => {
                     let (attr, value) = &**b;
-                    let code = (self.format == Format::Ms)
-                        .then(|| self.highlighted(attr, value))
-                        .flatten()
-                        .map_or_else(|| self.escape(value), Cow::Owned);
-                    out.extend([font.with(Font::CODE).switch(), literal(code), font.switch()]);
-                }
-                Inline::SmallCaps(value) if self.format == Format::Ms => {
-                    let was_small_caps = std::mem::replace(&mut self.small_caps, true);
-                    let result = self.inlines(value, font, level + 1, wrap, out);
-                    self.small_caps = was_small_caps;
-                    result?;
+                    let code = (!man).then(|| self.highlighted(attr, value)).flatten();
+                    self.switch(Font::CODE);
+                    match code {
+                        Some(code) => self.guarded(&code),
+                        None => self.string(value),
+                    }
+                    self.switch(Font::CODE);
                 }
                 Inline::SmallCaps(value) => {
-                    self.inlines(value, font, level + 1, wrap, out)?;
+                    let outer = self.small_caps;
+                    self.small_caps = !man && !outer;
+                    self.inlines(value)?;
+                    self.small_caps = outer;
                 }
-                Inline::Span(b) => {
-                    let (_, value) = &**b;
-                    self.inlines(value, font, level + 1, wrap, out)?;
+                Inline::Span(b) => self.inlines(&b.1)?,
+                Inline::Cite(b) => self.inlines(&b.1)?,
+                Inline::Quoted(QuoteType::SingleQuote, value) => {
+                    self.wrapped("`", value, "'")?;
                 }
-                Inline::Cite(b) => {
-                    let (_, value) = &**b;
-                    self.inlines(value, font, level + 1, wrap, out)?;
-                }
-                Inline::Quoted(quote, value) => {
-                    let (open, close) = if *quote == QuoteType::SingleQuote {
-                        ("`", "'")
-                    } else {
-                        ("\\(lq", "\\(rq")
-                    };
-                    out.push(literal(open));
-                    self.inlines(value, font, level + 1, wrap, out)?;
-                    out.push(literal(close));
+                Inline::Quoted(QuoteType::DoubleQuote, value) => {
+                    self.wrapped("\\(lq", value, "\\(rq")?;
                 }
                 Inline::Strikeout(value) => {
-                    let (open, close) = if self.format == Format::Man {
-                        ("[STRIKEOUT:", "]")
+                    if man {
+                        self.wrapped("[STRIKEOUT:", value, "]")?;
                     } else {
-                        ("\\m[strikecolor]", "\\m[]")
-                    };
-                    out.push(literal(open));
-                    self.inlines(value, font, level + 1, wrap, out)?;
-                    out.push(literal(close));
+                        self.wrapped("\\m[strikecolor]", value, "\\m[]")?;
+                    }
                 }
-                Inline::Superscript(value) | Inline::Subscript(value) => {
-                    let (open, close) =
-                        script(self.format, matches!(inline, Inline::Superscript(_)));
-                    out.push(literal(open));
-                    self.inlines(value, font, level + 1, wrap, out)?;
-                    out.push(literal(close));
-                }
-                Inline::Math(kind, tex) => after_display = self.math(*kind, tex, font, out)?,
+                Inline::Superscript(value) if man => self.wrapped("^", value, "^")?,
+                Inline::Superscript(value) => self.wrapped("\\*{", value, "\\*}")?,
+                Inline::Subscript(value) if man => self.wrapped("~", value, "~")?,
+                Inline::Subscript(value) => self.wrapped("\\*<", value, "\\*>")?,
+                Inline::Math(kind, tex) => self.math(*kind, tex)?,
                 Inline::RawInline(b) => {
-                    let (format, value) = &**b;
-                    if format == self.format.name() {
-                        out.push(literal(value));
+                    if b.0 == self.format.name() {
+                        self.mark(&b.1);
                     }
                 }
-                Inline::Link(b) => after_link = self.link(b, font, level, wrap, out)?,
-                Inline::Image(b) => self.image(b, font, level, &mut iter, out)?,
-                Inline::Note(blocks) => self.note(blocks, level, &mut iter, out)?,
-            }
-            if suffix
-                && !matches!(inline, Inline::Space | Inline::SoftBreak | Inline::Str(_))
-                && self.format == Format::Ms
-                && !after_link
-            {
-                out.push(literal("\\&"));
-            }
-            terminal = None;
-        }
-        if after_link && self.format == Format::Ms {
-            out.push(literal("\\&"));
-        }
-        Ok(())
-    }
-
-    fn math(&mut self, kind: MathType, tex: &Text, font: Font, out: &mut Vec<Doc>) -> Result<bool> {
-        if self.format == Format::Ms {
-            match weavon_math::to_eqn(kind, tex, self.limit) {
-                Ok(eq) if kind == MathType::DisplayMath => {
-                    out.extend([
-                        cr(),
-                        literal(weavon_data::concat3(".EQ\n", &eq, "\n.EN")),
-                        cr(),
-                    ]);
-                    return Ok(true);
-                }
-                Ok(eq) => {
-                    self.inline_math = true;
-                    out.push(literal(weavon_data::concat3("@", &eq, "@")));
-                }
-                Err(err) => {
-                    self.ctx.report(LogMessage::CouldNotConvertTexMath(
-                        tex.clone(),
-                        err.detail(tex).into(),
-                    ));
-                    if kind == MathType::DisplayMath {
-                        let tex = self
-                            .escape(&weavon_data::concat3("$$", tex, "$$"))
-                            .into_owned();
-                        out.extend([
-                            cr(),
-                            literal(weavon_data::concat3(".RS 3\n", &tex, "\n.RE")),
-                        ]);
-                    } else {
-                        out.push(literal(self.escape(&weavon_data::concat3("$", tex, "$"))));
+                Inline::Link(b) => self.link(b)?,
+                Inline::Image(b) => self.image(b)?,
+                Inline::Note(blocks) => {
+                    if self.inline_context == InlineContext::Toc {
+                        continue;
                     }
-                }
-            }
-        } else {
-            let eq = match weavon_math::to_inlines(kind, tex, self.limit) {
-                Ok(eq) => simple_math(self, &eq, font),
-                Err(err) => {
-                    self.ctx.report(LogMessage::CouldNotConvertTexMath(
-                        tex.clone(),
-                        err.detail(tex).into(),
-                    ));
-                    let delimiter = if kind == MathType::DisplayMath {
-                        "$$"
+                    self.check_nesting(blocks)?;
+                    let notes = if man {
+                        &mut self.notes
                     } else {
-                        "$"
+                        &mut self.waiting_notes
                     };
-                    self.escape(&weavon_data::concat3(delimiter, tex, delimiter))
-                        .into_owned()
+                    notes.push(blocks.clone());
+                    let number = weavon_data::wrap_u64("[", self.notes.len() as u64, "]");
+                    self.mark(if man { &number } else { "\\**" });
                 }
-            };
-            if kind == MathType::DisplayMath {
-                let start = if eq.starts_with('.') {
-                    ".RS\n\\&"
+            }
+        }
+        self.level -= 1;
+        Ok(())
+    }
+
+    fn mark(&mut self, text: &str) {
+        self.sentence_end = ends_sentence(text);
+        self.put(text);
+    }
+
+    fn wrapped(&mut self, open: &str, value: &[Inline], close: &str) -> Result<()> {
+        self.mark(open);
+        self.inlines(value)?;
+        self.mark(close);
+        Ok(())
+    }
+
+    fn styled(&mut self, style: Font, value: &[Inline]) -> Result<()> {
+        self.switch(style);
+        self.inlines(value)?;
+        self.switch(style);
+        Ok(())
+    }
+
+    pub(super) fn switch(&mut self, style: Font) {
+        self.font.0 ^= style.0;
+        let names = [
+            "\\f[R]", "\\f[B]", "\\f[I]", "\\f[BI]", "\\f[CR]", "\\f[CB]", "\\f[CI]", "\\f[CBI]",
+        ];
+        self.mark(names[usize::from(self.font.0 | self.heading_font.0)]);
+    }
+
+    fn math(&mut self, kind: MathType, tex: &Text) -> Result<()> {
+        let kind = if self.inline_context == InlineContext::Normal {
+            kind
+        } else {
+            MathType::InlineMath
+        };
+        let display = kind == MathType::DisplayMath;
+        let man = self.format == Format::Man;
+        let converted = if man {
+            weavon_math::to_inlines(kind, tex, self.limit).map(Equation::Inlines)
+        } else {
+            weavon_math::to_eqn(kind, tex, self.limit).map(|eq| {
+                self.inline_math |= !display;
+                Equation::Roff(if display {
+                    eq
                 } else {
-                    ".RS\n"
-                };
-                out.extend([cr(), literal(weavon_data::concat3(start, &eq, "\n.RE"))]);
-                return Ok(true);
-            } else {
-                if eq.starts_with('.') {
-                    out.push(after_break("\\&"));
-                }
-                out.push(literal(eq));
+                    weavon_data::concat3("@", &eq, "@")
+                })
+            })
+        };
+        let failed = converted.is_err();
+        let equation = converted.unwrap_or_else(|err| {
+            self.ctx.report(LogMessage::CouldNotConvertTexMath(
+                tex.clone(),
+                err.detail(tex).into(),
+            ));
+            let delimiter = if display { "$$" } else { "$" };
+            Equation::Roff(self.escape(&weavon_data::concat3(delimiter, tex, delimiter)))
+        });
+        let (open, close) = match (man, failed) {
+            (true, _) => (".RS", ".RE"),
+            (false, true) => (".RS 3", ".RE"),
+            (false, false) => (".EQ", ".EN"),
+        };
+        if display {
+            self.cr();
+        }
+        let start = self.out.mark();
+        if display {
+            self.put(open);
+        }
+        self.below(start, |out| match &equation {
+            Equation::Inlines(text) => out.unwrapped(text, Breaks::Lines),
+            Equation::Roff(text) => {
+                out.put(text);
+                Ok(())
+            }
+        })?;
+        self.sentence_end &= man && !display && !failed;
+        if display {
+            self.line(start, close);
+            if !man && !failed {
+                self.cr();
             }
         }
-        Ok(false)
+        Ok(())
     }
 
-    fn link(
-        &mut self,
-        link: &'doc (Attr, Vec<Inline>, Target),
-        font: Font,
-        level: usize,
-        wrap: bool,
-        out: &mut Vec<Doc>,
-    ) -> Result<bool> {
+    fn link(&mut self, link: &(Attr, Vec<Inline>, Target)) -> Result<()> {
         let (_, label, Target { url, .. }) = link;
+        if self.inline_context != InlineContext::Normal {
+            return self.inline_list(label, self.format == Format::Ms);
+        }
         if self.format == Format::Man && super::uri::is_uri(url) {
-            let (start, end, target) = man_link(url);
-            let mut request = weavon_data::concat3("\\c\n", &start, "\n");
-            if stringify(label) != target && !label.is_empty() {
-                request.push_str(&self.render_inlines(label, font, level + 1, false)?);
-                request.push('\n');
-            }
-            request.push_str(end);
-            request.push_str(" \\c");
-            out.extend([literal(request), cr()]);
-            return Ok(true);
-        } else if self.pdf {
-            let (kind, target) = url
-                .strip_prefix('#')
-                .map_or(("W", url.as_str()), |id| ("L", id));
-            let target = target.replace('@', "%40");
-            let label = self.render_inlines(label, font, level + 1, false)?;
-            out.extend([
-                literal(weavon_data::concat_slices(&[
-                    "\\c\n.pdfhref ",
-                    kind,
-                    " -D \"",
-                    &target,
-                    "\" -A \"\\c\" \\\n -- \"",
-                    &label,
-                    "\"",
-                ])),
-                cr(),
-            ]);
-            return Ok(true);
-        } else {
-            self.inlines(label, font, level + 1, wrap, out)?;
+            self.sentence_end = false;
+            self.uri_request(url, |out, target| {
+                if matches!(label.as_slice(), [Inline::Str(text)] if text == target) {
+                    return Ok(());
+                }
+                out.inlines(label)
+            })?;
+            self.sentence_end = false;
+            return Ok(());
         }
-        Ok(false)
+        if !self.pdf {
+            self.inline_list(label, self.format == Format::Ms)?;
+            return self.flush_notes();
+        }
+        let (kind, target) = url
+            .strip_prefix('#')
+            .map_or(("W", url.as_str()), |id| ("L", id));
+        self.put(&weavon_data::concat5(
+            "\\c\n.pdfhref ",
+            kind,
+            " -D \"",
+            &target.replace('@', "%40"),
+            "\" -A \"\\c\" \\\n -- \"",
+        ));
+        self.unwrapped(label, Breaks::None)?;
+        self.sentence_end = false;
+        self.put("\"");
+        self.cr();
+        self.put("\\&");
+        Ok(())
     }
 
-    fn image(
+    fn uri_request(
         &mut self,
-        image: &'doc (Attr, Vec<Inline>, Target),
-        font: Font,
-        level: usize,
-        iter: &mut Peekable<Iter<'doc, Inline>>,
-        out: &mut Vec<Doc>,
+        url: &str,
+        label: impl FnOnce(&mut Self, &str) -> Result<()>,
     ) -> Result<()> {
-        let (attr, label, Target { url: src, .. }) = image;
-        let mut text = self.render_inlines(label, font, level + 1, false)?;
-        if self.format == Format::Man {
-            if text.is_empty() {
-                text = "image".into();
+        let start = self.out.mark();
+        let (request, target, end) = match url.strip_prefix("mailto:") {
+            Some(address) => ("\\c\n.MT", address, ".ME"),
+            None => ("\\c\n.UR", url, ".UE"),
+        };
+        let gap = if target.is_empty() { "" } else { " " };
+        self.put(&weavon_data::concat3(request, gap, target));
+        self.below(start, |out| label(out, target))?;
+        self.line(start, end);
+        self.space();
+        self.put("\\c");
+        self.cr();
+        Ok(())
+    }
+
+    fn image(&mut self, image: &(Attr, Vec<Inline>, Target)) -> Result<()> {
+        let (_, label, Target { url, .. }) = image;
+        if self.inline_context != InlineContext::Normal {
+            return self.inline_list(label, self.format == Format::Ms);
+        }
+        self.sentence_end = false;
+        if self.format == Format::Ms {
+            self.cr();
+            self.put(&weavon_data::concat4(
+                "[IMAGE: ",
+                &self.escape(&stringify(label)),
+                "] \\\" ",
+                &self.picture(image),
+            ));
+            self.cr();
+            return Ok(());
+        }
+        self.put("[IMAGE: ");
+        let write_label = |out: &mut Self, _: &str| {
+            if label.is_empty() {
+                out.put("image");
+                return Ok(());
             }
-            let image = if super::uri::is_uri(src) {
-                let (start, end, _) = man_link(src);
-                weavon_data::concat_slices(&[
-                    "[IMAGE: \\c\n",
-                    &start,
-                    "\n",
-                    &text,
-                    "\n",
-                    end,
-                    " \\c\n]",
-                ])
-            } else {
-                weavon_data::concat3("[IMAGE: ", &text, "]")
+            out.inlines(label)
+        };
+        if super::uri::is_uri(url) {
+            self.uri_request(url, write_label)?;
+        } else {
+            write_label(self, url)?;
+        }
+        self.sentence_end = false;
+        self.put("]");
+        Ok(())
+    }
+
+    pub(super) fn picture(&self, image: &(Attr, Vec<Inline>, Target)) -> String {
+        let mut out = weavon_data::concat3("\"", &image.2.url, "\"");
+        for name in ["width", "height"] {
+            let Some(size) = image.0.get(name).and_then(Dimension::parse) else {
+                break;
             };
-            out.push(literal(image));
-        } else {
-            let width = attr
-                .get("width")
-                .and_then(|width| image_points(width, self.options.dpi))
-                .map_or_else(String::new, |pts| format!(" \"{pts:.0}p\""));
-            out.extend([
-                cr(),
-                literal(weavon_data::concat_slices(&[
-                    "[IMAGE: ",
-                    &text,
-                    "] \\\" \"",
-                    &self.escape(src),
-                    "\"",
-                    &width,
-                ])),
-                cr(),
-            ]);
-            if iter
-                .peek()
-                .is_some_and(|item| matches!(item, Inline::SoftBreak | Inline::Space))
-            {
-                iter.next();
-            }
+            let points = match size {
+                Dimension::Pixel(digits) => {
+                    digits.parse().unwrap_or(0.0) * 72.0 / self.options.dpi.max(1) as f64
+                }
+                Dimension::Length(value, unit) => {
+                    value
+                        * match unit {
+                            Unit::Centimeter => 72.0 / 2.54,
+                            Unit::Millimeter => 72.0 / 25.4,
+                            Unit::Inch => 72.0,
+                            Unit::Point => 1.0,
+                            Unit::Pica => 12.0,
+                            Unit::Em => 12.375,
+                            Unit::Percent => 0.0,
+                        }
+                }
+            };
+            let points = weavon_data::i64_str(points as i64);
+            weavon_data::push3(&mut out, " \"", &points, "p\"");
         }
-        Ok(())
-    }
-
-    fn note(
-        &mut self,
-        blocks: &'doc [Block],
-        level: usize,
-        iter: &mut Peekable<Iter<'doc, Inline>>,
-        out: &mut Vec<Doc>,
-    ) -> Result<()> {
-        if self.format == Format::Man {
-            self.notes.push(blocks);
-            out.push(literal(weavon_data::wrap_u64(
-                "[",
-                (self.notes.len()) as u64,
-                "]",
-            )));
-        } else {
-            out.push(literal("\\**"));
-            if let Some(Inline::Str(val)) = iter.peek()
-                && val
-                    .chars()
-                    .all(|ch| matches!(ch, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']'))
-            {
-                out.push(literal(self.escape(val)));
-                iter.next();
-            }
-            let mut note = String::new();
-            self.blocks(blocks, &mut note, Lead::Bare, level + 1)?;
-            super::line(&mut note, ".FE");
-            out.extend([cr(), literal(weavon_data::concat2(".FS\n", &note)), cr()]);
-            if iter
-                .peek()
-                .is_some_and(|item| matches!(item, Inline::SoftBreak | Inline::Space))
-            {
-                iter.next();
-            }
-        }
-        Ok(())
-    }
-
-    fn with_font(
-        &mut self,
-        content: &'doc [Inline],
-        enclosing: Font,
-        style: Font,
-        level: usize,
-        wrap: bool,
-        out: &mut Vec<Doc>,
-    ) -> Result<()> {
-        let font = enclosing.with(style);
-        if font.0 != enclosing.0 {
-            out.push(font.switch());
-        }
-        self.inlines(content, font, level + 1, wrap, out)?;
-        if font.0 != enclosing.0 {
-            out.push(enclosing.switch());
-        }
-        Ok(())
+        out
     }
 
     fn small_caps_text(&self, text: &str) -> String {
@@ -587,114 +475,190 @@ impl<'doc> Renderer<'_, 'doc> {
         }
         out
     }
-
-    pub(super) fn plain_code(&self, input: &str) -> String {
-        input
-            .split('\n')
-            .map(|line| protect(&self.escape(line)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
 }
 
-fn sentence(text: &str) -> bool {
-    let text = text.trim_end_matches(['"', '\'', '”', '’', ')', ']']);
-    text.ends_with(['.', '?', '!', '…'])
-        && !(text.len() == 2 && text.as_bytes()[0].is_ascii_uppercase())
+enum Equation {
+    Inlines(Vec<Inline>),
+    Roff(String),
+}
+
+pub(super) fn strip_man_macros(inlines: &[Inline], limit: usize) -> Result<Vec<Inline>> {
+    map_inlines(
+        inlines,
+        limit.saturating_add(1),
+        &mut |inline| match inline {
+            Inline::Link(b) | Inline::Image(b) => Inline::span(Attr::default(), b.1),
+            Inline::Math(MathType::DisplayMath, tex) => Inline::Math(MathType::InlineMath, tex),
+            Inline::LineBreak => Inline::Space,
+            other => other,
+        },
+    )
+}
+
+pub(super) fn extract_ms_term_notes(
+    inlines: &[Inline],
+    limit: usize,
+) -> Result<(Vec<Inline>, Vec<Vec<Block>>)> {
+    let mut notes = Vec::new();
+    let cleaned = map_inlines(
+        inlines,
+        limit.saturating_add(1),
+        &mut |inline| match inline {
+            Inline::Note(blocks) => {
+                notes.push(blocks);
+                Inline::raw_inline(
+                    weavon_ast::Format::new("ms"),
+                    weavon_data::wrap_u64("\\*[pandoc*fn", notes.len() as u64, "]").into(),
+                )
+            }
+            other => other,
+        },
+    )?;
+    Ok((cleaned, notes))
+}
+
+fn map_inlines(
+    inlines: &[Inline],
+    remaining: usize,
+    transform: &mut impl FnMut(Inline) -> Inline,
+) -> Result<Vec<Inline>> {
+    let Some(next) = remaining.checked_sub(1) else {
+        return Err(super::too_deep());
+    };
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        let mapped = match inline {
+            Inline::Emph(v) => Inline::Emph(map_inlines(v, next, transform)?),
+            Inline::Underline(v) => Inline::Underline(map_inlines(v, next, transform)?),
+            Inline::Strong(v) => Inline::Strong(map_inlines(v, next, transform)?),
+            Inline::Strikeout(v) => Inline::Strikeout(map_inlines(v, next, transform)?),
+            Inline::Superscript(v) => Inline::Superscript(map_inlines(v, next, transform)?),
+            Inline::Subscript(v) => Inline::Subscript(map_inlines(v, next, transform)?),
+            Inline::SmallCaps(v) => Inline::SmallCaps(map_inlines(v, next, transform)?),
+            Inline::Quoted(q, v) => Inline::Quoted(*q, map_inlines(v, next, transform)?),
+            Inline::Span(b) => Inline::span(b.0.clone(), map_inlines(&b.1, next, transform)?),
+            Inline::Cite(b) => Inline::cite(b.0.clone(), map_inlines(&b.1, next, transform)?),
+            Inline::Link(b) => Inline::link(
+                b.0.clone(),
+                map_inlines(&b.1, next, transform)?,
+                b.2.clone(),
+            ),
+            Inline::Image(b) => Inline::image(
+                b.0.clone(),
+                map_inlines(&b.1, next, transform)?,
+                b.2.clone(),
+            ),
+            Inline::Note(blocks) => Inline::Note(map_blocks(blocks, next, transform)?),
+            other => other.clone(),
+        };
+        out.push(transform(mapped));
+    }
+    Ok(out)
+}
+
+fn map_blocks(
+    blocks: &[Block],
+    remaining: usize,
+    transform: &mut impl FnMut(Inline) -> Inline,
+) -> Result<Vec<Block>> {
+    let Some(next) = remaining.checked_sub(1) else {
+        return Err(super::too_deep());
+    };
+    let mut out = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        out.push(match block {
+            Block::Plain(v) => Block::Plain(map_inlines(v, next, transform)?),
+            Block::Para(v) => Block::Para(map_inlines(v, next, transform)?),
+            Block::LineBlock(lines) => Block::LineBlock(
+                lines
+                    .iter()
+                    .map(|l| map_inlines(l, next, transform))
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Block::BlockQuote(bs) => Block::BlockQuote(map_blocks(bs, next, transform)?),
+            Block::Div(b) => Block::div(b.0.clone(), map_blocks(&b.1, next, transform)?),
+            Block::Header(b) => {
+                Block::header(b.0, b.1.clone(), map_inlines(&b.2, next, transform)?)
+            }
+            Block::BulletList(items) => Block::BulletList(
+                items
+                    .iter()
+                    .map(|it| map_blocks(it, next, transform))
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Block::OrderedList(b) => Block::ordered_list(
+                b.0,
+                b.1.iter()
+                    .map(|it| map_blocks(it, next, transform))
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Block::DefinitionList(items) => Block::DefinitionList(
+                items
+                    .iter()
+                    .map(|(t, defs)| {
+                        Ok((
+                            map_inlines(t, next, transform)?,
+                            defs.iter()
+                                .map(|d| map_blocks(d, next, transform))
+                                .collect::<Result<Vec<_>>>()?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Block::Figure(b) => {
+                let mut caption = b.1.clone();
+                if let Some(short) = &mut caption.short {
+                    *short = map_inlines(short, next, transform)?;
+                }
+                caption.long = map_blocks(&caption.long, next, transform)?;
+                Block::figure(b.0.clone(), caption, map_blocks(&b.2, next, transform)?)
+            }
+            Block::Table(table) => {
+                let mut cloned = (**table).clone();
+                if let Some(short) = &mut cloned.caption.short {
+                    *short = map_inlines(short, next, transform)?;
+                }
+                cloned.caption.long = map_blocks(&cloned.caption.long, next, transform)?;
+                for row in &mut cloned.head.rows {
+                    for cell in &mut row.cells {
+                        cell.content = map_blocks(&cell.content, next, transform)?;
+                    }
+                }
+                for body in &mut cloned.bodies {
+                    for row in body.head.iter_mut().chain(&mut body.body) {
+                        for cell in &mut row.cells {
+                            cell.content = map_blocks(&cell.content, next, transform)?;
+                        }
+                    }
+                }
+                for row in &mut cloned.foot.rows {
+                    for cell in &mut row.cells {
+                        cell.content = map_blocks(&cell.content, next, transform)?;
+                    }
+                }
+                Block::Table(Box::new(cloned))
+            }
+            other => other.clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// Returns `true` for printable ASCII that no format escapes.
+fn plain(byte: u8) -> bool {
+    matches!(byte, b' '..=b'~')
         && !matches!(
-            text,
-            "Mr." | "Mrs." | "Dr." | "Ms." | "e.g." | "i.e." | "vs."
+            byte,
+            b'\\' | b'\'' | b'"' | b'`' | b'~' | b'^' | b'-' | b'@'
         )
 }
 
-fn renders_empty(inline: &Inline, format: Format) -> bool {
-    match inline {
-        Inline::RawInline(b) => b.0 != format.name() || b.1.is_empty(),
-        Inline::Span(b) => b.1.iter().all(|i| renders_empty(i, format)),
-        Inline::Cite(b) => b.1.iter().all(|i| renders_empty(i, format)),
-        Inline::Str(s) => s.is_empty(),
-        _ => false,
+fn ends_sentence(text: &str) -> bool {
+    let text = text.strip_suffix([')', ']']).unwrap_or(text);
+    if !text.ends_with(['.', '?', '!', '…']) {
+        return false;
     }
-}
-
-fn script(format: Format, sup: bool) -> (&'static str, &'static str) {
-    match (format, sup) {
-        (Format::Man, true) => ("^", "^"),
-        (Format::Man, false) => ("~", "~"),
-        (Format::Ms, true) => ("\\*{", "\\*}"),
-        (Format::Ms, false) => ("\\*<", "\\*>"),
-    }
-}
-
-fn simple_math(renderer: &Renderer<'_, '_>, inlines: &[Inline], font: Font) -> String {
-    let mut out = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Emph(contents) | Inline::Strong(contents) => {
-                let style = if matches!(inline, Inline::Emph(_)) {
-                    Font::ITALIC
-                } else {
-                    Font::BOLD
-                };
-                let next = font.with(style);
-                out.push_str(&weavon_data::concat3("\\f[", next.name(), "]"));
-                out.push_str(&simple_math(renderer, contents, next));
-                out.push_str(&weavon_data::concat3("\\f[", font.name(), "]"));
-            }
-            Inline::Subscript(contents) | Inline::Superscript(contents) => {
-                let (open, close) =
-                    script(renderer.format, matches!(inline, Inline::Superscript(_)));
-                out.push_str(open);
-                out.push_str(&simple_math(renderer, contents, font));
-                out.push_str(close);
-            }
-            Inline::Code(b) => {
-                let next = font.with(Font::CODE);
-                out.push_str(&weavon_data::concat3("\\f[", next.name(), "]"));
-                out.push_str(&renderer.escape(&b.1));
-                out.push_str(&weavon_data::concat3("\\f[", font.name(), "]"));
-            }
-            Inline::Space => out.push(' '),
-            Inline::Str(text) => out.push_str(&renderer.escape(text)),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn image_points(width: &str, dpi: i64) -> Option<f64> {
-    let end = width
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(width.len());
-    let (number, unit) = width.split_at(end);
-    let number: f64 = number.parse().ok()?;
-    let scale = match unit.trim_start() {
-        "" | "px" => 72.0 / dpi.max(1) as f64,
-        "cm" => 72.0 / 2.54,
-        "mm" => 72.0 / 25.4,
-        "in" | "inch" => 72.0,
-        "pt" => 1.0,
-        "pc" => 12.0,
-        "em" => 12.0,
-        "%" => 0.0,
-        _ => return None,
-    };
-    let points = number * scale;
-    points.is_finite().then_some(points)
-}
-
-/// Returns the start request with its target, the end request and the
-/// target of a man link. An e-mail address uses `.MT`, and an empty target
-/// leaves no space after the request name.
-fn man_link(url: &str) -> (String, &'static str, &str) {
-    let (start, end, target) = match url.strip_prefix("mailto:") {
-        Some(address) => (".MT", ".ME", address),
-        None => (".UR", ".UE", url),
-    };
-    let start = if target.is_empty() {
-        start.to_owned()
-    } else {
-        weavon_data::concat3(start, " ", target)
-    };
-    (start, end, target)
+    let mut chars = text.chars();
+    let initial = chars.next().is_some_and(char::is_uppercase) && chars.as_str() == ".";
+    !initial
 }

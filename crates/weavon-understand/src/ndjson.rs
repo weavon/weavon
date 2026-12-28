@@ -32,8 +32,10 @@ const SCHEMA_VERSION: u64 = 1;
 /// - `bbox`: only in a block record, the box `{"l", "t", "r", "b"}` of the
 ///   block.
 /// - `page_w`, `page_h`: the size of the shown page.
-/// - `locator`: `SOURCE#pN` for a page and `SOURCE#pN/bM` for block `M` of
-///   the page, by ADR 0002, with `N` the original page.
+/// - `locator`: by ADR 0002, with `N` the original page, `SOURCE#pN` for a
+///   page and for a block that is furniture, and `SOURCE#pN/bM` for the
+///   block `M` of the page that is not furniture. So `weavon read` opens
+///   each locator, as it counts only the blocks that are not furniture.
 /// - `segmentation_version` and `analysis_id`: the analysis that numbered
 ///   the blocks, by ADR 0003 and ADR 0012.
 /// - `analysis_mode`: `document_wide`, `prior_pages` or `page_local`, from
@@ -42,7 +44,7 @@ const SCHEMA_VERSION: u64 = 1;
 /// A page record ends with `blocks`, the number of block records that
 /// follow it. A block record ends with these fields:
 ///
-/// - `element_type`: `heading`, `paragraph`, `bullet_list`,
+/// - `element_type`: `heading`, `paragraph`, `equation`, `bullet_list`,
 ///   `ordered_list`, `table`, `code_block`, `figure`, `running_header` or
 ///   `running_footer`. A heading also has `level`.
 /// - `confidence`: the score of a recognition model. It is `null`, because
@@ -152,8 +154,8 @@ impl<W: Write> NdjsonWriter<W> {
         let last = body.next_back().or(first);
         let continues = self.continued(page, first.map(|index| &page.blocks[index]));
         let mut open_table = None;
-        for (index, block) in page.blocks.iter().enumerate() {
-            let block_locator = locator(&self.source, page.page, Some(index))?;
+        let locators = block_locators(&self.source, page)?;
+        for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
             let link = (first == Some(index))
                 .then_some(continues.as_deref())
                 .flatten();
@@ -206,7 +208,11 @@ impl<W: Write> NdjsonWriter<W> {
         json.raw("\n");
         self.out
             .write_all(json.as_str().as_bytes())
-            .map_err(|error| Error::Io(format!("cannot write a provenance record: {error}").into()))
+            .map_err(|error| {
+                Error::Io(
+                    weavon_ast::join_text!("cannot write a provenance record: ", error).into(),
+                )
+            })
     }
 }
 
@@ -288,10 +294,10 @@ fn table_fields(w: &mut JsonWriter, table: &TableReport, continues: Option<&str>
 
 fn write_box(w: &mut JsonWriter, bbox: Rect) {
     w.object(|w| {
-        w.field_raw("l", &coordinate(bbox.x0()))
-            .field_raw("t", &coordinate(bbox.y0()))
-            .field_raw("r", &coordinate(bbox.x1()))
-            .field_raw("b", &coordinate(bbox.y1()));
+        let sides = [bbox.x0(), bbox.y0(), bbox.x1(), bbox.y1()];
+        for (name, side) in ["l", "t", "r", "b"].into_iter().zip(sides) {
+            w.field_raw(name, &coordinate(side));
+        }
     });
 }
 
@@ -299,7 +305,23 @@ fn coordinate(value: f32) -> String {
     ((f64::from(value) * 100.0).round() / 100.0).to_string()
 }
 
-fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
+/// The locator of each block of the page, as [`NdjsonWriter`] describes it.
+pub(crate) fn block_locators(source: &str, page: &PageUnderstanding) -> Result<Vec<String>> {
+    let mut body = 0;
+    let mut locators = Vec::with_capacity(page.blocks.len());
+    for block in &page.blocks {
+        let place = if is_furniture(block.source.kind) {
+            None
+        } else {
+            body += 1;
+            Some(body - 1)
+        };
+        locators.push(locator(source, page.page, place)?);
+    }
+    Ok(locators)
+}
+
+pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
     let invalid =
         || Error::Option(format!("no locator for page {} of {source}", page.get()).into());
     let page = PageNo::new(page.get()).ok_or_else(invalid)?;
@@ -319,16 +341,21 @@ fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<Strin
 }
 
 fn same_columns(before: &[Rect], after: &[Rect]) -> bool {
-    let overlap = |a: &Rect, b: &Rect| a.x1().min(b.x1()) - a.x0().max(b.x0());
     before.len() == after.len()
-        && after.iter().enumerate().all(|(index, column)| {
-            let own = overlap(column, &before[index]);
-            own > 0.0
-                && before
-                    .iter()
-                    .enumerate()
-                    .all(|(other, earlier)| other == index || overlap(column, earlier) < own)
-        })
+        && (same_order(before, after, |column| (column.x0(), column.x1()))
+            || same_order(before, after, |column| (column.y0(), column.y1())))
+}
+
+fn same_order(before: &[Rect], after: &[Rect], side: impl Fn(&Rect) -> (f32, f32)) -> bool {
+    let overlap = |a: &Rect, b: &Rect| side(a).1.min(side(b).1) - side(a).0.max(side(b).0);
+    after.iter().enumerate().all(|(index, column)| {
+        let own = overlap(column, &before[index]);
+        own > 0.0
+            && before
+                .iter()
+                .enumerate()
+                .all(|(other, earlier)| other == index || overlap(column, earlier) < own)
+    })
 }
 
 fn is_furniture(kind: BlockKind) -> bool {
@@ -339,6 +366,7 @@ fn kind_name(kind: BlockKind) -> &'static str {
     match kind {
         BlockKind::Heading { .. } => "heading",
         BlockKind::Paragraph => "paragraph",
+        BlockKind::Equation => "equation",
         BlockKind::BulletList => "bullet_list",
         BlockKind::OrderedList => "ordered_list",
         BlockKind::Table => "table",

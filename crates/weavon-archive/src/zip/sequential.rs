@@ -1,4 +1,4 @@
-//! The archive layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads, for compat mode.
+//! The archive layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads, for compat mode.
 //!
 //! The local entries start at byte 0 and follow each other. The central
 //! entries follow the last local entry, and the end-of-central-directory
@@ -7,9 +7,12 @@
 //! local entry at the central offset. The reader ignores the CRC, the
 //! encryption flag, the central sizes and the fields of the end record.
 
-use flate2::{Decompress, FlushDecompress, Status};
+use flate2::{FlushDecompress, Status};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use super::directory::{Entry, addressable_name};
+use super::reader::{Inflater, start_inflate};
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, CENTRAL_SIG, DEFLATED, EOCD_LEN, EOCD_SIG,
     FLAG_DESCRIPTOR, Fields, LOCAL_SIG, Malformed, STORED, corrupt, le_u32,
@@ -29,16 +32,18 @@ struct Local {
     data: std::ops::Range<usize>,
 }
 
-/// Returns the entries of `bytes` in central directory order. The
-/// `header_start` and `end` of each entry hold its data range.
+/// Returns the entries of `bytes` in central directory order, and the
+/// position of the end record. The `header_start` and `end` of each entry
+/// hold its data range.
 pub(super) fn entries<'a>(
     bytes: &'a [u8],
     limits: &ArchiveLimits,
-) -> Result<Vec<Entry<'a>>, ArchiveOpenError> {
+    inflater: &mut Option<Inflater>,
+) -> Result<(Vec<Entry<'a>>, usize), ArchiveOpenError> {
     let mut pos = 0;
     let mut locals = Vec::new();
     while signature(bytes, pos)? == LOCAL_SIG {
-        let (data, next) = local_entry(bytes, pos, limits)?;
+        let (data, next) = local_entry(bytes, pos, limits, inflater)?;
         locals.push(Local { offset: pos, data });
         count_entry(locals.len(), limits)?;
         pos = next;
@@ -69,7 +74,7 @@ pub(super) fn entries<'a>(
     if bytes.len() < pos + EOCD_LEN + comment {
         return Err(not_enough().into());
     }
-    Ok(entries)
+    Ok((entries, pos))
 }
 
 fn not_enough() -> ArchiveError {
@@ -105,6 +110,7 @@ fn local_entry(
     bytes: &[u8],
     pos: usize,
     limits: &ArchiveLimits,
+    inflater: &mut Option<Inflater>,
 ) -> Result<(std::ops::Range<usize>, usize), ArchiveOpenError> {
     let mut fields = Fields::at(bytes, pos + 6).ok_or(not_enough())?;
     let mut header = || -> Option<_> {
@@ -133,7 +139,7 @@ fn local_entry(
             .ok_or(ArchiveOpenError::Malformed(
                 Malformed::NoDescriptorSignature,
             ))?,
-        (true, _) => deflate_len(rest, limits)?,
+        (true, _) => deflate_len(rest, limits, inflater)?,
     };
     let end = start.checked_add(len).filter(|&end| end <= bytes.len());
     let end = end.ok_or(not_enough())?;
@@ -159,22 +165,26 @@ fn local_entry(
 
 /// Returns the length of the deflate stream at the start of `data`. The
 /// stream may inflate to at most the entry and total limits.
-fn deflate_len(data: &[u8], limits: &ArchiveLimits) -> Result<usize, ArchiveError> {
+fn deflate_len(
+    data: &[u8],
+    limits: &ArchiveLimits,
+    inflater: &mut Option<Inflater>,
+) -> Result<usize, ArchiveError> {
     let cap = limits.max_entry.min(limits.max_total);
-    let mut inflater = Decompress::new(false);
+    let inflater = start_inflate(inflater);
     let mut scratch = vec![0; 32 * 1024];
     loop {
         let before = (inflater.total_in(), inflater.total_out());
         let status = inflater
             .decompress(
-                &data[before.0 as usize..],
+                data.at(before.0 as usize..),
                 &mut scratch,
                 FlushDecompress::None,
             )
             .map_err(|error| corrupt("", error.to_string()))?;
         if inflater.total_out() > cap {
             return Err(ArchiveError::EntryTooLarge {
-                name: "".into(),
+                name: "".into_text(),
                 limit: cap,
             });
         }

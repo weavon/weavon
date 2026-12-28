@@ -2,7 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use weavon_core::{ByteSpan, Context, Diagnostic, FileId, PathKind};
+use weavon_ast::SortCold as _;
+use weavon_core::{ByteSpan, Context, Diagnostic, FileId, PathKind, SourceMap};
 
 use crate::util::{crossref_target, has_scheme, join_path, percent_decode};
 
@@ -85,12 +86,21 @@ impl Linter<'_> {
     /// of `outer` that comes after a character of `open` and before a
     /// character of `close`, or at an end. A space in `open` or `close`
     /// stands for any white space.
-    fn part(&self, outer: ByteSpan, needle: &str, open: &str, close: &str) -> Option<ByteSpan> {
-        if needle.is_empty() || Some(outer.file) != self.file {
+    fn part(
+        &self,
+        sources: &SourceMap,
+        outer: ByteSpan,
+        needle: &str,
+        open: &str,
+        close: &str,
+    ) -> Option<ByteSpan> {
+        if needle.is_empty() {
             return None;
         }
         let start = outer.start as usize;
-        let text = self.source?.get(start..outer.end as usize)?;
+        let text = sources
+            .file_content(outer.file)?
+            .get(start..outer.end as usize)?;
         let delimiter =
             |set: &str, c: char| set.contains(c) || set.contains(' ') && c.is_whitespace();
         let (at, _) = text.match_indices(needle).find(|(at, _)| {
@@ -98,7 +108,11 @@ impl Linter<'_> {
             let after = text.get(at + needle.len()..).and_then(|s| s.chars().next());
             before.is_none_or(|c| delimiter(open, c)) && after.is_none_or(|c| delimiter(close, c))
         })?;
-        self.span(start + at, start + at + needle.len())
+        Some(ByteSpan::new(
+            outer.file,
+            (start + at) as u32,
+            (start + at + needle.len()) as u32,
+        ))
     }
 
     /// Adds `replacement` as the suggestion of `diagnostic` when `target`,
@@ -211,14 +225,13 @@ impl Linter<'_> {
         if !self.enabled("W004") {
             return;
         }
-        let mut seen: Vec<(&str, &str)> = Vec::new();
+        let mut seen: HashMap<&str, &str> = HashMap::new();
         for (id, kind, exact) in &facts.ids {
             if *kind == "link" || *kind == "image" || *kind == "code" {
                 continue;
             }
-            match seen.binary_search_by(|(k, _)| (*k).cmp(id.as_str())) {
-                Ok(i) => {
-                    let first = seen[i].1;
+            match seen.get(id.as_str()) {
+                Some(&first) => {
                     let diagnostic = Diagnostic::warning(
                         "W004",
                         format!(
@@ -230,12 +243,14 @@ impl Linter<'_> {
                     let span = exact.or_else(|| self.find(&format!("#{}", id)));
                     self.emit(diagnostic, span);
                 }
-                Err(i) => seen.insert(i, (id, kind)),
+                None => {
+                    seen.insert(id, kind);
+                }
             }
         }
     }
 
-    pub(super) fn fragments(&mut self, facts: &Facts) {
+    pub(super) fn fragments(&mut self, facts: &Facts, sources: &SourceMap) {
         if !self.enabled("W005") {
             return;
         }
@@ -264,22 +279,19 @@ impl Linter<'_> {
             // in the text comes after `[` or a space, and the title is later.
             let link = exact.or_else(|| self.find(&format!("]({}", url)));
             let target_span = link.map(|span| {
-                if Some(span.file) == self.file
-                    && let Some(text) = self
-                        .source
-                        .and_then(|s| s.get(span.start as usize..span.end as usize))
+                if let Some(text) = sources
+                    .file_content(span.file)
+                    .and_then(|s| s.get(span.start as usize..span.end as usize))
                     && text.starts_with('[')
                     && let Some(sep) = text.rfind("](")
-                    && let Some(narrowed) =
-                        self.span(span.start as usize + sep + 1, span.end as usize)
                 {
-                    narrowed
+                    ByteSpan::new(span.file, span.start + sep as u32 + 1, span.end)
                 } else {
                     span
                 }
             });
             let destination =
-                target_span.and_then(|link| self.part(link, url, "(<{\"'=", " )>}\"'"));
+                target_span.and_then(|link| self.part(sources, link, url, "(<{\"'=", " )>}\"'"));
             if let Some(near) = weavon_core::did_you_mean(&target, ids.iter().copied()) {
                 diagnostic = self.suggest(diagnostic, destination, format!("#{}", near));
             }
@@ -313,7 +325,15 @@ impl Linter<'_> {
             if path.is_empty() || !checked.insert(path.to_owned()) {
                 continue;
             }
-            let full = join_path(&base, &percent_decode(path));
+            let decoded = percent_decode(path);
+            if kind == "image"
+                && [url.as_str(), path, decoded.as_str()]
+                    .iter()
+                    .any(|key| context.media.get(key).is_some())
+            {
+                continue;
+            }
+            let full = join_path(&base, &decoded);
             // A host without file access gives an error, so the rule skips the path.
             if let Ok(PathKind::Missing) = context.host().path_kind(&full, true) {
                 let diagnostic = Diagnostic::warning(
@@ -386,7 +406,7 @@ impl Linter<'_> {
             .filter(|span| Some(span.file) == self.file)
             .map(|span| (span.start as usize, span.end as usize))
             .collect();
-        skip.sort_unstable();
+        skip.sort_cold();
         let mut skip = skip.iter();
         let mut markup = Markup::new(source);
         let bytes = source.as_bytes();
@@ -412,7 +432,7 @@ impl Linter<'_> {
         located
     }
 
-    pub(super) fn citations(&mut self, facts: &Facts) {
+    pub(super) fn citations(&mut self, facts: &Facts, sources: &SourceMap) {
         if !self.enabled("W009") {
             return;
         }
@@ -433,7 +453,7 @@ impl Linter<'_> {
             // has the span of its key.
             let key = format!("@{}", id);
             let cite = exact.or_else(|| self.find(&key));
-            let key_span = cite.and_then(|cite| self.part(cite, &key, " [;-", " ];,"));
+            let key_span = cite.and_then(|cite| self.part(sources, cite, &key, " [;-", " ];,"));
             if let Some(near) = weavon_core::did_you_mean(id, known.iter().map(String::as_str)) {
                 diagnostic = self.suggest(diagnostic, key_span, format!("@{}", near));
             }

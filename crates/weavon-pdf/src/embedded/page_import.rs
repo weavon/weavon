@@ -61,9 +61,13 @@ use content_scan::{
     strip_bare_pagination_footer,
 };
 use copier::{Copier, CopyMode};
-use source::Source;
-use syntax::{Parser, serialize_dict_with_length, unescape_name, write_obj};
+use source::{Source, file_of};
+use syntax::{eat_prefix, lexer, next_token, serialize_dict_with_length, write_obj};
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{CosDoc, CosError, CosLimits, Lexer, Limit, ParsePolicy, Token, XrefEntry};
 
+use crate::reader::budget::{MAX_CMAP_TEXT, Steps};
+use crate::reader::cmap::{CMap, MAX_CMAP_TEXT_PER_CMAP, parse_cmap};
 use crate::reader::parser::{find, is_delimiter, is_white};
 
 /// The deepest nesting of arrays and dictionaries.
@@ -169,8 +173,9 @@ impl ImportedDocument {
     /// blocks from imported pages so assembled PDFs with Bates stamps do not show stale per-file
     /// page numbers (such as `1` on every page).
     pub(super) fn strip_bare_pagination_footers(&mut self) {
+        let mut fonts = FooterFonts::new(&self.objects);
         for page in &mut self.pages {
-            strip_bare_pagination_footer(&mut page.content, &page.resources, &self.objects);
+            strip_bare_pagination_footer(&mut page.content, &page.resources, &mut fonts);
         }
     }
 
@@ -244,37 +249,61 @@ fn resolve_imported<'a>(obj: &'a Obj, objects: &'a [Copied]) -> Option<&'a Obj> 
     None
 }
 
-fn decode_imported_font_cmap(
-    font_name: &[u8],
-    resources: &Obj,
-    objects: &[Copied],
-) -> Option<crate::reader::cmap::CMap> {
-    let res = resolve_imported(resources, objects)?;
-    let fonts = resolve_imported(res.get("Font")?, objects)?;
-    let font_entry = fonts.get(std::str::from_utf8(font_name).ok()?)?;
-    let font_dict = resolve_imported(font_entry, objects)?;
-    let tu_ref = font_dict.get("ToUnicode")?;
-    let Obj::Ref(tu_id) = tu_ref else {
-        return None;
-    };
-    let copied = objects.get(*tu_id as usize)?;
-    let raw = copied.stream.as_deref()?;
-    let decoded = if copied
-        .value
-        .get("Filter")
-        .is_some_and(|f| f.is_name("FlateDecode"))
-    {
-        let mut out = Vec::new();
-        ZlibDecoder::new(raw)
-            .take(1 << 20)
-            .read_to_end(&mut out)
-            .ok()?;
-        out
-    } else {
-        raw.to_vec()
-    };
-    let mut steps = crate::reader::budget::Steps::new(50_000, None);
-    crate::reader::cmap::parse_cmap(&decoded, &mut steps, 1 << 20).ok()
+struct FooterFonts<'a> {
+    objects: &'a [Copied],
+    cmaps: HashMap<u32, Option<CMap>>,
+    steps: usize,
+    text: usize,
+}
+
+impl<'a> FooterFonts<'a> {
+    fn new(objects: &'a [Copied]) -> Self {
+        FooterFonts {
+            objects,
+            cmaps: HashMap::new(),
+            steps: 1 << 20,
+            text: MAX_CMAP_TEXT,
+        }
+    }
+
+    fn cmap(&mut self, font_name: &[u8], resources: &Obj) -> Option<&CMap> {
+        let res = resolve_imported(resources, self.objects)?;
+        let fonts = resolve_imported(res.get("Font")?, self.objects)?;
+        let font_entry = fonts.get(std::str::from_utf8(font_name).ok()?)?;
+        let font_dict = resolve_imported(font_entry, self.objects)?;
+        let Obj::Ref(id) = font_dict.get("ToUnicode")? else {
+            return None;
+        };
+        if !self.cmaps.contains_key(id) {
+            let cmap = self.parse(*id);
+            self.cmaps.insert(*id, cmap);
+        }
+        self.cmaps.get(id)?.as_ref()
+    }
+
+    fn parse(&mut self, id: u32) -> Option<CMap> {
+        let copied = self.objects.get(id as usize)?;
+        let raw = copied.stream.as_deref()?;
+        let mut inflated = Vec::new();
+        let data = if copied
+            .value
+            .get("Filter")
+            .is_some_and(|f| f.is_name("FlateDecode"))
+        {
+            ZlibDecoder::new(raw)
+                .take(1 << 20)
+                .read_to_end(&mut inflated)
+                .ok()?;
+            &inflated
+        } else {
+            raw
+        };
+        let mut steps = Steps::new(self.steps.min(50_000), None);
+        let cmap = parse_cmap(data, &mut steps, self.text.min(MAX_CMAP_TEXT_PER_CMAP)).ok()?;
+        self.steps -= steps.done();
+        self.text -= cmap.text;
+        Some(cmap)
+    }
 }
 
 fn decode_hex_bytes(hex: &[u8]) -> Option<Vec<u8>> {
@@ -371,6 +400,42 @@ fn decode_page_contents(source: &mut Source<'_>, node: &Obj) -> IResult<Vec<u8>>
     Ok(content)
 }
 
+#[derive(Clone, Default)]
+struct Inherited {
+    resources: Option<Rc<Obj>>,
+    media_box: Option<Rc<Obj>>,
+    crop_box: Option<Rc<Obj>>,
+    rotate: Option<i64>,
+}
+
+impl Inherited {
+    fn read(&mut self, source: &mut Source<'_>, node: &Obj) -> IResult<()> {
+        for (key, slot) in [
+            ("Resources", &mut self.resources),
+            ("MediaBox", &mut self.media_box),
+            ("CropBox", &mut self.crop_box),
+        ] {
+            if let Some(value) = node.get(key) {
+                *slot = Some(Rc::new(source.resolve(value)?));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn open_page_tree<'a>(
+    file: &'a SliceSource<&'a [u8]>,
+    max_bytes: usize,
+) -> IResult<(Source<'a>, Obj)> {
+    let mut source = Source::open(file, max_bytes)?;
+    let root = source.root.clone();
+    let root = source.resolve(&root)?;
+    let pages = root
+        .get("Pages")
+        .ok_or_else(|| cold!("the catalog has no /Pages entry"))?;
+    Ok((source, pages.clone()))
+}
+
 /// Imports the first page of `data`. `max_objects` limits the copied
 /// objects. `max_bytes` limits all stream bytes that the import makes: the
 /// decoded cross-reference and object streams, each content part (also a
@@ -381,27 +446,12 @@ pub(super) fn import_first_page(
     max_objects: usize,
     max_bytes: usize,
 ) -> Result<ImportedPage, String> {
-    let mut source = Source::open(data, max_bytes)?;
-    let root = source.root.clone();
-    let root = source.resolve(&root)?;
-    let pages = root
-        .get("Pages")
-        .ok_or("the catalog has no /Pages entry")?
-        .clone();
+    let file = file_of(data)?;
+    let (mut source, pages) = open_page_tree(&file, max_bytes)?;
     let mut node = source.resolve(&pages)?;
-    let mut resources = None;
-    let mut media_box = None;
-    let mut crop_box = None;
+    let mut inherited = Inherited::default();
     for _ in 0..MAX_DEPTH {
-        if let Some(value) = node.get("Resources") {
-            resources = Some(source.resolve(value)?);
-        }
-        if let Some(value) = node.get("MediaBox") {
-            media_box = Some(source.resolve(value)?);
-        }
-        if let Some(value) = node.get("CropBox") {
-            crop_box = Some(source.resolve(value)?);
-        }
+        inherited.read(&mut source, &node)?;
         let kids = match node.get("Kids") {
             Some(kids) => source.resolve(kids)?,
             None => break,
@@ -410,26 +460,22 @@ pub(super) fn import_first_page(
             Obj::Array(items) => items.first().cloned(),
             _ => None,
         }) else {
-            return Err("the page tree has no pages".into());
+            return Err(cold!("the page tree has no pages").into());
         };
         node = source.resolve(&first)?;
     }
     if node.get("Kids").is_some() {
-        return Err("the page tree nests too deeply".into());
+        return Err(cold!("the page tree nests too deeply").into());
     }
-    let bbox = match parse_box(&mut source, crop_box.as_ref())? {
+    let bbox = match parse_box(&mut source, inherited.crop_box.as_deref())? {
         Some(rect) => rect,
-        None => {
-            parse_box(&mut source, media_box.as_ref())?.ok_or("the page has no valid media box")?
-        }
+        None => parse_box(&mut source, inherited.media_box.as_deref())?
+            .ok_or_else(|| cold!("the page has no valid media box"))?,
     };
     let content = decode_page_contents(&mut source, &node)?;
 
     let mut copier = Copier::new(&mut source, max_objects, HashMap::new());
-    let resources = match resources {
-        Some(value) => copier.copy_resources(&value)?,
-        None => Obj::Dict(Vec::new()),
-    };
+    let resources = copier.copy_resources(inherited.resources.as_deref())?;
     copier.drain()?;
     Ok(ImportedPage {
         bbox,
@@ -449,21 +495,8 @@ pub(super) fn import_all_pages(
     max_objects: usize,
     max_bytes: usize,
 ) -> Result<ImportedDocument, String> {
-    #[derive(Clone)]
-    struct Inherited {
-        resources: Option<Rc<Obj>>,
-        media_box: Option<Rc<Obj>>,
-        crop_box: Option<Rc<Obj>>,
-        rotate: Option<i64>,
-    }
-
-    let mut source = Source::open(data, max_bytes)?;
-    let root = source.root.clone();
-    let root = source.resolve(&root)?;
-    let pages_root = root
-        .get("Pages")
-        .ok_or("the catalog has no /Pages entry")?
-        .clone();
+    let file = file_of(data)?;
+    let (mut source, pages_root) = open_page_tree(&file, max_bytes)?;
 
     struct RawPage {
         media_box: [f64; 4],
@@ -480,40 +513,23 @@ pub(super) fn import_all_pages(
     let mut page_obj_to_index: HashMap<u32, usize> = HashMap::new();
     let mut visited_nodes: HashSet<u32> = HashSet::new();
     let mut nodes_seen = 0usize;
-    let mut stack: Vec<(Obj, Inherited, usize)> = vec![(
-        pages_root,
-        Inherited {
-            resources: None,
-            media_box: None,
-            crop_box: None,
-            rotate: None,
-        },
-        0,
-    )];
+    let mut stack = vec![(pages_root, Inherited::default(), 0)];
 
     while let Some((node_ref, mut inherited, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
-            return Err("the page tree nests too deeply".into());
+            return Err(cold!("the page tree nests too deeply").into());
         }
         nodes_seen += 1;
         if nodes_seen > MAX_PAGE_NODES {
-            return Err("the page tree has too many nodes".into());
+            return Err(cold!("the page tree has too many nodes").into());
         }
         if let Obj::Ref(number) = node_ref
             && !visited_nodes.insert(number)
         {
-            return Err("the page tree has a cycle".into());
+            return Err(cold!("the page tree has a cycle").into());
         }
         let node = source.resolve(&node_ref)?;
-        if let Some(value) = node.get("Resources") {
-            inherited.resources = Some(Rc::new(source.resolve(value)?));
-        }
-        if let Some(value) = node.get("MediaBox") {
-            inherited.media_box = Some(Rc::new(source.resolve(value)?));
-        }
-        if let Some(value) = node.get("CropBox") {
-            inherited.crop_box = Some(Rc::new(source.resolve(value)?));
-        }
+        inherited.read(&mut source, &node)?;
         if let Some(value) = node.get("Rotate") {
             let resolved = source.resolve(value)?;
             if let Some(angle) = resolved.number()
@@ -533,10 +549,10 @@ pub(super) fn import_all_pages(
                 continue;
             };
             let Obj::Array(items) = source.resolve(kids_val)? else {
-                return Err("a /Pages node has an invalid /Kids entry".into());
+                return Err(cold!("a /Pages node has an invalid /Kids entry").into());
             };
             if nodes_seen + stack.len() + items.len() > MAX_PAGE_NODES {
-                return Err("the page tree has too many nodes".into());
+                return Err(cold!("the page tree has too many nodes").into());
             }
             for kid in items.into_iter().rev() {
                 stack.push((kid, inherited.clone(), depth + 1));
@@ -545,10 +561,10 @@ pub(super) fn import_all_pages(
         }
 
         if raw_pages.len() >= max_pages {
-            return Err(format!("the PDF exceeds the {max_pages}-page limit"));
+            return Err(say!("the PDF exceeds the {}-page limit", max_pages));
         }
         let media_box = parse_box(&mut source, inherited.media_box.as_deref())?
-            .ok_or("a page in the PDF has no valid /MediaBox")?;
+            .ok_or_else(|| cold!("a page in the PDF has no valid /MediaBox"))?;
         let crop_box = parse_box(&mut source, inherited.crop_box.as_deref())?;
         let annots = match node.get("Annots") {
             Some(value) => match source.resolve(value)? {
@@ -582,16 +598,13 @@ pub(super) fn import_all_pages(
     }
 
     if raw_pages.is_empty() {
-        return Err("the PDF has no pages".into());
+        return Err(cold!("the PDF has no pages").into());
     }
 
     let mut copier = Copier::new(&mut source, max_objects, page_obj_to_index);
     let mut pages = Vec::with_capacity(raw_pages.len());
     for raw in raw_pages {
-        let resources = match raw.resources {
-            Some(value) => copier.copy_resources(&value)?,
-            None => Obj::Dict(Vec::new()),
-        };
+        let resources = copier.copy_resources(raw.resources.as_deref())?;
         let annots = match raw.annots {
             Some(value) => Some(copier.copy_annots(&value)?),
             None => None,
@@ -623,6 +636,7 @@ pub(super) fn import_all_pages(
 
 #[cfg(test)]
 mod tests {
+    mod parity;
     use super::*;
     use std::io::Write as _;
 
@@ -796,6 +810,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_cross_reference_stream_with_an_ascii_filter() {
+        let pdf = object_stream_pdf();
+        let expected = import_first_page(&pdf, 100, 1 << 20).unwrap().content;
+        let xref = find(&pdf, b"7 0 obj", 0).unwrap();
+        let start = find(&pdf, b"stream\n", xref).unwrap() + 7;
+        let end = find(&pdf, b"\nendstream", start).unwrap();
+        let mut hex = String::new();
+        for byte in &pdf[start..end] {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        let mut filtered = pdf[..xref].to_vec();
+        filtered.extend(
+            format!(
+                "7 0 obj\n<< /Type /XRef /Root 1 0 R /Size 8 /W [1 4 1] /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}",
+                hex.len()
+            )
+            .bytes(),
+        );
+        filtered.extend(&pdf[end..]);
+        let page = import_first_page(&filtered, 100, 1 << 20).unwrap();
+        assert_eq!(page.content, expected);
+    }
+
+    #[test]
     fn object_headers_and_root_inside_a_stream_do_not_count() {
         // The content stream holds text that looks like a catalog and a
         // trailer; only the cross-reference table finds objects.
@@ -853,8 +891,8 @@ mod tests {
         let looped = text.replace(" /Root 1 0 R", &format!(" /Root 1 0 R /Prev {xref}"));
         for (name, pdf, expected) in [
             ("no startxref", no_startxref, "startxref"),
-            ("wrong offset", wrong_offset, "cross-reference"),
-            ("bad entry", bad_entry, "cross-reference table is damaged"),
+            ("wrong offset", wrong_offset, "N G obj"),
+            ("bad entry", bad_entry, "cross-reference table entry"),
             ("shifted offset", shifted, "object header"),
             ("no root", no_root, "/Root"),
             ("encrypted", encrypted, "encrypted"),
@@ -1033,7 +1071,7 @@ mod tests {
             b">".as_slice(),
         ] {
             assert!(
-                !is_bare_page_number_block(block, &empty_res, &[]),
+                !is_bare_page_number_block(block, &empty_res, &mut FooterFonts::new(&[])),
                 "stray delimiter block must terminate and fail closed"
             );
         }
@@ -1042,13 +1080,51 @@ mod tests {
             b"/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 10 Tf ) (1) Tj ET EMC"
                 .to_vec();
         let original = content.clone();
-        strip_bare_pagination_footer(&mut content, &empty_res, &[]);
+        strip_bare_pagination_footer(&mut content, &empty_res, &mut FooterFonts::new(&[]));
         assert_eq!(content, original);
 
         let mut clean =
             b"/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 10 Tf (1) Tj ET EMC"
                 .to_vec();
-        strip_bare_pagination_footer(&mut clean, &empty_res, &[]);
+        strip_bare_pagination_footer(&mut clean, &empty_res, &mut FooterFonts::new(&[]));
         assert!(clean.is_empty());
+    }
+
+    #[test]
+    fn footer_fonts_share_one_cmap_budget() {
+        let cmap = |codes: &str| Copied {
+            value: Obj::Dict(Vec::new()),
+            stream: Some(format!("1 beginbfrange {codes} <0031> endbfrange").into_bytes()),
+        };
+        let objects = [cmap("<01> <01>"), cmap("<0001> <9000>"), cmap("<02> <02>")];
+        let entry = |key: &str, value| (key.as_bytes().to_vec(), value);
+        let fonts = (0..3)
+            .map(|id| {
+                let font = Obj::Dict(vec![entry("ToUnicode", Obj::Ref(id))]);
+                entry(&format!("F{id}"), font)
+            })
+            .collect();
+        let resources = Obj::Dict(vec![entry("Font", Obj::Dict(fonts))]);
+        let mut fonts = FooterFonts::new(&objects);
+        fonts.steps = 1_000;
+        let mut strip = |block: &str| {
+            let mut content =
+                format!("/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT {block} ET EMC")
+                    .into_bytes();
+            strip_bare_pagination_footer(&mut content, &resources, &mut fonts);
+            content.is_empty()
+        };
+        assert!(strip("/F0 9 Tf <01> Tj <01> Tj"));
+        assert!(strip("/F0 9 Tf (\\001) Tj [(\x01)] TJ"));
+        assert!(!strip("/F0 9 Tf (\x01A) Tj"));
+        assert!(
+            !strip("/F1 9 Tf <9000> Tj"),
+            "the budget ends before this code"
+        );
+        assert!(
+            !strip("/F2 9 Tf <02> Tj"),
+            "no budget is left for a new font"
+        );
+        assert!(strip("/F0 9 Tf <01> Tj"), "a font that is read stays");
     }
 }

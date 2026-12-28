@@ -10,10 +10,15 @@
 mod clean;
 #[path = "shield/content.rs"]
 mod content;
+#[cfg(feature = "all-formats")]
+#[path = "shield/data.rs"]
+mod data;
 #[path = "shield/fixture.rs"]
 mod fixture;
 #[path = "shield/injection.rs"]
 mod injection;
+#[path = "shield/mail.rs"]
+mod mail;
 #[path = "shield/markup.rs"]
 mod markup;
 #[cfg(any(feature = "format-office", feature = "format-epub"))]
@@ -21,8 +26,8 @@ mod markup;
 mod package;
 #[path = "shield/pdf.rs"]
 mod pdf;
-#[path = "shield/stages.rs"]
-mod stages;
+#[path = "shield/pdf_read.rs"]
+mod pdf_read;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -728,10 +733,11 @@ fn json_and_human_output_list_each_finding() {
 #[test]
 fn diagnostics_carry_the_code_and_the_fix_of_each_finding() {
     for report in sample_reports() {
-        let entries = report.to_diagnostic_entries();
+        let file = weavon::SourceMap::new().add_file(report.source_name().unwrap_or("-"), "");
+        let entries = report.to_diagnostic_entries(file);
         assert_eq!(entries.len(), report.findings().len());
         for (finding, listed) in report.findings().iter().zip(&entries) {
-            let entry = finding.to_diagnostic_entry();
+            let entry = finding.to_diagnostic_entry(file);
             assert_eq!(entry.diagnostic().code, finding.code);
             assert_eq!(listed.diagnostic().code, finding.code);
             if finding.code == INCOMPLETE {
@@ -763,7 +769,7 @@ fn report_digest_is_the_sha256_of_the_input() {
 }
 
 const FULL_CORPUS_REPORTS_SHA256: &str =
-    "ba6d139734b2b99f30cbed4f513aaf2e4ddc946a83e46431a39a08eb53b6de5e";
+    "7d2d2099a3c2c0d7307da26e6191fc114a8167793edd2159b6db780c9da5ff87";
 
 #[test]
 fn reports_of_the_corpus_keep_their_digest() {

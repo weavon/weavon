@@ -1,6 +1,6 @@
 //! Open fonts with the advance widths of the Office fonts that Word files
 //! name. `weavon setup --fonts office` installs them, and a Word to PDF
-//! conversion uses the open font of the body font when it is installed.
+//! conversion uses the open font of each named font that is not installed.
 //! `tools/fonts/README.md` gives the measured widths of each pair.
 
 use super::FontPackSpec;

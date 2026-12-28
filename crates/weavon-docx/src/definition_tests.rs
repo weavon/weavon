@@ -1,5 +1,5 @@
 //! `Definition Term` and `Definition` paragraphs and empty paragraphs at the
-//! start of the body. Each expected value is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! start of the body. Each expected value is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::{Extension, ReaderOptions};

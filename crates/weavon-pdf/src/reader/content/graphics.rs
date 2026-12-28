@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 pub(super) fn matrix_of(operands: &[Object]) -> Option<Matrix> {
     if operands.len() < 6 {
@@ -182,18 +183,23 @@ impl Interpreter<'_, '_> {
         depth: usize,
     ) -> Result<()> {
         let xobjects = self.document.lookup_dict(resources, "XObject")?;
-        let Some(entry) = xobjects.get(name) else {
-            return Ok(());
-        };
+        let entry = xobjects.get(name).unwrap_or(&Object::Null);
         let id = entry.ref_id();
         let Object::Stream(stream) = self.document.resolve(entry)? else {
+            if let Some(geometry) = &self.geometry
+                && geometry.preflight
+            {
+                (geometry.recorder.record_image)(self, name, (0, 0));
+            }
             return Ok(());
         };
         match stream.dict.get("Subtype").and_then(Object::as_name) {
             Some("Image") => {
                 let (key, size) = if self.geometry.is_some() {
                     let key = match entry {
-                        Object::Ref(number, generation) => format!("{number} {generation} R"),
+                        Object::Ref(number, generation) => {
+                            weavon_ast::join_text!(number, " ", generation, " R")
+                        }
                         _ => name.to_owned(),
                     };
                     let mut pixels = |key| -> Result<u32> {
@@ -236,12 +242,12 @@ impl Interpreter<'_, '_> {
                                 && let Err(i) =
                                     self.cache.forms.binary_search_by_key(&id, |&(k, _)| k)
                             {
-                                self.cache.forms.insert(i, (id, Rc::clone(&data)));
+                                self.cache.forms.insert_at(i, (id, Rc::clone(&data)));
                             }
                             data
                         }
-                        Err(_) => {
-                            self.out.skipped_streams += 1;
+                        Err(reason) => {
+                            self.out.skip_stream(reason);
                             return Ok(());
                         }
                     },
@@ -290,18 +296,18 @@ impl Interpreter<'_, '_> {
 
     /// Skips an inline image: the key and value pairs, `ID`, the data
     /// and `EI`.
-    pub(super) fn inline_image(&mut self, parser: &mut Parser<'_>) {
+    pub(super) fn inline_image(&mut self, parser: &mut Counted<'_>) {
         let mut key = None;
         let mut size = (0, 0);
         loop {
-            match parser.lexer.next() {
+            match parser.next_token() {
                 Ok(Some(Token::Keyword(b"ID"))) => break,
                 Ok(Some(Token::Name(name))) => key = Some(name),
                 Ok(Some(Token::Int(value))) => {
                     let value = u32::try_from(value).unwrap_or(0);
-                    match key.take().as_deref() {
-                        Some("W" | "Width") => size.0 = value,
-                        Some("H" | "Height") => size.1 = value,
+                    match key.take().as_ref().map(weavon_cos::Name::as_bytes) {
+                        Some(b"W" | b"Width") => size.0 = value,
+                        Some(b"H" | b"Height") => size.1 = value,
                         _ => {}
                     }
                 }
@@ -309,22 +315,7 @@ impl Interpreter<'_, '_> {
                 Ok(None) | Err(_) => return,
             }
         }
-        let data = parser.lexer.data;
-        let mut position = parser.lexer.pos + 1;
-        while position + 2 <= data.len() {
-            if data.get(position - 1).is_some_and(|&b| is_white(b))
-                && data.get(position..).is_some_and(|s| s.starts_with(b"EI"))
-                && data
-                    .get(position + 2)
-                    .is_none_or(|&b| is_white(b) || is_delimiter(b))
-            {
-                parser.lexer.pos = position + 2;
-                self.image("inline", size);
-                return;
-            }
-            position += 1;
-        }
-        parser.lexer.pos = data.len();
+        parser.skip_inline_image_data();
         self.image("inline", size);
     }
 }

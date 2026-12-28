@@ -37,7 +37,7 @@ impl Eqn {
             Exp::Sym(Class::Func | Class::FuncLimits, text) if !builtin_function(text) => {
                 quote(text)
             }
-            Exp::Sym(Class::Text, text) => format!("roman {}", quote(text)),
+            Exp::Sym(Class::Text, text) => weavon_ast::join_text!("roman ", quote(text)),
             Exp::Sym(Class::Op, text) if operator_text(text) => {
                 format!("roman{{{}}}", quote(&format!("{text} ")))
             }
@@ -61,29 +61,46 @@ impl Eqn {
             }
             Exp::Frac { num, den, line } => {
                 let operator = if *line { "over" } else { "/" };
-                format!("{} {operator} {}", self.argument(num), self.argument(den))
+                [&*self.argument(num), operator, &*self.argument(den)].join(" ")
             }
-            Exp::Sqrt(body) => format!("sqrt {}", self.argument(body)),
-            Exp::Root(body, index) => format!(
-                "\"\" sup {} sqrt {}",
+            Exp::Sqrt(body) => weavon_ast::join_text!("sqrt ", self.argument(body)),
+            Exp::Root(body, index) => weavon_ast::join_text!(
+                "\"\" sup ",
                 self.argument(index),
+                " sqrt ",
                 self.argument(body)
             ),
             Exp::Fenced { open, body, close } => {
                 let open = open.as_deref().unwrap_or("\"\"");
                 let close = close.as_deref().unwrap_or("\"\"");
-                format!("left {open} {} right {close}", self.list(body))
+                ["left", open, &*self.list(body), "right", close].join(" ")
             }
             Exp::Middle(text) => quote(text),
             Exp::Accent { body, mark } => {
-                let operator = if mark.under { "from" } else { "to" };
-                format!(
-                    "{} {operator} {}",
-                    self.argument(body),
-                    symbol(accent_char(mark.mathml))
-                )
+                let named = weavon_ast::match_name! { mark.mathml,
+                    "\u{0302}" => Some("hat"),
+                    "\u{0303}" => Some("tilde"),
+                    "‾" | "¯" => Some("bar"),
+                    "→" | "\u{20d7}" => Some("vec"),
+                    "\u{0307}" => Some("dot"),
+                    "\u{0308}" => Some("dotdot"),
+                    "_" => Some("under"),
+                    "\u{20e1}" => Some("dyad"),
+                    _ => None,
+                };
+                if let Some(name) = named {
+                    [&*self.argument(body), name].join(" ")
+                } else {
+                    let operator = if mark.under { "from" } else { "to" };
+                    [
+                        &*self.argument(body),
+                        operator,
+                        &*symbol(accent_char(mark.mathml)),
+                    ]
+                    .join(" ")
+                }
             }
-            Exp::Space(space) => match space.width.as_str() {
+            Exp::Space(space) => weavon_ast::match_name! { space.width.as_str(),
                 "0.167em" => "^".into(),
                 "0.222em" | "0.278em" => "~".into(),
                 "-0.167em" => "back 16".into(),
@@ -93,37 +110,33 @@ impl Eqn {
                         .trim_end_matches("em")
                         .parse::<f64>()
                         .unwrap_or_default();
-                    format!("fwd {}", (em * 100.0).trunc())
+                    weavon_ast::join_text!("fwd ", (em * 100.0).trunc())
                 }
             },
             Exp::Text(style, text) => {
                 let text = quote(text);
                 match style.map(|style| style.other) {
-                    None | Some("normal") => format!("roman {text}"),
-                    Some("bold") => format!("bold {text}"),
+                    None | Some("normal") => weavon_ast::join_text!("roman ", text),
+                    Some("bold") => weavon_ast::join_text!("bold ", text),
                     _ => text,
                 }
             }
             Exp::Styled(style, items) => {
                 let body = group(&self.list(items));
-                let (open, close) = if style.upright_bold {
-                    ("roman {bold ", "}")
-                } else {
-                    match style.other {
-                        "bold" => ("bold ", ""),
-                        "italic" => ("italic ", ""),
-                        "bold-italic" => ("bold italic ", ""),
-                        "normal" => ("roman ", ""),
-                        _ => return body,
-                    }
+                let (open, close) = weavon_ast::match_name! { style.other,
+                    "bold" => ("bold ", ""),
+                    "italic" => ("italic ", ""),
+                    "bold-italic" => ("bold italic ", ""),
+                    "normal" => ("roman ", ""),
+                    _ => return body,
                 };
-                format!("{open}{body}{close}")
+                [open, &body, close].concat()
             }
             Exp::Limits(body)
             | Exp::Sized(_, body)
             | Exp::Display(_, body)
             | Exp::Enclose(_, body) => self.expression(body),
-            Exp::Phantom(body) => format!("hphantom {}", self.argument(body)),
+            Exp::Phantom(body) => weavon_ast::join_text!("hphantom ", self.argument(body)),
             Exp::Table { aligns, rows, .. } => self.table(aligns, rows),
         }
     }
@@ -137,10 +150,16 @@ impl Eqn {
             Exp::Sym(Class::Op, text) if operator_text(text) => group(&value),
             Exp::Sym(..) | Exp::Num(..) | Exp::Space(..) if !value.is_empty() => value,
             Exp::Group(..) => value,
+            Exp::Enclose(_, body) => match body.as_ref() {
+                Exp::Sym(Class::Op, text) if operator_text(text) => group(&value),
+                Exp::Sym(..) | Exp::Num(..) | Exp::Space(..) if !value.is_empty() => value,
+                _ => group(&value),
+            },
             Exp::Styled(style, items)
-                if !style.upright_bold
-                    && !matches!(style.other, "normal" | "bold" | "italic" | "bold-italic")
-                    && empty_or_one_atom(items) =>
+                if !weavon_ast::is_name!(
+                    style.other,
+                    "normal" | "bold" | "italic" | "bold-italic"
+                ) && empty_or_one_atom(items) =>
             {
                 value
             }
@@ -168,13 +187,14 @@ impl Eqn {
             sup = None;
         }
         let (lower, upper) = if stacked {
-            ("from", "to")
+            (" from ", " to ")
         } else {
-            ("sub", "sup")
+            (" sub ", " sup ")
         };
         for (operator, value) in [(lower, sub), (upper, sup)] {
             if let Some(exp) = value {
-                let _ = write!(output, " {operator} {}", self.argument(exp));
+                output.push_str(operator);
+                output.push_str(&self.argument(exp));
             }
         }
         output.push_str(&"'".repeat(primes));
@@ -182,26 +202,20 @@ impl Eqn {
     }
 
     fn table(&self, aligns: &Aligns, rows: &[Row]) -> String {
-        let count = match aligns {
-            Aligns::Columns(columns) => columns
-                .len()
-                .min(rows.iter().map(Vec::len).max().unwrap_or_default()),
-            Aligns::Pairs | Aligns::Cycle(_) => rows.iter().map(Vec::len).max().unwrap_or_default(),
-            _ => rows.first().map_or(0, Vec::len),
-        };
+        let count = rows.iter().map(Vec::len).max().unwrap_or_default();
         let mut output = String::from("matrix{\n");
         for column in 0..count {
             let align = match super::render::column_alignment(aligns, column, rows) {
-                "left" => 'l',
-                "right" => 'r',
-                _ => 'c',
+                "left" => "lcol{ ",
+                "right" => "rcol{ ",
+                _ => "ccol{ ",
             };
-            let _ = write!(output, "{align}col{{ ");
-            for (index, cell) in rows.iter().filter_map(|row| row.get(column)).enumerate() {
+            output.push_str(align);
+            for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     output.push_str(" above ");
                 }
-                match cell.as_slice() {
+                match row.get(column).map(Vec::as_slice).unwrap_or_default() {
                     [item] => output.push_str(&self.argument(item)),
                     items => output.push_str(&group(&self.list(items))),
                 }
@@ -225,15 +239,25 @@ fn group(text: &str) -> String {
     if text.is_empty() {
         "{\"\"}".into()
     } else {
-        format!("{{{text}}}")
+        weavon_ast::join_text!("{", text, "}")
     }
 }
 
 fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\[rs]").replace('"', "\\\""))
+    weavon_ast::join_text!(
+        "\"",
+        text.replace('\\', "\\[rs]").replace('"', "\\\""),
+        "\""
+    )
 }
 
 fn symbol(text: &str) -> String {
+    if text == "\\" {
+        return "\"\\[rs]\"".into();
+    }
+    if text == "^" {
+        return "\"^\"".into();
+    }
     if let Some(spelling) = name(text) {
         return spelling.into();
     }

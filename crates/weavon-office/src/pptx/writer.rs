@@ -1,11 +1,18 @@
+use std::collections::{HashMap, HashSet};
+
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::IntoText as _;
+
 mod drawing;
 mod highlight;
 mod package;
 mod properties;
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::media::{decode_data_uri, extension_for_mime, image_size_and_mime, sha1_hex};
 use weavon_archive::xml::escape_xml_attr;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
@@ -27,9 +34,8 @@ pub(super) fn source_shadow<'a>(
 ) -> Option<&'a OfficeShadow> {
     if context.compat_mode().is_native() && options.reference_doc.is_none() {
         context
-            .office_shadow
-            .as_ref()
-            .filter(|shadow| shadow.family == OfficeFamily::Pptx)
+            .office_shadow()
+            .filter(|shadow| shadow.family() == OfficeFamily::Pptx)
     } else {
         None
     }
@@ -75,57 +81,49 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     if let Some(shadow) = source_shadow(options, context)
         && !toc
         && metadata.iter().all(String::is_empty)
-        && slides.len() == shadow.slides.len()
+        && slides.len() == shadow.slides().len()
         && slides
             .iter()
-            .zip(&shadow.slides)
+            .zip(shadow.slides())
             .enumerate()
             .all(|(index, (slide, origin))| {
                 slide.source_index() == Some(index) && slide.unchanged(origin)
             })
     {
-        if let Some(bytes) = &shadow.archive {
-            return stored_archive(bytes, &shadow.package, context);
+        if let Some(bytes) = shadow.archive() {
+            return stored_archive(bytes, shadow.package(), context);
         }
-        let package = std::sync::Arc::clone(&shadow.package);
+        let package = std::sync::Arc::clone(shadow.package());
         let stamp = archive_timestamp(context);
         let entries: Vec<(&str, &[u8])> = package
             .entries
             .iter()
             .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-            .collect();
+            .gather();
         return write_entries(&entries, stamp, context);
     }
     let headings = index_headings(&slides, depth)?;
     let mut reference = Reference::load(options, context)?;
     let shadow = source_shadow(options, context).map(|shadow| {
         (
-            std::sync::Arc::clone(&shadow.package),
-            shadow.slides.clone(),
+            std::sync::Arc::clone(shadow.package()),
+            shadow.slides().to_vec(),
         )
     });
     let mut paths = slide_paths(&reference, slides.len() + 1).into_iter();
-    let mut assigned: Vec<&str> = Vec::new();
+    let mut assigned = HashSet::new();
     let mut slide_paths: Vec<_> = slides
         .iter()
         .map(|slide| {
             slide
                 .source_index()
                 .and_then(|index| reference.source_slides.get(index))
-                .filter(|path| {
-                    let s = path.as_str();
-                    if assigned.contains(&s) {
-                        false
-                    } else {
-                        assigned.push(s);
-                        true
-                    }
-                })
+                .filter(|path| assigned.insert(path.as_str()))
                 .cloned()
                 .or_else(|| paths.next())
                 .unwrap_or_default()
         })
-        .collect();
+        .gather();
     slide_paths.extend(paths.next());
     let stamp = archive_timestamp(context);
     let mut state = DocumentState {
@@ -137,8 +135,10 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             .map(|(id, _, _, number)| (*id, *number))
             .filter(|(id, _)| !id.is_empty())
             .collect(),
-        media_sources: Vec::new(),
-        media_hashes: Vec::new(),
+        media: Vec::new(),
+        media_sources: HashMap::new(),
+        svg_without_png: Vec::new(),
+        media_hashes: HashMap::new(),
         endnotes: Vec::new(),
         highlight: None,
         table_cells: 0,
@@ -171,7 +171,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             replay_slide(
                 package,
                 &mut reference,
-                &state.slide_paths[index],
+                state.slide_paths.at(index),
                 state.context,
             )?;
             continue;
@@ -215,12 +215,12 @@ fn insert_title_slide(slides: &mut Vec<Slide<'_>>) {
             .iter()
             .take_while(|block| is_notes(block))
             .count();
-        title.body = first.body.drain(..lead).collect();
+        title.body = first.body.drain(..lead).gather();
         if first.body.is_empty() {
-            slides.remove(0);
+            slides.remove_at(0);
         }
     }
-    slides.insert(0, title);
+    slides.insert_at(0, title);
 }
 
 fn insert_toc_slide(slides: &mut Vec<Slide<'_>>) {
@@ -228,7 +228,7 @@ fn insert_toc_slide(slides: &mut Vec<Slide<'_>>) {
         slides.first().map(|slide| slide.layout),
         Some(Layout::Title)
     ));
-    slides.insert(
+    slides.insert_at(
         position,
         Slide {
             layout: Layout::Content,
@@ -285,12 +285,7 @@ impl Default for Slide<'_> {
 
 impl Slide<'_> {
     fn source_index(&self) -> Option<usize> {
-        self.attr?
-            .id
-            .strip_prefix("slide-")?
-            .parse::<usize>()
-            .ok()?
-            .checked_sub(1)
+        weavon_data::parse_usize(self.attr?.id.strip_prefix("slide-")?)?.checked_sub(1)
     }
 
     fn unchanged(&self, origin: &SlideShadow) -> bool {
@@ -304,7 +299,7 @@ impl Slide<'_> {
             self.title.to_vec(),
         ))
         .chain(self.body.iter().map(|block| (*block).clone()))
-        .collect();
+        .gather();
         origin.content_hash == Some(OfficeShadow::hash_blocks(&blocks))
     }
 }
@@ -329,7 +324,7 @@ fn replay_slide(
 }
 
 fn plan(blocks: &[Block], level: i64, depth: usize) -> Result<Vec<Slide<'_>>> {
-    let mut source: Vec<_> = blocks.iter().collect();
+    let mut source: Vec<_> = blocks.iter().gather();
     // A leading wrapper can contain the first slide heading.
     while let Some(Block::Div(b)) = source.first()
         && b.0.is_empty()
@@ -347,7 +342,7 @@ fn plan(blocks: &[Block], level: i64, depth: usize) -> Result<Vec<Slide<'_>>> {
             Block::HorizontalRule => Block::HorizontalRule,
             _ => Block::Plain(Vec::new()),
         })
-        .collect();
+        .gather();
     let prepared = prepare_slides(boundaries, level, depth)?;
     let mut slides = Vec::new();
     let mut current = Slide::default();
@@ -450,13 +445,38 @@ fn is_captioned_picture(block: &Block) -> bool {
 
 type Heading<'a> = (&'a str, i64, &'a [Inline], usize);
 
+/// Adds the children of a block at `level` to a stack of blocks.
+fn queue<'a>(
+    work: &mut Vec<(&'a Block, usize)>,
+    blocks: &'a [Block],
+    level: usize,
+    reversed: bool,
+) {
+    let start = work.len();
+    work.extend(blocks.iter().map(|block| (block, level + 1)));
+    if reversed {
+        work.at_mut(start..).reverse();
+    }
+}
+
+fn queue_items<'a>(
+    work: &mut Vec<(&'a Block, usize)>,
+    items: &'a [Vec<Block>],
+    level: usize,
+    reversed: bool,
+) {
+    for blocks in items.iter().rev() {
+        queue(work, blocks, level, reversed);
+    }
+}
+
 fn index_headings<'a>(slides: &[Slide<'a>], depth: usize) -> Result<Vec<Heading<'a>>> {
     let mut headings = Vec::new();
     for (index, slide) in slides.iter().enumerate() {
         if let Some(attr) = slide.attr {
             headings.push((attr.id.as_str(), slide.heading_level, slide.title, index));
         }
-        let mut work: Vec<_> = slide.body.iter().rev().map(|block| (*block, 1)).collect();
+        let mut work: Vec<_> = slide.body.iter().rev().map(|block| (*block, 1)).gather();
         while let Some((block, level)) = work.pop() {
             check_depth(level, depth)?;
             match block {
@@ -464,34 +484,15 @@ fn index_headings<'a>(slides: &[Slide<'a>], depth: usize) -> Result<Vec<Heading<
                     let (rank, attr, inlines) = &**b;
                     headings.push((attr.id.as_str(), *rank, inlines, index))
                 }
-                Block::BlockQuote(blocks) => {
-                    work.extend(blocks.iter().rev().map(|block| (block, level + 1)));
-                }
-                Block::Div(b) => {
-                    let (_, blocks) = &**b;
-                    work.extend(blocks.iter().rev().map(|block| (block, level + 1)));
-                }
-                Block::Figure(b) => {
-                    let (_, _, blocks) = &**b;
-                    work.extend(blocks.iter().rev().map(|block| (block, level + 1)));
-                }
-                Block::BulletList(items) => {
-                    work.extend(items.iter().rev().flatten().map(|block| (block, level + 1)));
-                }
-                Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    work.extend(items.iter().rev().flatten().map(|block| (block, level + 1)));
-                }
+                Block::BlockQuote(blocks) => queue(&mut work, blocks, level, true),
+                Block::Div(b) => queue(&mut work, &b.1, level, true),
+                Block::Figure(b) => queue(&mut work, &b.2, level, true),
+                Block::BulletList(items) => queue_items(&mut work, items, level, false),
+                Block::OrderedList(b) => queue_items(&mut work, &b.1, level, false),
                 Block::DefinitionList(items) => {
-                    work.extend(
-                        items
-                            .iter()
-                            .rev()
-                            .flat_map(|(_, defs)| {
-                                defs.iter().rev().flat_map(|blocks| blocks.iter().rev())
-                            })
-                            .map(|block| (block, level + 1)),
-                    );
+                    for (_, definitions) in items.iter().rev() {
+                        queue_items(&mut work, definitions, level, true);
+                    }
                 }
                 _ => {}
             }
@@ -515,11 +516,9 @@ fn check_depth(depth: usize, max: usize) -> Result<()> {
 
 fn meta_value(doc: &Pandoc, key: &str, separator: &str) -> String {
     match doc.meta.get(key) {
-        Some(MetaValue::MetaList(values)) => values
-            .iter()
-            .map(stringify_meta)
-            .collect::<Vec<_>>()
-            .join(separator),
+        Some(MetaValue::MetaList(values)) => {
+            values.iter().map(stringify_meta).gather().join(separator)
+        }
         Some(value) => (stringify_meta(value)).into_string(),
         None => String::new(),
     }
@@ -544,9 +543,11 @@ struct DocumentState<'a, 'b> {
     context: &'a mut Context,
     options: &'a WriterOptions,
     slide_paths: Vec<String>,
-    heading_slides: Vec<(&'b str, usize)>,
-    media_sources: Vec<(String, Media)>,
-    media_hashes: Vec<(String, Media)>,
+    heading_slides: HashMap<&'b str, usize>,
+    media: Vec<Media>,
+    media_sources: HashMap<String, usize>,
+    svg_without_png: Vec<String>,
+    media_hashes: HashMap<String, usize>,
     endnotes: Vec<&'b [Block]>,
     table_cells: usize,
     highlight: Option<highlight::Highlight>,
@@ -564,9 +565,9 @@ impl DocumentState<'_, '_> {
         Ok(())
     }
 
-    fn media(&mut self, reference: &mut Reference, source: &str) -> Result<Media> {
-        if let Some((_, media)) = self.media_sources.iter().find(|(k, _)| k == source) {
-            return Ok(media.clone());
+    fn media(&mut self, reference: &mut Reference, source: &str) -> Result<usize> {
+        if let Some(&at) = self.media_sources.get(source) {
+            return Ok(at);
         }
         let limit = self.context.limits.max_resource_size;
         let mut mime_name: Option<String> = None;
@@ -602,8 +603,8 @@ impl DocumentState<'_, '_> {
                 }
                 weavon_core::LocalResource::InvalidScheme => {
                     return Err(crate::BoxError::from(Error::Http {
-                        url: source.into(),
-                        message: weavon_core::invalid_scheme_message(source).into(),
+                        url: source.into_text(),
+                        message: weavon_core::invalid_scheme_message(source).into_text(),
                     }));
                 }
             };
@@ -634,10 +635,9 @@ impl DocumentState<'_, '_> {
             )));
         }
         let hash = sha1_hex(&bytes);
-        if let Some((_, media)) = self.media_hashes.iter().find(|(k, _)| k == &hash) {
-            let media = media.clone();
-            self.media_sources.push((source.into(), media.clone()));
-            return Ok(media);
+        if let Some(&at) = self.media_hashes.get(&hash) {
+            self.media_sources.insert(source.into(), at);
+            return Ok(at);
         }
         let (size, detected) =
             image_size_and_mime(&bytes, Some(mime_name.as_deref().unwrap_or(source)));
@@ -653,13 +653,14 @@ impl DocumentState<'_, '_> {
             reference.overrides.insert(path.clone(), mime.into());
         }
         reference.parts.insert(path.clone(), bytes);
-        let media = Media {
+        let at = self.media.len();
+        self.media.push(Media {
             path,
             size: size.unwrap_or((4, 3)),
-        };
-        self.media_hashes.push((hash, media.clone()));
-        self.media_sources.push((source.into(), media.clone()));
-        Ok(media)
+        });
+        self.media_hashes.insert(hash, at);
+        self.media_sources.insert(source.into(), at);
+        Ok(at)
     }
 }
 
@@ -669,7 +670,7 @@ fn write_slide(
     index: usize,
     output: drawing::SlideOutput,
 ) {
-    let path = &state.slide_paths[index];
+    let path = state.slide_paths.at(index);
     let mut relationships = output.relationships;
     if let Some(notes) = output.notes {
         reference.add_notes_master();

@@ -3,14 +3,16 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 pub use weavon_highlight_core::syntax::*;
 
+use crate::registry::MAX_TOTAL_DEFINITION_BYTES;
 use crate::token::TokenType;
 use crate::xml::Element;
 
 fn v_bool(default: bool, value: &str) -> bool {
-    match value {
+    weavon_ast::match_name! { value,
         "true" | "yes" | "1" => true,
         "false" | "no" | "0" => false,
         _ => default,
@@ -19,6 +21,7 @@ fn v_bool(default: bool, value: &str) -> bool {
 
 /// Converts the root element of a definition file into a syntax. The
 /// keyword lists stay unresolved; see [`resolve_syntax_keywords`].
+#[inline(never)]
 pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, String> {
     if root.name != "language" {
         return Err("Root element is not language".to_string());
@@ -126,22 +129,23 @@ fn get_list(el: &Element) -> Result<(String, Vec<ListItem>), String> {
 fn split_context(t: &str) -> (String, String) {
     let t = t.trim();
     match t.find("##") {
-        Some(i) => (t[i + 2..].to_string(), t[..i].to_string()),
+        Some(i) => (t.at(i + 2..).to_string(), t.at(..i).to_string()),
         None => (String::new(), t.to_string()),
     }
 }
 
-fn get_item_data(highlighting: &Element) -> HashMap<String, TokenType> {
+fn get_item_data(highlighting: &Element) -> HashMap<&str, TokenType> {
     let mut table = HashMap::new();
     for item_datas in highlighting.children_named("itemDatas") {
         for item in item_datas.children_named("itemData") {
-            table.insert(
-                item.attr("name").to_string(),
-                to_token_type(item.attr("defStyleNum")),
-            );
+            table.insert(item.attr("name"), to_token_type(item.attr("defStyleNum")));
         }
     }
     table
+}
+
+fn item_data_of(table: &HashMap<&str, TokenType>, name: &str) -> TokenType {
+    table.get(name).copied().unwrap_or(TokenType::Normal)
 }
 
 fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
@@ -168,9 +172,10 @@ fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
     }
 }
 
+#[inline(never)]
 fn get_context(
     syntax_name: &str,
-    item_datas: &HashMap<String, TokenType>,
+    item_datas: &HashMap<&str, TokenType>,
     kwattr: &KeywordAttr,
     el: &Element,
 ) -> Result<Context, String> {
@@ -189,10 +194,7 @@ fn get_context(
         name: el.attr("name").to_string(),
         syntax: syntax_name.to_string(),
         rules,
-        attribute: item_datas
-            .get(attribute)
-            .copied()
-            .unwrap_or(TokenType::Normal),
+        attribute: item_data_of(item_datas, attribute),
         line_empty_context,
         line_end_context,
         fallthrough: v_bool(false, el.attr("fallthrough")),
@@ -204,7 +206,7 @@ fn get_context(
 
 fn get_rule(
     syntax_name: &str,
-    item_datas: &HashMap<String, TokenType>,
+    item_datas: &HashMap<&str, TokenType>,
     kwattr: &KeywordAttr,
     context_attribute: &str,
     el: &Element,
@@ -226,7 +228,7 @@ fn get_rule(
         .collect::<Result<Vec<_>, _>>()?;
     let tilde_regex = name == "RegExpr" && string_attr.starts_with('^');
     let string = if tilde_regex {
-        &string_attr[1..]
+        string_attr.at(1..)
     } else {
         string_attr
     };
@@ -236,7 +238,7 @@ fn get_rule(
         leading_decimal(el.attr("column"))
     };
     let context_switches = parse_context_switches(syntax_name, el.attr("context"));
-    let matcher = match name {
+    let matcher = weavon_ast::match_name! { name,
         "DetectChar" => Matcher::DetectChar(char0),
         "Detect2Chars" => Matcher::Detect2Chars(char0, char1),
         "AnyChar" => Matcher::AnyChar(string.chars().collect()),
@@ -261,7 +263,7 @@ fn get_rule(
                 },
                 KeywordList::Unresolved(string.to_string()),
             )
-        }
+        },
         "Int" => Matcher::Int,
         "Float" => Matcher::Float,
         "HlCOct" => Matcher::HlCOct,
@@ -275,7 +277,7 @@ fn get_rule(
         },
         "DetectSpaces" => Matcher::DetectSpaces,
         "DetectIdentifier" => Matcher::DetectIdentifier,
-        other => return Err(format!("Unknown element {other}")),
+        other => return Err(weavon_ast::join_text!("Unknown element ", other)),
     };
     let attr_name = if attribute.is_empty() {
         context_attribute
@@ -284,10 +286,7 @@ fn get_rule(
     };
     Ok(Rule {
         matcher,
-        attribute: item_datas
-            .get(attr_name)
-            .copied()
-            .unwrap_or(TokenType::Normal),
+        attribute: item_data_of(item_datas, attr_name),
         include_attribute: v_bool(false, el.attr("includeAttrib")),
         word_delimiters: rule_delims,
         dynamic: v_bool(false, el.attr("dynamic")),
@@ -326,7 +325,7 @@ fn read_char(t: &str) -> char {
 
 fn read_haskell_char_escape(t: &str) -> Option<char> {
     let rest = t.strip_prefix('\\')?;
-    let simple = match rest {
+    let simple = weavon_ast::match_name! { rest,
         "\\" => Some('\\'),
         "'" => Some('\''),
         "\"" => Some('"'),
@@ -400,52 +399,318 @@ fn to_token_type(t: &str) -> TokenType {
 /// name one list with one case mode share one word set.
 #[cfg(test)]
 pub(crate) fn resolve_keywords(syntaxes: &mut [Syntax]) {
-    resolve_keywords_with_limit(syntaxes, MAX_RESOLVED_BYTES);
+    resolve_keywords_within(syntaxes, KeywordBudget::new());
 }
 
 #[cfg(test)]
-fn resolve_keywords_with_limit(syntaxes: &mut [Syntax], mut byte_budget: usize) {
+fn resolve_keywords_within(syntaxes: &mut [Syntax], mut budget: KeywordBudget) {
     let lists: HashMap<String, BTreeMap<String, Vec<ListItem>>> = syntaxes
         .iter()
         .map(|s| (s.name.clone(), s.lists.clone()))
         .collect();
     for syntax in syntaxes {
-        let lookup = |syntax: &str, list: &str| lists.get(syntax)?.get(list).map(Vec::as_slice);
-        resolve_syntax_keywords(syntax, lookup, &mut byte_budget);
+        let lookup = |syntax: &str, list: &str| {
+            lists
+                .get(syntax)?
+                .get(list)
+                .map(|v| ListSource::Items(v.as_slice()))
+        };
+        resolve_syntax_keywords(syntax, &lookup, &mut budget);
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ListSource<'a> {
+    Items(&'a [ListItem]),
+    Packed(&'a str),
+}
+
+fn table_size(len: usize) -> usize {
+    (len * 2).next_power_of_two()
+}
+
+fn word_at(text: &str, (start, end): (u32, u32)) -> Option<&str> {
+    text.get(start as usize..end as usize)
+}
+
+fn find_slot<'s>(
+    text: &str,
+    slots: &'s mut [(u32, u32)],
+    word: &str,
+) -> Option<&'s mut (u32, u32)> {
+    let mask = slots.len() - 1;
+    let mut at = word_hash(word.as_bytes()) as usize & mask;
+    for _ in 0..MAX_WORD_PROBES {
+        let slot = *slots.get(at)?;
+        if slot == EMPTY_SLOT || word_at(text, slot) == Some(word) {
+            return slots.get_mut(at);
+        }
+        at = (at + 1) & mask;
+    }
+    None
+}
+
+fn push_word(text: &mut String, word: &str) -> Option<(u32, u32)> {
+    let start = u32::try_from(text.len()).ok()?;
+    let end = u32::try_from(text.len() + word.len()).ok()?;
+    text.push_str(word);
+    Some((start, end))
+}
+
+#[cold]
+#[inline(never)]
+fn finish_owned_word_set(
+    text: String,
+    ranges: Vec<(u32, u32)>,
+    lengths: u64,
+    firsts: u128,
+    folded: bool,
+    already_sorted: bool,
+) -> OwnedWordSet {
+    let size = table_size(ranges.len());
+    let mut slots = vec![EMPTY_SLOT; size];
+    let mut hashed = true;
+    for &range in &ranges {
+        let Some(word) = word_at(&text, range) else {
+            continue;
+        };
+        if let Some(slot) = find_slot(&text, &mut slots, word) {
+            *slot = range;
+        } else {
+            hashed = false;
+            break;
+        }
+    }
+    if !hashed {
+        slots = ranges;
+        if !already_sorted {
+            weavon_ast::SortCold::sort_cold_by(slots.as_mut_slice(), |a, b| {
+                word_at(&text, *a).cmp(&word_at(&text, *b))
+            });
+        }
+    }
+    OwnedWordSet::from_parts(
+        text.into_boxed_str(),
+        slots.into_boxed_slice(),
+        hashed,
+        folded,
+        lengths,
+        firsts,
+    )
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn promote_packed_words(raw: &'static str, folded: bool) -> OwnedWordSet {
+    let mut text = String::with_capacity(raw.len());
+    let mut ranges = Vec::new();
+    let (mut lengths, mut firsts) = (0u64, 0u128);
+    for_each_packed_word(raw, |word| {
+        if let Some(range) = push_word(&mut text, word) {
+            lengths |= length_bit(word);
+            firsts |= first_bit(word);
+            ranges.push(range);
+        }
+    });
+    finish_owned_word_set(text, ranges, lengths, firsts, folded, true)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn build_word_set_within_budget<S: AsRef<str>>(
+    words: &[S],
+    folded: bool,
+    word_budget: &mut usize,
+    byte_budget: &mut usize,
+) -> WordSet {
+    let bytes: usize = words.iter().map(|w| w.as_ref().len()).sum();
+    let mut text = String::with_capacity(bytes.min(*byte_budget));
+    let (mut slots, mut ranges) = (Vec::new(), Vec::new());
+    let (mut lengths, mut firsts) = (0u64, 0u128);
+    let mut without_slot = HashSet::new();
+    let mut full = false;
+    let mut size = table_size(words.len().min(*word_budget));
+    while without_slot.is_empty() && slots.len() != size {
+        text.clear();
+        ranges.clear();
+        lengths = 0;
+        firsts = 0;
+        slots = vec![EMPTY_SLOT; size];
+        for word in words.iter().map(AsRef::as_ref) {
+            let slot = find_slot(&text, &mut slots, word);
+            let is_new = match &slot {
+                Some(slot) => **slot == EMPTY_SLOT,
+                None => without_slot.insert(word),
+            };
+            if !is_new {
+                continue;
+            }
+            if ranges.len() == *word_budget || word.len() > *byte_budget - text.len() {
+                full = true;
+                break;
+            }
+            let Some(range) = push_word(&mut text, word) else {
+                full = true;
+                break;
+            };
+            lengths |= length_bit(word);
+            firsts |= first_bit(word);
+            ranges.push(range);
+            if let Some(slot) = slot {
+                *slot = range;
+            }
+        }
+        size = table_size(ranges.len());
+    }
+    let len = ranges.len();
+    let hashed = without_slot.is_empty();
+    if !hashed {
+        slots = ranges;
+        weavon_ast::SortCold::sort_cold_by(slots.as_mut_slice(), |a, b| {
+            word_at(&text, *a).cmp(&word_at(&text, *b))
+        });
+    }
+    *word_budget -= len;
+    *byte_budget = if full { 0 } else { *byte_budget - text.len() };
+    WordSet::Owned(OwnedWordSet::from_parts(
+        text.into_boxed_str(),
+        slots.into_boxed_slice(),
+        hashed,
+        folded,
+        lengths,
+        firsts,
+    ))
+}
+
+#[cfg(test)]
+pub(crate) fn word_set_case_sensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
+    let (mut wb, mut bb) = (usize::MAX, usize::MAX);
+    build_word_set_within_budget(words, false, &mut wb, &mut bb)
+}
+
+#[cfg(test)]
+pub(crate) fn word_set_case_insensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
+    let (mut wb, mut bb) = (usize::MAX, usize::MAX);
+    build_word_set_within_budget(words, true, &mut wb, &mut bb)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn build_keyword_group(
+    start_rule: usize,
+    rules: &[Rule],
+    delims_ascii: u128,
+) -> Option<KeywordGroup> {
+    let mut word_count = 0usize;
+    let mut text_bytes = 0usize;
+    for rule in rules {
+        let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
+            return None;
+        };
+        words.for_each_word(|w| {
+            word_count += 1;
+            text_bytes += w.len();
+        });
+    }
+    if word_count == 0 {
+        return None;
+    }
+    let cap = table_size(word_count).max(4);
+    let mask = cap - 1;
+    let mut slots = vec![EMPTY_KW_SLOT; cap];
+    let mut text = String::with_capacity(text_bytes);
+    let mut lengths = 0u64;
+    let mut firsts = 0u128;
+    let mut overflow = false;
+    for (rel, rule) in rules.iter().enumerate() {
+        let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
+            return None;
+        };
+        let tt = rule.attribute;
+        let rel_u8 = u8::try_from(rel).ok()?;
+        words.for_each_word(|w| {
+            if overflow || w.is_empty() {
+                return;
+            }
+            let mut i = word_hash(w.as_bytes()) as usize & mask;
+            let mut probes = 0usize;
+            while slots[i].0 != u32::MAX {
+                let (s, e, _, _) = slots[i];
+                if text.get(s as usize..e as usize) == Some(w) {
+                    return;
+                }
+                probes += 1;
+                if probes >= MAX_WORD_PROBES {
+                    overflow = true;
+                    return;
+                }
+                i = (i + 1) & mask;
+            }
+            let Some((start, end)) = push_word(&mut text, w) else {
+                overflow = true;
+                return;
+            };
+            lengths |= length_bit(w);
+            firsts |= first_bit(w);
+            slots[i] = (start, end, tt, rel_u8);
+        });
+        if overflow {
+            return None;
+        }
+    }
+    Some(KeywordGroup::from_parts(
+        u8::try_from(start_rule).ok()?,
+        u8::try_from(rules.len()).ok()?,
+        delims_ascii,
+        lengths,
+        firsts,
+        text.into_boxed_str(),
+        slots.into_boxed_slice(),
+    ))
+}
+
+#[inline(never)]
 pub(crate) fn resolve_syntax_keywords<'a>(
     syntax: &mut Syntax,
-    lookup: impl Fn(&str, &str) -> Option<&'a [ListItem]>,
-    byte_budget: &mut usize,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
+    budget: &mut KeywordBudget,
 ) {
     resolve_syntax_keywords_parts(
         &syntax.name,
         &syntax.lists,
         &mut syntax.contexts,
         lookup,
-        byte_budget,
+        budget,
     );
 }
 
+pub(crate) fn contexts_by_name(
+    contexts: &mut NameMap<Context>,
+) -> impl Iterator<Item = &mut Context> {
+    use weavon_ast::SortCold as _;
+    let mut ordered: Vec<_> = contexts.iter_mut().collect();
+    ordered.sort_cold_by(|a, b| a.0.cmp(b.0));
+    ordered.into_iter().map(|(_, context)| context)
+}
+
+#[inline(never)]
 pub(crate) fn resolve_syntax_keywords_parts<'a>(
     syntax_name: &str,
     own_lists: &BTreeMap<String, Vec<ListItem>>,
     contexts: &mut NameMap<Context>,
-    lookup: impl Fn(&str, &str) -> Option<&'a [ListItem]>,
-    byte_budget: &mut usize,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
+    budget: &mut KeywordBudget,
 ) {
     let combined = |target: &str, list: &str| {
         if target == syntax_name {
-            own_lists.get(list).map(Vec::as_slice)
+            own_lists.get(list).map(|v| ListSource::Items(v.as_slice()))
         } else {
             lookup(target, list)
         }
     };
     let mut resolved: HashMap<(String, bool), Arc<WordSet>> = HashMap::new();
     let mut word_budget = MAX_RESOLVED_WORDS;
-    for context in contexts.values_mut() {
+    for context in contexts_by_name(contexts) {
         for rule in &mut context.rules {
             let Matcher::Keyword(attr, list) = &mut rule.matcher else {
                 continue;
@@ -460,90 +725,172 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
             let words = resolved
                 .entry(key)
                 .or_insert_with_key(|(name, case_sensitive)| {
-                    let words = collect_words(
+                    build_resolved_word_set(
                         syntax_name,
                         name,
                         &combined,
                         *case_sensitive,
                         &mut word_budget,
-                        byte_budget,
-                    );
-                    Arc::new(if *case_sensitive {
-                        WordSet::case_sensitive(&words)
-                    } else {
-                        WordSet::case_insensitive(&words)
-                    })
+                        budget,
+                    )
                 });
             *list = KeywordList::Resolved(Arc::clone(words));
         }
     }
 }
 
-/// The largest number of distinct words that the resolver collects for all
+#[inline(never)]
+pub(crate) fn build_resolved_word_set<'a>(
+    syntax_name: &str,
+    list_name: &str,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
+    case_sensitive: bool,
+    word_budget: &mut usize,
+    budget: &mut KeywordBudget,
+) -> Arc<WordSet> {
+    let words = if *word_budget == 0 || budget.words == 0 || budget.read == 0 {
+        Vec::new()
+    } else {
+        collect_words(
+            syntax_name,
+            list_name,
+            lookup,
+            case_sensitive,
+            &mut budget.read,
+        )
+    };
+    Arc::new(build_word_set_within_budget(
+        &words,
+        !case_sensitive,
+        word_budget,
+        &mut budget.words,
+    ))
+}
+
+/// The largest number of different words that the resolver collects for all
 /// keyword lists of one syntax. A definition file of a few megabytes can
 /// otherwise include one large list from very many lists.
-const MAX_RESOLVED_WORDS: usize = 1_000_000;
+pub(crate) const MAX_RESOLVED_WORDS: usize = 1_000_000;
+
+/// The bytes that the resolver can still use. Each embedded definition has its
+/// own budget when it resolves on demand. The definitions that a caller adds
+/// share one budget, because they are not trusted.
+pub(crate) struct KeywordBudget {
+    /// For the words of the resolved sets.
+    words: usize,
+    /// For the items that the resolver reads. An item that adds no word uses
+    /// only this budget, also when many lists include it.
+    read: usize,
+}
+
+impl KeywordBudget {
+    pub(crate) fn new() -> Self {
+        Self {
+            words: MAX_RESOLVED_BYTES,
+            read: MAX_TOTAL_DEFINITION_BYTES,
+        }
+    }
+
+    pub(crate) fn from_parts(words: usize, read: usize) -> Self {
+        Self { words, read }
+    }
+
+    pub(crate) fn into_parts(self) -> (usize, usize) {
+        (self.words, self.read)
+    }
+}
 
 /// The largest byte length of resolved keyword strings (32 MiB). It stops
-/// byte amplification when many lists include a list with huge words. Each
-/// embedded definition has its own budget when it resolves on demand. The
-/// definitions that a caller adds share one budget, because they are not
-/// trusted.
+/// byte amplification when many lists include a list with huge words.
 pub(crate) const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
 
-/// The distinct words of the list `list` of `syntax` and of each list that
-/// its `include` items reach, sorted. Each list is expanded once, so a cycle ends
-/// and a list that two paths include costs nothing the second time.
-/// `word_budget` and `byte_budget` cap total collected words and string bytes.
+/// What a word costs in addition to its text: the length of its tags.
+const WORD_COST: usize = "<item></item>".len();
+
+/// What an `include` item costs in addition to its names. The resolver looks up a
+/// list for it, which takes about four times the work of a word.
+const INCLUDE_COST: usize = 4 * WORD_COST;
+
+/// The words of the list `list` of `syntax` and of each list that its `include`
+/// items reach. Each list is expanded once, so a cycle ends. A word can occur
+/// more than once. Each item costs its text and a constant of `read_budget`.
+#[inline(never)]
 fn collect_words<'a, 'b>(
     syntax: &'b str,
     list: &'b str,
-    lookup: &impl Fn(&str, &str) -> Option<&'a [ListItem]>,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
     case_sensitive: bool,
-    word_budget: &mut usize,
-    byte_budget: &mut usize,
+    read_budget: &mut usize,
 ) -> Vec<Cow<'a, str>>
 where
     'a: 'b,
 {
-    let mut words = HashSet::new();
-    let mut expanded: HashSet<(&str, &str)> = HashSet::new();
-    let mut pending: Vec<(&str, &str)> = vec![(syntax, list)];
+    let mut words = Vec::new();
+    let mut expanded: HashSet<(String, String)> = HashSet::new();
+    let mut pending: Vec<(String, String)> = vec![(syntax.to_owned(), list.to_owned())];
     while let Some((syntax, list)) = pending.pop() {
-        if *word_budget == 0 || *byte_budget == 0 {
-            break;
-        }
-        if !expanded.insert((syntax, list)) {
+        if !expanded.insert((syntax.clone(), list.clone())) {
             continue;
         }
-        let Some(items) = lookup(syntax, list) else {
+        let Some(source) = lookup(&syntax, &list) else {
             continue;
         };
-        for item in items {
-            match item {
-                ListItem::Item(word) => {
-                    let word = if case_sensitive {
-                        Cow::Borrowed(word.as_str())
-                    } else {
-                        Cow::Owned(fold_case(word))
+        let reserve_cap = *read_budget / WORD_COST;
+        let mut charge_and_keep = |cost: usize| -> bool {
+            *read_budget = read_budget.saturating_sub(cost);
+            *read_budget != 0
+        };
+        match source {
+            ListSource::Items(items) => {
+                words.reserve(items.len().min(reserve_cap));
+                for item in items {
+                    let cost = match item {
+                        ListItem::Item(word) => {
+                            let w = if case_sensitive {
+                                Cow::Borrowed(word.as_str())
+                            } else {
+                                Cow::Owned(fold_case(word))
+                            };
+                            let cost = WORD_COST + w.len();
+                            words.push(w);
+                            cost
+                        }
+                        ListItem::IncludeList(syn, lst) => {
+                            pending.push((syn.clone(), lst.clone()));
+                            INCLUDE_COST + syn.len() + lst.len()
+                        }
                     };
-                    if words.contains(&word) {
-                        continue;
+                    if !charge_and_keep(cost) {
+                        return words;
                     }
-                    if *word_budget == 0 || word.len() > *byte_budget {
-                        *byte_budget = 0;
-                        break;
-                    }
-                    *word_budget -= 1;
-                    *byte_budget -= word.len();
-                    words.insert(word);
                 }
-                ListItem::IncludeList(syntax, list) => pending.push((syntax, list)),
+            }
+            ListSource::Packed(raw) => {
+                crate::clean::for_each_packed_list_item(raw, |entry| {
+                    let cost = match entry {
+                        crate::clean::PackedListEntry::Word(word) => {
+                            let owned = if case_sensitive {
+                                word.to_owned()
+                            } else {
+                                fold_case(word)
+                            };
+                            let cost = WORD_COST + owned.len();
+                            words.push(Cow::Owned(owned));
+                            cost
+                        }
+                        crate::clean::PackedListEntry::Include(syn, lst) => {
+                            pending.push((syn.to_owned(), lst.to_owned()));
+                            INCLUDE_COST + syn.len() + lst.len()
+                        }
+                    };
+                    charge_and_keep(cost)
+                });
+                if *read_budget == 0 {
+                    return words;
+                }
             }
         }
     }
-    let mut words: Vec<Cow<'a, str>> = words.into_iter().collect();
-    weavon_ast::SortCold::sort_cold(words.as_mut_slice());
     words
 }
 
@@ -728,7 +1075,7 @@ mod tests {
             &rules[1].matcher,
             Matcher::Keyword(_, KeywordList::Unresolved(_))
         ));
-        let insensitive = WordSet::case_insensitive(&[fold_case("Straße")]);
+        let insensitive = word_set_case_insensitive(&[fold_case("Straße")]);
         assert!(insensitive.contains("STRASSE"));
     }
 
@@ -738,9 +1085,10 @@ mod tests {
     fn word_sets_hold_exactly_their_words() {
         let mut words: Vec<String> = (0..500).map(|i| format!("w{i}")).collect();
         words.extend(["", "a", "abcdefgh", "abcdefghi", "é", "ünïcode-word"].map(str::to_owned));
-        words.sort();
-        let set = WordSet::case_sensitive(&words);
-        assert_eq!(set.len(), words.len());
+        let count = words.len();
+        words.extend_from_within(..200);
+        let set = word_set_case_sensitive(&words);
+        assert_eq!(set.len(), count);
         for word in &words {
             assert!(set.holds(word), "{word:?}");
         }
@@ -756,10 +1104,104 @@ mod tests {
         ] {
             assert!(!set.holds(other), "{other:?}");
         }
-        let empty = WordSet::case_sensitive::<&str>(&[]);
+        let empty = word_set_case_sensitive::<&str>(&[]);
         assert!(!empty.holds("") && !empty.holds("x"));
-        let folded = WordSet::case_insensitive(&["if", "ß"].map(fold_case));
+        let folded = word_set_case_insensitive(&["if", "ß"].map(fold_case));
         assert!(folded.contains("IF") && folded.contains("SS") && !folded.contains("i"));
+    }
+
+    #[test]
+    fn a_word_set_holds_words_that_share_one_slot() {
+        let mut words: Vec<String> = (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| word_hash(word.as_bytes()) & 63 == 0)
+            .take(20)
+            .collect();
+        words.push(words[0].clone());
+        let set = word_set_case_sensitive(&words);
+        assert_eq!(set.len(), 20);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(!set.contains("w") && !set.contains("x0"));
+    }
+
+    #[test]
+    fn a_word_set_of_one_repeated_word_has_a_small_table() {
+        let set = word_set_case_sensitive(&vec!["a"; 1_000_000]);
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("a") && !set.contains("b"));
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(owned.slot_count() <= 4, "{} slots", owned.slot_count());
+    }
+
+    #[test]
+    fn a_sorted_word_set_holds_the_words_after_the_first_long_probe() {
+        let mut words: Vec<String> = (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| word_hash(word.as_bytes()) & 127 == 0)
+            .take(MAX_WORD_PROBES + 1)
+            .collect();
+        words.extend(["zebra-crossing", "w", "zebra-crossing"].map(str::to_owned));
+        let set = word_set_case_sensitive(&words);
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(!owned.is_hashed());
+        assert_eq!(set.len(), words.len() - 1);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(!set.contains("zebra"));
+    }
+
+    #[test]
+    fn a_word_set_with_repeated_words_has_a_table_of_its_own_size() {
+        let mut words: Vec<String> = (0..65).map(|i| format!("w{i}")).collect();
+        words.resize(256, "w0".to_owned());
+        let set = word_set_case_sensitive(&words);
+        assert_eq!(set.len(), 65);
+        assert!(words.iter().all(|word| set.contains(word)));
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(owned.slot_count() <= 4 * 65, "{} slots", owned.slot_count());
+    }
+
+    fn long_probe_words(mut has_slot: impl FnMut(u64) -> bool) -> Vec<String> {
+        (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| has_slot(word_hash(word.as_bytes())))
+            .take(MAX_WORD_PROBES + 1)
+            .collect()
+    }
+
+    #[test]
+    fn a_sorted_word_set_holds_the_first_words_that_fit() {
+        let mut used = std::collections::BTreeSet::new();
+        for (table, first) in [
+            (1, long_probe_words(|hash| hash & 2047 == 0)),
+            (
+                2,
+                long_probe_words(|hash| hash & 63 == 0 && used.insert(hash & 2047)),
+            ),
+        ] {
+            let mut words = first.clone();
+            words.resize(1_000, first[0].clone());
+            words.extend(["b".repeat(100), "0".to_owned()]);
+            let mut byte_budget = first.concat().len() + 50;
+            let mut word_budget = 1_000;
+            let set =
+                build_word_set_within_budget(&words, false, &mut word_budget, &mut byte_budget);
+            let WordSet::Owned(owned) = &set else {
+                unreachable!();
+            };
+            assert!(!owned.is_hashed());
+            let mut count = 0;
+            set.for_each_word(|_| count += 1);
+            assert_eq!(count, first.len(), "table {table}");
+            assert!(first.iter().all(|word| set.contains(word)), "table {table}");
+            assert!(!set.contains("0"));
+            assert_eq!((word_budget, byte_budget), (1_000 - first.len(), 0));
+        }
     }
 
     /// Each list is expanded once, so many lists that include one large
@@ -817,6 +1259,53 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_keyword_budgets_visit_contexts_in_name_order() {
+        use crate::clean::{LazyListCache, LazySyntax};
+        use crate::registry::Registry;
+
+        let text = definition(
+            r#"<context name="Z" attribute="N"><keyword String="z" attribute="K"/></context>
+               <context name="B" attribute="N"><keyword String="b" attribute="K"/></context>
+               <context name="A" attribute="N"><keyword String="a" attribute="K"/></context>"#,
+            r#"<list name="a"><item>alpha</item></list>
+               <list name="b"><item>bravo</item></list>
+               <list name="z"><item>zebra</item></list>"#,
+        );
+        let parsed = parse(&text).unwrap();
+        for capacity in 0..64 {
+            let mut custom = parsed.clone();
+            custom.contexts.reserve(capacity);
+            let mut builtin = custom.clone();
+            resolve_syntax_keywords(
+                &mut custom,
+                &|_, _| None,
+                &mut KeywordBudget::from_parts(5, 100),
+            );
+            let lists = LazySyntax {
+                delims: standard_delims(),
+                list_names: Box::new(["a", "b", "z"]),
+                list_raws: Box::new(["\x01alpha", "\x01bravo", "\x01zebra"]),
+                list_flags: Box::new([0; 3]),
+                list_cache: Box::new(std::array::from_fn::<_, 3, _>(|_| LazyListCache::new())),
+                list_budget: std::sync::Mutex::new((0, 0, 0)),
+                contexts: None,
+            };
+            Registry::new().resolve_builtin_keywords(&mut builtin, &lists, &mut [0; 4], 1);
+            for syntax in [&custom, &builtin] {
+                for (name, word) in [("A", "alpha"), ("B", "bravo"), ("Z", "zebra")] {
+                    assert!(
+                        matches!(
+                            &syntax.contexts[name].rules[0].matcher,
+                            Matcher::Keyword(_, KeywordList::Resolved(words)) if words.contains(word) == (name == "A")
+                        ),
+                        "{name} at capacity {capacity}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn syntax_definitions_share_one_resolved_keyword_byte_budget() {
         let text = definition(
             r#"<context name="A" attribute="N"><keyword String="words" attribute="K"/></context>"#,
@@ -831,7 +1320,11 @@ mod tests {
             )
             .unwrap(),
         ];
-        resolve_keywords_with_limit(&mut registry, 5);
+        let budget = KeywordBudget {
+            words: 5,
+            ..KeywordBudget::new()
+        };
+        resolve_keywords_within(&mut registry, budget);
         for (syntax, word, expected) in [
             (&registry[0], "first", true),
             (&registry[1], "other", false),
@@ -871,5 +1364,216 @@ mod tests {
             })
             .count();
         assert_eq!(populated, 32);
+    }
+
+    /// Resolves one keyword rule for each list of `names` in a syntax with
+    /// `lists`, and gives the word sets in the order of the rules.
+    fn resolve_lists(names: &[&str], lists: Vec<(&str, Vec<ListItem>)>) -> Vec<Arc<WordSet>> {
+        let rules: String = names
+            .iter()
+            .map(|name| format!("<keyword String=\"{name}\" attribute=\"K\"/>"))
+            .collect();
+        let context = format!("<context name=\"A\" attribute=\"N\">{rules}</context>");
+        let mut syntax = parse(&definition(&context, "")).unwrap();
+        syntax.lists = lists
+            .into_iter()
+            .map(|(name, items)| (name.to_owned(), items))
+            .collect();
+        let mut all = [syntax];
+        resolve_keywords(&mut all);
+        all[0].contexts["A"]
+            .rules
+            .iter()
+            .map(|rule| match &rule.matcher {
+                Matcher::Keyword(_, KeywordList::Resolved(words)) => Arc::clone(words),
+                other => panic!("not resolved: {other:?}"),
+            })
+            .collect()
+    }
+
+    fn word(text: &str) -> ListItem {
+        ListItem::Item(text.to_owned())
+    }
+
+    fn include(list: &str) -> ListItem {
+        ListItem::IncludeList("T".to_owned(), list.to_owned())
+    }
+
+    #[test]
+    fn repeated_keywords_do_not_use_the_budgets() {
+        let long = "a".repeat(MAX_RESOLVED_BYTES / 4);
+        for (repeated, count) in [("a", MAX_RESOLVED_WORDS), (&long, 5)] {
+            let mut items = vec![word(repeated); count];
+            items.push(word("last"));
+            let sets = resolve_lists(&["kw"], vec![("kw", items)]);
+            assert_eq!(sets[0].len(), 2);
+            assert!(sets[0].contains(repeated) && sets[0].contains("last"));
+        }
+    }
+
+    #[test]
+    fn keywords_repeated_in_included_lists_do_not_use_the_word_budget() {
+        let half = vec![word("a"); MAX_RESOLVED_WORDS / 2];
+        let sets = resolve_lists(
+            &["kw", "next"],
+            vec![
+                ("kw", vec![include("last"), include("b"), include("c")]),
+                ("next", vec![word("next")]),
+                ("b", half.clone()),
+                ("c", half),
+                ("last", vec![word("last")]),
+            ],
+        );
+        assert_eq!(sets[0].len(), 2);
+        assert!(sets[0].contains("a") && sets[0].contains("last"));
+        assert!(sets[1].contains("next"));
+    }
+
+    /// Each rule reads the same long repeated word again, so the resolver stops
+    /// after a limited number of lists.
+    #[test]
+    fn included_lists_have_a_read_budget() {
+        let size = 64 * 1024;
+        let names: Vec<String> = (0..1_000).map(|i| format!("l{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut lists: Vec<_> = names
+            .iter()
+            .map(|&name| (name, vec![include("big")]))
+            .collect();
+        lists.push(("big", vec![word(&"a".repeat(size)); 100]));
+        let sets = resolve_lists(&names, lists);
+        let full = MAX_TOTAL_DEFINITION_BYTES.div_ceil(100 * size);
+        assert_eq!(sets.iter().filter(|set| set.len() == 1).count(), full);
+        assert!(sets[full..].iter().all(|set| set.is_empty()));
+    }
+
+    #[test]
+    fn a_list_keeps_one_of_its_equal_items() {
+        let list = "<list name=\"kw\">\n<item>a</item>\n<include>x##U</include>\n<item>a</item>\n\
+                    <item>b</item><include>x##U</include><item>x##U</item><item>a</item>\
+                    <item><![CDATA[c]]></item><item><![CDATA[c]]></item></list>";
+        let syntax = parse(&definition("<context name=\"A\"/>", list)).unwrap();
+        let included = ListItem::IncludeList("U".to_owned(), "x".to_owned());
+        assert_eq!(
+            syntax.lists["kw"],
+            [word("a"), included, word("b"), word("x##U"), word("c")]
+        );
+    }
+
+    #[test]
+    fn repeated_keywords_do_not_use_the_read_budget() {
+        let rules: String = (0..1_000)
+            .map(|i| format!("<keyword String=\"l{i}\" insensitive=\"1\"/>"))
+            .collect();
+        let lists: String = (0..1_000)
+            .map(|i| {
+                format!("<list name=\"l{i}\"><item>W{i}</item><include>big##T</include></list>")
+            })
+            .collect();
+        let big = "<item>a</item>".repeat(100_000);
+        let text = definition(
+            &format!("<context name=\"A\">{rules}</context>"),
+            &format!("{lists}<list name=\"big\">{big}</list>"),
+        );
+        let mut all = [parse(&text).unwrap()];
+        resolve_keywords(&mut all);
+        for (i, rule) in all[0].contexts["A"].rules.iter().enumerate() {
+            let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
+                panic!("not resolved")
+            };
+            assert!(
+                words.contains("A") && words.contains(&format!("w{i}")),
+                "{i}"
+            );
+        }
+    }
+
+    /// Each added definition reads the four words of one list again. The words
+    /// are equal without case, so the budget for the resolved words is sufficient.
+    #[test]
+    fn added_definitions_share_one_read_budget() {
+        for (lower, upper, count) in [("a", "A", 1024 * 1024), ("i\u{307}", "İ", 512 * 1024)] {
+            let tail = upper.repeat(count - 2);
+            let big: String = [lower, upper]
+                .iter()
+                .flat_map(|a| [lower, upper].map(|b| format!("<item>{a}{b}{tail}</item>")))
+                .collect();
+            let context =
+                "<context name=\"A\"><keyword String=\"kw\" insensitive=\"1\"/></context>";
+            let named = |name: &str, list: &str| {
+                definition(context, &format!("<list name=\"kw\">{list}</list>"))
+                    .replace("name=\"T\"", &format!("name=\"{name}\""))
+            };
+            let mut files = vec![("big.xml", named("Z", &big))];
+            let names: Vec<String> = (0..20).map(|i| format!("U{i:02}")).collect();
+            files.extend(
+                names
+                    .iter()
+                    .map(|name| (name.as_str(), named(name, "<include>kw##Z</include>"))),
+            );
+            let mut registry = crate::Registry::new();
+            let added = registry.add_definitions(files.iter().map(|(p, t)| (*p, t.as_bytes())));
+            assert_eq!(added, Ok(()));
+            let read = 4 * fold_case(&upper.repeat(count)).len();
+            let full = MAX_TOTAL_DEFINITION_BYTES.div_ceil(read);
+            for (i, name) in names.iter().enumerate() {
+                let syntax = registry.get(name).unwrap();
+                let Matcher::Keyword(_, KeywordList::Resolved(words)) =
+                    &syntax.contexts["A"].rules[0].matcher
+                else {
+                    panic!("not resolved")
+                };
+                assert_eq!(words.len(), usize::from(i < full), "{upper} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn included_lists_without_words_have_a_read_budget() {
+        let names: Vec<String> = (0..200).map(|i| format!("l{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut lists: Vec<_> = names
+            .iter()
+            .map(|&name| (name, vec![word(name), include("big")]))
+            .collect();
+        let missing = (0..100_000).map(|i| include(&format!("missing{i}")));
+        lists.push(("big", missing.collect()));
+        let sets = resolve_lists(&names, lists);
+        assert!(sets[0].contains("l0"));
+        assert!(sets[199].is_empty());
+    }
+
+    #[test]
+    fn many_item_data_and_non_ascii_any_char_parse_and_round_trip() {
+        let items: String = (0..20_000)
+            .map(|i| {
+                let style = if i % 2 == 0 { "dsKeyword" } else { "dsString" };
+                format!("<itemData name=\"i{i:05}\" defStyleNum=\"{style}\"/>")
+            })
+            .collect();
+        let non_ascii: String = (0..50_000u32)
+            .rev()
+            .filter_map(|i| char::from_u32(0x100 + i))
+            .collect();
+        let text = format!(
+            "<language name=\"T\" extensions=\"*.t\"><highlighting>\
+             <contexts><context name=\"N\" attribute=\"i00000\">\
+             <AnyChar String=\"{non_ascii}\" attribute=\"i19999\"/>\
+             </context></contexts><itemDatas>{items}</itemDatas></highlighting></language>"
+        );
+        let syntax = parse(&text).expect("large itemData and AnyChar syntax parses");
+        let ctx = &syntax.contexts["N"];
+        assert_eq!(ctx.attribute, TokenType::Keyword);
+        assert_eq!(ctx.rules[0].attribute, TokenType::String);
+        let Matcher::AnyChar(set) = &ctx.rules[0].matcher else {
+            panic!("expected AnyChar");
+        };
+        assert!(set.has_non_ascii());
+        assert!(set.contains('\u{100}'));
+        assert!(set.contains('\u{c44f}'));
+        assert!(!set.contains('a'));
+        let collected: Vec<char> = set.iter().collect();
+        assert_eq!(collected.len(), 50_000);
+        assert!(collected.windows(2).all(|w| w[0] < w[1]));
     }
 }

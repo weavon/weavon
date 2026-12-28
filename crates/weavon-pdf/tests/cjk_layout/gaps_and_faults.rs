@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::OrderedMap;
 
 // ---------------------------------------------------------------------------
 // Gap 1: Justified CJK prose uses Knuth-Plass CJK glue, exact measure, Tz=100
@@ -919,7 +920,7 @@ fn fault3_cjk_fallback_matches_latin_font_class_for_all_four_languages_body_bold
                     build_synthetic_named_ttf(&all_chars, ps, false, weight, Some(is_serif), false),
                 );
             }
-            let mut meta = Meta(BTreeMap::from([
+            let mut meta = Meta(OrderedMap::from([
                 ("lang".into(), MetaValue::MetaString(lang.into())),
                 ("fontsize".into(), MetaValue::MetaString("10pt".into())),
             ]));
@@ -970,7 +971,7 @@ fn fault3_cjk_fallback_matches_latin_font_class_for_all_four_languages_body_bold
             let body_ch = body.chars().next().unwrap();
             let bold_ch = bold.chars().next().unwrap();
             for expect_serif in [false, true] {
-                let mut meta = Meta(BTreeMap::from([
+                let mut meta = Meta(OrderedMap::from([
                     ("lang".into(), MetaValue::MetaString(lang.into())),
                     ("fontsize".into(), MetaValue::MetaString("10pt".into())),
                 ]));
@@ -1025,7 +1026,7 @@ fn fault4_shared_cjk_dashes_ellipses_and_quotes_use_cjk_font() {
     let font_bytes = find_system_font(&["/System/Library/Fonts/ヒラギノ明朝 ProN.ttc"])
         .unwrap_or_else(|| build_synthetic_cjk_ttf(ja_text, false));
     host.files.insert("/fonts/cjk.ttc".into(), font_bytes);
-    let mut meta = Meta(BTreeMap::from([
+    let mut meta = Meta(OrderedMap::from([
         ("lang".into(), MetaValue::MetaString("ja-JP".into())),
         ("fontsize".into(), MetaValue::MetaString("10pt".into())),
         (
@@ -1105,7 +1106,7 @@ fn fault4_shared_cjk_dashes_ellipses_and_quotes_use_cjk_font() {
     .unwrap_or_else(|| build_synthetic_cjk_ttf(sc_text, false));
     sc_host.files.insert("/fonts/sc.ttc".into(), sc_bytes);
     let sc_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("lang".into(), MetaValue::MetaString("zh-CN".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
             (

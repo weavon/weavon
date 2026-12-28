@@ -1,5 +1,6 @@
 //! Reader and writer options.
 
+use crate::shared::text_from;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
@@ -164,11 +165,11 @@ pub struct ReaderOptions {
     pub output_format: Option<Text>,
     /// `true` turns on the native behaviour of a reader (ADR 34 item 1).
     /// The caller sets it from the conversion mode, so a reader never reads
-    /// the mode. The default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// the mode. The default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub native_features: bool,
     /// `true` keeps the source text of each plain YAML scalar in metadata,
     /// so `version: 3.10` stays `3.10` and does not become `3.1`. The
-    /// default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub preserve_yaml_types: bool,
     /// The password of an encrypted PDF input. The empty password, the
     /// default, opens a file that has only an owner password.
@@ -229,7 +230,7 @@ pub enum HtmlMathMethod {
     WebTex(Text),
     /// GladTeX markup.
     GladTex,
-    /// MathML. This is the default of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// MathML. This is the default of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     #[default]
     MathMl,
     /// MathJax. The text is the script URL.
@@ -253,7 +254,7 @@ impl HtmlMathMethod {
     /// Returns the default URL of the math method with the name `method`
     /// (`mathjax`, `katex` or `webtex`), or `None` for a method without a URL.
     pub fn default_url(method: &str) -> Option<&'static str> {
-        match method {
+        weavon_ast::match_name! { method,
             "mathjax" => Some(Self::DEFAULT_MATHJAX_URL),
             "katex" => Some(Self::DEFAULT_KATEX_URL),
             "webtex" => Some(Self::DEFAULT_WEBTEX_URL),
@@ -454,7 +455,7 @@ pub struct WriterOptions {
     pub link_images: bool,
     /// `true` turns on the native behaviour of a writer (ADR 34 item 1).
     /// The caller sets it from the conversion mode, so a writer never reads
-    /// the mode. The default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// the mode. The default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub native_features: bool,
 }
 
@@ -536,16 +537,16 @@ impl Default for WriterOptions {
             top_level_division: TopLevelDivision::default(),
             listings: false,
             highlight_method: HighlightMethod::default(),
-            highlight_style: Some(Text::from("pygments")),
+            highlight_style: Some(text_from("pygments")),
             highlight_theme: None,
             setext_headers: false,
             list_tables: false,
-            epub_subdirectory: Text::from("EPUB"),
+            epub_subdirectory: text_from("EPUB"),
             epub_metadata: None,
             epub_fonts: Vec::new(),
             epub_title_page: true,
             split_level: 1,
-            chunk_template: Text::from("%s-%i.html"),
+            chunk_template: text_from("%s-%i.html"),
             toc_depth: 3,
             reference_doc: None,
             reference_location: ReferenceLocation::default(),
@@ -565,7 +566,7 @@ mod tests {
 
     #[test]
     fn the_default_reader_options_hold_the_abbreviation_list() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> joins `Mr.` to the next word and does not join `mr.`.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> joins `Mr.` to the next word and does not join `mr.`.
         let options = ReaderOptions::default();
         assert!(options.abbreviations.contains("Mr."));
         assert!(options.abbreviations.contains("e.g."));

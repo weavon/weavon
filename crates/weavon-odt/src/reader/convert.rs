@@ -1,32 +1,40 @@
-//! ODF `<office:text>` DOM to Pandoc AST converter (shared by `odt` and `fodt`).
+//! OpenDocument body to Pandoc AST converter, shared by packages and flat files.
 //!
 //! All loops and recursions enforce `Context::limits` (`max_nesting_depth`,
 //! `max_table_cells`, `max_resource_size`, `max_input_size`) without panics.
 
 mod inlines;
+mod sheets;
+mod slides;
 mod tables_and_lists;
 
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};
-use weavon_core::shared::{IdentifierSet, auto_identifier, stringify};
-use weavon_core::{Context, Error, ReaderOptions};
+use weavon_core::shared::{IdentifierSet, auto_identifier};
+use weavon_core::{Context, ReaderOptions};
 
 use self::inlines::{
     apply_text_props, is_effectively_empty, normalize_inlines, strip_leading_caption_separator,
 };
 use crate::ns::{DRAW, OFFICE, TABLE, TEXT, is_el};
+use crate::reader::Body;
 use crate::reader::styles::StyleTable;
 
-/// Converts an already-parsed `<office:text>` element + [`StyleTable`] into a [`Pandoc`] document.
-pub(super) fn convert_office_text(
-    office_text: &XmlElement,
+pub(super) enum Source<'a, 'b> {
+    Package(&'a mut Archive<'b>),
+    Flat,
+}
+
+pub(super) fn convert_body(
+    body: Body,
+    element: &XmlElement,
     styles: &StyleTable,
-    archive: Option<&mut Archive<'_>>,
-    is_fodt: bool,
+    source: Source<'_, '_>,
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
@@ -41,9 +49,9 @@ pub(super) fn convert_office_text(
     .unwrap_or(1_000_000);
 
     let mut conv = Converter {
+        body,
         styles,
-        archive,
-        is_fodt,
+        source,
         options,
         context,
         max_depth,
@@ -61,8 +69,14 @@ pub(super) fn convert_office_text(
         last_list_next: Vec::new(),
     };
 
-    conv.collect_bookmarks(office_text)?;
-    let blocks = conv.convert_blocks(office_text, 0)?;
+    let blocks = match body {
+        Body::Text => {
+            conv.collect_bookmarks(element)?;
+            conv.convert_blocks(element, 0)?
+        }
+        Body::Spreadsheet => conv.convert_spreadsheet(element)?,
+        Body::Presentation => conv.convert_presentation(element)?,
+    };
 
     Ok(Pandoc {
         meta: Meta::default(),
@@ -71,9 +85,9 @@ pub(super) fn convert_office_text(
 }
 
 struct Converter<'a, 'b> {
+    body: Body,
     styles: &'a StyleTable,
-    archive: Option<&'a mut Archive<'b>>,
-    is_fodt: bool,
+    source: Source<'a, 'b>,
     options: &'a ReaderOptions,
     context: &'a mut Context,
     max_depth: usize,
@@ -103,15 +117,19 @@ enum RawBlock {
 }
 
 impl<'a, 'b> Converter<'a, 'b> {
+    #[cold]
+    #[inline(never)]
+    fn over_limit(&self, what: &str, limit: u64, unit: &str) -> crate::BoxError {
+        let label = self.body.label();
+        crate::parse_err_fmt(format_args!(
+            "{label} {what} exceeded limit of {limit}{unit}"
+        ))
+        .into()
+    }
+
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth > self.max_depth {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_owned(weavon_data::wrap_u64(
-                    "ODT document nesting exceeded limit of ",
-                    (self.max_depth) as u64,
-                    " levels",
-                )),
-            )));
+            return Err(self.over_limit("document nesting", self.max_depth as u64, " levels"));
         }
         Ok(())
     }
@@ -120,13 +138,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.table_cells_used = self
             .table_cells_used
             .saturating_add(count.saturating_mul(self.repeat));
-        if self.table_cells_used > self.context.limits.max_table_cells {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_owned(weavon_data::prefix_u64(
-                    "ODT table cell count exceeded limit of ",
-                    (self.context.limits.max_table_cells) as u64,
-                )),
-            )));
+        let limit = self.context.limits.max_table_cells;
+        if self.table_cells_used > limit {
+            return Err(self.over_limit("table cell count", limit as u64, ""));
         }
         Ok(())
     }
@@ -136,12 +150,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .spaces_emitted
             .saturating_add(count.saturating_mul(self.repeat));
         if self.spaces_emitted > self.max_spaces {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_owned(weavon_data::prefix_u64(
-                    "ODT repeated space count exceeded limit of ",
-                    (self.max_spaces) as u64,
-                )),
-            )));
+            return Err(self.over_limit("repeated space count", self.max_spaces as u64, ""));
         }
         Ok(())
     }
@@ -153,13 +162,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .saturating_add(bytes.saturating_mul(self.repeat));
             let limit = self.context.limits.max_resource_size.min(64 << 20);
             if self.repeated_bytes as u64 > limit {
-                return Err(crate::BoxError::from(Error::Parse(
-                    weavon_core::shared::text_owned(weavon_data::wrap_u64(
-                        "ODT repeated content exceeded limit of ",
-                        limit,
-                        " bytes",
-                    )),
-                )));
+                return Err(self.over_limit("repeated content", limit, " bytes"));
             }
         }
         Ok(())
@@ -283,12 +286,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .map(|name| self.styles.paragraph_flags(name))
             .unwrap_or_default();
 
-        // Preformatted code block paragraph.
-        // Pandoc reads its inlines and keeps their plain text, so a line
-        // break or a tab becomes one space.
         if flags.preformatted {
-            let inlines = self.convert_inlines(el, depth + 1)?;
-            out.push(RawBlock::CodeLine((stringify(&inlines)).into_string()));
+            let line = self.convert_code_text(el, depth + 1)?;
+            out.push(RawBlock::CodeLine(line));
             return Ok(());
         }
 
@@ -298,38 +298,53 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
 
         let mut inlines = self.convert_inlines(el, depth + 1)?;
+        if self.context.compat_mode().is_compat()
+            && let [Inline::Image(image)] = inlines.as_mut_slice()
+            && let Some(title) = image.2.title.strip_prefix("fig:")
+        {
+            image.2.title = title.into();
+            let caption = Caption {
+                short: None,
+                long: vec![Block::Plain(image.1.clone())],
+            };
+            let content = vec![Block::Plain(inlines)];
+            out.push(RawBlock::Block(Block::figure(
+                Attr::default(),
+                caption,
+                content,
+            )));
+            return Ok(());
+        }
         let props = style_name
             .map(|sn| self.styles.direct_text_props(sn))
             .unwrap_or_default();
         inlines = apply_text_props(inlines, props);
 
-        if flags.blockquote {
+        if flags.blockquote && self.body == Body::Text {
             out.push(RawBlock::QuotePara(inlines));
         } else if style_name == Some("Table") {
             let non_empty = !is_effectively_empty(&inlines);
             out.push(RawBlock::CaptionCandidate(inlines, non_empty));
         } else {
             let para = Block::Para(inlines);
-            let block = if self
+            let mut attributes = Vec::new();
+            if self.context.compat_mode().is_native()
+                && let Some(direction) = flags.direction
+            {
+                attributes.push(("dir".into(), direction.into()));
+            }
+            if self
                 .options
                 .extensions
                 .contains(weavon_core::Extension::Styles)
-                && let Some(custom) =
-                    style_name.and_then(|sn| self.styles.custom_style_name(sn, self.max_depth))
+                && let Some(custom) = style_name.and_then(|sn| self.styles.custom_style_name(sn))
             {
-                Block::div(
-                    Attr::new(
-                        "",
-                        Vec::new(),
-                        vec![(
-                            weavon_core::shared::text_from("custom-style"),
-                            weavon_core::shared::text_owned(custom),
-                        )],
-                    ),
-                    vec![para],
-                )
-            } else {
+                attributes.push(("custom-style".into(), custom.into()));
+            }
+            let block = if attributes.is_empty() {
                 para
+            } else {
+                Block::div(Attr::new("", Vec::new(), attributes), vec![para])
             };
             out.push(RawBlock::Block(block));
         }
@@ -365,7 +380,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(textbox) = frame.child(DRAW, "text-box") else {
             return Ok(None);
         };
-        let paras: Vec<&XmlElement> = textbox.elements().filter(|e| is_el(e, TEXT, "p")).collect();
+        let paras: Vec<&XmlElement> = textbox.elements().filter(|e| is_el(e, TEXT, "p")).gather();
         if paras.len() != 1 {
             return Ok(None);
         }

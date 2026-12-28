@@ -10,13 +10,16 @@
 //! ([`weavon::config::DataConfig`]). `--config PATH` trusts a named file
 //! for one run.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::sync::Arc;
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon::config::{
     ConfigOrigin, ExtendedConfig, PdfFallback, ProjectFile, ResolvedConfig, discover_config,
     format_extended_config,
 };
-use weavon::{DiagnosticFormat, FormatId, Host, Result, WrapOption};
+use weavon::{DiagnosticFormat, FormatId, Host, WrapOption};
 
 use crate::cli::metadata_value;
 use crate::opts::{Opt, Parsed};
@@ -79,6 +82,25 @@ pub struct Applied {
     pub include_root: Option<String>,
 }
 
+/// The project file of a native command line, from [`select`].
+#[derive(Default)]
+pub(crate) struct Selected {
+    pub(crate) applied: Option<Applied>,
+    /// The file has `targets` or `chapters`, so its settings apply only to a
+    /// conversion of its own `input-files`.
+    pub(crate) only_for_its_inputs: bool,
+    /// Only `weavon build` uses the inputs of the file.
+    pub(crate) has_only_chapters: bool,
+}
+
+/// The paths of a project file that a conversion uses.
+#[derive(Default)]
+pub(crate) struct ProjectPaths {
+    pub(crate) inputs: Vec<String>,
+    pub(crate) epub_cover_image: Option<String>,
+    pub(crate) epub_fonts: Vec<String>,
+}
+
 impl Loaded {
     /// Returns the name of the file for a message, for example
     /// `weavon.yaml`.
@@ -126,13 +148,14 @@ impl Loaded {
         let skipped = trusted.skipped_keys();
         if !skipped.is_empty() {
             if let Refusal::Changed(what) = &refusal {
-                warn(&format!("{name}: {what}"));
+                warn(&weavon::ast::join_text!(name, ": ", what));
             }
             for key in &skipped {
-                warn(&format!("{name}: '{key}' needs trust and was skipped"));
+                warn(&say!("{}: '{}' needs trust and was skipped", name, key));
             }
-            warn(&format!(
-                "{name}: run 'weavon trust' to trust the file and its scripts"
+            warn(&say!(
+                "{}: run 'weavon trust' to trust the file and its scripts",
+                name
             ));
         }
         Applied {
@@ -183,9 +206,9 @@ impl ConfigTo {
             (None, _) => Some(self.format),
             (Some(_), _) if !self.from_profile => None,
             (Some(out), Some(file)) if out == FormatId::Pdf && name != out => {
-                warn(&format!("{}: 'to' needs trust and was skipped", file.name));
+                warn(&say!("{}: 'to' needs trust and was skipped", file.name));
                 if !file.hinted {
-                    warn(&format!(
+                    warn(&say!(
                         "{}: run 'weavon trust' to trust the file and its scripts",
                         file.name
                     ));
@@ -219,7 +242,7 @@ pub fn load(
     inputs: &[String],
     data_dir: Option<&str>,
     host: &mut dyn Host,
-) -> Result<Option<Loaded>> {
+) -> weavon::Result<Option<Loaded>> {
     if native.no_config || sandbox {
         return Ok(None);
     }
@@ -251,9 +274,7 @@ pub fn load(
         );
     let Some(path) = discover(&start, host) else {
         if let Some(profile) = &native.profile {
-            return Err(crate::opt_err_fmt(format_args!(
-                "--profile {profile} needs a weavon.yaml file, and none was found from '{start}' up to the folder with .git."
-            )));
+            return Err(opt_err!("--profile {} needs a weavon.yaml file, and none was found from '{}' up to the folder with .git.", profile, start).into());
         }
         return Ok(None);
     };
@@ -283,7 +304,8 @@ pub(crate) fn select(
     native: &NativeSettings,
     parsed: &Parsed,
     host: &mut dyn Host,
-) -> Result<Option<Applied>> {
+) -> Result<Selected> {
+    let conversion = matches!(project, ProjectConfig::Find);
     let loaded = match project {
         ProjectConfig::Find => {
             let data_dir = parsed
@@ -297,16 +319,27 @@ pub(crate) fn select(
         ProjectConfig::Loaded(loaded) => loaded.map(|loaded| *loaded),
     };
     let Some(loaded) = loaded else {
-        return Ok(None);
+        return Ok(Selected::default());
     };
-    if native.config.is_none()
+    let config = &loaded.config;
+    let has_only_chapters =
+        conversion && !config.base.chapters.is_empty() && config.input_files.is_empty();
+    let only_for_its_inputs = native.config.is_none()
         && native.profile.is_none()
         && !native.print_config
-        && loaded.config.base.is_multi_target()
-    {
-        return Ok(None);
-    }
-    Ok(Some(loaded.apply_trust()))
+        && config.base.is_multi_target();
+    let can_use_its_inputs = loaded.trust.is_trusted()
+        && !config.input_files.is_empty()
+        && (parsed.positional.is_empty()
+            || parsed
+                .actions
+                .iter()
+                .any(|action| matches!(action.opt, Opt::IgnoreArgs | Opt::Defaults)));
+    Ok(Selected {
+        applied: (!only_for_its_inputs || can_use_its_inputs).then(|| loaded.apply_trust()),
+        only_for_its_inputs,
+        has_only_chapters,
+    })
 }
 
 fn read(
@@ -333,8 +366,8 @@ fn read(
 /// `C:\weavon.yaml`.
 pub fn parent_folder(path: &str) -> String {
     match path.rfind(std::path::is_separator) {
-        Some(end) if end == 0 || path[..end].ends_with(':') => path[..end + 1].to_owned(),
-        Some(end) => path[..end].to_owned(),
+        Some(end) if end == 0 || path.at(..end).ends_with(':') => path.at(..end + 1).to_owned(),
+        Some(end) => path.at(..end).to_owned(),
         None => ".".to_owned(),
     }
 }
@@ -342,15 +375,16 @@ pub fn parent_folder(path: &str) -> String {
 pub(crate) fn discover(start: &str, host: &mut dyn Host) -> Option<String> {
     let found = discover_config(start, host);
     for path in &found.skipped {
-        warn(&format!(
-            "{path} is not a regular file, so Weavon skipped it"
+        warn(&say!(
+            "{} is not a regular file, so Weavon skipped it",
+            path
         ));
     }
     found.path
 }
 
 pub(crate) fn warn(text: &str) {
-    let _ = crate::stderr::text(&format!("[WARNING] {text}\n"));
+    let _ = crate::stderr::text(&weavon::ast::join_text!("[WARNING] ", text, "\n"));
 }
 
 /// Applies the values of a project file to the settings. A style sheet
@@ -369,6 +403,10 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
     set(&mut settings.csl, &config.csl);
     set(&mut settings.reference_doc, &config.reference_doc);
     set(&mut settings.template, &config.template);
+    set(&mut settings.epub_cover_image, &extended.epub_cover_image);
+    settings
+        .epub_fonts
+        .extend(extended.epub_fonts.iter().cloned());
     if let Some(standalone) = config.standalone {
         settings.standalone = standalone;
     }
@@ -393,9 +431,9 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
         .extend(config.syntax_definitions.iter().cloned());
     for css in &config.css {
         if css.contains('{') {
-            warn(
-                "'css' with inline CSS applies only to 'weavon build', so this conversion skips it",
-            );
+            warn(cold!(
+                "'css' with inline CSS applies only to 'weavon build', so this conversion skips it"
+            ));
             continue;
         }
         let path = std::path::Path::new(css);
@@ -468,7 +506,7 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
 }
 
 fn parse_wrap(value: &str) -> Option<WrapOption> {
-    match value {
+    weavon::ast::match_name! { value,
         "auto" => Some(WrapOption::WrapAuto),
         "none" => Some(WrapOption::WrapNone),
         "preserve" => Some(WrapOption::WrapPreserve),
@@ -481,8 +519,8 @@ fn parse_wrap(value: &str) -> Option<WrapOption> {
 pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
     let mut extended = config.unwrap_or_default();
     let config = &mut extended.base;
-    let typed: Vec<Opt> = parsed.actions.iter().map(|action| action.opt).collect();
-    let native: Vec<&str> = parsed.native.iter().map(|action| action.name).collect();
+    let typed: Vec<Opt> = parsed.actions.iter().map(|action| action.opt).collect_vec();
+    let native: Vec<&str> = parsed.native.iter().map(|action| action.name).collect_vec();
     let mut cli = |key: &str| {
         config.origins.insert(key.to_owned(), ConfigOrigin::Cli);
     };
@@ -526,6 +564,24 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
     }
     for key in &changed {
         cli(key);
+    }
+    let inputs = crate::convert::input_files(settings, parsed.positional.clone());
+    let uses_arguments = !settings.ignore_args && !parsed.positional.is_empty();
+    if uses_arguments || inputs != extended.input_files {
+        cli("input-files");
+        extended.input_files = inputs;
+    }
+    if typed.contains(&Opt::EpubCoverImage)
+        || extended.epub_cover_image != settings.epub_cover_image
+    {
+        cli("epub-cover-image");
+        extended
+            .epub_cover_image
+            .clone_from(&settings.epub_cover_image);
+    }
+    if typed.contains(&Opt::EpubEmbedFont) || settings.epub_fonts != extended.epub_fonts {
+        cli("epub-fonts");
+        extended.epub_fonts = settings.epub_fonts.iter().cloned().collect_vec();
     }
     let native_opts = native;
     let native = &settings.native;
@@ -571,7 +627,7 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
     config
         .include_in_header
         .clone_from(&settings.include_in_header);
-    config.syntax_definitions = settings.syntax_definitions.iter().cloned().collect();
+    config.syntax_definitions = settings.syntax_definitions.iter().cloned().collect_vec();
     if changed.contains(&"columns") {
         config.columns = usize::try_from(settings.columns).ok();
     }

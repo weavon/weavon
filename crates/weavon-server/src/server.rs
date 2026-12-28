@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::CopyExt as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::memory::MemoryLimit;
 use weavon_core::{CancelToken, CompatMode, Error, Result};
@@ -21,8 +23,10 @@ use crate::{ServerConfig, ServerLimits, v1};
 
 mod connection;
 
+pub(crate) use connection::finish_response;
 use connection::{
-    reject_busy, reject_timeout, run_conversion, serve_connection, serve_health_connection,
+    reject_busy, reject_status, reject_timeout, run_conversion, serve_connection,
+    serve_health_connection,
 };
 #[cfg(test)]
 use connection::{send, write_deadline};
@@ -175,6 +179,7 @@ struct Shared {
     limits: ServerLimits,
     compat: CompatMode,
     allow_inline_lua: bool,
+    ui: Option<routes::ui::Directory>,
     cors_allow_origins: Vec<String>,
     /// Set when the server listens on a loopback address.
     loopback: bool,
@@ -182,7 +187,7 @@ struct Shared {
     jobs: ActiveJobs,
     /// Set when the server stops: an idle persistent connection closes.
     stopping: AtomicBool,
-    /// The connections that have a connection worker.
+    /// Connections that have a worker or a reservation for the first byte.
     active: AtomicUsize,
     /// The connections that keep their worker for a next request.
     keep_alive: AtomicUsize,
@@ -195,9 +200,15 @@ impl Shared {
         config: &ServerConfig,
         pool: Option<Arc<Pool>>,
         loopback: bool,
-    ) -> Self {
-        Self {
+    ) -> io::Result<Self> {
+        Ok(Self {
             limits,
+            ui: config
+                .ui
+                .as_deref()
+                .filter(|_| config.compat.is_native())
+                .map(routes::ui::Directory::open)
+                .transpose()?,
             compat: config.compat,
             allow_inline_lua: config.compat.is_native() && config.allow_inline_lua_filters,
             cors_allow_origins: config.cors_allow_origins.clone(),
@@ -208,7 +219,7 @@ impl Shared {
             active: AtomicUsize::new(0),
             keep_alive: AtomicUsize::new(0),
             pool,
-        }
+        })
     }
 
     fn cors(&self, request: &Request) -> Cors<'_> {
@@ -221,7 +232,10 @@ impl Shared {
         if !self.compat.is_native() {
             return None;
         }
-        crate::http::refusal(request, &self.cors_allow_origins, self.loopback)
+        match crate::http::refusal(request, &self.cors_allow_origins, self.loopback) {
+            Some(Refusal::Origin) if self.ui.is_some() && routes::ui::same_origin(request) => None,
+            refusal => refusal,
+        }
     }
 
     fn timeout_status(&self) -> u16 {
@@ -289,7 +303,7 @@ impl Service {
                 Some(Arc::new(pool))
             }
         };
-        let shared = Arc::new(Shared::new(limits, config, pool.clone(), loopback));
+        let shared = Arc::new(Shared::new(limits, config, pool.clone(), loopback)?);
         let is_native = config.compat.is_native();
         let timed_out = http::timeout_status(is_native);
         let (conversions, preparation) = match pool {
@@ -387,58 +401,66 @@ impl Service {
         result
     }
 
+    fn reject_503(&self, stream: &TcpStream) {
+        self.shared.metrics.reject();
+        self.shared.metrics.respond(503);
+        reject_busy(stream);
+    }
+
+    fn reject_status(&self, stream: &TcpStream, status: u16) {
+        self.shared.metrics.respond(status);
+        reject_status(stream, status);
+    }
+
     fn dispatch_ready(
         &self,
         connection: Connection,
         prefix: &[u8],
+        headers_complete: bool,
         connections: &SyncSender<Connection>,
     ) -> io::Result<()> {
+        let connection = if self.shared.compat.is_native()
+            && headers_complete
+            && is_healthz_probe(prefix)
+            && let Some(health) = &self.health
+            && let Ok(sender) = health.sender()
+        {
+            match sender.try_send(connection) {
+                Ok(()) => return Ok(()),
+                Err(TrySendError::Full(connection) | TrySendError::Disconnected(connection)) => {
+                    connection
+                }
+            }
+        } else {
+            connection
+        };
         match connections.try_send(connection) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(connection)) => {
-                if self.shared.compat.is_native() {
-                    if is_healthz_probe(prefix) {
-                        if let Some(health) = &self.health
-                            && let Ok(sender) = health.sender()
-                        {
-                            match sender.try_send(connection) {
-                                Ok(()) => return Ok(()),
-                                Err(TrySendError::Full(connection))
-                                | Err(TrySendError::Disconnected(connection)) => {
-                                    self.shared.metrics.reject();
-                                    self.shared.metrics.respond(503);
-                                    reject_busy(&connection.stream);
-                                    return Ok(());
-                                }
-                            }
-                        }
-                    } else if could_be_healthz_probe(prefix)
-                        && let Some(health_probe) = &self.health_probe
-                        && let Ok(sender) = health_probe.sender()
-                    {
-                        let mut initial = [0_u8; 32];
-                        let initial_len = prefix.len().min(initial.len());
-                        initial[..initial_len].copy_from_slice(&prefix[..initial_len]);
-                        let probe = HealthProbe {
-                            connection,
-                            initial,
-                            initial_len,
-                        };
-                        match sender.try_send(probe) {
-                            Ok(()) => return Ok(()),
-                            Err(TrySendError::Full(probe))
-                            | Err(TrySendError::Disconnected(probe)) => {
-                                self.shared.metrics.reject();
-                                self.shared.metrics.respond(503);
-                                reject_busy(&probe.connection.stream);
-                                return Ok(());
-                            }
+                if self.shared.compat.is_native()
+                    && could_be_healthz_probe(prefix)
+                    && let Some(health_probe) = &self.health_probe
+                    && let Ok(sender) = health_probe.sender()
+                {
+                    let mut initial = [0_u8; 32];
+                    let initial_len = prefix.len().min(initial.len());
+                    initial
+                        .at_mut(..initial_len)
+                        .copy_all(&prefix[..initial_len]);
+                    let probe = HealthProbe {
+                        connection,
+                        initial,
+                        initial_len,
+                    };
+                    match sender.try_send(probe) {
+                        Ok(()) => return Ok(()),
+                        Err(TrySendError::Full(probe)) | Err(TrySendError::Disconnected(probe)) => {
+                            self.reject_503(&probe.connection.stream);
+                            return Ok(());
                         }
                     }
                 }
-                self.shared.metrics.reject();
-                self.shared.metrics.respond(503);
-                reject_busy(&connection.stream);
+                self.reject_503(&connection.stream);
                 Ok(())
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -455,7 +477,13 @@ impl Service {
     ) -> io::Result<()> {
         let connections = self.connections.sender()?;
         let mut pending: VecDeque<PendingConnection> = VecDeque::new();
-        let mut prefix = [0_u8; 32];
+        let peek_cap = http::MAX_HEADER_BYTES
+            + if self.shared.allow_inline_lua {
+                http::LUA_HEADER_BYTES
+            } else {
+                0
+            };
+        let mut prefix = vec![0_u8; peek_cap];
         while !stop.load(Ordering::Acquire) {
             let mut made_progress = false;
             listener.set_nonblocking(!pending.is_empty())?;
@@ -473,22 +501,27 @@ impl Service {
                             self.dispatch_ready(
                                 Connection::new(stream, deadline, accepted),
                                 &[],
+                                false,
                                 connections,
                             )?;
                             continue;
                         }
                         let first_byte = accepted + timeout.min(IDLE_FIRST_BYTE_TIMEOUT);
-                        let stream = if self.shared.active.load(Ordering::Acquire)
-                            < MAX_ACTIVE_FOR_KEEP_ALIVE
-                        {
+                        let stream = if crate::try_increment_below(
+                            &self.shared.active,
+                            MAX_ACTIVE_FOR_KEEP_ALIVE,
+                        ) {
                             let connection = Connection {
                                 first_byte: Some(first_byte),
                                 ..Connection::new(stream, deadline, accepted)
                             };
-                            match connections.try_send(connection) {
-                                Ok(()) => continue,
-                                Err(TrySendError::Full(connection)) => connection.stream,
-                                Err(TrySendError::Disconnected(_)) => {
+                            let Err(error) = connections.try_send(connection) else {
+                                continue;
+                            };
+                            self.shared.active.fetch_sub(1, Ordering::AcqRel);
+                            match error {
+                                TrySendError::Full(connection) => connection.stream,
+                                TrySendError::Disconnected(_) => {
                                     return Err(io::Error::other("Connection workers stopped."));
                                 }
                             }
@@ -498,16 +531,33 @@ impl Service {
                         if stream.set_nonblocking(true).is_err() {
                             continue;
                         }
-                        match stream.peek(&mut prefix) {
-                            Ok(0) => {}
-                            Ok(n) => {
+                        match crate::sse::peek_headers(&stream, &mut prefix) {
+                            crate::sse::HeaderPeek::Complete(n) => {
                                 self.dispatch_ready(
                                     Connection::new(stream, deadline, accepted),
-                                    &prefix[..n],
+                                    prefix.at(..n.min(32)),
+                                    true,
                                     connections,
                                 )?;
                             }
-                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            crate::sse::HeaderPeek::Malformed => {
+                                self.reject_status(&stream, 400);
+                            }
+                            crate::sse::HeaderPeek::Oversized => {
+                                if self.shared.allow_inline_lua
+                                    && prefix.starts_with(b"POST /v1/convert")
+                                {
+                                    self.dispatch_ready(
+                                        Connection::new(stream, deadline, accepted),
+                                        prefix.at(..32),
+                                        false,
+                                        connections,
+                                    )?;
+                                } else {
+                                    self.reject_status(&stream, 431);
+                                }
+                            }
+                            crate::sse::HeaderPeek::Waiting => {
                                 if pending.len() >= MAX_PENDING_IDLE
                                     && let Some(evicted) = pending.pop_front()
                                 {
@@ -520,7 +570,7 @@ impl Service {
                                     idle_deadline: first_byte,
                                 });
                             }
-                            Err(_) => {}
+                            crate::sse::HeaderPeek::Closed => {}
                         }
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -545,30 +595,44 @@ impl Service {
                     let Some(entry) = pending.pop_front() else {
                         break;
                     };
-                    match entry.stream.peek(&mut prefix) {
-                        Ok(0) => {
-                            made_progress = true;
-                        }
-                        Ok(n) => {
+                    match crate::sse::peek_headers(&entry.stream, &mut prefix) {
+                        crate::sse::HeaderPeek::Complete(n) => {
                             made_progress = true;
                             self.dispatch_ready(
                                 Connection::new(entry.stream, entry.deadline, entry.accepted),
-                                &prefix[..n],
+                                prefix.at(..n.min(32)),
+                                true,
                                 connections,
                             )?;
                         }
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            if now >= entry.idle_deadline {
-                                made_progress = true;
-                                let status = self.shared.timeout_status();
-                                self.shared.metrics.timeout();
-                                self.shared.metrics.respond(status);
-                                reject_timeout(&entry.stream, status);
+                        crate::sse::HeaderPeek::Malformed => {
+                            made_progress = true;
+                            self.reject_status(&entry.stream, 400);
+                        }
+                        crate::sse::HeaderPeek::Oversized => {
+                            made_progress = true;
+                            if self.shared.allow_inline_lua
+                                && prefix.starts_with(b"POST /v1/convert")
+                            {
+                                self.dispatch_ready(
+                                    Connection::new(entry.stream, entry.deadline, entry.accepted),
+                                    prefix.at(..32),
+                                    false,
+                                    connections,
+                                )?;
                             } else {
-                                pending.push_back(entry);
+                                self.reject_status(&entry.stream, 431);
                             }
                         }
-                        Err(_) => {
+                        crate::sse::HeaderPeek::Waiting if now >= entry.idle_deadline => {
+                            made_progress = true;
+                            let status = self.shared.timeout_status();
+                            self.shared.metrics.timeout();
+                            self.shared.metrics.respond(status);
+                            reject_timeout(&entry.stream, status);
+                        }
+                        crate::sse::HeaderPeek::Waiting => pending.push_back(entry),
+                        crate::sse::HeaderPeek::Closed => {
                             made_progress = true;
                         }
                     }
@@ -591,7 +655,7 @@ struct PendingConnection {
 
 const HEALTHZ_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 
-fn is_healthz_probe(prefix: &[u8]) -> bool {
+pub(crate) fn is_healthz_probe(prefix: &[u8]) -> bool {
     let Some(rest) = prefix
         .strip_prefix(b"GET ")
         .or_else(|| prefix.strip_prefix(b"HEAD "))
@@ -609,16 +673,20 @@ fn could_be_healthz_probe(prefix: &[u8]) -> bool {
     if is_healthz_probe(prefix) {
         return true;
     }
-    const CANDIDATES: &str = "GET /healthz |GET /healthz?|GET /healthz#|GET /healthz/ |GET /healthz/?|GET /healthz/#|HEAD /healthz |HEAD /healthz?|HEAD /healthz#|HEAD /healthz/ |HEAD /healthz/?|HEAD /healthz/#";
-    CANDIDATES
-        .split('|')
-        .any(|candidate| candidate.as_bytes().starts_with(prefix))
+    for base in [b"GET /healthz".as_slice(), b"HEAD /healthz".as_slice()] {
+        if base.starts_with(prefix) {
+            return true;
+        }
+        if let Some(tail) = prefix.strip_prefix(base)
+            && matches!(tail, b"/" | b" " | b"?" | b"#" | b"/ " | b"/?" | b"/#")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBool) -> bool {
-    if is_healthz_probe(initial) {
-        return true;
-    }
     if !could_be_healthz_probe(initial) {
         return false;
     }
@@ -626,7 +694,7 @@ fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBoo
         return false;
     }
     let deadline = Instant::now() + HEALTHZ_PROBE_TIMEOUT;
-    let mut buf = [0_u8; 64];
+    let mut buf = [0_u8; 4096];
     loop {
         if stopping.load(Ordering::Acquire) {
             return false;
@@ -634,11 +702,15 @@ fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBoo
         match stream.peek(&mut buf) {
             Ok(0) => return false,
             Ok(n) => {
-                let slice = &buf[..n];
+                let slice = buf.at(..n);
                 if is_healthz_probe(slice) {
-                    return true;
-                }
-                if !could_be_healthz_probe(slice)
+                    if slice.windows(4).any(|w| w == b"\r\n\r\n") {
+                        return true;
+                    }
+                    if n == buf.len() {
+                        return false;
+                    }
+                } else if !could_be_healthz_probe(slice)
                     || slice.windows(2).any(|w| w == b"\r\n")
                     || n == buf.len()
                 {
@@ -665,8 +737,9 @@ struct HealthProbe {
     initial_len: usize,
 }
 
+#[inline(never)]
 fn serve_health_probe(probe: HealthProbe, shared: &Shared) {
-    let initial = &probe.initial[..probe.initial_len];
+    let initial = probe.initial.at(..probe.initial_len);
     if probe_healthz_stream(&probe.connection.stream, initial, &shared.stopping) {
         serve_health_connection(probe.connection, shared);
     } else {
@@ -766,7 +839,7 @@ impl<T: Send + 'static> Workers<T> {
             let receiver = Arc::clone(&receiver);
             let run = Arc::clone(&run);
             let task = crate::spawn_boxed(
-                Some(format!("{}-{}", name, index)),
+                Some(weavon_ast::join_text!(name, "-", index)),
                 Some(stack_size),
                 Box::new(move || {
                     while let Some(job) = receive(&receiver) {
@@ -954,7 +1027,8 @@ mod tests {
             &ServerConfig::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
@@ -985,7 +1059,8 @@ mod tests {
             &ServerConfig::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let places: Vec<_> = (0..MAX_KEEP_ALIVE)
             .map(|_| shared.reserve_keep_alive())
             .collect();
@@ -1014,7 +1089,8 @@ mod tests {
             &ServerConfig::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
@@ -1082,7 +1158,8 @@ mod tests {
             &ServerConfig::default().with_compat(CompatMode::Native),
             None,
             false,
-        );
+        )
+        .unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
@@ -1191,6 +1268,7 @@ mod tests {
                     Instant::now(),
                 ),
                 b"GET /he",
+                false,
                 &full_tx,
             )
             .unwrap();
@@ -1216,6 +1294,7 @@ mod tests {
                     Instant::now(),
                 ),
                 &req[..32],
+                true,
                 &full_tx,
             )
             .unwrap();
@@ -1250,6 +1329,7 @@ mod tests {
                     Instant::now(),
                 ),
                 b"GET /he",
+                false,
                 &full_tx,
             )
             .unwrap();
@@ -1265,6 +1345,48 @@ mod tests {
         assert!(
             slow_reply.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
             "unexpected slow client reply: {slow_reply}"
+        );
+    }
+
+    #[test]
+    fn healthz_bypasses_non_full_stalled_connection_queue() {
+        let config = ServerConfig::default().with_compat(CompatMode::Native);
+        let service = Service::new(
+            ServerLimits::default(),
+            Duration::from_secs(2),
+            &config,
+            false,
+        )
+        .unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let (stalled_tx, _stalled_rx) = channel::bounded::<Connection>(4);
+        let mut health_client = TcpStream::connect(addr).unwrap();
+        health_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let req = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        health_client.write_all(req).unwrap();
+        health_client.flush().unwrap();
+        let (health_stream, _) = listener.accept().unwrap();
+        service
+            .dispatch_ready(
+                Connection::new(
+                    health_stream,
+                    Deadline::new(Duration::from_secs(2)),
+                    Instant::now(),
+                ),
+                &req[..32],
+                true,
+                &stalled_tx,
+            )
+            .unwrap();
+        let mut reply = String::new();
+        health_client.read_to_string(&mut reply).unwrap();
+        assert!(
+            reply.starts_with("HTTP/1.1 200 OK\r\n"),
+            "healthz queued behind stalled connection channel: {reply:?}"
         );
     }
 }

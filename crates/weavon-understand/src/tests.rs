@@ -49,9 +49,9 @@ fn the_scan_of_rule_crossings_stops_when_the_token_is_cancelled() {
     rule(&mut page, (72.0, 100.0), (400.0, 100.0));
     rule(&mut page, (100.0, 80.0), (100.0, 160.0));
 
-    let result = tables::grids(&page, &cancelled());
+    let result = tables::grids(&page, &page.reading_frame(), &cancelled());
 
-    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(result.err().as_deref(), Some(&Error::Cancelled));
 }
 
 #[test]
@@ -61,14 +61,14 @@ fn the_page_number_scan_stops_when_the_token_is_cancelled() {
     text(&mut page, 72.0, 300.0, "Body text of the page.");
 
     let result = margins::split(
-        runs::text_runs(&page),
+        runs::text_runs(&page, &page.reading_frame()),
         792.0,
         None,
         &UnderstandOptions::default(),
         &cancelled(),
     );
 
-    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(result.err().as_deref(), Some(&Error::Cancelled));
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn the_list_scan_stops_when_the_token_is_cancelled() {
     let mut page = page();
     text(&mut page, 72.0, 100.0, "a. First");
     text(&mut page, 72.0, 114.0, "b. Second");
-    let elements = segments::segments(runs::text_runs(&page))
+    let elements = segments::segments(runs::text_runs(&page, &page.reading_frame()))
         .unwrap()
         .into_iter()
         .map(Element::Text)
@@ -93,5 +93,5 @@ fn the_list_scan_stops_when_the_token_is_cancelled() {
 
     let result = flow::blocks(elements, &facts);
 
-    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(result.err().as_deref(), Some(&Error::Cancelled));
 }

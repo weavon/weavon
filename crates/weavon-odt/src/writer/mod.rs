@@ -1,5 +1,9 @@
 //! Renders OpenDocument content and assembles ODT and FODT files.
 
+use weavon_ast::slicing::CellExt as _;
+
+#[cfg(test)]
+mod default_styles_tests;
 mod document_parts;
 mod inline;
 mod package;
@@ -14,6 +18,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
+use weavon_ast::ucd::{is_letter, is_mark, is_number};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue,
     Pandoc,
@@ -28,6 +33,7 @@ use weavon_layout::{Doc, cr, hcat, nest, text, vcat};
 use weavon_templates::{Template, Val};
 
 use self::package::Resources;
+use crate::gather::Gather as _;
 
 const BODY: &str = "Text_20_body";
 const FIRST: &str = "First_20_paragraph";
@@ -47,13 +53,11 @@ enum Format {
 
 pub(crate) fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
-        Some(FormatId::Opendocument) => Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-            write_opendocument,
-        )))),
+        Some(FormatId::Opendocument) => Some(TemplateWriter::writer(write_opendocument)),
         Some(FormatId::Odt) => Some(Writer::Binary(Arc::new(OdtWriter))),
-        Some(FormatId::Fodt) => Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-            |doc, options, context| package::write_fodt(doc, options, context).map_err(Into::into),
-        )))),
+        Some(FormatId::Fodt) => Some(TemplateWriter::writer(|doc, options, context| {
+            package::write_fodt(doc, options, context).map_err(Into::into)
+        })),
         _ => None,
     }
 }
@@ -130,7 +134,7 @@ fn render(
         None if language()
             .and_then(|value| parse_lang(&value).ok())
             .is_some_and(|lang| {
-                matches!(
+                weavon_ast::is_name!(
                     lang.language.as_str(),
                     "ar" | "ckb" | "dv" | "fa" | "he" | "sd" | "ur" | "yi"
                 )
@@ -161,7 +165,7 @@ fn render(
         figure_count: 0,
         quote_depth: 0,
         references: Vec::new(),
-        registry: highlight_registry(options),
+        registry: highlight_registry(options)?,
     };
     if renderer.has(Extension::XrefsName) || renderer.has(Extension::XrefsNumber) {
         renderer.collect_references(&doc.blocks, 0)?;
@@ -180,16 +184,16 @@ fn render(
             &mut |blocks| {
                 if matches!(title_value, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
                 {
-                    let mut renderer = cell.borrow_mut();
+                    let mut renderer = cell.write_ref();
                     let mut title = Vec::new();
                     renderer.title_inlines(blocks, &mut title, 0)?;
                     return (renderer.inlines(&title, 0)).map_err(Into::into);
                 }
                 let abstract_blocks = matches!(abstract_value, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let style = abstract_blocks.then_some("Abstract");
-                cell.borrow_mut().blocks(blocks, style, 0, !abstract_blocks)
+                cell.write_ref().blocks(blocks, style, 0, !abstract_blocks)
             },
-            &mut |inlines| (cell.borrow_mut().inlines(inlines, 0)).map_err(Into::into),
+            &mut |inlines| (cell.write_ref().inlines(inlines, 0)).map_err(Into::into),
         )?;
         if !options.variables.0.contains_key("abstract")
             && matches!(
@@ -198,25 +202,27 @@ fn render(
             )
             && let Some(Val::Simple(content)) = fields.0.remove("abstract")
         {
-            fields.insert("abstract", Val::Simple(para("Abstract", content)));
+            fields.insert(
+                "abstract",
+                Val::from(para("Abstract", content.into_layout())),
+            );
         }
-        let styles = vcat(
-            renderer
-                .text_styles
-                .iter()
-                .map(text)
-                .chain([text(FRAME_STYLES)])
-                .chain(
-                    renderer
-                        .paragraph_styles
-                        .iter()
-                        .chain(&renderer.table_styles)
-                        .chain(renderer.list_styles.iter().map(|(_, v)| v))
-                        .map(text),
-                ),
-        );
-        fields.insert("automatic-styles", Val::Simple(styles));
-        fields.insert("body", Val::Simple(body));
+        let mut styles = Vec::new();
+        for names in [
+            &renderer.text_styles[..],
+            &[FRAME_STYLES.to_owned()],
+            &renderer.paragraph_styles,
+            &renderer.table_styles,
+        ] {
+            for style in names {
+                styles.push(text(style));
+            }
+        }
+        for (_, style) in &renderer.list_styles {
+            styles.push(text(style));
+        }
+        fields.insert("automatic-styles", Val::from(vcat(styles)));
+        fields.insert("body", Val::from(body));
         fields
             .0
             .entry("toc".into())
@@ -225,21 +231,7 @@ fn render(
             .0
             .entry("toc-depth".into())
             .or_insert_with(|| Val::text(options.toc_depth.to_string()));
-        let template = if let Some(template) = &options.template {
-            template.clone()
-        } else {
-            let source = weavon_data::default_template("opendocument").ok_or_else(|| {
-                Error::App(weavon_core::shared::text_from(
-                    "The OpenDocument template is missing.",
-                ))
-            })?;
-            Template::compile("default.opendocument", source, depth, &mut |path| {
-                Err(Error::App(weavon_core::shared::text_owned(format!(
-                    "The OpenDocument template partial {path} is missing."
-                ))))
-            })
-            .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))?
-        };
+        let template = template(options, renderer.context)?;
         renderer
             .context
             .render_template_owned(&template, fields, width)?
@@ -247,6 +239,39 @@ fn render(
         body.render(width)
     };
     Ok((content, renderer.resources))
+}
+
+/// Pandoc's default template writes a `text:table-of-content` that ODF 1.3
+/// does not permit. Native mode adds the name and the body that the schema
+/// requires. The caller can give the default template as a template option.
+fn template(options: &WriterOptions, context: &Context) -> Result<Template> {
+    let source = weavon_data::default_template("opendocument");
+    let native = context.compat_mode().is_native();
+    if let Some(template) = &options.template
+        && !(native && source == Some(template.source()))
+    {
+        return Ok(template.clone());
+    }
+    let source = source.ok_or_else(|| {
+        Error::App(weavon_core::shared::text_from(
+            "The OpenDocument template is missing.",
+        ))
+    })?;
+    let source = if native {
+        let named = "<text:table-of-content text:name=\"Table of Contents\">";
+        let end = "</text:table-of-content>";
+        let source = source.replacen("<text:table-of-content>", named, 1);
+        Cow::Owned(source.replacen(end, &weavon_data::concat2("<text:index-body />\n", end), 1))
+    } else {
+        Cow::Borrowed(source)
+    };
+    let depth = context.limits.max_nesting_depth;
+    Template::compile("default.opendocument", &source, depth, &mut |path| {
+        Err(Error::App(weavon_core::shared::text_owned(
+            weavon_ast::join_text!("The OpenDocument template partial ", path, " is missing."),
+        )))
+    })
+    .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))
 }
 
 impl Renderer<'_> {
@@ -315,18 +340,12 @@ impl Renderer<'_> {
                     }
                 }
                 Block::Table(table) => {
-                    let rows = table
-                        .head
-                        .rows
-                        .iter()
-                        .chain(
-                            table
-                                .bodies
-                                .iter()
-                                .flat_map(|body| body.head.iter().chain(&body.body)),
-                        )
-                        .chain(&table.foot.rows);
-                    for (index, row) in rows.enumerate() {
+                    let mut parts = vec![&table.head.rows];
+                    for body in &table.bodies {
+                        parts.extend([&body.head, &body.body]);
+                    }
+                    parts.push(&table.foot.rows);
+                    for (index, row) in parts.into_iter().flatten().enumerate() {
                         if index > 0 {
                             out.push(Inline::LineBreak);
                         }
@@ -458,18 +477,25 @@ impl Renderer<'_> {
             Block::Header(b) => {
                 let (level, attr, inlines) = &**b;
                 let level = level.clamp(&1, &10);
-                let parent = format!("Heading_20_{level}");
+                let parent = weavon_ast::join_text!("Heading_20_", level);
                 let style = self.directional_style(&parent);
                 let content = self.inlines(inlines, depth + 1)?;
                 tag(
                     "text:h",
-                    &format!(" text:style-name=\"{style}\" text:outline-level=\"{level}\""),
+                    &weavon_ast::join_text!(
+                        " text:style-name=\"",
+                        style,
+                        "\" text:outline-level=\"",
+                        level,
+                        "\""
+                    ),
                     bookmark(&attr.id, content),
                 )
             }
             Block::Div(b) => {
                 let (attr, blocks) = &**b;
-                let custom = attr.get("custom-style");
+                let custom = attr.get("custom-style").map(style_name);
+                let custom = custom.as_deref();
                 let inner_style = custom.or_else(|| (style != BODY).then_some(style));
                 let previous = self.direction;
                 self.direction = match attr.get("dir") {
@@ -511,7 +537,7 @@ impl Renderer<'_> {
                     "Quotations".into()
                 } else {
                     let margin = self.quote_depth as f64 * 0.5;
-                    self.paragraph_style("Quotations", &format!("fo:margin-left=\"{margin}in\" fo:margin-right=\"0in\" fo:text-indent=\"0in\" style:auto-text-indent=\"false\""))
+                    self.paragraph_style("Quotations", &weavon_ast::join_text!("fo:margin-left=\"", margin, "in\" fo:margin-right=\"0in\" fo:text-indent=\"0in\" style:auto-text-indent=\"false\""))
                 };
                 self.quote_depth += 1;
                 let body = self.blocks(blocks, Some(&style), depth + 1, true);
@@ -561,8 +587,8 @@ impl Renderer<'_> {
                     depth + 1,
                 )?;
                 match self.options.figure_caption_position {
-                    CaptionPosition::CaptionAbove => vcat([caption, content]),
-                    CaptionPosition::CaptionBelow => vcat([content, caption]),
+                    CaptionPosition::CaptionAbove => vcat(vec![caption, content]),
+                    CaptionPosition::CaptionBelow => vcat(vec![content, caption]),
                 }
             }
         })
@@ -577,7 +603,7 @@ impl Renderer<'_> {
         index: usize,
         depth: usize,
     ) -> Result<Doc> {
-        let style = format!("{label}Caption");
+        let style = weavon_ast::join_text!(label, "Caption");
         if self.has(Extension::NativeNumbering)
             && let Some((Block::Para(inlines) | Block::Plain(inlines), rest)) =
                 caption.long.split_first()
@@ -590,7 +616,7 @@ impl Renderer<'_> {
             let prefix = text(format!(
                 "{label} <text:sequence text:ref-name=\"{name}\" text:name=\"{category}\" text:formula=\"ooow:{category}+1\" style:num-format=\"1\">{index}</text:sequence>: "
             ));
-            return Ok(vcat([
+            return Ok(vcat(vec![
                 para(&style, prefix + self.inlines(inlines, depth)?),
                 self.blocks(rest, Some(&style), depth, true)?,
             ]));
@@ -620,7 +646,7 @@ impl Renderer<'_> {
     }
 
     fn add_paragraph_style(&mut self, parent: &str, properties: &str) -> String {
-        let name = format!("P{}", self.paragraph_styles.len() + 1);
+        let name = weavon_ast::join_text!("P", self.paragraph_styles.len() + 1);
         let parent = escaped(parent);
         self.paragraph_styles.push(format!("<style:style style:name=\"{name}\" style:family=\"paragraph\" style:parent-style-name=\"{parent}\">\n  <style:paragraph-properties {properties} />\n</style:style>"));
         name
@@ -651,7 +677,7 @@ impl Renderer<'_> {
             let mut item = Doc::default();
             for block in blocks {
                 let style = if matches!(block, Block::Plain(_)) {
-                    format!("{family}_20_Tight")
+                    weavon_ast::join_text!(family, "_20_Tight")
                 } else {
                     family.to_owned()
                 };
@@ -686,7 +712,7 @@ impl Renderer<'_> {
             self.list_index.push((key, next));
             next
         };
-        let name = format!("Pandoc_5f_Numbering_5f_{index}");
+        let name = weavon_ast::join_text!("Pandoc_5f_Numbering_5f_", index);
         if index == next {
             let number = match attrs.style {
                 LowerAlpha => "a",
@@ -790,14 +816,23 @@ impl Renderer<'_> {
         });
         match highlighted {
             Some(Ok(code)) => {
-                vcat(code.lines.iter().map(|line| {
-                    // Pandoc escapes the text of each token on its own.
-                    let spans = hcat(line.iter().map(|(kind, value)| {
-                        let content = code_text(value, tab_stop, true);
-                        span(&format!("{}Tok", kind.name()), text(content))
-                    }));
-                    para("Preformatted_20_Text", cr() + spans + cr())
-                }))
+                vcat(
+                    code.lines
+                        .iter()
+                        .map(|line| {
+                            // Pandoc escapes the text of each token on its own.
+                            let mut spans = cr();
+                            for (kind, value) in line {
+                                let content = code_text(value, tab_stop, true);
+                                spans += span(
+                                    &weavon_ast::join_text!(kind.name(), "Tok"),
+                                    text(content),
+                                );
+                            }
+                            para("Preformatted_20_Text", spans + cr())
+                        })
+                        .gather(),
+                )
             }
             Some(Err(message)) => {
                 self.context.report(LogMessage::CouldNotHighlight(
@@ -810,28 +845,35 @@ impl Renderer<'_> {
     }
 }
 
-fn highlight_registry(options: &WriterOptions) -> Option<weavon_highlight::Registry> {
+fn highlight_registry(options: &WriterOptions) -> Result<Option<weavon_highlight::Registry>> {
     if options.syntax_definitions.is_empty() || options.highlight_style.is_none() {
-        return None;
+        return Ok(None);
     }
     let mut registry = weavon_highlight::Registry::embedded().clone();
-    for file in &options.syntax_definitions {
-        if let Ok(source) = std::str::from_utf8(&file.bytes) {
-            let _ = registry.add_definition(&file.path, source);
-        }
-    }
-    Some(registry)
+    registry
+        .add_definitions(
+            options
+                .syntax_definitions
+                .iter()
+                .map(|file| (file.path.as_str(), &*file.bytes)),
+        )
+        .map_err(|error| Error::SyntaxMap(error.into()))?;
+    Ok(Some(registry))
 }
 
 /// Writes one paragraph for each line. As with Haskell's `lines`, a final
 /// line break does not start one more line.
 fn plain_code(code: &str, tab_stop: usize) -> Doc {
-    vcat(code.split_terminator('\n').map(|line| {
-        para(
-            "Preformatted_20_Text",
-            text(code_text(line, tab_stop, true)),
-        )
-    }))
+    vcat(
+        code.split_terminator('\n')
+            .map(|line| {
+                para(
+                    "Preformatted_20_Text",
+                    text(code_text(line, tab_stop, true)),
+                )
+            })
+            .gather(),
+    )
 }
 
 fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
@@ -859,7 +901,11 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
                 spaces -= 1;
             }
             if spaces > 0 {
-                out.push_str(&format!("<text:s text:c=\"{spaces}\" />"));
+                out.push_str(&weavon_ast::join_text!(
+                    "<text:s text:c=\"",
+                    spaces,
+                    "\" />"
+                ));
             }
             spaces = 0;
         }
@@ -870,6 +916,28 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
         }
     }
     out
+}
+
+/// Encodes the name of a style as an XML name without a colon: `_20_` stands
+/// for a space.
+fn style_name(name: &str) -> Cow<'_, str> {
+    let allowed = |index: usize, c: char| {
+        c == '_'
+            || is_letter(c)
+            || index > 0 && (matches!(c, '-' | '.') || is_number(c) || is_mark(c))
+    };
+    if name.char_indices().all(|(index, c)| allowed(index, c)) {
+        return Cow::Borrowed(name);
+    }
+    let mut encoded = String::with_capacity(name.len() + 8);
+    for (index, c) in name.char_indices() {
+        if allowed(index, c) {
+            encoded.push(c);
+        } else {
+            encoded.push_str(&format!("_{:x}_", u32::from(c)));
+        }
+    }
+    Cow::Owned(encoded)
 }
 
 fn escaped(value: &str) -> String {
@@ -883,7 +951,9 @@ fn attribute(name: &str, value: &str) -> String {
 }
 
 fn tag(name: &str, attributes: &str, content: Doc) -> Doc {
-    text(format!("<{name}{attributes}>")) + content + text(format!("</{name}>"))
+    text(weavon_ast::join_text!("<", name, "", attributes, ">"))
+        + content
+        + text(weavon_ast::join_text!("</", name, ">"))
 }
 
 fn structure(name: &str, attributes: &str, content: Doc) -> Doc {
@@ -903,9 +973,16 @@ fn bookmark(id: &str, content: Doc) -> Doc {
         return content;
     }
     let id = escaped(id);
-    text(format!("<text:bookmark-start text:name=\"{id}\" />"))
-        + content
-        + text(format!("<text:bookmark-end text:name=\"{id}\" />"))
+    text(weavon_ast::join_text!(
+        "<text:bookmark-start text:name=\"",
+        id,
+        "\" />"
+    )) + content
+        + text(weavon_ast::join_text!(
+            "<text:bookmark-end text:name=\"",
+            id,
+            "\" />"
+        ))
 }
 
 #[cfg(test)]

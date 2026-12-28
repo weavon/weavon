@@ -1,33 +1,54 @@
 use super::*;
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::{PushCold as _, text_from};
 
 pub fn fence_open(s: &str) -> Option<(char, usize, usize, &str)> {
     let ind = indent(s);
     if ind > 3 {
         return None;
     }
-    let t = s.get(ind..)?;
-    let c = t.chars().next()?;
-    if c != '`' && c != '~' {
+    let bytes = s.as_bytes();
+    let b = *bytes.get(ind)?;
+    if b != b'`' && b != b'~' {
         return None;
     }
-    let n = t.len() - t.trim_start_matches(c).len();
+    let mut k = ind + 1;
+    while k < bytes.len() && bytes[k] == b {
+        k += 1;
+    }
+    let n = k - ind;
     if n < 3 {
         return None;
     }
-    let info = t.get(n..)?;
-    if c == '`' && info.contains('`') {
+    let info = s.get(k..)?;
+    if b == b'`' && info.as_bytes().contains(&b'`') {
         return None;
     }
-    Some((c, n, ind, info))
+    Some((char::from(b), n, ind, info))
 }
 
 /// Tells whether the line `t` closes a fence of `n` or more characters `c`.
 fn closes_code_fence(t: &str, c: char, n: usize) -> bool {
-    if indent(t) >= 4 {
+    let ind = indent(t);
+    if ind >= 4 {
         return false;
     }
-    let tt = t.trim_matches(SPACE);
-    tt.len() - tt.trim_start_matches(c).len() >= n && tt.trim_start_matches(c).is_empty()
+    let b = c as u8;
+    let bytes = t.as_bytes();
+    if bytes.get(ind) != Some(&b) {
+        return false;
+    }
+    let mut k = ind + 1;
+    while k < bytes.len() && bytes[k] == b {
+        k += 1;
+    }
+    k - ind >= n
+        && bytes
+            .get(k..)
+            .unwrap_or(&[])
+            .iter()
+            .all(|&x| matches!(x, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 impl Parser {
@@ -64,7 +85,7 @@ impl Parser {
         if !enabled {
             return None;
         }
-        let info = info.trim_matches(SPACE);
+        let info = Self::trim_space(info);
         let mut raw_format = None;
         let attr = if info.is_empty() {
             Attr::default()
@@ -116,7 +137,7 @@ impl Parser {
             j += 1;
         }
         if !closed {
-            let mut failures = fences.tokens.ensure_fences().borrow_mut();
+            let mut failures = fences.tokens.ensure_fences().write_ref();
             failures.record(FenceSearch::Block, c, from, n, end);
             return None;
         }
@@ -127,7 +148,7 @@ impl Parser {
             && body_lines.iter().all(|l| l.raw.is_none())
             && let Some((src, start, end)) = contiguous_lines_span(body_lines)
         {
-            Text::new(src.get(start..end).unwrap_or(""))
+            text_from(src.get(start..end).unwrap_or(""))
         } else {
             let mut text = Text::with_capacity(total_len);
             for (idx, line) in body_lines.iter().enumerate() {
@@ -141,7 +162,7 @@ impl Parser {
         match raw_format {
             Some(format) => {
                 if format.as_str() == "tex" {
-                    self.phase2_extra += 1;
+                    self.defer_raw_tex(&text);
                 }
                 out.push(Block::raw_block(self.raw_format(&format, &text), text));
             }
@@ -162,8 +183,8 @@ impl Parser {
         (!name.is_empty()
             && name
                 .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '-'))
-        .then(|| Text::new(name))
+                .all(|c| is_haskell_alphanum(c) || c == '_' || c == '-'))
+        .then(|| text_from(name))
     }
 
     pub fn indented_code(&mut self, lines: &[Ln], out: &mut Vec<Block>) -> usize {
@@ -189,9 +210,9 @@ impl Parser {
         let mut text = Text::default();
         for (idx, line) in body.iter().enumerate() {
             if idx > 0 {
-                text.push('\n');
+                text.push_cold('\n');
             }
-            text.push_str(line);
+            text.push_str_cold(line);
         }
         out.push(Block::code_block(attr, text));
         last_text
@@ -203,10 +224,10 @@ pub fn language_id(word: &str) -> Text {
         .bytes()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     {
-        return Text::new(word);
+        return text_from(word);
     }
     let lower: Text = if word.is_ascii() {
-        Text::new(word).to_ascii_lowercase()
+        text_from(word).to_ascii_lowercase()
     } else {
         word.chars().flat_map(char::to_lowercase).collect()
     };

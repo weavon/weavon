@@ -1,4 +1,7 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+
+const MAX_CACHED_FONTS: usize = 16_384;
 
 impl Interpreter<'_, '_> {
     pub(super) fn font(&mut self, resources: &Dict, name: &str) -> Result<Rc<Font>> {
@@ -17,9 +20,10 @@ impl Interpreter<'_, '_> {
             None => Rc::new(Font::fallback()),
         };
         if let Some(id) = id
+            && self.cache.fonts.len() < MAX_CACHED_FONTS
             && let Err(i) = self.cache.fonts.binary_search_by_key(&id, |&(k, _)| k)
         {
-            self.cache.fonts.insert(i, (id, Rc::clone(&font)));
+            self.cache.fonts.insert_at(i, (id, Rc::clone(&font)));
         }
         Ok(font)
     }
@@ -88,11 +92,10 @@ impl Interpreter<'_, '_> {
             }
             let from = text.len();
             for c in glyph.text.chars().filter(|c| !c.is_control() || *c == '\t') {
-                if text.len() + c.len_utf8() > left {
+                if !push_decoded_char(&mut text, c, left) {
                     full_budget = true;
                     return false;
                 }
-                text.push(c);
             }
             let spacing = char_spacing + if glyph.is_space { word_spacing } else { 0.0 };
             // Horizontal text moves by tx and vertical text by ty
@@ -115,7 +118,7 @@ impl Interpreter<'_, '_> {
                 let glyph_id = font.glyph_id(glyph.code);
                 let push = geometry.recorder.push_glyph;
                 if !push(shown, geometry, glyph_id, from..text.len(), place) {
-                    text.truncate(from);
+                    text.truncate_at(from);
                     full_page = true;
                     return false;
                 }
@@ -136,17 +139,22 @@ impl Interpreter<'_, '_> {
         }
         let from_actual_text = if let Some(actual) = self.take_active_actual_text() {
             text.clear();
+            if actual.is_none()
+                && let Some(last) = self.out.runs.last_mut()
+            {
+                // The first string of the span has the text of all strings.
+                last.end_x = last.end_x.max(x).max(end_x);
+            }
             if let Some(replacement) = actual {
                 for c in replacement
                     .chars()
                     .filter(|c| !c.is_control() || *c == '\t')
                 {
-                    if text.len() + c.len_utf8() > left {
+                    if !push_decoded_char(&mut text, c, left) {
                         self.budget.exhausted = true;
                         self.stop();
                         break;
                     }
-                    text.push(c);
                 }
             }
             true
@@ -236,4 +244,31 @@ impl Interpreter<'_, '_> {
         self.out.runs.push(run);
         self.run_actual_ranges.push(actual_ranges);
     }
+}
+
+fn expand_latin_ligature(c: char) -> Option<&'static str> {
+    match c {
+        '\u{FB00}' => Some("ff"),
+        '\u{FB01}' => Some("fi"),
+        '\u{FB02}' => Some("fl"),
+        '\u{FB03}' => Some("ffi"),
+        '\u{FB04}' => Some("ffl"),
+        '\u{FB05}' | '\u{FB06}' => Some("st"),
+        _ => None,
+    }
+}
+
+fn push_decoded_char(text: &mut String, c: char, limit: usize) -> bool {
+    if let Some(expanded) = expand_latin_ligature(c) {
+        if text.len() + expanded.len() > limit {
+            return false;
+        }
+        text.push_str(expanded);
+        return true;
+    }
+    if text.len() + c.len_utf8() > limit {
+        return false;
+    }
+    text.push(c);
+    true
 }

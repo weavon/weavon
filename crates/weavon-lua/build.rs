@@ -211,11 +211,17 @@ fn compress_lua_sources() -> std::io::Result<()> {
         bundle.extend_from_slice(&len.to_le_bytes());
         bundle.extend_from_slice(&source);
     }
-    println!("cargo:rerun-if-changed=src/meta_tables.txt");
-    let meta_tables = normalize_line_endings(&std::fs::read("src/meta_tables.txt")?);
-    let len = u32::try_from(meta_tables.len()).map_err(std::io::Error::other)?;
-    bundle.extend_from_slice(&len.to_le_bytes());
-    bundle.extend_from_slice(&meta_tables);
+    for path in [
+        "src/meta_tables.txt",
+        "src/pool_control.lua",
+        "src/guard_wrappers.lua",
+    ] {
+        println!("cargo:rerun-if-changed={path}");
+        let raw = normalize_line_endings(&std::fs::read(path)?);
+        let len = u32::try_from(raw.len()).map_err(std::io::Error::other)?;
+        bundle.extend_from_slice(&len.to_le_bytes());
+        bundle.extend_from_slice(&raw);
+    }
     std::fs::write(
         out.join("chunks.bwt"),
         weavon_buildutil::bwt_compress(&bundle)?,
@@ -430,6 +436,7 @@ fn main() -> std::io::Result<()> {
         "#include \"lutf8lib_inst.c\"\n",
         "#include \"linit.c\"\n",
         "#include \"weavon_finalizer.c\"\n",
+        "#include \"weavon_state.c\"\n",
     );
     std::fs::write(&lua_one, lua_one_src)?;
     let _ = SOURCES;
@@ -448,11 +455,14 @@ fn main() -> std::io::Result<()> {
     std::fs::write(&lpeg_one, lpeg_one_src)?;
     build.file(&lpeg_one);
     println!("cargo:rerun-if-changed=src/bridge.c");
+    println!("cargo:rerun-if-changed=src/list.c");
     println!("cargo:rerun-if-changed=src/debug_guard.c");
     println!("cargo:rerun-if-changed=src/weavon_debt.c");
     println!("cargo:rerun-if-changed=src/weavon_finalizer.c");
+    println!("cargo:rerun-if-changed=src/weavon_state.c");
     println!("cargo:rerun-if-changed=src/weavon_stack.c");
     build.file("src/bridge.c");
+    build.file("src/list.c");
     build.file("src/weavon_stack.c");
     optimize_for_size(&mut build);
     // rustc puts the archive directly after the rlib of this crate, before

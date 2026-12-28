@@ -1,4 +1,7 @@
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::{Extension, SourcePos};
 
 use super::directives::field;
@@ -13,7 +16,12 @@ thread_local! {
 const DELIMITERS: [&str; 7] = ["**", "*", "``", "`", "|", "'", "\""];
 
 fn before(c: Option<char>) -> bool {
-    c.is_none_or(|c| c.is_whitespace() || "-:/'\"<([{\u{2018}\u{201c}\u{2014}".contains(c))
+    c.is_none_or(|c| {
+        matches!(
+            c,
+            '-' | ':' | '/' | '\'' | '"' | '<' | '(' | '[' | '{' | '\u{2018}'..='\u{2019}' | '\u{201c}'..='\u{201d}'
+        ) || c.is_whitespace()
+    })
 }
 
 fn after(c: Option<char>) -> bool {
@@ -37,22 +45,27 @@ fn first(text: &str) -> Option<char> {
 }
 
 fn opening(text: &str, marker: &str) -> bool {
-    text.strip_prefix(marker)
-        .and_then(first)
-        .is_some_and(|c| !c.is_whitespace() && (marker == "``" || Some(c) != first(marker)))
+    text.strip_prefix(marker).and_then(first).is_some_and(|c| {
+        !c.is_whitespace() && (matches!(marker, "``" | "**") || Some(c) != first(marker))
+    })
 }
 
 fn flush(word: &mut String, out: &mut Vec<Inline>) {
     if !word.is_empty() {
-        out.push(str_inline(std::mem::take(word)));
+        out.push(str_inline(word.as_str()));
+        word.clear();
     }
+}
+
+fn role_byte(c: &u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b':' | b'-' | b'_' | b'+' | b'.')
 }
 
 fn role_prefix(text: &str) -> Option<(&str, usize)> {
     let end = 1 + text
         .strip_prefix(':')?
         .bytes()
-        .take_while(|c| c.is_ascii_alphanumeric() || b":-_+.".contains(c))
+        .take_while(role_byte)
         .count();
     let name = text.get(1..end)?.trim_end_matches(':');
     (end > 1
@@ -64,10 +77,7 @@ fn role_prefix(text: &str) -> Option<(&str, usize)> {
 
 fn suffix_role(text: &str) -> Option<&str> {
     let tail = text.strip_prefix(':')?;
-    let end = tail
-        .bytes()
-        .take_while(|c| c.is_ascii_alphanumeric() || b":-_+.".contains(c))
-        .count();
+    let end = tail.bytes().take_while(role_byte).count();
     let separator = weavon_core::shared::str_to(tail, end).rfind(':')?;
     let name = weavon_core::shared::str_to(tail, separator);
     (!name.is_empty()
@@ -77,67 +87,97 @@ fn suffix_role(text: &str) -> Option<&str> {
 }
 
 fn closing(text: &str, start: usize, marker: &str) -> Option<usize> {
-    let mut prev = text.get(..start)?.chars().next_back();
-    let mut escaped = false;
-    for (offset, c) in text.get(start..)?.char_indices() {
+    let marker_byte = *marker.as_bytes().first()?;
+    let mut i = start;
+    loop {
+        let rest = text.get(i..)?;
+        let step = rest.bytes().position(|b| b == marker_byte || b == b'\\')?;
         #[cfg(test)]
-        CLOSER_STEPS.with(|steps| steps.set(steps.get() + 1));
-        let i = start + offset;
-        if !escaped
-            && (marker == "`" || prev.is_some_and(|c| !c.is_whitespace()))
-            && weavon_core::shared::str_from(text, i)
-                .strip_prefix(marker)
-                .is_some_and(|tail| {
-                    if marker == "|" {
-                        true
-                    } else if marker == "`" {
-                        first(tail).is_none_or(|c| !c.is_alphanumeric())
-                    } else {
-                        after(first(tail))
-                    }
-                })
-        {
+        CLOSER_STEPS.with(|steps| steps.set(steps.get() + step + 1));
+        i += step;
+        let rest = weavon_core::shared::str_from(rest, step);
+        if let Some(escaped) = rest.strip_prefix('\\') {
+            i += 1 + first(escaped).map_or(0, char::len_utf8);
+            continue;
+        }
+        let after_text = || {
+            weavon_core::shared::str_to(text, i)
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace())
+        };
+        // Pandoc ends emphasis at the first marker, also after white space.
+        if rest.strip_prefix(marker).is_some_and(|tail| match marker {
+            "*" | "**" => true,
+            "`" => first(tail).is_none_or(|c| !is_haskell_alphanum(c)),
+            "|" => after_text(),
+            _ => after_text() && after(first(tail)),
+        }) {
             return Some(i);
         }
-        escaped = c == '\\' && !escaped;
-        prev = Some(c);
+        i += 1;
     }
-    None
 }
 
 pub(super) fn words(text: &str, east_asian: bool) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut word = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut rest = text;
+    while let Some(c) = first(rest) {
         if c == '\\' {
-            if let Some(escaped) = chars.next() {
-                if !escaped.is_whitespace() {
-                    word.push(escaped);
-                }
-            } else {
-                word.push(c);
+            let tail = weavon_core::shared::str_from(rest, 1);
+            let escaped = first(tail);
+            match escaped {
+                Some(c) if c.is_whitespace() => {}
+                _ => word.push(escaped.unwrap_or(c)),
             }
+            rest = weavon_core::shared::str_from(tail, escaped.map_or(0, char::len_utf8));
         } else if c.is_whitespace() {
-            let wide_before = word.chars().next_back().is_some_and(wide);
+            let wide_before = east_asian && word.chars().next_back().is_some_and(wide);
             flush(&mut word, &mut out);
-            let mut newline = c == '\n';
-            while chars.peek().is_some_and(|c| c.is_whitespace()) {
-                newline |= chars.next() == Some('\n');
-            }
-            if !newline || !east_asian || !wide_before || !chars.peek().copied().is_some_and(wide) {
+            let tail = rest.trim_start();
+            let newline = weavon_core::shared::str_to(rest, rest.len() - tail.len()).contains('\n');
+            if !newline || !wide_before || !first(tail).is_some_and(wide) {
                 out.push(if newline {
                     Inline::SoftBreak
                 } else {
                     Inline::Space
                 });
             }
+            rest = tail;
         } else {
-            word.push(c);
+            let len = rest
+                .find(|c: char| c == '\\' || c.is_whitespace())
+                .unwrap_or(rest.len());
+            word.push_str(weavon_core::shared::str_to(rest, len));
+            rest = weavon_core::shared::str_from(rest, len);
         }
     }
     flush(&mut word, &mut out);
     out
+}
+
+fn emphasis_words(text: &str, east_asian: bool) -> Vec<Inline> {
+    let mut out = words(text, east_asian);
+    while matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        out.pop();
+    }
+    out
+}
+
+/// As in the inline builder of Pandoc, an inline joins its content to an
+/// inline of the same kind just before it.
+fn push_joined(out: &mut Vec<Inline>, inline: Inline) {
+    let inline = match (out.last_mut(), inline) {
+        (Some(Inline::Emph(last)), Inline::Emph(more))
+        | (Some(Inline::Strong(last)), Inline::Strong(more))
+        | (Some(Inline::Subscript(last)), Inline::Subscript(more))
+        | (Some(Inline::Superscript(last)), Inline::Superscript(more)) => {
+            return last.extend(more);
+        }
+        (_, inline) => inline,
+    };
+    out.push(inline);
 }
 
 fn wide(c: char) -> bool {
@@ -150,10 +190,11 @@ fn uri_end(text: &str) -> Option<usize> {
         .take(16)
         .take_while(u8::is_ascii_alphabetic)
         .count();
-    if !matches!(
-        text.get(..scheme)?,
-        "http" | "https" | "ftp" | "ftps" | "mailto" | "tel" | "news" | "irc" | "file"
-    ) || text.as_bytes().get(scheme) != Some(&b':')
+    if text.as_bytes().get(scheme) != Some(&b':')
+        || !weavon_ast::is_name!(
+            text.get(..scheme)?,
+            "http" | "https" | "ftp" | "ftps" | "mailto" | "tel" | "news" | "irc" | "file"
+        )
     {
         return None;
     }
@@ -179,7 +220,9 @@ fn uri_end(text: &str) -> Option<usize> {
 fn email_end(text: &str) -> (Option<usize>, usize) {
     let local = text
         .bytes()
-        .take_while(|c| c.is_ascii_alphanumeric() || b"._+-%/".contains(c))
+        .take_while(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'+' | b'-' | b'%' | b'/')
+        })
         .count();
     #[cfg(test)]
     CLOSER_STEPS.with(|steps| steps.set(steps.get() + local));
@@ -203,7 +246,7 @@ fn email_end(text: &str) -> (Option<usize>, usize) {
 
 fn autolink(label: &str, email: bool) -> Inline {
     let url = if email {
-        format!("mailto:{label}")
+        weavon_ast::join_text!("mailto:", label)
     } else {
         label.to_owned()
     };
@@ -217,11 +260,11 @@ fn autolink(label: &str, email: bool) -> Inline {
 fn name_char(c: char) -> bool {
     #[cfg(test)]
     NAME_STEPS.with(|steps| steps.set(steps.get() + 1));
-    c.is_alphanumeric() || "-.:+_".contains(c)
+    is_haskell_alphanum(c) || "-.:+_".contains(c)
 }
 
 fn internal_name(text: &str) -> Option<&str> {
-    if !first(text).is_some_and(char::is_alphanumeric) {
+    if !first(text).is_some_and(is_haskell_alphanum) {
         return None;
     }
     let mut end = 0;
@@ -230,7 +273,7 @@ fn internal_name(text: &str) -> Option<&str> {
         if !name_char(c) {
             break;
         }
-        if c.is_alphanumeric() {
+        if is_haskell_alphanum(c) {
             end = i + c.len_utf8();
             separator = false;
         } else if separator {
@@ -263,7 +306,7 @@ struct ScanState<'a> {
     word: String,
     cursor: usize,
     prev: Option<char>,
-    boundary: bool,
+    markup_can_start: bool,
     role_end: usize,
     email_end_offset: usize,
     name_start: usize,
@@ -275,6 +318,12 @@ impl ScanState<'_> {
     #[inline(always)]
     fn whitespace(&mut self, rest: &str) {
         flush(&mut self.word, &mut self.out);
+        self.markup_can_start = true;
+        if let [b' ', b'!'..=b'~', ..] = rest.as_bytes() {
+            self.out.push(Inline::Space);
+            self.cursor += 1;
+            return;
+        }
         let len = rest.len()
             - rest
                 .trim_start_matches(|c: char| c.is_whitespace() && c != '\u{a0}')
@@ -292,7 +341,52 @@ impl ScanState<'_> {
             });
         }
         self.cursor += len;
-        self.boundary = true;
+    }
+
+    /// No markup except an address can start at an ASCII letter or digit.
+    #[inline(always)]
+    fn letters(&mut self, rest: &str) {
+        let bytes = rest.as_bytes();
+        let len = bytes
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        let ends_word = |at: usize| bytes.get(at).is_none_or(|b| matches!(b, b' ' | b'\n'));
+        let word_len = len
+            + usize::from(matches!(
+                bytes.get(len),
+                Some(b'.' | b',' | b';' | b')' | b'!' | b'?')
+            ));
+        if self.word.is_empty() && ends_word(word_len) {
+            self.out
+                .push(str_inline(weavon_core::shared::str_to(rest, word_len)));
+            self.advance(bytes, word_len);
+            return;
+        }
+        if (self.markup_can_start || before(self.prev))
+            && matches!(
+                bytes.get(len),
+                Some(b':' | b'@' | b'.' | b'_' | b'+' | b'-' | b'%' | b'/')
+            )
+            && let Some((len, inline)) = self.standalone_uri(rest)
+        {
+            flush(&mut self.word, &mut self.out);
+            push_joined(&mut self.out, inline);
+            self.advance(bytes, len);
+            self.prev = weavon_core::shared::str_to(rest, len).chars().next_back();
+            self.markup_can_start = true;
+            self.update_name_bounds();
+            return;
+        }
+        self.word.push_str(weavon_core::shared::str_to(rest, len));
+        self.advance(bytes, len);
+    }
+
+    #[inline(always)]
+    fn advance(&mut self, bytes: &[u8], len: usize) {
+        self.cursor += len;
+        self.prev = bytes.get(len - 1).copied().map(char::from);
+        self.markup_can_start = false;
     }
 
     #[inline(always)]
@@ -314,8 +408,10 @@ impl ScanState<'_> {
     fn push_parsed(&mut self, parsed: Option<(usize, Inline)>, c: char, rest: &str, next: usize) {
         if let Some((len, inline)) = parsed {
             flush(&mut self.word, &mut self.out);
-            self.out.push(inline);
+            push_joined(&mut self.out, inline);
             self.cursor += len;
+            self.markup_can_start = true;
+            return;
         } else if self.smart && rest.starts_with("...") {
             self.word.push('\u{2026}');
             self.cursor += 3;
@@ -331,7 +427,7 @@ impl ScanState<'_> {
             });
             self.cursor = next;
         }
-        self.boundary = false;
+        self.markup_can_start = false;
     }
 
     #[inline(always)]
@@ -347,7 +443,7 @@ impl ScanState<'_> {
             .chars()
             .rev()
             .take(2)
-            .filter(|&c| !c.is_alphanumeric() && name_char(c))
+            .filter(|&c| !is_haskell_alphanum(c) && name_char(c))
             .count()
             == 2
         {
@@ -369,7 +465,10 @@ impl ScanState<'_> {
 
 impl Parser<'_> {
     pub(super) fn inlines(&mut self, text: &str, pos: &SourcePos) -> Vec<Inline> {
-        let text = text.trim_matches(inline_whitespace);
+        self.untrimmed_inlines(text.trim_matches(inline_whitespace), pos)
+    }
+
+    pub(super) fn untrimmed_inlines(&mut self, text: &str, pos: &SourcePos) -> Vec<Inline> {
         self.scan(text, pos, 0, text.len(), &mut |_| text.len())
     }
 
@@ -408,11 +507,11 @@ impl Parser<'_> {
             smart: self.enabled(Extension::Smart),
             ealb: self.enabled(Extension::EastAsianLineBreaks),
             closers: [0; DELIMITERS.len()],
-            out: Vec::new(),
+            out: Vec::with_capacity((end / 8).min(64)),
             word: String::new(),
             cursor: 0,
             prev: None,
-            boundary: true,
+            markup_can_start: true,
             role_end: 0,
             email_end_offset: 0,
             name_start: 0,
@@ -421,6 +520,10 @@ impl Parser<'_> {
         };
         while let Some(c) = first(weavon_core::shared::str_range(text, s.cursor, s.end)) {
             let rest = weavon_core::shared::str_range(text, s.cursor, s.end);
+            if c.is_ascii_alphanumeric() {
+                s.letters(rest);
+                continue;
+            }
             let next = s.cursor + c.len_utf8();
             if c.is_whitespace() && c != '\u{a0}' {
                 s.whitespace(rest);
@@ -435,7 +538,7 @@ impl Parser<'_> {
                             s.name_start = 0;
                             s.non_name_end = 0;
                         }
-                        s.boundary = true;
+                        s.markup_can_start = true;
                         s.prev = Some(' ');
                         continue;
                     }
@@ -444,18 +547,14 @@ impl Parser<'_> {
                     s.word.push(c);
                     s.cursor = next;
                 }
-                s.boundary = false;
+                s.markup_can_start = false;
             } else {
                 let mut parsed = None;
-                if (s.boundary || before(s.prev)) && c.is_ascii_alphanumeric() {
-                    parsed = s.standalone_uri(rest);
-                }
-                if parsed.is_none()
-                    && (before(s.prev)
-                        || s.boundary
-                        || matches!(c, ':' | '|')
-                        || rest.starts_with("``")
-                        || c == '`' && s.prev == Some('`') && s.word.is_empty())
+                if before(s.prev)
+                    || s.markup_can_start
+                    || matches!(c, ':' | '|')
+                    || rest.starts_with("``")
+                    || c == '`' && s.prev == Some('`') && s.word.is_empty()
                 {
                     parsed = self.markup(&mut s, c, rest, pos, paragraph_end);
                 }
@@ -486,10 +585,7 @@ impl Parser<'_> {
         let cursor = s.cursor;
         let mut parsed = None;
         let role = if c == ':' && cursor >= s.role_end {
-            let run = rest
-                .bytes()
-                .take_while(|c| c.is_ascii_alphanumeric() || b":-_+.".contains(c))
-                .count();
+            let run = rest.bytes().take_while(role_byte).count();
             s.role_end = cursor + run;
             role_prefix(rest)
         } else {
@@ -538,7 +634,7 @@ impl Parser<'_> {
                     continue;
                 }
                 let start = cursor + offset + marker.len();
-                if s.closers[kind] <= start {
+                if s.closers.copy_at(kind) <= start {
                     s.closers[kind] = if kind == 2 {
                         weavon_core::shared::str_from(text, start)
                             .find(marker)
@@ -573,8 +669,8 @@ impl Parser<'_> {
                     continue;
                 }
                 let inline = match kind {
-                    0 => Inline::Strong(words(value, s.ealb)),
-                    1 => Inline::Emph(words(value, s.ealb)),
+                    0 => Inline::Strong(emphasis_words(value, s.ealb)),
+                    1 => Inline::Emph(emphasis_words(value, s.ealb)),
                     2 => Inline::code(
                         Attr::default(),
                         weavon_core::shared::text_owned(value.trim().replace('\n', " ")),
@@ -628,22 +724,18 @@ impl Parser<'_> {
     ) -> Option<(usize, Inline)> {
         if s.non_name_end > s.name_start
             || s.invalid_name_end > s.name_start
-            || !s
-                .word
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
+            || !s.word.chars().next_back().is_some_and(is_haskell_alphanum)
         {
             return None;
         }
         let len = if rest.starts_with("__") { 2 } else { 1 };
         if !(after(first(weavon_core::shared::str_from(rest, len)))
             && first(weavon_core::shared::str_from(&s.word, s.name_start))
-                .is_some_and(char::is_alphanumeric))
+                .is_some_and(is_haskell_alphanum))
         {
             return None;
         }
-        let name = s.word.split_off(s.name_start);
+        let name = s.word.split_from(s.name_start);
         let label = vec![str_inline(&name)];
         let reference = if len == 2 {
             Reference::Anonymous(label)
@@ -656,8 +748,10 @@ impl Parser<'_> {
     fn internal_target(&mut self, value: &str) -> Inline {
         let label = words(value, self.enabled(Extension::EastAsianLineBreaks));
         let id = weavon_core::shared::auto_identifier(&label, self.options.extensions);
-        self.targets
-            .insert(key(value), super::TargetDef::Url(format!("#{id}")));
+        self.targets.insert(
+            key(value),
+            super::TargetDef::Url(weavon_ast::join_text!("#", id)),
+        );
         Inline::span(attr(id, &[]), label)
     }
 
@@ -731,13 +825,19 @@ impl Parser<'_> {
             ),
             "math" => Inline::Math(MathType::InlineMath, weavon_core::shared::text_from(value)),
             "mark" => Inline::span(attr("", &["mark"]), text()),
-            "RFC" | "PEP" | "rfc-reference" | "pep-reference" if value.parse::<u64>().is_ok() => {
+            "RFC" | "PEP" | "rfc-reference" | "pep-reference" => {
                 let rfc = matches!(base, "RFC" | "rfc-reference");
-                let name = format!("{} {value}", if rfc { "RFC" } else { "PEP" });
+                let name = crate::concat_slices(&[if rfc { "RFC " } else { "PEP " }, value]);
                 let url = if rfc {
-                    format!("http://www.faqs.org/rfcs/rfc{value}.html")
+                    crate::concat_slices(&["http://www.faqs.org/rfcs/rfc", value, ".html"])
                 } else {
-                    format!("http://www.python.org/dev/peps/pep-{value:0>4}/")
+                    let zeros = "0".repeat(4usize.saturating_sub(value.chars().count()));
+                    crate::concat_slices(&[
+                        "http://www.python.org/dev/peps/pep-",
+                        &zeros,
+                        value,
+                        "/",
+                    ])
                 };
                 Inline::link(
                     Attr::default(),
@@ -763,7 +863,7 @@ impl Parser<'_> {
 }
 
 fn citation(role: &str, value: &str) -> Inline {
-    let mode = match role {
+    let mode = weavon_ast::match_name! { role,
         "cite:t" | "cite:ct" => CitationMode::AuthorInText,
         "cite:year" | "cite:yearpar" => CitationMode::SuppressAuthor,
         _ => CitationMode::NormalCitation,

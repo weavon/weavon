@@ -1,54 +1,66 @@
 //! The assembly of the chapters of a book into one document.
 
 use super::*;
+use crate::Result;
+use weavon::shared::IntoText;
+
+/// What a book build lets its documents reach.
+#[derive(Clone, Copy)]
+pub(super) struct BookAccess {
+    sandboxed: bool,
+    offline: bool,
+    source_date_epoch: Option<i64>,
+}
+
+impl BookAccess {
+    /// A project with no trust record gets a sandbox. It keeps the date, because
+    /// the date comes from the person who starts the build.
+    pub(super) fn new(is_sandbox: bool, is_offline: bool, is_trusted: bool) -> Self {
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").ok();
+        Self {
+            sandboxed: is_sandbox || !is_trusted,
+            offline: is_offline || crate::native::offline_from_env(),
+            source_date_epoch: epoch.and_then(|value| value.trim().parse().ok()),
+        }
+    }
+}
 
 pub(super) fn book_context_with_user_data(
     project_dir: &str,
     canonical_project_root: &Path,
     user_data_dir: String,
-    sandboxed: bool,
-    offline: bool,
-    cache: &Arc<BatchCache>,
+    access: BookAccess,
 ) -> Context {
-    let network = weavon::NetworkPolicy::for_mode(CompatMode::Native, offline);
+    let network = weavon::NetworkPolicy::for_mode(CompatMode::Native, access.offline);
     let mut policy = weavon::CapabilityPolicy::deny_all()
         .allow_read_root(canonical_project_root.to_string_lossy().as_ref());
-    policy.sandboxed = sandboxed;
-    let allow_user_data = !sandboxed && Path::new(&user_data_dir).is_dir();
+    policy.sandboxed = access.sandboxed;
+    let allow_user_data = !access.sandboxed && Path::new(&user_data_dir).is_dir();
     if allow_user_data {
         policy = policy.allow_read_root(user_data_dir.as_str());
     }
     let jailed = weavon::PolicyHost::new(weavon::ConfiguredNativeHost::new(network), policy);
-    let mut ctx = Context::new(Box::new(CachedHost::new(jailed, Arc::clone(cache))));
+    let mut ctx = Context::new(Box::new(jailed));
     ctx.set_compat_mode(CompatMode::Native);
-    if !sandboxed {
-        let epoch = std::env::var("SOURCE_DATE_EPOCH")
-            .ok()
-            .and_then(|value| value.trim().parse().ok());
-        ctx.set_source_date_epoch(epoch);
-    }
+    ctx.set_source_date_epoch(access.source_date_epoch);
     ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     if allow_user_data {
-        ctx.state.user_data_dir = Some(user_data_dir.into());
+        ctx.state.user_data_dir = Some(user_data_dir.into_text());
     }
-    ctx.state.resource_path = vec![project_dir.into(), ".".into()];
+    ctx.state.resource_path = vec![project_dir.into_text(), ".".into_text()];
     ctx
 }
 
 pub(super) fn book_context(
     project_dir: &str,
     canonical_project_root: &Path,
-    sandboxed: bool,
-    offline: bool,
-    cache: &Arc<BatchCache>,
+    access: BookAccess,
 ) -> Context {
     book_context_with_user_data(
         project_dir,
         canonical_project_root,
         crate::default_user_data_dir(),
-        sandboxed,
-        offline,
-        cache,
+        access,
     )
 }
 
@@ -66,7 +78,7 @@ type AssembledBook = (Pandoc, Extensions, weavon::MediaBag, Vec<ChapterAnchor>);
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "book assembly takes config, roots, chapter list, trust/sandbox/offline flags, and caches"
+    reason = "book assembly takes config, roots, chapter list, trust and access, and caches"
 )]
 pub(super) fn assemble_book(
     config: &ResolvedConfig,
@@ -74,19 +86,12 @@ pub(super) fn assemble_book(
     canonical_project_root: &Path,
     chapters: &[String],
     trusted: bool,
-    sandboxed: bool,
-    offline: bool,
+    access: BookAccess,
     cache: &Arc<BatchCache>,
     persistent_cache: Option<&PersistentCache>,
     book_dep_hash: &str,
 ) -> Result<AssembledBook> {
-    let mut context = book_context(
-        project_dir,
-        canonical_project_root,
-        sandboxed,
-        offline,
-        cache,
-    );
+    let mut context = book_context(project_dir, canonical_project_root, access);
     let (from_spec, extensions) = book_extensions(config, trusted)?;
 
     let mut assembled = Pandoc::default();
@@ -145,8 +150,8 @@ pub(super) fn assemble_book(
                     Reader::Text(r) => {
                         let text = crate::convert::decode(chapter_path, &bytes, ctx)?;
                         let sources = Sources(vec![Source {
-                            name: chapter_path.as_str().into(),
-                            text: text.into(),
+                            name: chapter_path.as_str().into_text(),
+                            text: text.into_text(),
                         }]);
                         r.read(&sources, &reader_opts, ctx)?
                     }
@@ -177,11 +182,11 @@ pub(super) fn assemble_book(
                     context.media.insert(path.clone(), item.clone());
                 }
                 let (ch_doc, included_files) = parsed_res?;
-                let has_media_or_shadow = chapter_wrote_media || context.office_shadow.is_some();
+                let has_media_or_shadow = chapter_wrote_media || context.office_shadow().is_some();
                 let has_warning_or_error = context.log()[log_len_before..]
                     .iter()
                     .any(|message| message.level() <= weavon::Verbosity::Warning)
-                    || context.diagnostics()[diag_len_before..].iter().any(|d| {
+                    || context.diagnostics().at(diag_len_before..).iter().any(|d| {
                         matches!(
                             d.severity,
                             weavon::Severity::Warning | weavon::Severity::Error
@@ -255,25 +260,12 @@ pub(super) fn assemble_book(
     Ok((assembled, extensions, context.media, chapter_anchors))
 }
 
-const IMAGE_CHAPTER_EXTENSIONS: [&str; 5] = ["svg", "png", "jpg", "jpeg", "gif"];
-
 fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> {
     if config.from.is_some() {
         return None;
     }
     let name = Path::new(chapter_path).file_name()?.to_str()?;
-    let (stem, extension) = name.rsplit_once('.')?;
-    let image = IMAGE_CHAPTER_EXTENSIONS
-        .iter()
-        .any(|known| extension.eq_ignore_ascii_case(known));
-    image.then(|| Pandoc {
-        blocks: vec![Block::Para(vec![Inline::image(
-            weavon::ast::Attr::default(),
-            vec![Inline::Str(stem.into())],
-            weavon::ast::Target::new(name, ""),
-        )])],
-        ..Pandoc::default()
-    })
+    crate::convert::image_document(chapter_path, name)
 }
 
 /// The reader format of the chapters. The native book extensions are on
@@ -323,27 +315,28 @@ fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
             .author
             .iter()
             .map(|a| MetaValue::MetaInlines(text_words(a)))
-            .collect();
+            .collect_vec();
         doc.meta.insert("author", MetaValue::MetaList(items));
     }
     for (k, v) in &config.metadata {
         doc.meta
-            .insert(k.as_str(), MetaValue::MetaString(v.as_str().into()));
+            .insert(k.as_str(), MetaValue::MetaString(v.as_str().into_text()));
     }
     if !config.bibliography.is_empty() {
         let items = config
             .bibliography
             .iter()
-            .map(|b| MetaValue::MetaString(b.as_str().into()))
-            .collect();
+            .map(|b| MetaValue::MetaString(b.as_str().into_text()))
+            .collect_vec();
         doc.meta.insert("bibliography", MetaValue::MetaList(items));
     }
     if let Some(csl) = &config.csl {
         doc.meta
-            .insert("csl", MetaValue::MetaString(csl.as_str().into()));
+            .insert("csl", MetaValue::MetaString(csl.as_str().into_text()));
     }
     if doc.meta.get("lang").is_none() {
-        doc.meta.insert("lang", MetaValue::MetaString("en".into()));
+        doc.meta
+            .insert("lang", MetaValue::MetaString("en".into_text()));
     }
 }
 
@@ -381,13 +374,13 @@ fn run_cached_citeproc(
             cache
                 .get_or_parse_keyed_with_context(path, &settings, ctx, |bytes, ctx| {
                     let decoded = crate::node::decode_text(bytes).map_err(|error| {
-                        Error::Parse(error.report(Entrance::MetadataFile { name: path }).into())
+                        crate::parse_err(&error.report(Entrance::MetadataFile { name: path }))
                     })?;
                     crate::convert::yaml_references(&decoded, path, &md_opts, ctx)
                 })
                 .map(|arc| (*arc).clone())
         } else {
-            crate::convert::yaml_references(text, path, &md_opts, ctx)
+            Ok(crate::convert::yaml_references(text, path, &md_opts, ctx)?)
         }
     };
     let mut bib =
@@ -405,7 +398,7 @@ fn run_cached_citeproc(
         yaml_references: &mut yaml,
         bib_references: Some(&mut bib),
     };
-    weavon_citeproc::filter::process_citations(context, doc, hooks)
+    weavon_citeproc::filter::process_citations(context, doc, hooks).map_err(Into::into)
 }
 
 /// Removes speaker notes divs (`::: {.notes}`) recursively from a slide deck

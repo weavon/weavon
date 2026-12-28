@@ -1,5 +1,6 @@
 //! VP8L lossless WebP decoder.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
 use super::super::image::{Failure, skip, skip_str};
@@ -42,11 +43,11 @@ impl<'a> LsbBits<'a> {
             return Ok(0);
         }
         if n > 32 {
-            return skip("invalid VP8L bit read width");
+            return skip(note!("invalid VP8L bit read width"));
         }
         self.refill();
         if self.bits < n {
-            return skip("truncated VP8L bitstream");
+            return skip(note!("truncated VP8L bitstream"));
         }
         let val = (self.buf & ((1u64 << n) - 1)) as u32;
         self.buf >>= n;
@@ -82,7 +83,7 @@ impl Vp8lTree {
         let mut max_bits = 0u8;
         for (sym, &len) in code_lengths.iter().enumerate() {
             if len > 15 {
-                return skip("invalid VP8L Huffman code length");
+                return skip(note!("invalid VP8L Huffman code length"));
             }
             if len > 0 {
                 counts[usize::from(len)] += 1;
@@ -110,19 +111,19 @@ impl Vp8lTree {
         let mut next_code = [0u32; 16];
         let mut code = 0u32;
         for b in 1..=15 {
-            code = (code + counts[b - 1]) << 1;
-            next_code[b] = code;
+            code = (code + counts.copy_at(b - 1)) << 1;
+            *next_code.at_mut(b) = code;
         }
         let mut by_len: [Vec<u16>; 16] = Default::default();
         for (sym, &len) in code_lengths.iter().enumerate() {
             if len > 0 {
-                by_len[usize::from(len)].push(sym as u16);
+                by_len.at_mut(usize::from(len)).push(sym as u16);
             }
         }
         let mut lens = Vec::new();
         let mut symbols = Vec::with_capacity(non_zero);
         for b in 1..=15usize {
-            if counts[b] > 0 {
+            if counts.copy_at(b) > 0 {
                 lens.push((b as u8, next_code[b], symbols.len(), counts[b]));
                 symbols.extend_from_slice(&by_len[b]);
             }
@@ -153,16 +154,16 @@ impl Vp8lTree {
                     .symbols
                     .get(first_idx + (rev - first_code) as usize)
                     .copied()
-                    .ok_or_else(|| skip_str("VP8L Huffman symbol out of bounds".to_owned()));
+                    .ok_or_else(|| skip_str(say!("VP8L Huffman symbol out of bounds")));
             }
         }
-        skip("invalid VP8L Huffman code")
+        skip(note!("invalid VP8L Huffman code"))
     }
 }
 
 fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTree, Failure> {
     if alphabet_size == 0 {
-        return skip("empty VP8L Huffman alphabet");
+        return skip(note!("empty VP8L Huffman alphabet"));
     }
     let is_simple = bits.read(1)?;
     if is_simple == 1 {
@@ -170,7 +171,7 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
         let is_first_8bits = bits.read(1)?;
         let s0 = bits.read(if is_first_8bits == 1 { 8 } else { 1 })? as u16;
         if usize::from(s0) >= alphabet_size {
-            return skip("VP8L simple Huffman symbol exceeds alphabet");
+            return skip(note!("VP8L simple Huffman symbol exceeds alphabet"));
         }
         if num_symbols == 1 {
             return Ok(Vp8lTree {
@@ -182,11 +183,11 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
         }
         let s1 = bits.read(8)? as u16;
         if usize::from(s1) >= alphabet_size {
-            return skip("VP8L simple Huffman symbol exceeds alphabet");
+            return skip(note!("VP8L simple Huffman symbol exceeds alphabet"));
         }
         let mut lens = vec![0u8; alphabet_size];
-        lens[usize::from(s0)] = 1;
-        lens[usize::from(s1)] = 1;
+        *lens.at_mut(usize::from(s0)) = 1;
+        *lens.at_mut(usize::from(s1)) = 1;
         return Vp8lTree::from_lengths(&lens);
     }
     const ORDER: [u8; 19] = [
@@ -194,7 +195,7 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
     ];
     let num_code_lengths = (bits.read(4)? + 4) as usize;
     if num_code_lengths > 19 {
-        return skip("invalid VP8L code length count");
+        return skip(note!("invalid VP8L code length count"));
     }
     let mut cl_lens = [0u8; 19];
     for &idx in ORDER.iter().take(num_code_lengths) {
@@ -205,7 +206,7 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
         let length_nbits = 2 + 2 * bits.read(3)?;
         let ms = bits.read(length_nbits)? as usize + 2;
         if ms > alphabet_size {
-            return skip("VP8L max_symbol exceeds alphabet");
+            return skip(note!("VP8L max_symbol exceeds alphabet"));
         }
         ms
     } else {
@@ -220,7 +221,7 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
         let code = cl_tree.decode(bits)?;
         match code {
             0..=15 => {
-                lengths[sym] = code as u8;
+                *lengths.at_mut(sym) = code as u8;
                 if code > 0 {
                     prev_non_zero = code as u8;
                 }
@@ -230,9 +231,9 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
                 let repeat = bits.read(2)? as usize + 3;
                 for _ in 0..repeat {
                     if sym >= alphabet_size {
-                        return skip("VP8L code length repeat overflow");
+                        return skip(note!("VP8L code length repeat overflow"));
                     }
-                    lengths[sym] = prev_non_zero;
+                    *lengths.at_mut(sym) = prev_non_zero;
                     sym += 1;
                 }
             }
@@ -244,7 +245,7 @@ fn read_vp8l_tree(bits: &mut LsbBits<'_>, alphabet_size: usize) -> Result<Vp8lTr
                 let repeat = bits.read(7)? as usize + 11;
                 sym = sym.saturating_add(repeat);
             }
-            _ => return skip("invalid VP8L code length symbol"),
+            _ => return skip(note!("invalid VP8L code length symbol")),
         }
     }
     Vp8lTree::from_lengths(&lengths)
@@ -276,15 +277,15 @@ pub(super) fn decode_vp8l(
     max_peak: usize,
 ) -> Result<(u32, u32, Vec<u32>), Failure> {
     if bytes.len() < 5 || bytes[0] != 0x2F {
-        return skip("invalid VP8L signature");
+        return skip(note!("invalid VP8L signature"));
     }
-    let mut bits = LsbBits::new(&bytes[1..]);
+    let mut bits = LsbBits::new(bytes.at(1..));
     let width = bits.read(14)? + 1;
     let height = bits.read(14)? + 1;
     let _alpha_used = bits.read(1)?;
     let version = bits.read(3)?;
     if version != 0 {
-        return skip("unsupported VP8L version");
+        return skip(note!("unsupported VP8L version"));
     }
     check_input_dimensions(width, height)?;
     let _ = target_dimensions(width, height, 3, true, max_bytes)?;
@@ -318,10 +319,12 @@ pub(super) fn decode_vp8l_raw_image(
 
 fn reserve_vp8l_mem(mem_left: &mut usize, bytes: Option<usize>) -> Result<(), Failure> {
     let Some(needed) = bytes else {
-        return skip("VP8L decode memory calculation overflowed");
+        return skip(note!("VP8L decode memory calculation overflowed"));
     };
     if needed > *mem_left {
-        return skip("the WebP image exceeds the decode working memory limit");
+        return skip(note!(
+            "the WebP image exceeds the decode working memory limit"
+        ));
     }
     *mem_left -= needed;
     Ok(())
@@ -344,7 +347,7 @@ fn decode_vp8l_stream(
     let color_cache_bits = if bits.read(1)? == 1 {
         let cb = bits.read(4)?;
         if !(1..=11).contains(&cb) {
-            return skip("invalid VP8L color cache size");
+            return skip(note!("invalid VP8L color cache size"));
         }
         cb
     } else {
@@ -371,7 +374,7 @@ fn decode_vp8l_stream(
         (0, 0, None, 1)
     };
     if num_groups > MAX_VP8L_GROUPS {
-        return skip("too many VP8L Huffman groups");
+        return skip(note!("too many VP8L Huffman groups"));
     }
 
     let green_size = 256
@@ -394,7 +397,7 @@ fn decode_vp8l_stream(
     let total = width
         .checked_mul(height)
         .filter(|&n| n <= MAX_INPUT_PIXELS)
-        .ok_or_else(|| skip_str("VP8L image dimensions overflow".to_owned()))?;
+        .ok_or_else(|| skip_str(say!("VP8L image dimensions overflow")))?;
     reserve_vp8l_mem(mem_left, total.checked_mul(4))?;
     let mut out = vec![0u32; total];
     let mut idx = 0usize;
@@ -405,13 +408,13 @@ fn decode_vp8l_stream(
         let group_idx = if let Some(ref mimg) = meta_img {
             let x = idx % width;
             let y = idx / width;
-            let m = mimg[(y >> meta_bits) * meta_w + (x >> meta_bits)];
+            let m = mimg.copy_at((y >> meta_bits) * meta_w + (x >> meta_bits));
             ((m >> 8) & 0xFFFF) as usize
         } else {
             0
         };
         let Some((g_tree, r_tree, b_tree, a_tree, d_tree)) = groups.get(group_idx) else {
-            return skip("invalid VP8L Huffman group index");
+            return skip(note!("invalid VP8L Huffman group index"));
         };
         let sym = usize::from(g_tree.decode(bits)?);
         if sym < 256 {
@@ -419,41 +422,41 @@ fn decode_vp8l_stream(
             let b = u32::from(b_tree.decode(bits)?);
             let a = u32::from(a_tree.decode(bits)?);
             let px = (a << 24) | (r << 16) | ((sym as u32) << 8) | b;
-            out[idx] = px;
+            *out.at_mut(idx) = px;
             if color_cache_bits > 0 {
                 let hash = (px.wrapping_mul(0x1e35_a7bd)) >> (32 - color_cache_bits);
-                color_cache[hash as usize] = px;
+                *color_cache.at_mut(hash as usize) = px;
             }
             idx += 1;
         } else if sym < 256 + 24 {
             let len = vp8l_prefix_code(bits, (sym - 256) as u32)?;
             let d_sym = u32::from(d_tree.decode(bits)?);
             if d_sym >= VP8L_DISTANCE_ALPHABET as u32 {
-                return skip("invalid VP8L distance symbol");
+                return skip(note!("invalid VP8L distance symbol"));
             }
             let dist_code = vp8l_prefix_code(bits, d_sym)?;
             let dist = vp8l_plane_to_code(width, dist_code);
             if dist == 0 || dist > idx {
-                return skip("invalid VP8L backreference distance");
+                return skip(note!("invalid VP8L backreference distance"));
             }
             for _ in 0..len {
                 if idx >= total {
-                    return skip("VP8L backreference exceeds image size");
+                    return skip(note!("VP8L backreference exceeds image size"));
                 }
-                let px = out[idx - dist];
-                out[idx] = px;
+                let px = out.copy_at(idx - dist);
+                *out.at_mut(idx) = px;
                 if color_cache_bits > 0 {
                     let hash = (px.wrapping_mul(0x1e35_a7bd)) >> (32 - color_cache_bits);
-                    color_cache[hash as usize] = px;
+                    *color_cache.at_mut(hash as usize) = px;
                 }
                 idx += 1;
             }
         } else {
             let cache_idx = sym - 256 - 24;
             let Some(&px) = color_cache.get(cache_idx) else {
-                return skip("invalid VP8L color cache index");
+                return skip(note!("invalid VP8L color cache index"));
             };
-            out[idx] = px;
+            *out.at_mut(idx) = px;
             idx += 1;
         }
     }
@@ -501,8 +504,8 @@ fn read_vp8l_transforms(
     let mut seen = [false; 4];
     while bits.read(1)? == 1 {
         let kind = bits.read(2)? as usize;
-        if seen[kind] {
-            return skip("duplicate VP8L transform");
+        if seen.copy_at(kind) {
+            return skip(note!("duplicate VP8L transform"));
         }
         seen[kind] = true;
         match kind {
@@ -534,7 +537,7 @@ fn read_vp8l_transforms(
                 let mut palette =
                     decode_vp8l_stream(bits, palette_size, 1, false, context, mem_left)?;
                 for i in 1..palette.len() {
-                    palette[i] = add_pixels(palette[i], palette[i - 1]);
+                    *palette.at_mut(i) = add_pixels(palette.copy_at(i), palette.copy_at(i - 1));
                 }
                 let width_bits = if palette_size <= 2 {
                     3
@@ -553,7 +556,7 @@ fn read_vp8l_transforms(
                     palette,
                 });
             }
-            _ => return skip("unknown VP8L transform"),
+            _ => return skip(note!("unknown VP8L transform")),
         }
     }
     Ok(transforms)
@@ -569,11 +572,11 @@ fn inverse_color_transform(
 ) {
     for y in 0..height {
         for x in 0..width {
-            let c = data[(y >> sbits) * tw + (x >> sbits)];
+            let c = data.copy_at((y >> sbits) * tw + (x >> sbits));
             let g_to_r = (c & 0xFF) as i8 as i32;
             let g_to_b = ((c >> 8) & 0xFF) as i8 as i32;
             let r_to_b = ((c >> 16) & 0xFF) as i8 as i32;
-            let px = out[y * width + x];
+            let px = out.copy_at(y * width + x);
             let g = ((px >> 8) & 0xFF) as i8 as i32;
             let mut r = ((px >> 16) & 0xFF) as i32;
             let mut b = (px & 0xFF) as i32;
@@ -597,17 +600,17 @@ fn inverse_predictor(
         out[0] = add_pixels(out[0], 0xFF00_0000);
     }
     for x in 1..width {
-        out[x] = add_pixels(out[x], out[x - 1]);
+        out[x] = add_pixels(out.copy_at(x), out[x - 1]);
     }
     for y in 1..height {
-        out[y * width] = add_pixels(out[y * width], out[(y - 1) * width]);
+        out[y * width] = add_pixels(out.copy_at(y * width), out.copy_at((y - 1) * width));
         for x in 1..width {
-            let mode = (data[(y >> sbits) * tw + (x >> sbits)] >> 8) & 0xFF;
+            let mode = (data.copy_at((y >> sbits) * tw + (x >> sbits)) >> 8) & 0xFF;
             let l = out[y * width + x - 1];
-            let t = out[(y - 1) * width + x];
+            let t = out.copy_at((y - 1) * width + x);
             let tl = out[(y - 1) * width + x - 1];
             let tr = if x + 1 < width {
-                out[(y - 1) * width + x + 1]
+                out.copy_at((y - 1) * width + x + 1)
             } else {
                 out[y * width]
             };
@@ -628,7 +631,7 @@ fn inverse_predictor(
                 13 => clamp_add_sub_half(avg2(l, t), tl),
                 _ => 0xFF00_0000,
             };
-            out[y * width + x] = add_pixels(out[y * width + x], pred);
+            out[y * width + x] = add_pixels(out.copy_at(y * width + x), pred);
         }
     }
 }
@@ -645,7 +648,7 @@ fn inverse_color_indexing(
     let expanded_pixels = orig_width
         .checked_mul(height)
         .filter(|&n| n <= MAX_INPUT_PIXELS)
-        .ok_or_else(|| skip_str("VP8L color-index dimensions overflow".to_owned()))?;
+        .ok_or_else(|| skip_str(say!("VP8L color-index dimensions overflow")))?;
     reserve_vp8l_mem(mem_left, expanded_pixels.checked_mul(4))?;
     let mut expanded = vec![0u32; expanded_pixels];
     let pixels_per_unit = 1usize << width_bits;
@@ -653,11 +656,11 @@ fn inverse_color_indexing(
     let mask = (1u32 << shift_bits) - 1;
     for y in 0..height {
         for x in 0..orig_width {
-            let packed_px = out[y * width + (x >> width_bits)];
+            let packed_px = out.copy_at(y * width + (x >> width_bits));
             let g = (packed_px >> 8) & 0xFF;
             let shift = (x & (pixels_per_unit - 1)) * shift_bits;
             let p_idx = ((g >> shift) & mask) as usize;
-            expanded[y * orig_width + x] = palette.get(p_idx).copied().unwrap_or(0);
+            *expanded.at_mut(y * orig_width + x) = palette.get(p_idx).copied().unwrap_or(0);
         }
     }
     Ok(expanded)
@@ -719,7 +722,7 @@ fn clamp_add_sub_half(a: u32, b: u32) -> u32 {
 
 fn vp8l_prefix_code(bits: &mut LsbBits<'_>, prefix: u32) -> Result<usize, Failure> {
     if prefix >= VP8L_DISTANCE_ALPHABET as u32 {
-        return skip("invalid VP8L prefix symbol");
+        return skip(note!("invalid VP8L prefix symbol"));
     }
     if prefix < 4 {
         return Ok((prefix + 1) as usize);
@@ -727,13 +730,13 @@ fn vp8l_prefix_code(bits: &mut LsbBits<'_>, prefix: u32) -> Result<usize, Failur
     let extra_bits = (prefix - 2) >> 1;
     let offset = (2 + (prefix & 1))
         .checked_shl(extra_bits)
-        .ok_or_else(|| skip_str("VP8L prefix shift overflow".to_owned()))?;
+        .ok_or_else(|| skip_str(say!("VP8L prefix shift overflow")))?;
     let extra = bits.read(extra_bits)?;
     offset
         .checked_add(extra)
         .and_then(|v| v.checked_add(1))
         .map(|v| v as usize)
-        .ok_or_else(|| skip_str("VP8L prefix value overflow".to_owned()))
+        .ok_or_else(|| skip_str(say!("VP8L prefix value overflow")))
 }
 
 fn vp8l_plane_to_code(width: usize, dist_code: usize) -> usize {

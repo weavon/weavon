@@ -3,13 +3,18 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use]
+mod texts;
+
+mod chart_table;
 pub mod charts;
 pub mod edit;
+mod gather;
 mod package;
 mod pptx;
 mod xlsx;
 
-pub use xlsx::{SheetTable, SheetValue, extract_sheet_rows, extract_sheet_values};
+pub use xlsx::{SheetTable, SheetValue, extract_sheet_rows, extract_sheet_values, sheet_cells};
 
 use weavon_core::{FormatId, Reader, Writer};
 

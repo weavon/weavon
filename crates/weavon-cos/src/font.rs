@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::cmap::CMap;
 use crate::encoding::{BaseEncoding, glyph_text};
 use crate::error::{Result, skip_damage};
-use crate::object::{Dict, Name, Object};
+use crate::object::{Dict, Object};
 use crate::overlay::Overlay;
 
 /// A font of the standard 14 fonts that a viewer has without a font file
@@ -39,10 +40,10 @@ impl StandardFont {
 
     pub(crate) fn dict(self) -> Dict {
         let mut dict = Dict::new();
-        dict.insert("Type", Object::Name(Name::from("Font")));
-        dict.insert("Subtype", Object::Name(Name::from("Type1")));
-        dict.insert("BaseFont", Object::Name(Name::from(self.base_name())));
-        dict.insert("Encoding", Object::Name(Name::from("WinAnsiEncoding")));
+        dict.insert_name("Type", "Font");
+        dict.insert_name("Subtype", "Type1");
+        dict.insert_name("BaseFont", self.base_name());
+        dict.insert_name("Encoding", "WinAnsiEncoding");
         dict
     }
 
@@ -92,9 +93,60 @@ enum Widths {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Codes {
-    Simple(Box<[Option<char>; 256]>),
+    Simple(Box<[Option<String>; 256]>),
     Cmap(CMap),
     TwoByte,
+    /// The codes of a predefined Unicode CMap such as `UniGB-UCS2-H`
+    /// (ISO 32000-1, Table 118) are the Unicode text in this form.
+    Unicode(Unicode),
+    /// Two-byte glyph IDs of the `Identity-H` encoding, with the glyph of
+    /// each character.
+    Glyphs(Vec<(char, u16)>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unicode {
+    Ucs2,
+    Utf16,
+    Utf32,
+    Utf8,
+}
+
+impl Unicode {
+    fn from_cmap(name: &[u8]) -> Option<Unicode> {
+        let form = name.strip_prefix(b"Uni")?.split(|&b| b == b'-').nth(1)?;
+        Some(match form {
+            b"UCS2" => Unicode::Ucs2,
+            b"UTF16" => Unicode::Utf16,
+            b"UTF32" => Unicode::Utf32,
+            b"UTF8" => Unicode::Utf8,
+            _ => return None,
+        })
+    }
+
+    fn code_len(self, bytes: &[u8]) -> usize {
+        match (self, bytes) {
+            (Unicode::Ucs2, _) => 2,
+            (Unicode::Utf16, [0xD8..=0xDB, _, 0xDC..=0xDF, _, ..]) => 4,
+            (Unicode::Utf16, _) => 2,
+            (Unicode::Utf32, _) => 4,
+            (Unicode::Utf8, [0xC2..=0xDF, ..]) => 2,
+            (Unicode::Utf8, [0xE0..=0xEF, ..]) => 3,
+            (Unicode::Utf8, [0xF0..=0xF4, ..]) => 4,
+            (Unicode::Utf8, _) => 1,
+        }
+    }
+
+    fn text(self, bytes: &[u8], code: u32) -> Option<char> {
+        match (self, bytes) {
+            (Unicode::Utf16, [a, b, c, d]) => {
+                let units = [u16::from_be_bytes([*a, *b]), u16::from_be_bytes([*c, *d])];
+                char::decode_utf16(units).next()?.ok()
+            }
+            (Unicode::Utf8, _) => std::str::from_utf8(bytes).ok()?.chars().next(),
+            _ => char::from_u32(code),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,11 +167,32 @@ impl Font {
         Font::simple(BaseEncoding::WinAnsi, Widths::Standard(font.metrics()))
     }
 
-    fn simple(encoding: BaseEncoding, widths: Widths) -> Font {
-        let mut table = Box::new([None; 256]);
-        for (code, slot) in table.iter_mut().enumerate() {
-            *slot = encoding.decode(code as u8);
+    /// Returns a font that shows each character of `glyphs` as its
+    /// two-byte glyph ID, with the advance width in 1/1000 of an em.
+    pub(crate) fn glyph_ids(
+        glyphs: &BTreeMap<char, (u16, f64)>,
+        ascent: f64,
+        descent: f64,
+    ) -> Font {
+        Font {
+            codes: Codes::Glyphs(glyphs.iter().map(|(&c, &(glyph, _))| (c, glyph)).collect()),
+            to_unicode: None,
+            widths: Widths::Cid {
+                ranges: glyphs
+                    .values()
+                    .map(|&(glyph, width)| (u32::from(glyph), u32::from(glyph), width))
+                    .collect(),
+                default: 0.0,
+            },
+            ascent,
+            descent,
         }
+    }
+
+    fn simple(encoding: BaseEncoding, widths: Widths) -> Font {
+        let table = Box::new(std::array::from_fn(|code| {
+            encoding.decode(code as u8).map(String::from)
+        }));
         Font {
             codes: Codes::Simple(table),
             to_unicode: None,
@@ -136,16 +209,21 @@ impl Font {
             let len = match &self.codes {
                 Codes::Simple(_) => 1,
                 Codes::Cmap(cmap) => cmap.code_len(&bytes[at..]).unwrap_or(2),
-                Codes::TwoByte => 2,
+                Codes::TwoByte | Codes::Glyphs(_) => 2,
+                Codes::Unicode(form) => form.code_len(&bytes[at..]),
             }
             .min(bytes.len() - at);
             let range = at..at + len;
-            let code = bytes[range.clone()]
+            let unit = &bytes[range.clone()];
+            let code = unit
                 .iter()
                 .fold(0u32, |sum, &byte| sum << 8 | u32::from(byte));
             glyphs.push(Glyph {
-                text: self.text(code),
-                width: self.width(code),
+                text: self.text(code, unit),
+                width: match self.codes {
+                    Codes::Unicode(form) => unicode_width(form.text(unit, code), self.width(code)),
+                    _ => self.width(code),
+                },
                 space: len == 1 && code == 32,
                 bytes: range,
             });
@@ -154,15 +232,24 @@ impl Font {
         glyphs
     }
 
-    fn text(&self, code: u32) -> String {
+    fn text(&self, code: u32, unit: &[u8]) -> String {
         if let Some(text) = self.to_unicode.as_ref().and_then(|cmap| cmap.text(code)) {
             return text;
         }
-        let found = match &self.codes {
-            Codes::Simple(table) => table.get(code as usize).copied().flatten(),
-            Codes::Cmap(_) | Codes::TwoByte => None,
-        };
-        found.unwrap_or(char::REPLACEMENT_CHARACTER).to_string()
+        match &self.codes {
+            Codes::Simple(table) => table
+                .get(code as usize)
+                .and_then(Option::as_deref)
+                .unwrap_or("\u{FFFD}")
+                .to_owned(),
+            Codes::Unicode(form) => form
+                .text(unit, code)
+                .unwrap_or(char::REPLACEMENT_CHARACTER)
+                .to_string(),
+            Codes::Cmap(_) | Codes::TwoByte | Codes::Glyphs(_) => {
+                char::REPLACEMENT_CHARACTER.to_string()
+            }
+        }
     }
 
     pub(crate) fn width(&self, code: u32) -> f64 {
@@ -188,16 +275,26 @@ impl Font {
         let Codes::Simple(table) = &self.codes else {
             return None;
         };
-        let code = table.iter().position(|&slot| slot == Some(c))?;
+        let mut buf = [0u8; 4];
+        let wanted = c.encode_utf8(&mut buf);
+        let code = table
+            .iter()
+            .position(|slot| slot.as_deref() == Some(wanted))?;
         u8::try_from(code).ok()
     }
 
     pub(crate) fn encode(&self, text: &str) -> Option<Vec<u8>> {
-        text.chars().map(|c| self.code(c)).collect()
-    }
-
-    pub(crate) fn encode_lossy(&self, text: &str) -> Vec<u8> {
-        text.chars().map(|c| self.code(c).unwrap_or(b'?')).collect()
+        let mut out = Vec::with_capacity(text.len());
+        for c in text.chars() {
+            match &self.codes {
+                Codes::Glyphs(glyphs) => {
+                    let index = glyphs.binary_search_by_key(&c, |&(ch, _)| ch).ok()?;
+                    out.extend(glyphs[index].1.to_be_bytes());
+                }
+                _ => out.push(self.code(c)?),
+            }
+        }
+        Some(out)
     }
 
     /// Returns the width of `bytes` in 1/1000 of a text space unit.
@@ -245,10 +342,9 @@ fn simple(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
                 Object::Int(start) => code = usize::try_from(start).unwrap_or(256),
                 Object::Name(name) => {
                     if let Some(slot) = table.get_mut(code) {
-                        let text = std::str::from_utf8(name.as_bytes())
+                        *slot = std::str::from_utf8(name.as_bytes())
                             .ok()
                             .and_then(glyph_text);
-                        *slot = text.and_then(|text| single_char(&text));
                     }
                     code += 1;
                 }
@@ -258,12 +354,6 @@ fn simple(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
     }
     set_extent(&mut font, descriptor.as_ref());
     Ok(font)
-}
-
-fn single_char(text: &str) -> Option<char> {
-    let mut chars = text.chars();
-    let first = chars.next()?;
-    chars.next().is_none().then_some(first)
 }
 
 fn simple_widths(
@@ -323,6 +413,9 @@ fn simple_widths(
 }
 
 fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
+    let unicode = overlay
+        .object(dict.get(b"Encoding"))?
+        .and_then(|name| Unicode::from_cmap(name.as_name()?.as_bytes()));
     let encoding = match overlay.stream(dict.get(b"Encoding"))? {
         Some((_, stream)) => match skip_damage(overlay.decode(&stream))? {
             Some(data) => {
@@ -342,7 +435,11 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
         .and_then(Object::as_number)
         .unwrap_or(1000.0);
     let mut ranges = Vec::new();
-    if let Some(items) = overlay.array(descendant.get(b"W"))? {
+    // The `/W` array gives the widths of CIDs, and the codes of a Unicode
+    // CMap are not CIDs.
+    if unicode.is_none()
+        && let Some(items) = overlay.array(descendant.get(b"W"))?
+    {
         let mut at = 0;
         while at < items.len() {
             let Some(first) = items[at]
@@ -373,7 +470,10 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
     }
     let descriptor = overlay.dict(descendant.get(b"FontDescriptor"))?;
     let mut font = Font {
-        codes: encoding.map_or(Codes::TwoByte, Codes::Cmap),
+        codes: match (unicode, encoding) {
+            (Some(form), _) => Codes::Unicode(form),
+            (None, encoding) => encoding.map_or(Codes::TwoByte, Codes::Cmap),
+        },
         to_unicode: None,
         widths: Widths::Cid { ranges, default },
         ascent: ASCENT,
@@ -381,6 +481,16 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
     };
     set_extent(&mut font, descriptor.as_ref());
     Ok(font)
+}
+
+/// The advance of a character of a Unicode CMap without its CID: half of an
+/// em for a narrow Latin or half-width character, and the `/DW` width for
+/// the rest.
+fn unicode_width(c: Option<char>, default: f64) -> f64 {
+    match c {
+        Some('\0'..='\u{24F}' | '\u{FF61}'..='\u{FFDC}' | '\u{FFE8}'..='\u{FFEE}') => 500.0,
+        _ => default,
+    }
 }
 
 fn set_extent(font: &mut Font, descriptor: Option<&Dict>) {
@@ -479,7 +589,6 @@ mod tests {
         let font = Font::standard(StandardFont::Helvetica);
         assert_eq!(font.encode("Hi \u{201C}"), Some(b"Hi \x93".to_vec()));
         assert_eq!(font.encode("Hi \u{4E00}"), None);
-        assert_eq!(font.encode_lossy("Hi \u{4E00}"), b"Hi ?");
         assert_eq!(font.text_width(b"Hi"), 722.0 + 222.0);
         let glyphs = font.glyphs(b"a b");
         assert!(glyphs[1].space);

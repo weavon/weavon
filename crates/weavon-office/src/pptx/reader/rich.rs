@@ -1,16 +1,12 @@
-//! Native-mode text of a slide: run formatting, links, lists and math.
-//!
-//! Compat mode keeps the flat text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (see `paragraph_text` in
-//! the parent module). Native mode reads each run of a paragraph with its
-//! formatting, so that a PPTX file round-trips the inline content that the
-//! writer emits.
-
 use weavon_archive::omml::{M_NS_TRANSITIONAL as MATH, omml_element_to_tex};
 use weavon_archive::xml::XmlElement;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Target, Text,
 };
 
+use super::bullets::Bullets;
+use crate::gather::Gather as _;
 use crate::package::{A, RelIndex, internal_target, rel_attr};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -31,17 +27,18 @@ pub(super) struct RichText<'a> {
 
 /// The formatting of one run.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Style {
+struct Style<'a> {
     bold: bool,
     italic: bool,
     underline: bool,
     strike: bool,
     code: bool,
     baseline: i8,
+    language: Option<&'a str>,
 }
 
-enum Piece {
-    Text(Style, String),
+enum Piece<'a> {
+    Text(Style<'a>, String),
     Break,
     Math(MathType, Text),
 }
@@ -57,10 +54,12 @@ enum Kind {
 impl Kind {
     /// Returns `true` when an item of kind `next` continues a list of this
     /// kind. Only the first item of a list has the start number.
-    fn continues(&self, next: &Kind) -> bool {
+    ///
+    /// Pandoc also continues an ordered list when the number style changes.
+    fn continues(&self, next: &Kind, native: bool) -> bool {
         match (self, next) {
             (Kind::Ordered(list), Kind::Ordered(item)) => {
-                list.style == item.style && list.delim == item.delim
+                !native || (list.style == item.style && list.delim == item.delim)
             }
             _ => self == next,
         }
@@ -68,7 +67,7 @@ impl Kind {
 }
 
 struct OpenList {
-    level: u8,
+    level: i64,
     kind: Kind,
     items: Vec<Vec<Block>>,
 }
@@ -77,18 +76,23 @@ impl RichText<'_> {
     /// Appends the paragraphs of the text body `body` to `output`.
     ///
     /// A paragraph with an explicit bullet (`a:buChar`, `a:buAutoNum`) is a
-    /// list item. When `list_default` is set (a body placeholder), a
-    /// paragraph without `a:buNone` is a bullet item too: it inherits the
-    /// bullet of the layout, as in the files of Pandoc and PowerPoint.
-    pub(super) fn body(&self, body: &XmlElement, list_default: bool, output: &mut Vec<Block>) {
+    /// list item. A paragraph without its own bullet inherits one from
+    /// `bullets`. In compat mode a plain paragraph that is deeper than the
+    /// open list belongs to the last item of that list.
+    pub(super) fn body(&self, body: &XmlElement, bullets: &Bullets<'_>, output: &mut Vec<Block>) {
         let mut open: Vec<OpenList> = Vec::new();
         for para in body.children_ns(A, "p") {
             let inlines = self.paragraph(para);
-            let (kind, level) = paragraph_kind(para, list_default);
+            let (kind, level) = paragraph_kind(para, bullets, self.native);
             if kind == Kind::Para {
-                close_lists(&mut open, 0, output);
+                close_lists(
+                    &mut open,
+                    if self.native { i64::MIN } else { level },
+                    output,
+                );
                 if !inlines.is_empty() || !self.native {
-                    output.push(Block::Para(inlines));
+                    let item = open.last_mut().and_then(|list| list.items.last_mut());
+                    item.unwrap_or(output).push(Block::Para(inlines));
                 }
                 continue;
             }
@@ -98,7 +102,7 @@ impl RichText<'_> {
             close_lists(&mut open, level.saturating_add(1), output);
             if open
                 .last()
-                .is_some_and(|list| list.level == level && !list.kind.continues(&kind))
+                .is_some_and(|list| list.level == level && !list.kind.continues(&kind, self.native))
             {
                 close_lists(&mut open, level, output);
             }
@@ -112,20 +116,31 @@ impl RichText<'_> {
                 }),
             }
         }
-        close_lists(&mut open, 0, output);
+        close_lists(&mut open, i64::MIN, output);
     }
 
     /// Returns the blocks of a table cell: one `Plain` for one paragraph,
     /// else one `Para` for each paragraph with content.
     pub(super) fn cell(&self, body: &XmlElement) -> Vec<Block> {
+        if self.native {
+            let mut blocks = Vec::new();
+            self.body(body, &Bullets::default(), &mut blocks);
+            if blocks.len() == 1
+                && let Some(block) = blocks.first_mut()
+                && let Block::Para(inlines) = block
+            {
+                *block = Block::Plain(std::mem::take(inlines));
+            }
+            return blocks;
+        }
+
         let mut paragraphs: Vec<_> = body
             .children_ns(A, "p")
             .map(|para| without_end_space(self.paragraph(para)))
-            .filter(|inlines| !self.native || !inlines.is_empty())
-            .collect();
+            .gather();
         match paragraphs.len() {
             0 => Vec::new(),
-            1 => vec![Block::Plain(paragraphs.remove(0))],
+            1 => vec![Block::Plain(paragraphs.remove_at(0))],
             _ => paragraphs.into_iter().map(Block::Para).collect(),
         }
     }
@@ -196,7 +211,7 @@ impl RichText<'_> {
         build_inlines(pieces, self.native)
     }
 
-    fn math(&self, element: &XmlElement, pieces: &mut Vec<(Option<(Text, Text)>, Piece)>) {
+    fn math(&self, element: &XmlElement, pieces: &mut Vec<(Option<(Text, Text)>, Piece<'_>)>) {
         if element.name.ns.as_deref() != Some(MATH) {
             return;
         }
@@ -246,24 +261,40 @@ impl RichText<'_> {
 }
 
 /// Returns the list kind and level of a paragraph.
-fn paragraph_kind(para: &XmlElement, list_default: bool) -> (Kind, u8) {
+fn paragraph_kind(para: &XmlElement, bullets: &Bullets<'_>, native: bool) -> (Kind, i64) {
     let props = para.child(A, "pPr");
     let level = props
         .and_then(|props| props.attr_unqualified("lvl"))
-        .and_then(|level| level.parse::<u8>().ok())
-        .unwrap_or(0)
-        .min(8);
-    let has = |name| props.is_some_and(|props| props.child(A, name).is_some());
-    let kind = if has("buNone") {
-        Kind::Para
-    } else if let Some(number) = props.and_then(|props| props.child(A, "buAutoNum")) {
-        Kind::Ordered(number_attributes(number))
-    } else if has("buChar") || has("buBlip") || list_default {
+        .and_then(weavon_data::parse_i64)
+        .unwrap_or(0);
+    // Pandoc keeps a level that has no style in the layout.
+    let level = level.clamp(if native { 0 } else { -1 }, if native { 8 } else { 9 });
+    let inherited = || {
+        let name = weavon_data::concat3("lvl", &weavon_data::i64_str(level + 1), "pPr");
+        (bullets.styles.iter()).find_map(|style| style.child(A, &name).and_then(own_bullet))
+    };
+    let kind = props.and_then(own_bullet).or_else(inherited);
+    let kind = kind.unwrap_or(if bullets.all {
         Kind::Bullet
     } else {
         Kind::Para
-    };
+    });
     (kind, level)
+}
+
+/// Returns the list kind that the paragraph properties set.
+fn own_bullet(props: &XmlElement) -> Option<Kind> {
+    props
+        .elements()
+        .filter(|property| property.name.ns.as_deref() == Some(A))
+        .find_map(|property| {
+            Some(match property.name.local.as_str() {
+                "buNone" => Kind::Para,
+                "buChar" | "buBlip" => Kind::Bullet,
+                "buAutoNum" => Kind::Ordered(number_attributes(property)),
+                _ => return None,
+            })
+        })
 }
 
 /// Returns the list attributes of an `a:buAutoNum` element.
@@ -300,7 +331,7 @@ fn number_attributes(number: &XmlElement) -> ListAttributes {
 
 /// Closes each open list at `level` or deeper. A closed list goes into the
 /// last item of its parent list, else into `output`.
-fn close_lists(open: &mut Vec<OpenList>, level: u8, output: &mut Vec<Block>) {
+fn close_lists(open: &mut Vec<OpenList>, level: i64, output: &mut Vec<Block>) {
     while open.last().is_some_and(|list| list.level >= level) {
         let Some(list) = open.pop() else { break };
         let block = match list.kind {
@@ -341,7 +372,7 @@ pub(super) fn chosen_shapes(element: &XmlElement) -> Option<&XmlElement> {
         .flatten()
 }
 
-fn style(props: &XmlElement, native: bool) -> Style {
+fn style(props: &XmlElement, native: bool) -> Style<'_> {
     let on = |name| matches!(props.attr_unqualified(name), Some("1" | "true"));
     let typeface = props
         .child(A, "latin")
@@ -363,6 +394,9 @@ fn style(props: &XmlElement, native: bool) -> Style {
             .is_some_and(|value| value != "noStrike"),
         code: is_monospace(typeface),
         baseline: baseline.signum() as i8,
+        language: props
+            .attr_unqualified("lang")
+            .filter(|lang| native && !lang.is_empty()),
     }
 }
 
@@ -376,7 +410,24 @@ fn is_monospace(typeface: &str) -> bool {
 
 /// Groups the pieces of a paragraph into inlines: runs with one link become
 /// one `Link`, and adjacent runs with one style become one formatted span.
-fn build_inlines(pieces: Vec<(Option<(Text, Text)>, Piece)>, native: bool) -> Vec<Inline> {
+fn build_inlines(mut pieces: Vec<(Option<(Text, Text)>, Piece<'_>)>, native: bool) -> Vec<Inline> {
+    if native {
+        // Keep explicit changes, but do not wrap every default language run.
+        let mut languages = pieces.iter().filter_map(|(_, piece)| match piece {
+            Piece::Text(style, text) if !text.trim_matches(is_space).is_empty() => style.language,
+            _ => None,
+        });
+        let mixed = languages
+            .next()
+            .is_some_and(|first| languages.any(|lang| !first.eq_ignore_ascii_case(lang)));
+        if !mixed {
+            for (_, piece) in &mut pieces {
+                if let Piece::Text(style, _) = piece {
+                    style.language = None;
+                }
+            }
+        }
+    }
     let mut output = Vec::new();
     let mut pieces = pieces.into_iter().peekable();
     while let Some((link, piece)) = pieces.next() {
@@ -408,7 +459,7 @@ fn build_inlines(pieces: Vec<(Option<(Text, Text)>, Piece)>, native: bool) -> Ve
     normalize_spaces(output, native)
 }
 
-fn styled_inlines(pieces: Vec<Piece>) -> Vec<Inline> {
+fn styled_inlines(pieces: Vec<Piece<'_>>) -> Vec<Inline> {
     let mut output = Vec::new();
     let mut pieces = pieces.into_iter().peekable();
     while let Some(piece) = pieces.next() {
@@ -430,7 +481,7 @@ fn styled_inlines(pieces: Vec<Piece>) -> Vec<Inline> {
 
 /// Returns the inlines of the text of one run with its formatting. The
 /// spaces at the two ends stay outside the formatting.
-fn format_text(style: &Style, text: &str) -> Vec<Inline> {
+fn format_text(style: &Style<'_>, text: &str) -> Vec<Inline> {
     if *style == Style::default() {
         return words(text);
     }
@@ -465,6 +516,10 @@ fn format_text(style: &Style, text: &str) -> Vec<Inline> {
             -1 => inner = vec![Inline::Subscript(inner)],
             _ => {}
         }
+        if let Some(language) = style.language {
+            let attr = Attr::new("", vec![], vec![("lang".into(), language.into())]);
+            inner = vec![Inline::span(attr, inner)];
+        }
         output.extend(inner);
     }
     if !trimmed.is_empty() && text.ends_with(is_space) {
@@ -496,7 +551,7 @@ fn split_spaces(mut inlines: Vec<Inline>) -> (Vec<Inline>, Vec<Inline>, Vec<Inli
     let mut before = Vec::new();
     let mut after = Vec::new();
     if inlines.len() > 1 && inlines.first() == Some(&Inline::Space) {
-        before.push(inlines.remove(0));
+        before.push(inlines.remove_at(0));
     }
     if inlines.len() > 1 && inlines.last() == Some(&Inline::Space) {
         after.extend(inlines.pop());

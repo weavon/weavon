@@ -163,7 +163,7 @@ const PANDOC_BAD_ENGINE: &str = concat!(
     "\tlualatex-dev\n\tgroff\n\tpdfroff\n\ttypst\n\tcontext\n\n",
 );
 
-/// The error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for PDF input.
+/// The error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for PDF input.
 const PANDOC_PDF_INPUT: &str =
     "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.\n";
 
@@ -203,7 +203,7 @@ fn run_with_timeout(work: &Work, args: &[&str], seconds: u64) -> Option<i32> {
 }
 
 const DIAGRAMS: &str = "```mermaid\nflowchart LR\n  A[Start] --> B{Ready?}\n  B -->|yes| C((Done))\n```\n\n\
-```mermaid\nsequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n```\n\n```mermaid\nmindmap\n  root((Plan))\n```\n";
+```mermaid\nsequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n```\n\n```mermaid\njourney\n  title Plan\n```\n";
 
 const LOCKFILE: &str = r#"{
   "entries": {

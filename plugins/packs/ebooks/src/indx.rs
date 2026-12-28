@@ -1,4 +1,5 @@
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Kept, check_fuel, push};
+use weavon_plugin_sdk::{Failure, has_room};
 
 use crate::palm::{PalmDb, be_u16, be_u32};
 use crate::{MAX_INDEX_ENTRIES, MAX_TABLE_RECORDS};
@@ -28,19 +29,14 @@ struct TagSpec {
     end: bool,
 }
 
+/// The first two values of a tag.
+type Values = [Option<u64>; 2];
+
 #[derive(Debug, Default)]
 pub(crate) struct Entry {
     label: Vec<u8>,
-    tags: Vec<(u8, Vec<u64>)>,
-}
-
-impl Entry {
-    fn values(&self, tag: u8) -> Option<&[u64]> {
-        self.tags
-            .iter()
-            .find(|(found, _)| *found == tag)
-            .map(|(_, values)| values.as_slice())
-    }
+    fragments: Option<Values>,
+    place: Option<Values>,
 }
 
 fn number(bytes: &[u8], at: &mut usize) -> Result<u64, Failure> {
@@ -83,6 +79,9 @@ fn tag_table(header: &[u8]) -> Result<(usize, Vec<TagSpec>), Failure> {
 }
 
 fn entry(bytes: &[u8], control: usize, specs: &[TagSpec]) -> Result<Entry, Failure> {
+    const UNITS_PER_SPEC: u64 = 100;
+    const UNITS_PER_BYTE: u64 = 40;
+    check_fuel(specs.len() as u64 * UNITS_PER_SPEC + bytes.len() as u64 * UNITS_PER_BYTE)?;
     let label_len = usize::from(*bytes.first().ok_or(Failure::Malformed)?);
     let label = bytes.get(1..1 + label_len).ok_or(Failure::Malformed)?;
     let controls = bytes
@@ -108,30 +107,41 @@ fn entry(bytes: &[u8], control: usize, specs: &[TagSpec]) -> Result<Entry, Failu
         } else {
             Count::Groups(1)
         };
-        counts.push((spec, count));
+        push(&mut counts, (spec.tag, spec.values, count))?;
     }
-    let mut tags = Vec::with_capacity(counts.len());
-    for (spec, count) in counts {
-        let mut values = Vec::new();
+    let mut entry = Entry {
+        label: label.to_vec(),
+        ..Entry::default()
+    };
+    for (tag, values_per_group, count) in counts {
+        let mut first = Values::default();
+        let mut index = 0;
+        let mut add = |value| {
+            if let Some(slot) = first.get_mut(index) {
+                *slot = Some(value);
+            }
+            index += 1;
+        };
         match count {
             Count::Groups(groups) => {
-                for _ in 0..groups * u64::from(spec.values) {
-                    values.push(number(bytes, &mut at)?);
+                for _ in 0..groups * u64::from(values_per_group) {
+                    add(number(bytes, &mut at)?);
                 }
             }
             Count::Bytes(len) => {
                 let end = at.checked_add(size(len)?).ok_or(Failure::Malformed)?;
                 while at < end {
-                    values.push(number(bytes, &mut at)?);
+                    add(number(bytes, &mut at)?);
                 }
             }
         }
-        tags.push((spec.tag, values));
+        match tag {
+            SKELETON_FRAGMENTS => entry.fragments.get_or_insert(first),
+            POSITION_AND_LENGTH => entry.place.get_or_insert(first),
+            _ => continue,
+        };
     }
-    Ok(Entry {
-        label: label.to_vec(),
-        tags,
-    })
+    Ok(entry)
 }
 
 enum Count {
@@ -139,7 +149,7 @@ enum Count {
     Bytes(u64),
 }
 
-pub(crate) fn read_index(db: &PalmDb<'_>, first: usize) -> Result<Vec<Entry>, Failure> {
+pub(crate) fn read_index(db: &PalmDb<'_>, first: usize) -> Result<Kept<Vec<Entry>>, Failure> {
     let header = db.record(first)?;
     if !header.starts_with(b"INDX") {
         return Err(Failure::Malformed);
@@ -149,7 +159,7 @@ pub(crate) fn read_index(db: &PalmDb<'_>, first: usize) -> Result<Vec<Entry>, Fa
     if records > MAX_TABLE_RECORDS {
         return Err(Failure::Limit);
     }
-    let mut entries = Vec::new();
+    let mut entries = Kept::new(Vec::new());
     for number in 1..=records as usize {
         let record = db.record(first + number)?;
         if !record.starts_with(b"INDX") {
@@ -172,17 +182,29 @@ pub(crate) fn read_index(db: &PalmDb<'_>, first: usize) -> Result<Vec<Entry>, Fa
                 idxt
             };
             let bytes = record.get(start..end).ok_or(Failure::Malformed)?;
-            entries.push(entry(bytes, control, &specs)?);
+            push(&mut entries, entry(bytes, control, &specs)?)?;
         }
     }
     Ok(entries)
 }
 
 fn position_and_length(entry: &Entry) -> Result<(usize, usize), Failure> {
-    match entry.values(POSITION_AND_LENGTH) {
-        Some([position, len, ..]) => Ok((size(*position)?, size(*len)?)),
+    match entry.place {
+        Some([Some(position), Some(len)]) => Ok((size(position)?, size(len)?)),
         _ => Err(Failure::Malformed),
     }
+}
+
+/// Puts `piece` into `file` at `at`.
+fn insert_piece(file: &mut Vec<u8>, at: usize, piece: &[u8]) -> Result<(), Failure> {
+    const UNITS_PER_BYTE: u64 = 20;
+    let moved = file.len() - at;
+    check_fuel(piece.len() as u64 * UNITS_PER_BYTE + moved as u64)?;
+    if !has_room(file.try_reserve(piece.len())) {
+        return Err(Failure::Limit);
+    }
+    file.splice(at..at, piece.iter().copied());
+    Ok(())
 }
 
 pub(crate) fn files(
@@ -193,12 +215,12 @@ pub(crate) fn files(
 ) -> Result<(), Failure> {
     let mut fragments = fragments.iter();
     for skeleton in skeletons {
-        let count = match skeleton.values(SKELETON_FRAGMENTS) {
-            Some([count, ..]) => *count,
-            _ => return Err(Failure::Malformed),
+        let Some([Some(count), _]) = skeleton.fragments else {
+            return Err(Failure::Malformed);
         };
         let (start, len) = position_and_length(skeleton)?;
-        let mut file = slice(text, start, len)?.to_vec();
+        let mut file = Vec::new();
+        insert_piece(&mut file, 0, slice(text, start, len)?)?;
         let mut next = start + len;
         for _ in 0..count {
             let fragment = fragments.next().ok_or(Failure::Malformed)?;
@@ -212,7 +234,7 @@ pub(crate) fn files(
                 .checked_sub(start)
                 .filter(|at| *at <= file.len())
                 .ok_or(Failure::Malformed)?;
-            file.splice(at..at, piece.iter().copied());
+            insert_piece(&mut file, at, piece)?;
             next += len;
         }
         each(&file)?;

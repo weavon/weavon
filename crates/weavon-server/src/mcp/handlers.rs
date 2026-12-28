@@ -1,9 +1,10 @@
 use std::io;
 use std::path::{Component, Path, Prefix};
+use weavon_core::shared::IntoText as _;
 
 use weavon::ast::diff::{DiffOptions, diff_documents_with_check, render_criticmarkup_diff};
 use weavon::ast::walk::query_inlines;
-use weavon::ast::{Block, Inline, Pandoc};
+use weavon::ast::{Inline, Pandoc};
 use weavon::citations_lock::{
     CitationLockOptions, DEFAULT_LOCKFILE, ResolveCitationsMode, resolve_document_citations,
 };
@@ -11,7 +12,6 @@ use weavon::fmt::{FmtOptions, format_markdown};
 use weavon::lint::{LintOptions, lint_document};
 use weavon::pipeline::{PipelineOptions, convert_bytes, read_bytes};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
-use weavon::shared::block_kind_name;
 use weavon::{
     CompatMode, Context, HtmlMathMethod, Output, Result as WResult, WrapOption, WriterOptions,
     formats, render_json,
@@ -19,7 +19,7 @@ use weavon::{
 use weavon_archive::media::base64_decode;
 use weavon_core::FormatId;
 
-use super::document::comma_member;
+use super::lock::{Busy, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, binary_input, too_large};
 use crate::rpc::quote as q;
@@ -44,17 +44,24 @@ impl McpServer {
         a: Args<'_>,
         cx: &mut Context,
     ) -> Result<(Vec<u8>, Option<String>), ToolError> {
+        let input = a.str("input");
         if let Some(path) = path {
+            if input.is_some() {
+                return Err(ToolError::option(cold!(
+                    "provide either `input` or `path`, not both"
+                )));
+            }
             return Ok((self.read_file(path, cx)?, Some(path.to_owned())));
         }
-        let Some(input) = a.str("input") else {
-            return Err(ToolError::option(
-                "missing required argument: provide `input` or `path`",
-            ));
+        let Some(input) = input else {
+            return Err(ToolError::option(cold!(
+                "missing required argument: provide `input` or `path`"
+            )));
         };
         let bytes = if binary_input(a) {
-            base64_decode(input)
-                .ok_or_else(|| ToolError::option("`input` of a binary format must be Base64"))?
+            base64_decode(input).ok_or_else(|| {
+                ToolError::option(cold!("`input` of a binary format must be Base64"))
+            })?
         } else {
             input.as_bytes().to_vec()
         };
@@ -98,32 +105,44 @@ impl McpServer {
             self.config.allow_write,
             self.config.allow_network,
         ) {
-            (None, ..) => Err(ToolError::option("mode update is off in sandbox mode")),
+            (None, ..) => Err(ToolError::option(cold!(
+                "mode update is off in sandbox mode"
+            ))),
             (Some(root), true, true) => Ok(Path::new(root)
                 .join(DEFAULT_LOCKFILE)
                 .to_string_lossy()
                 .into_owned()),
-            _ => Err(ToolError::option(
-                "mode update needs --allow-write and --allow-network",
-            )),
+            _ => Err(ToolError::option(cold!(
+                "mode update needs --allow-write and --allow-network"
+            ))),
         }
     }
 
     pub(super) fn full_path(&self, path: &str) -> Result<String, ToolError> {
-        let root = self
-            .root
-            .as_deref()
-            .ok_or_else(|| ToolError::option("file paths are off in sandbox mode; give `input`"))?;
+        let root = self.root.as_deref().ok_or_else(|| {
+            ToolError::option(cold!("file paths are off in sandbox mode; give `input`"))
+        })?;
         Ok(Path::new(root).join(path).to_string_lossy().into_owned())
     }
 
     pub(super) fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
+        retry(cx, |cx, busy| self.try_read_file(path, cx, busy))
+    }
+
+    pub(super) fn try_read_file(
+        &self,
+        path: &str,
+        cx: &mut Context,
+        busy: &mut Busy,
+    ) -> Result<Vec<u8>, ToolError> {
         let full = self.full_path(path)?;
         let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-        cx.host()
-            .read_file_limited(&full, max_input)
-            .map_err(|error| io_error(path, error.kind(), limit))
+        let read = cx.host().read_file_limited(&full, max_input);
+        read.map_err(|error| {
+            busy.note_host(&error, &full, cx);
+            io_error(path, error.kind(), limit)
+        })
     }
 
     fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
@@ -171,9 +190,9 @@ impl McpServer {
     pub(super) fn extract(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         for candidate in [a.str("path"), a.str("input")].into_iter().flatten() {
             if is_http_url(candidate) {
-                return Err(ToolError::option(
-                    "MCP `extract` does not fetch remote URLs; provide document text in `input` or a local file path in `path`",
-                ));
+                return Err(ToolError::option(cold!(
+                    "MCP `extract` does not fetch remote URLs; provide document text in `input` or a local file path in `path`"
+                )));
             }
         }
         let format = a.str("format").unwrap_or("markdown");
@@ -221,61 +240,28 @@ impl McpServer {
         })
     }
 
-    pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse(a.str("path"), a, cx)?;
-        let doc = &parsed.doc;
-        let keys: Vec<String> = doc.meta.0.keys().map(|key| q(key)).collect();
-        let mut outline = Vec::new();
-        let mut parts = Vec::with_capacity(doc.blocks.len());
-        for (index, block) in doc.blocks.iter().enumerate() {
-            let address = comma_member("address", parsed.address(index).as_deref());
-            if let Block::Header(b) = block {
-                outline.push(format!(
-                    r#"{{"level":{},"id":{},"text":{}{address}}}"#,
-                    b.0,
-                    q(&b.1.id),
-                    q(&plain(&b.2)),
-                ));
-            }
-            parts.push(format!(
-                r#"{{"kind":"{}"{address}}}"#,
-                block_kind_name(block)
-            ));
-        }
-        Ok(Out::Members(format!(
-            r#""format":{},"blocks":{},"metadata":[{}],"outline":[{}],"revision":{},"parts":[{}]"#,
-            q(&parsed.format),
-            doc.blocks.len(),
-            keys.join(","),
-            outline.join(","),
-            parsed.revision_json(),
-            parts.join(",")
-        )))
-    }
-
     pub(super) fn citations(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let lockfile = match a.str("mode").unwrap_or("verify") {
             "verify" => None,
             "update" => Some(self.lockfile()?),
             mode => {
-                return Err(ToolError::option(format!(
-                    "invalid `mode` `{mode}`: expected `verify` or `update`"
+                return Err(ToolError::option(weavon_ast::join_text!(
+                    "invalid `mode` `",
+                    mode,
+                    "`: expected `verify` or `update`"
                 )));
             }
         };
-        if a.str("input").is_some() && a.str("path").is_some() {
-            return Err(ToolError::option(
-                "provide either `input` or `path`, not both",
-            ));
-        }
         if let Some(path) = a.str("path") {
             if is_http_url(path) {
-                return Err(ToolError::option(
-                    "MCP `resolve_citations` does not fetch remote URLs; provide document text in `input` or a local file path in `path`",
-                ));
+                return Err(ToolError::option(cold!(
+                    "MCP `resolve_citations` does not fetch remote URLs; provide document text in `input` or a local file path in `path`"
+                )));
             }
             if path.is_empty() {
-                return Err(ToolError::option("argument `path` must not be empty"));
+                return Err(ToolError::option(cold!(
+                    "argument `path` must not be empty"
+                )));
             }
         }
         let (bytes, name) = self.source(a, cx)?;
@@ -317,16 +303,19 @@ impl McpServer {
             None => None,
         };
         let counts = stats.map_or_else(String::new, |stats| {
-            format!(
+            say!(
                 r#","fetched":{},"locked":{},"injected":{}"#,
-                stats.fetched, stats.locked, stats.injected
+                &stats.fetched.to_string(),
+                &stats.locked.to_string(),
+                &stats.injected.to_string()
             )
         });
-        Ok(Out::Members(format!(
-            r#""cited":[{}],"missing":[{}],"persistent":[{}]{counts}"#,
-            list(&mut cited.iter()),
-            list(&mut missing.iter().copied()),
-            list(&mut cited.iter().filter(persistent))
+        Ok(Out::Members(say!(
+            r#""cited":[{}],"missing":[{}],"persistent":[{}]{}"#,
+            &list(&mut cited.iter()),
+            &list(&mut missing.iter().copied()),
+            &list(&mut cited.iter().filter(persistent)),
+            &counts
         )))
     }
 }
@@ -341,10 +330,42 @@ pub(super) fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError
             ));
         }
         io::ErrorKind::NotFound => "does not exist",
+        io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
         io::ErrorKind::PermissionDenied => "permission denied",
         _ => "is not a readable file",
     };
     ToolError::new("E_IO", weavon_data::concat3(path, ": ", reason))
+}
+
+/// Tells whether a path that the host refused is outside the root: an
+/// absolute path, or a relative path whose `..` parts climb above its start.
+/// The host permits an absolute path in the root, so it refuses one only
+/// outside the root or when the file permissions refuse the access.
+pub(super) fn leaves_root(path: &str) -> bool {
+    let mut depth = 0usize;
+    for part in Path::new(path).components() {
+        depth = match part {
+            Component::Prefix(_) | Component::RootDir => return true,
+            Component::ParentDir => match depth.checked_sub(1) {
+                Some(depth) => depth,
+                None => return true,
+            },
+            Component::Normal(_) => depth + 1,
+            Component::CurDir => depth,
+        };
+    }
+    false
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn outside_root(path: &str) -> ToolError {
+    let mut error = ToolError::new(
+        "E_IO",
+        weavon_data::concat2(path, ": outside the workspace root, permission denied"),
+    );
+    error.nearest = Some("--root DIR".to_owned());
+    error
 }
 
 fn is_file_system_root(root: &str) -> bool {
@@ -423,24 +444,18 @@ fn output_with_standalone(output: Output, to: &str, is_standalone: bool) -> Out 
         }
         Output::Binary(bytes) => Out::Blob {
             bytes,
-            mime_type: match FormatId::from_name(to) {
-                Some(FormatId::Docx) => {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                }
-                Some(FormatId::Pptx) => {
-                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                }
-                Some(FormatId::Odt) => "application/vnd.oasis.opendocument.text",
-                Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => "application/epub+zip",
-                _ => "application/octet-stream",
-            },
+            mime_type: crate::v1::binary_mime(to),
         },
     }
 }
 
 fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
-    let url = |default: &str| HtmlMathMethod::default_url(name).unwrap_or(default).into();
-    Ok(match name {
+    let url = |default: &str| {
+        HtmlMathMethod::default_url(name)
+            .unwrap_or(default)
+            .into_text()
+    };
+    Ok(weavon_ast::match_name! { name,
         "mathml" => HtmlMathMethod::MathMl,
         "plain" => HtmlMathMethod::PlainMath,
         "svg" => HtmlMathMethod::MathSvg,
@@ -524,22 +539,11 @@ pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context
 pub(super) fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
     let spec = formats::format_spec_with_mode(to, CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)
-        .ok_or_else(|| weavon::Error::UnknownWriter(to.into()))?;
+        .ok_or_else(|| weavon::Error::UnknownWriter(to.into_text()))?;
     let mut options = WriterOptions::default();
     options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
     options.native_features = true;
     writer.write(doc, &options, cx)
-}
-
-fn plain(inlines: &Vec<Inline>) -> String {
-    let mut out = String::new();
-    query_inlines(inlines, |inline| match inline {
-        Inline::Str(text) => out.push_str(text),
-        Inline::Code(b) => out.push_str(&b.1),
-        Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
-        _ => {}
-    });
-    out
 }
 
 fn cite_keys(doc: &Pandoc) -> Vec<String> {
@@ -559,7 +563,36 @@ fn cite_keys(doc: &Pandoc) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::{McpConfig, call};
+    use crate::mcp::{McpConfig, call, temp_root};
+
+    #[test]
+    fn a_path_outside_the_root_gets_one_attempt() {
+        let dir = temp_root("read-outside");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(dir.join("outside.md"), "Terms").unwrap();
+        let outside = dir.join("outside.md").to_string_lossy().into_owned();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../outside.md", root.join("link.md")).unwrap();
+        let link = cfg!(unix).then_some("link.md");
+        let server = McpServer::new(McpConfig {
+            root: Some(root),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let mut cx = server.context(None, crate::mcp::tools::find("read").unwrap());
+        for path in ["../outside.md", &outside].into_iter().chain(link) {
+            let mut attempts = 0;
+            let refused = retry(&mut cx, |cx, busy| {
+                attempts += 1;
+                server.try_read_file(path, cx, busy)
+            });
+            let refused = format!("{refused:?}");
+            assert!(refused.contains("permission denied"), "{path}: {refused}");
+            assert_eq!(attempts, 1, "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn runs_tools_in_sandbox_mode() {
@@ -951,5 +984,78 @@ mod tests {
             "Secret.\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn argument_errors_name_the_rule_that_the_call_broke() {
+        use crate::mcp::structured;
+        use serde_json::json;
+        let root = crate::mcp::temp_root("argument-rules");
+        std::fs::write(root.join("a.md"), "# A\n").unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            allow_write: true,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let outside = |path: &str| {
+            weavon_data::concat2(path, ": outside the workspace root, permission denied")
+        };
+        for (tool, args, path) in [
+            ("inspect", json!({"path": "/etc/hosts"}), "/etc/hosts"),
+            ("read", json!({"path": "../a.md"}), "../a.md"),
+            (
+                "find",
+                json!({"path": "sub/../..", "query": "A"}),
+                "sub/../..",
+            ),
+            (
+                "edit",
+                json!({"path": "a.md", "old": "A", "new": "B", "output": "../b.md"}),
+                "../b.md",
+            ),
+        ] {
+            let (failed, refused) = structured(&server, tool, args);
+            assert!(failed, "{tool}: {refused}");
+            let diagnostic = &refused["diagnostics"][0];
+            assert_eq!(diagnostic["message"], outside(path), "{tool}");
+            assert_eq!(diagnostic["fix"], "--root DIR", "{tool}");
+        }
+
+        for (tool, args) in [
+            (
+                "convert",
+                json!({"path": "a.md", "input": "# B", "to": "html"}),
+            ),
+            ("inspect", json!({"path": "a.md", "input": "# B"})),
+            ("read", json!({"path": "a.md", "input": "# B"})),
+        ] {
+            let (failed, refused) = structured(&server, tool, args);
+            assert!(failed, "{tool}: {refused}");
+            assert_eq!(
+                refused["diagnostics"][0]["message"], "provide either `input` or `path`, not both",
+                "{tool}"
+            );
+        }
+
+        for tokens in [json!(-5), json!("abc"), json!(1.5)] {
+            let reply = call(
+                &server,
+                "read",
+                &json!({"input": "# A", "tokens": tokens}).to_string(),
+            );
+            assert!(
+                reply.contains("argument `tokens` must be an integer of 0 or more"),
+                "{reply}"
+            );
+        }
+        let list = server
+            .handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+            .unwrap();
+        assert!(
+            list.contains(r#""tokens":{"type":"integer","minimum":0}"#),
+            "{list}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

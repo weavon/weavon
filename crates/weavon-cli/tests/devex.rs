@@ -153,7 +153,7 @@ fn the_bash_script_completes_commands_options_and_values() {
         (&["weavon", "--pdf-engine", "emb"], &["embedded"]),
         (
             &["weavon", "--compat", "=", "pan"],
-            &["pandoc-3.14", "pandoc-3.13"],
+            &["pandoc-3.15", "pandoc-3.14", "pandoc-3.13"],
         ),
         (&["weavon", "completions", "p"], &["powershell"]),
         (&["weavon", "--math-s"], &["--math-svg"]),
@@ -227,6 +227,67 @@ fn doctor_json(work: &Work, path: &Path) -> serde_json::Value {
     });
     assert_eq!(result.code, 0, "{}", result.stderr);
     serde_json::from_str(&result.stdout).expect("doctor prints JSON")
+}
+
+#[test]
+fn doctor_names_the_optional_features_of_the_build() {
+    let work = Work::new("doctor-features");
+    let names: Vec<&str> = [
+        ("pdf-edit", cfg!(feature = "pdf-edit")),
+        ("office-edit", cfg!(feature = "office-edit")),
+        ("index", cfg!(feature = "index")),
+    ]
+    .into_iter()
+    .filter_map(|(name, built)| built.then_some(name))
+    .collect();
+    let report = doctor_json(&work, &work.path("empty"));
+    let text = run(&work, &["doctor"], |_| {}).stdout;
+    if names.is_empty() {
+        assert_eq!(report.get("features"), None);
+        assert!(!text.contains("features:"), "{text}");
+    } else {
+        assert_eq!(report["features"], serde_json::json!(names));
+        let line = format!("\nfeatures: {}\n", names.join(", "));
+        assert!(text.contains(&line), "{text}");
+    }
+}
+
+#[test]
+fn selftest_finds_each_deferred_function_unless_the_word_is_a_file() {
+    let work = Work::new("selftest");
+    for arguments in [
+        &["selftest"][..],
+        &["selftest", "--sandbox"],
+        &["--sandbox", "selftest"],
+    ] {
+        let result = run(&work, arguments, |_| {});
+        assert_eq!(result.code, 0, "{arguments:?}: {}", result.stderr);
+        let lines: Vec<&str> = result.stdout.lines().collect();
+        assert!(
+            matches!(lines[..], [count, "missing: none"] if count.starts_with("deferred functions: ")),
+            "{}",
+            result.stdout
+        );
+    }
+    let result = run(&work, &["--json", "selftest"], |_| {});
+    let report: serde_json::Value =
+        serde_json::from_str(&result.stdout).expect("the report is JSON");
+    assert!(report["deferred_functions"].is_u64(), "{report}");
+    assert_eq!(report["missing"], serde_json::json!([]));
+    let help = run(&work, &["help", "selftest"], |_| {});
+    assert_eq!(help.code, 0, "{}", help.stderr);
+    assert!(
+        help.stdout.starts_with("Usage: weavon selftest\n"),
+        "{}",
+        help.stdout
+    );
+    std::fs::write(work.path("selftest"), "# Title").expect("the file is written");
+    let result = run(&work, &["selftest", "-t", "plain"], |_| {});
+    assert_eq!((result.code, result.stdout.trim()), (0, "Title"));
+    for arguments in [&["selftest"][..], &["--sandbox", "selftest"]] {
+        let result = run(&work, arguments, |_| {});
+        assert!(result.stdout.contains("<h1"), "{}", result.stdout);
+    }
 }
 
 #[test]
@@ -331,7 +392,23 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
     let quick = native.stdout.find("Quick start:").expect("a quick start");
     let commands = native.stdout.find("Commands:").expect("a command list");
     assert!(quick < commands);
-    assert!(native.stdout.lines().count() <= 46, "{}", native.stdout);
+    let edit_lines = native
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("    edit "))
+        .count();
+    assert_eq!(edit_lines, usize::from(cfg!(feature = "office-edit")));
+    let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
+    let edit = "    edit         Edit DOCX, XLSX and PPTX files";
+    assert_eq!(
+        native.stdout.lines().any(|line| line == edit),
+        cfg!(feature = "office-edit")
+    );
+    assert!(
+        native.stdout.lines().count() <= 46 + search_group_lines + edit_lines,
+        "{}",
+        native.stdout
+    );
     let native_stdout = native.stdout.replace("\r\n", "\n");
     for line in [
         "  weavon notes.md -s -o notes.html",
@@ -339,7 +416,7 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
         "  weavon build docs --output-dir site",
         "  weavon setup pandoc",
         "    init         Write a starter weavon.yaml or project template\n",
-        "    setup        Set up drop-in mode (weavon as pandoc) or fonts\n",
+        "    setup        Set up pandoc mode, fonts, and signed plugin or OCR packs\n",
         "    completions  Print a shell completion script\n",
         "    server       Run the HTTP conversion server\n",
         "weavon --help-all",
@@ -967,15 +1044,15 @@ fn setup_rejects_conflicting_options() {
     for (args, message) in [
         (
             &["setup", "--as-pandoc", "--unlink"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "pandoc", "--fonts", "cjk"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "--undo"][..],
-            "weavon setup: --undo works only with pandoc. Run 'weavon setup pandoc --undo'.",
+            "weavon setup: --undo works only with pandoc, plugin, or ocr. Run 'weavon setup pandoc --undo'.",
         ),
         (
             &["setup", "pandoc", "--force"][..],
@@ -983,7 +1060,7 @@ fn setup_rejects_conflicting_options() {
         ),
         (
             &["setup", "--dir", "x"][..],
-            "weavon setup: --dir works only with pandoc or --fonts.",
+            "weavon setup: --dir works only with pandoc, --fonts, plugin, or ocr.",
         ),
         (
             &["setup", "pandocs"][..],
@@ -1117,16 +1194,20 @@ fn version_fast_path_matches_worker_path_for_weavon_and_pandoc() {
         assert_eq!(pandoc_worker.code, 0, "{}", pandoc_worker.stderr);
         assert_eq!(pandoc_long.stdout, pandoc_short.stdout);
         assert_eq!(pandoc_long.stdout, pandoc_worker.stdout);
-        assert!(pandoc_long.stdout.starts_with("pandoc 3.14\n"));
-        // Native `weavon --version` has a single version header line (no duplicate Weavon line);
-        // everything from `Features:` onward matches `pandoc --version`.
+        assert!(pandoc_long.stdout.starts_with("pandoc 3.15\n"));
         fn after_features(s: &str) -> Option<&str> {
             s.find("Features:").map(|idx| &s[idx..])
         }
-        assert_eq!(
-            after_features(&weavon_long.stdout),
-            after_features(&pandoc_long.stdout),
-        );
+        let mut native = after_features(&weavon_long.stdout).map(str::to_owned);
+        for (name, built) in [
+            (" +pdf-edit", cfg!(feature = "pdf-edit")),
+            (" +office-edit", cfg!(feature = "office-edit")),
+            (" +index", cfg!(feature = "index")),
+        ] {
+            assert_eq!(weavon_long.stdout.contains(name), built, "{name}");
+            native = native.map(|text| text.replacen(name, "", 1));
+        }
+        assert_eq!(native.as_deref(), after_features(&pandoc_long.stdout));
         assert!(
             !weavon_long.stdout.contains("\nWeavon "),
             "native --version should not repeat version on two lines: {}",
@@ -1244,7 +1325,7 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
     assert_eq!(build_default.code, 0, "{}", build_default.stderr);
     assert!(work.path("dist/notes.html").is_file());
 
-    // 6. Native standalone HTML emits `weavon <ver>` generator; compat keeps `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->`.
+    // 6. Native standalone HTML emits `weavon <ver>` generator; compat keeps `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->`.
     let native_html = run(&work, &["-s", "notes.md"], |_| {});
     assert_eq!(native_html.code, 0, "{}", native_html.stderr);
     assert!(
@@ -1260,7 +1341,7 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
     assert!(
         compat_html
             .stdout
-            .contains("<meta name=\"generator\" content=\"pandoc 3.14\" />"),
+            .contains("<meta name=\"generator\" content=\"pandoc 3.15\" />"),
         "{}",
         compat_html.stdout
     );
@@ -1312,9 +1393,9 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
         pc_explicit.stdout
     );
 
-    // 9. `setup --help` references <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, and standardized subcommand help pages include Options & -h, --help.
+    // 9. `setup --help` references <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, and standardized subcommand help pages include Options & -h, --help.
     let setup_help = run(&work, &["setup", "--help"], |_| {});
-    assert!(setup_help.stdout.contains("Pandoc 3.14 mode"));
+    assert!(setup_help.stdout.contains("Pandoc 3.15 mode"));
     assert!(!setup_help.stdout.contains("Pandoc 3.13"));
     for cmd in ["extract", "redact", "git-setup", "server"] {
         let h = run(&work, &[cmd, "--help"], |_| {});

@@ -1,7 +1,7 @@
 //! Reads one font file from the `.tar.gz` or `.zip` archive of a font
 //! release, for `weavon setup --fonts`.
 
-use std::io::Read as _;
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon_archive::zip::{Archive, ArchiveLimits};
 
@@ -13,12 +13,11 @@ const BLOCK: usize = 512;
 pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result<Vec<u8>, String> {
     if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
         let mut tar = Vec::new();
-        flate2::read::GzDecoder::new(bytes)
-            .take(max.saturating_add(1))
-            .read_to_end(&mut tar)
-            .map_err(|error| format!("the archive does not decompress: {error}"))?;
+        let mut decoder = flate2::read::GzDecoder::new(bytes);
+        crate::read_at_most(&mut decoder, max.saturating_add(1), &mut tar)
+            .map_err(|error| say!("the archive does not decompress: {}", display: error))?;
         if tar.len() as u64 > max {
-            return Err(format!("the archive is larger than {max} bytes"));
+            return Err(say!("the archive is larger than {} bytes", display: max));
         }
         tar_member(&tar, member)
     } else if url.ends_with(".zip") {
@@ -28,10 +27,12 @@ pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result
         };
         Archive::open(bytes, limits)
             .and_then(|mut archive| archive.read(member))
-            .map_err(|error| format!("the archive does not open: {error:?}"))?
-            .ok_or_else(|| "the archive has no such file".to_owned())
+            .map_err(
+                |error| say!("the archive does not open: {}", display: format_args!("{error:?}")),
+            )?
+            .ok_or_else(|| cold!("the archive has no such file").to_owned())
     } else {
-        Err("the archive format is not .tar.gz or .zip".to_owned())
+        Err(cold!("the archive format is not .tar.gz or .zip").to_owned())
     }
 }
 
@@ -42,25 +43,26 @@ fn tar_member(tar: &[u8], member: &str) -> Result<Vec<u8>, String> {
         if header.iter().all(|&byte| byte == 0) {
             break;
         }
-        let size = octal(&header[124..136]).ok_or("a file size in the archive is not valid")?;
+        let size = octal(&header[124..136])
+            .ok_or_else(|| cold!("a file size in the archive is not valid"))?;
         let start = offset + BLOCK;
         let end = start
             .checked_add(size)
             .filter(|&end| end <= tar.len())
-            .ok_or("the archive is cut off")?;
+            .ok_or_else(|| cold!("the archive is cut off"))?;
         let regular = matches!(header[156], b'0' | 0);
         if regular && tar_name(header) == member {
             return Ok(tar[start..end].to_vec());
         }
         offset = start + size.div_ceil(BLOCK) * BLOCK;
     }
-    Err("the archive has no such file".to_owned())
+    Err(cold!("the archive has no such file").to_owned())
 }
 
 /// The path of a ustar header: the prefix field, a slash and the name field.
 fn tar_name(header: &[u8]) -> String {
     let field = |range: std::ops::Range<usize>| {
-        let bytes = &header[range];
+        let bytes = header.at(range);
         let len = bytes
             .iter()
             .position(|&byte| byte == 0)
@@ -76,7 +78,7 @@ fn tar_name(header: &[u8]) -> String {
     if prefix.is_empty() {
         name
     } else {
-        format!("{prefix}/{name}")
+        weavon::ast::join_text!(prefix, "/", name)
     }
 }
 

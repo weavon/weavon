@@ -49,40 +49,38 @@ impl Iterator for FoldedChar {
     }
 }
 
-/// A packed contiguous or alternating-pair run of single-character folds.
+/// A contiguous or alternating-pair run of single-character folds in one plane
+/// of Unicode.
 ///
-/// `packed` stores `start` in bits `0..21`, `count` (`1..=127`) in bits `21..28`,
-/// and `step == 2` in bit `28`. `delta` is the signed scalar offset added to
-/// each matching code point.
+/// `start` and `delta` are 16-bit numbers, so a fold wraps inside the plane.
+/// `shape` is twice the count, plus one for step 2.
 #[derive(Clone, Copy)]
 struct FoldRun {
-    packed: u32,
-    delta: i32,
+    start: [u8; 2],
+    delta: [u8; 2],
+    shape: u8,
 }
 
 impl FoldRun {
     const fn new(start: u32, count: u8, step: u8, delta: i32) -> Self {
-        let step_bit = if step == 2 { 1u32 << 28 } else { 0 };
+        assert!(count < 128 && (step == 1 || step == 2));
         Self {
-            packed: start | ((count as u32) << 21) | step_bit,
-            delta,
+            start: (start as u16).to_le_bytes(),
+            delta: (delta as u16).to_le_bytes(),
+            shape: count << 1 | (step - 1),
         }
     }
 
-    const fn start(self) -> u32 {
-        self.packed & 0x1F_FFFF
+    const fn start(self) -> u16 {
+        u16::from_le_bytes(self.start)
     }
 
-    const fn count(self) -> u32 {
-        (self.packed >> 21) & 0x7F
+    const fn count(self) -> u16 {
+        (self.shape >> 1) as u16
     }
 
-    const fn step(self) -> u32 {
-        if (self.packed & (1u32 << 28)) != 0 {
-            2
-        } else {
-            1
-        }
+    const fn step(self) -> u16 {
+        (self.shape & 1) as u16 + 1
     }
 }
 
@@ -91,33 +89,48 @@ fn fold_char(c: char) -> FoldedChar {
         return FoldedChar::One(Some(c.to_ascii_lowercase()));
     }
     let code = u32::from(c);
-    let idx = SINGLE_RUNS.partition_point(|r| r.start() <= code);
-    if idx > 0 {
-        let run = SINGLE_RUNS[idx - 1];
-        let offset = code - run.start();
-        let step = run.step();
-        if offset.is_multiple_of(step) && offset / step < run.count() {
-            let mapped = code.wrapping_add_signed(run.delta);
-            return FoldedChar::One(Some(char::from_u32(mapped).unwrap_or(c)));
+    let (plane, low) = (code >> 16, code as u16);
+    let runs: &[FoldRun] = match plane {
+        0 => &SINGLE_RUNS,
+        1 => &PLANE_1_RUNS,
+        _ => &[],
+    };
+    let after = runs.partition_point(|run| run.start() <= low);
+    if let Some(run) = runs.get(after.wrapping_sub(1)) {
+        let offset = low - run.start();
+        if offset.is_multiple_of(run.step()) && offset / run.step() < run.count() {
+            let mapped = low.wrapping_add(u16::from_le_bytes(run.delta));
+            let mapped = char::from_u32(plane << 16 | u32::from(mapped));
+            return FoldedChar::One(Some(mapped.unwrap_or(c)));
         }
     }
-    if let Ok(i) = MULTI_FOLDS.binary_search_by_key(&code, |&(cp, _)| cp) {
+    if plane == 0
+        && let Ok(i) = MULTI_FOLDS.binary_search_by_key(&low, |&(cp, _)| cp)
+    {
         return FoldedChar::Str(multi_text(MULTI_FOLDS[i].1).chars());
     }
     FoldedChar::One(Some(c))
 }
 
-/// A string span of `MULTI_TEXT`: its start and end byte offsets.
-type Span = (u16, u16);
+/// A part of `MULTI_TEXT`: eight times its start, plus its length.
+#[derive(Clone, Copy)]
+struct Span(u16);
 
-fn multi_text((start, end): Span) -> &'static str {
+const fn span(start: u16, end: u16) -> Span {
+    assert!(end - start < 8);
+    Span(start << 3 | (end - start))
+}
+
+fn multi_text(Span(span): Span) -> &'static str {
+    let start = usize::from(span >> 3);
     MULTI_TEXT
-        .get(usize::from(start)..usize::from(end))
+        .get(start..start + usize::from(span & 7))
         .unwrap_or_default()
 }
 
-/// Compressed single-character non-ASCII full case folds in Unicode 16.0.0 (1427 code points in 199 runs).
-static SINGLE_RUNS: [FoldRun; 199] = [
+/// Compressed single-character non-ASCII full case folds in Unicode 16.0.0 (1427 code points),
+/// the ones in plane 0.
+static SINGLE_RUNS: [FoldRun; 188] = [
     FoldRun::new(0x00B5, 1, 1, 775),
     FoldRun::new(0x00C0, 23, 1, 32),
     FoldRun::new(0x00D8, 7, 1, 32),
@@ -306,6 +319,9 @@ static SINGLE_RUNS: [FoldRun; 199] = [
     FoldRun::new(0xA7F5, 1, 1, 1),
     FoldRun::new(0xAB70, 80, 1, -38864),
     FoldRun::new(0xFF21, 26, 1, 32),
+];
+
+static PLANE_1_RUNS: [FoldRun; 11] = [
     FoldRun::new(0x10400, 40, 1, 40),
     FoldRun::new(0x104B0, 36, 1, 40),
     FoldRun::new(0x10570, 11, 1, 39),
@@ -336,111 +352,111 @@ const MULTI_TEXT: &str = concat!(
 );
 
 /// Multi-character full case folds in Unicode 16.0.0 (104 code points).
-static MULTI_FOLDS: [(u32, Span); 104] = [
-    (0x00DF, (90, 92)),
-    (0x0130, (84, 87)),
-    (0x0149, (103, 106)),
-    (0x01F0, (87, 90)),
-    (0x0390, (24, 30)),
-    (0x03B0, (42, 48)),
-    (0x0587, (142, 146)),
-    (0x1E96, (81, 84)),
-    (0x1E97, (94, 97)),
-    (0x1E98, (97, 100)),
-    (0x1E99, (100, 103)),
-    (0x1E9A, (78, 81)),
-    (0x1E9E, (90, 92)),
-    (0x1F50, (54, 58)),
-    (0x1F52, (54, 60)),
-    (0x1F54, (60, 66)),
-    (0x1F56, (66, 72)),
-    (0x1F80, (166, 171)),
-    (0x1F81, (171, 176)),
-    (0x1F82, (176, 181)),
-    (0x1F83, (181, 186)),
-    (0x1F84, (186, 191)),
-    (0x1F85, (191, 196)),
-    (0x1F86, (196, 201)),
-    (0x1F87, (201, 206)),
-    (0x1F88, (166, 171)),
-    (0x1F89, (171, 176)),
-    (0x1F8A, (176, 181)),
-    (0x1F8B, (181, 186)),
-    (0x1F8C, (186, 191)),
-    (0x1F8D, (191, 196)),
-    (0x1F8E, (196, 201)),
-    (0x1F8F, (201, 206)),
-    (0x1F90, (206, 211)),
-    (0x1F91, (211, 216)),
-    (0x1F92, (216, 221)),
-    (0x1F93, (221, 226)),
-    (0x1F94, (226, 231)),
-    (0x1F95, (231, 236)),
-    (0x1F96, (236, 241)),
-    (0x1F97, (241, 246)),
-    (0x1F98, (206, 211)),
-    (0x1F99, (211, 216)),
-    (0x1F9A, (216, 221)),
-    (0x1F9B, (221, 226)),
-    (0x1F9C, (226, 231)),
-    (0x1F9D, (231, 236)),
-    (0x1F9E, (236, 241)),
-    (0x1F9F, (241, 246)),
-    (0x1FA0, (246, 251)),
-    (0x1FA1, (251, 256)),
-    (0x1FA2, (256, 261)),
-    (0x1FA3, (261, 266)),
-    (0x1FA4, (266, 271)),
-    (0x1FA5, (271, 276)),
-    (0x1FA6, (276, 281)),
-    (0x1FA7, (281, 286)),
-    (0x1FA8, (246, 251)),
-    (0x1FA9, (251, 256)),
-    (0x1FAA, (256, 261)),
-    (0x1FAB, (261, 266)),
-    (0x1FAC, (266, 271)),
-    (0x1FAD, (271, 276)),
-    (0x1FAE, (276, 281)),
-    (0x1FAF, (281, 286)),
-    (0x1FB2, (286, 291)),
-    (0x1FB3, (114, 118)),
-    (0x1FB4, (106, 110)),
-    (0x1FB6, (6, 10)),
-    (0x1FB7, (6, 12)),
-    (0x1FBC, (114, 118)),
-    (0x1FC2, (291, 296)),
-    (0x1FC3, (118, 122)),
-    (0x1FC4, (110, 114)),
-    (0x1FC6, (12, 16)),
-    (0x1FC7, (12, 18)),
-    (0x1FCC, (118, 122)),
-    (0x1FD2, (18, 24)),
-    (0x1FD3, (24, 30)),
-    (0x1FD6, (122, 126)),
-    (0x1FD7, (30, 36)),
-    (0x1FE2, (36, 42)),
-    (0x1FE3, (42, 48)),
-    (0x1FE4, (126, 130)),
-    (0x1FE6, (130, 134)),
-    (0x1FE7, (48, 54)),
-    (0x1FF2, (296, 301)),
-    (0x1FF3, (134, 138)),
-    (0x1FF4, (138, 142)),
-    (0x1FF6, (72, 76)),
-    (0x1FF7, (72, 78)),
-    (0x1FFC, (134, 138)),
-    (0xFB00, (0, 2)),
-    (0xFB01, (1, 3)),
-    (0xFB02, (4, 6)),
-    (0xFB03, (0, 3)),
-    (0xFB04, (3, 6)),
-    (0xFB05, (92, 94)),
-    (0xFB06, (92, 94)),
-    (0xFB13, (158, 162)),
-    (0xFB14, (146, 150)),
-    (0xFB15, (150, 154)),
-    (0xFB16, (162, 166)),
-    (0xFB17, (154, 158)),
+static MULTI_FOLDS: [(u16, Span); 104] = [
+    (0x00DF, span(90, 92)),
+    (0x0130, span(84, 87)),
+    (0x0149, span(103, 106)),
+    (0x01F0, span(87, 90)),
+    (0x0390, span(24, 30)),
+    (0x03B0, span(42, 48)),
+    (0x0587, span(142, 146)),
+    (0x1E96, span(81, 84)),
+    (0x1E97, span(94, 97)),
+    (0x1E98, span(97, 100)),
+    (0x1E99, span(100, 103)),
+    (0x1E9A, span(78, 81)),
+    (0x1E9E, span(90, 92)),
+    (0x1F50, span(54, 58)),
+    (0x1F52, span(54, 60)),
+    (0x1F54, span(60, 66)),
+    (0x1F56, span(66, 72)),
+    (0x1F80, span(166, 171)),
+    (0x1F81, span(171, 176)),
+    (0x1F82, span(176, 181)),
+    (0x1F83, span(181, 186)),
+    (0x1F84, span(186, 191)),
+    (0x1F85, span(191, 196)),
+    (0x1F86, span(196, 201)),
+    (0x1F87, span(201, 206)),
+    (0x1F88, span(166, 171)),
+    (0x1F89, span(171, 176)),
+    (0x1F8A, span(176, 181)),
+    (0x1F8B, span(181, 186)),
+    (0x1F8C, span(186, 191)),
+    (0x1F8D, span(191, 196)),
+    (0x1F8E, span(196, 201)),
+    (0x1F8F, span(201, 206)),
+    (0x1F90, span(206, 211)),
+    (0x1F91, span(211, 216)),
+    (0x1F92, span(216, 221)),
+    (0x1F93, span(221, 226)),
+    (0x1F94, span(226, 231)),
+    (0x1F95, span(231, 236)),
+    (0x1F96, span(236, 241)),
+    (0x1F97, span(241, 246)),
+    (0x1F98, span(206, 211)),
+    (0x1F99, span(211, 216)),
+    (0x1F9A, span(216, 221)),
+    (0x1F9B, span(221, 226)),
+    (0x1F9C, span(226, 231)),
+    (0x1F9D, span(231, 236)),
+    (0x1F9E, span(236, 241)),
+    (0x1F9F, span(241, 246)),
+    (0x1FA0, span(246, 251)),
+    (0x1FA1, span(251, 256)),
+    (0x1FA2, span(256, 261)),
+    (0x1FA3, span(261, 266)),
+    (0x1FA4, span(266, 271)),
+    (0x1FA5, span(271, 276)),
+    (0x1FA6, span(276, 281)),
+    (0x1FA7, span(281, 286)),
+    (0x1FA8, span(246, 251)),
+    (0x1FA9, span(251, 256)),
+    (0x1FAA, span(256, 261)),
+    (0x1FAB, span(261, 266)),
+    (0x1FAC, span(266, 271)),
+    (0x1FAD, span(271, 276)),
+    (0x1FAE, span(276, 281)),
+    (0x1FAF, span(281, 286)),
+    (0x1FB2, span(286, 291)),
+    (0x1FB3, span(114, 118)),
+    (0x1FB4, span(106, 110)),
+    (0x1FB6, span(6, 10)),
+    (0x1FB7, span(6, 12)),
+    (0x1FBC, span(114, 118)),
+    (0x1FC2, span(291, 296)),
+    (0x1FC3, span(118, 122)),
+    (0x1FC4, span(110, 114)),
+    (0x1FC6, span(12, 16)),
+    (0x1FC7, span(12, 18)),
+    (0x1FCC, span(118, 122)),
+    (0x1FD2, span(18, 24)),
+    (0x1FD3, span(24, 30)),
+    (0x1FD6, span(122, 126)),
+    (0x1FD7, span(30, 36)),
+    (0x1FE2, span(36, 42)),
+    (0x1FE3, span(42, 48)),
+    (0x1FE4, span(126, 130)),
+    (0x1FE6, span(130, 134)),
+    (0x1FE7, span(48, 54)),
+    (0x1FF2, span(296, 301)),
+    (0x1FF3, span(134, 138)),
+    (0x1FF4, span(138, 142)),
+    (0x1FF6, span(72, 76)),
+    (0x1FF7, span(72, 78)),
+    (0x1FFC, span(134, 138)),
+    (0xFB00, span(0, 2)),
+    (0xFB01, span(1, 3)),
+    (0xFB02, span(4, 6)),
+    (0xFB03, span(0, 3)),
+    (0xFB04, span(3, 6)),
+    (0xFB05, span(92, 94)),
+    (0xFB06, span(92, 94)),
+    (0xFB13, span(158, 162)),
+    (0xFB14, span(146, 150)),
+    (0xFB15, span(150, 154)),
+    (0xFB16, span(162, 166)),
+    (0xFB17, span(154, 158)),
 ];
 
 #[cfg(test)]
@@ -449,9 +465,11 @@ mod tests {
 
     #[test]
     fn unicode_16_0_0_full_case_folding_matches_fingerprint() {
-        assert!(SINGLE_RUNS.windows(2).all(|pair| pair[0].start()
-            + (pair[0].count() - 1) * pair[0].step()
-            < pair[1].start()));
+        for runs in [&SINGLE_RUNS[..], &PLANE_1_RUNS] {
+            assert!(runs.windows(2).all(|pair| pair[0].start()
+                + (pair[0].count() - 1) * pair[0].step()
+                < pair[1].start()));
+        }
         assert!(MULTI_FOLDS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
         let mut changed: usize = 0;

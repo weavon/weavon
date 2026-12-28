@@ -9,6 +9,11 @@ Usage (from the root of the worktree, with `WEAVON_ORACLE_PANDOC` set and `GHCRT
 
   cargo build -p weavon-html-reader --examples
   tools/differential.py cases FILE...      compare the cases of case files
+  tools/differential.py expect FILE        print the oracle result of each case
+                                           as a row of `src/oracle_tests.rs`
+  tools/differential.py record ISSUE FILE  add the cases with the output of the
+                                           oracle program to
+                                           `tests/oracle_cases.jsonl`
   tools/differential.py random SEED COUNT  HTML from a random grammar
   tools/differential.py mutate SEED COUNT  changed versions of the pages below
   tools/differential.py toml FILE...       the cases of conformance case files
@@ -21,7 +26,8 @@ A case file holds cases that a line `%%%%` separates. A first line
 
 The oracle runs in one process for each batch of 400 inputs (`pandoc lua`),
 with a time limit of 60 seconds. Set WEAVON_ORACLE_PANDOC to the Pandoc 3.14 program.
-Use `-v` to print each different case.
+Use `-v` to print each different case, and `-m` to reduce each different
+case to the parts that the difference needs.
 """
 
 import json
@@ -292,7 +298,7 @@ def mutate(rng, page):
     return "".join(parts)
 
 
-def run(command, path):
+def run(command, path, order=sorted):
     """Runs one program on a case file and returns the list of (document, messages)."""
     output = subprocess.run(command + [path], capture_output=True, timeout=60, check=False)
     text = output.stdout.decode("utf-8", "replace")
@@ -301,7 +307,7 @@ def run(command, path):
     results = []
     for chunk in re.split(r"^--- \d+\n", text, flags=re.M)[1:]:
         lines = chunk.split("\n")
-        logs = sorted(line for line in lines if line.startswith("LOG: "))
+        logs = order(line for line in lines if line.startswith("LOG: "))
         body = "\n".join(line for line in lines if not line.startswith("LOG: ")).strip()
         results.append((body, logs))
     return results
@@ -338,8 +344,7 @@ def first_difference(a, b, path):
 BATCH = 400
 
 
-def compare(cases, verbose):
-    """Runs both readers on the cases. Returns the number of different cases."""
+def results(cases):
     oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not oracle:
         sys.exit("set WEAVON_ORACLE_PANDOC")
@@ -355,9 +360,8 @@ def compare(cases, verbose):
                 handle.write(SEPARATOR.join(cases[start:start + BATCH]))
             expected += run([oracle, "lua", script], path)
             actual += run([batch], path)
-    classes = {}
-    equal = 0
-    for index, case in enumerate(cases):
+    compared = []
+    for index in range(len(cases)):
         want = expected[index] if index < len(expected) else ("MISSING", [])
         got = actual[index] if index < len(actual) else ("MISSING", [])
         signature = None
@@ -371,6 +375,38 @@ def compare(cases, verbose):
                 signature = "output is not JSON"
         if signature is None and want[1] != got[1]:
             signature = "messages differ"
+        compared.append((signature, want, got))
+    return compared
+
+
+def minimize(cases):
+    split = re.compile(r"<!--.*?-->|<[^<>\s]*|\s+[^\s<>=]+(?:=\"[^\"]*\")?(?=[^<>]*>)|>|[^<>\s]+|\s+|<", re.S)
+    kept = []
+    for case, (signature, _, _) in zip(cases, results(cases)):
+        if signature is not None:
+            head, body = case.split("\n", 1) if case.startswith("@") else ("", case)
+            kept.append([head + "\n" if head else "", split.findall(body), signature == "messages differ"])
+    size = max((len(parts) for _, parts, _ in kept), default=0)
+    while size >= 1:
+        trials = [(number, start) for number, (_, parts, _) in enumerate(kept)
+                  for start in range(0, len(parts), size)]
+        texts = [kept[number][0] + "".join(kept[number][1][:start] + kept[number][1][start + size:])
+                 for number, start in trials]
+        done = set()
+        for (number, start), (signature, _, _) in zip(trials, results(texts)):
+            same_kind = signature is not None and (signature == "messages differ") == kept[number][2]
+            if same_kind and number not in done:
+                done.add(number)
+                del kept[number][1][start:start + size]
+        if not done:
+            size //= 2
+    return sorted({head + "".join(parts) for head, parts, _ in kept}, key=lambda text: (len(text), text))
+
+
+def compare(cases, verbose):
+    classes = {}
+    equal = 0
+    for index, (case, (signature, want, got)) in enumerate(zip(cases, results(cases))):
         if signature is None:
             equal += 1
             continue
@@ -401,12 +437,68 @@ def toml_cases(path):
     return cases
 
 
+def raw_string(text):
+    hashes = "#"
+    while '"' + hashes in text:
+        hashes += "#"
+    return 'r%s"%s"%s' % (hashes, text, hashes)
+
+
+def expect(cases):
+    oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
+    if not oracle:
+        sys.exit("set WEAVON_ORACLE_PANDOC")
+    with tempfile.TemporaryDirectory(prefix="html-reader-expect-") as folder:
+        script = os.path.join(folder, "probe.lua")
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write(LUA)
+        path = os.path.join(folder, "cases.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(SEPARATOR.join(cases))
+        results = run([oracle, "lua", script], path, order=list)
+    for case, (body, logs) in zip(cases, results):
+        source, _, text = case.partition("\n") if case.startswith("@") else ("@html", "", case)
+        blocks = body[body.index('"blocks":') + 9:-1] if body.startswith("{") else body
+        messages = ", ".join(raw_string(log[5:]) for log in logs)
+        print("    (\n        %s,\n        %s,\n        %s,\n        &[%s],\n    )," % (
+            raw_string(source[1:]), raw_string(text), raw_string(blocks), messages))
+
+
+def record(issue, cases):
+    data = ROOT / "crates" / "weavon-html-reader" / "tests" / "oracle_cases.jsonl"
+    known = set(data.read_text(encoding="utf-8").splitlines()) if data.exists() else set()
+    with data.open("a", encoding="utf-8") as handle:
+        for case in cases:
+            source, _, text = case.partition("\n") if case.startswith("@") else ("@html", "", case)
+            command = [os.environ["WEAVON_ORACLE_PANDOC"], "--verbose", "-f", source[1:], "-t", "json"]
+            result = subprocess.run(command, input=text.encode("utf-8"), capture_output=True, timeout=60)
+            line = json.dumps({
+                "issue": issue,
+                "from": source[1:],
+                "input": text,
+                "stdout": result.stdout.decode("utf-8"),
+                "stderr": result.stderr.decode("utf-8"),
+                "exit": result.returncode,
+            }, ensure_ascii=False)
+            if line not in known:
+                known.add(line)
+                handle.write(line + "\n")
+
+
 def main():
     arguments = [argument for argument in sys.argv[1:] if not argument.startswith("-")]
     verbose = "-v" in sys.argv
     if len(arguments) < 2:
         sys.exit(__doc__)
     mode = arguments[0]
+    if mode == "expect":
+        with open(arguments[1], encoding="utf-8") as handle:
+            expect(handle.read().split(SEPARATOR))
+        return
+    if mode == "record" and len(arguments) == 3:
+        with open(arguments[2], encoding="utf-8") as handle:
+            record(arguments[1], handle.read().split(SEPARATOR))
+        return
     if mode == "cases":
         cases = []
         for path in arguments[1:]:
@@ -429,6 +521,8 @@ def main():
             cases = [rng.choice(formats) + mutate(rng, rng.choice(PAGES)) for _ in range(count)]
     else:
         sys.exit(__doc__)
+    if "-m" in sys.argv:
+        cases = minimize(cases)
     different = compare(cases, verbose)
     sys.exit(1 if different else 0)
 

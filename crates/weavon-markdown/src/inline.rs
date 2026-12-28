@@ -4,12 +4,12 @@
 pub(crate) mod cold;
 mod native;
 
-pub(crate) use cold::{join_abbreviations, parse_attributes, strip_comments};
+pub(crate) use cold::{autolink_len, join_abbreviations, parse_attributes, strip_comments};
 pub(crate) use weavon_markdown_core::inline::*;
 
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
-use weavon_ast::{Inline, Text};
+use weavon_ast::Inline;
 
 /// Mutable wrapper around `weavon_markdown_core::inline::Inl` for cold methods
 /// in `weavon-markdown`.

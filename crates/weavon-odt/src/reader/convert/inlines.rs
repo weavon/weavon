@@ -2,12 +2,15 @@ use crate::CrateResult as Result;
 use weavon_archive::mathml::mathml_to_tex;
 use weavon_archive::media::{base64_decode, image_size_and_mime, is_safe_media_path};
 use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
+use weavon_archive::zip::{Archive, ArchiveError};
 use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target};
-use weavon_core::shared::{auto_identifier, percent_decode, stringify, text_owned};
-use weavon_core::{CompatMode, Error, Extensions, MediaItem};
+use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{auto_identifier, percent_decode, text_owned};
+use weavon_core::{CompatMode, Extensions, MediaItem};
 
-use super::Converter;
+use super::{Converter, Source};
 use crate::ns::{DRAW, MATH, OFFICE, SVG, TEXT, XLINK, is_el};
+use crate::reader::Body;
 use crate::reader::styles::{TextProps, VerticalPos};
 
 enum FrameFormula {
@@ -29,6 +32,57 @@ impl<'a, 'b> Converter<'a, 'b> {
         depth: usize,
     ) -> Result<Vec<Inline>> {
         Ok(normalize_inlines(self.convert_inlines_raw(parent, depth)?))
+    }
+
+    pub(super) fn convert_code_text(
+        &mut self,
+        parent: &XmlElement,
+        depth: usize,
+    ) -> Result<String> {
+        let mut out = String::new();
+        self.collect_code_text(parent, depth, &mut out)?;
+        Ok(out)
+    }
+
+    fn collect_code_text(
+        &mut self,
+        parent: &XmlElement,
+        depth: usize,
+        out: &mut String,
+    ) -> Result<()> {
+        self.check_depth(depth)?;
+        for node in &parent.children {
+            match node {
+                XmlNode::Text(text) => {
+                    self.charge_repeated_bytes(text.len().saturating_mul(4))?;
+                    push_collapsed_code_text(text, out);
+                }
+                XmlNode::Element(el) => {
+                    self.check_depth(depth + 1)?;
+                    self.charge_repeated_element(el)?;
+                    if is_el(el, TEXT, "s") {
+                        let count = space_count(el);
+                        self.charge_spaces(count)?;
+                        out.extend(std::iter::repeat_n(' ', count));
+                    } else if is_el(el, TEXT, "tab") {
+                        out.push('\t');
+                    } else if is_el(el, TEXT, "line-break") {
+                        out.push(' ');
+                    } else if is_el(el, TEXT, "ruby-text") && self.context.compat_mode().is_native()
+                    {
+                        let start = out.len();
+                        self.collect_code_text(el, depth + 1, out)?;
+                        if out.len() > start {
+                            out.insert(start, '(');
+                            out.push(')');
+                        }
+                    } else if !is_code_skipped_element(el) {
+                        self.collect_code_text(el, depth + 1, out)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn convert_inline_node(
@@ -61,8 +115,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         if is_el(el, TEXT, "span") {
             let style_name = el.attr(TEXT, "style-name");
             if style_name.is_some_and(|sn| self.styles.is_inline_code(sn)) {
-                let inlines = self.convert_inlines(el, depth + 1)?;
-                out.push(Inline::code(Attr::default(), stringify(&inlines)));
+                let code = self.convert_code_text(el, depth + 1)?;
+                out.push(Inline::code(Attr::default(), code.into_text()));
                 return Ok(());
             }
             let props = style_name
@@ -73,31 +127,33 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .extensions
                 .contains(weavon_core::Extension::Styles)
             {
-                style_name.and_then(|sn| self.styles.custom_style_name(sn, self.max_depth))
+                style_name.and_then(|sn| self.styles.custom_style_name(sn))
             } else {
                 None
             };
-            if has_any_text_prop(props) || custom_style.is_some() {
+            let language = style_name
+                .filter(|_| self.context.compat_mode().is_native())
+                .and_then(|name| self.styles.latin_language(name))
+                .filter(|_| has_only_latin_text(el))
+                .map(weavon_core::shared::text_from);
+            if has_any_text_prop(props) || custom_style.is_some() || language.is_some() {
                 let inner = self.convert_inlines(el, depth + 1)?;
                 let styled = if has_any_text_prop(props) {
                     apply_text_props(inner, props)
                 } else {
                     inner
                 };
+                let mut attr = Attr::default();
                 if let Some(custom) = custom_style {
-                    out.push(Inline::span(
-                        Attr::new(
-                            "",
-                            Vec::new(),
-                            vec![(
-                                weavon_core::shared::text_from("custom-style"),
-                                weavon_core::shared::text_owned(custom),
-                            )],
-                        ),
-                        styled,
-                    ));
-                } else {
+                    attr.attributes.push(("custom-style".into(), custom.into()));
+                }
+                if let Some(lang) = language {
+                    attr.attributes.push(("lang".into(), lang));
+                }
+                if attr.attributes.is_empty() {
                     out.extend(styled);
+                } else {
+                    out.push(Inline::span(attr, styled));
                 }
             } else {
                 self.convert_inline_children(el, depth + 1, out)?;
@@ -135,12 +191,16 @@ impl<'a, 'b> Converter<'a, 'b> {
             out.push(Inline::LineBreak);
         } else if is_el(el, TEXT, "soft-page-break") {
             // Transparent; does not split Str tokens.
-        } else if is_el(el, TEXT, "a") {
+        } else if is_el(el, TEXT, "a")
+            || (self.context.compat_mode().is_native() && is_el(el, DRAW, "a"))
+        {
             let href = el.attr(XLINK, "href").unwrap_or("");
             let url = self.hyperlink_url(href);
             let title = weavon_ast::Text::new(el.attr(OFFICE, "title").unwrap_or(""));
             let inner = normalize_inlines(self.convert_inlines_raw(el, depth + 1)?);
-            out.push(Inline::link(Attr::default(), inner, Target { url, title }));
+            if !inner.is_empty() || is_el(el, TEXT, "a") {
+                out.push(Inline::link(Attr::default(), inner, Target { url, title }));
+            }
         } else if is_el(el, TEXT, "bookmark") || is_el(el, TEXT, "bookmark-start") {
             if let Some(name) = el.attr(TEXT, "name")
                 && let Some(id) = self.bookmark_ids.get(name)
@@ -246,12 +306,14 @@ impl<'a, 'b> Converter<'a, 'b> {
         if self.context.compat_mode() == CompatMode::Native
             && let Some(fragment) = href.strip_prefix('#')
         {
-            let bookmark = if fragment.contains('%') {
-                self.bookmark_ids.get(&percent_decode(fragment))
-            } else {
-                self.bookmark_ids.get(fragment)
-            };
-            if let Some(id) = bookmark {
+            let decoded = fragment.contains('%').then(|| percent_decode(fragment));
+            let mut name = decoded.as_deref().unwrap_or(fragment);
+            if self.body == Body::Spreadsheet {
+                // `#$'Sheet 1'.C5` points to a cell. Only the sheet has an identifier.
+                name = name.rsplit_once('.').map_or(name, |(sheet, _)| sheet);
+                name = name.trim_start_matches('$').trim_matches('\'');
+            }
+            if let Some(id) = self.bookmark_ids.get(name) {
                 return text_owned(weavon_data::concat2("#", id));
             }
         }
@@ -286,9 +348,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         {
             let reading = self.convert_inlines(reading, depth)?;
             if !reading.is_empty() {
-                out.push(Inline::Str("(".into()));
+                out.push(Inline::Str("(".into_text()));
                 out.extend(reading);
-                out.push(Inline::Str(")".into()));
+                out.push(Inline::Str(")".into_text()));
             }
         }
         Ok(())
@@ -332,19 +394,29 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(());
         }
 
-        if let Some(tb) = frame.child(DRAW, "text-box") {
-            for p in tb.elements() {
-                if is_el(p, TEXT, "p") {
-                    let inner = self.convert_inlines_raw(p, depth + 1)?;
-                    out.extend(inner);
-                }
+        let Some(text_box) = frame.child(DRAW, "text-box") else {
+            return Ok(());
+        };
+        let mut paragraphs = text_box.elements().filter(|p| is_el(p, TEXT, "p"));
+        if self.context.compat_mode().is_compat() {
+            if let Some(first) = paragraphs.next() {
+                let inlines = self.convert_inlines_raw(first, depth + 1)?;
+                out.extend(captioned_image(inlines));
             }
+            return Ok(());
+        }
+        for (index, p) in paragraphs.enumerate() {
+            if index > 0 {
+                out.push(Inline::LineBreak);
+            }
+            out.extend(self.convert_inlines_raw(p, depth + 1)?);
         }
         Ok(())
     }
 
     fn read_external_math_object(&mut self, href: &str) -> Result<FrameFormula> {
-        let Some(archive) = self.archive.as_deref_mut() else {
+        let label = self.body.label();
+        let Source::Package(archive) = &mut self.source else {
             return Ok(FrameFormula::Fallback);
         };
         let clean = href
@@ -359,14 +431,10 @@ impl<'a, 'b> Converter<'a, 'b> {
             Ok(Some(b)) => b,
             Ok(None) => return Ok(FrameFormula::Fallback),
             Err(err) => {
-                return Err(crate::BoxError::from(Error::Parse(
-                    weavon_core::shared::text_owned(weavon_data::concat4(
-                        "Could not read ODT object '",
-                        &entry_path,
-                        "': ",
-                        &(err).to_string(),
-                    )),
-                )));
+                return Err(crate::parse_err_fmt(format_args!(
+                    "Could not read {label} object '{entry_path}': {err}"
+                ))
+                .into());
             }
         };
         let Ok(text) = xml::decode_utf8(&bytes) else {
@@ -375,7 +443,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let doc = match XmlBudget::for_document(self.context).parse(text, XmlOptions::default()) {
             Ok(doc) => doc,
             Err(error) => {
-                return match error.native_refusal("ODT") {
+                return match error.native_refusal(label) {
                     Some(refusal) => Err(crate::BoxError::from(refusal)),
                     None => Ok(FrameFormula::Fallback),
                 };
@@ -392,13 +460,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !self.context.compat_mode().is_native() {
             return None;
         }
-        let description = frame.child(SVG, "desc")?.all_text();
-        let description = description.trim();
-        if description.is_empty() {
-            return None;
-        }
+        let mut texts = ["desc", "title"]
+            .into_iter()
+            .filter_map(|name| Some(frame.child(SVG, name)?.all_text()));
+        let text = texts.find(|text| crate::has_visible_text(text))?;
         let mut alt = Vec::new();
-        push_prose_text(description, &mut alt);
+        push_prose_text(text.trim(), &mut alt);
         Some(alt)
     }
 
@@ -422,16 +489,18 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let title = frame
             .child(SVG, "title")
-            .map(|t| {
-                let raw = t.all_text();
-                auto_identifier(&[Inline::Str(raw)], Extensions::default())
+            .map(|t| match self.body {
+                // Pandoc writes the title of an ODT image as an identifier.
+                Body::Text => auto_identifier(&[Inline::Str(t.all_text())], Extensions::default()),
+                Body::Spreadsheet | Body::Presentation => t.all_text(),
             })
             .unwrap_or_default();
 
         let max_bytes =
             usize::try_from(self.context.limits.max_resource_size).unwrap_or(usize::MAX);
         if let Some(bin_el) = img.child(OFFICE, "binary-data")
-            && let Some(bytes) = decode_inline_image((bin_el.all_text()).into_string(), max_bytes)?
+            && let Some(bytes) =
+                decode_inline_image(self.body, (bin_el.all_text()).into_string(), max_bytes)?
         {
             let (_, mime_opt) = image_size_and_mime(&bytes, None);
             let mime = img
@@ -466,8 +535,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(None);
         };
 
-        // External relative path in ODT ZIP: strip one leading `../` (matches `imageRelative.native`).
-        if !self.is_fodt
+        // External relative path in a package: strip one leading `../` (matches `imageRelative.native`).
+        if matches!(self.source, Source::Package(_))
             && let Some(stripped) = href.strip_prefix("../")
         {
             return Ok(Some((
@@ -479,10 +548,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             )));
         }
 
-        if let Some(archive) = self.archive.as_deref_mut() {
+        let mut url = href;
+        if let Source::Package(archive) = &mut self.source {
             let entry_name = href.strip_prefix("./").unwrap_or(href);
             if is_safe_media_path(entry_name)
-                && let Ok(Some(bytes)) = archive.read(entry_name)
+                && let Some(bytes) = read_image(archive, entry_name, self.body.label())?
             {
                 let (_, mime_opt) = image_size_and_mime(&bytes, Some(entry_name));
                 let mime = img
@@ -502,17 +572,50 @@ impl<'a, 'b> Converter<'a, 'b> {
                         contents: bytes,
                     },
                 );
+                // Compat mode keeps the address, because Pandoc does.
+                if self.context.compat_mode().is_native() {
+                    url = key;
+                }
             }
         }
 
         Ok(Some((
             Attr::new(String::new(), Vec::new(), kvs),
             Target {
-                url: weavon_core::shared::text_from(href),
+                url: weavon_core::shared::text_from(url),
                 title,
             },
         )))
     }
+}
+
+fn read_image(archive: &mut Archive<'_>, name: &str, label: &str) -> Result<Option<Vec<u8>>> {
+    match archive.read(name) {
+        Err(ArchiveError::Corrupt { .. }) => Ok(None),
+        entry => entry.map_err(|err| {
+            crate::parse_err_fmt(format_args!("Could not read {label} image '{name}': {err}"))
+                .into()
+        }),
+    }
+}
+
+// ODF 1.3 Table 22. Leave mixed or nested spans unlabelled rather than assigning
+// the Latin style property to Asian or complex-script text.
+fn has_only_latin_text(el: &XmlElement) -> bool {
+    !el.children.is_empty()
+        && el.children.iter().all(|node| match node {
+            XmlNode::Text(text) => text.chars().all(|ch| {
+                ch.is_whitespace()
+                    || matches!(
+                        ch as u32,
+                        0x0003..=0x001f | 0x0021..=0x009f | 0x00a1..=0x04ff
+                        | 0x0530..=0x058f | 0x10a0..=0x10ff | 0x13a0..=0x16ff
+                        | 0x1e00..=0x1fff | 0x2c60..=0x2c7f | 0x2c80..=0x2ce3
+                        | 0xa720..=0xa7ff
+                    )
+            }),
+            XmlNode::Element(_) => false,
+        })
 }
 
 fn has_any_text_prop(props: TextProps) -> bool {
@@ -541,6 +644,21 @@ pub(super) fn apply_text_props(mut inlines: Vec<Inline>, props: TextProps) -> Ve
         _ => {}
     }
     inlines
+}
+
+fn push_collapsed_code_text(text: &str, out: &mut String) {
+    let mut in_ws = false;
+    for ch in text.chars() {
+        if matches!(ch, ' ' | '\t' | '\n' | '\r') {
+            if !in_ws {
+                out.push(' ');
+                in_ws = true;
+            }
+        } else {
+            in_ws = false;
+            out.push(ch);
+        }
+    }
 }
 
 fn push_prose_text(text: &str, out: &mut Vec<Inline>) {
@@ -579,6 +697,22 @@ fn push_prose_text(text: &str, out: &mut Vec<Inline>) {
     if !word.is_empty() {
         out.push(Inline::Str(word));
     }
+}
+
+/// Pandoc keeps only the first image of a text box, with the inlines after it
+/// as the caption.
+fn captioned_image(inlines: Vec<Inline>) -> Option<Inline> {
+    let mut rest = inlines.into_iter();
+    let mut image = rest.find_map(|inline| match inline {
+        Inline::Image(image) => Some(image),
+        _ => None,
+    })?;
+    image.2.title.insert_str(0, "fig:");
+    let caption = normalize_inlines(rest.collect());
+    if !caption.is_empty() {
+        image.1 = caption;
+    }
+    Some(Inline::Image(image))
 }
 
 /// Merges adjacent `Inline::Str` tokens (e.g. across transparent `<text:soft-page-break/>`
@@ -633,10 +767,15 @@ pub(super) fn strip_leading_caption_separator(inlines: Vec<Inline>) -> Vec<Inlin
     iter.collect()
 }
 
-fn decode_inline_image(mut encoded: String, max_bytes: usize) -> Result<Option<Vec<u8>>> {
+fn decode_inline_image(
+    body: Body,
+    mut encoded: String,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>> {
     let too_large = || {
         crate::parse_err_fmt(format_args!(
-            "ODT inline image exceeds limit of {max_bytes} bytes"
+            "{} inline image exceeds limit of {max_bytes} bytes",
+            body.label()
         ))
     };
     encoded.retain(|ch| !ch.is_ascii_whitespace());
@@ -686,8 +825,41 @@ fn space_count(el: &XmlElement) -> usize {
     count.clamp(0, 1_000) as usize
 }
 
+fn is_code_skipped_element(el: &XmlElement) -> bool {
+    is_el(el, TEXT, "soft-page-break")
+        || is_el(el, TEXT, "bookmark")
+        || is_el(el, TEXT, "bookmark-start")
+        || is_el(el, TEXT, "bookmark-end")
+        || is_el(el, TEXT, "reference-mark")
+        || is_el(el, TEXT, "reference-mark-start")
+        || is_el(el, TEXT, "reference-mark-end")
+        || is_el(el, TEXT, "note")
+        || is_el(el, TEXT, "ruby-text")
+        || is_el(el, OFFICE, "annotation")
+        || is_el(el, TEXT, "change-start")
+        || is_el(el, TEXT, "change-end")
+        || is_el(el, TEXT, "change")
+        || el.name.ns.as_deref() == Some(DRAW)
+        || (el
+            .attr(TEXT, "display")
+            .is_some_and(|v| v.eq_ignore_ascii_case("none"))
+            && (is_el(el, TEXT, "sequence")
+                || is_el(el, TEXT, "chapter")
+                || is_el(el, TEXT, "variable-set")
+                || is_el(el, TEXT, "variable-get")
+                || is_el(el, TEXT, "user-field-get")
+                || is_el(el, TEXT, "expression")
+                || is_el(el, TEXT, "page-number")
+                || is_el(el, TEXT, "page-count")
+                || is_el(el, TEXT, "date")
+                || is_el(el, TEXT, "time")
+                || is_el(el, TEXT, "title")
+                || is_el(el, TEXT, "author-name")
+                || is_el(el, TEXT, "sequence-ref")))
+}
+
 fn ext_for_mime(mime: &str) -> &'static str {
-    match mime {
+    weavon_ast::match_name! { mime,
         "image/jpeg" | "image/jpg" => "jpg",
         "image/png" => "png",
         "image/gif" => "gif",
@@ -702,11 +874,11 @@ fn ext_for_mime(mime: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reader::convert::convert_office_text;
+    use crate::reader::convert::convert_body;
     use crate::reader::styles::StyleTable;
     use weavon_archive::zip::Archive;
     use weavon_ast::Block;
-    use weavon_core::{Context, ReaderOptions};
+    use weavon_core::{Context, Error, ReaderOptions};
 
     #[test]
     fn external_formula_uses_image_only_for_unrecognized_objects() -> Result<()> {
@@ -743,11 +915,11 @@ mod tests {
         let content = XmlBudget::for_document(&context)
             .parse(&content, XmlOptions::default())
             .map_err(|error| Error::Parse(error.to_string().into()))?;
-        let doc = convert_office_text(
+        let doc = convert_body(
+            Body::Text,
             &content.root,
             &StyleTable::default(),
-            Some(&mut archive),
-            false,
+            Source::Package(&mut archive),
             &ReaderOptions::default(),
             &mut context,
         )?;
@@ -758,7 +930,10 @@ mod tests {
                     Inline::Str("formula".into()),
                     Inline::Math(MathType::DisplayMath, "x".into()),
                 ]),
-                Block::Para(vec![Inline::Str("empty".into())]),
+                Block::Para(vec![
+                    Inline::Str("empty".into()),
+                    Inline::Math(MathType::DisplayMath, "".into()),
+                ]),
                 Block::Para(vec![
                     Inline::Str("other".into()),
                     Inline::image(Attr::default(), Vec::new(), Target::new("fallback.png", "")),
@@ -772,11 +947,11 @@ mod tests {
     fn inline_image_size_limit_uses_decoded_bytes() {
         let encoded = "  Y  W J   j \n".repeat(4);
         assert_eq!(
-            decode_inline_image(encoded.clone(), 12),
+            decode_inline_image(Body::Text, encoded.clone(), 12),
             Ok(Some(b"abcabcabcabc".to_vec()))
         );
         assert!(matches!(
-            decode_inline_image(encoded, 11).map_err(Error::from),
+            decode_inline_image(Body::Text, encoded, 11).map_err(Error::from),
             Err(Error::Parse(_))
         ));
     }

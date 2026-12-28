@@ -15,6 +15,7 @@ test-hooks = []
 [dependencies]
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-layout = { workspace = true }
 
 [lints]
 workspace = true

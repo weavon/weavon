@@ -3,10 +3,28 @@
 
 use super::*;
 use weavon_ast::MetaValue;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::{IntoText, text_from};
 
 mod raw_tex;
 
-pub(super) use raw_tex::{raw_tex_commands, tex_block_at};
+pub(super) use raw_tex::{TexBlocks, raw_tex_commands};
+
+/// Returns the length of the superscript or subscript at the start of `text`
+/// that has no white space in it, or 1 for a delimiter that opens none.
+fn script_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let delimiter = bytes.first();
+    let mut i = 1;
+    while let Some(b) = bytes.get(i).filter(|b| !b.is_ascii_whitespace()) {
+        if Some(b) == delimiter {
+            return i + 1;
+        }
+        i += if *b == b'\\' { 2 } else { 1 };
+    }
+    1
+}
 
 fn div_closer_scan(
     lines: &[Ln],
@@ -66,8 +84,8 @@ fn div_closer_scan(
             {
                 if closing {
                     html_divs = html_divs.saturating_sub(1);
-                } else if !t[..len].ends_with("/>")
-                    && !t[len..].to_ascii_lowercase().contains("</div")
+                } else if !t.at(..len).ends_with("/>")
+                    && !t.at(len..).to_ascii_lowercase().contains("</div")
                 {
                     html_divs += 1;
                 }
@@ -127,7 +145,7 @@ impl Cold<'_> {
             }
             let (defs, end) = self.definitions_of_term(lines, k, first, loose, &mut fences)?;
             k = end;
-            let term_inlines = self.inline_or_placeholder(Parser::trim_space(term.t()));
+            let term_inlines = self.line_inlines(term.t());
             items.push((term_inlines, defs));
             j = k;
         }
@@ -260,9 +278,13 @@ impl Cold<'_> {
                 ) || self.marker(only_t, None).is_none())
             {
                 let trimmed = Parser::trim_start_space(only_t);
-                let inlines = self
-                    .try_parse_plain_inlines(trimmed)
-                    .unwrap_or_else(|| self.parse_inlines_skip_plain(trimmed));
+                let inlines = if !only.has_plain_bail()
+                    && let Some(fast) = self.try_parse_plain_inlines(trimmed)
+                {
+                    fast
+                } else {
+                    self.parse_inlines_skip_plain(trimmed)
+                };
                 self.put_ln_buf(inner);
                 vec![Block::Plain(inlines)]
             } else {
@@ -318,7 +340,7 @@ impl Cold<'_> {
                 }
                 let text = line.t().get(1..).unwrap_or("");
                 let text = text.strip_prefix(' ').unwrap_or(text);
-                entries.push(Text::new(text));
+                entries.push(text_from(text));
             } else if line.t().starts_with(' ') && !line.is_blank() && !entries.is_empty() {
                 if let Some(last) = entries.last_mut() {
                     last.push(' ');
@@ -332,21 +354,18 @@ impl Cold<'_> {
         let mut result = Vec::new();
         for entry in entries {
             let spaces = indent(&entry);
-            let mut inlines = Vec::new();
+            let mut inlines = self.line_inlines(entry.get(spaces..).unwrap_or(""));
             if spaces > 0 {
                 let mut nbsp = Text::with_capacity(spaces * 2);
                 for _ in 0..spaces {
                     nbsp.push('\u{a0}');
                 }
-                inlines.push(Inline::Str(nbsp));
-            }
-            let rest = entry.get(spaces..).unwrap_or("");
-            // A line ends without a line break, so its final backslash is
-            // text and not an escaped line break.
-            if ends_with_escape(rest) {
-                inlines.push(self.placeholder(&format!("{rest}\\")));
-            } else if !rest.is_empty() {
-                inlines.push(self.placeholder(rest));
+                if let Some(Inline::Str(first)) = inlines.first_mut() {
+                    nbsp.push_str(first);
+                    *first = nbsp;
+                } else {
+                    inlines.insert(0, Inline::Str(nbsp));
+                }
             }
             result.push(inlines);
         }
@@ -376,12 +395,12 @@ impl Cold<'_> {
             match self.parse_attr(info) {
                 Some(attr) => attr,
                 None if !info.contains(char::is_whitespace) => {
-                    Attr::new("", vec![Text::new(info)], vec![])
+                    Attr::new("", vec![text_from(info)], vec![])
                 }
                 None => return Ok(None),
             }
         } else if !info.contains(char::is_whitespace) {
-            Attr::new("", vec![Text::new(info)], vec![])
+            Attr::new("", vec![text_from(info)], vec![])
         } else {
             return Ok(None);
         };
@@ -401,7 +420,8 @@ impl Cold<'_> {
         self.in_list = saved;
         if !closed {
             let open = self.pos(first.n);
-            let close = self.pos(self.end_line);
+            let last = self.last_line();
+            let close = self.pos(last);
             self.warn(LogMessage::UnclosedDiv(open, close));
         }
         out.push(Block::div(attr, blocks?));
@@ -433,7 +453,7 @@ impl Cold<'_> {
                 let cs = self.cold_state_mut();
                 for (open, close) in results {
                     if let Some(line) = lines.get(open) {
-                        cs.kept_sources.push(Rc::clone(&line.src));
+                        cs.kept_sources.push(Arc::clone(&line.src));
                         let rest = lines.len() - open;
                         cs.div_close
                             .insert(key(line), (close.map(|c| c - open), rest));
@@ -447,13 +467,19 @@ impl Cold<'_> {
         found
     }
 
-    /// Returns the index of the line of `lines` that ends a TeX environment
-    /// that the paragraph lines `range` leave open: the first line below
-    /// them with its `\end`.
+    /// Returns the index of the line of `lines` that ends the raw TeX that
+    /// the paragraph lines `range` leave open at a blank line. The raw TeX
+    /// is a TeX environment without its `\end`, or a command whose option
+    /// reads on to a `]` in a later paragraph.
     pub(super) fn open_tex_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
         if !self.ext(Extension::RawTex) {
             return None;
         }
+        self.open_tex_env_end(lines, range.clone())
+            .or_else(|| self.open_tex_option_end(lines, range))
+    }
+
+    fn open_tex_env_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
         let (start, end) = (range.start, range.end);
         let slice = lines.get(range)?;
         if !slice
@@ -465,11 +491,20 @@ impl Cold<'_> {
         let text: Vec<&str> = slice.iter().map(|l| l.t()).collect();
         let text = text.join("\n");
         crate::step(text.len());
+        let mut close_brace = 0;
         let (at, name) = text.match_indices("\\begin{").find_map(|(k, _)| {
+            if !self.can_read() {
+                return None;
+            }
             let rest = text.get(k + 7..)?;
-            let name = rest.get(..rest.find('}')?)?;
+            if close_brace < k + 7 {
+                close_brace = rest.find('}').map_or(text.len(), |n| k + 7 + n);
+            }
+            let name = text
+                .get(k + 7..close_brace)
+                .filter(|_| close_brace < text.len())?;
             let marker = format!("\\end{{{name}}}");
-            (!name.is_empty() && !rest.contains(&marker)).then(|| (k, Text::new(name)))
+            (!name.is_empty() && !rest.contains(&marker)).then(|| (k, text_from(name)))
         })?;
         let after = text
             .get(at + "\\begin{}".len() + name.len()..)
@@ -491,6 +526,78 @@ impl Cold<'_> {
                 .raw_ends
                 .tex_env_end(lines, lines.len(), open, &name)?;
         (close > end).then_some(close)
+    }
+
+    /// Returns the index of the line of `lines` that ends the option of a
+    /// raw TeX command of the paragraph lines `range`, when the option reads
+    /// on across the blank line after them. The search stops one raw TeX
+    /// window past the paragraph, because the inline parse reads no more of
+    /// the command.
+    fn open_tex_option_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
+        let paragraph = lines.get(range.clone())?;
+        if !paragraph.iter().any(|l| l.has_bslash() && l.has_lbracket()) {
+            return None;
+        }
+        let length: usize = paragraph.iter().map(|l| l.t().len() + 1).sum();
+        let mut text = String::new();
+        let mut starts = Vec::new();
+        for line in lines.get(range.start..)? {
+            if text.len() > length + crate::inline::RAW_TEX_WINDOW {
+                break;
+            }
+            starts.push(text.len());
+            text.push_str(line.t());
+            text.push('\n');
+        }
+        crate::step(text.len());
+        if !text.get(length..)?.contains(']') {
+            return None;
+        }
+        // Code, math, tags and link destinations hold no raw TeX command, and
+        // the inline parse reads a script without white space on its own.
+        let view = View {
+            lines: lines.get(range.start..range.start + starts.len())?,
+            at: 0,
+        };
+        let rules = self.token_rules(true);
+        let html_tag_len = self.cold.html_tag_len;
+        let superscript = self.ext(Extension::Superscript);
+        let subscript = self.ext(Extension::Subscript);
+        let clock = self.clock();
+        let mut tokens = TokenIndex::default();
+        let mut line = 0;
+        let mut i = 0;
+        while i < length && clock.can_read() {
+            crate::step(1);
+            while starts.get(line + 1).is_some_and(|start| *start <= i) {
+                line += 1;
+            }
+            let here = (line, i - starts.copy_at(line));
+            let absolute = |(line, byte): (usize, usize)| starts.copy_at(line) + byte;
+            if let Some(end) = tokens.end(view, here, rules) {
+                i = absolute(end);
+                continue;
+            }
+            i += match text.as_bytes().copy_at(i) {
+                b'\\' => match crate::raw_tex::inline_command(text.get(i..)?) {
+                    Some(raw) if i + raw.len > length => {
+                        let end = i + raw.len;
+                        let line = starts.partition_point(|start| *start < end) - 1;
+                        return Some(range.start + line);
+                    }
+                    Some(raw) => raw.len,
+                    None => 2,
+                },
+                b'<' => tokens.tag_end(view, here).map_or_else(
+                    || crate::inline::autolink_len(text.at(i..), html_tag_len).unwrap_or(1),
+                    |end| absolute(end) - i,
+                ),
+                b'^' if superscript => script_len(text.at(i..)),
+                b'~' if subscript => script_len(text.at(i..)),
+                _ => 1,
+            };
+        }
+        None
     }
 
     pub(super) fn literate_code(&mut self, lines: &[Ln], out: &mut Vec<Block>) -> Option<usize> {
@@ -515,9 +622,9 @@ impl Cold<'_> {
                 return None;
             }
             let classes = if track == '>' {
-                vec!["haskell".into(), "literate".into()]
+                vec!["haskell".into_text(), "literate".into_text()]
             } else {
-                vec!["haskell".into()]
+                vec!["haskell".into_text()]
             };
             out.push(Block::code_block(
                 Attr::new("", classes, vec![]),
@@ -546,10 +653,10 @@ impl Cold<'_> {
             .collect();
         body.push(last.get(..end)?);
         let body = body.join("\n");
-        let classes = vec!["haskell".into(), "literate".into()];
+        let classes = vec!["haskell".into_text(), "literate".into_text()];
         out.push(Block::code_block(
             Attr::new("", classes, vec![]),
-            Text::new(body.trim_end_matches('\n')),
+            text_from(body.trim_end_matches('\n')),
         ));
         Some(end_line + 1)
     }
@@ -560,7 +667,7 @@ impl Cold<'_> {
     fn marker_below(&mut self, lines: &[Ln], marker: &str) -> Option<(usize, usize)> {
         let last = lines.last()?;
         let end_key = (last.src_id(), last.text_start());
-        let key = |line: &Ln| (line.src_id(), line.text_start(), Text::new(marker));
+        let key = |line: &Ln| (line.src_id(), line.text_start(), text_from(marker));
         for (k, line) in lines.iter().enumerate().skip(1) {
             crate::step(1);
             if self.cold_state().no_marker_below.get(&key(line)) == Some(&end_key) {
@@ -574,7 +681,7 @@ impl Cold<'_> {
         let cs = self.cold_state_mut();
         for line in lines.iter().skip(1) {
             cs.no_marker_below.insert(key(line), end_key);
-            cs.kept_sources.push(Rc::clone(&line.src));
+            cs.kept_sources.push(Arc::clone(&line.src));
         }
         None
     }
@@ -610,7 +717,7 @@ impl Cold<'_> {
             let Some(rest) = line.t().strip_prefix('%') else {
                 break;
             };
-            let mut field = Text::new(rest.trim_matches(SPACE));
+            let mut field = text_from(rest.trim_matches(SPACE));
             i += 1;
             while let Some(next) = lines.get(i) {
                 if next.t().starts_with(' ') && !next.is_blank() {
@@ -630,23 +737,27 @@ impl Cold<'_> {
             i += 1;
         }
         let mut it = fields.into_iter();
-        if let Some(title) = it.next()
-            && !title.is_empty()
-        {
-            let value = MetaValue::MetaInlines(vec![self.placeholder(&title)]);
-            self.meta.insert("title", value);
-        }
-        if let Some(authors) = it.next() {
-            let list = title_block_authors(&authors)
-                .map(|a| MetaValue::MetaInlines(vec![self.placeholder(a)]))
-                .collect();
-            self.meta.insert("author", MetaValue::MetaList(list));
-        }
-        if let Some(date) = it.next()
-            && !date.is_empty()
-        {
-            let value = MetaValue::MetaInlines(vec![self.placeholder(&date)]);
-            self.meta.insert("date", value);
+        let title = it.next().map(|title| self.line_inlines(&title));
+        let authors = it.next().map(|authors| {
+            title_block_authors(self.before_block_tag(&authors))
+                .map(|a| MetaValue::MetaInlines(self.line_inlines(a)))
+                .collect()
+        });
+        let date = it.next().map(|date| self.line_inlines(&date));
+        let inlines = |inlines: Option<Vec<Inline>>| {
+            inlines
+                .filter(|inlines| !inlines.is_empty())
+                .map(MetaValue::MetaInlines)
+        };
+        // Pandoc reads the title first and puts the date first.
+        for (key, value) in [
+            ("date", inlines(date)),
+            ("author", authors.map(MetaValue::MetaList)),
+            ("title", inlines(title)),
+        ] {
+            if let Some(value) = value {
+                self.meta.insert(key, value);
+            }
         }
         i
     }
@@ -673,7 +784,7 @@ impl Cold<'_> {
             if key.is_empty()
                 || !key
                     .chars()
-                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '_' || c == '-')
+                    .all(|c| is_haskell_alphanum(c) || c == ' ' || c == '_' || c == '-')
             {
                 return 0;
             }
@@ -682,7 +793,7 @@ impl Cold<'_> {
                 .filter(|c| !c.is_whitespace())
                 .flat_map(char::to_lowercase)
                 .collect();
-            fields.push((key, Text::new(value.trim_matches(SPACE))));
+            fields.push((key, text_from(value.trim_matches(SPACE))));
             i += 1;
         }
         if fields.is_empty() {

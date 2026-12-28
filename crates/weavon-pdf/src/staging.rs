@@ -1,12 +1,12 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
+use weavon_core::shared::IntoText;
 
-use weavon_core::{
-    Error, Host, NativeHost, ProcessOutput, ProcessRequest, Result, StartGuard, Text,
-};
+use weavon_core::{Host, NativeHost, ProcessOutput, ProcessRequest, StartGuard, Text};
 
-use crate::{file_error, plan::Engine};
+use crate::plan::Engine;
+use crate::{PdfResult as Result, file_error, pdf_err};
 
 /// The host services that PDF conversion requires.
 pub trait PdfHost: Host {
@@ -48,7 +48,7 @@ impl<'a> Staging<'a> {
     ) -> Result<Self> {
         let cwd = host
             .working_directory()
-            .map_err(|err| file_error("Working directory", err))?;
+            .map_err(|err| file_error(cold!("Working directory"), err))?;
         let parent = if engine.temp_file_extension().is_some() {
             cwd.clone()
         } else {
@@ -61,7 +61,7 @@ impl<'a> Staging<'a> {
                 .map_or_else(
                     || {
                         if cfg!(unix) {
-                            "/tmp".into()
+                            "/tmp".into_text()
                         } else {
                             cwd.clone()
                         }
@@ -99,7 +99,7 @@ impl<'a> Staging<'a> {
         Path::new(&self.root)
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| Error::Pdf("The staging directory has an invalid name.".into()))
+            .ok_or_else(|| pdf_err(cold!("The staging directory has an invalid name.")))
     }
 
     pub(crate) fn write(&mut self, relative: &str, bytes: &[u8]) -> Result<()> {
@@ -115,7 +115,7 @@ impl<'a> Staging<'a> {
             .create_new_file(&path, bytes)
             .map_err(|err| file_error(&path, err))?;
         self.caller_files.push(path);
-        Ok(format!("./{filename}").into())
+        Ok(weavon_ast::join_text!("./", filename).into())
     }
 }
 
@@ -130,7 +130,7 @@ impl Drop for Staging<'_> {
 
 pub(crate) fn join(dir: &str, path: &str) -> Text {
     if dir.is_empty() || path.starts_with('/') || Path::new(path).is_absolute() {
-        return path.into();
+        return path.into_text();
     }
     let sep = if dir.contains('\\') && !dir.contains('/') {
         "\\"

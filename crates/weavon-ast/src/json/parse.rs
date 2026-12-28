@@ -4,8 +4,10 @@
 //! The parser does not use recursion. The error messages are the messages of
 //! the token parser of the Haskell library `aeson` 2.2, which Pandoc uses.
 
+use crate::slicing::SliceExt as _;
 use std::sync::OnceLock;
 
+use weavon_ast_core::json::decimal::{ExponentError, check_exponent};
 use weavon_ast_core::json::unescape::{unescape, unescaped_len};
 
 use super::haskell::{show_byte_char, show_byte_string};
@@ -87,8 +89,8 @@ impl<'a> Tape<'a> {
             .map_err(|error| super::JsonError::syntax(error.to_string()))?;
         let initial_cap = (input.len().min(32 * 1024) / 4).min(max_values.min(4096));
         let (tape, end) = parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap)
-            .map_err(super::JsonError::from_parse)?;
-        super::check_rest(text, end)?;
+            .map_err(super::JsonError::from_bounded_parse)?;
+        super::check_rest(text, end, super::TRAILING_GARBAGE)?;
         Ok(tape)
     }
 
@@ -107,7 +109,7 @@ impl<'a> Tape<'a> {
             .map_err(|error| super::JsonError::syntax(error.to_string()))?;
         let initial_cap = (input.len().min(32 * 1024) / 8).min(max_values.min(4096));
         parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap)
-            .map_err(super::JsonError::from_parse)
+            .map_err(super::JsonError::from_bounded_parse)
     }
 }
 
@@ -253,6 +255,12 @@ impl<'t> Value<'t> {
     pub fn lookup(&self, key: &str) -> Option<Value<'t>> {
         self.entries().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
+
+    /// Returns the value of the last entry with the key.
+    pub(super) fn lookup_last(&self, key: &str) -> Option<Value<'t>> {
+        let same_key = self.entries().filter(|(k, _)| *k == key);
+        same_key.last().map(|(_, v)| v)
+    }
 }
 
 /// The items of an array.
@@ -326,13 +334,17 @@ impl<'t> Iterator for Entries<'t> {
 pub(crate) enum ParseError {
     /// The text is not valid JSON. The message is the text of `aeson`.
     Syntax(String),
+    /// A string has a bad escape or an unpaired surrogate.
+    BadString,
+    /// A number has an exponent out of the 64-bit range.
+    Exponent(ExponentError),
     /// The text has more levels of arrays and objects than the limit.
     TooDeep,
     /// The text has more JSON values than the configured limit.
     TooManyValues,
 }
 
-const INVALID_STRING: &str =
+pub(super) const INVALID_STRING: &str =
     "Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream";
 
 /// The number of input bytes that a message about unexpected input shows.
@@ -348,7 +360,7 @@ struct Frame {
 /// Parses one JSON value at the start of `text`.
 ///
 /// Returns the tape and the byte offset after the value. The caller checks
-/// the rest of the text, because `aeson` converts the value before it checks the rest.
+/// the rest of the text, because each reader has its own error for it.
 pub(super) fn parse(text: &str, max_depth: usize) -> Result<(Tape<'_>, usize), ParseError> {
     // Pandoc JSON has about one node for each 4.6 bytes.
     parse_with_options(text, max_depth, usize::MAX, text.len() / 4 + 1)
@@ -472,17 +484,17 @@ impl<'a> Parser<'a> {
                     let number = self.number()?;
                     self.nodes.push(Node::Number(number));
                 }
-                Some(b't') if self.bytes[self.pos..].starts_with(b"true") => {
+                Some(b't') if self.bytes.at(self.pos..).starts_with(b"true") => {
                     self.count_value()?;
                     self.pos += 4;
                     self.nodes.push(Node::Bool(true));
                 }
-                Some(b'f') if self.bytes[self.pos..].starts_with(b"false") => {
+                Some(b'f') if self.bytes.at(self.pos..).starts_with(b"false") => {
                     self.count_value()?;
                     self.pos += 5;
                     self.nodes.push(Node::Bool(false));
                 }
-                Some(b'n') if self.bytes[self.pos..].starts_with(b"null") => {
+                Some(b'n') if self.bytes.at(self.pos..).starts_with(b"null") => {
                     self.count_value()?;
                     self.pos += 4;
                     self.nodes.push(Node::Null);
@@ -553,7 +565,10 @@ impl<'a> Parser<'a> {
     }
 
     fn end(&self, expected: &str) -> ParseError {
-        ParseError::Syntax(format!("Unexpected end-of-input, expecting {expected}"))
+        ParseError::Syntax(crate::join_text!(
+            "Unexpected end-of-input, expecting ",
+            expected
+        ))
     }
 
     fn unexpected(&self, expected: &str) -> ParseError {
@@ -670,8 +685,9 @@ impl<'a> Parser<'a> {
                 Some(b'0'..=b'9') => self.digits(),
                 other => return Err(number_error(other, true)),
             }
+            check_exponent(self.text.at(start..self.pos)).map_err(ParseError::Exponent)?;
         }
-        Ok(&self.text[start..self.pos])
+        Ok(self.text.at(start..self.pos))
     }
 
     fn digits(&mut self) {
@@ -685,16 +701,17 @@ impl<'a> Parser<'a> {
 fn number_error(byte: Option<u8>, in_exponent: bool) -> ParseError {
     ParseError::Syntax(match byte {
         None => "Unexpected end-of-input while parsing number literal".to_owned(),
-        Some(byte) if in_exponent => format!(
-            "Unexpected {} while parsing number literal",
-            show_byte_char(byte)
+        Some(byte) if in_exponent => crate::join_text!(
+            "Unexpected ",
+            show_byte_char(byte),
+            " while parsing number literal"
         ),
-        Some(byte) => format!("Unexpected {byte} while parsing number literal"),
+        Some(byte) => crate::join_text!("Unexpected ", byte, " while parsing number literal"),
     })
 }
 
 fn invalid_string() -> ParseError {
-    ParseError::Syntax(INVALID_STRING.to_owned())
+    ParseError::BadString
 }
 
 fn unreachable_frame<T>() -> Result<T, ParseError> {
@@ -710,6 +727,7 @@ mod tests {
     fn syntax(text: &str) -> String {
         match parse(text, 100) {
             Err(ParseError::Syntax(message)) => message,
+            Err(ParseError::BadString) => INVALID_STRING.to_owned(),
             Err(other) => format!("{other:?}"),
             Ok(_) => "no error".to_owned(),
         }
@@ -849,6 +867,19 @@ mod tests {
             tape.root().kind(),
             Kind::String("\u{1f600}\u{8}\u{c}\n\r\t\"\\\u{0}")
         );
+    }
+
+    #[test]
+    fn only_the_pandoc_parser_names_a_bad_string_in_haskell_words() {
+        for text in [r#"["\ud83d"]"#, r#"["\q"]"#] {
+            let compat = super::super::parse_value(text, 4).unwrap_err();
+            assert_eq!(compat.to_string(), INVALID_STRING);
+            let plain = "a JSON string has a bad escape";
+            let bounded = Tape::parse_with_max_values(text.as_bytes(), 8).unwrap_err();
+            assert_eq!(bounded.to_string(), plain);
+            let prefix = Tape::parse_prefix_with_max_values(text.as_bytes(), 8).unwrap_err();
+            assert_eq!(prefix.to_string(), plain);
+        }
     }
 
     #[test]

@@ -1,8 +1,10 @@
 //! Converts the shared TeX expression tree to StarMath.
 
+use weavon_ast::slicing::EditExt as _;
+
 mod kind;
 
-use std::fmt::Write as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use self::kind::{Kind, kind, unnamed_operator};
 use crate::render::{
@@ -12,7 +14,44 @@ use crate::starmath_symbols::{delimiter, greek, named};
 use crate::tree::{Alphabet, Class, Exp, Wrap};
 
 pub(crate) fn render(items: &[Exp], display: bool) -> Result<String, Unsupported> {
+    if items.iter().any(contains_enclose)
+        && let Ok(tex) = items
+            .iter()
+            .map(tex_fragment)
+            .collect::<Result<String, _>>()
+    {
+        return Ok(tex);
+    }
     list(items, display).map(|out| out.trim_end_matches(' ').to_owned())
+}
+
+fn contains_enclose(exp: &Exp) -> bool {
+    match exp {
+        Exp::Enclose(..) => true,
+        Exp::Group(items) | Exp::PaddedText(items) | Exp::Styled(_, items) => {
+            items.iter().any(contains_enclose)
+        }
+        Exp::Scripts { base, sub, sup, .. } => {
+            contains_enclose(base)
+                || sub.as_deref().is_some_and(contains_enclose)
+                || sup.as_deref().is_some_and(contains_enclose)
+        }
+        Exp::Frac { num, den, .. } => contains_enclose(num) || contains_enclose(den),
+        Exp::Sqrt(body)
+        | Exp::Accent { body, .. }
+        | Exp::Limits(body)
+        | Exp::Sized(_, body)
+        | Exp::Display(_, body)
+        | Exp::Phantom(body) => contains_enclose(body),
+        Exp::Root(body, index) => contains_enclose(body) || contains_enclose(index),
+        Exp::Fenced { body, .. } => body.iter().any(contains_enclose),
+        Exp::Stack { base, under, over } => {
+            contains_enclose(base)
+                || under.as_deref().is_some_and(contains_enclose)
+                || over.as_deref().is_some_and(contains_enclose)
+        }
+        _ => false,
+    }
 }
 
 fn list(items: &[Exp], display: bool) -> Result<String, Unsupported> {
@@ -26,7 +65,7 @@ fn list_with_kind(items: &[Exp], display: bool) -> Result<(String, Option<Kind>)
     let mut previous: Option<Kind> = None;
     let mut forced = false;
     for (index, item) in items.iter().enumerate() {
-        let (value, mut kind) = match fences[index] {
+        let (value, mut kind) = match fences.copy_at(index) {
             Some(fence) if fence.left => (fence_text(item, fence, display)?, Kind::LeftFence),
             Some(fence) => (fence_text(item, fence, display)?, Kind::RightFence),
             None => (expression(item, display)?, kind(item, display)),
@@ -103,7 +142,7 @@ fn fence_text(item: &Exp, fence: Fence<'_>, display: bool) -> Result<String, Uns
         let brace = if fence.scripted { "{" } else { "" };
         return Ok(format!("{brace}left {} ", delimiter(fence.text, true)));
     }
-    let mut out = format!(" right {}", delimiter(fence.text, false));
+    let mut out = weavon_ast::join_text!(" right ", delimiter(fence.text, false));
     if let Exp::Scripts { sub, sup, .. } = item {
         out.push('}');
         script_suffix(&mut out, sub.as_deref(), sup.as_deref(), display)?;
@@ -117,7 +156,7 @@ fn fence_symbol(item: &Exp) -> Option<(&str, bool)> {
     match item {
         Exp::Sym(_, symbol) => Some((symbol.as_str(), false)),
         Exp::Scripts { base, .. } => match &**base {
-            Exp::Sym(_, symbol) if matches!(symbol.as_str(), "|" | "∣" | "‖" | "∥") => {
+            Exp::Sym(_, symbol) if weavon_ast::is_name!(symbol.as_str(), "|" | "∣" | "∥") => {
                 Some((symbol.as_str(), true))
             }
             _ => None,
@@ -151,7 +190,7 @@ fn paired_fences(items: &[Exp]) -> Vec<Option<Fence<'_>>> {
                 }
                 None => None,
             },
-            "‖" | "∥" => match double_bar.take() {
+            "∥" => match double_bar.take() {
                 Some(start) => Some((start, "∥")),
                 None if !scripted => {
                     double_bar = Some(index);
@@ -163,12 +202,12 @@ fn paired_fences(items: &[Exp]) -> Vec<Option<Fence<'_>>> {
         };
         if let Some((start, left)) = opening {
             let right = if left == "{" { symbol } else { left };
-            matches[start] = Some(Fence {
+            *matches.at_mut(start) = Some(Fence {
                 left: true,
                 text: left,
                 scripted,
             });
-            matches[index] = Some(Fence {
+            *matches.at_mut(index) = Some(Fence {
                 left: false,
                 text: right,
                 scripted,
@@ -201,7 +240,18 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
         Exp::Fenced { open, body, close } => {
             fenced(open.as_deref(), body, close.as_deref(), display)
         }
-        Exp::Middle(text) => Ok(format!("mline {}", delimiter(text, true))),
+        Exp::Middle(text) => Ok(match text.as_str() {
+            "" => "none".to_owned(),
+            "|" | "∣" | "∥" | "‖" => "mline".to_owned(),
+            "⟨" => "langle".to_owned(),
+            "⟩" => "rangle".to_owned(),
+            "⌈" => "lceil".to_owned(),
+            "⌉" => "rceil".to_owned(),
+            "⌊" => "lfloor".to_owned(),
+            "⌋" => "rfloor".to_owned(),
+            "↑" | "↓" => text.to_string(),
+            other => symbol(other),
+        }),
         Exp::Accent { body, mark } => accented(body, mark.mathml, display),
         Exp::Stack { base, under, over } => stack(base, under.as_deref(), over.as_deref(), display),
         Exp::Space(space) => Ok(match space.width.as_str() {
@@ -215,7 +265,7 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
         Exp::Limits(body) | Exp::Sized(_, body) => expression(body, display),
         Exp::Display(on, body) => expression(body, *on),
         Exp::Enclose(notation, body) => enclosed(notation, body, display),
-        Exp::Phantom(body) => Ok(format!("phantom {}", argument(body, display)?)),
+        Exp::Phantom(body) => Ok(weavon_ast::join_text!("phantom ", argument(body, display)?)),
         Exp::Table {
             aligns,
             rows,
@@ -228,21 +278,23 @@ fn group(items: &[Exp], display: bool) -> Result<String, Unsupported> {
     // A group that starts with a space, as `\pmod` and `\bmod` give, keeps a
     // space after its brace.
     if let [Exp::Space(space), tail @ ..] = items
-        && !matches!(space.width.as_str(), "1.0em" | "2.0em" | "-0.167em")
+        && !weavon_ast::is_name!(space.width.as_str(), "1.0em" | "2.0em" | "-0.167em")
     {
-        Ok(format!("{{ {}}}", group_list(tail, display)?))
+        Ok(group_after("", &format!(" {}", group_list(tail, display)?)))
     } else {
         Ok(braced(group_list(items, display)?))
     }
 }
 
 fn padded_text(items: &[Exp], display: bool) -> Result<String, Unsupported> {
-    let text: Vec<_> = items
-        .iter()
-        .filter(|item| !matches!(item, Exp::Space(_)))
-        .cloned()
-        .collect();
-    list(&text, display)
+    // The spaces are only at the edges.
+    let text = match items {
+        [Exp::Space(_), text @ .., Exp::Space(_)]
+        | [Exp::Space(_), text @ ..]
+        | [text @ .., Exp::Space(_)]
+        | text => text,
+    };
+    list(text, display)
 }
 
 fn fraction(num: &Exp, den: &Exp, line: bool, display: bool) -> Result<String, Unsupported> {
@@ -250,14 +302,12 @@ fn fraction(num: &Exp, den: &Exp, line: bool, display: bool) -> Result<String, U
         let num = expression(num, display)?;
         let den = expression(den, display)?;
         let size = if display { "" } else { "size*0.7 " };
-        Ok(format!("{size}{{{num} over {den}}}"))
+        let parts = weavon_ast::join_text!(num, " over ", den);
+        Ok(group_after(size, &parts))
     } else {
         // Pandoc writes the parts of a binomial in StarMath.
-        Ok(format!(
-            "binom{{{}}}{{{}}}",
-            unbraced(num, display)?,
-            unbraced(den, display)?
-        ))
+        let upper = group_after("binom", &unbraced(num, display)?);
+        Ok(group_after(&upper, &unbraced(den, display)?))
     }
 }
 
@@ -265,7 +315,7 @@ fn root(body: &Exp, index: Option<&Exp>, display: bool) -> Result<String, Unsupp
     let body = operand(body, display)?;
     match index {
         Some(index) => Ok(format!("nroot {} {body}", operand(index, display)?)),
-        None => Ok(format!("sqrt {body}")),
+        None => Ok(weavon_ast::join_text!("sqrt ", body)),
     }
 }
 
@@ -285,14 +335,14 @@ fn fenced(
 
 fn accented(body: &Exp, mark: &str, display: bool) -> Result<String, Unsupported> {
     if let Some(command) = tex_accent(mark) {
-        return Ok(format!("\\{command}{{{}}}", tex_operand(body, display)?));
+        return Ok(group_after(command, &tex_operand(body, display)?));
     }
     let name = accent(mark).ok_or(Unsupported)?;
     let body_text = argument(body, display)?;
     if matches!(name, "underbrace" | "overbrace") {
-        Ok(format!("{body_text} {name}"))
+        Ok(weavon_ast::join_text!(body_text, " ", name))
     } else {
-        Ok(format!("{name} {body_text}"))
+        Ok(weavon_ast::join_text!(name, " ", body_text))
     }
 }
 
@@ -307,38 +357,40 @@ fn stack(
     };
     let over = tex_fragment(over)?;
     let base = tex_fragment(base)?;
-    let above = format!("\\overset{{{over}}}{{{base}}}");
+    let above = group_after(&group_after("\\overset", &over), &base);
     match under {
-        Some(under) => Ok(format!("\\underset{{{}}}{{{above}}}", tex_fragment(under)?)),
+        Some(under) => {
+            let below = group_after("\\underset", &tex_fragment(under)?);
+            Ok(group_after(&below, &above))
+        }
         None => Ok(above),
     }
 }
 
 fn text_item(style: Option<&Alphabet>, text: &str) -> String {
     match style.map(|style| (style.wrap, style.other)) {
-        Some((Wrap::Strong, _)) => format!("bold {}", braced(quote(text))),
-        Some((Wrap::Emph, _)) if text.chars().count() > 1 => format!("ital {{{text}}}"),
-        Some((Wrap::Emph, _)) => format!("ital {text}"),
-        Some((_, "sans-serif")) => format!("font sans {}", quote(text)),
-        Some((_, "monospace")) => format!("font fixed {}", quote(text)),
+        Some((Wrap::Strong, _)) => weavon_ast::join_text!("bold ", braced(quote(text))),
+        Some((Wrap::Emph, _)) => weavon_ast::join_text!("ital ", braced(quote(text))),
+        Some((_, "sans-serif")) => weavon_ast::join_text!("font sans ", quote(text)),
+        Some((_, "monospace")) => weavon_ast::join_text!("font fixed ", quote(text)),
         _ => quote(text),
     }
 }
 
 /// The TeX command of an enclosure that Pandoc writes in TeX.
 fn enclose_command(notation: &str) -> Option<&'static str> {
-    match notation {
-        "box" => Some("boxed"),
-        "updiagonalstrike" => Some("cancel"),
-        "downdiagonalstrike" => Some("bcancel"),
-        "updiagonalstrike downdiagonalstrike" => Some("xcancel"),
+    weavon_ast::match_name! { notation,
+        "box" => Some("\\boxed"),
+        "updiagonalstrike" => Some("\\cancel"),
+        "downdiagonalstrike" => Some("\\bcancel"),
+        "updiagonalstrike downdiagonalstrike" => Some("\\xcancel"),
         _ => None,
     }
 }
 
 fn enclosed(notation: &str, body: &Exp, display: bool) -> Result<String, Unsupported> {
     let command = enclose_command(notation).ok_or(Unsupported)?;
-    Ok(format!("\\{command}{{{}}}", tex_operand(body, display)?))
+    Ok(group_after(command, &tex_operand(body, display)?))
 }
 
 fn table(
@@ -363,7 +415,7 @@ fn table(
                 body if cells_in_mrow && cell.len() > 1 => braced(body),
                 body => body,
             };
-            cells.push(format!("{align}{body}"));
+            cells.push(weavon_ast::join_text!(align, body));
         }
         rendered.push(cells.join(" # "));
     }
@@ -373,10 +425,10 @@ fn table(
 /// The accents that Pandoc writes in TeX: StarMath has `acute` and
 /// `grave`, but Pandoc does not use them.
 fn tex_accent(mark: &str) -> Option<&'static str> {
-    match mark {
-        "\u{0301}" | "´" => Some("acute"),
-        "\u{0300}" | "`" => Some("grave"),
-        "\u{030a}" | "˚" => Some("mathring"),
+    weavon_ast::match_name! { mark,
+        "\u{0301}" | "´" => Some("\\acute"),
+        "\u{0300}" | "`" => Some("\\grave"),
+        "\u{030a}" | "˚" => Some("\\mathring"),
         _ => None,
     }
 }
@@ -415,7 +467,7 @@ fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsu
         if let Some(quoted) = styled_quote(items) {
             return Ok(quoted);
         }
-        return Ok(format!("nitalic{{{body}}}"));
+        return Ok(group_after("nitalic", &body));
     }
     if style.inline_chars {
         let pairs = variant_chars(style.ident);
@@ -441,35 +493,43 @@ fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsu
             } else {
                 alphabet
             };
-            return Ok(format!("nitalic {alphabet}"));
+            return Ok(weavon_ast::join_text!("nitalic ", alphabet));
         }
         let prefix = match style.ident {
-            "script" => "ital",
-            "double-struck" => "bold nitalic",
-            _ => "bold",
+            "script" => "ital ",
+            "double-struck" => "bold nitalic ",
+            _ => "bold ",
         };
-        return Ok(format!("{prefix} {{{body}}}"));
+        return Ok(group_after(prefix, &body));
     }
     let text = matches!(items, [Exp::Sym(Class::Text, _)]);
     if text && style.ident == "normal" {
         return Ok(body);
     }
     let greek = body.starts_with('%');
+    let normal_mixed = matches!(
+        items,
+        [Exp::Styled(inner, inner_items)]
+            if inner.ident == "normal" && styled_quote(inner_items).is_some_and(|q| !q.ends_with('"'))
+    );
     let prefix = match style.ident {
         "italic" => "ital",
-        "bold-italic" if !style.upright_bold && greek => "bold",
+        "bold-italic" if (!style.font_command && greek) || normal_mixed => "bold",
         "bold-italic" | "bold" => "bold nitalic",
         "sans-serif" => "font sans nitalic",
         "monospace" => "font fixed nitalic",
         _ => "nitalic",
     };
-    let group = items.len() > 1 || greek || text || matches!(items, [Exp::Scripts { .. }]);
+    let group = items.len() > 1
+        || greek
+        || text
+        || matches!(items, [Exp::Scripts { .. } | Exp::Styled(..)]);
     let body = if group {
         braced(group_list(items, display)?)
     } else {
         body
     };
-    Ok(format!("{prefix} {body}"))
+    Ok(weavon_ast::join_text!(prefix, " ", body))
 }
 
 fn scripts(
@@ -497,57 +557,62 @@ fn scripts(
     {
         // Pandoc writes the scripts of a TeX accent in TeX too.
         let mut out = braced(expression(base, display)?);
-        for (script, marker) in [(sub, '_'), (sup, '^')] {
+        for (script, marker) in [(sub, "_"), (sup, "^")] {
             if let Some(script) = script {
-                let _ = write!(out, "{marker}{{{}}}", tex_operand(script, display)?);
+                out.push_str(&group_after(marker, &tex_operand(script, display)?));
             }
         }
         return Ok(out);
     }
-    let limits = limits.unwrap_or_else(|| display && has_limits(base)) && !unnamed_operator(base);
-    let mut out = if matches!(base, Exp::Group(_)) {
+    let limits = limits.unwrap_or_else(|| display && has_limits(base))
+        && !unnamed_operator(base)
+        && !matches!(base, Exp::Sqrt(_) | Exp::Fenced { .. });
+    let mut out = if base.is_empty_base() {
+        "{}".to_owned()
+    } else if matches!(base, Exp::Group(_)) {
         expression(base, display)?
     } else if matches!(
         base,
-        Exp::Fenced { .. } | Exp::Styled(..) | Exp::Accent { .. }
-    ) {
+        Exp::Fenced { .. } | Exp::Styled(..) | Exp::Accent { .. } | Exp::Sqrt(_)
+    ) || matches!(base, Exp::Frac { line: true, .. } if !display)
+    {
         braced(expression(base, display)?)
     } else {
         argument(base, display)?
     };
     if limits {
-        let (name, centered) = match base {
-            Exp::Sym(_, text) => match text.as_str() {
-                "∑" => ("sum", false),
-                "∏" => ("prod", false),
-                "⋃" => ("oper ∪", false),
-                "⋂" => ("oper ∩", false),
-                "∫" => ("int", false),
-                "lim" => ("lim", false),
-                "limsup" => ("limsup", false),
-                "liminf" => ("liminf", false),
-                _ => ("", true),
+        let name = match base {
+            Exp::Sym(_, text) => weavon_ast::match_name! { text.as_str(),
+                "∑" => Some("sum"),
+                "∏" => Some("prod"),
+                "⋃" => Some("oper ∪"),
+                "⋂" => Some("oper ∩"),
+                "∫" => Some("int"),
+                "lim" => Some("lim"),
+                "limsup" => Some("limsup"),
+                "liminf" => Some("liminf"),
+                _ => None,
             },
-            _ => ("", true),
+            _ => None,
         };
-        if centered {
-            if out.contains(' ') {
-                out = braced(out);
-            }
-        } else {
+        if let Some(name) = name {
             out = name.into();
+        } else if out.contains(' ') {
+            out = braced(out);
         }
-        for (script, place, center) in [(sub, "from", "csub"), (sup, "to", "csup")] {
+        for (script, place, center) in [(sub, " from ", " csub "), (sup, " to ", " csup ")] {
             if let Some(script) = script {
-                if centered {
-                    let _ = write!(out, " {center} {}", braced(unbraced(script, display)?));
+                let script = unbraced(script, display)?;
+                if name.is_some() {
+                    out.push_str(place);
+                    out.push_str(&script);
                 } else {
-                    let _ = write!(out, " {place} {}", unbraced(script, display)?);
+                    out.push_str(&group_after(center, &script));
                 }
             }
         }
     } else {
-        out.truncate(out.trim_end().len());
+        out.truncate_at(out.trim_end().len());
         script_suffix(&mut out, sub, sup, display)?;
     }
     Ok(out)
@@ -562,7 +627,8 @@ fn script_suffix(
     display: bool,
 ) -> Result<(), Unsupported> {
     if let Some(sub) = sub {
-        let _ = write!(out, "_{}", argument(sub, display)?);
+        out.push('_');
+        out.push_str(&argument(sub, display)?);
     }
     if let Some(sup) = sup {
         if let Exp::Sym(Class::Op, text) = sup
@@ -570,18 +636,24 @@ fn script_suffix(
         {
             out.push_str(&"'".repeat(prime_count(text)));
         } else {
-            let _ = write!(out, "^{}", argument(sup, display)?);
+            out.push('^');
+            out.push_str(&argument(sup, display)?);
         }
     }
     Ok(())
 }
 
 fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\\\""))
+    weavon_ast::join_text!("\"", text.replace('"', "\\\""), "\"")
 }
 
 fn braced(body: String) -> String {
-    format!("{{{body}}}")
+    group_after("", &body)
+}
+
+/// Writes `body` in braces after `before`.
+fn group_after(before: &str, body: &str) -> String {
+    weavon_ast::join_text!(before, "{", body, "}")
 }
 
 fn unbraced(item: &Exp, display: bool) -> Result<String, Unsupported> {
@@ -620,15 +692,19 @@ fn operand(item: &Exp, display: bool) -> Result<String, Unsupported> {
 }
 
 fn function(text: &str) -> String {
-    if matches!(
+    if weavon_ast::is_name!(
         text,
         "sin" | "cos" | "cot" | "sinh" | "cosh" | "exp" | "ln" | "log"
     ) {
         text.into()
-    } else if text.chars().all(char::is_alphabetic) {
-        format!("func {text}")
+    } else if text.is_empty() {
+        "func".into()
+    } else if text.chars().all(char::is_alphabetic)
+        && !weavon_ast::is_name!(text, "lim" | "liminf" | "limsup")
+    {
+        weavon_ast::join_text!("func ", text)
     } else {
-        format!("func {}", quote(text))
+        weavon_ast::join_text!("func ", quote(text))
     }
 }
 
@@ -641,7 +717,7 @@ fn symbol(text: &str) -> String {
                 "−" => "-",
                 "∗" => "*",
                 "′" => "'",
-                "∖" => "\\",
+                "%" | "{" | "}" | "#" | "&" | "_" | "^" => return quote(text),
                 other => other,
             }
             .into()
@@ -649,15 +725,13 @@ fn symbol(text: &str) -> String {
 }
 
 fn accent(mark: &str) -> Option<&'static str> {
-    Some(match mark {
+    Some(weavon_ast::match_name! { mark,
         "\u{0302}" => "hat",
         "\u{203e}" => "bar",
         "\u{2192}" => "vec",
         "\u{0303}" => "tilde",
         "\u{0307}" => "dot",
         "\u{0308}" => "ddot",
-        "\u{0301}" => "acute",
-        "\u{0300}" => "grave",
         "\u{030c}" => "check",
         "\u{0306}" => "breve",
         "\u{00af}" => "overline",
@@ -677,44 +751,109 @@ fn tex_operand(item: &Exp, display: bool) -> Result<String, Unsupported> {
 fn tex_fragment(item: &Exp) -> Result<String, Unsupported> {
     match item {
         Exp::Num(value) => Ok(value.to_string()),
-        Exp::Sym(_, value) => match value.as_str() {
+        Exp::Sym(class, value) => match value.as_str() {
+            "+" if *class == Class::Bin => Ok(" + ".into()),
+            "−" if *class == Class::Bin => Ok(" - ".into()),
             "−" => Ok("-".into()),
-            "#" | "$" | "%" | "&" | "_" | "{" | "}" => Ok(format!("\\{value}")),
+            "#" | "$" | "%" | "&" | "_" | "{" | "}" => Ok(weavon_ast::join_text!("\\", value)),
             _ if value.is_ascii() => Ok(value.to_string()),
+            _ if prime_count(value) > 0 => Ok("'".repeat(prime_count(value))),
             _ => crate::symbols::symbols()
                 .find(|&(_, _, mathml, _)| mathml == value.as_str())
-                .map(|(name, ..)| format!("\\{name}"))
+                .map(|(name, ..)| weavon_ast::join_text!("\\", name))
                 .ok_or(Unsupported),
         },
         Exp::Group(items) => items.iter().map(tex_fragment).collect(),
-        Exp::Text(None, text) => Ok(format!("\\text{{{text}}}")),
-        Exp::Frac { num, den, line } => {
-            let command = if *line { "frac" } else { "binom" };
-            Ok(format!(
-                "\\{command}{{{}}}{{{}}}",
-                tex_fragment(num)?,
-                tex_fragment(den)?
-            ))
+        Exp::PaddedText(items) => items
+            .iter()
+            .filter(|it| !matches!(it, Exp::Space(s) if s.width == "0.333em"))
+            .map(tex_fragment)
+            .collect(),
+        Exp::Space(space) => Ok(weavon_ast::match_name! { space.width.as_str(),
+            "0.167em" => "\\,",
+            "0.222em" => "\\:",
+            "0.278em" => "\\;",
+            "-0.167em" => "\\!",
+            "1.0em" => "\\quad ",
+            "2.0em" => "\\qquad ",
+            _ => return Err(Unsupported),
         }
-        Exp::Sqrt(body) => Ok(format!("\\sqrt{{{}}}", tex_fragment(body)?)),
-        Exp::Root(body, index) => Ok(format!(
-            "\\sqrt[{}]{{{}}}",
-            tex_fragment(index)?,
-            tex_fragment(body)?
-        )),
+        .into()),
+        Exp::Text(None, text) => Ok(group_after("\\text", text)),
+        Exp::Styled(style, items) => {
+            if style.ident == "bold-italic"
+                && let [Exp::Styled(inner, inner_items)] = items.as_slice()
+                && inner.ident == "normal"
+            {
+                let body: String = inner_items
+                    .iter()
+                    .map(tex_fragment)
+                    .collect::<Result<_, _>>()?;
+                return Ok(group_after("\\mathbf", &body));
+            }
+            let cmd = weavon_ast::match_name! { style.ident,
+                "normal" => "\\mathrm",
+                "italic" => "\\mathit",
+                "bold-italic" => "\\boldsymbol",
+                "sans-serif" => "\\mathsf",
+                "monospace" => "\\mathtt",
+                _ => return Err(Unsupported),
+            };
+            let body: String = items.iter().map(tex_fragment).collect::<Result<_, _>>()?;
+            Ok(group_after(cmd, &body))
+        }
+        Exp::Frac { num, den, line } => {
+            let command = if *line { "\\frac" } else { "\\binom" };
+            let upper = group_after(command, &tex_fragment(num)?);
+            Ok(group_after(&upper, &tex_fragment(den)?))
+        }
+        Exp::Sqrt(body) => Ok(group_after("\\sqrt", &tex_fragment(body)?)),
+        Exp::Root(body, index) => {
+            let command = weavon_ast::join_text!("\\sqrt[", tex_fragment(index)?, "]");
+            Ok(group_after(&command, &tex_fragment(body)?))
+        }
         Exp::Accent { body, mark } => {
             let command = tex_accent(mark.mathml).ok_or(Unsupported)?;
-            Ok(format!("\\{command}{{{}}}", tex_fragment(body)?))
+            Ok(group_after(command, &tex_fragment(body)?))
         }
         Exp::Enclose(notation, body) => {
             let command = enclose_command(notation).ok_or(Unsupported)?;
-            Ok(format!("\\{command}{{{}}}", tex_fragment(body)?))
+            Ok(group_after(command, &tex_fragment(body)?))
         }
-        Exp::Scripts { base, sub, sup, .. } => {
-            let mut out = tex_fragment(base)?;
-            for (argument, marker) in [(sub, '_'), (sup, '^')] {
-                if let Some(argument) = argument {
-                    let _ = write!(out, "{marker}{{{}}}", tex_fragment(argument)?);
+        Exp::Scripts {
+            base,
+            sub,
+            sup,
+            limits,
+        } => {
+            let base_tex = tex_fragment(base)?;
+            if *limits == Some(true) {
+                let mut out = base_tex;
+                if let Some(sup) = sup {
+                    let over = group_after("\\overset", &tex_fragment(sup)?);
+                    out = group_after(&over, &out);
+                }
+                if let Some(sub) = sub {
+                    let under = group_after("\\underset", &tex_fragment(sub)?);
+                    out = group_after(&under, &out);
+                }
+                return Ok(out);
+            }
+            let mut out = if matches!(base.as_ref(), Exp::Group(_)) {
+                braced(base_tex)
+            } else {
+                base_tex
+            };
+            if let Some(sub) = sub {
+                out.push_str(&group_after("_", &tex_fragment(sub)?));
+            }
+            if let Some(sup) = sup {
+                if let Exp::Sym(Class::Op, text) = sup.as_ref()
+                    && prime_count(text) != 0
+                {
+                    out.push_str(&"'".repeat(prime_count(text)));
+                } else {
+                    out.push_str(&group_after("^", &tex_fragment(sup)?));
                 }
             }
             Ok(out)
@@ -763,5 +902,70 @@ mod tests {
     #[test]
     fn a_space_follows_an_upright_letter() {
         assert_eq!(starmath(r"\mathrm{d}x"), "nitalic d x");
+    }
+
+    #[test]
+    fn literal_percent_is_quoted_in_starmath() {
+        assert_eq!(starmath(r"\%"), "\"%\"");
+        assert_eq!(starmath(r"\%{}x"), "\"%\"{}x");
+        assert_eq!(starmath(r"a\%b"), "a\"%\"b");
+    }
+
+    #[test]
+    fn fenced_table_middle_delimiter_and_empty_script_base_match_pandoc() {
+        assert_eq!(
+            starmath(r"\begin{Vmatrix}z\end{Vmatrix}\begin{matrix}w\end{matrix}"),
+            "left ldline matrix { z } right rdline matrix { w }"
+        );
+        assert_eq!(
+            starmath(r"(a)\begin{matrix}w\end{matrix}"),
+            "(a) matrix { w }"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle|b\right)"),
+            "left ( a mline b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\|b\right)"),
+            "left ( a mline b right )"
+        );
+        assert_eq!(starmath(r"\left(a\middle/b\right)"), "left ( a / b right )");
+        assert_eq!(
+            starmath(r"\left(a\middle\{b\right)"),
+            "left ( a \"{\" b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle.b\right)"),
+            "left ( a none b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\lceil b\right)"),
+            "left ( a lceil b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\rceil b\right)"),
+            "left ( a rceil b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\lfloor b\right)"),
+            "left ( a lfloor b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\rfloor b\right)"),
+            "left ( a rfloor b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\uparrow b\right)"),
+            "left ( a ↑ b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\downarrow b\right)"),
+            "left ( a ↓ b right )"
+        );
+        assert_eq!(starmath("x^a^b"), "x^a {}^b");
+        assert_eq!(starmath("x_a_b"), "x_a {}_b");
+        assert_eq!(starmath("x^a_b^c"), "x_b^a {}^c");
+        assert_eq!(starmath("^a"), "{}^a");
+        assert_eq!(starmath("_a"), "{}_a");
     }
 }

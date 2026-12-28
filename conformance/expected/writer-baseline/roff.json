@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "bullet-list#e2e:man": {
       "key": "c8554961005e425f",
@@ -16,17 +16,17 @@
     "bullet-list#read": {
       "key": "c2ee19eaeeacc0f0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"18.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring.\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"18.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring.\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-list#write:man": {
-      "key": "f734bb7eb5e042fc",
+      "key": "7289c76b0a763cbc",
       "exit": 0,
       "stdout": ".IP \\(bu 2\nCheck dial.\n.RS 2\n.IP \\(bu 2\nLog 18.\n.RE\n.IP \\(bu 2\nCheck spring.\n",
       "stderr": ""
     },
     "bullet-list#write:ms": {
-      "key": "1fa8bc82fb8ea6a3",
+      "key": "3d97b7618ef68393",
       "exit": 0,
       "stdout": ".IP \\(bu 3\nCheck dial.\n.RS 3\n.IP \\(bu 3\nLog 18.\n.RE\n.IP \\(bu 3\nCheck spring.\n",
       "stderr": ""
@@ -34,31 +34,31 @@
     "captioned-table#e2e:man": {
       "key": "b5dbc4dc256d8ff9",
       "exit": 0,
-      "stdout": ".PP\nClock check values\n.TS\ntab(@);\nl r.\nT{\nItem\nT}@T{\nValue\nT}\n_\nT{\ndial\nT}@T{\n18\nT}\n.TE\n",
+      "stdout": ".PP\nClock check values\n.TS\ntab(@);\nlb rb\nl r.\nT{\nItem\nT}@T{\nValue\nT}\n_\nT{\ndial\nT}@T{\n18\nT}\n.TE\n",
       "stderr": ""
     },
     "captioned-table#e2e:ms": {
       "key": "3da1c39628a0601a",
       "exit": 0,
-      "stdout": ".PP\nClock check values\n.na\n.TS\ndelim(@@) tab(\t);\nl r.\nT{\nItem\nT}\tT{\nValue\nT}\n_\nT{\ndial\nT}\tT{\n18\nT}\n.TE\n.ad\n",
+      "stdout": ".PP\nClock check values\n.na\n.TS\ndelim(@@) tab(\t);\nlb rb\nl r.\nT{\nItem\nT}\tT{\nValue\nT}\n_\nT{\ndial\nT}\tT{\n18\nT}\n.TE\n.ad\n",
       "stderr": ""
     },
     "captioned-table#read": {
       "key": "b6d116a1ad69783e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"dial\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"18\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"dial\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"18\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
       "stderr": ""
     },
     "captioned-table#write:man": {
-      "key": "0b3490d6d50ac5e1",
+      "key": "de70743ea30ce5b1",
       "exit": 0,
-      "stdout": ".PP\nClock check values\n.TS\ntab(@);\nl r.\nT{\nItem\nT}@T{\nValue\nT}\n_\nT{\ndial\nT}@T{\n18\nT}\n.TE\n",
+      "stdout": ".PP\nClock check values\n.TS\ntab(@);\nlb rb\nl r.\nT{\nItem\nT}@T{\nValue\nT}\n_\nT{\ndial\nT}@T{\n18\nT}\n.TE\n",
       "stderr": ""
     },
     "captioned-table#write:ms": {
-      "key": "cb865253204e8cbc",
+      "key": "c55654a872469c4c",
       "exit": 0,
-      "stdout": ".PP\nClock check values\n.na\n.TS\ndelim(@@) tab(\t);\nl r.\nT{\nItem\nT}\tT{\nValue\nT}\n_\nT{\ndial\nT}\tT{\n18\nT}\n.TE\n.ad\n",
+      "stdout": ".PP\nClock check values\n.na\n.TS\ndelim(@@) tab(\t);\nlb rb\nl r.\nT{\nItem\nT}\tT{\nValue\nT}\n_\nT{\ndial\nT}\tT{\n18\nT}\n.TE\n.ad\n",
       "stderr": ""
     },
     "code-block#e2e:man": {
@@ -70,25 +70,25 @@
     "code-block#e2e:ms": {
       "key": "87809a1c5b1c280c",
       "exit": 0,
-      "stdout": ".IP\n.nf\n\\f[C]\n\\*[NormalTok \"value \"]\\*[OperatorTok \"=\"]\\*[NormalTok \" \"]\\*[DecValTok \"18\"]\n\\*[BuiltInTok \"print\"]\\*[NormalTok \"(value \"]\\*[OperatorTok \"<\"]\\*[NormalTok \" \"]\\*[DecValTok \"25\"]\\*[NormalTok \")\"]\n\\f[]\n.fi\n.IP\n.nf\n\\f[C]\ndial\n  spring\n\\f[]\n.fi\n",
+      "stdout": ".IP\n.nf\n\\f[CR]\n\\*[NormalTok \"value \"]\\*[OperatorTok \"=\"]\\*[NormalTok \" \"]\\*[DecValTok \"18\"]\n\\*[BuiltInTok \"print\"]\\*[NormalTok \"(value \"]\\*[OperatorTok \"<\"]\\*[NormalTok \" \"]\\*[DecValTok \"25\"]\\*[NormalTok \")\"]\n\\f[]\n.fi\n.IP\n.nf\n\\f[CR]\ndial\n  spring\n\\f[]\n.fi\n",
       "stderr": ""
     },
     "code-block#read": {
       "key": "5215a7a298429738",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 18\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"dial\\n  spring\\n\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 18\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"dial\\n  spring\\n\"]}]}\n",
       "stderr": ""
     },
     "code-block#write:man": {
-      "key": "43223702cf57b0e0",
+      "key": "310eaa459eeeb6b8",
       "exit": 0,
       "stdout": ".IP\n.EX\nvalue = 18\nprint(value < 25)\n.EE\n.IP\n.EX\ndial\n  spring\n.EE\n",
       "stderr": ""
     },
     "code-block#write:ms": {
-      "key": "7bc09cd6af4e378b",
+      "key": "23b1be9087b0ce4b",
       "exit": 0,
-      "stdout": ".IP\n.nf\n\\f[C]\n\\*[NormalTok \"value \"]\\*[OperatorTok \"=\"]\\*[NormalTok \" \"]\\*[DecValTok \"18\"]\n\\*[BuiltInTok \"print\"]\\*[NormalTok \"(value \"]\\*[OperatorTok \"<\"]\\*[NormalTok \" \"]\\*[DecValTok \"25\"]\\*[NormalTok \")\"]\n\\f[]\n.fi\n.IP\n.nf\n\\f[C]\ndial\n  spring\n\\f[]\n.fi\n",
+      "stdout": ".IP\n.nf\n\\f[CR]\n\\*[NormalTok \"value \"]\\*[OperatorTok \"=\"]\\*[NormalTok \" \"]\\*[DecValTok \"18\"]\n\\*[BuiltInTok \"print\"]\\*[NormalTok \"(value \"]\\*[OperatorTok \"<\"]\\*[NormalTok \" \"]\\*[DecValTok \"25\"]\\*[NormalTok \")\"]\n\\f[]\n.fi\n.IP\n.nf\n\\f[CR]\ndial\n  spring\n\\f[]\n.fi\n",
       "stderr": ""
     },
     "definition-list#e2e:man": {
@@ -106,17 +106,17 @@
     "definition-list#read": {
       "key": "f72b298d8f98f8b1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"18.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"18.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "definition-list#write:man": {
-      "key": "d9de22b6d962a523",
+      "key": "ef373e1c51a7e14b",
       "exit": 0,
       "stdout": ".TP\nLimit\nHighest permitted 18.\n.RS\nSee the log.\n.RE\n.TP\nZero\nStart value.\n",
       "stderr": ""
     },
     "definition-list#write:ms": {
-      "key": "f427d725beb11b24",
+      "key": "1c177054620b952c",
       "exit": 0,
       "stdout": ".IP \"\\f[B]Limit\\f[R]\" 3\nHighest permitted 18.\n.RS 3\n.RE\nSee the log.\n.RS 3\n.RE\n.IP \"\\f[B]Zero\\f[R]\" 3\nStart value.\n.RS 3\n.RE\n",
       "stderr": ""
@@ -136,17 +136,17 @@
     "div-and-span#read": {
       "key": "fa585830f90f19c8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial\"}]}]]}]}\n",
       "stderr": ""
     },
     "div-and-span#write:man": {
-      "key": "cf71759fda36d301",
+      "key": "09b5f2ed8ab32201",
       "exit": 0,
       "stdout": ".PP\nClock check dial\n",
       "stderr": ""
     },
     "div-and-span#write:ms": {
-      "key": "ceb7ae6245edea46",
+      "key": "07c74ebf3f6ba8f6",
       "exit": 0,
       "stdout": ".LP\nClock check dial\n",
       "stderr": ""
@@ -166,17 +166,17 @@
     "headings#read": {
       "key": "e8b9e99678b95957",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"dial\",[],[]],[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"dial\",[],[]],[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring.\"}]}]}\n",
       "stderr": ""
     },
     "headings#write:man": {
-      "key": "d32dde7d6b1872e7",
+      "key": "3b41d93f4dc48c67",
       "exit": 0,
       "stdout": ".SH Clock check\nStart here.\n.SS Readings\nCheck spring.\n",
       "stderr": ""
     },
     "headings#write:ms": {
-      "key": "a45c2048b50e0658",
+      "key": "058b339159f91508",
       "exit": 0,
       "stdout": ".SH 1\nClock check\n.LP\nStart here.\n.SH 2\nReadings\n.LP\nCheck spring.\n",
       "stderr": ""
@@ -196,17 +196,17 @@
     "horizontal-rule#read": {
       "key": "f2dd92fb7a08cfa8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
       "stderr": ""
     },
     "horizontal-rule#write:man": {
-      "key": "4d879447d463425b",
+      "key": "6c6c5dec852f2053",
       "exit": 0,
       "stdout": ".PP\nBefore the dial check.\n.PP\n   *   *   *   *   *\n.PP\nAfter the spring check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:ms": {
-      "key": "d1a5bfeeecfeb288",
+      "key": "e8096a78518c4c00",
       "exit": 0,
       "stdout": ".LP\nBefore the dial check.\n.HLINE\n.PP\nAfter the spring check.\n",
       "stderr": ""
@@ -226,17 +226,17 @@
     "image#read": {
       "key": "87cbc64f121fcdec",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
       "stderr": ""
     },
     "image#write:man": {
-      "key": "9aa684c6fae010e9",
+      "key": "555b7cf6664e3229",
       "exit": 0,
       "stdout": ".PP\n[IMAGE: \\c\n.UR data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\nClock check sample\n.UE \\c\n]\n",
       "stderr": ""
     },
     "image#write:ms": {
-      "key": "220ddbdc278166f0",
+      "key": "f26a3efa23ec11e0",
       "exit": 0,
       "stdout": ".LP\n[IMAGE: Clock check sample] \\\" \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\" \"18p\"\n",
       "stderr": ""
@@ -256,17 +256,17 @@
     "inline-styles#read": {
       "key": "5d8f49bd74b4b263",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"dial\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"spring\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"dial\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"spring\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
       "stderr": ""
     },
     "inline-styles#write:man": {
-      "key": "3fad69d239bbbabb",
+      "key": "a7fc07bea583c94b",
       "exit": 0,
       "stdout": ".PP\n\\f[I]dial\\f[R] \\f[B]spring\\f[R] \\f[CR]a_b + 2\\f[R] [STRIKEOUT:retired]\nH~2~O m^2^\n",
       "stderr": ""
     },
     "inline-styles#write:ms": {
-      "key": "71d1a74925a72f16",
+      "key": "785d1a613fba6436",
       "exit": 0,
       "stdout": ".LP\n\\f[I]dial\\f[R] \\f[B]spring\\f[R] \\f[CR]a_b + 2\\f[R]\n\\m[strikecolor]retired\\m[] H\\*<2\\*>O m\\*{2\\*}\n",
       "stderr": ""
@@ -286,17 +286,17 @@
     "links#read": {
       "key": "30fc57923cd49408",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#spring\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"spring\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#spring\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"spring\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
       "stderr": ""
     },
     "links#write:man": {
-      "key": "32c1d759b207177a",
+      "key": "ba6d6b6e13a3c00a",
       "exit": 0,
       "stdout": ".PP\n\\c\n.UR https://example.invalid/log?mode=day&view=full\nRead the dial log\n.UE \\c\n\\ section\n.SS Log entry\n",
       "stderr": ""
     },
     "links#write:ms": {
-      "key": "d7b92961be844fc1",
+      "key": "dd6349cbdd12a0a1",
       "exit": 0,
       "stdout": ".LP\nRead the dial log section\n.SH 2\nLog entry\n",
       "stderr": ""
@@ -316,17 +316,17 @@
     "notes#read": {
       "key": "3e5cdead4c7a2931",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"dial\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"dial\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "notes#write:man": {
-      "key": "495475c69abea706",
+      "key": "73c2860d7594264e",
       "exit": 0,
       "stdout": ".PP\ndial[1] spring[2]\n.SH NOTES\n.SS [1]\n.PP\nUse the lower mark.\n.PP\n\\f[I]Check the scale.\\f[R]\n.SS [2]\n.PP\nUse the upper mark.\n",
       "stderr": ""
     },
     "notes#write:ms": {
-      "key": "dd10956c853e9429",
+      "key": "0bdbae91c34b4721",
       "exit": 0,
       "stdout": ".LP\ndial\\**\n.FS\nUse the lower mark.\n.PP\n\\f[I]Check the scale.\\f[R]\n.FE\nspring\\**\n.FS\nUse the upper mark.\n.FE\n",
       "stderr": ""
@@ -346,17 +346,17 @@
     "ordered-list#read": {
       "key": "7443af7c7605823f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring.\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"spring.\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-list#write:man": {
-      "key": "79541d38aec1847a",
+      "key": "138e6a225547e602",
       "exit": 0,
       "stdout": ".IP \"IV)\" 4\nOpen dial.\n.RS 4\n.PP\nWait for the signal.\n.RE\n.IP \" V)\" 4\nClose spring.\n",
       "stderr": ""
     },
     "ordered-list#write:ms": {
-      "key": "95b6e3ff3cd1fbdb",
+      "key": "5617f98369c900a3",
       "exit": 0,
       "stdout": ".IP \" IV)\" 5\nOpen dial.\n.RS 5\n.LP\nWait for the signal.\n.RE\n.IP \"  V)\" 5\nClose spring.\n",
       "stderr": ""
@@ -364,7 +364,7 @@
     "paragraphs#e2e:man": {
       "key": "521d3627e9851168",
       "exit": 0,
-      "stdout": ".PP\nClock check log.\n.PP\nRead slowly.\nStop.\n.PD 0\n.P\n.PD\nCafé & <check>\n",
+      "stdout": ".PP\nClock check log.\n.PP\nRead slowly.\nStop.\n.br\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#e2e:ms": {
@@ -376,17 +376,17 @@
     "paragraphs#read": {
       "key": "1dec4cbd6224c5d3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Clock\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
       "stderr": ""
     },
     "paragraphs#write:man": {
-      "key": "a4f937212e440f33",
+      "key": "c9951df7eacb903b",
       "exit": 0,
-      "stdout": ".PP\nClock check log.\n.PP\nRead slowly.\nStop.\n.PD 0\n.P\n.PD\nCafé & <check>\n",
+      "stdout": ".PP\nClock check log.\n.PP\nRead slowly.\nStop.\n.br\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:ms": {
-      "key": "e7a0216258ae0afc",
+      "key": "6e8ebef7fb747844",
       "exit": 0,
       "stdout": ".LP\nClock check log.\n.PP\nRead slowly.\nStop.\n.br\nCafé & <check>\n",
       "stderr": ""
@@ -406,17 +406,17 @@
     "quote#read": {
       "key": "ea09532e9457c1db",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dial.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
       "stderr": ""
     },
     "quote#write:man": {
-      "key": "3e123212b766b21a",
+      "key": "b8464731116d0b92",
       "exit": 0,
       "stdout": ".RS\n.PP\n\\(lqCheck dial.\\(rq\n.PP\nRecord the result.\n.RE\n.PP\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:ms": {
-      "key": "23e7361e385a29d7",
+      "key": "7a9f8c0b0ad9ebcf",
       "exit": 0,
       "stdout": ".QS\n.LP\n\\(lqCheck dial.\\(rq\n.PP\nRecord the result.\n.QE\n.LP\nContinue the test.\n",
       "stderr": ""

@@ -1,0 +1,59 @@
+>>\R=\long macro:->\mathbb {R}
+>>\N=\long macro:->\ensuremath {\mathbb {N}}
+>>\vect=\long macro:#1->\boldsymbol {#1}
+>>\abs=macro:#1->\left \lvert #1\right \rvert 
+>>\vec=\long macro:#1->\mathbf {#1}
+>>\norm=macro:->\option@ {2}{\\norm }
+>>\\norm=\long macro:[#1]#2->\left \|#2\right \|_{#1}
+>>\inner=\long macro:#1#2->\langle #1, #2\rangle 
+>>\deriv=macro:->\option@ {d}{\\deriv }
+>>\\deriv=\long macro:[#1]#2#3->\frac {#1 #2}{#1 #3}
+>>\tr=\protected macro:->\operatorname {tr}
+>>\argmin=\protected macro:->\operatorname *{arg\,min}
+>>\todo=\long macro:#1->{\color {red}#1}
+>>\keywords=\long macro:#1->\textbf {Keywords:} #1
+>>macro:->\norm 
+>>\norm {x}+\norm [1]{y}
+>>\langle a, b\rangle \R 
+>>\boldsymbol {x}
+>>theorem theorem/theorem/Theorem/section
+>>theorem lemma/theorem/Lemma/
+>>theorem remark/remark/Remark/
+>>\proofof=\long macro:#1->\par \noindent \say {proof of #1}
+>>\endproofof=\long macro:->\say {end of the proof}\par 
+>>\boxed=macro:->\option@ {black}{\\boxed }
+>>\\boxed=\long macro:[#1]#2->\say {box #1/#2}
+>>\endboxed=\long macro:->\say {end of the box}
+>>begin proofof
+>>proof of Lemma 1
+>>end proofof
+>>end of the proof
+>>begin boxed
+>>box black/one
+>>end boxed
+>>end of the box
+>>begin boxed
+>>box red/two
+>>end boxed
+>>end of the box
+>>\c@step=\count30
+>>\c@substep=\count31
+>>3
+>>\gap=\skip30
+>>3.5pt plus 1.0fil
+>>\ifdraft=\iffalse
+>>final
+>>draft
+>>\n=\count32
+>>\w=\dimen30
+>>\t=\toks30
+>>\b=\box30
+>>\eqnum=\long macro:->\refstepcounter {equation}\textup {\tagform@ {\theequation }}
+>>item a
+>>item b
+>>item c
+>>\pair=\long macro:->\@ifnextchar ({\@pair }{\@pair (0,0)}
+>>\bA=macro:->\mathbf {A}
+>>\bB=macro:->\mathbf {B}
+>>\bC=macro:->\mathbf {C}
+>>begin document

@@ -2,6 +2,10 @@
 
 use super::rows::{PlannedRow, RowPlan, RowResult, handle_missing_placeholders};
 use super::*;
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 
 /// Shared immutable inputs passed to worker threads.
 pub(super) struct RenderShared<'a> {
@@ -14,7 +18,7 @@ pub(super) struct RenderShared<'a> {
     pub(super) pdf_preset: Option<&'a str>,
     pub(super) pdf_standard: Option<&'a str>,
     pub(super) custom_layout_template: Option<&'a weavon_templates::Template>,
-    pub(super) css: &'a [String],
+    pub(super) css: &'a [&'a str],
     pub(super) standalone: bool,
     pub(super) strict: bool,
     pub(super) sandbox: bool,
@@ -40,10 +44,8 @@ pub(super) fn compile_layout_template(
     crate::convert::check_utf8(path, &bytes)?;
     let text = String::from_utf8_lossy(&crate::convert::clean_template(bytes)).into_owned();
     let mut no_partials = |partial: &str| -> Result<String> {
-        let data_key = format!(
-            "templates/{}",
-            partial.rsplit('/').next().unwrap_or(partial)
-        );
+        let data_key =
+            weavon::ast::join_text!("templates/", partial.rsplit('/').next().unwrap_or(partial));
         weavon_data::data_file(&data_key)
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .ok_or_else(|| crate::data_file_err(&data_key))
@@ -51,7 +53,7 @@ pub(super) fn compile_layout_template(
     weavon_templates::Template::compile(path, &text, crate::CLI_MAX_NESTING_DEPTH, &mut no_partials)
         .map_err(|err| match err {
             weavon_templates::CompileError::Partial(inner) => inner,
-            other => crate::parse_err_fmt(format_args!("weavon merge: template '{path}': {other}")),
+            other => parse_err!("weavon merge: template '{}': {}", display: path, other),
         })
 }
 
@@ -75,7 +77,7 @@ pub(super) fn render_rows(
     let next_index = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let slots: Vec<Mutex<Option<RowResult>>> =
-        planned_rows.iter().map(|_| Mutex::new(None)).collect();
+        planned_rows.iter().map(|_| Mutex::new(None)).collect_vec();
 
     let run_worker = || {
         loop {
@@ -98,12 +100,12 @@ pub(super) fn render_rows(
                             if !keep_going {
                                 stop.store(true, Ordering::Relaxed);
                             }
-                            plan.result(0, Some(err.to_string()))
+                            plan.result(0, Some(err.into()))
                         }
                     }
                 }
             };
-            if let Ok(mut guard) = slots[idx].lock() {
+            if let Ok(mut guard) = slots.at(idx).lock() {
                 *guard = Some(row_result);
             }
         }
@@ -182,8 +184,8 @@ fn render_and_write_row(
     let mut doc = match reader {
         Reader::Text(text_reader) => {
             let sources = Sources(vec![Source {
-                name: shared.template_name.into(),
-                text: rendered_source.as_str().into(),
+                name: shared.template_name.into_text(),
+                text: rendered_source.as_str().into_text(),
             }]);
             *ctx.source_map_mut() = SourceMap::from_sources(&sources);
             text_reader.read(&sources, &reader_options, &mut ctx)?
@@ -239,20 +241,19 @@ fn render_and_write_row(
     if let Some(parent) = target_path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &err)
-        })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|err| crate::io_error(&parent.to_string_lossy(), "createDirectory", &err))?;
     }
     let target_path =
         verify_output_confinement(shared.approved_output_root, &plan.relative, plan.index)?;
     if target_path != plan.output_path {
-        return Err(crate::opt_err_fmt(format_args!(
+        return Err(opt_err!(
             "weavon merge: row {}: output path '{}' changed during execution.",
-            plan.index + 1,
+            display: plan.index + 1,
             plan.relative
-        )));
+        ));
     }
-    write_bytes_atomic(&target_path, &bytes)?;
+    crate::convert::replace_atomically(&target_path, &bytes)?;
     Ok(bytes.len())
 }
 
@@ -262,11 +263,14 @@ pub(super) fn make_worker_context(
     cache: &Arc<BatchCache>,
 ) -> Context {
     let mut ctx = if sandbox {
-        Context::new(Box::new(PureHost::sandboxed()))
+        Context::new(PureHost::sandboxed().boxed())
     } else {
         let guarded = GuardedNativeHost::for_mode(CompatMode::Native, offline, &[]);
-        let host = CachedHost::new(guarded, Arc::clone(cache));
-        Context::new(Box::new(host))
+        Context::new(crate::cached_host(
+            Box::new(guarded),
+            Arc::clone(cache),
+            None,
+        ))
     };
     ctx.set_compat_mode(CompatMode::Native);
     ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
@@ -302,7 +306,7 @@ fn apply_field_metadata_and_variable(
         }
         MergeValue::String(s) | MergeValue::Number(s) if !s.is_empty() => {
             doc.meta
-                .insert(key, MetaValue::MetaString(s.as_str().into()));
+                .insert(key, MetaValue::MetaString(s.as_str().into_text()));
             variables.insert(key, Val::text(s.as_str()));
         }
         _ => {}
@@ -386,7 +390,7 @@ fn write_target_document(
     }
 
     if !shared.css.is_empty() {
-        let list = shared.css.iter().map(|c| Val::text(c.as_str())).collect();
+        let list = shared.css.iter().map(|c| Val::text(*c)).collect_vec();
         opts.variables.insert("css", Val::List(list));
     }
 
@@ -407,7 +411,7 @@ fn write_pdf_document(
     }
     if !shared.css.is_empty() {
         if shared.css.len() == 1 {
-            row_vars.insert("pdf-css", Val::text(shared.css[0].as_str()));
+            row_vars.insert("pdf-css", Val::text(shared.css[0]));
         } else {
             let mut combined = String::new();
             for css_path in shared.css {
@@ -427,7 +431,8 @@ fn write_pdf_document(
         opts.native_features = true;
         opts.extensions = default_extensions("latex");
         opts.variables = row_vars;
-        return weavon_pdf::write_embedded_pdf_from_writer_options(doc, &opts, ctx);
+        return weavon_pdf::write_embedded_pdf_from_writer_options(doc, &opts, ctx)
+            .map_err(Into::into);
     }
 
     let plan = weavon_pdf::resolve_pdf_plan(Some("pdf"), Some(shared.pdf_engine))?;
@@ -451,7 +456,7 @@ fn write_pdf_document(
     let mut variables = std::collections::BTreeMap::new();
     for (name, value) in &opts.variables.0 {
         if let Val::Simple(text) = value {
-            variables.insert(name.as_str().into(), text.render(None).into());
+            variables.insert(name.as_str().into_text(), text.render(None).into_text());
         }
     }
     weavon_pdf::make_pdf(
@@ -467,6 +472,7 @@ fn write_pdf_document(
         },
         |doc, options, context| writer.write(doc, options, context),
     )
+    .map_err(Into::into)
 }
 
 fn load_cached_default_template(
@@ -483,9 +489,10 @@ fn load_cached_default_template(
     ) {
         source = source.replacen(
             "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
+            &weavon_data::concat3(
+                "<meta name=\"generator\" content=\"weavon ",
+                weavon::WEAVON_VERSION,
+                "\" />",
             ),
             1,
         );
@@ -493,12 +500,12 @@ fn load_cached_default_template(
     } else {
         data_key
     };
-    let mut load_partial = |name: &str| -> Result<String> {
+    let mut load_partial = |name: &str| -> weavon::Result<String> {
         let partial_key =
             weavon_data::concat2("templates/", name.rsplit('/').next().unwrap_or(name));
         weavon_data::data_file(&partial_key)
             .map(|b| String::from_utf8_lossy(b).into_owned())
-            .ok_or_else(|| crate::data_file_err(&partial_key))
+            .ok_or_else(|| crate::data_file_err(&partial_key).into())
     };
     let compiled =
         cache.get_or_compile_template_source(&cache_key, &source, max_depth, &mut load_partial)?;
@@ -520,12 +527,14 @@ pub(super) fn collect_worker_results(
                     results.push(res);
                 } else {
                     results.push(
-                        planned.error_result("worker lock poisoned before recording row result"),
+                        planned.error_result(cold!(
+                            "worker lock poisoned before recording row result"
+                        )),
                     );
                 }
             }
             Ok(None) if worker_panicked || !stopped_early => {
-                results.push(planned.error_result("worker failed to complete row"));
+                results.push(planned.error_result(cold!("worker failed to complete row")));
             }
             Ok(None) => {}
         }

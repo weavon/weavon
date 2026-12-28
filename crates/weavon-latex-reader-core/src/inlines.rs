@@ -2,6 +2,7 @@
 //! `pandoc-types` 1.23.1 (`Text.Pandoc.Builder`, BSD-3-Clause; see `NOTICE.md`).
 
 use weavon_ast::Inline;
+use weavon_core::shared::PushCold as _;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Inlines(pub Vec<Inline>);
@@ -50,11 +51,11 @@ impl Inlines {
         if let Some(Inline::Str(last)) = self.0.last_mut()
             && !last.is_empty()
         {
-            last.push(ch);
+            last.push_cold(ch);
             return;
         }
         let mut text = weavon_ast::Text::default();
-        text.push(ch);
+        text.push_cold(ch);
         self.0.push(Inline::Str(text));
     }
 

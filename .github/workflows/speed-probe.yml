@@ -51,8 +51,8 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
             exe_ext: ""
-            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-arm64-macOS.zip
-            pandoc_sha256: 58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304
+            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-arm64-macOS.zip
+            pandoc_sha256: 71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903
             pandoc_ext: zip
             hyperfine_url: https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-aarch64-apple-darwin.tar.gz
             hyperfine_sha256: 590b839cfea386b384ce0b42d16daf2910277cf30950656194bb3a5f20dea81e
@@ -62,8 +62,8 @@ jobs:
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             exe_ext: ""
-            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz
-            pandoc_sha256: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz
+            pandoc_sha256: b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac
             pandoc_ext: tar.gz
             hyperfine_url: https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-unknown-linux-gnu.tar.gz
             hyperfine_sha256: ae2beda2ac99c098427e4f755244552daf20e514422889cca6d44421e2d93c87
@@ -73,8 +73,8 @@ jobs:
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             exe_ext: ".exe"
-            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip
-            pandoc_sha256: 0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b
+            pandoc_url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip
+            pandoc_sha256: e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247
             pandoc_ext: zip
             hyperfine_url: https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip
             hyperfine_sha256: 3dec51acee1060908e67948838d6bc0a7aacde0774acebfa4afb220dcf0bc078
@@ -180,35 +180,17 @@ jobs:
 
       - name: Build the measured Weavon dist binary
         shell: bash
-        env:
-          WEAVON_ZOPFLI: "1"
         run: |
           set -euo pipefail
           if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
           to_native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
           cd weavon-src
-          flags=""
-          if [[ "$TARGET" == *-unknown-linux-* ]]; then
-            echo "WEAVON_DIST_LINK=1" >> "$GITHUB_ENV"
-            export WEAVON_DIST_LINK=1
-            host="$(rustc -vV | sed -n 's/^host: //p')"
-            gcc_ld="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
-            test -x "$gcc_ld/ld.lld" || { echo "missing bundled lld at $gcc_ld/ld.lld"; exit 1; }
-            flags="-C link-arg=-B$gcc_ld -C link-arg=-fuse-ld=lld"
-          elif [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
-            export MACOSX_DEPLOYMENT_TARGET=12.0
-            flags="-Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          elif [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            flags="-C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          flags="$flags --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=$(to_native "$(pwd)")=w"
+          build() { "$PY" -B tools/measure/dist_build.py build --target "$TARGET"; }
 
           if [ "$CANDIDATE" = "pgo" ]; then
             pgo_dir="$RUNNER_TEMP/pgo"
             mkdir -p "$pgo_dir"
-            RUSTFLAGS="$flags -Cprofile-generate=$(to_native "$pgo_dir")" \
-              cargo build --locked --profile dist --target "$TARGET" --target-dir "$RUNNER_TEMP/target-pgo-gen" -p weavon-cli --bin weavon
+            RUSTFLAGS="-Cprofile-generate=$(to_native "$pgo_dir")" CARGO_TARGET_DIR="$RUNNER_TEMP/target-pgo-gen" build
             (cd .. && "$PY" -B tools/bench/speed_probe.py train \
               --weavon "$(to_native "$RUNNER_TEMP/target-pgo-gen/$TARGET/dist/weavon${EXE_EXT}")" \
               --pandoc "$(to_native "$RUNNER_TEMP/bench-tools/bin/pandoc${EXE_EXT}")" \
@@ -216,14 +198,14 @@ jobs:
             host="$(rustc -vV | sed -n 's/^host: //p')"
             "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata${EXE_EXT}" merge \
               -o "$(to_native "$pgo_dir/merged.profdata")" "$(to_native "$pgo_dir")"
-            flags="$flags -Cprofile-use=$(to_native "$pgo_dir/merged.profdata")"
+            echo "PGO_RUSTFLAGS=-Cprofile-use=$(to_native "$pgo_dir/merged.profdata")" >> "$GITHUB_ENV"
+            export RUSTFLAGS="-Cprofile-use=$(to_native "$pgo_dir/merged.profdata")"
           elif [ "$CANDIDATE" != "base" ]; then
             echo "::error::unknown candidate $CANDIDATE"
             exit 1
           fi
 
-          echo "WEAVON_RUSTFLAGS=$flags" >> "$GITHUB_ENV"
-          RUSTFLAGS="$flags" cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
+          build
           "target/$TARGET/dist/weavon${EXE_EXT}" --version
 
       - name: Run the speed probe
@@ -267,12 +249,12 @@ jobs:
         shell: bash
         working-directory: weavon-src
         env:
-          WEAVON_ZOPFLI: "1"
           CARGO_PROFILE_DIST_DEBUG: "true"
           CARGO_PROFILE_DIST_STRIP: "false"
         run: |
           set -euo pipefail
-          RUSTFLAGS="${WEAVON_RUSTFLAGS//-C link-arg=\/DEBUG:NONE/}" cargo build --locked --profile dist --target "$TARGET" --target-dir "$RUNNER_TEMP/target-symbols" -p weavon-cli --bin weavon
+          if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
+          RUSTFLAGS="${PGO_RUSTFLAGS:-}" CARGO_TARGET_DIR="$RUNNER_TEMP/target-symbols" "$PY" -B tools/measure/dist_build.py build --target "$TARGET"
 
       - name: Allow perf events for samply on Linux
         if: inputs.profile && inputs.linux_perf_access && runner.os == 'Linux'

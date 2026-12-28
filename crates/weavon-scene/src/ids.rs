@@ -1,6 +1,7 @@
 //! Typed ids of the arenas of a scene.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+use weavon_ast::slicing::SliceExt as _;
 
 static NEXT_TAG: AtomicU32 = AtomicU32::new(1);
 
@@ -85,6 +86,23 @@ id!(
     ListDefId
 );
 
+id!(
+    /// A theme of a presentation.
+    ThemeId
+);
+id!(
+    /// A slide master.
+    SlideMasterId
+);
+id!(
+    /// A slide layout.
+    SlideLayoutId
+);
+id!(
+    /// A cell style of a workbook.
+    SheetStyleId
+);
+
 /// A node of the key mirror: the preorder index of a block or a meta value
 /// of the reader document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -124,7 +142,7 @@ impl<T> NonEmpty<T> {
 
     /// The first item.
     pub fn first(&self) -> &T {
-        &self.0[0]
+        self.0.at(0)
     }
 
     /// The last item.

@@ -300,7 +300,7 @@ fn readme_pandoc_setup_saves_an_old_pandoc_and_undo_puts_it_back() {
         fs::read_link(bin.join("pandoc")).unwrap(),
         Path::new("weavon")
     );
-    assert!(run("pandoc", &["--version"]).starts_with("pandoc 3.14\nWeavon "));
+    assert!(run("pandoc", &["--version"]).starts_with("pandoc 3.15\nWeavon "));
 
     run("weavon", &["setup", "pandoc", "--undo"]);
     assert_eq!(fs::read(bin.join("pandoc")).unwrap(), old);
@@ -966,8 +966,9 @@ fn unknown_compat_value_lists_pandoc_and_native_first() {
     let res = work.run(&["--compat=bogus"]);
     assert_eq!(res.code, 6, "{}", res.stderr);
     assert!(
-        res.stderr
-            .contains("The values are pandoc, native, weavon, pandoc-3.14 and pandoc-3.13."),
+        res.stderr.contains(
+            "The values are pandoc, native, weavon, pandoc-3.15, pandoc-3.14 and pandoc-3.13."
+        ),
         "{}",
         res.stderr
     );
@@ -1041,6 +1042,25 @@ fn build_adopts_legacy_v030_output_folders_once_and_protects_handwritten_files()
         fs::read_to_string(work.0.join("mixed/a.html")).unwrap(),
         "<h1>Hand Written</h1>\n"
     );
+}
+
+#[test]
+fn build_refuses_an_edited_output_when_the_record_is_lost() {
+    let work = Work::new("lost-record");
+    work.write("docs/a.md", "# A\n");
+    assert_eq!(build_docs(&work, &[]).code, 0);
+    fs::remove_file(work.0.join("dist/.weavon-generated")).unwrap();
+    work.write("dist/a.html", "edited\n");
+    let refused = build_docs(&work, &[]);
+    assert_eq!(refused.code, 6, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("no record that it wrote this file"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(read(&work, "dist/a.html"), "edited\n");
+    assert_eq!(build_docs(&work, &["--force"]).code, 0);
+    assert!(read(&work, "dist/a.html").contains(">A<"));
 }
 
 fn read(work: &Work, rel: &str) -> String {
@@ -1307,13 +1327,25 @@ fn build_keeps_outputs_of_parent_inputs_inside_the_output_folder() {
     assert!(!work.0.join("other/o.html").exists());
     assert!(!work.0.join("docs/a.html").exists());
 
-    // '-o' names one file; 'weavon build' says so instead of ignoring it.
-    let res = work.run_with(&["build", "../docs/a.md", "-o", "page.html"], None, |cmd| {
-        cmd.current_dir(work.0.join("p"));
-    });
-    assert_eq!(res.code, 6, "{}", res.stderr);
-    assert!(res.stderr.contains("'--output-dir DIR'"), "{}", res.stderr);
-    assert!(!work.0.join("p/page.html").exists());
+    // '-o' names one file, so it cannot go with a folder option or without an input.
+    for args in [
+        &["build", "-o", "page.html"][..],
+        &[
+            "build",
+            "../docs/a.md",
+            "-o",
+            "page.html",
+            "--output-dir",
+            "out",
+        ][..],
+    ] {
+        let res = work.run_with(args, None, |cmd| {
+            cmd.current_dir(work.0.join("p"));
+        });
+        assert_eq!(res.code, 6, "{}", res.stderr);
+        assert!(res.stderr.contains("'--output-dir DIR'"), "{}", res.stderr);
+        assert!(!work.0.join("p/page.html").exists());
+    }
 }
 
 #[test]
@@ -1535,4 +1567,45 @@ fn build_takes_over_the_pending_file_of_a_first_build_that_stopped_before_its_la
     assert_eq!(build_docs(&work, &["--force"]).code, 0);
     assert!(!work.0.join("dist/.weavon-generated.pending").exists());
     assert_eq!(build_docs(&work, &[]).code, 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_journal_and_record_match_the_bytes_of_each_batch_output() {
+    let work = Work::new("batch-hashes");
+    work.write("docs/a.md", "# A\n");
+    work.write("docs/b.md", "# B\n");
+    let stopped = work.run_with(
+        &["build", "docs", "--no-cache", "--emit-llms-txt", "-j", "2"],
+        None,
+        |cmd| {
+            cmd.env("WEAVON_TEST_STOP_BEFORE_RECORD", "1");
+        },
+    );
+    assert_eq!(stopped.code, 70, "{}", stopped.stderr);
+    let expected: Vec<_> = [
+        ("a.html", "../docs/a.md"),
+        ("b.html", "../docs/b.md"),
+        ("llms-full.txt", ""),
+        ("llms.txt", ""),
+    ]
+    .into_iter()
+    .map(|(name, source)| {
+        let bytes = fs::read(work.0.join("dist").join(name)).unwrap();
+        format!("{}\t{name}\t{source}", weavon::shared::sha256_hex(&bytes))
+    })
+    .collect();
+    let pending = read(&work, "dist/.weavon-generated.pending");
+    let mut written: Vec<_> = pending.lines().filter(|line| line.contains('\t')).collect();
+    written.sort_unstable();
+    let mut sorted = expected.clone();
+    sorted.sort_unstable();
+    assert_eq!(written, sorted);
+    let resumed = build_docs(&work, &["--emit-llms-txt", "-j", "1"]);
+    assert_eq!(resumed.code, 0, "{}", resumed.stderr);
+    assert_eq!(
+        read(&work, "dist/.weavon-generated"),
+        expected.join("\n") + "\n"
+    );
+    assert!(!work.0.join("dist/.weavon-generated.pending").exists());
 }

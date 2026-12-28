@@ -74,3 +74,44 @@ fn a_null_page_attribute_keeps_the_inherited_value() {
         assert_box(run(&page, "Hello").bbox, shown_box(INSET, 90, HELLO), &case);
     }
 }
+
+#[test]
+fn each_outermost_artifact_sequence_is_one_marked_content_span() {
+    let content = "BT /F1 10 Tf 100 600 Td (Body) Tj ET\n\
+                   /Artifact BMC q BT /F1 10 Tf 100 750 Td (Header) Tj ET Q EMC\n\
+                   /Artifact << /Type /Pagination >> BDC /Artifact BMC \
+                   BT /F1 10 Tf 100 20 Td (Footer) Tj ET EMC \
+                   BT /F1 10 Tf 300 20 Td (Folio) Tj ET EMC\n\
+                   /P << /MCID 0 >> BDC BT /F1 10 Tf 100 500 Td (Tagged) Tj ET EMC\n\
+                   /Artifact BMC EMC\n\
+                   /Artifact BMC BT /F1 10 Tf 500 20 Td (Open) Tj ET";
+    let page = only_page(&document(
+        "",
+        &[PageSource {
+            entries: "/MediaBox [0 0 612 792]",
+            content,
+        }],
+    ));
+    let text = |index: u32| match &page.items[index as usize] {
+        PageItem::GlyphRun(run) => run.text.as_str(),
+        item => panic!("item {index} is {item:?}"),
+    };
+    let spans: Vec<(&str, Vec<&str>)> = page
+        .marked_content
+        .iter()
+        .map(|span| {
+            (
+                span.tag.as_str(),
+                span.item_range.clone().map(text).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("Artifact", vec!["Header"]),
+            ("Artifact", vec!["Footer", "Folio"]),
+            ("Artifact", vec!["Open"]),
+        ]
+    );
+}

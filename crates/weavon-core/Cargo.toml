@@ -11,11 +11,12 @@ authors.workspace = true
 exclude = ["tests/", "tools/"]
 
 [dependencies]
+weavon-base = { workspace = true }
 weavon-data = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-layout = { workspace = true }
-weavon-scene = { workspace = true }
 weavon-templates = { workspace = true }
+memchr = { workspace = true }
 
 # The random bytes of `NativeHost` (ADR 45). `getrandom` needs a JavaScript host on `wasm32-unknown-unknown`.
 [target.'cfg(any(unix, windows))'.dependencies]
@@ -23,13 +24,12 @@ getrandom = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["fs", "mount", "signal", "time", "user"] }
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
 
 # The access control list of a file, for the rule of a trusted program.
 [target.'cfg(target_os = "macos")'.dependencies]
 exacl = { version = "0.13", default-features = false }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+weavon-alloc = { workspace = true }
 
 # The processor time of the process on Windows, through `GetProcessTimes`.
 [target.'cfg(windows)'.dependencies]

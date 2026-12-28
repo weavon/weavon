@@ -1,17 +1,17 @@
 //! The deterministic ZIP archive writer.
 
 use std::collections::HashSet;
-use std::io::{self, Write};
+use weavon_ast::slicing::CopyExt as _;
 
-use flate2::Compression;
-use flate2::write::DeflateEncoder;
 use weavon_core::shared::civil_date;
 
+use super::deflater::Deflater;
 use super::raw::RawEntry;
 use super::{
-    ArchiveError, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX, LOCAL_SIG,
-    SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_EXTRA_ID,
-    ZIP64_LOCATOR_SIG, crc32_bytes, put16, put32, put64, write_error,
+    ArchiveError, ArchiveLimits, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX,
+    LOCAL_SIG, SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG,
+    ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, excess_ratio, le_u32, put16,
+    put32, put64, write_error,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,37 +119,6 @@ fn deflate_bound(len: u64) -> u64 {
     len + (len >> 12) + (len >> 14) + (len >> 25) + 13
 }
 
-/// `Stoppable` checks `stop` on the output because a split of the input
-/// changes the deflated bytes.
-struct Stoppable<'a> {
-    out: &'a mut Vec<u8>,
-    stop: &'a mut dyn FnMut() -> bool,
-}
-
-impl Write for Stoppable<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if (self.stop)() {
-            return Err(io::Error::other("the caller stopped the entry"));
-        }
-        self.out.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-pub(super) fn deflate_into(
-    out: &mut Vec<u8>,
-    bytes: &[u8],
-    stop: &mut dyn FnMut() -> bool,
-) -> io::Result<()> {
-    let mut encoder = DeflateEncoder::new(Stoppable { out, stop }, Compression::default());
-    encoder.write_all(bytes)?;
-    encoder.finish().map(drop)
-}
-
 /// Deterministic ZIP archive writer supporting uncompressed `Stored` first
 /// entries (such as ODF/EPUB `mimetype`) and `Deflated` entries.
 pub struct ArchiveWriter {
@@ -157,7 +126,10 @@ pub struct ArchiveWriter {
     central: Vec<u8>,
     count: u64,
     names: HashSet<Vec<u8>>,
+    max_input: u64,
     remaining_input: u64,
+    max_ratio: Option<u64>,
+    deflater: Option<Deflater>,
 }
 
 impl Default for ArchiveWriter {
@@ -179,7 +151,17 @@ impl ArchiveWriter {
             central: Vec::new(),
             count: 0,
             names: HashSet::new(),
+            max_input: max,
             remaining_input: max,
+            max_ratio: None,
+            deflater: None,
+        }
+    }
+
+    pub(super) fn for_reader(limits: ArchiveLimits) -> Self {
+        Self {
+            max_ratio: limits.max_ratio,
+            ..Self::with_input_limit(limits.max_total)
         }
     }
 
@@ -272,14 +254,24 @@ impl ArchiveWriter {
     }
 
     fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {
-        let remaining = self
-            .remaining_input
-            .checked_sub(size)
-            .ok_or_else(|| write_error("ZIP input exceeds the uncompressed byte limit"))?;
+        if !weavon_core::is_relative_entry_name(name) {
+            return Err(write_error(weavon_ast::join_text!(
+                "unsafe ZIP entry name '",
+                String::from_utf8_lossy(name),
+                "': an entry name is a relative path with no .. segment and no backslash"
+            )));
+        }
+        let remaining =
+            self.remaining_input
+                .checked_sub(size)
+                .ok_or(ArchiveError::TotalTooLarge {
+                    limit: self.max_input,
+                })?;
         if self.names.contains(name) {
-            return Err(write_error(format!(
-                "duplicate ZIP entry name '{}'",
-                String::from_utf8_lossy(name)
+            return Err(write_error(weavon_ast::join_text!(
+                "duplicate ZIP entry name '",
+                String::from_utf8_lossy(name),
+                "'"
             )));
         }
         Ok(remaining)
@@ -318,12 +310,16 @@ impl ArchiveWriter {
             record.zip64_sizes = deflate_bound(uncompressed) >= SENTINEL32;
             record.local_header(name.as_bytes(), name_len, &mut self.out);
             let data_start = self.out.len();
-            if let Err(error) = deflate_into(&mut self.out, bytes, stop) {
+            let deflater = self.deflater.get_or_insert_with(Deflater::new);
+            if let Err(error) = deflater.append(&mut self.out, bytes, stop) {
                 self.out.truncate(start);
                 return Err(write_error(error.to_string()));
             }
             record.compressed = (self.out.len() - data_start) as u64;
-            if method == Method::Smallest && record.compressed >= uncompressed {
+            let above_max_ratio =
+                excess_ratio(self.max_ratio, uncompressed, record.compressed).is_some();
+            if above_max_ratio || (method == Method::Smallest && record.compressed >= uncompressed)
+            {
                 self.out.truncate(start);
                 record.method = STORED;
                 record.compressed = uncompressed;
@@ -332,7 +328,7 @@ impl ArchiveWriter {
                 let mut header = Vec::with_capacity(data_start - start);
                 record.local_header(name.as_bytes(), name_len, &mut header);
                 if let Some(slot) = self.out.get_mut(start..data_start) {
-                    slot.copy_from_slice(&header);
+                    slot.copy_all(&header);
                 }
             }
         }
@@ -361,7 +357,13 @@ impl ArchiveWriter {
             .ok()
             .filter(|&offset| offset != u32::MAX);
         let out = &mut self.out;
-        if count16.is_none() || size32.is_none() || offset32.is_none() {
+        // A ZIP64 locator has its place directly before the end record
+        // (APPNOTE.TXT 4.3.6). A copied comment there can look like one.
+        let ends_with_locator = out
+            .len()
+            .checked_sub(ZIP64_LOCATOR_LEN)
+            .is_some_and(|at| le_u32(out, at) == Some(ZIP64_LOCATOR_SIG));
+        if count16.is_none() || size32.is_none() || offset32.is_none() || ends_with_locator {
             let record = out.len() as u64;
             put32(out, ZIP64_EOCD_SIG);
             put64(out, (ZIP64_EOCD_LEN - 12) as u64);
@@ -409,5 +411,7 @@ fn unix_seconds_to_dos_datetime(unix_seconds: i64) -> (u16, u16) {
     (time, date)
 }
 
+#[cfg(kani)]
+mod proofs;
 #[cfg(test)]
 mod tests;

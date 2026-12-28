@@ -3,7 +3,7 @@
 //! One table holds the category of each code point in both versions, 4
 //! bytes for each run of code points with equal categories. Use the
 //! functions without a version suffix for Unicode 16.0.0. Use
-//! [`general_category_15_1`] where the output must agree with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
+//! [`general_category_15_1`] where the output must agree with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
 //! which uses the Unicode 15.1 tables of GHC.
 //!
 //! ```
@@ -19,52 +19,48 @@
 mod table;
 
 use std::sync::OnceLock;
-use table::{ASCII_CATS, RUN_COUNT, RUNS_COMPRESSED};
+use table::{ASCII_CATS, PACKED_RUNS, RUN_COUNT};
 
+/// Reads `PACKED_RUNS` in the format of `weavon-ast/tools/ucd_table.py`.
 fn decode_runs() -> Box<[u32]> {
     let mut out = Vec::with_capacity(RUN_COUNT);
-    let data = &RUNS_COMPRESSED;
-    let mut pos = 0usize;
-    let mut cp = 0u32;
-    while pos < data.len() {
-        let tag = data[pos];
-        pos += 1;
-        if tag >= 0xC0 {
-            let pairs = usize::from(tag & 0x3F);
-            for _ in 0..pairs {
-                cp += 1;
-                out.push(cp);
-                cp += 1;
-                out.push(cp | (1u32 << 21) | (1u32 << 26));
+    let mut data = PACKED_RUNS.iter().copied().map(u32::from);
+    let mut code = 0u32;
+    let mut push = |delta: u32, new: u32, old: u32| {
+        code += delta;
+        out.push(code | (new << 21) | (old << 26));
+    };
+    while let Some(tag) = data.next() {
+        let (new, mut old) = match tag {
+            0..150 => {
+                push(tag % 5 + 1, tag / 5, tag / 5);
+                continue;
             }
-        } else if tag < 0x60 {
-            let delta = u32::from((tag >> 5) + 1);
-            let cat = u32::from(tag & 0x1F);
-            cp += delta;
-            out.push(cp | (cat << 21) | (cat << 26));
-        } else {
-            let c16 = u32::from(tag & 0x1F);
-            let c15 = if tag < 0x80 {
-                c16
-            } else {
-                let b = u32::from(data[pos]);
-                pos += 1;
-                b
-            };
-            let mut delta = 0u32;
-            let mut shift = 0u32;
-            loop {
-                let b = data[pos];
-                pos += 1;
-                delta |= u32::from(b & 0x7F) << shift;
-                if (b & 0x80) == 0 {
-                    break;
+            150..180 => {
+                push(tag - 144, 29, 29);
+                continue;
+            }
+            180..210 => (tag - 180, tag - 180),
+            210..240 => (tag - 210, 0),
+            _ => {
+                for _ in 239..tag {
+                    push(1, 0, 0);
+                    push(1, 1, 1);
                 }
-                shift += 7;
+                continue;
             }
-            cp += delta;
-            out.push(cp | (c16 << 21) | (c15 << 26));
+        };
+        if tag >= 210 {
+            old = data.next().unwrap_or_default();
         }
+        let mut delta = 0;
+        for (shift, byte) in (0..21).step_by(7).zip(&mut data) {
+            delta |= (byte & 0x7F) << shift;
+            if byte < 0x80 {
+                break;
+            }
+        }
+        push(delta, new, old);
     }
     out.into_boxed_slice()
 }
@@ -300,7 +296,7 @@ pub fn general_category(c: char) -> GeneralCategory {
 }
 
 /// Returns the general category of `c` in Unicode 15.1.0, the version of
-/// the tables of GHC that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses.
+/// the tables of GHC that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses.
 pub fn general_category_15_1(c: char) -> GeneralCategory {
     if c.is_ascii() {
         return category(u32::from(ASCII_CATS[c as usize]));

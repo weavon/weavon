@@ -80,17 +80,17 @@ impl PackManifest {
         let invalid = PackError::InvalidManifest;
         let object = Object::new(root, "The manifest").map_err(invalid)?;
         let kind = object.str("kind").map_err(invalid)?;
-        let files = object
-            .array("files")
-            .map_err(invalid)?
-            .map(PackFileEntry::parse)
-            .collect::<Result<_, _>>()?;
+        let mut files = Vec::new();
+        for item in object.array("files").map_err(invalid)? {
+            files.push(PackFileEntry::parse(item)?);
+        }
         Ok(PackManifest {
             name: PackName::new(object.str("name").map_err(invalid)?)?,
             version: object.str("version").map_err(invalid)?.to_owned(),
             kind: PackKind::parse(kind).ok_or_else(|| {
-                invalid(format!(
-                    "The kind {kind:?} is not data, wasm or executable."
+                invalid(say!(
+                    "The kind {} is not data, wasm or executable.",
+                    display: crate::cold_text::Quoted(kind)
                 ))
             })?,
             key_id: object.str("key_id").map_err(invalid)?.to_owned(),
@@ -102,7 +102,9 @@ impl PackManifest {
         })
     }
 
-    pub(super) fn to_json(&self) -> String {
+    /// Returns the canonical JSON of the manifest, the bytes that
+    /// [`PackBuilder`](super::PackBuilder) signs.
+    pub fn to_json(&self) -> String {
         let mut fields = vec![
             ("name", Json::string(self.name.as_str())),
             ("version", Json::string(&self.version)),
@@ -119,10 +121,11 @@ impl PackManifest {
         out
     }
 
+    #[inline(never)]
     pub(super) fn check_metadata(&self) -> Result<(), PackError> {
         if self.version.is_empty() || self.key_id.is_empty() {
             return Err(PackError::InvalidManifest(
-                "The version and the key_id must not be empty.".to_owned(),
+                cold!("The version and the key_id must not be empty.").to_owned(),
             ));
         }
         match (self.kind, &self.target) {
@@ -137,13 +140,15 @@ impl PackManifest {
             check_licence(self.kind, file)?;
         }
         match first_repeat(self.files.iter().map(|file| file.path.as_str()).collect()) {
-            Some(path) => Err(PackError::InvalidManifest(format!(
-                "The path {path} occurs two times."
+            Some(path) => Err(PackError::InvalidManifest(say!(
+                "The path {} occurs two times.",
+                path
             ))),
             None => Ok(()),
         }
     }
 
+    #[inline(never)]
     pub(super) fn check_files_cover_payload_once(
         &self,
         payload_start: u64,
@@ -168,9 +173,10 @@ impl PackManifest {
                 });
             }
             if offset > cursor.0 {
-                return Err(PackError::InvalidManifest(format!(
-                    "The bytes from offset {} to offset {offset} belong to no file.",
-                    cursor.0
+                return Err(PackError::InvalidManifest(say!(
+                    "The bytes from offset {} to offset {} belong to no file.",
+                    display: cursor.0,
+                    offset
                 )));
             }
             cursor = (end, path);
@@ -178,9 +184,9 @@ impl PackManifest {
         if cursor.0 == pack_len {
             Ok(())
         } else {
-            Err(PackError::InvalidManifest(format!(
+            Err(PackError::InvalidManifest(say!(
                 "The bytes from offset {} to the end of the pack belong to no file.",
-                cursor.0
+                display: cursor.0
             )))
         }
     }

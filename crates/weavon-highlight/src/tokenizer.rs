@@ -1,6 +1,8 @@
 //! Thin wrappers around `weavon-highlight-core`'s hot tokenizer, supplying
 //! cold regex hooks from `crate::regex::COLD_HOOKS`.
 
+pub(crate) mod rule_index;
+pub(crate) mod static_prefix;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +18,7 @@ pub(crate) use crate::token::Token;
 pub use weavon_highlight_core::tokenizer::HighlightError;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::tokenizer::{
-    REGEX_STEPS_PER_BYTE, Tokenizer, lines, lookup_context, normalize,
+    EngineCheck, REGEX_STEPS_PER_BYTE, Tokenizer, lines, normalize,
 };
 
 /// Highlights `text` with `syntax`. `registry` supplies the contexts of
@@ -46,12 +48,19 @@ pub fn highlight(
     text: &str,
     max_depth: usize,
 ) -> Result<Vec<SourceLine>, String> {
-    weavon_highlight_core::tokenizer::highlight(registry, COLD_HOOKS, syntax, text, max_depth)
+    weavon_highlight_core::tokenizer::highlight(
+        registry.as_lookup(),
+        COLD_HOOKS,
+        syntax,
+        text,
+        max_depth,
+    )
 }
 
 /// Highlights `text` as [`highlight`] does, and stops when `deadline`
 /// passes. The highlighter checks the deadline before the first line and
-/// then each 64 lines. `None` is no deadline.
+/// then after each part of the work, also in a long line. `None` is no
+/// deadline.
 ///
 /// ```
 /// use std::time::Instant;
@@ -77,7 +86,12 @@ pub fn highlight_with_deadline(
     deadline: Option<Instant>,
 ) -> Result<Vec<SourceLine>, HighlightError> {
     weavon_highlight_core::tokenizer::highlight_with_deadline(
-        registry, COLD_HOOKS, syntax, text, max_depth, deadline,
+        registry.as_lookup(),
+        COLD_HOOKS,
+        syntax,
+        text,
+        max_depth,
+        deadline,
     )
 }
 
@@ -91,7 +105,8 @@ impl<'s> SliceSession<'s> {
     #[inline]
     pub fn new(registry: &'s Registry) -> Self {
         Self(weavon_highlight_core::SliceSessionCore::new(
-            registry, COLD_HOOKS,
+            registry.as_lookup(),
+            COLD_HOOKS,
         ))
     }
 
@@ -149,7 +164,12 @@ pub fn tokenize_slices<'text>(
     emit: impl FnMut(usize, TokenType, &'text str),
 ) -> Result<(), String> {
     weavon_highlight_core::tokenizer::tokenize_slices(
-        registry, COLD_HOOKS, syntax, text, max_depth, emit,
+        registry.as_lookup(),
+        COLD_HOOKS,
+        syntax,
+        text,
+        max_depth,
+        emit,
     )
 }
 

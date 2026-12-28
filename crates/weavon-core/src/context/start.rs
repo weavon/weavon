@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use weavon_ast::Text;
 
+use crate::byte_source::ByteSource;
 use crate::error::Result;
 use crate::logging::LogMessage;
 
@@ -124,11 +125,11 @@ pub fn find_on_absolute_path<H: Host + ?Sized>(
         .split(separator)
         .filter(|dir| !dir.is_empty() && std::path::Path::new(dir).is_absolute())
         .find_map(|dir| {
-            let file = format!("{dir}/{name}");
+            let file = weavon_ast::join_text!(dir, "/", name);
             if host.file_exists(&file) {
                 return Some(file);
             }
-            let exe = format!("{file}.exe");
+            let exe = weavon_ast::join_text!(file, ".exe");
             (cfg!(windows) && host.file_exists(&exe)).then_some(exe)
         })
 }
@@ -171,6 +172,10 @@ impl Host for GuardedHost {
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         self.host.read_regular_file(path, max_bytes)
+    }
+
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        self.host.open_regular_file(path, max_bytes)
     }
 
     fn file_exists(&mut self, path: &str) -> bool {

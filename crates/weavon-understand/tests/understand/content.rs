@@ -167,6 +167,23 @@ fn a_monospace_word_inside_prose_is_inline_code() {
 }
 
 #[test]
+fn the_code_font_of_weavon_pdfs_is_a_monospace_font() {
+    let mut page = page(1);
+    text(
+        &mut page,
+        "ABCDEF+Cousine-Regular",
+        10.0,
+        72.0,
+        100.0,
+        "x = 1",
+    );
+
+    let understood = understand(&page, None);
+
+    assert_eq!(understood.blocks[0].source.kind, BlockKind::CodeBlock);
+}
+
+#[test]
 fn a_line_too_wide_for_an_f32_box_is_an_error() {
     let mut page = page(1);
     for (x0, x1, word) in [(-3e38, 0.0, "left"), (0.0, 3e38, "right")] {

@@ -1,9 +1,11 @@
 //! Tests: the ported `doctemplates` tests and the oracle cases.
 
 use std::collections::BTreeMap;
+use weavon_ast::OrderedMap;
 
+use crate::Doc;
 use serde_json::Value;
-use weavon_layout::{Doc, hsep, literal};
+use weavon_layout::{hsep, literal};
 
 use super::*;
 
@@ -57,7 +59,7 @@ fn json_val_with(v: &Value, lua: bool) -> Val {
         Value::Array(xs) if lua && xs.is_empty() => Val::Map(Context::default()),
         Value::Array(xs) => Val::List(xs.iter().map(|x| json_val_with(x, lua)).collect()),
         Value::Object(m) => match m.get("@words") {
-            Some(Value::String(words)) => Val::Simple(hsep(words.split_whitespace().map(literal))),
+            Some(Value::String(words)) => Val::from(hsep(words.split_whitespace().map(literal))),
             _ => Val::Map(Context(
                 m.iter()
                     .map(|(k, x)| (k.clone(), json_val_with(x, lua)))
@@ -361,11 +363,11 @@ fn meta_conversion() {
         "l",
         MetaValue::MetaList(vec![MetaValue::MetaInlines(vec![Inline::Str("x".into())])]),
     );
-    let mut nested = BTreeMap::new();
+    let mut nested = OrderedMap::new();
     nested.insert("k".into(), MetaValue::MetaBlocks(Vec::new()));
     meta.insert("m", MetaValue::MetaMap(nested));
     let mut inlines = |xs: &[Inline]| -> Doc {
-        literal(
+        Doc::literal(
             xs.iter()
                 .map(|x| match x {
                     Inline::Str(s) => s.as_str(),
@@ -376,7 +378,7 @@ fn meta_conversion() {
                 .collect::<String>(),
         )
     };
-    let mut blocks = |_: &[weavon_ast::Block]| literal("BLOCKS");
+    let mut blocks = |_: &[weavon_ast::Block]| Doc::literal("BLOCKS");
     let ctx = Context::from_meta(&meta, &mut blocks, &mut inlines);
     let t = compile("$s$|$b$|$l$|$m.k$").unwrap_or_default();
     assert_eq!(t.render(&ctx).render(None), "a_b~c|true|x|BLOCKS");
@@ -459,11 +461,7 @@ fn default_depth_fits_a_small_stack() {
 fn excess_depth_gives_too_deep_on_a_small_stack() {
     on_small_stack(|| {
         for depth in [128, 10_000, 100_000] {
-            for (open, close) in [
-                ("$if(x)$", "$endif$"),
-                ("$for(x)$", "$endfor$"),
-                ("$^$", ""),
-            ] {
+            for (open, close) in [("$if(x)$", "$endif$"), ("$for(x)$", "$endfor$")] {
                 let source = nested(open, close, depth);
                 assert_eq!(
                     compile(&source),
@@ -471,6 +469,10 @@ fn excess_depth_gives_too_deep_on_a_small_stack() {
                     "{open} {depth}"
                 );
             }
+        }
+        for depth in [1_001, 10_000, 100_000] {
+            let source = nested("$^$", "", depth);
+            assert_eq!(compile(&source), Err(CompileError::TooDeep), "$^$ {depth}");
         }
         for depth in [10_000, 100_000] {
             let cases = [
@@ -496,6 +498,43 @@ fn excess_depth_gives_too_deep_on_a_small_stack() {
             compile_with("main.txt", "$p()$", &partials),
             Err(CompileError::TooDeep)
         );
+    });
+}
+
+/// A `$^$` takes the rest of the template, so a template with a `$^$` on
+/// each of 500 lines nests 500 templates (I-TPL-03). The expected texts are
+/// the output of the oracle.
+#[test]
+fn a_chain_of_500_nested_lines_renders_like_pandoc_on_a_small_stack() {
+    on_small_stack(|| {
+        let mut ctx = Context::new();
+        ctx.insert("x", "yes");
+        ctx.insert("ml", "a\nb");
+        let lines = |line: &dyn Fn(&str) -> String| {
+            (0..500).map(|k| line(&" ".repeat(k))).collect::<String>()
+        };
+        let blank_lines = lines(&|_| "a\nb\n\n".into());
+        let cases = [
+            (lines(&|_| "$^$$x$\n".into()), lines(&|_| "yes\n".into())),
+            (
+                lines(&|pad| format!("{pad}$^$$ml$\n")),
+                lines(&|pad| format!("{pad}a\n{pad}b\n")),
+            ),
+            (
+                lines(&|pad| format!("{pad}- $^$$ml$\n")),
+                lines(&|pad| format!("{pad}- a\n{pad}  b\n")),
+            ),
+            (
+                lines(&|_| "$^$$ml$\n\n".into()),
+                blank_lines[..blank_lines.len() - 1].to_owned(),
+            ),
+        ];
+        for (source, expected) in cases {
+            let template = compile_with("main.txt", &source, &BTreeMap::new());
+            let out = template.map(|t| t.render(&ctx).render(Some(72)));
+            assert!(out == Ok(expected), "{:?}", &source[..20]);
+        }
+        assert!(compile(&nested("$^$", "", 1_000)).is_ok());
     });
 }
 
@@ -1014,6 +1053,46 @@ fn errors_after_pipes_and_partials() {
     );
 }
 
+#[test]
+fn a_syntax_error_loads_each_partial_once() {
+    let mut texts = vec!["$x", "(a)", "(b)", "(a)"];
+    let mut loads = Vec::new();
+    let result = Template::compile("main.txt", "$p()$$q()$$p()$$p()$", DEPTH, &mut |path| {
+        loads.push(path.to_owned());
+        texts.pop().map(str::to_owned).ok_or("no more texts")
+    });
+    assert_eq!(
+        result,
+        Err(CompileError::Syntax(
+            "\"p.txt\" (line 1, column 3):\nunexpected end of input\nexpecting \".\", \"/\", \"(\", \":\", \"[\" or \"$\""
+                .to_owned()
+        ))
+    );
+    assert_eq!(loads, ["p.txt", "q.txt", "p.txt", "p.txt"]);
+}
+
+/// Pandoc uses the full width. Weavon stops at 100,000 columns (I-TPL-02).
+#[test]
+fn a_block_pipe_is_at_most_100_000_columns_wide() {
+    let mut ctx = Context::new();
+    ctx.insert("x", "a");
+    for (width, expected) in [
+        ("99999", 99_999),
+        ("100000", 100_000),
+        ("100001", 100_000),
+        ("9223372036854775807", 100_000),
+    ] {
+        let right = render(&format!("$x/right {width}$"), &ctx, None);
+        assert_eq!(right.len(), expected, "right {width}");
+        assert!(right.trim_start() == "a", "right {width}");
+        for align in ["left", "center"] {
+            let source = format!("$x/{align} {width} \"\" \"|\"$");
+            let out = render(&source, &ctx, None);
+            assert_eq!(out.len(), expected + 1, "{align} {width}");
+        }
+    }
+}
+
 const REPEATED: [&str; 16] = [
     "$x$",
     "${x}",
@@ -1120,14 +1199,14 @@ fn a_split_around_the_body_renders_as_the_whole_for_any_metadata()
         for title in titles {
             let mut fields = Context::new();
             fields.insert("title", literal(title));
-            fields.insert("list", Val::List(vec![Val::Simple(literal(title))]));
+            fields.insert("list", Val::List(vec![Val::text(title)]));
             let mut whole = fields.clone();
             whole.insert("body", body.clone());
             let expected = template.render(&whole).render(None);
             if let Some((before, after)) =
                 template.render_around(&mut fields, "body", 1 << 20, None)
             {
-                let joined = (before + body.clone() + after).render(None);
+                let joined = (before.0 + body.clone() + after.0).render(None);
                 assert_eq!(joined, expected, "{source} with title {title:?}");
             }
         }
@@ -1162,7 +1241,7 @@ fn a_split_around_a_piped_body_renders_as_the_whole() -> Result<(), CompileError
         whole.insert("body", body.clone());
         let expected = template.render(&whole).render(Some(20));
         if let Some((before, after)) = template.render_around(&mut fields, "body", 1 << 20, None) {
-            let joined = (before + body.clone() + after).render(Some(20));
+            let joined = (before.0 + body.clone() + after.0).render(Some(20));
             if joined != expected {
                 wrong.push(format!("{source:?}: {joined:?} != {expected:?}"));
             }

@@ -1,0 +1,1104 @@
+[[case]]
+id = "rst-metadata-order"
+cmd = ["-f", "rst", "-t", "native", "-s"]
+input = '''
+Title
+=====
+Sub
+---
+
+:zz: 1
+:author: A B; C
+:aa: 2
+:title: Other
+:zz: 3
+:subtitle: S
+:date: D
+:address: x
+          y
+'''
+
+[[case]]
+id = "rst-authors-list"
+cmd = ["-f", "rst", "-t", "native", "-s"]
+input = '''
+T
+=
+
+:authors: - A
+          - B; C
+:version: 1
+'''
+
+[[case]]
+id = "org-metadata-order"
+cmd = ["-f", "org", "-t", "native", "-s"]
+input = '''
+:PROPERTIES:
+:b: 1
+:title: Q
+:a: 2
+:END:
+#+title: T
+#+author: A
+#+title: U
+#+keywords: k
+#+subtitle: s
+#+foo: 1
+#+author: B
+
+x
+'''
+
+[[case]]
+id = "typst-document-empty-title"
+cmd = ["-f", "typst", "-t", "json", "-s"]
+input = '''
+#set document(title: none, author: (), keywords: ())
+x
+'''
+
+[[case]]
+id = "typst-document-date-auto"
+cmd = ["-f", "typst", "-t", "native", "-s"]
+input = '''
+#set document(date: auto)
+x
+'''
+
+[[case]]
+id = "typst-document-empty-text"
+cmd = ["-f", "typst", "-t", "json", "-s"]
+input = '''
+#set document(author: "", keywords: "k", title: "")
+x
+'''
+
+[[case]]
+id = "typst-document-two-rules"
+cmd = ["-f", "typst", "-t", "native", "-s"]
+input = '''
+#set document(author: "a", title: "t")
+#set document(author: "b")
+x
+'''
+
+[[case]]
+id = "t2t-settings-order"
+cmd = ["-f", "t2t", "-t", "native", "-s"]
+input = '''
+T
+A
+D
+%!zz: 1
+%!a: 2
+%!zz: 3
+%!title: Q
+
+x
+'''
+
+[[case]]
+id = "t2t-settings-names"
+cmd = ["-f", "t2t", "-t", "native", "-s"]
+input = '''
+T
+
+
+%!Title:XyZ
+%!encoding: UTF-8
+%!style : A.css
+
+x
+'''
+
+[[case]]
+id = "docbook-copyright"
+cmd = ["-f", "docbook", "-t", "native", "-s"]
+input = '''
+<article><info><title>t</title><copyright><year>2001</year><year>2002</year><holder>A B</holder><holder>C</holder></copyright></info><para>x</para></article>
+'''
+
+[[case]]
+id = "docbook-index-terms"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<article xmlns="http://docbook.org/ns/docbook"><para>x<indexterm role="r" significance="preferred" class="singular" startref="q"><primary>a <emphasis>b</emphasis></primary><secondary>s</secondary><tertiary>t</tertiary><see>u</see><seealso>v</seealso></indexterm> y<indexterm><primary>k</primary></indexterm></para></article>
+'''
+
+[[case]]
+id = "docbook-index-terms-without-namespace"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<article><para>x<indexterm role="r"><primary>a</primary><see>u</see></indexterm> y</para></article>
+'''
+
+[[case]]
+id = "xml-undeclared-entity-with-dtd"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<!DOCTYPE article SYSTEM "x.dtd">
+<article><title>&t;</title><para>x &foo; y</para></article>
+'''
+
+[[case]]
+id = "xml-undeclared-entity-in-attribute-with-dtd"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<!DOCTYPE article SYSTEM "x.dtd">
+<article><para id="&foo;">x</para></article>
+'''
+
+[[case]]
+id = "xml-undeclared-entity"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<article>
+<para>x &foo; y</para>
+</article>
+'''
+
+[[case]]
+id = "xml-external-entity"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<!DOCTYPE article [
+<!ENTITY a SYSTEM "f">
+]>
+<article><para>x &a; y</para></article>
+'''
+
+[[case]]
+id = "xml-parameter-entity-reference"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<!DOCTYPE article [<!ENTITY % p "">%p;]>
+<article><para>x &foo; y</para></article>
+'''
+
+[[case]]
+id = "mediawiki-empty-table"
+cmd = ["-f", "mediawiki", "-t", "native"]
+input = '''
+{|
+|}
+
+x
+'''
+
+[[case]]
+id = "mediawiki-stray-closing-tag-in-cell"
+cmd = ["-f", "mediawiki", "-t", "native"]
+input = """
+{|
+|a</ref> y
+|z
+|-
+|b</nowiki> '''c'''
+more
+|z
+|}
+"""
+
+[[case]]
+id = "mediawiki-unclosed-code"
+cmd = ["-f", "mediawiki", "-t", "native"]
+input = """
+a <code>b '''c''' d
+
+e <tt>f
+
+<code/> g
+"""
+
+[[case]]
+id = "mediawiki-parameter-cell"
+cmd = ["-f", "mediawiki", "-t", "native"]
+input = '''
+{|
+| {{{x}}}
+| {{y}}
+| {{{x|d}}} z
+|}
+'''
+
+[[case]]
+id = "mediawiki-attribute-without-second-pipe"
+cmd = ["-f", "mediawiki", "-t", "native"]
+input = '''
+{|
+|a
+| rowspan="2" |b
+|}
+'''
+
+[[case]]
+id = "mdoc-nested-enclosures"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Sh A
+.Pq Sq a ,
+.Pq Sq a .
+.Dq Fl a ,
+.Dq Fl a , b ,
+.Pq Ql a , Ql b , and Ql c .
+.Pq Ar a , Ar b .
+.Sq a ;
+'''
+
+[[case]]
+id = "mdoc-spacing-mode"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Sh A
+.Ql Ar a ,
+.Ql Sq a ,
+.Op Nm a ,
+.Op Pa a , b ,
+.Op a Ar b ,
+.Op a Sq b ,
+'''
+
+[[case]]
+id = "mdoc-spacing-mode-in-list"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Sh A
+.Sm off
+.Ar a
+b
+.Ar c
+.Sm on
+d
+.Ar e
+.Bl -tag -width x
+.Sm off
+.It Xo
+a
+.Ar b
+c
+.Xc
+.Sm on
+x
+.Ar y
+z
+.El
+'''
+
+[[case]]
+id = "mdoc-reference-fields"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Sh A
+.Rs
+.%V v
+.%U u
+.%T t
+.%R r
+.%Q q
+.%P p
+.%O o
+.%N n
+.%J j
+.%I i
+.%D d
+.%C c
+.%B b
+.%A a
+.Re
+'''
+
+[[case]]
+id = "mdoc-quoted-literal"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Sh A
+.Op Op a ,
+.Op Op Ar a ,
+.Op Op Ar a , b ,
+.Op No a ,
+.Op Em a ,
+.Op Xr a 1 ,
+'''
+
+[[case]]
+id = "mdoc-argument-words"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Sh A
+x
+.Ar aa bb cc
+y
+.Fl a b , c
+z
+.Cm aa Ns bb , cc | dd .
+y
+.Ev E F ;
+.Pa /a /b
+z
+'''
+
+[[case]]
+id = "mathml-variant-of-identifier"
+cmd = ["-f", "html", "-t", "latex", "--wrap=none"]
+input = '''
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">∞</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi mathvariant="normal">α</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi mathvariant="normal">a</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi mathvariant="normal">∞</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">Γ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">α</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">1</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">∞</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">∂</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">ℏ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="italic">∞</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>-</mo><mi mathvariant="normal">∞</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo mathvariant="normal">∞</mo></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">∅</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">+</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">…</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">⊤</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">Ω</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">∇</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">ℵ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">π</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">αβ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">a1</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">sin</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">12</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">a b</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal"></mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal"> </mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">%</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">é</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">漢</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">ℕ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn mathvariant="normal">1</mn></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn mathvariant="normal">12</mn></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mtext mathvariant="normal">a</mtext></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><ms mathvariant="normal">a</ms></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo mathvariant="normal">a</mo></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo mathvariant="normal">+</mo></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow mathvariant="normal"><mi>a</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi mathvariant="normal">α</mi><mo>^</mo></mover></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi mathvariant="normal">e</mi><mi>x</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">d</mi><mi>x</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="double-struck">R</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="script">R</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="fraktur">R</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="sans-serif">R</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="monospace">R</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold-italic">R</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">1</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="italic">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="italic">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="sans-serif">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="double-struck">ℕ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">𝐀</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">α</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold-fraktur">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold-script">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold-sans-serif">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="sans-serif-italic">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="sans-serif-bold-italic">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="foo">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="initial">a</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">d</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>f</mi><mi mathvariant="normal">d</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">a</mi><mo>(</mo><mi>b</mi><mo>)</mo></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">ℝ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">ℝ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="italic">ℝ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold">𝑎</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="double-struck">𝐀</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="foo">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="bold-script">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="sans-serif-italic">ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="bold">𝐀𝐁</mi><mi mathvariant="bold">𝐀b</mi><mi mathvariant="italic">𝐴</mi><mi mathvariant="italic">𝐴𝐵</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal"></mi><mi>x</mi></mrow></semantics></math></p>
+'''
+
+[[case]]
+id = "mathml-variant-of-style"
+cmd = ["-f", "html", "-t", "latex", "--wrap=none"]
+input = '''
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi>∞</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi>a</mi><mi>b</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi>ab</mi><mo>+</mo><mn>1</mn></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mfrac><mi>a</mi><mi>b</mi></mfrac></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi mathvariant="normal">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi mathvariant="bold">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mo>∞</mo></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi>a</mi><mn>1</mn></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="italic"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="double-struck"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi mathvariant="normal">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi>sin</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="foo"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mtext>a</mtext></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mstyle mathvariant="normal"><mi>a</mi></mstyle></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle displaystyle="true"><mi>a</mi><mi>b</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi mathvariant="italic">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mstyle mathvariant="normal"><mi>a</mi></mstyle></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mstyle mathvariant="normal"><mi>a</mi></mstyle></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi mathvariant="normal">a</mi><mi>b</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mrow><mi mathvariant="normal">a</mi><mi>b</mi></mrow></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mfrac><mi mathvariant="normal">a</mi><mi>b</mi></mfrac></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi mathvariant="bold">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="italic"><mi mathvariant="normal">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="script"><mi mathvariant="normal">α</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle><mi mathvariant="normal">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold-italic"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="sans-serif"><mi>a</mi><mo>+</mo><mi>b</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="monospace"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="fraktur"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold-fraktur"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold-script"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold-sans-serif"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="sans-serif-italic"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="sans-serif-bold-italic"><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi>a</mi></mstyle><mo>+</mo></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mstyle mathvariant="bold"><mi>a</mi></mstyle><mo>+</mo><mi>b</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mstyle mathvariant="bold"><mi>a</mi></mstyle><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mstyle mathvariant="normal"><mi>a</mi><mi>b</mi></mstyle><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mi>ℝ</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi>𝐀</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="italic"><mi mathvariant="italic">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="script"><mi mathvariant="script">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi mathvariant="italic">a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mstyle mathvariant="bold"><mi>a</mi><mi>b</mi></mstyle></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mstyle mathvariant="normal"><mi>a</mi><mi>b</mi></mstyle></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="bold"><mrow><mstyle mathvariant="normal"><mi>a</mi></mstyle></mrow></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mstyle mathvariant="normal"><mi>a</mi></mstyle><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mstyle mathvariant="normal"><mi>a</mi></mstyle><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>+</mo><mstyle mathvariant="normal"><mo>+</mo></mstyle><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle mathvariant="normal"><mi>a</mi></mstyle><mi>x</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mstyle mathvariant="normal"></mstyle><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mstyle mathvariant="normal"><mi>a</mi></mstyle><mo>^</mo></mover></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mstyle mathvariant="normal"><mi>a</mi></mstyle><mstyle mathvariant="bold"><mi>a</mi><mi>b</mi></mstyle></mfrac></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>(</mo><mstyle mathvariant="normal"><mi>a</mi><mo>)</mo></mstyle></mrow></semantics></math></p>
+'''
+
+[[case]]
+id = "mathml-mathematical-alphabets"
+cmd = ["-f", "html", "-t", "latex", "--wrap=none"]
+input = '''
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mo>∫</mo><mrow><mo>-</mo><mi>∞</mi></mrow><mi>∞</mi></msubsup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mo>∫</mo><mrow><mo>-</mo><mo>∞</mo></mrow><mo>∞</mo></msubsup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>∞</mi></munderover></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mo>∞</mo></munderover></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mn>∞</mn></munderover></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>∞</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>∞</mo></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>∞</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>α</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mo>α</mo></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>ℕ</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mo>*</mo></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mo>+</mo></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>Γ</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>Γ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>x</mi><mi>sin</mi></msub></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>∅</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℕ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ab</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>é</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>ℝ</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ℝ</mi><mi>ℝ</mi></msub></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mi>ℝ</mi><mi>x</mi></mfrac></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mi>ℝ</mi></msqrt></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝐀</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>𝐀</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝒜</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mi>𝒜</mi></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle><mi>a</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mstyle displaystyle="true"><mi>a</mi><mi>b</mi></mstyle></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝑥</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝔸</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝟏</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝖺</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝚊</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝔄</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℎ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝐀𝐁</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>𝟏</mn></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>𝐀</mo></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℂ</mi><mi>ℤ</mi><mi>ℚ</mi><mi>ℙ</mi><mi>ℍ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝒂</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝓐</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝘢</mi><mi>𝙖</mi><mi>𝗮</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℭ</mi><mi>ℌ</mi><mi>ℑ</mi><mi>ℜ</mi><mi>ℨ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝐚</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>a𝐀b</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝐚𝐛𝐜</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>𝟏𝟐</mn></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mtext>𝐀</mtext></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ı</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝕬</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝟎</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝟘</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝟢</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝟬</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝟶</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℯ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℊ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℴ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℓ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℵ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ℏ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝓪</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝒶</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝕒</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝖆</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝗔</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝘈</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝘼</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝙰</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝐴</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝑨</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ⅅ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ⅆ</mi></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℝ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℝ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝔸</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝔸</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝕒</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝕒</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝔞</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝔞</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝔄</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝔄</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝒜</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝒜</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℬ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℬ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝒶</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝒶</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℯ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℯ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝐀</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝐀</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝐚</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝐚</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝐴</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝐴</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝑎</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝑎</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝑨</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝑨</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝓐</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝓐</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝕬</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝕬</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝖠</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝖠</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝗔</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝗔</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝘈</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝘈</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝘼</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝘼</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝙰</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝙰</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝟎</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝟎</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝟘</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝟘</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℎ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℎ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℑ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℑ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℜ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℜ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℭ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ℭ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ⅅ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ⅅ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ⅆ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ⅆ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ⅇ</mi><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ⅇ</mi><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝐀𝐁</mi><mo>𝐀</mo><mn>𝟏</mn><mi>x</mi></mrow></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>𝟏</mn><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mo>𝐀</mo><mn>2</mn></msup></semantics></math></p>
+<p>x<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>𝐀𝐁</mi><mn>2</mn></msup></semantics></math></p>
+'''
+
+[[case]]
+id = "typst-shorthand-before-parenthesis"
+cmd = ["-f", "typst", "-t", "latex"]
+input = '''
+$-(a)/2$
+
+$a-(b)/c$
+
+$e^(-(x^2)/2)$
+
+$x -(b) c$
+
+$a <=(b)/c$
+
+$-(a)^2/b$
+
+$*(b)/c$
+
+$a/-(b)$
+
+$x +(b)/c$
+
+$-a/b$
+'''
+
+[[case]]
+id = "rtf-numbering-group-replaces-list-table"
+cmd = ["-f", "rtf", "-t", "json"]
+input = '''
+{\rtf1\ansi
+{\*\listtable{\list{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}\listid1}{\list{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}\listid2}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}{\listoverride\listid2\listoverridecount0\ls2}}
+\pard{\*\pn\pnlvlblt\ls1}\ls1 {\listtext x\tab}a\par
+\pard{\*\pn\pnlvlblt\ls1}\ls1 {\listtext x\tab}b\par
+}
+'''
+
+[[case]]
+id = "rtf-numbering-group-of-other-level"
+cmd = ["-f", "rtf", "-t", "native"]
+input = '''
+{\rtf1\ansi
+{\*\listtable{\list{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}\listid1}{\list{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}\listid2}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}{\listoverride\listid2\listoverridecount0\ls2}}
+\pard{\*\pn\pnlvlblt\ls1\ilvl1}\ls1\ilvl0 {\listtext x\tab}a\par
+\pard{\*\pn\pnlvlblt\ls1\ilvl1}\ls1\ilvl0 {\listtext x\tab}b\par
+}
+'''
+
+[[case]]
+id = "rtf-last-numbering-group-sets-list"
+cmd = ["-f", "rtf", "-t", "native"]
+input = '''
+{\rtf1\ansi
+\pard{\*\pn\pnlvlblt\ls1}\ls1 {\listtext x\tab}a\par
+\pard{\*\pn\pnlvlbody\pndec\pnstart5\ls1}\ls1 {\listtext x\tab}b\par
+}
+'''
+
+[[case]]
+id = "rtf-numbering-groups-for-two-levels"
+cmd = ["-f", "rtf", "-t", "json"]
+input = '''
+{\rtf1\ansi
+{\*\pn\pnucrm\ls1}{\*\pn\pndec\ls1\ilvl1}
+\pard\ls1\ilvl0 {\listtext x\tab}a\par
+\pard\ls1\ilvl0 {\listtext x\tab}b\par
+\pard\ls1\ilvl1 {\listtext x\tab}c\par
+}
+'''
+
+[[case]]
+id = "rtf-list-override-before-list-table"
+cmd = ["-f", "rtf", "-t", "native"]
+input = '''
+{\rtf1\ansi
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}{\listoverride\listid2\listoverridecount0\ls2}}
+{\*\listtable{\list{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}\listid1}{\list{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}\listid2}}
+\pard\ls1 {\listtext x\tab}a\par
+\pard\ls1 {\listtext x\tab}b\par
+}
+'''
+
+[[case]]
+id = "rtf-list-of-paragraph-style"
+cmd = ["-f", "rtf", "-t", "json"]
+input = '''
+{\rtf1\ansi
+{\stylesheet{\ql N;}{\s1\ls1 L;}{\s2\sbasedon1 M;}{\s3\ls2\ilvl1 K;}}
+{\*\listtable{\list{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}\listid1}{\list{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}\listid2}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}{\listoverride\listid2\listoverridecount0\ls2}}
+\pard\s2 {\listtext x\tab}a\par
+\pard\s2 {\listtext x\tab}b\par
+\pard x\par
+\pard\s3 {\listtext x\tab}c\par
+}
+'''
+
+[[case]]
+id = "rtf-list-level-without-number-format"
+cmd = ["-f", "rtf", "-t", "json"]
+input = '''
+{\rtf1\ansi
+{\*\listtable{\list{\listlevel\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}\listid1}{\list{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}{\listlevel\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}\listid2}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}{\listoverride\listid2\listoverridecount0\ls2}}
+\pard\ls1 {\listtext x\tab}a\par
+\pard\ls1 {\listtext x\tab}b\par
+}
+'''
+
+[[case]]
+id = "rtf-list-start-override"
+cmd = ["-f", "rtf", "-t", "native"]
+input = '''
+{\rtf1\ansi
+{\*\listtable{\list{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}\listid1}{\list{\listlevel\levelnfc23\leveljc0\levelstartat1{\leveltext\'01\u8226 ?;}{\levelnumbers;}\fi-360\li720}{\listlevel\levelnfc0\leveljc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\fi-360\li720}\listid2}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount1{\lfolevel\listoverridestartat\levelstartat3}\ls1}{\listoverride\listid2\listoverridecount0\ls2}}
+\pard\ls1 {\listtext x\tab}a\par
+\pard\ls1 {\listtext x\tab}b\par
+}
+'''
+
+[[case]]
+id = "ipynb-terminal-colours"
+cmd = ["-f", "ipynb", "-t", "native"]
+input = '''
+{"cells":[{"cell_type":"code","execution_count":1,"metadata":{},"source":["1"],"outputs":[{"output_type":"error","ename":"E","evalue":"v","traceback":["\u001b[0;31mE\u001b[0m: \u001b[1;32mv\u001b[0m","\u001b[38;5;1mx\u001b[39m \u001b]0;t\u0007 y"]},{"output_type":"stream","name":"stdout","text":["\u001b[1ma\u001b[22m b\n"]}]}],"metadata":{},"nbformat":4,"nbformat_minor":5}
+'''
+
+[[case]]
+id = "opendocument-custom-style-names"
+cmd = ["-f", "markdown", "-t", "opendocument"]
+input = '''
+::: {custom-style="My Style/1"}
+a
+:::
+
+[b]{custom-style="-x:y"} [c]{custom-style="漢 字"} [d]{custom-style="a%&"}
+'''
+
+[[case]]
+id = "docx-numbering-style-link"
+cmd = ["-f", "docx", "-t", "json", "conformance/fixtures/pandoc-changes/numbering-style-link.docx"]
+
+[[case]]
+id = "docx-number-delimiters"
+cmd = ["-f", "docx", "-t", "json", "conformance/fixtures/pandoc-changes/number-delimiters.docx"]
+
+[[case]]
+id = "docx-missing-list-level"
+cmd = ["-f", "docx", "-t", "json", "conformance/fixtures/pandoc-changes/missing-list-level.docx"]
+
+[[case]]
+id = "docx-code-paragraphs-with-styles"
+cmd = ["-f", "docx+styles", "-t", "json", "conformance/fixtures/pandoc-changes/code-paragraphs-with-styles.docx"]
+
+[[case]]
+id = "epub-section-divs"
+cmd = ["-f", "native", "-t", "epub3", "-M", "title=T", "-M", "identifier=i", "-M", "lang=en", "-o", "result.epub"]
+input = '''
+[Para [Str "intro"]
+,Div ("harbour",["section","level1"],[]) [Header 1 ("",[],[]) [Str "Harbour"],Para [Str "tide"]]
+,Para [Str "gap"]
+,Div ("maple",["section","level1","grove"],[("k","v")]) [Header 1 ("",["leaf"],[]) [Str "Maple"],Para [Str "sap"],Div ("twig",["section","level2"],[]) [Header 2 ("",[],[]) [Str "Twig"]],Para [Str "bark"]]
+,Para [Str "pause"]
+,Header 1 ("quartz",[],[]) [Str "Quartz"]
+,Para [Str "vein"]
+]
+'''
+oracle_data = ["epub.css"]
+capture_files = { zip = ["result.epub"] }
+
+[[case]]
+id = "typst-math-relations-take-limits"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$a =^"def" b$, $a ->^f_g b$, $x <=^* y$, $a eq.triple_i b$, $u arrow.r.double^2 v$
+
+$a +^2 b$, $a and_i b$, $a times'^2 b$, $approx^2' b$, $scripts(->)^2$
+'''
+
+[[case]]
+id = "typst-math-symbol-calls"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$pi(x_i)$, $g = nabla(y_i - f(x_i))$, $a and(x_i)^2 b$, $NN(x)^2$, $hat(x)(y_i)$
+
+$arrow.l(x y)$, $tilde.op(x)$, $tilde(x y)$, $dot.op(x)$, $minus(x)^2$
+
+$bracket.l(x_i)$, $brace.l(x)$, $bar.v(x y)$, $bar.v.double(x)$, $chevron.l(x)$, $paren.l(x_i)$
+'''
+
+[[case]]
+id = "typst-math-functions-with-many-items"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$abs(x y)$, $abs(x_i)$, $abs(-x)$, $norm(x - y)$, $floor(x/2 + 1)^2$, $ceil(NN x)$, $abs(NN)$
+
+$a floor b$, $abs$, $a norm^2 b$, $abs(x & y)$, $abs(x \ y)$
+'''
+
+[[case]]
+id = "typst-math-space-symbols"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$a space$, $a space.nobreak b$, $a space.quad b$, $a space.en b$, $a space.thin b$, $a space.hair b$
+
+$a space.third b$, $a space.quarter b$, $a zws b$, $90 degree$, $laplace^2 f$, $x^prime$, $NN'$
+'''
+
+[[case]]
+id = "man-table-head-is-bold"
+cmd = ["-f", "markdown", "-t", "man"]
+input = '''
+| *a `b` c* | **d** `e` |
+|-----------|-----------|
+| *a `b` c* | **d** `e` |
+'''
+
+[[case]]
+id = "ms-table-head-is-bold"
+cmd = ["-f", "html", "-t", "ms"]
+input = '''
+<table><thead><tr><th><em>a</em></th><th><h2>b</h2></th></tr><tr><th><em>c</em></th><th>d</th></tr></thead>
+<tbody><tr><td><em>e</em></td><td>f</td></tr></tbody></table>
+'''
+
+[[case]]
+id = "man-ascii-glyphs"
+cmd = ["-f", "markdown", "-t", "man", "--ascii"]
+input = '''
+é ß Ł α ϑ → ≤ ∈ ± × √ ∫ ♥ • “q” … 😀 ﬁ `ñ→•`
+
+# Ω € ½
+'''
+
+[[case]]
+id = "ms-ascii-glyphs"
+cmd = ["-f", "markdown", "-t", "ms", "--ascii"]
+input = '''
+é ß Ł α ϑ → ≤ ∈ ± × √ ∫ ♥ • “q” … 😀 ﬁ `ñ→•`
+'''
+
+[[case]]
+id = "caption-end-owns-attributes"
+cmd = ["-f", "markdown", "-t", "native"]
+input = '''
+| a |
+|---|
+| b |
+
+: Cap [w]{.x}
+
+| a |
+|---|
+| b |
+
+: Cap `c`{.x}
+
+| a |
+|---|
+| b |
+
+: Cap [w](u){.x} {.y}
+
+| a |
+|---|
+| b |
+
+: Cap \{.x}
+
+| a |
+|---|
+| b |
+
+: Cap (w){.x}
+'''
+
+[[case]]
+id = "latex-repeated-caption-below"
+cmd = ["-f", "html", "-t", "latex", "--table-caption-position=below"]
+input = '''
+<table class="repeat-caption"><caption>Cap <em>x</em>.</caption><thead><tr><th>a</th></tr></thead>
+<tbody><tr><td>1</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>
+'''
+
+[[case]]
+id = "latex-repeated-caption-with-no-text"
+cmd = ["-f", "html", "-t", "latex"]
+input = '''
+<table class="repeat-caption" id="q"><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>
+'''
+
+[[case]]
+id = "typst-horizontal-space"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+a#h(0pt)b a#h(0.1em)b a#h(2pt)b a#h(0.2em)b a#h(3pt)b a#h(0.3em)b a#h(0.5em)b a#h(1em)b a#h(1fr)b
+
+a#h(1.7em)b a#h(2em)b a#h(-1em)b a#h(1cm)b a#h(20%)b a-?b #"a\u{2004}b"
+
+$a #h(1em) b #h(2em) c$
+'''
+
+[[case]]
+id = "typst-math-alphabets"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$a 𝐀 b$, $𝑥 + 𝛼$, $𝓐 𝔟 𝕊 ℋ$, $𝖠 𝚤 𝟗$, $arrow(𝛼)$, $lcm(a, b)$, $a smile b$
+'''
+
+[[case]]
+id = "epub-sections-of-two-files"
+cmd = ["-f", "native", "-t", "epub3", "-M", "title=Otter", "-M", "identifier=i", "-M", "lang=en", "-o", "result.epub"]
+input = '''
+[Para [Span ("lamp",[],[]) []]
+,Div ("lamp_s",["section"],[]) [Header 1 ("",[],[]) [Str "Lamp"]]
+,Para [Span ("moss",[],[]) []]
+,Div ("moss_s-1",["section"],[]) [Header 1 ("moss_s",[],[]) [Str "Moss"],Div ("",["section"],[]) [Header 2 ("",[],[]) [Str "Fern"]]]
+,Div ("",["section","x"],[]) [Header 1 ("otter",[],[]) [Str "Otter"]]
+,Header 1 ("otter",[],[]) [Str "Otter"]
+]
+'''
+oracle_data = ["epub.css"]
+capture_files = { zip = ["result.epub"] }
+
+[[case]]
+id = "typst-empty-elements"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+a #box(width: 1em) #box[] #highlight[] #strong[] #underline[] #emph("") #strike[] b
+
+#align(center)[]
+
+#smallcaps[] #super[] #sub[] #quote[] #link("u")[] #link("u", "") #rotate(90deg)[] #text(weight: "bold")[]
+
+** b
+'''
+
+[[case]]
+id = "typst-horizontal-space-units"
+cmd = ["-f", "typst", "-t", "json"]
+input = '''
+a#h(0fr)b#h(0.5fr)c#h(2fr)d#h(0%)e#h(-5%)f#h(0cm)g#h(0.5cm)h#h(-1cm)i#h(0.2mm)j#h(3in)k
+'''
+
+[[case]]
+id = "xml-entities-in-attribute"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<!DOCTYPE article [<!ENTITY y "q">]>
+<article
+  role="ab &y; &foo; c" id="z">a</article>
+'''
+
+[[case]]
+id = "xml-first-entity-declaration-binds"
+cmd = ["-f", "docbook", "-t", "native"]
+input = '''
+<!DOCTYPE article [<!ENTITY x SYSTEM "u.xml"><!ENTITY x "in">]>
+<article><para>a&x;b</para></article>
+'''
+
+[[case]]
+id = "typst-math-rows-in-groups"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$sum_(i=1 \ j=2)^n (a & b)^2 = [a \ b]$, $f(a \ b, c & d)$, $(a \ (c \ d))'$
+
+$mat(a \ b, c; d, e) + vec(a & b, c) + cases(a & b, c)$, $(a \ b) / c$, $sqrt((a \ b))$
+
+$((a \ b)$, $(a & b$, $alpha(a \ b)$, $a & b & \ c & d & e$, $a & & b \ & c$
+'''
+
+[[case]]
+id = "typst-math-accents"
+cmd = ["-f", "typst", "-t", "native"]
+input = '''
+$accent(x, \u{0307}) accent(a b, \u{303}) accent(x, \u{20d7}) accent(a b, \u{20d7}) accent(x, dot.triple) accent(x, \u{30a}) accent(x, .) accent(x, \u{2dc})$
+'''
+
+[[case]]
+id = "mdoc-spacing-mode-in-extended-arguments"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Dd January 1, 2026
+.Dt A 1
+.Os
+.Sh DESCRIPTION
+.Bl -tag -width Ds
+.It Fl D Xo
+.Sm off
+.Oo Ar address : Oc
+.Ar port
+.Sm on
+.Xc
+text
+.El
+words
+.Xo
+.Sm off
+.Ar a
+.Ar b
+.Xc
+.Ar c
+.Sm on
+.Ar d
+.Pp
+.Xo
+.Sm off
+.Ar a
+.Sm on
+.Ar b
+.Xc
+.Fl e Xo
+.Ar f
+.Sm off
+.Ar g
+.Xc
+.Sm on
+'''
+
+[[case]]
+id = "mdoc-spacing-mode-without-an-end-or-an-argument"
+cmd = ["-f", "mdoc", "-t", "native"]
+input = '''
+.Dd January 1, 2026
+.Dt A 1
+.Os
+.Sh DESCRIPTION
+.Ar a Sm off Ar b Ar c
+.Fl a Sm off b
+.Pp
+words
+.Xo
+more
+.Ar a
+.Sm off
+.Ar b
+.Xc
+.Sm on
+.Pp
+.Fl e Xo
+.Ar f
+.Oo
+.Ar x
+.Sm off
+.Ar g
+.Oc
+.Xc
+.Sm on
+.Pp
+.Xo
+.Sm off
+.Ar b
+.Sm off
+.Ar c
+.Sm on
+.Ar d
+.Xc
+.Pp
+.Fl e Xo
+.Ar a
+.Sm
+.Ar b
+.Ar c
+.Xc
+.Ar d
+.Sm
+.Ar e
+'''

@@ -1,3 +1,4 @@
+use crate::shared::text_from;
 use weavon_ast::{Inline, Text};
 
 use super::fx_hash::FastHashMap;
@@ -30,7 +31,7 @@ impl FastIdentifierSet {
         if self.used.contains_key(id) {
             return false;
         }
-        self.used.insert(Text::new(id), 1);
+        self.used.insert(text_from(id), 1);
         true
     }
 
@@ -40,23 +41,28 @@ impl FastIdentifierSet {
     /// the first of `base-1`, `base-2` and so on that is not in use.
     #[inline]
     pub fn unique(&mut self, base: &str) -> Text {
-        use std::fmt::Write as _;
         let base = if base.is_empty() { "section" } else { base };
-        let Some(next_slot) = self.used.get_mut(base) else {
-            let text = Text::new(base);
-            self.used.insert(text.clone(), 1);
-            return text;
-        };
-        let initial_next = *next_slot;
-        *next_slot = initial_next + 1;
+        if let Some(next_slot) = self.used.get_mut(base) {
+            let initial_next = *next_slot;
+            *next_slot = initial_next + 1;
+            return self.unique_collision(base, initial_next);
+        }
+        let text = text_from(base);
+        self.used.insert(text.clone(), 1);
+        text
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unique_collision(&mut self, base: &str, initial_next: usize) -> Text {
         let mut next = initial_next;
-        let mut candidate = Text::with_capacity(base.len() + 8);
+        let mut candidate = String::with_capacity(base.len() + 12);
         candidate.push_str(base);
         candidate.push('-');
         let prefix_len = candidate.len();
         loop {
             candidate.truncate(prefix_len);
-            let _ = write!(candidate, "{next}");
+            super::identifiers::push_usize(&mut candidate, next);
             next += 1;
             if !self.used.contains_key(candidate.as_str()) {
                 if next != initial_next + 1
@@ -64,8 +70,9 @@ impl FastIdentifierSet {
                 {
                     *slot = next;
                 }
-                self.used.insert(candidate.clone(), 1);
-                return candidate;
+                let text = text_from(&candidate);
+                self.used.insert(text.clone(), 1);
+                return text;
             }
         }
     }

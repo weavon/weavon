@@ -13,7 +13,7 @@ local refusals = {
   heading = { spreadsheet = "A spreadsheet has no headings. Use `SHEET/CELL:CELL`." },
   range = { fixed = no_cells, flow = no_cells },
 }
-local unknown_form = "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER` or `SHEET/CELL:CELL`."
+local unknown_form = "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER`, `SHEET/CELL` or `SHEET/CELL:CELL`."
 local max_number, max_column, max_row = 4294967295, 16384, 1048576
 
 local function fail(message)
@@ -107,7 +107,11 @@ local function range(part)
   if refused then
     fail(("A sheet name holds no `%s`."):format(refused))
   end
-  local from_text, to_text = part:sub(slash + 1):match("^([^:]*):([^:]*)$")
+  local cells = part:sub(slash + 1)
+  local from_text, to_text = cells:match("^([^:]*):([^:]*)$")
+  if not cells:find(":", 1, true) then
+    from_text, to_text = cells, cells
+  end
   if not from_text then
     fail("A cell has a column and a row, for example `B4`.")
   end

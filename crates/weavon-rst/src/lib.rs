@@ -6,6 +6,7 @@ mod reader;
 mod writer;
 
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
 
@@ -25,9 +26,9 @@ pub fn reader(format: &str) -> Option<Reader> {
 /// Returns the writer for `rst`.
 pub fn writer(format: &str) -> Option<Writer> {
     (format == FormatId::Rst).then(|| {
-        Writer::Text(Arc::new(TemplateWriter::from_fn(
-            |doc, options, context| writer::write(doc, options, context).map_err(Into::into),
-        )))
+        TemplateWriter::writer(|doc, options, context| {
+            writer::write(doc, options, context).map_err(Into::into)
+        })
     })
 }
 
@@ -50,7 +51,7 @@ pub(crate) fn u64_str(mut n: u64) -> String {
     let mut i = buf.len();
     loop {
         i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
+        *buf.at_mut(i) = b'0' + (n % 10) as u8;
         n /= 10;
         if n == 0 {
             break;
@@ -89,7 +90,7 @@ pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error
     weavon_core::Error::Parse(weavon_core::shared::text_owned(args.to_string()))
 }
 
-pub(crate) use weavon_core::error::BoxError;
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 

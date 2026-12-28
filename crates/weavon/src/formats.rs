@@ -4,8 +4,12 @@
 //! completes. A format crate exports a constructor and does not change this file.
 
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
-use weavon_ast::{Pandoc, Text};
+use weavon_ast::Pandoc;
+#[cfg(feature = "format-markdown")]
+use weavon_ast::Text;
 #[cfg(feature = "format-markdown")]
 use weavon_core::TemplateWriter;
 use weavon_core::{
@@ -155,6 +159,28 @@ const NATIVE_READERS: &[&str] = &[
     "confluence",
     #[cfg(feature = "reader-pdf")]
     "pdf",
+    #[cfg(feature = "format-markup")]
+    "icalendar",
+    #[cfg(feature = "format-markup")]
+    "ics",
+    #[cfg(feature = "format-markup")]
+    "vcard",
+    #[cfg(feature = "format-markup")]
+    "vcf",
+    #[cfg(feature = "format-markup")]
+    "webvtt",
+    #[cfg(feature = "format-markup")]
+    "vtt",
+    #[cfg(feature = "format-markup")]
+    "srt",
+    #[cfg(feature = "format-office")]
+    "ods",
+    #[cfg(feature = "format-office")]
+    "odp",
+    #[cfg(feature = "format-office")]
+    "fods",
+    #[cfg(feature = "format-office")]
+    "fodp",
 ];
 
 /// The writers that only native mode knows (ADR 34 items 6 and 8).
@@ -165,6 +191,12 @@ const NATIVE_WRITERS: &[&str] = &[
     "hugo-md",
     "starlight-md",
     "myst-md",
+    #[cfg(feature = "format-markup")]
+    "webvtt",
+    #[cfg(feature = "format-markup")]
+    "vtt",
+    #[cfg(feature = "format-markup")]
+    "srt",
 ];
 
 /// Returns the names of the readers that only native mode knows.
@@ -178,7 +210,7 @@ pub fn native_writer_names() -> &'static [&'static str] {
 }
 
 /// Returns the specification of a native format name with its extension
-/// changes, for example `docusaurus-mdx+x_mdx_safe`. A native name has a
+/// changes, for example `docusaurus-mdx+x_mdx_safe`. A native name can have a
 /// `-` (`llm-markdown`), so the name is read before the extension changes.
 /// Other names give `None`.
 pub fn native_format_spec(spec: &str) -> Option<FormatSpec> {
@@ -192,9 +224,10 @@ pub fn native_format_spec(spec: &str) -> Option<FormatSpec> {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with(['+', '-']))
         })
         .max_by_key(|name| name.len())?;
-    let changes = FormatSpec::parse(&format!("markdown{}", &lower[name.len()..])).changes;
+    let changes =
+        FormatSpec::parse(&weavon_ast::join_text!("markdown", &lower[name.len()..])).changes;
     Some(FormatSpec {
-        name: Text::from(*name),
+        name: text_from(name),
         changes,
     })
 }
@@ -224,10 +257,11 @@ pub fn is_native_only_format(name: &str) -> bool {
 
 /// Returns the reader for a format name in a conversion mode.
 ///
-/// Compat mode gives the result of [`reader`]. Native mode also knows the
-/// names of [`native_reader_names`]. A native name comes first, so that a
-/// format crate cannot hide it.
+/// Only native mode accepts the names in [`native_reader_names`].
 pub fn reader_with_mode(name: &str, mode: CompatMode) -> Option<Reader> {
+    if mode.is_compat() && NATIVE_READERS.contains(&name) {
+        return None;
+    }
     if mode.is_native()
         && let Some(reader) = native_reader(name)
     {
@@ -247,9 +281,11 @@ pub fn text_reader_with_mode(name: &str, mode: CompatMode) -> Option<Arc<dyn Tex
 
 /// Returns the writer for a format name in a conversion mode.
 ///
-/// Compat mode gives the result of [`writer`]. Native mode also knows the
-/// names of [`native_writer_names`].
+/// Only native mode accepts the names in [`native_writer_names`].
 pub fn writer_with_mode(name: &str, mode: CompatMode) -> Option<Writer> {
+    if mode.is_compat() && NATIVE_WRITERS.contains(&name) {
+        return None;
+    }
     if mode.is_native()
         && let Some(writer) = native_writer(name)
     {
@@ -327,6 +363,8 @@ fn native_reader(name: &str) -> Option<Reader> {
         Some(FormatId::Confluence) => Some(Reader::Binary(Arc::new(ConfluenceReader))),
         #[cfg(feature = "reader-pdf")]
         Some(FormatId::Pdf) => Some(Reader::Binary(Arc::new(PdfReader))),
+        #[cfg(feature = "format-office")]
+        Some(FormatId::Docx) => Some(Reader::Binary(Arc::new(DocxReader))),
         _ => None,
     }
 }
@@ -353,6 +391,33 @@ impl weavon_core::BinaryReader for ConfluenceReader {
     }
 }
 
+/// The native `docx` reader. It refuses a ZIP entry name that is not a
+/// relative path in the package, as the DOCX writer of `weavon edit` does.
+#[cfg(feature = "format-office")]
+struct DocxReader;
+
+#[cfg(feature = "format-office")]
+impl weavon_core::BinaryReader for DocxReader {
+    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+        use weavon_archive::zip::{Archive, ArchiveLimits};
+        let limits = ArchiveLimits::from_limits(&context.limits);
+        if let Ok(archive) = Archive::open(bytes, limits)
+            && let Some(name) = archive
+                .entry_names()
+                .into_iter()
+                .find(|name| !weavon_core::is_relative_entry_name(name.as_bytes()))
+        {
+            return Err(Error::Parse(text_from(&format!(
+                "The DOCX file has the unsafe ZIP entry name '{name}'. An entry name must be a relative path with no .. segment and no backslash, so Weavon refuses the file."
+            ))));
+        }
+        match weavon_docx::reader("docx") {
+            Some(Reader::Binary(reader)) => reader.read(bytes, options, context),
+            _ => Err(Error::UnknownReader("docx".into())),
+        }
+    }
+}
+
 /// The native `pdf` reader (ADR 34 item 6).
 #[cfg(feature = "reader-pdf")]
 struct PdfReader;
@@ -360,16 +425,74 @@ struct PdfReader;
 #[cfg(feature = "reader-pdf")]
 impl weavon_core::BinaryReader for PdfReader {
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        weavon_pdf::read_pdf(bytes, options, context)
+        read_pdf(bytes, options, context, None)
     }
+}
+
+/// Reads a PDF file with the hook of [`set_pdf_ocr`]. The warning of a
+/// scanned page names the page `page` when the file is a copy of one page.
+#[cfg(feature = "reader-pdf")]
+pub(crate) fn read_pdf(
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+    page: Option<u32>,
+) -> Result<Pandoc> {
+    let mut ocr = PDF_OCR.get().map(|make| make(bytes, context));
+    let start = context.diagnostics().len();
+    let hook = ocr
+        .as_mut()
+        .map(|ocr| &mut **ocr as &mut dyn weavon_pdf::PdfPageFallback);
+    let doc = weavon_pdf::read_pdf_with_fallback(bytes, options, context, hook)?;
+    let scanned = |d: &weavon_core::Diagnostic| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE;
+    let mut later = context.diagnostics()[start..].to_vec();
+    if later.iter().any(scanned) {
+        context.truncate_diagnostics(start);
+        for diagnostic in &mut later {
+            if scanned(diagnostic) {
+                let number = diagnostic.message.split_ascii_whitespace().nth(2);
+                let number = page.map_or(number.unwrap_or_default().to_owned(), |page| {
+                    page.to_string()
+                });
+                diagnostic.message = weavon_ast::join_text!(
+                    "Page ",
+                    number,
+                    " has images and no text, so it is possibly a scanned image."
+                );
+                diagnostic.help = Some(
+                    "Install an OCR pack with weavon setup ocr, or pass --ocr COMMAND to weavon extract."
+                        .to_owned(),
+                );
+            }
+        }
+        for diagnostic in later {
+            context.emit_diagnostic(diagnostic);
+        }
+    }
+    Ok(doc)
+}
+
+/// Makes the hook that reads the text of the scanned pages of a PDF file,
+/// for example with an OCR program.
+#[cfg(feature = "reader-pdf")]
+pub type PdfOcr = for<'a> fn(&'a [u8], &Context) -> Box<dyn weavon_pdf::PdfPageFallback + 'a>;
+
+#[cfg(feature = "reader-pdf")]
+static PDF_OCR: std::sync::OnceLock<PdfOcr> = std::sync::OnceLock::new();
+
+/// Gives each later read of the `pdf` reader in this process the hook that
+/// `ocr` makes. Only the first call has an effect.
+#[cfg(feature = "reader-pdf")]
+pub fn set_pdf_ocr(ocr: PdfOcr) {
+    let _ = PDF_OCR.set(ocr);
 }
 
 #[cfg(feature = "format-markdown")]
 fn native_writer(name: &str) -> Option<Writer> {
     if name == FormatId::LlmMarkdown {
-        return Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
+        return Some(TemplateWriter::writer(
             weavon_markdown_writer::write_llm_markdown,
-        ))));
+        ));
     }
     if !NATIVE_WRITERS.contains(&name) {
         return None;
@@ -398,73 +521,16 @@ pub fn is_http_url(input: &str) -> bool {
     })
 }
 
-/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> maps to a format, checked with the
+/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> maps to a format, checked with the
 /// oracle. A digit extension from `.1` to `.9` is `man`.
-const EXTENSION_FORMATS: [(&str, &str); 63] = [
-    ("adoc", "asciidoc"),
-    ("asciidoc", "asciidoc"),
-    ("bib", "biblatex"),
-    ("context", "context"),
-    ("csv", "csv"),
-    ("ctx", "context"),
-    ("db", "docbook"),
-    ("dj", "djot"),
-    ("djvu", "djvu"),
-    ("doc", "doc"),
-    ("docx", "docx"),
-    ("dokuwiki", "dokuwiki"),
-    ("epub", "epub"),
-    ("fb2", "fb2"),
-    ("fodt", "fodt"),
-    ("htm", "html"),
-    ("html", "html"),
-    ("icml", "icml"),
-    ("ipynb", "ipynb"),
-    ("json", "json"),
-    ("latex", "latex"),
-    ("lhs", "markdown+lhs"),
-    ("ltx", "latex"),
-    ("markdown", "markdown"),
-    ("markua", "markua"),
-    ("md", "markdown"),
-    ("mdown", "markdown"),
-    ("mdwn", "markdown"),
-    ("mkd", "markdown"),
-    ("mkdn", "markdown"),
-    ("ms", "ms"),
-    ("muse", "muse"),
-    ("native", "native"),
-    ("odf", "odf"),
-    ("odp", "odp"),
-    ("ods", "ods"),
-    ("odt", "odt"),
-    ("opml", "opml"),
-    ("org", "org"),
-    ("pdf", "pdf"),
-    ("pod", "pod"),
-    ("pptx", "pptx"),
-    ("ris", "ris"),
-    ("roff", "ms"),
-    ("rst", "rst"),
-    ("rtf", "rtf"),
-    ("s5", "s5"),
-    ("t2t", "t2t"),
-    ("tei", "tei"),
-    ("tex", "latex"),
-    ("texi", "texinfo"),
-    ("texinfo", "texinfo"),
-    ("text", "markdown"),
-    ("textile", "textile"),
-    ("tsv", "tsv"),
-    ("txt", "markdown"),
-    ("typ", "typst"),
-    ("wiki", "mediawiki"),
-    ("xhtml", "html"),
-    ("xls", "xls"),
-    ("xlsx", "xlsx"),
-    ("xml", "xml"),
-    ("zip", "zip"),
-];
+/// An entry without `=` uses the extension as the format name.
+const EXTENSION_FORMATS: &str = "\
+    adoc=asciidoc asciidoc bib=biblatex context csv ctx=context db=docbook dj=djot djvu \
+    doc docx dokuwiki epub fb2 fodt htm=html html icml ipynb json latex lhs=markdown+lhs \
+    ltx=latex markdown markua md=markdown mdown=markdown mdwn=markdown mkd=markdown \
+    mkdn=markdown ms muse native odf odp ods odt opml org pdf pod pptx ris roff=ms rst \
+    rtf s5 t2t tei tex=latex texi=texinfo texinfo text=markdown textile tsv txt=markdown \
+    typ=typst wiki=mediawiki xhtml=html xls xlsx xml zip";
 
 /// Returns the format of a file name from its extension, as Pandoc guesses
 /// it.
@@ -473,10 +539,15 @@ const EXTENSION_FORMATS: [(&str, &str); 63] = [
 /// with no `?query` and no `#fragment`. A root URL (`http://host` or
 /// `http://host/`) is `html`.
 pub fn format_from_extension(path: &str) -> Option<&'static str> {
+    format_from_extension_with_mode(path, CompatMode::Pandoc)
+}
+
+/// Returns the format that the selected mode assigns to the file extension.
+pub fn format_from_extension_with_mode(path: &str, mode: CompatMode) -> Option<&'static str> {
     let path = if is_http_url(path) {
         let path = path.split(['#', '?']).next().unwrap_or(path);
         let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
-        match after_scheme.find('/').map(|slash| &after_scheme[slash..]) {
+        match after_scheme.find('/').map(|slash| after_scheme.at(slash..)) {
             None | Some("/") => return Some("html"),
             Some(url_path) => url_path,
         }
@@ -488,16 +559,33 @@ pub fn format_from_extension(path: &str) -> Option<&'static str> {
     if matches!(extension.as_bytes(), [b'1'..=b'9']) {
         return Some("man");
     }
-    EXTENSION_FORMATS
-        .iter()
-        .find(|(known, _)| *known == extension)
-        .map(|&(_, format)| format)
+    if mode.is_native() {
+        match extension.as_str() {
+            #[cfg(feature = "format-markup")]
+            "vtt" | "webvtt" => return Some("webvtt"),
+            #[cfg(feature = "format-markup")]
+            "ics" => return Some("ics"),
+            #[cfg(feature = "format-markup")]
+            "vcf" => return Some("vcf"),
+            #[cfg(feature = "format-markup")]
+            "srt" => return Some("srt"),
+            #[cfg(feature = "format-office")]
+            "fods" => return Some("fods"),
+            #[cfg(feature = "format-office")]
+            "fodp" => return Some("fodp"),
+            _ => {}
+        }
+    }
+    EXTENSION_FORMATS.split(' ').find_map(|entry| {
+        let (ext, format) = entry.split_once('=').unwrap_or((entry, entry));
+        (extension == ext).then_some(format)
+    })
 }
 
 /// Returns the format of the file extension of `name` when native mode has
 /// a reader for it.
 pub fn native_extension_format(name: &str) -> Option<&'static str> {
-    format_from_extension(name).filter(|format| {
+    format_from_extension_with_mode(name, CompatMode::Native).filter(|format| {
         let spec = format_spec_with_mode(format, CompatMode::Native);
         reader_with_mode(&spec.name, CompatMode::Native).is_some()
     })
@@ -597,21 +685,19 @@ mod tests {
     fn native_formats_need_native_mode() {
         for name in native_reader_names() {
             assert!(is_native_only_format(name));
-            assert!(reader(name).is_none(), "{name}");
             assert!(reader_with_mode(name, CompatMode::Native).is_some());
-            assert!(reader_with_mode(name, CompatMode::Pandoc3_14).is_none());
+            assert!(reader_with_mode(name, CompatMode::Pandoc).is_none());
         }
         for name in native_writer_names() {
             assert!(is_native_only_format(name));
-            assert!(writer(name).is_none(), "{name}");
             assert!(
                 writer_with_mode(name, CompatMode::Native).is_some(),
                 "{name}"
             );
-            assert!(writer_with_mode(name, CompatMode::Pandoc3_14).is_none());
+            assert!(writer_with_mode(name, CompatMode::Pandoc).is_none());
         }
         assert!(!is_native_only_format("markdown"));
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             assert!(text_reader_with_mode("markdown", mode).is_some());
             assert!(writer_with_mode("html", mode).is_some());
             assert!(text_reader_with_mode("docx", mode).is_none());
@@ -659,7 +745,7 @@ mod tests {
     fn the_pdf_reader_is_native_only_and_binary() {
         assert!(native_reader_names().contains(&"pdf"));
         assert!(is_native_only_format("pdf"));
-        assert!(reader_with_mode("pdf", CompatMode::Pandoc3_14).is_none());
+        assert!(reader_with_mode("pdf", CompatMode::Pandoc).is_none());
         let Some(Reader::Binary(pdf)) = reader_with_mode("pdf", CompatMode::Native) else {
             panic!("pdf is not a binary reader in native mode");
         };

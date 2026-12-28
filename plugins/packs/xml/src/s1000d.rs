@@ -1,8 +1,9 @@
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Inline, Meta, MetaValue};
-use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
+use weavon_plugin_kit::doc::{DocumentWriter, concat, copy, meta_text};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker};
-use weavon_plugin_kit::xml::{attr, find, text};
+use weavon_plugin_kit::work::Kept;
+use weavon_plugin_kit::xml::{attr, child, find, text};
 use weavon_plugin_sdk::{Failure, Output};
 
 struct S1000d;
@@ -72,29 +73,38 @@ impl Dialect for S1000d {
 /// The data module code of a `dmCode` element (S1000D chapter 4.3).
 fn data_module_code(element: &XmlElement) -> String {
     let part = |name: &str| attr(element, name).unwrap_or_default();
-    let mut code = format!(
-        "DMC-{}-{}-{}-{}{}-{}-{}{}-{}{}-{}",
+    let (separator, learn) = match attr(element, "learnCode") {
+        Some(learn) => ("-", concat(&[learn, part("learnEventCode")])),
+        None => ("", String::new()),
+    };
+    concat(&[
+        "DMC-",
         part("modelIdentCode"),
+        "-",
         part("systemDiffCode"),
+        "-",
         part("systemCode"),
+        "-",
         part("subSystemCode"),
         part("subSubSystemCode"),
+        "-",
         part("assyCode"),
+        "-",
         part("disassyCode"),
         part("disassyCodeVariant"),
+        "-",
         part("infoCode"),
         part("infoCodeVariant"),
+        "-",
         part("itemLocationCode"),
-    );
-    if let Some(learn) = attr(element, "learnCode") {
-        code.push_str(&format!("-{learn}{}", part("learnEventCode")));
-    }
-    code
+        separator,
+        &learn,
+    ])
 }
 
-fn meta(root: &XmlElement) -> Meta {
-    let mut meta = Meta::default();
-    let Some(status) = root.child_local("identAndStatusSection") else {
+fn meta(root: &XmlElement) -> Kept<Meta> {
+    let mut meta = Kept::new(Meta::default());
+    let Some(status) = child(root, "identAndStatusSection") else {
         return meta;
     };
     let fields = [("techName", "title"), ("infoName", "subtitle")];
@@ -111,7 +121,7 @@ fn meta(root: &XmlElement) -> Meta {
     }
     if let Some(issue) = find(status, "issueDate") {
         let part = |name: &str| attr(issue, name).unwrap_or_default();
-        let date = format!("{}-{}-{}", part("year"), part("month"), part("day"));
+        let date = concat(&[part("year"), "-", part("month"), "-", part("day")]);
         meta.insert("date", MetaValue::MetaString(date.into()));
     }
     if let Some(language) = find(status, "language") {
@@ -119,8 +129,8 @@ fn meta(root: &XmlElement) -> Meta {
             attr(language, "languageIsoCode"),
             attr(language, "countryIsoCode"),
         ) {
-            (Some(language), Some(country)) => format!("{language}-{country}"),
-            (Some(language), None) => language.to_owned(),
+            (Some(language), Some(country)) => concat(&[language, "-", country]),
+            (Some(language), None) => copy(language),
             _ => String::new(),
         };
         if !lang.is_empty() {
@@ -131,8 +141,8 @@ fn meta(root: &XmlElement) -> Meta {
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let mut doc = DocumentWriter::start(output, &meta(root))?;
-    if let Some(content) = root.child_local("content") {
+    let mut doc = DocumentWriter::start(output, meta(root))?;
+    if let Some(content) = child(root, "content") {
         Walker::new(&S1000d).write(&content.children, 1, &mut doc)?;
     }
     doc.finish()

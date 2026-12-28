@@ -1,12 +1,13 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, FieldKind, FieldValue, FillOptions, FillValue, FormField, ObjRef,
-    Object, Rect, fill_form, list_form_fields,
+    CosDoc, CosError, CosLimits, EmbeddedFont, FieldKind, FieldValue, FillOptions, FillValue,
+    FormField, ObjRef, Object, Rect, fill_form, list_form_fields, verify_redaction,
 };
 
 use crate::common::{Pdf, contains, no_repair};
 use crate::poppler::{pdfinfo_pages, pdftotext};
+use crate::redact::text_target;
 
 const CATALOG: &str = "<</Type /Catalog /Pages 2 0 R /AcroForm 20 0 R /StructTreeRoot 30 0 R \
     /MarkInfo <</Marked true>> /Metadata 31 0 R /OCProperties <</OCGs [32 0 R] /D <</ON [32 0 R]>>>>>>";
@@ -153,11 +154,17 @@ fn fill(base: &[u8], values: &[(&str, FillValue)], options: &FillOptions) -> Vec
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let mut out = Vec::new();
     fill_form(&doc, values, options, &mut out).unwrap();
-    assert_eq!(
-        &out[..base.len()],
-        base,
-        "an incremental update keeps each source byte"
-    );
+    if options.flatten {
+        let written = SliceSource(out.as_slice());
+        let new = CosDoc::open(&written, no_repair()).unwrap();
+        assert_eq!(new.revisions().len(), 1, "a flatten writes a new file");
+    } else {
+        assert_eq!(
+            &out[..base.len()],
+            base,
+            "an incremental update keeps each source byte"
+        );
+    }
     out
 }
 
@@ -452,6 +459,43 @@ fn a_fill_refuses_a_value_that_the_field_cannot_take() {
 }
 
 #[test]
+fn a_fill_refuses_a_read_only_field_and_a_kid_that_inherits_the_flag() {
+    let base = form_pdf(&[
+        REMOVE_SIGNATURE,
+        ("/T (name)", "/T (name) /Ff 1"),
+        ("<</T (address)", "<</T (address) /Ff 1"),
+        ("/Parent 16 0 R /Ff 4096", "/Parent 16 0 R"),
+    ]);
+    for values in [
+        &[("name", text("x"))][..],
+        &[("address.city", text("y"))],
+        &[("agree", FillValue::Checked(true)), ("name", text("x"))],
+    ] {
+        let error = fill_error(&base, values);
+        assert!(
+            matches!(&error, CosError::Field { name, reason }
+                if name == values[values.len() - 1].0 && reason.contains("read-only")),
+            "{error:?}"
+        );
+    }
+    let cleared = form_pdf(&[
+        ("<</T (address)", "<</T (address) /Ff 1"),
+        ("/Parent 16 0 R /Ff 4096", "/Parent 16 0 R /Ff 0"),
+    ]);
+    let out = fill(
+        &cleared,
+        &[("address.city", text("Paris"))],
+        &FillOptions::default(),
+    );
+    assert_eq!(
+        field(&fields(&out), "address.city").value,
+        Some(FieldValue::Text("Paris".to_owned()))
+    );
+    let flat = fill(&base, &[], &FillOptions::flatten());
+    assert!(fields(&flat).is_empty());
+}
+
+#[test]
 fn a_check_box_with_no_appearance_gets_a_check_mark_for_yes() {
     let base = form_pdf(&[("/AP <</N <</Yes 40 0 R /Off 41 0 R>>>>", "")]);
     assert!(field(&fields(&base), "agree").options.is_empty());
@@ -651,4 +695,102 @@ fn a_cancel_stops_a_fill_before_a_byte_is_written() {
     let error = fill_form(&doc, &standard_values(), &FillOptions::default(), &mut out).unwrap_err();
     assert!(matches!(error, CosError::Cancelled), "{error:?}");
     assert!(out.is_empty());
+}
+
+const STANDARD_ENCODING: (&str, &str) = (" /Encoding /WinAnsiEncoding", "");
+
+#[test]
+fn a_value_that_the_field_font_cannot_encode_shows_in_winansi() {
+    let base = form_pdf(&[STANDARD_ENCODING, REMOVE_SIGNATURE]);
+    let value = "Zo\u{eb} \u{c6}r\u{f8} \u{20ac}5";
+    let out = fill(&base, &[("name", text(value))], &FillOptions::default());
+    let (_, data) = normal_appearance(&out, 10);
+    assert!(!contains(&data, b"?"), "{}", String::from_utf8_lossy(&data));
+    let flat = fill(&base, &[("name", text(value))], &FillOptions::flatten());
+    if let Some(shown) = pdftotext(&flat) {
+        assert!(shown.contains(value), "{value} is not in {shown:?}");
+    }
+}
+
+#[test]
+fn a_value_that_no_font_can_show_is_refused() {
+    let error = fill_error(
+        &form_pdf(&[]),
+        &[("name", text("\u{65e5}\u{672c}\u{8a9e} Zo\u{eb}"))],
+    );
+    assert!(
+        matches!(&error, CosError::Field { name, .. } if name == "name"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_value_that_only_the_fill_font_can_show_draws_in_that_font_once() {
+    let value = "\u{65e5}\u{672c}\u{8a9e} Zo\u{eb}";
+    let mut font = EmbeddedFont::new("Kanji Sans", b"a TrueType program".to_vec());
+    for (index, c) in value.chars().enumerate() {
+        font.glyphs.insert(c, (index as u16 + 1, 1000.0));
+    }
+    font.ascent = 880.0;
+    font.descent = -120.0;
+    let options = FillOptions::flatten().with_font(font);
+    let base = form_pdf(&[REMOVE_SIGNATURE]);
+    let values = [("name", text(value)), ("size", select("Large"))];
+    let out = fill(&base, &values, &options);
+    let fonts = out
+        .windows(b"/Type0".len())
+        .filter(|w| w == b"/Type0")
+        .count();
+    assert_eq!(fonts, 1, "one value needs the font, and it goes in once");
+    let glyphs = br"(\000\001\000\002\000\003\000\004\000\005\000\006\000\007) Tj";
+    assert!(
+        contains(&out, glyphs),
+        "the value shows as the glyph IDs of the font"
+    );
+    assert!(contains(&out, b"(Large) Tj"));
+}
+
+#[test]
+fn the_space_between_two_words_of_a_line_is_a_glyph_of_the_fill_font() {
+    let mut font = EmbeddedFont::new("Kanji Sans", b"a TrueType program".to_vec());
+    for (glyph, c) in (1..).zip("\u{65e5}\u{672c} ".chars()) {
+        font.glyphs.insert(c, (glyph, 1000.0));
+    }
+    font.ascent = 880.0;
+    font.descent = -120.0;
+    let options = FillOptions::default().with_font(font);
+    let values = [("address.city", text("\u{65e5} \u{672c}"))];
+    let (_, data) = normal_appearance(&fill(&form_pdf(&[]), &values, &options), 11);
+    assert!(
+        contains(&data, br"(\000\001\000\003\000\002) Tj"),
+        "{}",
+        String::from_utf8_lossy(&data)
+    );
+}
+
+#[test]
+fn a_fill_refuses_a_name_that_two_fields_share() {
+    let base = form_pdf(&[("/T (size)", "/T (name)"), REMOVE_SIGNATURE]);
+    let error = fill_error(&base, &[("name", text("x"))]);
+    assert!(
+        matches!(&error, CosError::Field { name, reason } if name == "name" && reason.contains("more than one")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_flatten_leaves_no_earlier_value_in_the_file() {
+    let base = form_pdf(&[("/V (old)", "/V (Beforeone)"), REMOVE_SIGNATURE]);
+    let found = |bytes: &[u8], term: &str| {
+        let target = [text_target(term)];
+        !verify_redaction(&SliceSource(bytes), &target, no_repair())
+            .unwrap()
+            .leaks
+            .is_empty()
+    };
+    assert!(found(&base, "Beforeone"));
+    let out = fill(&base, &[("name", text("Grace"))], &FillOptions::flatten());
+    assert!(!found(&out, "Beforeone"));
+    assert!(found(&out, "Grace"));
+    assert!(fields(&out).is_empty());
 }

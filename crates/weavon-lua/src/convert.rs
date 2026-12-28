@@ -6,6 +6,7 @@
 //! crate `weavon`.
 
 use std::collections::BTreeMap;
+use weavon_core::shared::IntoText;
 
 use mlua::{Lua, Table, Value};
 use weavon_ast::SortCold as _;
@@ -55,23 +56,10 @@ pub(crate) fn without_system_access<T>(
     if mode != Mode::Restricted {
         return convert(context);
     }
-    context.load_pending_translations();
-    let mut inner = Context::new(Box::new(PureHost {
-        time: context.host().current_time(),
-        ..PureHost::default()
-    }));
-    inner.state = context.state.clone();
-    inner.set_conversion_limits(context.conversion_limits());
-    inner.media = std::mem::take(&mut context.media);
-    let result = convert(&mut inner);
-    context.media = std::mem::take(&mut inner.media);
-    for message in inner.log() {
-        context.report(message.clone());
-    }
-    result
+    with_read_env(context, BTreeMap::new(), convert)
 }
 
-/// The default format of both functions in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (probed; the
+/// The default format of both functions in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (probed; the
 /// manual says `html` for `pandoc.write`).
 const DEFAULT_FORMAT: &str = "markdown";
 
@@ -83,7 +71,7 @@ struct Flavored {
 
 /// Returns `pandoc.readers`: each name of Pandoc that `lookup` knows, with
 /// the value `text` or `bytestring`.
-pub(crate) fn readers_table(lua: &Lua, lookup: ReaderLookup) -> mlua::Result<Table> {
+pub(crate) fn readers_table(lua: &Lua, lookup: ReaderLookup) -> Peek<Table> {
     let table = lua.create_table()?;
     for name in crate::chunks::reader_names().split('|') {
         match lookup(name) {
@@ -96,7 +84,7 @@ pub(crate) fn readers_table(lua: &Lua, lookup: ReaderLookup) -> mlua::Result<Tab
 }
 
 /// Returns `pandoc.writers`, as [`readers_table`] does for the readers.
-pub(crate) fn writers_table(lua: &Lua, lookup: WriterLookup) -> mlua::Result<Table> {
+pub(crate) fn writers_table(lua: &Lua, lookup: WriterLookup) -> Peek<Table> {
     let table = lua.create_table()?;
     for name in crate::chunks::writer_names().split('|') {
         match lookup(name) {
@@ -106,6 +94,131 @@ pub(crate) fn writers_table(lua: &Lua, lookup: WriterLookup) -> mlua::Result<Tab
         }
     }
     Ok(table)
+}
+
+fn clamp_limits_to_memory(limits: &mut weavon_core::Limits, remaining: usize) {
+    let rem_u64 = remaining as u64;
+    limits.max_input_size = limits.max_input_size.min(rem_u64);
+    limits.max_output_size = limits.max_output_size.min(rem_u64);
+    limits.max_archive_size = limits.max_archive_size.min(rem_u64);
+    limits.max_resource_size = limits.max_resource_size.min(rem_u64);
+    limits.max_embedded_size = limits.max_embedded_size.min(rem_u64);
+    limits.max_table_cells = limits.max_table_cells.min(remaining / 256);
+}
+
+fn estimate_read_memory(format: &str, markup: &[Vec<u8>], is_binary: bool) -> usize {
+    let total_bytes: usize = markup.iter().map(Vec::len).sum();
+    let base = total_bytes.saturating_mul(4);
+    if is_binary {
+        return base;
+    }
+    match FormatId::from_name(format) {
+        Some(FormatId::Csv | FormatId::Tsv) => {
+            let sep = if FormatId::from_name(format) == Some(FormatId::Tsv) {
+                b'\t'
+            } else {
+                b','
+            };
+            let mut cells = 1usize;
+            for chunk in markup {
+                for &b in chunk {
+                    if b == sep || b == b'\n' {
+                        cells = cells.saturating_add(1);
+                    }
+                }
+            }
+            base.max(cells.saturating_mul(256))
+        }
+        Some(
+            FormatId::Html
+            | FormatId::Html4
+            | FormatId::Html5
+            | FormatId::Chunkedhtml
+            | FormatId::Xml
+            | FormatId::Docbook
+            | FormatId::Docbook4
+            | FormatId::Docbook5
+            | FormatId::Jats
+            | FormatId::Tei
+            | FormatId::Fb2
+            | FormatId::Opml
+            | FormatId::Bits
+            | FormatId::Endnotexml,
+        ) => {
+            let mut tags = 0usize;
+            let mut words = 0usize;
+            let mut in_word = false;
+            for chunk in markup {
+                for &b in chunk {
+                    if b == b'<' {
+                        tags = tags.saturating_add(1);
+                        in_word = false;
+                    } else if b.is_ascii_whitespace() || b == b'>' {
+                        in_word = false;
+                    } else if !in_word {
+                        words = words.saturating_add(1);
+                        in_word = true;
+                    }
+                }
+            }
+            base.max(
+                tags.saturating_mul(160)
+                    .saturating_add(words.saturating_mul(96)),
+            )
+        }
+        Some(FormatId::Json | FormatId::Csljson | FormatId::Ipynb) => {
+            let mut tokens = 0usize;
+            for chunk in markup {
+                for &b in chunk {
+                    if matches!(b, b',' | b'{' | b'[') {
+                        tokens = tokens.saturating_add(1);
+                    }
+                }
+            }
+            base.max(tokens.saturating_mul(160))
+        }
+        Some(FormatId::Native) => {
+            let mut tokens = 0usize;
+            for chunk in markup {
+                for &b in chunk {
+                    if matches!(b, b',' | b'[' | b'(') {
+                        tokens = tokens.saturating_add(1);
+                    }
+                }
+            }
+            base.max(tokens.saturating_mul(160))
+        }
+        _ => {
+            let mut words = 0usize;
+            let mut paras = 0usize;
+            let mut in_word = false;
+            let mut prev_nl = false;
+            for chunk in markup {
+                for &b in chunk {
+                    if b == b'\n' {
+                        if prev_nl {
+                            paras = paras.saturating_add(1);
+                        }
+                        prev_nl = true;
+                        in_word = false;
+                    } else if b.is_ascii_whitespace() {
+                        in_word = false;
+                    } else {
+                        prev_nl = false;
+                        if !in_word {
+                            words = words.saturating_add(1);
+                            in_word = true;
+                        }
+                    }
+                }
+            }
+            base.max(
+                words
+                    .saturating_mul(96)
+                    .saturating_add(paras.saturating_mul(160)),
+            )
+        }
+    }
 }
 
 /// `pandoc.read (markup[, format[, reader_options[, read_env]]])`.
@@ -132,8 +245,20 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
     let Some(reader) = lookup(&format.name) else {
         return Err(thrown(&Error::UnknownReader(format.name)));
     };
+    if crate::tree::remaining_memory(cx.lua).is_some() {
+        let est = estimate_read_memory(
+            format.name.as_str(),
+            &markup,
+            matches!(reader, Reader::Binary(_)),
+        );
+        crate::tree::check_can_alloc_lua(cx.lua, est)?;
+    }
+    let saved_limits = context.limits;
+    if let Some(remaining) = crate::tree::remaining_memory(cx.lua) {
+        clamp_limits_to_memory(&mut context.limits, remaining);
+    }
     let run_reader = |context: &mut Context| -> Peek<weavon_ast::Pandoc> {
-        let outer_shadow = context.office_shadow.take();
+        let outer_shadow = context.take_office_shadow();
         let native = context.compat_mode().is_native();
         let preserve_shadow = context.preserve_office_shadow();
         if native {
@@ -155,18 +280,20 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
                 .map_err(|error| thrown(&error))
             }
         })();
-        context.office_shadow = outer_shadow;
+        context.set_office_shadow(outer_shadow);
         if native {
             context.set_preserve_office_shadow(preserve_shadow);
         }
         doc
     };
     let doc = match env_files {
-        None => run_reader(context)?,
-        Some(files) => with_read_env(context, files, run_reader)?,
+        None => run_reader(context),
+        Some(files) => with_read_env(context, files, run_reader),
     };
+    context.limits = saved_limits;
+    let doc = doc?;
     let pushed = push::pandoc(cx.lua, &doc)?;
-    if let Some(stats) = crate::object::with_node(&pushed, crate::object::Node::stats) {
+    if let Some(stats) = crate::typed::with_node(cx.lua, &pushed, crate::object::Node::stats) {
         crate::runtime::charge_host_work(
             cx.lua,
             (stats.expanded_nodes as u64)
@@ -185,11 +312,16 @@ fn with_read_env<T>(
     convert: impl FnOnce(&mut Context) -> T,
 ) -> T {
     context.load_pending_translations();
-    let mut inner = Context::new(Box::new(PureHost {
-        files,
-        time: context.host().current_time(),
-        ..PureHost::default()
-    }));
+    let mut inner = Context::new(
+        PureHost {
+            files,
+            time: context.host().current_time(),
+            sandboxed: context.is_sandboxed(),
+            ..PureHost::default()
+        }
+        .boxed(),
+    );
+    inner.set_source_date_epoch(context.source_date_epoch());
     inner.state = context.state.clone();
     inner.set_conversion_limits(context.conversion_limits());
     inner.media = std::mem::take(&mut context.media);
@@ -216,7 +348,8 @@ fn build_text_sources(call: &Call, format_name: &str, markup: &[Vec<u8>]) -> Pee
         && crate::peek::metatable_name(&table).as_deref() == Some("Sources")
     {
         let items = call.cx.list(&Value::Table(table), |value| {
-            crate::source::read(value)?.ok_or_else(|| mismatch("Source", value))
+            crate::source::read(call.cx.lua, value)
+                .ok_or_else(|| mismatch(call.cx.lua, "Source", value))
         })?;
         if items.len() <= 1 {
             return Ok(Sources(items));
@@ -230,7 +363,7 @@ fn build_text_sources(call: &Call, format_name: &str, markup: &[Vec<u8>]) -> Pee
         }
         return Ok(Sources(vec![Source {
             name: items.first().map(|s| s.name.clone()).unwrap_or_default(),
-            text: combined.into(),
+            text: combined.into_text(),
         }]));
     }
     let bytes = if is_commonmark && markup.len() > 1 {
@@ -276,16 +409,43 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
         return Err(thrown(&Error::UnknownWriter(format.name)));
     };
     let levels = sdoc.stats().child_height as usize;
+    if crate::tree::remaining_memory(cx.lua).is_some() {
+        let (indent_work, table_padding) = sdoc.write_work_estimate();
+        let indent_factor = if FormatId::from_name(format.name.as_str()) == Some(FormatId::Native) {
+            10usize
+        } else {
+            4usize
+        };
+        let stack_est = if levels > 128 {
+            levels.saturating_mul(8_192)
+        } else {
+            0
+        };
+        let est_mem = stats
+            .expanded_nodes
+            .saturating_mul(64)
+            .saturating_add(stats.expanded_bytes.saturating_mul(2))
+            .saturating_add(indent_work.saturating_mul(indent_factor))
+            .saturating_add(table_padding)
+            .saturating_add(stack_est);
+        crate::tree::check_can_alloc_lua(cx.lua, est_mem)?;
+    }
+    let saved_limits = context.limits;
+    if let Some(remaining) = crate::tree::remaining_memory(cx.lua) {
+        clamp_limits_to_memory(&mut context.limits, remaining);
+    }
     let doc = sdoc.to_ast();
-    let bytes = crate::bridge::on_enough_stack(levels, || match writer {
+    let result = crate::bridge::on_enough_stack(levels, || match writer {
         Writer::Text(writer) => writer
             .write(&doc, &options, context)
             .map(|text| text.into_string().into_bytes()),
         Writer::Binary(writer) => writer.write(&doc, &options, context),
-    })?
-    .map_err(|error| thrown(&error))?;
+    });
+    context.limits = saved_limits;
+    let bytes = result?.map_err(|error| thrown(&error))?;
+    crate::tree::check_can_alloc_lua(cx.lua, bytes.len())?;
     crate::runtime::charge_host_work(cx.lua, (bytes.len() as u64).saturating_mul(16))?;
-    Ok(Value::String(cx.lua.create_string(bytes)?))
+    push::bytes(cx.lua, &bytes)
 }
 
 fn thrown(error: &Error) -> PeekError {
@@ -297,22 +457,33 @@ fn thrown(error: &Error) -> PeekError {
 fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
     let cx = call.cx;
     let item = |value: &Value| {
-        if let Some(source) = crate::source::read(value)? {
+        if let Some(source) = crate::source::read(cx.lua, value) {
             return Ok(source.text.into_string().into_bytes());
         }
         match value {
             Value::String(text) => Ok(text.as_bytes().to_vec()),
             Value::Integer(_) | Value::Number(_) => Ok(cx.text(value)?.into_string().into_bytes()),
             Value::Table(_) => Err(PeekError::failure("all choices failed")),
-            other => Err(PeekError::throw(format!(
-                "table expected, got {}",
-                described_type(other)
+            other => Err(PeekError::throw(weavon_ast::join_text!(
+                "table expected, got ",
+                described_type(cx.lua, other)
             ))),
         }
     };
     let remaining = std::cell::Cell::new(max_bytes);
+    let copied = std::cell::Cell::new(0usize);
     let bounded_item = |value: &Value| {
+        let len = match value {
+            Value::String(text) => text.as_bytes().len(),
+            _ => 0,
+        };
+        if len > 0 {
+            let next_copied = copied.get().saturating_add(len);
+            crate::tree::check_can_alloc_lua(cx.lua, next_copied.saturating_mul(2))?;
+        }
         let bytes = item(value)?;
+        let next_copied = copied.get().saturating_add(bytes.len());
+        copied.set(next_copied);
         let left = remaining
             .get()
             .checked_sub(bytes.len() as u64)
@@ -325,9 +496,9 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
         value @ (Value::String(_) | Value::Integer(_) | Value::Number(_)) => {
             Ok(vec![bounded_item(&value)?])
         }
-        value => Err(PeekError::throw(format!(
-            "table expected, got {}",
-            described_type(&value)
+        value => Err(PeekError::throw(weavon_ast::join_text!(
+            "table expected, got ",
+            described_type(cx.lua, &value)
         ))),
     }
 }
@@ -348,7 +519,7 @@ fn utf8(bytes: Vec<u8>) -> Peek<Text> {
 /// virtual file tree.
 fn read_env(cx: &Cx, value: &Value, context: &mut Context) -> Peek<BTreeMap<Text, Vec<u8>>> {
     let Value::Table(table) = value else {
-        return Err(mismatch("table", value).with_retrieving("list"));
+        return Err(mismatch(cx.lua, "table", value).with_retrieving("list"));
     };
     let max_bytes = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     let max_depth = context.limits.max_nesting_depth;
@@ -376,7 +547,7 @@ fn read_env(cx: &Cx, value: &Value, context: &mut Context) -> Peek<BTreeMap<Text
                         cx.text(&val)?.into_string().into_bytes()
                     }
                     other => {
-                        return Err(mismatch("string", &other)
+                        return Err(mismatch(cx.lua, "string", &other)
                             .with_context("retrieving value".into())
                             .with_context("retrieving key-value pair".into()));
                     }
@@ -388,7 +559,7 @@ fn read_env(cx: &Cx, value: &Value, context: &mut Context) -> Peek<BTreeMap<Text
             }
         }
     }
-    list_paths.sort_by_key(|(idx, _)| *idx);
+    list_paths.sort_cold_by_key(|(idx, _)| *idx);
     let mut files: BTreeMap<Text, Vec<u8>> = BTreeMap::new();
     for (_, path) in list_paths {
         populate_env_path(cx, context, &path, &mut files, &mut remaining, max_depth)?;
@@ -420,12 +591,12 @@ fn populate_env_path(
             let entries = context
                 .host()
                 .list_directory(path)
-                .map_err(|error| PeekError::throw(format!("{path}: {error}")))?;
+                .map_err(|error| PeekError::throw(weavon_ast::join_text!(path, ": ", error)))?;
             for entry in entries {
                 let child = if path == "." || path.is_empty() {
                     entry.into_string()
                 } else {
-                    format!("{}/{}", path.trim_end_matches('/'), entry)
+                    weavon_ast::join_text!(path.trim_end_matches('/'), "/", entry)
                 };
                 populate_env_path(cx, context, &child, files, remaining, depth_left - 1)?;
             }
@@ -435,24 +606,30 @@ fn populate_env_path(
             let bytes = context
                 .host()
                 .read_file_limited(path, *remaining)
-                .map_err(|error| PeekError::throw(format!("{path}: {error}")))?;
+                .map_err(|error| PeekError::throw(weavon_ast::join_text!(path, ": ", error)))?;
             *remaining = remaining.saturating_sub(bytes.len());
             files.insert(normalize_env_path(path), bytes);
             Ok(())
         }
         Ok(PathKind::Missing) => Err(crate::runtime::trigger_fatal(
             cx.lua,
-            format!("{path}: withBinaryFile: does not exist (No such file or directory)"),
+            weavon_ast::join_text!(
+                path,
+                ": withBinaryFile: does not exist (No such file or directory)"
+            ),
         )),
         Ok(_) => Ok(()),
         Err(error) => {
             if error.kind() == std::io::ErrorKind::NotFound {
                 return Err(crate::runtime::trigger_fatal(
                     cx.lua,
-                    format!("{path}: withBinaryFile: does not exist (No such file or directory)"),
+                    weavon_ast::join_text!(
+                        path,
+                        ": withBinaryFile: does not exist (No such file or directory)"
+                    ),
                 ));
             }
-            Err(PeekError::throw(format!("{path}: {error}")))
+            Err(PeekError::throw(weavon_ast::join_text!(path, ": ", error)))
         }
     }
 }
@@ -463,7 +640,7 @@ fn flavored(cx: &Cx, value: &Value) -> Peek<Flavored> {
     let read = || match value {
         Value::String(text) => from_spec(&text.text()),
         Value::Table(table) => from_table(cx, table),
-        _ => Err(mismatch("string or table", value)),
+        _ => Err(mismatch(cx.lua, "string or table", value)),
     };
     retrieving("flavored format", read())
 }
@@ -473,13 +650,15 @@ fn flavored(cx: &Cx, value: &Value) -> Peek<Flavored> {
 fn from_spec(spec: &str) -> Peek<Flavored> {
     let unexpected = match spec.chars().next() {
         None => Some("end of input".to_owned()),
-        Some(c @ ('+' | '-')) => Some(format!("'{}'", c)),
+        Some(c @ ('+' | '-')) => Some(weavon_ast::join_text!("'", c, "'")),
         Some(_) => None,
     };
     if let Some(unexpected) = unexpected {
-        return Err(PeekError::throw(format!(
-            "Error parsing format '{}': (line 1, column 1):\nunexpected {}",
-            spec, unexpected
+        return Err(PeekError::throw(weavon_ast::join_text!(
+            "Error parsing format '",
+            spec,
+            "': (line 1, column 1):\nunexpected ",
+            unexpected
         )));
     }
     let spec = FormatSpec::parse(spec);
@@ -507,7 +686,7 @@ fn from_table(cx: &Cx, table: &Table) -> Peek<Flavored> {
         other => {
             return within(
                 || "retrieving raw field 'extensions'".into(),
-                Err(mismatch("table", &other)),
+                Err(mismatch(cx.lua, "table", &other)),
             );
         }
     };
@@ -564,8 +743,8 @@ fn checked_extension(format: &str, name: &str, supported: Extensions) -> Peek<Ex
         .filter(|extension| supported.contains(*extension))
         .ok_or_else(|| {
             thrown(&Error::UnsupportedExtension {
-                extension: name.into(),
-                format: format.into(),
+                extension: name.into_text(),
+                format: format.into_text(),
             })
         })
 }

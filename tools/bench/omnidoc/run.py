@@ -13,10 +13,10 @@ counts as a page with no blocks.
 The runner compares four element types. The ground-truth categories are
 `title`, the text categories in `TEXT_CATEGORIES`, `table` (from `html`) and
 `equation_isolated` (from `latex`). Other categories, and each element with
-`ignore` set, get no score. On the Weavon side, a heading is a title, and a
-paragraph that holds only display math is an equation. Each list item, each
-other paragraph, each code block and each caption is a text element.
-Furniture gets no score.
+`ignore` set, get no score. On the Weavon side, a heading is a title. An
+equation block and a paragraph that holds only display math are equations.
+Each list item, each other paragraph, each code block and each caption is a
+text element. Furniture gets no score.
 
 For each element type of a page, the runner pairs elements one to one,
 closest pair first. A pair needs a normalized edit distance of at most
@@ -66,6 +66,7 @@ ELEMENT_TYPES = frozenset(
     {
         "heading",
         "paragraph",
+        "equation",
         "bullet_list",
         "ordered_list",
         "table",
@@ -303,7 +304,7 @@ def html_table(markup: str) -> Element:
     return table_element(parser.rows)
 
 
-def inline_text(inlines: Iterable) -> str:
+def inline_text(inlines: Iterable, latex: bool = False) -> str:
     parts = []
     for inline in inlines:
         kind, content = inline.get("t"), inline.get("c")
@@ -316,10 +317,13 @@ def inline_text(inlines: Iterable) -> str:
         elif kind == "Math":
             fence = "$$" if content[0].get("t") == "DisplayMath" else "$"
             parts.append(fence + content[1] + fence)
+        elif latex and kind in ("Superscript", "Subscript"):
+            text = inline_text(content, latex)
+            parts.append(("^" if kind == "Superscript" else "_") + (text if len(text) == 1 else f"{{{text}}}"))
         elif kind in ("Emph", "Strong", "Underline", "Strikeout", "Superscript", "Subscript", "SmallCaps"):
-            parts.append(inline_text(content))
+            parts.append(inline_text(content, latex))
         elif kind in ("Quoted", "Cite", "Span", "Link", "Image"):
-            parts.append(inline_text(content[1]))
+            parts.append(inline_text(content[1], latex))
     return "".join(parts)
 
 
@@ -391,6 +395,8 @@ def predicted_places(element_type: str, block: dict) -> list[list[Element]]:
     tex = _display_math(block)
     if tex is not None:
         return [[Element("equation", normalize_latex(tex))]]
+    if element_type == "equation":
+        return [[Element("equation", normalize_latex(inline_text(block["c"], latex=True)))]]
     return [[Element("text", normalize_text(block_text([block])))]]
 
 

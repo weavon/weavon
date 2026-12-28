@@ -1,0 +1,140 @@
+//! Path data of SVG polylines, with rounded corners and crossing bridges.
+
+use super::push_num;
+
+/// Appends a path command with its points, for example `M1 2` or `Q1 2 3 4`.
+pub(crate) fn push_command(out: &mut String, command: char, points: &[(f64, f64)]) {
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out.push(command);
+    for (index, &(x, y)) in points.iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        push_num(out, x);
+        out.push(' ');
+        push_num(out, y);
+    }
+}
+
+/// Appends a polyline whose bends are curves of the size `corner`.
+pub(crate) fn push_polyline(out: &mut String, points: &[(f64, f64)], corner: f64) {
+    for (index, &point) in points.iter().enumerate() {
+        let neighbours = index
+            .checked_sub(1)
+            .map(|i| points[i])
+            .zip(points.get(index + 1));
+        match neighbours.filter(|_| corner > 0.0) {
+            Some((before, &after)) => {
+                let toward = |other: (f64, f64)| {
+                    let (dx, dy) = (other.0 - point.0, other.1 - point.1);
+                    let length = dx.hypot(dy).max(1e-9);
+                    let part = (corner / length).min(0.5);
+                    (point.0 + dx * part, point.1 + dy * part)
+                };
+                push_command(out, 'L', &[toward(before)]);
+                push_command(out, 'Q', &[point, toward(after)]);
+            }
+            None => push_command(out, if index == 0 { 'M' } else { 'L' }, &[point]),
+        }
+    }
+}
+
+/// Adds the path data of an open polyline. A positive radius turns each
+/// corner with a quadratic curve, limited to half of the two segments.
+pub(super) fn push_path_data(
+    out: &mut String,
+    points: &[(f64, f64)],
+    radius: f64,
+    bridges: &[(f64, f64)],
+    bridge_radius: f64,
+) {
+    let Some(&first) = points.first() else {
+        return;
+    };
+    push_command(out, 'M', &[first]);
+    let mut drawn = first;
+    for triple in points.windows(3) {
+        let (previous, corner, next) = (triple[0], triple[1], triple[2]);
+        let (in_x, in_y) = (corner.0 - previous.0, corner.1 - previous.1);
+        let (out_x, out_y) = (next.0 - corner.0, next.1 - corner.1);
+        let in_len = in_x.hypot(in_y);
+        let out_len = out_x.hypot(out_y);
+        if radius <= 0.0 || in_len < 1e-9 || out_len < 1e-9 {
+            continue;
+        }
+        if (in_x * out_y - in_y * out_x).abs() / (in_len * out_len) < 0.01 {
+            continue;
+        }
+        let turn = radius.min(in_len / 2.0).min(out_len / 2.0);
+        let before = (
+            corner.0 - in_x / in_len * turn,
+            corner.1 - in_y / in_len * turn,
+        );
+        let after = (
+            corner.0 + out_x / out_len * turn,
+            corner.1 + out_y / out_len * turn,
+        );
+        push_bridged_line(out, drawn, before, bridges, bridge_radius);
+        push_command(out, 'Q', &[corner, after]);
+        drawn = after;
+    }
+    let last = points[points.len() - 1];
+    push_bridged_line(out, drawn, last, bridges, bridge_radius);
+}
+
+/// Adds a straight line from `from` to `to` and bends a horizontal line up
+/// over a vertical edge at each of `bridges` that lies on it.
+fn push_bridged_line(
+    out: &mut String,
+    from: (f64, f64),
+    to: (f64, f64),
+    bridges: &[(f64, f64)],
+    bridge_radius: f64,
+) {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
+        return;
+    }
+    if dy.abs() >= 0.05 || dx.abs() < 0.05 || bridge_radius <= 0.0 {
+        push_command(out, 'L', &[to]);
+        return;
+    }
+    let direction = if dx > 0.0 { 1.0 } else { -1.0 };
+    let length = dx.abs();
+    let mut cursor = from.0;
+    for index in 0..bridges.len() {
+        let (x, y) = bridges[if dx > 0.0 {
+            index
+        } else {
+            bridges.len() - 1 - index
+        }];
+        let along = (x - from.0) * direction;
+        if (y - from.1).abs() >= 0.05 || along <= 0.01 || along >= length - 0.01 {
+            continue;
+        }
+        let start = x - direction * bridge_radius;
+        let end = x + direction * bridge_radius;
+        let start_along = (start - from.0) * direction;
+        let end_along = (end - from.0) * direction;
+        let cursor_along = (cursor - from.0) * direction;
+        if start_along < cursor_along + 0.5 || end_along > length - 0.1 {
+            continue;
+        }
+        push_command(out, 'L', &[(start, from.1)]);
+        out.push_str(" A");
+        push_num(out, bridge_radius);
+        out.push(' ');
+        push_num(out, bridge_radius);
+        out.push_str(" 0 0 ");
+        out.push(if direction > 0.0 { '1' } else { '0' });
+        out.push(' ');
+        push_num(out, end);
+        out.push(' ');
+        push_num(out, from.1);
+        cursor = end;
+    }
+    push_command(out, 'L', &[to]);
+}

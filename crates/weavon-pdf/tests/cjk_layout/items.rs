@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::OrderedMap;
+use weavon_core::shared::sha256_hex;
 
 #[test]
 fn item1_ruby_overhangs_kana_up_to_half_ruby_size_and_not_kanji() {
@@ -12,7 +14,7 @@ fn item1_ruby_overhangs_kana_up_to_half_ruby_size_and_not_kanji() {
         build_synthetic_cjk_ttf(all_chars, false),
     );
     let doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("lang".into(), MetaValue::MetaString("ja-JP".into())),
             ("fontsize".into(), MetaValue::MetaString("11pt".into())),
             (
@@ -114,7 +116,7 @@ fn item3_cjk_justification_spreads_slack_evenly_without_punctuation_holes() {
     host.files
         .insert("/fonts/sc.ttf".into(), build_synthetic_cjk_ttf(text, false));
     let doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("lang".into(), MetaValue::MetaString("zh-CN".into())),
             ("fontsize".into(), MetaValue::MetaString("11pt".into())),
             ("columns".into(), MetaValue::MetaString("2".into())),
@@ -163,7 +165,7 @@ fn item3_cjk_justification_spreads_slack_evenly_without_punctuation_holes() {
 fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
     // 1. Simplified Chinese business report with dense merged-column financial table
     let sc_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("2026年度云原生文档平台经营分析报告".into())),
             ("lang".into(), MetaValue::MetaString("zh-CN".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -257,7 +259,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 2. Traditional Chinese academic paper with mixed English, citations, footnotes, math
     let tc_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("多語系動態規劃斷行與微排版演算法研究".into())),
             ("lang".into(), MetaValue::MetaString("zh-TW".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -288,7 +290,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 3. Japanese punctuation-pressure, ruby, emphasis marks, and nested brackets
     let ja_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("日本語組版における約物詰処理と禁則検証".into())),
             ("lang".into(), MetaValue::MetaString("ja-JP".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -324,7 +326,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 4. Korean technical brief (Hangul + attached particles + word-break: keep-all)
     let ko_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("한글 조판 및 혼합 스크립트 기술 보고서".into())),
             ("lang".into(), MetaValue::MetaString("ko-KR".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -342,7 +344,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 5. Ultra-wide 16-column merged portrait table (banner + four 4-column groups)
     let wide_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             (
                 "title".into(),
                 MetaValue::MetaString("2026年度十六列竖版跨列财务明细表".into()),
@@ -756,22 +758,22 @@ fn non_cjk_latin_documents_are_byte_identical_and_100k_cjk_is_bounded() {
         (
             "latin_prose",
             prose,
-            "ca69c6dbfc558cc389848bbf9bf0557d1d3a8a82869e1f7b6d1b4a922b1df6bd",
+            "06a77becaa29ab92108ba64ae541c441a0216a773ac9da7e46561c063688ef67",
         ),
         (
             "latin_academic",
             academic,
-            "d742e510090d72a07f3ee38c4d9d049f7a8e303e188dd48768902e3b1fb5c57f",
+            "5df9aadce78c78f7e4dfce579876488f10dd3fd95652b1a2d9891abc38525628",
         ),
         (
             "latin_two_col",
             two_col,
-            "ee8fd5bb73fa7f757ccc9c95c4623d3dda7c6347d46edac2518d114cff1b3719",
+            "b16dec90752b4169385ba79cb368d238d35ffca521e813399697521694d03e23",
         ),
         (
             "latin_table",
             with_table,
-            "4716b3a0b5a6ef1c1bdaa6b8d91c641d238288f5d6bc56f354a351f58b5f4f63",
+            "c4d5d63bddbf88b46b2ec5dd1e31317a0b2bc9a8e72d1eae74b7725740837ca6",
         ),
     ];
     for (name, doc, expected_sha256) in expected_hashes {

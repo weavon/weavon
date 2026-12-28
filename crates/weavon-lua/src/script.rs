@@ -10,6 +10,7 @@
 
 use mlua::{Function, MultiValue, Value};
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Pandoc, Text};
 
 use weavon_core::{
@@ -21,7 +22,7 @@ use crate::filter::{
     with_state,
 };
 use crate::peek::{Cx, LuaText, Peek, PeekError};
-use crate::runtime::LuaRuntime;
+use crate::runtime::{CANCELLED_MESSAGE, DEADLINE_MESSAGE, INSTRUCTION_LIMIT_MESSAGE, LuaRuntime};
 use crate::{options, push};
 
 /// Registry key of the `pcall`-wrapped classic writer runner from the prelude.
@@ -34,7 +35,7 @@ pub(crate) const WRITE_CLASSIC: &str = "weavon.write_classic";
 pub fn read_script(path: &str, max_bytes: usize) -> Result<Vec<u8>, Error> {
     weavon_core::read_real_file_limited(path, max_bytes).map_err(|error| {
         let message = if error.kind() == std::io::ErrorKind::FileTooLarge {
-            format!("cannot read {}: {}", path, error)
+            weavon_ast::join_text!("cannot read ", path, ": ", error)
         } else {
             open_error(path, &error)
         };
@@ -55,6 +56,9 @@ pub enum ScriptKind {
 
 /// A custom reader or writer script with its Lua state.
 pub struct CustomScript {
+    /// The global `Extensions`, or the result of the function in it. The drop
+    /// of `runtime` gives the state to the pool, so this value goes first.
+    extensions: Option<Value>,
     runtime: LuaRuntime,
     path: Text,
     environment: FilterEnvironment,
@@ -63,7 +67,8 @@ pub struct CustomScript {
 impl CustomScript {
     /// Runs the top-level code of a script in a new state, as Pandoc loads
     /// a custom reader or writer: without `FORMAT` and the option globals.
-    /// An error of the script is [`Error::Lua`] (exit code 84).
+    /// An error of the script is [`Error::Lua`] (exit code 84). In each method, a
+    /// stop at the step limit is [`Error::Filter`] (exit code 83).
     pub fn load(
         script: &LuaFilter,
         environment: FilterEnvironment,
@@ -81,23 +86,29 @@ impl CustomScript {
         };
         let runtime = new_state(&environment, globals, &context.limits)
             .map_err(|error| Error::Lua(weavon_core::shared::text_owned(error.text())))?;
-        in_scope(&runtime, &environment, context, |cx| {
+        let extensions = in_scope(&runtime, &environment, context, |cx| {
             crate::filter::run_init(cx, &environment)?;
             let chunk = load_chunk(cx, script.path, script.source, environment.mode)?;
             traced(cx, &chunk, MultiValue::new())?;
-            Ok(())
+            Ok(
+                match push::raw_get_value(&cx.lua.globals(), "Extensions")? {
+                    Value::Nil => None,
+                    Value::Function(function) => {
+                        Some(first(traced(cx, &function, MultiValue::new())?))
+                    }
+                    value => Some(value),
+                },
+            )
         })
         .map_err(|error| {
-            fatal_or(
-                &error,
-                context,
-                Error::Lua(weavon_core::shared::text_owned(error.text())),
-            )
+            let failure = script_error(&runtime, script.path, &error);
+            fatal_or(&error, context, failure)
         })?;
         Ok(CustomScript {
             runtime,
             path: weavon_core::shared::text_from(script.path),
             environment,
+            extensions,
         })
     }
 
@@ -131,9 +142,9 @@ impl CustomScript {
     /// of Pandoc (exit code 4).
     pub fn reader_kind(&self) -> Result<ScriptKind, Error> {
         self.kind(["Reader", "ByteStringReader"])?.ok_or_else(|| {
-            Error::App(weavon_core::shared::text_owned(format!(
-                "{} does not contain a custom reader",
-                self.path
+            Error::App(weavon_core::shared::text_owned(weavon_ast::join_text!(
+                self.path,
+                " does not contain a custom reader"
             )))
         })
     }
@@ -148,10 +159,9 @@ impl CustomScript {
         if matches!(self.global("Doc")?, Value::Function(_)) {
             return Ok(ScriptKind::Text);
         }
-        Err(Error::App(weavon_core::shared::text_owned(format!(
-            "{} does not contain a custom writer",
-            self.path
-        ))))
+        Err(Error::App(weavon_core::shared::text_owned(
+            weavon_ast::join_text!(self.path, " does not contain a custom writer"),
+        )))
     }
 
     /// The extensions of the format `FILE.lua+a-b`: the defaults of the
@@ -174,22 +184,23 @@ impl CustomScript {
         };
         let tf = weavon_core::shared::text_from;
         let to = weavon_core::shared::text_owned;
-        let table = match self.global("Extensions")? {
-            Value::Nil => None,
-            Value::Table(table) => Some(table),
-            other => {
-                return Err(Error::Lua(
-                    to(crate::peek::mismatch("table", &other).text()),
-                ));
+        let table = match &self.extensions {
+            None => None,
+            Some(Value::Table(table)) => Some(table),
+            Some(other) => {
+                return Err(Error::Lua(to(crate::peek::mismatch(
+                    cx.lua, "table", other,
+                )
+                .text())));
             }
         };
         if let Some(table) = table {
             for pair in table.pairs::<Value, Value>() {
                 let (name, on) = pair.map_err(|error| Error::Lua(to(error.to_string())))?;
                 let name = cx.text(&name).map_err(|error| {
-                    Error::Lua(to(format!(
-                        "{}\n\twhile retrieving key\n\twhile retrieving key-value pair",
-                        error.text()
+                    Error::Lua(to(weavon_ast::join_text!(
+                        error.text(),
+                        "\n\twhile retrieving key\n\twhile retrieving key-value pair"
                     )))
                 })?;
                 let name = if name == "lhs" {
@@ -197,6 +208,9 @@ impl CustomScript {
                 } else {
                     name
                 };
+                let steps = 64u64.saturating_add(name.len() as u64);
+                crate::runtime::charge_host_work(cx.lua, steps)
+                    .map_err(|error| script_error(&self.runtime, &self.path, &error))?;
                 let default_on = match on {
                     Value::Boolean(flag) => flag,
                     Value::String(text) => match text.text().as_str() {
@@ -214,41 +228,33 @@ impl CustomScript {
                                  \twhile retrieving key-value pair")));
                     }
                 };
-                if default_on && !enabled.contains(&name) {
+                if default_on {
                     enabled.push(name.clone());
                 }
-                if !supported.contains(&name) {
-                    supported.push(name);
-                }
+                supported.push(name);
             }
         }
+        supported.sort_cold();
         // Pandoc collects disables and enables into sets and applies disables
         // before enables, so repeated toggles like `+other-other` or `-a+a-a`
         // leave the extension enabled.
-        let mut to_enable: Vec<Text> = Vec::new();
-        let mut to_disable: Vec<Text> = Vec::new();
+        let mut added: Vec<Text> = Vec::new();
+        let mut disabled: Vec<Text> = Vec::new();
         for (on, name) in changes {
-            if !supported.contains(name) {
+            if supported.binary_search(name).is_err() {
                 return Err(Error::UnsupportedExtension {
                     extension: name.clone(),
                     format: tf(format),
                 });
             }
-            if *on {
-                if !to_enable.contains(name) {
-                    to_enable.push(name.clone());
-                }
-            } else if !to_disable.contains(name) {
-                to_disable.push(name.clone());
-            }
+            let names = if *on { &mut added } else { &mut disabled };
+            names.push(name.clone());
         }
-        enabled.retain(|name| !to_disable.contains(name));
-        for name in to_enable {
-            if !enabled.contains(&name) {
-                enabled.push(name);
-            }
-        }
+        disabled.sort_cold();
+        enabled.retain(|name| disabled.binary_search(name).is_err());
+        enabled.append(&mut added);
         enabled.sort_cold();
+        enabled.dedup();
         let mut known = Extensions::empty();
         let mut custom = Vec::new();
         for name in enabled {
@@ -265,15 +271,18 @@ impl CustomScript {
         Ok((names, known))
     }
 
-    /// Reads the global `Template` (a string or a function returning a string)
-    /// and returns its text, or `None` when the script has no `Template`.
+    /// Reads the global `Template` (a string, a number, or a function that
+    /// returns one) and returns its text, or `None` when the script has no
+    /// `Template`.
     pub fn template(&mut self, context: &mut Context) -> Result<Option<Text>, Error> {
         match self.global("Template")? {
             Value::Nil => Ok(None),
-            Value::String(text) => Ok(Some(text.text())),
-            _ => self.run(context, |cx| {
-                let result = call(cx, "Template", MultiValue::new())?;
-                Ok(Some(cx.text(&result)?))
+            value => self.run(context, |cx| {
+                let text = match &value {
+                    Value::Function(function) => first(traced(cx, function, MultiValue::new())?),
+                    _ => value,
+                };
+                Ok(Some(cx.text(&text)?))
             }),
         }
     }
@@ -301,7 +310,7 @@ impl CustomScript {
         context: &mut Context,
     ) -> Result<Pandoc, Error> {
         self.read(options, extensions, context, "ByteStringReader", |cx| {
-            Ok(Value::String(cx.lua.create_string(bytes)?))
+            push::bytes(cx.lua, bytes)
         })
     }
 
@@ -322,13 +331,20 @@ impl CustomScript {
             ScriptKind::Binary => "ByteStringWriter",
         };
         self.environment.writer_options = options.clone();
+        // The command line gives six zeros when it has no `--number-offset`.
+        let number_offset = &mut self.environment.writer_options.number_offset;
+        if number_offset.iter().all(|number| *number == 0) {
+            number_offset.clear();
+        }
+        let options = &self.environment.writer_options;
         let bytes = self.run(context, |cx| {
             let doc = push::pandoc(cx.lua, doc)?;
             let options = options::writer_object(cx, options, Some(extensions))?;
             let result = if classic {
-                let runner: Function = cx.lua.named_registry_value(WRITE_CLASSIC)?;
-                let (ok, value): (bool, Value) = runner.call((doc, options))?;
-                if !ok {
+                let runner = push::registry_function(cx.lua, WRITE_CLASSIC)?;
+                let results = push::call_all(&runner, vec![doc, options])?;
+                let value = results.get(1).cloned().unwrap_or(Value::Nil);
+                if results.front() != Some(&Value::Boolean(true)) {
                     let message = match &value {
                         Value::String(text) => text.text().into_string(),
                         other => cx.text(other).unwrap_or_default().into_string(),
@@ -344,7 +360,7 @@ impl CustomScript {
                 Value::Integer(_) | Value::Number(_) => {
                     Ok(cx.text(&result)?.into_string().into_bytes())
                 }
-                other => Err(crate::peek::mismatch("string", other).thrown()),
+                other => Err(crate::peek::mismatch(cx.lua, "string", other).thrown()),
             }
         })?;
         Ok(match kind {
@@ -372,20 +388,35 @@ impl CustomScript {
 
     fn run<T>(&self, context: &mut Context, body: impl FnOnce(&Cx) -> Peek<T>) -> Result<T, Error> {
         in_scope(&self.runtime, &self.environment, context, body).map_err(|error| {
-            fatal_or(
-                &error,
-                context,
-                Error::Lua(weavon_core::shared::text_owned(error.text())),
-            )
+            let failure = script_error(&self.runtime, &self.path, &error);
+            fatal_or(&error, context, failure)
         })
+    }
+}
+
+/// Converts an error of the script `path`. A state that a limit stopped gives
+/// the error of that limit.
+fn script_error(runtime: &LuaRuntime, path: &str, error: &PeekError) -> Error {
+    let message = weavon_core::shared::text_owned(error.text());
+    match runtime.stop() {
+        Some(DEADLINE_MESSAGE) => Error::Timeout,
+        Some(CANCELLED_MESSAGE) => Error::Cancelled,
+        Some(INSTRUCTION_LIMIT_MESSAGE) => Error::Filter {
+            filter: weavon_core::shared::text_from(path),
+            message,
+        },
+        _ => Error::Lua(message),
     }
 }
 
 /// Calls the global `name` with `arguments` and a traceback for an error.
 fn call(cx: &Cx, name: &str, arguments: MultiValue) -> Peek<Value> {
-    let function = crate::push::raw_get_value(&cx.lua.globals(), name)?;
-    let results = traced_value(cx, function, arguments)?;
-    Ok(results.into_iter().next().unwrap_or(Value::Nil))
+    let function = push::raw_get_value(&cx.lua.globals(), name)?;
+    Ok(first(traced_value(cx, function, arguments)?))
+}
+
+fn first(results: MultiValue) -> Value {
+    results.into_iter().next().unwrap_or(Value::Nil)
 }
 
 /// Calls `function` through the traceback handler of the prelude.
@@ -400,7 +431,7 @@ fn traced_value(cx: &Cx, function: Value, arguments: MultiValue) -> Peek<MultiVa
 /// The `Sources` value of a custom reader: a `Sources` list of `Source`
 /// userdata values with `pandoc.List` methods and `__tostring`.
 fn push_sources(cx: &Cx, sources: &Sources) -> Peek<Value> {
-    Ok(crate::source::push_sources(cx.lua, sources)?)
+    crate::source::push_sources(cx.lua, sources)
 }
 
 /// The command line of `pandoc lua`, which gives the global `arg`.
@@ -467,8 +498,12 @@ Usage: pandoc lua [options] [script [args]]
   -W         turn warnings on -- currently not supported";
 
 fn lua_option_error(reason: &str) -> Error {
-    Error::Fatal(weavon_core::shared::text_owned(format!(
-        "pandoc: user error ({reason}\n{LUA_USAGE}\n)"
+    Error::Fatal(weavon_core::shared::text_owned(weavon_ast::join_text!(
+        "pandoc: user error (",
+        reason,
+        "\n",
+        LUA_USAGE,
+        "\n)"
     )))
 }
 
@@ -523,10 +558,14 @@ pub fn parse_interpreter_args(
             break;
         }
         if arg.starts_with("--") {
-            return Err(lua_option_error(&format!("unrecognized option `{arg}'")));
+            return Err(lua_option_error(&weavon_ast::join_text!(
+                "unrecognized option `",
+                arg,
+                "'"
+            )));
         }
         request.raw_options.push(arg.clone());
-        let cluster = &arg[1..];
+        let cluster = arg.at(1..);
         let chars = cluster.char_indices();
         for (pos, ch) in chars {
             match ch {
@@ -535,15 +574,18 @@ pub fn parse_interpreter_args(
                 'W' => request.warnings = true,
                 'E' => request.ignore_env = true,
                 'e' | 'l' => {
-                    let rest = &cluster[pos + ch.len_utf8()..];
+                    let rest = cluster.at(pos + ch.len_utf8()..);
                     let value = if !rest.is_empty() {
                         rest.to_owned()
                     } else {
                         index += 1;
                         let Some(next) = arguments.get(index) else {
                             let label = if ch == 'e' { "stat" } else { "mod" };
-                            return Err(lua_option_error(&format!(
-                                "option `-{ch}' requires an argument {label}"
+                            return Err(lua_option_error(&weavon_ast::join_text!(
+                                "option `-",
+                                ch,
+                                "' requires an argument ",
+                                label
                             )));
                         };
                         request.raw_options.push(next.clone());
@@ -557,7 +599,11 @@ pub fn parse_interpreter_args(
                     break;
                 }
                 other => {
-                    return Err(lua_option_error(&format!("unrecognized option `-{other}'")));
+                    return Err(lua_option_error(&weavon_ast::join_text!(
+                        "unrecognized option `-",
+                        other,
+                        "'"
+                    )));
                 }
             }
         }
@@ -665,9 +711,9 @@ pub fn run_interpreter(
                     let chunk = load_chunk(cx, path, &bytes, environment.mode)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 } else {
-                    let chunk = crate::runtime::load_code(lua, environment.mode, init.as_bytes())
-                        .set_name(chunk_name)
-                        .into_function()?;
+                    let source = init.as_bytes();
+                    let chunk =
+                        crate::runtime::load_code(lua, environment.mode, source, chunk_name)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
             }
@@ -675,9 +721,8 @@ pub fn run_interpreter(
         for action in &request.actions {
             match action {
                 InterpreterAction::Exec(stat) => {
-                    let chunk = crate::runtime::load_code(lua, environment.mode, stat.as_bytes())
-                        .set_name(stat.as_str())
-                        .into_function()?;
+                    let source = stat.as_bytes();
+                    let chunk = crate::runtime::load_code(lua, environment.mode, source, stat)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
                 InterpreterAction::Load { global, module } => {

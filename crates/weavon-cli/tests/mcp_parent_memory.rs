@@ -52,7 +52,8 @@ fn session() -> Child {
 /// so this program does not keep the call in memory. The `\n` escape makes
 /// the parent keep a decoded copy of the input next to the message.
 fn write_call(stdin: ChildStdin, size: u64) {
-    let head = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"convert","arguments":{"to":"html","input":"\n"#;
+    let head = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"convert","arguments":{"to":"html","input":"\n"#;
     let text = std::io::repeat(b'a').take(size);
     child_stdin::write(stdin, head.chain(text).chain(b"\"}}}\n".as_slice()));
 }

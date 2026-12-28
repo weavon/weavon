@@ -1,6 +1,7 @@
 //! Small builders and views of inlines and blocks that two or more crates need.
 
-use weavon_ast::{Block, Inline, Text};
+use crate::shared::text_from;
+use weavon_ast::{Block, Inline};
 
 /// Returns the words of `text` as `Str` inlines with one `Space` between two words.
 /// Each Unicode white space character separates two words.
@@ -20,7 +21,7 @@ fn words<'a>(words: impl Iterator<Item = &'a str>) -> Vec<Inline> {
         if !out.is_empty() {
             out.push(Inline::Space);
         }
-        out.push(Inline::Str(Text::from(word)));
+        out.push(Inline::Str(text_from(word)));
     }
     out
 }
@@ -52,20 +53,23 @@ pub fn drain_trimmed_exact(items: &mut Vec<Inline>) -> Vec<Inline> {
 
 /// Returns the name of the constructor of a block, for example `Para`.
 pub fn block_kind_name(block: &Block) -> &'static str {
-    match block {
-        Block::Plain(_) => "Plain",
-        Block::Para(_) => "Para",
-        Block::LineBlock(_) => "LineBlock",
-        Block::CodeBlock(_) => "CodeBlock",
-        Block::RawBlock(_) => "RawBlock",
-        Block::BlockQuote(_) => "BlockQuote",
-        Block::OrderedList(_) => "OrderedList",
-        Block::BulletList(_) => "BulletList",
-        Block::DefinitionList(_) => "DefinitionList",
-        Block::Header(_) => "Header",
-        Block::HorizontalRule => "HorizontalRule",
-        Block::Table(_) => "Table",
-        Block::Figure(_) => "Figure",
-        Block::Div(_) => "Div",
-    }
+    const NAMES: &str = "PlainParaLineBlockCodeBlockRawBlockBlockQuoteOrderedListBulletListDefinitionListHeaderHorizontalRuleTableFigureDiv";
+    const OFFSETS: [u8; 15] = [0, 5, 9, 18, 27, 35, 45, 56, 66, 80, 86, 100, 105, 111, 114];
+    let idx = match block {
+        Block::Plain(_) => 0,
+        Block::Para(_) => 1,
+        Block::LineBlock(_) => 2,
+        Block::CodeBlock(_) => 3,
+        Block::RawBlock(_) => 4,
+        Block::BlockQuote(_) => 5,
+        Block::OrderedList(_) => 6,
+        Block::BulletList(_) => 7,
+        Block::DefinitionList(_) => 8,
+        Block::Header(_) => 9,
+        Block::HorizontalRule => 10,
+        Block::Table(_) => 11,
+        Block::Figure(_) => 12,
+        Block::Div(_) => 13,
+    };
+    &NAMES[usize::from(OFFSETS[idx])..usize::from(OFFSETS[idx + 1])]
 }

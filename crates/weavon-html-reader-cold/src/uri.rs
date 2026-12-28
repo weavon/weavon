@@ -1,6 +1,8 @@
 //! RFC 3986 URI parsing and relative reference resolution.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 /// The parts of a URI reference (RFC 3986, section 3).
 pub struct UriParts<'a> {
@@ -103,7 +105,7 @@ fn is_authority(authority: &str) -> bool {
             None => return false,
         },
         None => match host_port.split_once(':') {
-            Some((host, _)) => (is_uri_component(host, ""), &host_port[host.len()..]),
+            Some((host, _)) => (is_uri_component(host, ""), host_port.at(host.len()..)),
             None => (is_uri_component(host_port, ""), ""),
         },
     };
@@ -176,14 +178,14 @@ pub fn uri_parts(text: &str) -> Option<UriParts<'_>> {
             if !is_scheme {
                 return None;
             }
-            (Some(scheme), &rest[scheme.len() + 1..])
+            (Some(scheme), rest.at(scheme.len() + 1..))
         }
         None => (None, rest),
     };
     let (authority, path) = match rest.strip_prefix("//") {
         Some(rest) => {
             let end = rest.find('/').unwrap_or(rest.len());
-            (Some(&rest[..end]), &rest[end..])
+            (Some(rest.at(..end)), rest.at(end..))
         }
         None => (None, rest),
     };
@@ -220,7 +222,7 @@ impl BaseUri {
         BaseUri {
             scheme: parts.scheme.map(Text::new),
             authority: parts.authority.map(Text::new),
-            path: Text::new(parts.path),
+            path: text_from(parts.path),
             query: parts.query.map(Text::new),
         }
     }
@@ -283,9 +285,9 @@ pub fn resolve_against(base: &UriParts<'_>, reference: &str) -> Option<Text> {
         )
     } else {
         let merged = if base.authority.is_some() && base.path.is_empty() {
-            format!("/{}", reference.path)
+            weavon_ast::join_text!("/", reference.path)
         } else {
-            let directory = base.path.rfind('/').map_or("", |end| &base.path[..=end]);
+            let directory = base.path.rfind('/').map_or("", |end| base.path.at(..=end));
             format!("{directory}{}", reference.path)
         };
         (
@@ -358,7 +360,7 @@ mod tests {
         assert_eq!(resolve("mailto:a@b").as_deref(), Some("mailto:a@b"));
         assert_eq!(resolve("./d/../e").as_deref(), Some("http://e.com/a/b/e"));
         assert_eq!(resolve("z z.html"), None);
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: an empty segment before `..` is the segment that goes.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: an empty segment before `..` is the segment that goes.
         assert_eq!(resolve("/a//../b").as_deref(), Some("http://e.com/a/b"));
     }
 

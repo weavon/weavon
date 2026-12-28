@@ -44,6 +44,7 @@ mod error;
 pub mod eval;
 pub mod filter;
 mod haskell;
+mod item_cache;
 pub mod json;
 pub mod lang;
 pub mod loader;

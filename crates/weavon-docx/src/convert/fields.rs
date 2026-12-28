@@ -1,23 +1,60 @@
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::json::{JsonWriter, parse_value};
-use weavon_ast::{Attr, Citation, Inline, MetaValue, Text};
-use weavon_core::{Error, Result};
+use weavon_ast::{Attr, Citation, Inline, MetaValue, OrderedMap, Text};
+use weavon_core::Error;
 
 use super::Converter;
-use super::formatting::{normalize_inline_list, tokenize_text_preserving_edges};
-use super::runs::{RawInline, strip_hyperlink_underline};
+use super::formatting::tokenize_text_preserving_edges;
+use super::join::Parts;
+use super::runs::{LinkCoalesce, RawInline, strip_hyperlink_underline};
 use crate::csl;
 
-fn has_any_field(items: &[RawInline]) -> bool {
+pub(super) fn has_any_field(items: &[RawInline]) -> bool {
     items.iter().any(|item| match item {
         RawInline::FldBegin
         | RawInline::FldSeparate
         | RawInline::FldEnd
         | RawInline::FldInstr(_) => true,
-        RawInline::Tracked { items, .. } | RawInline::Link { items, .. } => has_any_field(items),
+        RawInline::Tracked { items, .. }
+        | RawInline::Link { items, .. }
+        | RawInline::Dir { items, .. }
+        | RawInline::Group(items) => has_any_field(items),
         _ => false,
     })
+}
+
+pub(super) fn has_whole_fields(items: &[RawInline]) -> bool {
+    let mut open = 0usize;
+    for item in items {
+        match item {
+            RawInline::FldBegin => open += 1,
+            RawInline::FldSeparate | RawInline::FldInstr(_) if open == 0 => return false,
+            RawInline::FldEnd => match open.checked_sub(1) {
+                Some(left) => open = left,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    open == 0
+}
+
+#[cold]
+#[inline(never)]
+fn field_depth_error(max_depth: usize) -> weavon_core::error::BoxError {
+    Error::Parse(
+        weavon_data::wrap_u64(
+            crate::cold::get(crate::cold::ERR_FIELD_DEPTH),
+            max_depth as u64,
+            " levels",
+        )
+        .into_text(),
+    )
+    .into()
 }
 
 impl<'a, 'b> Converter<'a, 'b> {
@@ -26,6 +63,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         items: Vec<RawInline>,
     ) -> Result<(Vec<RawInline>, SeqInfo)> {
         let mut seq = SeqInfo::default();
+        if !has_any_field(&items) {
+            return Ok((items, seq));
+        }
         let resolved = self.resolve_fields_inner(items, &mut seq, 0)?;
         Ok((resolved, seq))
     }
@@ -38,14 +78,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Vec<RawInline>> {
         let max_depth = self.context.limits.max_nesting_depth;
         if field_depth > max_depth {
-            return Err(Error::Parse(
-                format!("DOCX field nesting exceeded limit of {max_depth} levels").into(),
-            ));
-        }
-        // Without any fields anywhere in `items` (including inside links and
-        // tracked spans), each item stays as it is.
-        if !has_any_field(&items) {
-            return Ok(items);
+            return Err(field_depth_error(max_depth));
         }
         let mut out: Vec<RawInline> = Vec::with_capacity(items.len());
         let mut stack: Vec<ActiveFieldSlot> = Vec::new();
@@ -54,11 +87,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         for item in items {
             match item {
                 RawInline::FldBegin => {
-                    if stack.len() >= max_depth {
-                        return Err(Error::Parse(
-                            format!("DOCX field nesting exceeded limit of {max_depth} levels")
-                                .into(),
-                        ));
+                    if field_depth + stack.len() >= max_depth {
+                        return Err(field_depth_error(max_depth));
                     }
                     stack.push(ActiveFieldSlot {
                         instr: String::new(),
@@ -93,10 +123,18 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
                 RawInline::FldEnd => {
                     if let Some(field) = stack.pop() {
+                        let names_link = names_link(&field.instr);
                         let produced = if field.too_large {
                             field.result
                         } else {
-                            self.finish_field(field.instr, field.result, seq)
+                            self.finish_field(field.instr, field.result, seq)?
+                        };
+                        let is_link =
+                            names_link && matches!(produced[..], [RawInline::Link { .. }]);
+                        let produced = if native || is_link {
+                            produced
+                        } else {
+                            vec![RawInline::Group(produced)]
                         };
                         if let Some(parent) = stack.last_mut() {
                             if parent.in_result {
@@ -111,7 +149,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 RawInline::Tracked { class, info, items } => {
-                    let inner = self.resolve_fields_inner(items, seq, field_depth + 1)?;
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
                     let wrapped = RawInline::Tracked {
                         class,
                         info,
@@ -119,18 +158,31 @@ impl<'a, 'b> Converter<'a, 'b> {
                     };
                     push_field_item(&mut stack, &mut out, wrapped);
                 }
+                RawInline::Group(items) => {
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
+                    push_field_item(&mut stack, &mut out, RawInline::Group(inner));
+                }
                 RawInline::Link {
                     target,
                     title,
                     items,
+                    ..
                 } => {
-                    let inner = self.resolve_fields_inner(items, seq, field_depth + 1)?;
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
                     let wrapped = RawInline::Link {
                         target,
                         title,
                         items: inner,
+                        coalesce: LinkCoalesce::Off,
                     };
                     push_field_item(&mut stack, &mut out, wrapped);
+                }
+                RawInline::Dir { dir, items } => {
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
+                    push_field_item(&mut stack, &mut out, RawInline::Dir { dir, items: inner });
                 }
                 other => {
                     push_field_item(&mut stack, &mut out, other);
@@ -157,7 +209,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         instr: String,
         mut result: Vec<RawInline>,
         seq: &mut SeqInfo,
-    ) -> Vec<RawInline> {
+    ) -> Result<Vec<RawInline>> {
         let trimmed = instr.trim();
         let upper = trimmed.to_ascii_uppercase();
         let native = self.context.compat_mode().is_native();
@@ -177,35 +229,36 @@ impl<'a, 'b> Converter<'a, 'b> {
             {
                 self.has_hash_links = true;
                 vec![RawInline::Link {
-                    target: format!("#{anchor}").into(),
+                    target: weavon_data::concat2("#", &anchor).into_text(),
                     title: Text::default(),
                     items: result,
+                    coalesce: LinkCoalesce::Off,
                 }]
             } else {
                 result
             };
-            let inlines = self.render_raw_inlines(&mut display);
-            return vec![self.preserve_field(trimmed, inlines, false)];
+            let content = self.render_raw_inlines(&mut display)?;
+            return Ok(vec![self.preserve_field(trimmed, content, false)]);
         }
 
         if upper.starts_with("SEQ ") {
             seq.has_any = true;
-            return result;
+            return Ok(result);
         }
 
         if upper.starts_with("XE ") {
-            let args = split_field_args(trimmed[3..].trim());
+            let args = split_field_args(trimmed.at(3..).trim());
             if let Some(entry) = args.first() {
-                return vec![RawInline::Inline(Inline::span(
+                return Ok(vec![RawInline::Inline(Inline::span(
                     Attr::new(
                         "",
-                        vec!["indexref".into()],
-                        vec![("entry".into(), entry.clone())],
+                        vec!["indexref".into_text()],
+                        vec![("entry".into_text(), entry.clone())],
                     ),
                     Vec::new(),
-                ))];
+                ))]);
             }
-            return Vec::new();
+            return Ok(Vec::new());
         }
 
         if upper.starts_with("HYPERLINK ") {
@@ -214,13 +267,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.has_hash_links = true;
                 }
                 let stripped = strip_hyperlink_underline(result);
-                return vec![RawInline::Link {
+                return Ok(vec![RawInline::Link {
                     target,
                     title,
                     items: stripped,
-                }];
+                    coalesce: LinkCoalesce::Off,
+                }]);
             }
-            return result;
+            return Ok(result);
         }
 
         if (upper.starts_with("PAGEREF ") || upper.starts_with("REF "))
@@ -230,11 +284,12 @@ impl<'a, 'b> Converter<'a, 'b> {
             let mut target = Text::default();
             target.push('#');
             target.push_str(&anchor);
-            return vec![RawInline::Link {
+            return Ok(vec![RawInline::Link {
                 target,
                 title: Text::default(),
                 items: result,
-            }];
+                coalesce: LinkCoalesce::Off,
+            }]);
         }
 
         // Native mode reads Zotero and Mendeley citations also without the
@@ -250,51 +305,46 @@ impl<'a, 'b> Converter<'a, 'b> {
                     || upper.starts_with("ADDIN MENDELEY BIBLIOGRAPHY")
                     || upper.contains("CSL_BIBLIOGRAPHY"))
             {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             if (self.citations_enabled() || native || self.shadow.is_some())
-                && let Some(cite) = self.parse_csl_citation(trimmed, &mut result, rules)
+                && let Some(cite) = self.parse_csl_citation(trimmed, &mut result, rules)?
             {
-                return vec![if self.shadow.is_some() {
-                    self.preserve_field(trimmed, vec![cite], true)
+                return Ok(vec![if self.shadow.is_some() {
+                    self.preserve_field(trimmed, cite, true)
                 } else {
-                    RawInline::Inline(cite)
-                }];
+                    RawInline::Joined(cite)
+                }]);
             }
         }
 
-        result
+        Ok(result)
     }
 
-    fn preserve_field(
-        &mut self,
-        instruction: &str,
-        content: Vec<Inline>,
-        zotero: bool,
-    ) -> RawInline {
+    fn preserve_field(&mut self, instruction: &str, content: Parts, zotero: bool) -> RawInline {
+        let joiner = self.joiner();
         let Some(shadow) = &mut self.shadow else {
             let attr = Attr::new(
                 "",
-                vec!["word-field".into()],
-                vec![("instruction".into(), instruction.into())],
+                vec!["word-field".into_text()],
+                vec![("instruction".into_text(), instruction.into_text())],
             );
-            return RawInline::Inline(Inline::span(attr, content));
+            return RawInline::Joined(joiner.wrap(Inline::span(attr, Vec::new()), content));
         };
-        let fields = if zotero {
-            &mut shadow.zotero_fields
+        let (prefix, count) = if zotero {
+            ("zotero", shadow.citation_count())
         } else {
-            &mut shadow.live_fields
+            ("field", shadow.live_field_count())
         };
-        let key = format!(
-            "{}-{}",
-            if zotero { "zotero" } else { "field" },
-            fields.len() + 1
-        );
-        fields.insert(key.as_str().into(), Arc::from(instruction));
-        RawInline::Inline(Inline::span(
-            crate::shadow::field_attr(&key, instruction),
-            content,
-        ))
+        let key = weavon_ast::join_text!(prefix, "-", count + 1);
+        let field = key.as_str().into_text();
+        if zotero {
+            shadow.insert_citation(field, Arc::from(instruction));
+        } else {
+            shadow.insert_live_field(field, Arc::from(instruction));
+        }
+        let attr = crate::shadow::field_attr(&key, instruction);
+        RawInline::Joined(joiner.wrap(Inline::span(attr, Vec::new()), content))
     }
 
     /// Parses a Zotero or Mendeley citation field into a `Cite` with the
@@ -306,9 +356,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         instr: &str,
         result: &mut Vec<RawInline>,
         rules: csl::Rules,
-    ) -> Option<Inline> {
+    ) -> Result<Option<Parts>> {
         let max_depth = self.context.limits.max_nesting_depth;
-        let items = csl::parse(instr, max_depth, rules)?;
+        let Some(items) = csl::parse(instr, max_depth, rules) else {
+            return Ok(None);
+        };
         let mut citations = Vec::with_capacity(items.len());
         for item in items {
             if let Some(data) = &item.item_data {
@@ -321,7 +373,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let prefix = item
                 .prefix
                 .as_deref()
-                .map(|s| normalize_inline_list(tokenize_text_preserving_edges(s)))
+                .map(tokenize_text_preserving_edges)
                 .unwrap_or_default();
             let suffix = match rules {
                 csl::Rules::Pandoc => pandoc_suffix(&item),
@@ -336,8 +388,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                 hash: 0,
             });
         }
-        let display_inlines = self.render_raw_inlines(result);
-        Some(Inline::cite(citations, display_inlines))
+        let display = self.render_raw_inlines(result)?;
+        let cite = Inline::cite(citations, Vec::new());
+        Ok(Some(self.joiner().wrap(cite, display)))
     }
 
     /// Adds the `itemData` reference of a citation item to the `references`
@@ -373,15 +426,24 @@ impl<'a, 'b> Converter<'a, 'b> {
                     && !uris.is_empty()
                 {
                     map.insert(
-                        csl::URIS_KEY.into(),
+                        csl::URIS_KEY.into_text(),
                         MetaValue::MetaList(
                             uris.iter()
-                                .map(|uri| MetaValue::MetaString(uri.as_str().into()))
+                                .map(|uri| MetaValue::MetaString(uri.as_str().into_text()))
                                 .collect(),
                         ),
                     );
                 }
-                self.references.insert(Text::new(&r.id), meta);
+                let id = text_from(&r.id);
+                if let Some(&slot) = self.reference_index.get(id.as_str()) {
+                    if let Some((_, existing)) = self.references.get_mut(slot) {
+                        *existing = meta;
+                    }
+                } else {
+                    let slot = self.references.len();
+                    self.reference_index.insert(id.clone(), slot);
+                    self.references.push((id, meta));
+                }
             }
         }
     }
@@ -389,43 +451,44 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Preserves a citation item's Zotero `uris` in native mode even when
     /// `itemData` is absent, so live re-export keeps the original Zotero URI.
     fn add_uris_only_reference(&mut self, id: &str, uris: &[String]) {
-        if self.references.contains_key(id) {
+        if self.reference_index.contains_key(id) {
             return;
         }
-        let mut map = std::collections::BTreeMap::new();
-        map.insert("id".into(), MetaValue::MetaString(id.into()));
+        let mut map = OrderedMap::new();
+        map.insert("id".into_text(), MetaValue::MetaString(id.into_text()));
         map.insert(
-            csl::URIS_KEY.into(),
+            csl::URIS_KEY.into_text(),
             MetaValue::MetaList(
                 uris.iter()
-                    .map(|uri| MetaValue::MetaString(uri.as_str().into()))
+                    .map(|uri| MetaValue::MetaString(uri.as_str().into_text()))
                     .collect(),
             ),
         );
-        self.references
-            .insert(Text::new(id), MetaValue::MetaMap(map));
+        let key = text_from(id);
+        let slot = self.references.len();
+        self.reference_index.insert(key.clone(), slot);
+        self.references.push((key, MetaValue::MetaMap(map)));
     }
 }
 
-/// The suffix of a citation item as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> makes it: a comma, the
+/// The suffix of a citation item as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> makes it: a comma, the
 /// label, the locator and a space before the `suffix` text, for example
 /// `, page 42 ` for the locator `42` with the label `page`.
 fn pandoc_suffix(item: &csl::Item) -> Vec<Inline> {
-    let mut inlines = Vec::new();
+    let mut text = String::new();
     if let Some(locator) = &item.locator {
-        inlines.push(Inline::Str(",".into()));
-        inlines.push(Inline::Space);
+        text.push_str(", ");
         if let Some(label) = &item.label {
-            inlines.extend(tokenize_text_preserving_edges(label));
-            inlines.push(Inline::Space);
+            text.push_str(label);
+            text.push(' ');
         }
-        inlines.extend(tokenize_text_preserving_edges(locator));
-        inlines.push(Inline::Space);
+        text.push_str(locator);
+        text.push(' ');
     }
     if let Some(suffix) = &item.suffix {
-        inlines.extend(tokenize_text_preserving_edges(suffix));
+        text.push_str(suffix);
     }
-    normalize_inline_list(inlines)
+    tokenize_text_preserving_edges(&text)
 }
 
 /// The suffix of a citation item in native mode: the locator with the short
@@ -450,7 +513,7 @@ fn native_suffix(item: &csl::Item) -> Vec<Inline> {
     if let Some(suffix) = &item.suffix {
         text.push_str(suffix);
     }
-    normalize_inline_list(tokenize_text_preserving_edges(&text))
+    tokenize_text_preserving_edges(&text)
 }
 
 #[derive(Default)]
@@ -490,8 +553,14 @@ pub(super) fn is_caption_label(instr: &str) -> bool {
         && matches!(words.next(), Some("Table" | "Figure"))
 }
 
+fn names_link(instr: &str) -> bool {
+    let name = instr.split_whitespace().next().unwrap_or_default();
+    let links = ["HYPERLINK", "REF", "PAGEREF"];
+    links.iter().any(|link| name.eq_ignore_ascii_case(link))
+}
+
 fn parse_hyperlink_instr(instr: &str) -> Option<(Text, Text)> {
-    let rest = instr.trim()[9..].trim();
+    let rest = instr.trim().at(9..).trim();
     let tokens = split_field_args(rest);
     let mut url: Option<Text> = None;
     let mut anchor: Option<Text> = None;
@@ -519,7 +588,7 @@ fn parse_hyperlink_instr(instr: &str) -> Option<(Text, Text)> {
             }
             other => {
                 if url.is_none() {
-                    url = Some(Text::new(other));
+                    url = Some(text_from(other));
                 }
             }
         }
@@ -594,4 +663,94 @@ fn split_field_args(s: &str) -> Vec<Text> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use weavon_archive::zip::ArchiveWriter;
+    use weavon_ast::MetaValue;
+    use weavon_core::{CompatMode, Context, Extension, Reader, ReaderOptions};
+
+    #[test]
+    fn zotero_references_sort_by_id_overwrite_duplicates_and_keep_uris_only() {
+        let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let cite = |json: &str| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r#"<w:r><w:instrText xml:space="preserve"> ADDIN ZOTERO_ITEM CSL_CITATION {json} </w:instrText></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:t>x</w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+                ),
+                json = json
+            )
+        };
+        let body = [
+            cite(
+                r#"{"citationItems":[{"id":"k2","itemData":{"id":"k2","type":"book","title":"First"}}]}"#,
+            ),
+            cite(
+                r#"{"citationItems":[{"id":"k1","uris":["http://zotero.org/items/k1"]}]}"#,
+            ),
+            cite(
+                r#"{"citationItems":[{"id":"k2","itemData":{"id":"k2","type":"book","title":"Updated"}}]}"#,
+            ),
+            cite(
+                r#"{"citationItems":[{"id":"k2","uris":["http://zotero.org/items/ignored"]}]}"#,
+            ),
+        ]
+        .concat();
+        let mut zip = ArchiveWriter::new();
+        zip.write_deflated(
+            "[Content_Types].xml",
+            br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+        )
+        .unwrap();
+        zip.write_deflated(
+            "_rels/.rels",
+            br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        )
+        .unwrap();
+        zip.write_deflated(
+            "word/document.xml",
+            format!(
+                r#"<?xml version="1.0"?><w:document {ns}><w:body>{body}</w:body></w:document>"#
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let bytes = zip.finish().unwrap();
+
+        let mut opts = ReaderOptions::default();
+        opts.extensions.enable(Extension::Citations);
+        let mut ctx = Context::pure().with_compat(CompatMode::Native);
+        let Some(Reader::Binary(reader)) = crate::reader("docx") else {
+            panic!("missing docx reader");
+        };
+        let doc = reader.read(&bytes, &opts, &mut ctx).unwrap();
+        let Some(MetaValue::MetaList(refs)) = doc.meta.0.get("references") else {
+            panic!("expected references metadata, got {:?}", doc.meta);
+        };
+        let ids: Vec<&str> = refs
+            .iter()
+            .map(|entry| match entry {
+                MetaValue::MetaMap(map) => match map.get("id") {
+                    Some(MetaValue::MetaString(id)) => id.as_str(),
+                    other => panic!("unexpected id {other:?}"),
+                },
+                other => panic!("unexpected reference {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, ["k1", "k2"]);
+        let MetaValue::MetaMap(k2) = &refs[1] else {
+            panic!("expected map for k2");
+        };
+        assert_eq!(
+            k2.get("title"),
+            Some(&MetaValue::MetaInlines(vec![weavon_ast::Inline::Str(
+                "Updated".into()
+            )]))
+        );
+    }
 }

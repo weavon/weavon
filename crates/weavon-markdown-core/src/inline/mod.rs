@@ -1,5 +1,9 @@
 //! The inline phase: Pandoc's inline grammar for Markdown.
 
+use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alphanum;
+
+mod abbrev;
 mod delimiters;
 mod find;
 mod links;
@@ -9,18 +13,20 @@ mod slice;
 mod spans;
 mod text;
 
-pub use links::{autolink_len, bare_email_len, cite_key, find_cite_key, is_email, split_citations};
+pub use abbrev::{AbbreviationEnds, abbrev_tail};
+pub use links::{CiteGroup, is_ascii_unicode_whitespace};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
-pub use text::{
-    AbbreviationEnds, decode_entities, decode_entities_cow, entity_at, is_comment_block,
-    is_one_comment, merge, normalize, raw_content, unescape_cow,
-};
 use text::{SPECIAL_BYTE, drain_merged, join_in_place};
+pub use text::{
+    decode_entities, decode_entities_cow, entity_at, is_comment_block, is_one_comment, merge,
+    normalize, raw_content, trim_math, unescape_cow,
+};
+use weavon_ast::slicing::SliceExt as _;
 
 pub use lookup::{Index, Tables, TablesCell, build_plain_table, build_seq_table};
-use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP, find_slot};
+use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP};
 pub use slice::Slice;
 
 use crate::block::SPACE;
@@ -35,7 +41,7 @@ use weavon_core::Extension;
 
 use crate::block::{Parser, escape_uri_cow};
 
-pub use weavon_core::shared::{FastHashMap, FastHashSet, FxHasher};
+pub use weavon_core::shared::{FastHashMap, FxHasher};
 pub type MemoMap = FastHashMap<MemoKey, usize>;
 
 /// The format of a marker inline that the parser removes after merging.
@@ -107,9 +113,6 @@ pub struct Inl<'p, 's> {
     sequence: Option<(MemoKey, usize)>,
     /// The most recent successful contents of each nested quote type.
     quote_suffixes: [Option<(MemoKey, usize)>; 2],
-    /// The window end and the starts of the last `<` link destination that
-    /// found no `>`. A scan from any of these starts stops at the same line end.
-    angle_miss: (usize, Range<usize>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,6 +130,8 @@ pub enum Construct {
     Opener(Stop),
     /// The contents of a delimited sequence from a position, by its stop.
     Contents(Stop),
+    /// A citation group, and whether it follows an author-in-text citation.
+    CiteGroup(bool),
 }
 
 /// The memo key: the construct, its start, and the context flags
@@ -162,6 +167,12 @@ pub enum Find {
     Unescaped(char),
     /// A white-space character.
     Space,
+    /// A character that is no white space.
+    NotSpace,
+    /// A quote or `)` after white space, which ends a URL with no `<`.
+    UrlStop,
+    /// An unescaped quote that ends a link title: `)` comes next.
+    TitleEnd(u8),
     /// A run of the emphasis delimiter that can close an emphasis.
     Ender(char, usize),
 }
@@ -185,11 +196,8 @@ pub struct MathSpan {
     display: bool,
     /// The body, without the dollars.
     body: Range<usize>,
-    /// The closing `$` follows a TeX comment line: the body loses its
-    /// trailing spaces.
-    after_comment: bool,
     /// The position after the closing dollars.
-    end: usize,
+    pub end: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -199,11 +207,37 @@ struct MathEnd {
 }
 
 pub fn is_alnum(c: Option<char>) -> bool {
-    c.is_some_and(char::is_alphanumeric)
+    c.is_some_and(is_haskell_alphanum)
 }
 
 pub fn is_space(c: Option<char>) -> bool {
     matches!(c, Some(' ' | '\t' | '\n') | None)
+}
+
+#[inline]
+fn inner_may_have_abbrev(xs: &[Inline], ends: &AbbreviationEnds) -> bool {
+    let only_dot = ends.is_only_dot();
+    let len = xs.len();
+    for (idx, item) in xs.iter().enumerate() {
+        match item {
+            Inline::Emph(_)
+            | Inline::Strong(_)
+            | Inline::Strikeout(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::Quoted(..) => return true,
+            Inline::Str(s)
+                if idx + 1 < len
+                    && (!only_dot
+                        || (s.as_bytes().last() == Some(&b'.')
+                            && ends.contains(abbrev_tail(s)))) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 impl<'p, 's> Inl<'p, 's> {
@@ -225,7 +259,6 @@ impl<'p, 's> Inl<'p, 's> {
             spare,
             sequence: None,
             quote_suffixes: [None; 2],
-            angle_miss: (0, 0..0),
         }
     }
 
@@ -311,7 +344,7 @@ impl<'s> Inl<'_, 's> {
 
     #[inline]
     pub fn text(&self, from: usize, to: usize) -> Text {
-        Text::new(self.slice(from, to))
+        weavon_core::shared::text_from(self.slice(from, to))
     }
 
     /// Runs `f` on the whole buffer, so that a table holds for each window.
@@ -361,16 +394,16 @@ impl<'s> Inl<'_, 's> {
         const OLD_DASHES: u8 = 1 << 1;
         const CITATIONS: u8 = 1 << 2;
         const MARK: u8 = 1 << 3;
-        match bytes[k] {
-            b'.' => k + 2 >= hi || bytes[k + 1] != b'.' || bytes[k + 2] != b'.',
+        match bytes.copy_at(k) {
+            b'.' => k + 2 >= hi || bytes.copy_at(k + 1) != b'.' || bytes.copy_at(k + 2) != b'.',
             b'-' => {
-                let next = if k + 1 < hi { bytes[k + 1] } else { 0 };
+                let next = if k + 1 < hi { bytes.copy_at(k + 1) } else { 0 };
                 ((flags & CITATIONS) == 0 || next != b'@')
                     && ((flags & SMART) == 0
                         || (next != b'-' && ((flags & OLD_DASHES) == 0 || !next.is_ascii_digit())))
             }
-            b'!' => k + 1 >= hi || bytes[k + 1] != b'[',
-            b'=' => (flags & MARK) == 0 || k + 1 >= hi || bytes[k + 1] != b'=',
+            b'!' => k + 1 >= hi || bytes.copy_at(k + 1) != b'[',
+            b'=' => (flags & MARK) == 0 || k + 1 >= hi || bytes.copy_at(k + 1) != b'=',
             _ => false,
         }
     }
@@ -391,7 +424,7 @@ impl<'s> Inl<'_, 's> {
             && !self.ext(Extension::EastAsianLineBreaks);
         let mut prev_kind = 0u8; // 0 = other, 1 = Str, 2 = ws
         let mut needs_join = false;
-        let mut maybe_abbrev = false;
+        let mut maybe_abbrev = smart && !allow_fast;
         while self.i < self.s.hi && self.p.can_read() {
             let hi = self.s.hi;
             if allow_fast {
@@ -403,13 +436,15 @@ impl<'s> Inl<'_, 's> {
                     let start = self.i;
                     let mut k = start + 1;
                     loop {
-                        while k < hi && seq_table[usize::from(bytes[k])] == 0 {
+                        let mut c = 0u8;
+                        while k < hi {
+                            c = seq_table[usize::from(bytes[k])];
+                            if c != 0 {
+                                break;
+                            }
                             k += 1;
                         }
-                        if k < hi
-                            && seq_table[usize::from(bytes[k])] == 1
-                            && Self::is_plain_lookahead(bytes, k, hi, look_flags)
-                        {
+                        if k < hi && c == 1 && Self::is_plain_lookahead(bytes, k, hi, look_flags) {
                             k += 1;
                             continue;
                         }
@@ -426,10 +461,15 @@ impl<'s> Inl<'_, 's> {
                         out.push(Inline::Str(Text::new(slice)));
                         prev_kind = 1;
                     }
-                    if smart {
+                    if smart && !maybe_abbrev {
                         let last_b = bytes[k - 1];
                         if only_dot {
-                            if last_b == b'.' && k < hi && matches!(bytes[k], b' ' | b'\t') {
+                            if last_b == b'.'
+                                && k < hi
+                                && matches!(bytes[k], b' ' | b'\t')
+                                && let Some(Inline::Str(s)) = out.last()
+                                && self.p.abbreviation_ends.contains(abbrev_tail(s))
+                            {
                                 maybe_abbrev = true;
                             }
                         } else if self.p.abbreviation_ends.may_end_ascii(last_b) {
@@ -498,18 +538,27 @@ impl<'s> Inl<'_, 's> {
                         if s.is_empty() {
                             needs_join = true;
                         }
-                        if smart {
-                            maybe_abbrev = true;
+                        if smart && !maybe_abbrev {
+                            if only_dot {
+                                if s.as_bytes().last() == Some(&b'.')
+                                    && self.p.abbreviation_ends.contains(abbrev_tail(s))
+                                {
+                                    maybe_abbrev = true;
+                                }
+                            } else {
+                                maybe_abbrev = true;
+                            }
                         }
                     }
-                    Inline::Emph(_)
-                    | Inline::Strong(_)
-                    | Inline::Underline(_)
-                    | Inline::Strikeout(_)
-                    | Inline::Superscript(_)
-                    | Inline::Subscript(_)
-                    | Inline::Quoted(..)
-                        if smart =>
+                    Inline::Emph(inner)
+                    | Inline::Strong(inner)
+                    | Inline::Strikeout(inner)
+                    | Inline::Superscript(inner)
+                    | Inline::Subscript(inner)
+                    | Inline::Quoted(_, inner)
+                        if smart
+                            && !maybe_abbrev
+                            && inner_may_have_abbrev(inner, &self.p.abbreviation_ends) =>
                     {
                         maybe_abbrev = true;
                     }
@@ -522,6 +571,8 @@ impl<'s> Inl<'_, 's> {
                     maybe_abbrev = true;
                 }
                 prev_kind = 0;
+            } else if smart && !maybe_abbrev && !only_dot {
+                maybe_abbrev = true;
             }
         }
         (out, needs_join, maybe_abbrev)
@@ -686,6 +737,10 @@ impl<'s> Inl<'_, 's> {
             out.push(Inline::Str(t));
             return;
         }
+        if self.p.stop_if_too_deep(self.depth) {
+            self.i = self.s.len();
+            return;
+        }
         self.depth += 1;
         let (start, before) = (self.i, out.len());
         if matches!(c, '*' | '_') {
@@ -714,16 +769,17 @@ impl<'s> Inl<'_, 's> {
             && self.p.can_read()
         {
             let bytes = self.s.bytes();
-            let b = bytes[self.i];
+            let b = bytes.copy_at(self.i);
             if !SEQ_FAST_STOP[usize::from(b)] {
                 let start = self.i;
                 let mut k = start + 1;
                 if self.ext(Extension::XCriticmarkup) {
-                    while k < hi && !SPECIAL_BYTE[usize::from(bytes[k])] && bytes[k] != b'{' {
+                    while k < hi && !SPECIAL_BYTE[usize::from(bytes.copy_at(k))] && bytes[k] != b'{'
+                    {
                         k += 1;
                     }
                 } else {
-                    while k < hi && !SPECIAL_BYTE[usize::from(bytes[k])] {
+                    while k < hi && !SPECIAL_BYTE[usize::from(bytes.copy_at(k))] {
                         k += 1;
                     }
                 }
@@ -744,7 +800,20 @@ impl<'s> Inl<'_, 's> {
         let start = self.i;
         // A nested call takes an empty list and gives back its own one.
         let mut out = std::mem::take(&mut self.spare);
+        // A bracket writes into the buffer itself. A list for each bracket
+        // would move the text of nested brackets at each level.
+        let bracket = matches!(
+            (self.cur_byte(), self.s.byte(start + 1)),
+            (Some(b'['), _) | (Some(b'!'), Some(b'['))
+        );
+        if bracket {
+            std::mem::swap(&mut self.buf, &mut out);
+        }
         self.inline(InlineDestination::EmphasisBuffer, &mut out);
+        if bracket {
+            std::mem::swap(&mut self.buf, &mut out);
+        }
+        crate::step(out.len());
         self.buf.append(&mut out);
         self.spare = out;
         if self.i == start {
@@ -771,7 +840,7 @@ impl<'s> Inl<'_, 's> {
             }
             '^' => (self.p.cold.inline_caret)(self, out),
             '~' => (self.p.cold.inline_tilde)(self, out),
-            '<' => self.angle(out),
+            '<' => (self.p.cold.inline_angle)(self, out),
             '$' if self.ext(Extension::TexMathDollars) => self.dollar_math(out),
             '&' => (self.p.cold.inline_entity)(self, out),
             '@' if self.ext(Extension::Citations) || self.ext(Extension::ExampleLists) => {
@@ -779,12 +848,12 @@ impl<'s> Inl<'_, 's> {
             }
             '"' if self.ext(Extension::Smart) && self.after_word() => {
                 self.i += 1;
-                return out.push(Inline::Str("\u{201d}".into()));
+                return out.push(Inline::Str("\u{201d}".into_text()));
             }
             '"' if self.ext(Extension::Smart) => {
                 if !(self.p.cold.inline_double_quoted)(self, out) {
                     self.i += 1;
-                    out.push(Inline::Str("\u{201d}".into()));
+                    out.push(Inline::Str("\u{201d}".into_text()));
                 }
                 return;
             }
@@ -793,14 +862,15 @@ impl<'s> Inl<'_, 's> {
             }
             '-' if self.peek(1) == Some('@')
                 && self.ext(Extension::Citations)
-                && !is_alnum(self.prev()) =>
+                && !self.after_word() =>
             {
                 (self.p.cold.inline_suppress_cite)(self, out)
             }
             '-' if self.ext(Extension::Smart) => (self.p.cold.inline_dash)(self, out),
             '.' if self.ext(Extension::Smart) && self.starts_with("...") => {
                 self.i += 3;
-                out.push(Inline::Str("\u{2026}".into()));
+                self.word_end = (self.i, false);
+                out.push(Inline::Str("\u{2026}".into_text()));
                 true
             }
             '=' if self.ext(Extension::Mark) && self.starts_with("==") => {

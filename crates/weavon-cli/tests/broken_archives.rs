@@ -1,5 +1,5 @@
 //! Compat mode gives the error text and the exit code of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for each broken DOCX archive that
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for each broken DOCX archive that
 //! [`cases`] makes. `tests/data/broken-archives.tsv` holds the oracle results.
 //! Run `record_the_oracle_results` with `WEAVON_ORACLE_PANDOC` set to record
 //! them again.
@@ -753,7 +753,7 @@ fn compat_mode_matches_the_oracle_for_each_broken_archive() {
     let actual = results(Path::new(WEAVON), true, "compat");
     let mut report = String::new();
     for (want, got) in expected.iter().zip(&actual) {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> crashes with a backtrace on a corrupt deflate stream.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> crashes with a backtrace on a corrupt deflate stream.
         // Compat mode refuses the file as a DOCX that does not parse.
         let crash = want.contains("HasCallStack backtrace");
         let refused = got.ends_with("\t63\t\tcouldn't parse docx file: DocxError\\n");

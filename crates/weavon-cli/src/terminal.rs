@@ -20,7 +20,8 @@ use std::io::IsTerminal;
 use std::sync::OnceLock;
 
 pub(crate) use live::{
-    Kind, Progress, Status, draws_stages, relay_stage, stage_sink, write_stderr,
+    Kind, Progress, Status, draws_stages, install_stream_writer, relay_stage, stage_sink,
+    write_stderr,
 };
 pub(crate) use reader::Event;
 pub(crate) use welcome::welcome;
@@ -112,7 +113,7 @@ pub(crate) fn may_draw(settings: &crate::settings::Settings) -> bool {
         settings.native.diagnostics,
         None | Some(weavon::DiagnosticFormat::Human)
     );
-    !quiet && text && !settings.dump_args
+    !quiet && text && !settings.dump_args && !settings.native.json.enabled()
 }
 
 /// Starts the drawing of a native command on standard error when the
@@ -147,9 +148,9 @@ pub(crate) fn convert_progress(
     let input = match inputs {
         [one] if one != "-" => file_name(one),
         [] | [_] => "standard input".to_owned(),
-        many => format!("{} files", many.len()),
+        many => weavon::ast::join_text!(many.len(), " files"),
     };
-    let label = format!("Converting {input}");
+    let label = weavon::ast::join_text!("Converting ", input);
     let kind = Kind::Convert {
         input,
         output: file_name(output),
@@ -179,20 +180,24 @@ pub(crate) fn file_name(path: &str) -> String {
     line_text(&name)
 }
 
-/// Returns `text` safe to show in one terminal line. A control character
-/// becomes its Unicode picture, also a line break and a tab. A bidi
-/// embedding, override or isolate character becomes U+FFFD, so that the
-/// text keeps its order.
-pub(crate) fn line_text(text: &str) -> String {
-    weavon::terminal_text(text)
-        .chars()
-        .map(|c| match c {
-            '\n' => '\u{240A}',
-            '\t' => '\u{2409}',
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => '\u{FFFD}',
-            c => c,
-        })
-        .collect()
+pub(crate) use weavon::terminal_line as line_text;
+
+pub(crate) struct TextStdout;
+
+impl std::io::Write for TextStdout {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut output = std::io::stdout().lock();
+        if output.is_terminal() {
+            output.write_all(&weavon::host::terminal_bytes(bytes))?;
+            Ok(bytes.len())
+        } else {
+            output.write(bytes)
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stdout().flush()
+    }
 }
 
 /// Returns the columns and the rows of the terminal on standard error.

@@ -2,8 +2,9 @@
 //!
 //! Supports:
 //! - Variable interpolation: `{{field}}`, `{{customer.name}}`, `{{this}}`,
-//!   with escapes for the template format (see [`Escape`]), and raw
-//!   interpolation with no escapes: `{{{field}}}`. Interpolation forms:
+//!   with escapes for the document format (see [`Escape`]). Triple braces
+//!   (`{{{field}}}`) skip these escapes. Filename templates reject path
+//!   separators in both forms. Other field expressions include
 //!   `{{../field}}`, `{{@index}}`, `{{@row}}`, `{{@first}}`, `{{@last}}`,
 //!   `{{@count}}`, `{{@key}}`, and built-in `{{slug}}` fallback.
 //! - Filters / helpers: `{{name | slug}}`, `{{name | upper}}`, `{{name | lower}}`,
@@ -15,11 +16,13 @@
 //!   standalone block-tag line stripping so Markdown tables and lists stay
 //!   intact inside loops and conditionals.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::ast::slicing::SliceExt as _;
 mod lexer;
 
 use std::borrow::Cow;
 use weavon::FormatId;
-use weavon::Result;
 use weavon::ast::SortCold as _;
 
 use super::data::{MergeRow, MergeValue, lookup_field};
@@ -46,7 +49,7 @@ enum Filter {
 
 impl Filter {
     fn parse(name: &str) -> Option<Self> {
-        match name.trim() {
+        weavon::ast::match_name! { name.trim(),
             "slug" => Some(Self::Slug),
             "upper" | "uppercase" => Some(Self::Upper),
             "lower" | "lowercase" => Some(Self::Lower),
@@ -91,13 +94,11 @@ impl Expr {
     }
 }
 
-/// How `{{field}}` escapes a value, so that the data cannot add markup to
-/// the document. `{{{field}}}` never escapes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Escape {
-    /// No escapes, for example for `--filename`.
     #[default]
     None,
+    Filename,
     /// A backslash before each Markdown syntax character, for example
     /// `\*x\*` for `*x*`.
     Markdown,
@@ -194,17 +195,19 @@ impl CompiledTemplate {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Parse`] on unclosed tags, mismatched closing blocks,
-    /// invalid expressions/filters, or excessive nesting depth.
+    /// Returns a parse error for unclosed tags, mismatched blocks, invalid
+    /// expressions or filters, or too many nested blocks.
     pub(super) fn compile(source: &str, name: &str) -> Result<Self> {
         let tokens = tokenize(source, name)?;
         let mut cursor = 0usize;
         let nodes = parse_nodes(&tokens, &mut cursor, None, 0, name)?;
         if let Some(extra) = tokens.get(cursor) {
-            return Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {}: unexpected tag '{}'.",
-                extra.line, extra.raw
-            )));
+            return Err(parse_err!(
+                "weavon merge: template '{}' line {}: unexpected tag '{}'.",
+                display: name,
+                extra.line,
+                extra.raw
+            ));
         }
         Ok(Self {
             nodes,
@@ -283,9 +286,11 @@ fn parse_nodes(
     name: &str,
 ) -> Result<Vec<Node>> {
     if depth > MAX_TEMPLATE_DEPTH {
-        return Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' exceeds maximum block nesting depth of {MAX_TEMPLATE_DEPTH}."
-        )));
+        return Err(parse_err!(
+            "weavon merge: template '{}' exceeds maximum block nesting depth of {}.",
+            display: name,
+            MAX_TEMPLATE_DEPTH
+        ));
     }
     let mut nodes = Vec::new();
     while let Some(token) = tokens.get(*cursor) {
@@ -347,10 +352,12 @@ fn parse_nodes(
                 if stop_block.is_some() {
                     return Ok(nodes);
                 }
-                return Err(crate::parse_err_fmt(format_args!(
-                    "weavon merge: template '{name}' line {}: unexpected '{}'.",
-                    token.line, token.raw
-                )));
+                return Err(parse_err!(
+                    "weavon merge: template '{}' line {}: unexpected '{}'.",
+                    display: name,
+                    token.line,
+                    token.raw
+                ));
             }
             TokenKind::Comment => {
                 *cursor += 1;
@@ -385,14 +392,20 @@ fn parse_block_body(
             let _ = line;
             Ok((primary, else_branch))
         }
-        Some(Token { line, raw, .. }) => Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' line {line}: expected '{{{{/{}}}}}' to close block opened on line {open_line}, found '{raw}'.",
+        Some(Token { line, raw, .. }) => Err(parse_err!(
+            "weavon merge: template '{}' line {}: expected '{{/{}}}' to close block opened on line {}, found '{}'.",
+            display: name,
+            line,
+            kind.tag_name(),
+            open_line,
+            raw
+        )),
+        None => Err(parse_err!(
+            "weavon merge: template '{}' line {}: unclosed '{{#{}}}' block.",
+            display: name,
+            open_line,
             kind.tag_name()
-        ))),
-        None => Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' line {open_line}: unclosed '{{{{#{}}}}}' block.",
-            kind.tag_name()
-        ))),
+        )),
     }
 }
 
@@ -400,9 +413,11 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     let mut parts = raw.split('|');
     let head = parts.next().unwrap_or_default().trim();
     if head.is_empty() {
-        return Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' line {line}: empty expression."
-        )));
+        return Err(parse_err!(
+            "weavon merge: template '{}' line {}: empty expression.",
+            display: name,
+            line
+        ));
     }
 
     let mut filters = Vec::new();
@@ -416,9 +431,12 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
                 filters.push(helper);
                 rest
             } else {
-                return Err(crate::parse_err_fmt(format_args!(
-                    "weavon merge: template '{name}' line {line}: invalid expression '{raw}'."
-                )));
+                return Err(parse_err!(
+                    "weavon merge: template '{}' line {}: invalid expression '{}'.",
+                    display: name,
+                    line,
+                    raw
+                ));
             }
         }
         None => head,
@@ -427,9 +445,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     for pipe in parts {
         let filter_name = pipe.trim();
         let filter = Filter::parse(filter_name).ok_or_else(|| {
-            crate::parse_err_fmt(format_args!(
-                    "weavon merge: template '{name}' line {line}: unknown filter '{filter_name}'. Supported: slug, upper, lower, trim."
-                ))
+            parse_err!("weavon merge: template '{}' line {}: unknown filter '{}'. Supported: slug, upper, lower, trim.", display: name, line, filter_name)
         })?;
         filters.push(filter);
     }
@@ -445,11 +461,14 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
         Vec::new()
     } else {
         let rem = rem.strip_prefix("this.").unwrap_or(rem);
-        let segs: Vec<String> = rem.split('.').map(str::to_owned).collect();
+        let segs: Vec<String> = rem.split('.').map(str::to_owned).collect_vec();
         if segs.iter().any(String::is_empty) {
-            return Err(crate::parse_err_fmt(format_args!(
-                "weavon merge: template '{name}' line {line}: invalid field path '{path_str}'."
-            )));
+            return Err(parse_err!(
+                "weavon merge: template '{}' line {}: invalid field path '{}'.",
+                display: name,
+                line,
+                path_str
+            ));
         }
         segs
     };
@@ -514,9 +533,10 @@ impl Resolved<'_> {
 
 fn consume_step(remaining_steps: &mut usize) -> Result<()> {
     *remaining_steps = remaining_steps.checked_sub(1).ok_or_else(|| {
-        crate::app_err_fmt(format_args!(
-                "weavon merge: template rendering exceeded the maximum step budget of {MAX_RENDER_STEPS} operations."
-            ))
+        app_err!(
+            "weavon merge: template rendering exceeded the maximum step budget of {} operations.",
+            display: MAX_RENDER_STEPS
+        )
     })?;
     Ok(())
 }
@@ -560,7 +580,15 @@ fn render_nodes<'a>(
                     for &filter in &expr.filters {
                         text = filter.apply(&text);
                     }
-                    if !*raw && state.escape != Escape::None {
+                    if state.escape == Escape::Filename {
+                        if text.contains(['/', '\\']) {
+                            return Err(opt_err!(
+                                "weavon merge: row {}: a disallowed path separator in field '{}' conflicts with --filename.",
+                                display: row_ctx.index + 1,
+                                expr.display_name()
+                            ));
+                        }
+                    } else if !*raw && state.escape != Escape::None {
                         let mut escaped = String::with_capacity(text.len());
                         state.escape.apply(&text, &mut escaped);
                         text = escaped;
@@ -682,9 +710,10 @@ fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> Result<()> {
         .checked_add(piece.len())
         .is_none_or(|n| n > max_bytes)
     {
-        return Err(crate::app_err_fmt(format_args!(
-            "weavon merge: rendered document exceeds size budget of {max_bytes} bytes."
-        )));
+        return Err(app_err!(
+            "weavon merge: rendered document exceeds size budget of {} bytes.",
+            display: max_bytes
+        ));
     }
     out.push_str(piece);
     Ok(())
@@ -711,7 +740,7 @@ fn resolve_expr<'a>(
         });
     }
 
-    let first = expr.segments[0].as_str();
+    let first = expr.segments.at(0).as_str();
     if first.starts_with('@') && expr.segments.len() == 1 {
         let frame = frames.last()?;
         return resolve_meta_var(first, frame)
@@ -750,14 +779,14 @@ fn resolve_in_frame<'a>(frame: &Frame<'a>, segments: &[String]) -> Option<Resolv
             .map(Resolved::Value);
     }
     let mut current = frame.value.get(&segments[0])?;
-    for seg in &segments[1..] {
+    for seg in segments.at(1..) {
         current = current.get(seg)?;
     }
     Some(Resolved::Value(Cow::Borrowed(current)))
 }
 
 fn resolve_meta_var(name: &str, frame: &Frame<'_>) -> Option<MergeValue> {
-    match name {
+    weavon::ast::match_name! { name,
         "@index" => Some(MergeValue::Number(frame.index.to_string())),
         "@row" | "@number" => Some(MergeValue::Number((frame.index + 1).to_string())),
         "@first" => Some(MergeValue::Bool(frame.index == 0)),
@@ -803,7 +832,7 @@ fn auto_slug(row: &MergeRow, defaults: Option<&MergeRow>, index: usize) -> Strin
             }
         }
     }
-    format!("row-{index}")
+    weavon::ast::join_text!("row-", index)
 }
 
 #[cfg(test)]

@@ -88,15 +88,15 @@ The host runs a module with a stack of 256 calls. `MAX_DEPTH` keeps the deepest 
 
 ## Fuel
 
-The fuel of a run grows in proportion to the input. This table gives the fuel of the release module for the inputs of `tests/fixtures/mod.rs`. The last two columns give the approximate number of units that uses all of the fuel. Each number is the same in each run.
+The fuel of a run grows in proportion to the input. This table gives the fuel of the release module for the inputs of `tests/fixtures/mod.rs`. The last two columns give the approximate number of units that uses all of the fuel. Each number is the same in each run. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million.
 
 | Input | Unit | Fuel for each unit | Units with `PluginLimits::restricted()` | Units with the default limits |
 | --- | --- | --- | --- | --- |
-| DITA paragraph text (`wide_topic`) | word | approximately 1,200 | approximately 20,000 | approximately 41,000 |
-| XBRL facts (`xbrl_facts`) | fact | approximately 33,000 | approximately 750 | approximately 1,500 |
-| Text of one XBRL fact (`xbrl_long_fact`) | byte | approximately 34 | approximately 660,000 | approximately 1,400,000 |
+| DITA paragraph text (`wide_topic`) | word | approximately 740 | approximately 27,900 | approximately 56,000 |
+| XBRL facts (`xbrl_facts`) | fact | approximately 22,000 | approximately 1,050 | approximately 2,070 |
+| Text of one XBRL fact (`xbrl_long_fact`) | byte | approximately 19 | approximately 1,040,000 | approximately 2,110,000 |
 
-The XML parse of `weavon_archive` uses approximately half of the fuel of a fact. A run that uses all of its fuel ends with `PluginError::OutOfFuel` from the host. So with the restricted or the default limits, the fuel ends before a paragraph reaches `MAX_NODES` and before a table reaches `MAX_TABLE_ROWS`. The host tests check those caps.
+The XML parse uses approximately one quarter of the fuel of a fact. The plugin asks the host for its fuel before each step, and a document that needs more fuel ends with `Limit`. With the restricted or the default limits, the fuel ends before a paragraph reaches `MAX_NODES` and before a table reaches `MAX_TABLE_ROWS`. The host tests check those caps.
 
 ## Not read
 

@@ -1,6 +1,6 @@
 //! Checks that the ANSI writer starts the first block of a list item on the
 //! marker line. The expected values are the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Meta, Pandoc};
 use weavon_core::{Context, Output, WriterOptions};

@@ -7,12 +7,12 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::{CompatMode, Context, FormatSpec, PureHost, ReaderOptions, WriterOptions};
 
-struct Book {
-    zip: Vec<u8>,
+pub(super) struct Book {
+    pub zip: Vec<u8>,
 }
 
 impl Book {
-    fn part(&self, name: &str) -> String {
+    pub(super) fn part(&self, name: &str) -> String {
         let mut zip = Archive::open(&self.zip, ArchiveLimits::default()).unwrap();
         let bytes = zip.read(&format!("EPUB/{name}")).unwrap().unwrap();
         let text = String::from_utf8(bytes).unwrap();
@@ -39,6 +39,17 @@ fn empty_anchors(page: &str) -> usize {
 }
 
 fn write(doc: &Pandoc, mode: CompatMode, lang: Option<&str>, input: Option<&str>) -> Book {
+    write_with("epub3", WriterOptions::default(), doc, mode, lang, input)
+}
+
+pub(super) fn write_with(
+    format: &str,
+    mut options: WriterOptions,
+    doc: &Pandoc,
+    mode: CompatMode,
+    lang: Option<&str>,
+    input: Option<&str>,
+) -> Book {
     let mut host = PureHost::default();
     if let Some(lang) = lang {
         host.environment.insert("LANG".into(), lang.into());
@@ -46,9 +57,8 @@ fn write(doc: &Pandoc, mode: CompatMode, lang: Option<&str>, input: Option<&str>
     let mut context = Context::new(Box::new(host));
     context.set_compat_mode(mode);
     context.state.input_files = input.into_iter().map(Into::into).collect();
-    let mut options = WriterOptions::default();
     options.native_features = mode.is_native();
-    let zip = super::writer("epub3")
+    let zip = super::writer(format)
         .unwrap()
         .write(doc, &options, &mut context)
         .unwrap()
@@ -65,11 +75,11 @@ fn native(doc: &Pandoc) -> Book {
     )
 }
 
-fn para(text: &str) -> Block {
+pub(super) fn para(text: &str) -> Block {
     Block::Para(vec![Inline::Str(text.into())])
 }
 
-fn heading(id: &str, text: &str) -> Block {
+pub(super) fn heading(id: &str, text: &str) -> Block {
     let inlines = if text.is_empty() {
         Vec::new()
     } else {
@@ -78,7 +88,7 @@ fn heading(id: &str, text: &str) -> Block {
     Block::header(1, Attr::new(id, Vec::new(), Vec::new()), inlines)
 }
 
-fn titled(title: &str, blocks: Vec<Block>) -> Pandoc {
+pub(super) fn titled(title: &str, blocks: Vec<Block>) -> Pandoc {
     let mut doc = Pandoc {
         blocks,
         ..Pandoc::default()
@@ -86,6 +96,32 @@ fn titled(title: &str, blocks: Vec<Block>) -> Pandoc {
     doc.meta
         .insert("title", MetaValue::MetaString(title.into()));
     doc
+}
+
+#[test]
+fn native_mode_writes_separate_publication_languages() {
+    let mut doc = titled("Travel phrases", vec![para("Good morning.")]);
+    doc.meta.insert(
+        "language",
+        MetaValue::MetaList(
+            ["en", "fr-CA"]
+                .map(|tag| MetaValue::MetaString(tag.into()))
+                .to_vec(),
+        ),
+    );
+    let package = native(&doc).part("content.opf");
+    let primary = package.find("<dc:language>en</dc:language>").unwrap();
+    let secondary = package.find("<dc:language>fr-CA</dc:language>").unwrap();
+    assert!(primary < secondary, "{package}");
+    assert!(package.contains("xml:lang=\"en\""), "{package}");
+
+    doc.meta.insert("lang", MetaValue::MetaString("de".into()));
+    let package = native(&doc).part("content.opf");
+    assert!(
+        package.contains("<dc:language>de</dc:language>"),
+        "{package}"
+    );
+    assert_eq!(package.matches("<dc:language>").count(), 1);
 }
 
 #[test]
@@ -111,7 +147,7 @@ fn native_mode_gives_a_language_tag_for_the_c_locale() {
         assert!(package.contains(&format!("xml:lang=\"{expected}\"")));
     }
 
-    let compat = write(&doc, CompatMode::Pandoc3_14, Some("C.UTF-8"), None).part("content.opf");
+    let compat = write(&doc, CompatMode::Pandoc, Some("C.UTF-8"), None).part("content.opf");
     assert!(compat.contains("<dc:language>C</dc:language>"), "{compat}");
 
     let mut french = doc.clone();
@@ -152,7 +188,7 @@ fn native_mode_names_an_untitled_book_after_its_source_file() {
     let piped = write(&doc, CompatMode::Native, None, None).part("content.opf");
     assert!(piped.contains(">UNTITLED</dc:title>"), "{piped}");
 
-    let compat = write(&doc, CompatMode::Pandoc3_14, None, None);
+    let compat = write(&doc, CompatMode::Pandoc, None, None);
     assert!(!compat.part("content.opf").contains("<dc:title"));
     assert_eq!(empty_anchors(&compat.part("nav.xhtml")), 1);
 }
@@ -254,8 +290,21 @@ fn native_mode_gives_the_notes_section_a_free_identifier() {
         "{chapter}"
     );
 
-    let compat = write(&doc, CompatMode::Pandoc3_14, None, None);
+    let compat = write(&doc, CompatMode::Pandoc, None, None);
     let mut zip = Archive::open(&compat.zip, ArchiveLimits::default()).unwrap();
     let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
     assert_eq!(chapter.matches("id=\"footnotes\"").count(), 2, "{chapter}");
+}
+
+#[test]
+fn a_title_with_the_text_of_the_body_mark_stays_a_title() {
+    let mark = "\u{E000}body\u{E000}";
+    let book = native(&titled(mark, vec![para("Only text."), para(mark)]));
+    let chapter = book.part("text/ch001.xhtml");
+    assert!(
+        chapter.contains(&format!("<title>{mark}</title>"))
+            && chapter.contains(&format!("<p>{mark}</p>"))
+            && chapter.matches("<p>Only text.</p>").count() == 1,
+        "{chapter}"
+    );
 }

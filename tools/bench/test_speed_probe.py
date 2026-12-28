@@ -62,7 +62,7 @@ FAKE_TOOL = textwrap.dedent(
         export = {"schema_version": 2, "primary_metric": "time_wall_clock", "results": results}
         pathlib.Path(args[args.index("--export-json") + 1]).write_text(json.dumps(export))
         sys.exit(0)
-    body = [a for a in args if a != "--compat=pandoc-3.14"]
+    body = [a for a in args if a != "--compat=pandoc-3.15"]
     text = hashlib.sha256(pathlib.Path(body[-1]).read_bytes()).hexdigest() + " " + " ".join(body[:-1])
     if role == "weavon" and mode == "mismatch":
         text += " changed"
@@ -187,6 +187,27 @@ class ProbeRunTests(unittest.TestCase):
         with self.assertRaisesRegex(speed_probe.ProbeError, "the output of weavon on cold-start changed between runs"):
             speed_probe.recheck_outputs(workloads, binaries, root=ROOT, env=env, timeout=30.0)
 
+    def test_the_start_target_compares_the_medians_before_rounding(self) -> None:
+        method = speed_probe.StartMethod(warmup=1, runs=4, blocks=2)
+        above_target = {"weavon": [7.00012, 7.00012, 7.00024, 7.00024], "empty": [5.00008, 5.00008, 5.00025, 5.00025]}
+        below_target = {"weavon": [7.0] * 4, "empty": [5.00004] * 4}
+        for samples, meets in ((above_target, False), (below_target, True)):
+            with self.subTest(samples=samples):
+                data = self.good_result()
+                start = speed_probe.start_summary(samples, method)
+                self.assertEqual(start["meets_target"], meets)
+                data["probe"]["start"] = start
+                self.assertEqual(speed_probe.validate_probe(data), [])
+                start["meets_target"] = not meets
+                self.assertTrue(any("meets_target" in e for e in speed_probe.validate_probe(data)))
+
+    def test_the_start_difference_rounds_the_exact_difference_of_the_medians(self) -> None:
+        method = speed_probe.StartMethod(warmup=1, runs=4, blocks=2)
+        for weavon, empty, difference, meets in ((7.00006, 5.00014, 1.9999, True), (7.00014, 5.00006, 2.0001, False)):
+            with self.subTest(weavon=weavon, empty=empty):
+                start = speed_probe.start_summary({"weavon": [weavon] * 4, "empty": [empty] * 4}, method)
+                self.assertEqual((start["above_empty_ms"]["median"], start["meets_target"]), (difference, meets))
+
     def test_the_verifier_rejects_planted_faults_in_the_probe_section(self) -> None:
         good = self.good_result()
         self.assertEqual(speed_probe.validate_probe(good), [])
@@ -268,14 +289,14 @@ class HyperfineTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     def test_actual_argv_restores_the_binary_and_the_input_path(self) -> None:
         argv = speed_probe.actual_argv(
-            ["weavon", "--compat=pandoc-3.14", "-f", "markdown", "benchmarks/inputs/suite-1m.md"],
+            ["weavon", "--compat=pandoc-3.15", "-f", "markdown", "benchmarks/inputs/suite-1m.md"],
             pathlib.Path("/bin/weavon"),
             pathlib.Path("/src"),
             "benchmarks/inputs/suite-1m.md",
         )
         self.assertEqual(
             argv,
-            ["/bin/weavon", "--compat=pandoc-3.14", "-f", "markdown", str(pathlib.Path("/src/benchmarks/inputs/suite-1m.md"))],
+            ["/bin/weavon", "--compat=pandoc-3.15", "-f", "markdown", str(pathlib.Path("/src/benchmarks/inputs/suite-1m.md"))],
         )
 
     def test_empty_program_argv(self) -> None:

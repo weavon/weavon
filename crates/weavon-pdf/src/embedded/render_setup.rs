@@ -1,4 +1,6 @@
 use super::*;
+use std::path::{Path, PathBuf};
+use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
 /// The template variables and metadata fields that name font files for the
@@ -65,102 +67,6 @@ pub fn embedded_font_pack_paths(user_data_dir: &str) -> Vec<String> {
     font::font_pack_paths(user_data_dir)
 }
 
-/// The most distinct `font-family` names that one document may collect
-/// before resolution.
-pub(super) const MAX_CSS_FAMILY_NAMES: usize = 64;
-
-/// The CSS `font-family` names of the style sheet and of the inline `style`
-/// attributes in the document, in first-seen order. A generic family and a
-/// CSS-wide keyword stay out.
-pub(super) fn css_family_names(doc: &Pandoc, sheet: &css::Sheet) -> Vec<String> {
-    use weavon_ast::walk::{Visitor, query};
-
-    struct Collector {
-        names: Vec<String>,
-        seen: std::collections::HashSet<String>,
-    }
-
-    impl Collector {
-        fn attr(&mut self, attr: &weavon_ast::Attr) {
-            let Some(value) = attr.get("style") else {
-                return;
-            };
-            let Some(family) = css::inline_style(value).family else {
-                return;
-            };
-            for name in family.literals() {
-                if self.seen.insert(name.to_ascii_lowercase()) {
-                    self.names.push(name.to_owned());
-                }
-            }
-        }
-
-        fn rows(&mut self, rows: &[weavon_ast::Row]) {
-            for row in rows {
-                self.attr(&row.attr);
-                for cell in &row.cells {
-                    self.attr(&cell.attr);
-                }
-            }
-        }
-
-        fn table(&mut self, table: &weavon_ast::Table) {
-            self.attr(&table.attr);
-            self.attr(&table.head.attr);
-            self.rows(&table.head.rows);
-            for body in &table.bodies {
-                self.attr(&body.attr);
-                self.rows(&body.head);
-                self.rows(&body.body);
-            }
-            self.attr(&table.foot.attr);
-            self.rows(&table.foot.rows);
-        }
-    }
-
-    impl Visitor for Collector {
-        fn inline(&mut self, inline: &Inline) {
-            match inline {
-                Inline::Code(content) => self.attr(&content.0),
-                Inline::Link(content) => self.attr(&content.0),
-                Inline::Image(content) => self.attr(&content.0),
-                Inline::Span(content) => self.attr(&content.0),
-                Inline::RawInline(content) if inline_html::is_html(&content.0.0) => {
-                    for event in inline_html::events(&content.1) {
-                        if let inline_html::Event::Open(_, inline_html::Tag::Span(attr)) = event {
-                            self.attr(&attr);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        fn block(&mut self, block: &Block) {
-            match block {
-                Block::CodeBlock(content) => self.attr(&content.0),
-                Block::Header(content) => self.attr(&content.1),
-                Block::Figure(content) => self.attr(&content.0),
-                Block::Div(content) => self.attr(&content.0),
-                Block::Table(table) => self.table(table),
-                _ => {}
-            }
-        }
-    }
-
-    let names = sheet.font_family_names();
-    let mut collector = Collector {
-        seen: names
-            .iter()
-            .map(|name| name.trim().to_ascii_lowercase())
-            .collect(),
-        names,
-    };
-    query(doc, &mut collector);
-    collector.names.truncate(MAX_CSS_FAMILY_NAMES);
-    collector.names
-}
-
 pub(super) fn settings(
     options: &EmbeddedPdfOptions,
     default_page: &css::PageRule,
@@ -170,13 +76,15 @@ pub(super) fn settings(
     let in_range =
         |value: f64, low: f64, high: f64| value.is_finite() && (low..=high).contains(&value);
     if !in_range(width, 72.0, 14_400.0) || !in_range(height, 72.0, 14_400.0) {
-        return invalid("The page width and height must be from 72 to 14400 points.");
+        return invalid(cold!(
+            "The page width and height must be from 72 to 14400 points."
+        ));
     }
     let margin = options.margin_pt;
     if !margin.is_finite() || margin < 0.0 {
-        return invalid(
-            "The margins must leave at least 72 points of width and height for the content.",
-        );
+        return invalid(cold!(
+            "The margins must leave at least 72 points of width and height for the content."
+        ));
     }
     let top = default_page.margin_top.unwrap_or(margin);
     let right = default_page.margin_right.unwrap_or(margin);
@@ -193,39 +101,25 @@ pub(super) fn settings(
         || width - left - right < 72.0
         || height - top - bottom < 72.0
     {
-        return invalid(
-            "The margins must leave at least 72 points of width and height for the content.",
-        );
+        return invalid(cold!(
+            "The margins must leave at least 72 points of width and height for the content."
+        ));
     }
     if !in_range(options.font_size_pt, 4.0, 96.0) {
-        return invalid("The font size must be from 4 to 96 points.");
+        return invalid(cold!("The font size must be from 4 to 96 points."));
     }
     if !in_range(options.line_height, 1.0, 3.0) {
-        return invalid("The line height must be from 1.0 to 3.0.");
+        return invalid(cold!("The line height must be from 1.0 to 3.0."));
     }
     if !(1..=MAX_EMBEDDED_MAX_PAGES).contains(&options.max_pages) {
-        return Err(pdf_err(format!(
-            "The page limit must be from 1 to {MAX_EMBEDDED_MAX_PAGES}."
+        return Err(pdf_err(say!(
+            "The page limit must be from 1 to {}.",
+            MAX_EMBEDDED_MAX_PAGES
         )));
     }
-    if !(1..=2).contains(&options.columns) {
-        return invalid("The column count must be 1 or 2.");
+    if !(1..=6).contains(&options.columns) {
+        return invalid(cold!("The column count must be from 1 to 6."));
     }
-    let headings = std::array::from_fn(|index| {
-        let size = layout::HEADING_SIZES[index] * options.font_size_pt / 11.0;
-        layout::HeadingStyle {
-            size,
-            line_height: 1.25,
-            before: size * 0.9,
-            after: size * 0.45,
-            color: layout::HEADING,
-            family: None,
-            align: layout::Align::Start,
-            break_before: None,
-            break_after: None,
-            string_set: None,
-        }
-    });
     Ok(layout::Settings {
         width,
         height,
@@ -235,31 +129,7 @@ pub(super) fn settings(
         page_numbers: options.page_numbers,
         max_pages: options.max_pages,
         columns: options.columns,
-        header: [None, None],
-        footer: [None, None],
-        headings,
-        color: layout::TEXT,
-        heading_break: 0,
-        fallback: PdfFallbackMode::Off,
-        macros: Macros::default(),
-        preamble: String::new(),
-        pdfa: false,
-        image_mib: None,
-        text_align: layout::Align::Justify,
-        dir: None,
-        hyphens: hyphen::Hyphens::Auto,
-        lang: Some(hyphen::HyphenLang::EnUs),
-        notes_title: None,
-        notes: layout::NotePlacement::Endnotes,
-        protrusion: true,
-        expansion: true,
-        text_autospace: cjk::TextAutospace::Normal,
-        text_spacing_trim: cjk::TextSpacingTrim::Normal,
-        line_break: weavon_font::LineBreakStrictness::Normal,
-        word_break: weavon_font::WordBreak::Normal,
-        text_indent: 0.0,
-        text_emphasis: None,
-        sheet: css::Sheet::default(),
+        headings: layout::HeadingStyle::defaults(options.font_size_pt),
         table_of_contents: options.table_of_contents,
         toc_depth: options.toc_depth.clamp(1, 6),
         number_sections: options.number_sections,
@@ -268,13 +138,8 @@ pub(super) fn settings(
         figure_caption_position: options.figure_caption_position,
         list_of_figures: options.list_of_figures,
         list_of_tables: options.list_of_tables,
-        prepend_pages: 0,
-        append_pages: 0,
-        has_bates: false,
-        highlight_style: None,
-        highlight_registry: None,
-        source: SourceLayout::default(),
-        html: html::HtmlTables::default(),
+        threads: options.thread_count(),
+        ..layout::Settings::default()
     })
 }
 
@@ -305,14 +170,14 @@ pub(super) fn load_highlight_style(
     } else {
         owned = context
             .read_file_limited(trimmed, MAX_THEME_BYTES)
-            .map_err(|_| pdf_err(format!("Could not read highlighting theme {trimmed}.")))?;
+            .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))?;
         &owned
     };
     let text = std::str::from_utf8(bytes)
-        .map_err(|_| pdf_err(format!("Could not read highlighting theme {trimmed}.")))?;
+        .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))?;
     HighlightStyle::from_json(text)
         .map(Some)
-        .map_err(|_| pdf_err(format!("Could not read highlighting theme {trimmed}.")))
+        .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))
 }
 
 pub(super) fn resolve_standards(
@@ -338,10 +203,11 @@ pub(super) fn resolve_standards(
                         warn_help(
                             context,
                             "W_PDF_STANDARD_UNSUPPORTED",
-                            format!(
-                                "The embedded PDF engine does not support the standard {name}."
+                            say!(
+                                "The embedded PDF engine does not support the standard {}.",
+                                name
                             ),
-                            "Use pdfa-2b, pdfa-2u or pdfua-1.",
+                            cold!("Use pdfa-2b, pdfa-2u or pdfua-1."),
                         );
                     }
                     standard
@@ -362,9 +228,9 @@ pub(super) fn check_attachment_standards(
     context: &mut Context,
 ) -> PdfResult<()> {
     if explicit_standards && standards.contains(&PdfStandard::Ua1) {
-        return Err(pdf_err(
-            "PDF/UA-1 (--pdf-standard=pdfua-1) cannot be combined with --pdf-prepend or --pdf-append because imported pages do not preserve full /StructTreeRoot and /ParentTree remapping.",
-        ));
+        return Err(pdf_err(cold!(
+            "PDF/UA-1 (--pdf-standard=pdfua-1) cannot be combined with --pdf-prepend or --pdf-append because imported pages do not preserve full /StructTreeRoot and /ParentTree remapping."
+        )));
     }
     if !explicit_standards {
         // Do not emit an invalid PDF/UA-1 claim when external pages are assembled.
@@ -373,8 +239,10 @@ pub(super) fn check_attachment_standards(
     warn_help_str(
         context,
         "W_PDF_ASSEMBLY_UNTAGGED",
-        "PDF/UA-1 structure tags are omitted on assembled PDFs (--pdf-prepend/--pdf-append) because imported pages do not preserve full /StructTreeRoot remapping.",
-        "Remove --pdf-prepend/--pdf-append when a tagged PDF/UA-1 document is required.",
+        cold!(
+            "PDF/UA-1 structure tags are omitted on assembled PDFs (--pdf-prepend/--pdf-append) because imported pages do not preserve full /StructTreeRoot remapping."
+        ),
+        cold!("Remove --pdf-prepend/--pdf-append when a tagged PDF/UA-1 document is required."),
     );
     Ok(())
 }
@@ -396,8 +264,8 @@ pub(super) fn resolve_fallback(
                 warn_help_str(
                     context,
                     "W_PDF_FALLBACK_UNTRUSTED",
-                    "Document metadata cannot enable the external LaTeX fallback, so the engine ignores pdf-fallback.",
-                    "Use --pdf-fallback=fragment or --pdf-fallback=document, or set pdf-fallback in a weavon.yaml that you trust with 'weavon trust'.",
+                    cold!("Document metadata cannot enable the external LaTeX fallback, so the engine ignores pdf-fallback."),
+                    cold!("Use --pdf-fallback=fragment or --pdf-fallback=document, or set pdf-fallback in a weavon.yaml that you trust with 'weavon trust'."),
                 );
             }
             PdfFallbackMode::Off
@@ -414,21 +282,27 @@ pub(super) fn check_preamble(
         warn_help(
             context,
             "W_PDF_LATEX_PACKAGE_UNSUPPORTED",
-            format!(
-                "The embedded PDF engine does not support the LaTeX package {name} and skips it."
+            say!(
+                "The embedded PDF engine does not support the LaTeX package {} and skips it.",
+                name
             ),
-            "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex.",
+            cold!(
+                "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex."
+            ),
         );
     }
     if fallback == PdfFallbackMode::Document && latex_boundary::needs_engine(doc, preamble) {
         warn_help_str(
             context,
             "W_PDF_FALLBACK_DOCUMENT",
-            "The document has raw LaTeX that the embedded PDF engine cannot typeset, so it needs an external LaTeX engine.",
-            "Convert the document with --pdf-engine=lualatex, xelatex or pdflatex.",
+            cold!(
+                "The document has raw LaTeX that the embedded PDF engine cannot typeset, so it needs an external LaTeX engine."
+            ),
+            cold!("Convert the document with --pdf-engine=lualatex, xelatex or pdflatex."),
         );
-        return Err(pdf_err(format!(
-            "{PDF_FALLBACK_DOCUMENT_CODE}: the document needs an external LaTeX engine."
+        return Err(pdf_err(say!(
+            "{}: the document needs an external LaTeX engine.",
+            PDF_FALLBACK_DOCUMENT_CODE
         )));
     }
     Ok(())
@@ -454,6 +328,84 @@ pub(super) fn apply_preamble_page(
     }
 }
 
+fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
+    let working_folder = ["", "."];
+    let mut files: Vec<PathBuf> = context
+        .state
+        .resource_path
+        .iter()
+        .filter(|folder| !working_folder.contains(&folder.as_str()))
+        .map(|folder| Path::new(folder.as_str()).join(path))
+        .collect();
+    let sources = context.source_map();
+    let input = sources.file_id(0).and_then(|id| sources.file_name(id));
+    files.extend(input.map(|name| Path::new(name).with_file_name(path)));
+    files.push(PathBuf::from(path));
+    for file in &files {
+        let file = file.strip_prefix(".").unwrap_or(file);
+        if let Some(file) = file.to_str()
+            && let Ok(bytes) = context.read_file_limited(file, 1 << 20)
+        {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+pub(super) fn apply_source_page(
+    options: &mut EmbeddedPdfOptions,
+    rule: &mut css::PageRule,
+    source: &mut SourceLayout,
+    lookup: &dyn Fn(&str) -> Vec<String>,
+) {
+    let Some(page) = source.page.filter(FirstSectionPage::fits) else {
+        return;
+    };
+    let set = |name: &str| !lookup(name).is_empty();
+    let css_page = rule.size.is_some()
+        || rule.margin_top.is_some()
+        || rule.margin_right.is_some()
+        || rule.margin_bottom.is_some()
+        || rule.margin_left.is_some();
+    if !set("papersize") && !set("geometry") && !set("margin") && !css_page {
+        options.page_size = PageSize::Custom {
+            width_pt: page.width,
+            height_pt: page.height,
+        };
+        rule.margin_top = Some(page.top);
+        rule.margin_right = Some(page.right);
+        rule.margin_bottom = Some(page.bottom);
+        rule.margin_left = Some(page.left);
+        source.has_section_pages = true;
+    }
+    if options.columns == 1 {
+        options.columns = page.columns;
+    }
+    if !page.has_page_field && !set("pagestyle") {
+        options.page_numbers = false;
+    }
+    let options_text = [
+        &options.header_left,
+        &options.header_right,
+        &options.footer_left,
+        &options.footer_right,
+    ];
+    if options_text.iter().all(|text| text.is_none())
+        && !set("pagestyle")
+        && rule.boxes.iter().all(Option::is_none)
+    {
+        rule.boxes.clone_from(&source.running);
+    }
+    if !set("fontsize")
+        && let Some(size) = source
+            .body_size()
+            .filter(|size| (4.0..=96.0).contains(size))
+    {
+        options.font_size_pt = size;
+    }
+    options.line_height = source.body_line_height();
+}
+
 pub(super) fn document_css(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -468,12 +420,15 @@ pub(super) fn document_css(
         .unwrap_or_default();
     if native && !css.contains('{') && css.trim().to_ascii_lowercase().ends_with(".css") {
         let path = css.trim().to_owned();
-        css = match context.read_file_limited(&path, 1 << 20) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(_) => {
+        css = match read_style_sheet(&path, context) {
+            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            None => {
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_CSS_UNAVAILABLE",
-                    format!("The embedded PDF engine cannot read the style sheet {path}."),
+                    say!(
+                        "The embedded PDF engine cannot read the style sheet {}.",
+                        path
+                    ),
                 ));
                 String::new()
             }
@@ -551,133 +506,6 @@ pub(super) fn apply_sheet_options(
     }
 }
 
-pub(super) fn apply_typography(
-    settings: &mut layout::Settings,
-    sheet: &css::Sheet,
-    flag: &dyn Fn(&str) -> Option<String>,
-    font_size_pt: f64,
-) {
-    if let Some(align) = sheet.para.text_align.or(sheet.body.text_align) {
-        settings.text_align = align;
-    }
-    if let Some(hyphens) = sheet.para.hyphens.or(sheet.body.hyphens) {
-        settings.hyphens = hyphens;
-    }
-    if let Some(protrusion) = sheet.para.protrusion.or(sheet.body.protrusion) {
-        settings.protrusion = protrusion;
-    }
-    if let Some(expansion) = sheet.para.expansion.or(sheet.body.expansion) {
-        settings.expansion = expansion;
-    }
-    if let Some(align) = flag("text-align")
-        .or_else(|| flag("pdf-align"))
-        .and_then(|v| layout::Align::parse(&v))
-    {
-        settings.text_align = align;
-    }
-    if let Some(hyphens) = flag("hyphens")
-        .or_else(|| flag("hyphenate"))
-        .and_then(|v| hyphen::Hyphens::parse(&v))
-    {
-        settings.hyphens = hyphens;
-    }
-    if let Some(microtype) = flag("microtype")
-        .or_else(|| flag("pdf-microtype"))
-        .and_then(|v| css::parse_bool_flag(&v))
-    {
-        settings.protrusion = microtype;
-        settings.expansion = microtype;
-    }
-    if let Some(protrusion) = flag("hanging-punctuation")
-        .or_else(|| flag("protrusion"))
-        .and_then(|v| css::parse_bool_flag(&v))
-    {
-        settings.protrusion = protrusion;
-    }
-    if let Some(expansion) = flag("font-expansion")
-        .or_else(|| flag("expansion"))
-        .and_then(|v| css::parse_bool_flag(&v))
-    {
-        settings.expansion = expansion;
-    }
-    if let Some(autospace) = sheet.para.text_autospace.or(sheet.body.text_autospace) {
-        settings.text_autospace = autospace;
-    }
-    if let Some(autospace) = flag("text-autospace").and_then(|v| cjk::TextAutospace::parse(&v)) {
-        settings.text_autospace = autospace;
-    }
-    if let Some(trim) = sheet
-        .para
-        .text_spacing_trim
-        .or(sheet.body.text_spacing_trim)
-    {
-        settings.text_spacing_trim = trim;
-    }
-    if let Some(trim) = flag("text-spacing-trim").and_then(|v| cjk::TextSpacingTrim::parse(&v)) {
-        settings.text_spacing_trim = trim;
-    }
-    if let Some(lb) = sheet.para.line_break.or(sheet.body.line_break) {
-        settings.line_break = lb;
-    }
-    if let Some(lb) = flag("line-break").and_then(|v| cjk::parse_line_break(&v)) {
-        settings.line_break = lb;
-    }
-    if let Some(wb) = sheet.para.word_break.or(sheet.body.word_break) {
-        settings.word_break = wb;
-    }
-    if let Some(wb) = flag("word-break").and_then(|v| cjk::parse_word_break(&v)) {
-        settings.word_break = wb;
-    }
-    if let Some(indent) = sheet.para.text_indent.or(sheet.body.text_indent) {
-        settings.text_indent = indent.resolve(font_size_pt);
-    }
-    if let Some(em) = sheet.para.text_emphasis.or(sheet.body.text_emphasis) {
-        settings.text_emphasis = em;
-    }
-    if let Some(color) = sheet.body.color {
-        settings.color = color;
-    }
-}
-
-pub(super) fn apply_heading_rules(
-    settings: &mut layout::Settings,
-    sheet: &css::Sheet,
-    font_size_pt: f64,
-) {
-    for (style, rule) in settings.headings.iter_mut().zip(&sheet.headings) {
-        let base = font_size_pt;
-        if let Some(size) = rule.font_size {
-            style.size = size.resolve(base);
-            style.before = style.size * 0.9;
-            style.after = style.size * 0.45;
-        }
-        if let Some(height) = rule.line_height {
-            style.line_height = height;
-        }
-        if let Some(top) = rule.margin_top {
-            style.before = top.resolve(style.size);
-        }
-        if let Some(bottom) = rule.margin_bottom {
-            style.after = bottom.resolve(style.size);
-        }
-        if let Some(color) = rule.color {
-            style.color = color;
-        }
-        if let Some(family) = &rule.family {
-            style.family = Some(family.clone());
-        }
-        if let Some(align) = rule.text_align {
-            style.align = match align {
-                layout::Align::Justify => layout::Align::Start,
-                other => other,
-            };
-        }
-        style.break_before = rule.break_before;
-        style.break_after = rule.break_after;
-        style.string_set = rule.string_set.clone();
-    }
-}
-
 pub(super) fn explicit_fonts(
     lookup: &dyn Fn(&str) -> Vec<String>,
     cjk: Option<font::CjkLang>,
@@ -716,15 +544,21 @@ pub(super) fn explicit_fonts(
                 explicit.push((role, resolved));
             } else if native {
                 let help = if context.host().is_sandboxed() {
-                    "With --sandbox, pass a TrueType or OpenType font file path (for example `-V mainfont=/path/font.ttf`)."
+                    cold!(
+                        "With --sandbox, pass a TrueType or OpenType font file path (for example `-V mainfont=/path/font.ttf`)."
+                    )
                 } else {
-                    "Install the font or pass a TrueType/OpenType font file path (.ttf, .otf, .ttc, .otc)."
+                    cold!(
+                        "Install the font or pass a TrueType/OpenType font file path (.ttf, .otf, .ttc, .otc)."
+                    )
                 };
                 warn_help(
                     context,
                     "W_PDF_FONT_UNAVAILABLE",
-                    format!(
-                        "The embedded PDF engine cannot resolve {name}='{value}'. It uses the core fonts."
+                    say!(
+                        "The embedded PDF engine cannot resolve {}='{}'. It uses the core fonts.",
+                        name,
+                        value
                     ),
                     help,
                 );
@@ -749,9 +583,7 @@ pub(super) fn first_text(
 pub(super) fn parse_bates(bates_raw: Option<&str>) -> PdfResult<Option<BatesSpec>> {
     Ok(match bates_raw {
         Some(raw) => Some(BatesSpec::parse(raw).ok_or_else(|| {
-            pdf_err(format!(
-                "Invalid pdf-bates specification '{raw}': expected a trailing integer such as CASE-000001."
-            ))
+            pdf_err(say!("Invalid pdf-bates specification '{}': expected a trailing integer such as CASE-000001.", raw))
         })?),
         None => None,
     })

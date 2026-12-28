@@ -1,60 +1,82 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, SortCold};
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::Wiki;
 use crate::reader::is_code_block_tag;
 
-pub(crate) struct PosMap<V>(Vec<(usize, V)>);
+pub(crate) struct PosMap<V> {
+    keys: Vec<usize>,
+    values: Vec<V>,
+}
 
-impl<V> PosMap<V> {
+fn finish_order(keys: &mut Vec<usize>) -> Option<Vec<usize>> {
+    if keys.len() <= 1 || keys.windows(2).all(|pair| pair[0] < pair[1]) {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_cold_by(|&a, &b| keys[a].cmp(&keys[b]).then_with(|| a.cmp(&b)));
+    let mut write = 0;
+    let len = order.len();
+    for read in 0..len {
+        if read + 1 < len && keys[order[read]] == keys[order[read + 1]] {
+            continue;
+        }
+        order[write] = order[read];
+        write += 1;
+    }
+    order.truncate(write);
+    *keys = order.iter().map(|&index| keys[index]).collect();
+    Some(order)
+}
+
+impl<V: Copy> PosMap<V> {
     fn new() -> Self {
-        Self(Vec::new())
+        Self {
+            keys: Vec::new(),
+            values: Vec::new(),
+        }
     }
 
     fn push_raw(&mut self, key: usize, value: V) {
-        self.0.push((key, value));
+        self.keys.push(key);
+        self.values.push(value);
     }
 
     fn finish(&mut self) {
-        self.0.sort_cold_by(|a, b| a.0.cmp(&b.0));
-        // Keep the last value for duplicate keys, matching HashMap::insert.
-        let mut write = 0;
-        let len = self.0.len();
-        for read in 0..len {
-            if read + 1 < len && self.0[read].0 == self.0[read + 1].0 {
-                continue;
-            }
-            if write != read {
-                self.0.swap(write, read);
-            }
-            write += 1;
+        if let Some(order) = finish_order(&mut self.keys) {
+            self.values = order.iter().map(|&index| self.values[index]).collect();
         }
-        self.0.truncate(write);
     }
 
     fn insert(&mut self, key: usize, value: V) {
-        if self.0.last().is_none_or(|(k, _)| *k < key) {
-            self.0.push((key, value));
+        if self.keys.last().is_none_or(|&last| last < key) {
+            self.keys.push(key);
+            self.values.push(value);
         } else {
-            match self.0.binary_search_by_key(&key, |(k, _)| *k) {
-                Ok(idx) => self.0[idx].1 = value,
-                Err(idx) => self.0.insert(idx, (key, value)),
+            match self.keys.binary_search(&key) {
+                Ok(idx) => self.values[idx] = value,
+                Err(idx) => {
+                    self.keys.insert(idx, key);
+                    self.values.insert(idx, value);
+                }
             }
         }
     }
 
     pub(crate) fn get(&self, key: &usize) -> Option<&V> {
-        let idx = self.0.binary_search_by_key(key, |(k, _)| *k).ok()?;
-        Some(&self.0[idx].1)
+        let idx = self.keys.binary_search(key).ok()?;
+        Some(&self.values[idx])
     }
 
     pub(crate) fn contains_key(&self, key: &usize) -> bool {
-        self.0.binary_search_by_key(key, |(k, _)| *k).is_ok()
+        self.keys.binary_search(key).is_ok()
     }
 
     fn next_key(&self, at: usize) -> Option<usize> {
-        self.0
-            .get(self.0.partition_point(|(k, _)| *k < at))
-            .map(|(k, _)| *k)
+        self.keys
+            .get(self.keys.partition_point(|&key| key < at))
+            .copied()
     }
 }
 
@@ -80,7 +102,8 @@ pub(crate) struct Scan<'a> {
     pub(crate) tables: PosMap<usize>,
     pub(crate) ref_definition_lines: PosMap<(usize, usize)>,
     regions: PosMap<Region>,
-    /// Opening code block and blockquote tags, which end the text of a table cell.
+    /// Opening code block and blockquote tags and closing `ref` and `nowiki`
+    /// tags, which end the text of a table cell when they have no partner.
     cell_breaks: Vec<usize>,
     /// Region starts that repeated calls of `skip` reach from the start of the text.
     top_regions: Vec<usize>,
@@ -156,12 +179,16 @@ impl<'a> Scan<'a> {
             scan.table_pairs();
             scan.cell_breaks = scan
                 .tags
-                .0
+                .keys
                 .iter()
+                .zip(&scan.tags.values)
                 .filter(|(_, tag)| {
-                    !tag.close
-                        && (is_code_block_tag(tag.name)
-                            || tag.name.eq_ignore_ascii_case("blockquote"))
+                    if tag.close {
+                        tag.name.eq_ignore_ascii_case("ref")
+                            || tag.name.eq_ignore_ascii_case("nowiki")
+                    } else {
+                        is_code_block_tag(tag.name) || tag.name.eq_ignore_ascii_case("blockquote")
+                    }
                 })
                 .map(|(at, _)| *at)
                 .collect();
@@ -176,7 +203,20 @@ impl<'a> Scan<'a> {
         scan
     }
 
+    pub(crate) fn next_mark_or_open(&self, at: usize, end: usize, mark: u8) -> usize {
+        find_byte(self.text, at, end, |b| b == mark || opens_region(b))
+    }
+
     pub(crate) fn region(&self, at: usize, end: usize) -> Option<Region> {
+        if !self
+            .text
+            .as_bytes()
+            .get(at)
+            .copied()
+            .is_some_and(opens_region)
+        {
+            return None;
+        }
         self.regions.get(&at).copied().filter(|r| r.end <= end)
     }
 
@@ -189,7 +229,7 @@ impl<'a> Scan<'a> {
             .map_or(end, |&line| line.min(end))
     }
 
-    /// Returns the first opening code block or blockquote tag at or after `at`.
+    /// Returns the first tag of `cell_breaks` at or after `at`.
     pub(crate) fn next_cell_break(&self, at: usize) -> Option<usize> {
         self.cell_breaks
             .get(self.cell_breaks.partition_point(|&tag| tag < at))
@@ -210,7 +250,7 @@ impl<'a> Scan<'a> {
                     self.top_regions[first..]
                         .partition_point(|&top| top < stop)
                         .checked_sub(1)
-                        .map_or(region, |run| self.top_regions[first + run])
+                        .map_or(region, |run| self.top_regions.copy_at(first + run))
                 });
             at = if self.text.as_bytes().get(last) == Some(&b'[')
                 && self
@@ -236,7 +276,12 @@ impl<'a> Scan<'a> {
         let mut fields = Vec::new();
         let mut first = start;
         let mut at = start;
-        while at < end {
+        let mark = separator.as_bytes().first().copied().unwrap_or_default();
+        loop {
+            at = self.next_mark_or_open(at, end, mark);
+            if at >= end {
+                break;
+            }
             if let Some(region) = self.region(at, end) {
                 at = region.end;
             } else if weavon_core::shared::str_range(self.text, at, end).starts_with(separator) {
@@ -267,21 +312,31 @@ impl<'a> Scan<'a> {
             references: Vec::new(),
             tags: Vec::new(),
             macros: [Vec::new(), Vec::new(), Vec::new()],
-            last_comment_end: text.rfind("-->"),
-            last_creole_code_end: text.rfind("}}}"),
-            last_creole_plugin_end: (wiki == Wiki::Creole).then(|| text.rfind(">>>")).flatten(),
+            last_comment_end: last_mark(text, "-->"),
+            last_creole_code_end: last_mark(text, "}}}"),
+            last_creole_plugin_end: (wiki == Wiki::Creole)
+                .then(|| last_mark(text, ">>>"))
+                .flatten(),
             last_literal_end: if matches!(wiki, Wiki::Media | Wiki::Doku) {
                 last_literal_ends(text)
             } else {
                 Vec::new()
             },
-            last_code: (wiki == Wiki::Jira).then(|| text.rfind("{code}")).flatten(),
+            last_code: (wiki == Wiki::Jira)
+                .then(|| last_mark(text, "{code}"))
+                .flatten(),
             last_noformat: (wiki == Wiki::Jira)
-                .then(|| text.rfind("{noformat}"))
+                .then(|| last_mark(text, "{noformat}"))
                 .flatten(),
             literal: None,
         };
-        while at < text.len() {
+        loop {
+            at = find_byte(text, at, text.len(), |b| {
+                opens_region(b) || matches!(b, b'\n' | b'~' | b'\\' | b'}' | b']' | b'|' | b')')
+            });
+            if at >= text.len() {
+                break;
+            }
             let tail = weavon_core::shared::str_from(text, at);
             let advance = if let Some(literal) = scan.literal {
                 self.literal_step(&mut scan, literal, at, tail)
@@ -493,7 +548,7 @@ impl<'a> Scan<'a> {
                 self.pair(at, end, close, after);
                 return after - at;
             }
-            let macro_slot = match name {
+            let macro_slot = weavon_ast::match_name! { name,
                 "quote" => Some(0),
                 "panel" => Some(1),
                 "color" => Some(2),
@@ -599,8 +654,9 @@ impl<'a> Scan<'a> {
             let name_start = at + offset + width;
             if wiki != Wiki::Media
                 || width == 3
-                || weavon_core::shared::str_from(self.text, name_start)
-                    .starts_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | ':' | '#'))
+                || weavon_core::shared::str_from(self.text, name_start).starts_with(|ch: char| {
+                    is_haskell_alphanum(ch) || matches!(ch, '_' | ':' | '#')
+                })
             {
                 braces.push((at + offset, width));
             }
@@ -622,6 +678,7 @@ impl<'a> Scan<'a> {
 
     fn table_pairs(&mut self) {
         let mut opens = Vec::new();
+        let mut row_open = false;
         let mut line = 0;
         while line < self.text.len() {
             let next = line_end(self.text, line);
@@ -635,13 +692,30 @@ impl<'a> Scan<'a> {
             {
                 self.tables.push_raw(open, at);
             }
+            let row_line = trimmed.starts_with("|-");
+            // A comment hides table marks on a `|-` line and before the first cell of its row.
+            let mut hides_marks = row_open || row_line;
+            row_open = row_line || row_open && trimmed.trim().is_empty();
             let mut at = line;
             let mut end = next;
-            while at < end {
-                let after = if !opens.is_empty() {
+            loop {
+                let from = at;
+                at = find_byte(self.text, at, end, opens_region);
+                if at >= end {
+                    break;
+                }
+                hides_marks = hides_marks
+                    && (row_line
+                        || !weavon_core::shared::str_range(self.text, from, at)
+                            .contains(['|', '!']));
+                let after = if hides_marks
+                    && let Some(comment) = self.comment_region(at, self.text.len())
+                {
+                    comment.end
+                } else if !opens.is_empty() {
                     self.table_skip(at, self.text.len())
                 } else if let Some(tag) = self.tags.get(&at)
-                    && matches!(
+                    && weavon_ast::is_name!(
                         tag.name.to_ascii_lowercase().as_str(),
                         "div" | "references" | "blockquote" | "ul" | "ol" | "li"
                     )
@@ -660,6 +734,12 @@ impl<'a> Scan<'a> {
         self.tables.finish();
     }
 
+    pub(crate) fn comment_region(&self, at: usize, end: usize) -> Option<Region> {
+        weavon_core::shared::str_from(self.text, at)
+            .starts_with("<!--")
+            .then(|| self.region(at, end))?
+    }
+
     pub(crate) fn table_skip(&self, at: usize, end: usize) -> usize {
         // A template can contain table markers in its arguments.
         if weavon_core::shared::str_from(self.text, at).starts_with("{{") {
@@ -671,7 +751,7 @@ impl<'a> Scan<'a> {
 }
 
 fn is_literal_tag(name: &str, wiki: Wiki) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "nowiki" | "source" | "syntaxhighlight" | "pre" | "haskell" | "file" | "html" | "latex"
     ) || wiki == Wiki::Doku && matches!(name, "code" | "php")
@@ -679,8 +759,10 @@ fn is_literal_tag(name: &str, wiki: Wiki) -> bool {
 
 fn last_literal_ends(text: &str) -> Vec<(String, usize)> {
     let mut ends: Vec<(String, usize)> = Vec::new();
-    for (at, _) in text.match_indices("</") {
-        if let Some(tag) = tag_at(text, at) {
+    for (at, _) in text.match_indices('<') {
+        if text.as_bytes().get(at + 1) == Some(&b'/')
+            && let Some(tag) = tag_at(text, at)
+        {
             let name = tag.name.to_ascii_lowercase();
             if is_literal_tag(&name, Wiki::Doku) {
                 if let Some(entry) = ends.iter_mut().find(|(k, _)| *k == name) {
@@ -787,6 +869,31 @@ pub(crate) fn attrs(mut text: &str) -> Attr {
     attr
 }
 
+/// Regions and tags start only at these characters.
+fn opens_region(byte: u8) -> bool {
+    matches!(byte, b'<' | b'[' | b'{' | b'(')
+}
+
+fn find_byte(text: &str, start: usize, end: usize, found: impl Fn(u8) -> bool) -> usize {
+    text.as_bytes()
+        .get(start..end)
+        .and_then(|bytes| bytes.iter().position(|&b| found(b)))
+        .map_or(end.max(start), |len| start + len)
+}
+
+fn last_mark(text: &str, mark: &str) -> Option<usize> {
+    let last = mark.chars().next_back()?;
+    let mut end = text.len();
+    loop {
+        let head = weavon_core::shared::str_to(text, end);
+        end = head.rfind(last)?;
+        let start = weavon_core::shared::str_to(text, end + last.len_utf8()).strip_suffix(mark);
+        if let Some(before) = start {
+            return Some(before.len());
+        }
+    }
+}
+
 pub(crate) fn char_len(text: &str) -> usize {
     text.chars().next().map_or(0, char::len_utf8)
 }
@@ -796,4 +903,12 @@ pub(crate) fn line_end(text: &str, start: usize) -> usize {
         + weavon_core::shared::str_from(text, start)
             .find('\n')
             .unwrap_or(text.len() - start)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_last_mark_can_end_with_a_long_character() {
+        assert_eq!(super::last_mark("a -→ b -→ → c", "-→"), Some(9));
+    }
 }

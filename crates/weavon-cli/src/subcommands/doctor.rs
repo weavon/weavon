@@ -1,23 +1,28 @@
 //! `weavon doctor`: the environment checks (ADR 34 item 5).
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
-use weavon::{NativeHost, Result, WEAVON_VERSION};
+use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
-use super::document::write_output;
+use crate::info::COMMAND_FEATURES;
 
-const KNOWN: &str = "json help";
+const KNOWN: MessageId = text_id!("json help");
 
 /// The status of the embedded engine. It is part of the program, so it is
 /// always present.
 const EMBEDDED_STATUS: &str = "built-in (pure Rust)";
 
 /// The external PDF engines that `--pdf-engine` can run, one per line.
-const PDF_ENGINES_TEXT: &str = "\
+fn pdf_engines_text() -> &'static str {
+    cold!(
+        "\
 pdflatex
 xelatex
 lualatex
@@ -29,7 +34,9 @@ prince
 groff
 context
 pdfroff
-";
+"
+    )
+}
 
 /// The facts of the environment.
 struct Report {
@@ -76,16 +83,17 @@ impl Pandoc {
     fn line(&self) -> String {
         match self {
             Pandoc::Missing => {
-                "not found\n  hint: run weavon setup pandoc to turn drop-in mode on".to_owned()
+                cold!("not found\n  hint: run weavon setup pandoc to turn drop-in mode on")
+                    .to_owned()
             }
-            Pandoc::Weavon(path) => format!(
+            Pandoc::Weavon(path) => say!(
                 "{} (weavon, drop-in mode is on)\n  hint: run weavon setup pandoc --undo to turn \
                  drop-in mode off",
-                path.display()
+                display: path.display()
             ),
-            Pandoc::Other(path) => format!(
+            Pandoc::Other(path) => say!(
                 "{} (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on",
-                path.display()
+                display: path.display()
             ),
         }
     }
@@ -144,12 +152,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut json = false;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) if name == "--json" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--json", value) => {
+                args.flag(name, value)?;
                 json = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let report = collect();
@@ -158,7 +166,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     } else {
         report_text(&report)
     };
-    write_output(None, text.as_bytes())?;
+    crate::write_stdout(text.as_bytes())?;
     Ok(0)
 }
 
@@ -172,10 +180,10 @@ fn collect() -> Report {
             .count()
     });
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let engines = PDF_ENGINES_TEXT
+    let engines = pdf_engines_text()
         .lines()
         .map(|engine| (engine, find_program(engine, &path)))
-        .collect();
+        .collect_vec();
     Report {
         pandoc: Pandoc::find(&path),
         lua: cfg!(feature = "lua"),
@@ -186,7 +194,7 @@ fn collect() -> Report {
         data_dir_exists: Path::new(&data_dir).is_dir(),
         data_dir,
         csl_locales,
-        config: crate::native::config::discover(".", &mut NativeHost),
+        config: crate::native::config::discover(".", NativeHost.as_dyn()),
         engines,
     }
 }
@@ -226,27 +234,31 @@ fn yes_no(value: bool) -> &'static str {
 fn report_text(report: &Report) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "weavon {WEAVON_VERSION}");
-    let _ = writeln!(out, "mode: native (--compat=pandoc selects compat mode)");
-    let _ = writeln!(out, "lua: {} (Lua 5.4 with LPeg)", yes_no(report.lua));
+    out.push_str(cold!(
+        "mode: native (--compat=pandoc selects compat mode)\n"
+    ));
+    out.push_str(&say!("lua: {} (Lua 5.4 with LPeg)\n", yes_no(report.lua)));
     let _ = writeln!(out, "server: {}", yes_no(report.server));
-    let _ = writeln!(out, "highlight syntaxes: {}", report.syntaxes);
-    let _ = writeln!(
-        out,
-        "user data directory: {} ({})",
+    if !COMMAND_FEATURES.is_empty() {
+        let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
+    }
+    out.push_str(&say!("highlight syntaxes: {}\n", display: report.syntaxes));
+    out.push_str(&say!(
+        "user data directory: {} ({})\n",
         report.data_dir,
         if report.data_dir_exists {
             "found"
         } else {
             "missing"
         }
-    );
-    let _ = writeln!(out, "csl locales in user data: {}", report.csl_locales);
+    ));
+    out.push_str(&say!("csl locales in user data: {}\n", display: report.csl_locales));
     let _ = writeln!(
         out,
         "config: {}",
         report.config.as_deref().unwrap_or("none")
     );
-    let _ = writeln!(out, "pandoc on path: {}", report.pandoc.line());
+    out.push_str(&say!("pandoc on path: {}\n", report.pandoc.line()));
     out.push_str("pdf engines:\n");
     let _ = writeln!(out, "  {}: {EMBEDDED_STATUS}", weavon_pdf::EMBEDDED_ENGINE);
     for (engine, found) in &report.engines {
@@ -255,7 +267,7 @@ fn report_text(report: &Report) -> String {
                 let _ = writeln!(out, "  {engine}: {}", path.display());
             }
             None => {
-                let _ = writeln!(out, "  {engine}: not found");
+                out.push_str(&say!("  {}: not found\n", engine));
             }
         }
     }
@@ -281,8 +293,17 @@ fn report_json(report: &Report) -> String {
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
         w.field_opt_str("config", report.config.as_deref())
-            .field_usize("csl_locales", report.csl_locales)
-            .field_usize("highlight_syntaxes", report.syntaxes)
+            .field_usize("csl_locales", report.csl_locales);
+        if !COMMAND_FEATURES.is_empty() {
+            w.field("features", |w| {
+                w.array(|w| {
+                    for name in COMMAND_FEATURES {
+                        w.item_str(name);
+                    }
+                });
+            });
+        }
+        w.field_usize("highlight_syntaxes", report.syntaxes)
             .field_bool("lpeg", report.lua)
             .field_bool("lua", report.lua)
             .field_str("mode", "native")

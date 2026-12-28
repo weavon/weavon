@@ -142,6 +142,9 @@ fn a_long_report_streams_into_a_bounded_summary() {
     assert!(summary.is_repeated_running_text("Chapter 1 - Page 4999 of 5000", true));
     assert!(!summary.is_repeated_running_text("Chapter 1 - Page 4999 of 5000", false));
     assert!(summary.is_repeated_running_text(" Confidential\t2027 ", false));
+    assert!(summary.is_repeated_running_line(" Confidential\t2026 ", false));
+    assert!(!summary.is_repeated_running_line("Confidential 2027", false));
+    assert!(!summary.is_repeated_running_line("Chapter 1 - Page 4999 of 5000", true));
     assert!(!summary.is_repeated_running_text("Note abc", true));
     assert!(
         !summary

@@ -1,4 +1,4 @@
-use crate::VectorError;
+use crate::VecResult;
 use crate::scene::{PathSeg, Transform};
 
 use super::FlattenBudget;
@@ -16,14 +16,19 @@ pub(super) fn flatten_path(
     xform: Transform,
     tol: f64,
     y_clip: Option<f64>,
-    budget: &mut FlattenBudget,
-) -> Result<Vec<Subpath>, VectorError> {
+    budget: &mut FlattenBudget<'_>,
+) -> VecResult<Vec<Subpath>> {
     let mut out = Vec::new();
     let mut cur_pts: Vec<(f64, f64)> = Vec::new();
     let mut cur = (0.0, 0.0);
     let mut start = (0.0, 0.0);
 
     for &seg in segs {
+        if cur_pts.is_empty() && !matches!(seg, PathSeg::MoveTo(..) | PathSeg::Close) {
+            budget.try_take(1)?;
+            cur_pts.push(cur);
+            start = cur;
+        }
         match seg {
             PathSeg::MoveTo(x, y) => {
                 if cur_pts.len() >= 2 {
@@ -42,11 +47,6 @@ pub(super) fn flatten_path(
             }
             PathSeg::LineTo(x, y) => {
                 let p = xform.apply(x, y);
-                if cur_pts.is_empty() {
-                    budget.try_take(1)?;
-                    cur_pts.push(cur);
-                    start = cur;
-                }
                 budget.try_take(1)?;
                 cur_pts.push(p);
                 cur = p;
@@ -54,11 +54,6 @@ pub(super) fn flatten_path(
             PathSeg::QuadTo(x1, y1, x, y) => {
                 let p1 = xform.apply(x1, y1);
                 let p2 = xform.apply(x, y);
-                if cur_pts.is_empty() {
-                    budget.try_take(1)?;
-                    cur_pts.push(cur);
-                    start = cur;
-                }
                 flatten_quad(cur, p1, p2, tol, 0, y_clip, budget, &mut cur_pts)?;
                 cur = p2;
             }
@@ -66,11 +61,6 @@ pub(super) fn flatten_path(
                 let p1 = xform.apply(x1, y1);
                 let p2 = xform.apply(x2, y2);
                 let p3 = xform.apply(x, y);
-                if cur_pts.is_empty() {
-                    budget.try_take(1)?;
-                    cur_pts.push(cur);
-                    start = cur;
-                }
                 flatten_cubic(cur, p1, p2, p3, tol, 0, y_clip, budget, &mut cur_pts)?;
                 cur = p3;
             }
@@ -105,9 +95,9 @@ fn flatten_quad(
     tol: f64,
     depth: u8,
     y_clip: Option<f64>,
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
     out: &mut Vec<(f64, f64)>,
-) -> Result<(), VectorError> {
+) -> VecResult<()> {
     if !(p0.0.is_finite()
         && p0.1.is_finite()
         && p1.0.is_finite()
@@ -153,9 +143,9 @@ fn flatten_cubic(
     tol: f64,
     depth: u8,
     y_clip: Option<f64>,
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
     out: &mut Vec<(f64, f64)>,
-) -> Result<(), VectorError> {
+) -> VecResult<()> {
     if !(p0.0.is_finite()
         && p0.1.is_finite()
         && p1.0.is_finite()
@@ -240,8 +230,8 @@ pub(super) fn flatten_to_edges(
     xform: Transform,
     close_open: bool,
     y_clip: Option<f64>,
-    budget: &mut FlattenBudget,
-) -> Result<Vec<Edge>, VectorError> {
+    budget: &mut FlattenBudget<'_>,
+) -> VecResult<Vec<Edge>> {
     let subpaths = flatten_path(segs, xform, 0.2, y_clip, budget)?;
     let mut edges = Vec::new();
     for sp in subpaths {

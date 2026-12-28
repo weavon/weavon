@@ -1,4 +1,6 @@
 use super::*;
+use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::{IntoText, text_from};
 
 pub(crate) fn parse_attributes(s: &str, escapable: impl Fn(u8) -> bool) -> Option<(Attr, usize)> {
     let body = s.strip_prefix('{')?;
@@ -20,7 +22,7 @@ pub(crate) fn parse_attributes(s: &str, escapable: impl Fn(u8) -> bool) -> Optio
                 if k == start {
                     return None;
                 }
-                attr.id = Text::new(body.get(start..k)?);
+                attr.id = text_from(body.get(start..k)?);
             }
             b'.' => {
                 let start = k + 1;
@@ -31,13 +33,13 @@ pub(crate) fn parse_attributes(s: &str, escapable: impl Fn(u8) -> bool) -> Optio
                 if k == start {
                     return None;
                 }
-                attr.classes.push(Text::new(body.get(start..k)?));
+                attr.classes.push(text_from(body.get(start..k)?));
             }
             b'-' if bytes
                 .get(k + 1)
                 .is_some_and(|b| b.is_ascii_whitespace() || *b == b'}') =>
             {
-                attr.classes.push("unnumbered".into());
+                attr.classes.push("unnumbered".into_text());
                 k += 1;
             }
             _ => {
@@ -51,7 +53,7 @@ pub(crate) fn parse_attributes(s: &str, escapable: impl Fn(u8) -> bool) -> Optio
                 if k == start || bytes.get(k) != Some(&b'=') {
                     return None;
                 }
-                let key = Text::new(body.get(start..k)?);
+                let key = text_from(body.get(start..k)?);
                 k += 1;
 
                 let value = match bytes.get(k) {
@@ -117,7 +119,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             return None;
         }
         let ident =
-            |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.') || !c.is_ascii();
+            |c: char| is_haskell_alphanum(c) || matches!(c, '-' | '_' | ':' | '.') || !c.is_ascii();
         let mut attr = Attr::default();
         let mut k = from + 1;
         loop {
@@ -155,7 +157,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
                     .char_at(k + 1)
                     .is_some_and(|ch| ch.is_whitespace() || ch == '}') =>
                 {
-                    attr.classes.push("unnumbered".into());
+                    attr.classes.push("unnumbered".into_text());
                     k += 1;
                 }
                 _ => {

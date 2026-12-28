@@ -1,6 +1,7 @@
 //! The decoding, the downscale and the encoding of PNG and BMP images.
 
 use super::*;
+pub(super) use weavon_vector::Rgba8 as RgbaImage;
 
 /// Maximum single image dimension (width or height) accepted by the decoder.
 pub(crate) const MAX_IMAGE_DIM: u32 = 16_384;
@@ -16,14 +17,6 @@ const PNG_RECOMPRESS_THRESHOLD: usize = 64 * 1024;
 
 /// Standard 8-byte PNG signature.
 pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
-
-/// Decoded 8-bit straight RGBA pixel buffer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RgbaImage {
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<u8>,
-}
 
 /// Metadata extracted from a verified image file signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,19 +108,17 @@ pub(crate) fn detect_verified_image(bytes: &[u8]) -> Option<VerifiedImage> {
     }
 }
 
-/// Optimizes raw image bytes.
-///
-/// Returns `Some((output_bytes, output_ext, mime_type, was_resized_or_shrunk))`
-/// for verified image bytes, or `None` for unrecognized/non-image inputs.
-pub(crate) fn optimize_image_bytes(
-    bytes: &[u8],
+pub(super) fn optimize_image_bytes(
+    original: Cow<'_, [u8]>,
     max_width: u32,
-) -> Option<(Vec<u8>, &'static str, &'static str, bool)> {
+    image: VerifiedImage,
+) -> (Vec<u8>, &'static str, &'static str, bool) {
+    let bytes = original.as_ref();
     let VerifiedImage {
         dims,
         mime,
         ext: canonical_ext,
-    } = detect_verified_image(bytes)?;
+    } = image;
 
     // PNG path: downscale when wider than `max_width`, or recompress large PNGs at level 9.
     // Animated PNGs (`acTL`) are rejected by `decode_png_rgba8` so they stay byte-exact.
@@ -141,7 +132,7 @@ pub(crate) fn optimize_image_bytes(
             let target_h = ((u64::from(h) * u64::from(max_width)) / u64::from(w)).max(1) as u32;
             let resized = downscale_rgba(&img, max_width, target_h);
             if let Some(encoded) = encode_png_best(&resized) {
-                return Some((encoded, "png", "image/png", true));
+                return (encoded, "png", "image/png", true);
             }
         }
         if bytes.len() > PNG_RECOMPRESS_THRESHOLD
@@ -149,9 +140,9 @@ pub(crate) fn optimize_image_bytes(
             && let Some(encoded) = encode_png_best(&img)
             && encoded.len() < bytes.len()
         {
-            return Some((encoded, "png", "image/png", true));
+            return (encoded, "png", "image/png", true);
         }
-        return Some((bytes.to_vec(), "png", "image/png", false));
+        return (original.into_owned(), "png", "image/png", false);
     }
 
     // Uncompressed BMP path: convert/downscale to compressed PNG.
@@ -168,12 +159,12 @@ pub(crate) fn optimize_image_bytes(
         if let Some(encoded) = encode_png_best(&out_img)
             && (out_img.width < dims.map_or(u32::MAX, |(w, _)| w) || encoded.len() < bytes.len())
         {
-            return Some((encoded, "png", "image/png", true));
+            return (encoded, "png", "image/png", true);
         }
     }
 
     // Other verified image formats (JPEG, SVG, GIF, WebP, TIFF): preserve byte-exact.
-    Some((bytes.to_vec(), canonical_ext, mime, false))
+    (original.into_owned(), canonical_ext, mime, false)
 }
 
 /// Decodes a non-interlaced PNG image into straight 8-bit RGBA pixels.
@@ -257,9 +248,9 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         return None;
     }
 
-    let mut decoder = ZlibDecoder::new(idat.as_slice()).take(raw_len as u64 + 1);
+    let mut decoder = ZlibDecoder::new(idat.as_slice());
     let mut raw = Vec::with_capacity(raw_len.min(1 << 20));
-    decoder.read_to_end(&mut raw).ok()?;
+    crate::read_at_most(&mut decoder, raw_len as u64 + 1, &mut raw).ok()?;
     if raw.len() != raw_len {
         return None;
     }
@@ -270,11 +261,11 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         let (before, rest) = raw.split_at_mut(row_start);
         let (&mut filter_type, current) = rest.get_mut(..=stride)?.split_first_mut()?;
         let prev = if row > 0 {
-            Some(&before[row_start - stride..row_start])
+            Some(before.at(row_start - stride..row_start))
         } else {
             None
         };
-        unfilter_scanline(filter_type, current, prev, filter_step)?;
+        unfilter(filter_type, current, prev, filter_step).then_some(())?;
     }
 
     let pixel_count = usize::try_from(width).ok()?.checked_mul(height_usize)?;
@@ -282,7 +273,7 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
     let width_usize = usize::try_from(width).ok()?;
 
     for row in 0..height_usize {
-        let line = &raw[row * (stride + 1) + 1..row * (stride + 1) + 1 + stride];
+        let line = raw.at(row * (stride + 1) + 1..row * (stride + 1) + 1 + stride);
         decode_png_row(
             line,
             width_usize,
@@ -299,73 +290,6 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         height,
         data: rgba,
     })
-}
-
-fn read_png_chunk(bytes: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
-    let len_bytes = bytes.get(pos..pos + 4)?;
-    let len = usize::try_from(u32::from_be_bytes([
-        len_bytes[0],
-        len_bytes[1],
-        len_bytes[2],
-        len_bytes[3],
-    ]))
-    .ok()?;
-    let ctype = bytes.get(pos + 4..pos + 8)?;
-    let start = pos + 8;
-    let end = start.checked_add(len)?;
-    let next = end.checked_add(4)?;
-    if next > bytes.len() {
-        return None;
-    }
-    Some((ctype, &bytes[start..end], next))
-}
-
-fn unfilter_scanline(
-    filter: u8,
-    current: &mut [u8],
-    prev: Option<&[u8]>,
-    step: usize,
-) -> Option<()> {
-    match filter {
-        0 => Some(()),
-        1 => {
-            for i in step..current.len() {
-                current[i] = current[i].wrapping_add(current[i - step]);
-            }
-            Some(())
-        }
-        2 => {
-            if let Some(prev) = prev {
-                for (cur, &up) in current.iter_mut().zip(prev) {
-                    *cur = cur.wrapping_add(up);
-                }
-            }
-            Some(())
-        }
-        3 => {
-            for i in 0..current.len() {
-                let left = if i >= step { current[i - step] } else { 0 };
-                let up = prev.and_then(|p| p.get(i).copied()).unwrap_or(0);
-                let avg = ((u16::from(left) + u16::from(up)) / 2) as u8;
-                current[i] = current[i].wrapping_add(avg);
-            }
-            Some(())
-        }
-        4 => {
-            for i in 0..current.len() {
-                let a = if i >= step { current[i - step] } else { 0 };
-                let b = prev.and_then(|p| p.get(i).copied()).unwrap_or(0);
-                let c = if i >= step {
-                    prev.and_then(|p| p.get(i - step).copied()).unwrap_or(0)
-                } else {
-                    0
-                };
-                current[i] = current[i].wrapping_add(paeth_predictor(a, b, c));
-            }
-            Some(())
-        }
-        _ => None,
-    }
 }
 
 fn decode_png_row(
@@ -541,13 +465,13 @@ pub(super) fn decode_bmp_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
     for y in 0..h_usize {
         let src_y = if top_down { y } else { h_usize - 1 - y };
         let src_row = &bytes[pixel_offset + src_y * row_stride..][..w_usize * bytes_per_px];
-        let dst_row = &mut rgba[y * w_usize * 4..(y + 1) * w_usize * 4];
+        let dst_row = rgba.at_mut(y * w_usize * 4..(y + 1) * w_usize * 4);
         for x in 0..w_usize {
-            let b = src_row[x * bytes_per_px];
-            let g = src_row[x * bytes_per_px + 1];
-            let r = src_row[x * bytes_per_px + 2];
+            let b = src_row.copy_at(x * bytes_per_px);
+            let g = src_row.copy_at(x * bytes_per_px + 1);
+            let r = src_row.copy_at(x * bytes_per_px + 2);
             let a = if bytes_per_px == 4 {
-                let raw_a = src_row[x * bytes_per_px + 3];
+                let raw_a = src_row.copy_at(x * bytes_per_px + 3);
                 if raw_a != 0 {
                     any_nonzero_alpha = true;
                 }
@@ -555,10 +479,10 @@ pub(super) fn decode_bmp_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
             } else {
                 255
             };
-            dst_row[x * 4] = r;
-            dst_row[x * 4 + 1] = g;
-            dst_row[x * 4 + 2] = b;
-            dst_row[x * 4 + 3] = a;
+            *dst_row.at_mut(x * 4) = r;
+            *dst_row.at_mut(x * 4 + 1) = g;
+            *dst_row.at_mut(x * 4 + 2) = b;
+            *dst_row.at_mut(x * 4 + 3) = a;
         }
     }
 
@@ -600,26 +524,26 @@ pub(crate) fn downscale_rgba(src: &RgbaImage, dst_w: u32, dst_h: u32) -> RgbaIma
                 let row_off = sy * sw * 4;
                 for sx in x0..x1 {
                     let off = row_off + sx * 4;
-                    let a = u64::from(src.data[off + 3]);
-                    sum_r += u64::from(src.data[off]) * a;
-                    sum_g += u64::from(src.data[off + 1]) * a;
-                    sum_b += u64::from(src.data[off + 2]) * a;
+                    let a = u64::from(src.data.copy_at(off + 3));
+                    sum_r += u64::from(src.data.copy_at(off)) * a;
+                    sum_g += u64::from(src.data.copy_at(off + 1)) * a;
+                    sum_b += u64::from(src.data.copy_at(off + 2)) * a;
                     sum_a += a;
                     count += 1;
                 }
             }
             let dst_off = (dy * dw + dx) * 4;
             if sum_a == 0 {
-                dst[dst_off] = 0;
-                dst[dst_off + 1] = 0;
-                dst[dst_off + 2] = 0;
-                dst[dst_off + 3] = 0;
+                *dst.at_mut(dst_off) = 0;
+                *dst.at_mut(dst_off + 1) = 0;
+                *dst.at_mut(dst_off + 2) = 0;
+                *dst.at_mut(dst_off + 3) = 0;
             } else {
                 let half_a = sum_a / 2;
-                dst[dst_off] = ((sum_r + half_a) / sum_a).min(255) as u8;
-                dst[dst_off + 1] = ((sum_g + half_a) / sum_a).min(255) as u8;
-                dst[dst_off + 2] = ((sum_b + half_a) / sum_a).min(255) as u8;
-                dst[dst_off + 3] = ((sum_a + count / 2) / count).min(255) as u8;
+                *dst.at_mut(dst_off) = ((sum_r + half_a) / sum_a).min(255) as u8;
+                *dst.at_mut(dst_off + 1) = ((sum_g + half_a) / sum_a).min(255) as u8;
+                *dst.at_mut(dst_off + 2) = ((sum_b + half_a) / sum_a).min(255) as u8;
+                *dst.at_mut(dst_off + 3) = ((sum_a + count / 2) / count).min(255) as u8;
             }
         }
     }
@@ -631,70 +555,11 @@ pub(crate) fn downscale_rgba(src: &RgbaImage, dst_w: u32, dst_h: u32) -> RgbaIma
     }
 }
 
-/// Encodes an RGBA8 image as a valid PNG using Paeth filtering and `flate2`
-/// compression level 9 (`Compression::best()`). Automatically selects color
-/// type 2 (RGB) when every pixel is fully opaque to save 25% raw scanline size.
-pub(crate) fn encode_png_best(image: &RgbaImage) -> Option<Vec<u8>> {
-    if image.width == 0 || image.height == 0 {
-        return None;
-    }
-    let w = usize::try_from(image.width).ok()?;
-    let h = usize::try_from(image.height).ok()?;
-    if image.data.len() != w.checked_mul(h)?.checked_mul(4)? {
-        return None;
-    }
-
-    let opaque = image.data.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
-    let (color_type, bpp): (u8, usize) = if opaque { (2, 3) } else { (6, 4) };
-    let row_bytes = w.checked_mul(bpp)?;
-
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
-    let mut cur_row = Vec::with_capacity(row_bytes);
-    let mut prev_row: Vec<u8> = Vec::new();
-    let mut filtered = Vec::with_capacity(row_bytes + 1);
-
-    for y in 0..h {
-        let rgba_row = &image.data[y * w * 4..(y + 1) * w * 4];
-        cur_row.clear();
-        if opaque {
-            for px in rgba_row.as_chunks::<4>().0 {
-                cur_row.extend_from_slice(&px[..3]);
-            }
-        } else {
-            cur_row.extend_from_slice(rgba_row);
-        }
-
-        filtered.clear();
-        filtered.push(4); // Paeth scanline filter
-        for (i, &cur) in cur_row.iter().enumerate() {
-            let a = if i >= bpp { cur_row[i - bpp] } else { 0 };
-            let b = prev_row.get(i).copied().unwrap_or(0);
-            let c = if i >= bpp {
-                prev_row.get(i - bpp).copied().unwrap_or(0)
-            } else {
-                0
-            };
-            filtered.push(cur.wrapping_sub(paeth_predictor(a, b, c)));
-        }
-        encoder.write_all(&filtered).ok()?;
-        std::mem::swap(&mut prev_row, &mut cur_row);
-    }
-
-    let compressed = encoder.finish().ok()?;
-    let mut out = Vec::with_capacity(8 + 25 + 12 + compressed.len() + 12);
-    out.extend_from_slice(&PNG_SIGNATURE);
-
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&image.width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&image.height.to_be_bytes());
-    ihdr[8] = 8;
-    ihdr[9] = color_type;
-    write_png_chunk(&mut out, *b"IHDR", &ihdr)?;
-    write_png_chunk(&mut out, *b"IDAT", &compressed)?;
-    write_png_chunk(&mut out, *b"IEND", &[])?;
-    Some(out)
+pub(super) fn encode_png_best(image: &RgbaImage) -> Option<Vec<u8>> {
+    weavon_vector::png::encode_png_best(image).ok()
 }
 
+#[cfg(test)]
 pub(super) fn write_png_chunk(out: &mut Vec<u8>, ctype: [u8; 4], data: &[u8]) -> Option<()> {
     let len = u32::try_from(data.len()).ok()?;
     out.extend_from_slice(&len.to_be_bytes());

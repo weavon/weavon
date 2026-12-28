@@ -7,150 +7,106 @@ impl Renderer<'_> {
         let title = self.caption_content(&table.caption.long);
         let name = &table.attr.id;
         let reference = if name.is_empty() {
-            String::new()
+            Doc::default()
         } else {
-            weavon_data::concat3(",reference={", &reference(name), "}")
+            pattern(",reference={{}}", [text(reference(name))])
         };
         let place = if title.is_empty() {
-            text(weavon_data::concat3(
-                "\\startplacetable[location=none",
-                &reference,
-                "]",
-            ))
+            text("location=none")
         } else {
-            text("\\startplacetable[title={")
-                + title
-                + text(weavon_data::concat3("}", &reference, "]"))
+            pattern("title={{}}", [title])
         };
-        let mut out = vec![place, cr()];
-        if self.options.extensions.contains(Extension::Ntb) {
+        let mut body = Doc::default();
+        let rows = if self.options.extensions.contains(Extension::Ntb) {
+            let mut columns = Doc::default();
             for (index, spec) in table.col_specs.iter().enumerate() {
                 if let Some(align) = table_alignment(spec.align) {
-                    out.extend([
-                        text(weavon_data::concat5(
-                            "\\setupTABLE[column][",
-                            &weavon_data::usize_str(index + 1),
-                            "][align=",
-                            align,
-                            "]",
-                        )),
-                        cr(),
-                    ]);
+                    columns += pattern(
+                        "\\setupTABLE[column][{}][align={}]\n",
+                        [text(weavon_data::usize_str(index + 1)), text(align)],
+                    );
                 }
             }
-            out.extend([text("\\bTABLE"), cr()]);
-            out.push(self.natural_rows("head", &table.head.rows, true));
-            out.extend([text("\\bTABLEbody"), cr()]);
-            for body in &table.bodies {
-                out.push(self.natural_rows_content(&body.head, true));
-                out.push(self.natural_rows_content(&body.body, false));
+            let head = self.natural_rows(&table.head.rows, true);
+            for part in &table.bodies {
+                body += self.natural_rows(&part.head, true);
+                body += self.natural_rows(&part.body, false);
             }
-            out.extend([text("\\eTABLEbody"), cr()]);
-            out.push(self.natural_rows("foot", &table.foot.rows, false));
-            out.extend([text("\\eTABLE"), cr()]);
+            let foot = self.natural_rows(&table.foot.rows, false);
+            pattern(
+                "{}\\bTABLE\n\\bTABLEhead\n{}\\eTABLEhead\n\\bTABLEbody\n{}\\eTABLEbody\n\\bTABLEfoot\n{}\\eTABLEfoot\n\\eTABLE\n",
+                [columns, head, body, foot],
+            )
         } else {
-            out.push(text("\\startxtable") + cr());
-            out.push(self.row_group("head", &table.head.rows, table));
-            for body in &table.bodies {
-                if !body.head.is_empty() {
-                    out.push(self.row_group("body", &body.head, table));
+            body += self.row_group("head", &table.head.rows, table);
+            for part in &table.bodies {
+                if !part.head.is_empty() {
+                    body += self.row_group("body", &part.head, table);
                 }
-                out.push(self.row_group("body", &body.body, table));
+                body += self.row_group("body", &part.body, table);
             }
-            out.push(self.row_group("foot", &table.foot.rows, table));
-            out.extend([text("\\stopxtable"), cr()]);
-        }
-        out.extend([text("\\stopplacetable"), blankline()]);
-        hcat(out)
+            body += self.row_group("foot", &table.foot.rows, table);
+            pattern("\\startxtable\n{}\\stopxtable\n", [body])
+        };
+        pattern(
+            "\\startplacetable[{}{}]\n{}\\stopplacetable\n\n",
+            [place, reference, rows],
+        )
     }
 
     pub(super) fn caption_content(&mut self, blocks: &[Block]) -> Doc {
         match blocks {
-            [Block::Plain(items)] => {
-                let body = self.inlines(items);
-                if self.options.extensions.contains(Extension::Tagging) {
-                    inside(text("\\bpar{}"), text("\\epar{}"), body)
-                } else {
-                    body
-                }
-            }
+            [Block::Plain(items)] => self.tagged(items),
             _ => chomp(self.blocks(blocks)),
+        }
+    }
+
+    fn tagged(&mut self, items: &[Inline]) -> Doc {
+        let body = self.inlines(items);
+        if self.options.extensions.contains(Extension::Tagging) {
+            pattern("\\bpar{}{}\\epar{}", [text("{}"), body, text("{}")])
+        } else {
+            body
         }
     }
 
     fn table_content(&mut self, blocks: &[Block]) -> Doc {
         hcat(blocks.iter().map(|block| match block {
-            Block::Plain(items) => {
-                let body = self.inlines(items);
-                if self.options.extensions.contains(Extension::Tagging) {
-                    inside(text("\\bpar{}"), text("\\epar{}"), body)
-                } else {
-                    body
-                }
-            }
-            Block::Para(items) => {
-                let body = self.inlines(items);
-                if self.options.extensions.contains(Extension::Tagging) {
-                    inside(text("\\bpar{}"), text("\\epar{}"), body) + blankline()
-                } else {
-                    body + blankline()
-                }
-            }
+            Block::Plain(items) => self.tagged(items),
+            Block::Para(items) => self.tagged(items) + blankline(),
             _ => self.block(block),
         }))
     }
 
-    fn natural_rows(&mut self, group: &str, rows: &[Row], header: bool) -> Doc {
-        text(weavon_data::concat2("\\bTABLE", group))
-            + cr()
-            + self.natural_rows_content(rows, header)
-            + text(weavon_data::concat2("\\eTABLE", group))
-            + cr()
-    }
-
-    fn natural_rows_content(&mut self, rows: &[Row], header: bool) -> Doc {
+    fn natural_rows(&mut self, rows: &[Row], header: bool) -> Doc {
         let tag = if header { "TH" } else { "TD" };
         hcat(rows.iter().map(|row| {
-            text("\\bTR")
-                + cr()
-                + hcat(row.cells.iter().map(|cell| {
-                    let mut props = Vec::new();
-                    if cell.col_span != 1 {
-                        props.push(weavon_data::prefix_i64("nx=", cell.col_span));
-                    }
-                    if cell.row_span != 1 {
-                        props.push(weavon_data::prefix_i64("ny=", cell.row_span));
-                    }
-                    if let Some(align) = table_alignment(cell.align) {
-                        props.push(weavon_data::concat2("align=", align));
-                    }
-                    let attrs = if props.is_empty() {
-                        String::new()
-                    } else {
-                        weavon_data::concat3("[", &(props.join(",")), "]")
-                    };
-                    text(weavon_data::concat4("\\b", &*tag, &attrs, " "))
-                        + self.table_content(&cell.content)
-                        + text(weavon_data::concat2("\\e", &*tag))
-                        + cr()
-                }))
-                + text("\\eTR")
-                + cr()
+            let cells = hcat(row.cells.iter().map(|cell| {
+                let mut props = Vec::new();
+                if cell.col_span != 1 {
+                    props.push(weavon_data::prefix_i64("nx=", cell.col_span));
+                }
+                if cell.row_span != 1 {
+                    props.push(weavon_data::prefix_i64("ny=", cell.row_span));
+                }
+                if let Some(align) = table_alignment(cell.align) {
+                    props.push(weavon_data::concat2("align=", align));
+                }
+                let content = self.table_content(&cell.content);
+                pattern(
+                    "\\b{}{} {}\\e{}\n",
+                    [text(tag), properties(&props), content, text(tag)],
+                )
+            }));
+            pattern("\\bTR\n{}\\eTR\n", [cells])
         }))
     }
 
     fn row_group(&mut self, name: &str, rows: &[Row], table: &Table) -> Doc {
-        let mut out = vec![
-            text(weavon_data::concat5("\\startxtable", name, "[", name, "]")),
-            cr(),
-        ];
+        let mut out = Doc::default();
         let mut occupancy = vec![0; table.col_specs.len()];
         for (index, row) in rows.iter().enumerate() {
-            let last = index + 1 == rows.len();
-            if last {
-                out.extend([text("\\startxrowgroup[lastrow]"), cr()]);
-            }
-            out.extend([text("\\startxrow"), cr()]);
+            let mut cells = Doc::default();
             let mut column = 0;
             for cell in &row.cells {
                 while occupancy.get(column).is_some_and(|&end| end > index) {
@@ -167,16 +123,22 @@ impl Renderer<'_> {
                 } else {
                     &[]
                 };
-                out.extend([self.cell(cell, specs), cr()]);
+                cells += self.cell(cell, specs);
                 column = end;
             }
-            out.extend([text("\\stopxrow"), cr()]);
-            if last {
-                out.extend([text("\\stopxrowgroup"), cr()]);
-            }
+            out += pattern(
+                if index + 1 == rows.len() {
+                    "\\startxrowgroup[lastrow]\n\\startxrow\n{}\\stopxrow\n\\stopxrowgroup\n"
+                } else {
+                    "\\startxrow\n{}\\stopxrow\n"
+                },
+                [cells],
+            );
         }
-        out.extend([text(weavon_data::concat2("\\stopxtable", name)), cr()]);
-        hcat(out)
+        pattern(
+            "\\startxtable{}[{}]\n{}\\stopxtable{}\n",
+            [text(name), text(name), out, text(name)],
+        )
     }
 
     fn cell(&mut self, cell: &Cell, specs: &[weavon_ast::ColSpec]) -> Doc {
@@ -209,12 +171,18 @@ impl Renderer<'_> {
             props.push(weavon_data::prefix_i64("nr=", cell.row_span));
         }
         let body = self.table_content(&cell.content);
-        let suffix = if props.is_empty() {
-            String::new()
-        } else {
-            weavon_data::concat3("[", &(props.join(",")), "]")
-        };
-        text(weavon_data::concat2("\\startxcell", &suffix)) + space() + body + text(" \\stopxcell")
+        pattern(
+            "\\startxcell{}{}{} \\stopxcell\n",
+            [properties(&props), space(), body],
+        )
+    }
+}
+
+fn properties(props: &[String]) -> Doc {
+    if props.is_empty() {
+        Doc::default()
+    } else {
+        pattern("[{}]", [text(props.join(","))])
     }
 }
 

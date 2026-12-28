@@ -8,16 +8,24 @@
 //! association (`-->`), dependency (`..>`), and labels.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
+use super::budget::Budget;
+use super::graph::{Connections, Drawing, Layout};
 use super::graph::{
-    Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
-    one_line, place_edge_labels, rect_boundary, self_loop_points,
+    Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, draw_edge_labels, label_room,
+    one_line,
 };
+use super::metrics::Metrics;
 use super::source::strip_comment;
-use super::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
-};
+use super::style::{Style, StyleMap};
+use super::svg::{Anchor, FONT_SIZE, Marker, Paint, Stroke, Svg, label_lines, text_width};
 use super::theme::Theme;
+use crate::diagrams::metrics::MERMAID_LINE_HEIGHT as LINE_HEIGHT;
+
+mod member;
+mod paint;
+use member::{ClassMember, format_generics, format_member};
 
 /// Maximum fields or methods allowed on a single class box.
 const MAX_MEMBERS_PER_CLASS: usize = 64;
@@ -33,8 +41,8 @@ const NOTE_PAD: f64 = 10.0;
 struct ClassBox {
     label: String,
     annotation: Option<String>,
-    fields: Vec<String>,
-    methods: Vec<String>,
+    fields: Vec<ClassMember>,
+    methods: Vec<ClassMember>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +59,8 @@ struct ClassEdge {
     start_marker: Option<Marker>,
     end_marker: Option<Marker>,
     label: Option<String>,
+    start_label: Option<String>,
+    end_label: Option<String>,
 }
 
 struct ClassDiagram {
@@ -60,6 +70,7 @@ struct ClassDiagram {
     edges: Vec<ClassEdge>,
     notes: Vec<ClassNote>,
     groups: Vec<Group>,
+    styles: StyleMap,
     limits: Limits,
 }
 
@@ -72,6 +83,7 @@ impl ClassDiagram {
             edges: Vec::new(),
             notes: Vec::new(),
             groups: Vec::new(),
+            styles: StyleMap::default(),
             limits,
         }
     }
@@ -128,11 +140,11 @@ impl ClassDiagram {
             )
             .into());
         }
-        let formatted = format_generics(text);
-        if formatted.contains('(') {
-            cls.methods.push(formatted);
+        let member = format_member(text);
+        if text.contains('(') {
+            cls.methods.push(member);
         } else {
-            cls.fields.push(formatted);
+            cls.fields.push(member);
         }
         Ok(())
     }
@@ -170,9 +182,10 @@ impl ClassDiagram {
 
     fn check_node_limit(&self) -> crate::StrResult<()> {
         if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} classes and notes (the node limit)",
-                self.limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " classes and notes (the node limit)"
             )
             .into());
         }
@@ -186,12 +199,14 @@ pub(crate) fn render_class(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut diagram = ClassDiagram::new(limits);
     let mut open_class: Option<usize> = None;
     let mut open_namespace: Option<usize> = None;
 
     for &(line_number, raw_line) in body {
+        budget.step()?;
         let line = strip_comment(raw_line).trim();
         if line.is_empty() {
             continue;
@@ -223,22 +238,30 @@ pub(crate) fn render_class(
         }
 
         let first_word = line.split_whitespace().next().unwrap_or_default();
-        match first_word {
+        weavon_ast::match_name! { first_word,
             "direction" => {
                 let token = line
                     .split_whitespace()
                     .nth(1)
                     .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
                 diagram.direction = Direction::parse(token)
-                    .ok_or_else(|| fail(format!("unknown direction '{token}'").into()))?;
+                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", token, "'").into()))?;
                 continue;
-            }
-            "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
-            | "click" | "callback" => continue,
+            },
+            "style" => {
+                // The oracle applies a `style` statement to a class diagram,
+                // and it ignores `classDef`, `cssClass` and `:::` there.
+                diagram
+                    .styles
+                    .direct(line.strip_prefix("style").unwrap_or(""));
+                continue;
+            },
+            "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "link" | "click"
+            | "callback" => continue,
             "note" => {
                 diagram.add_note(line).map_err(fail)?;
                 continue;
-            }
+            },
             "namespace" => {
                 if open_namespace.is_some() {
                     return Err(fail("a namespace block has no closing '}'".into()));
@@ -262,7 +285,7 @@ pub(crate) fn render_class(
                     open_namespace = Some(diagram.groups.len() - 1);
                 }
                 continue;
-            }
+            },
             "class" => {
                 let rest = line.strip_prefix("class").unwrap_or("").trim();
                 let (head, tail_opt) = match rest.split_once('{') {
@@ -286,7 +309,7 @@ pub(crate) fn render_class(
                     }
                 }
                 continue;
-            }
+            },
             _ => {}
         }
 
@@ -308,9 +331,10 @@ pub(crate) fn render_class(
         // Relationship: `Animal <|-- Dog : extends`
         if let Some(edge) = parse_relationship(&mut diagram, line, open_namespace).map_err(fail)? {
             if diagram.edges.len() >= limits.max_edges {
-                return Err(format!(
-                    "the diagram has more than {} relationships (the edge limit)",
-                    limits.max_edges
+                return Err(weavon_ast::join_text!(
+                    "the diagram has more than ",
+                    limits.max_edges,
+                    " relationships (the edge limit)"
                 )
                 .into());
             }
@@ -329,9 +353,9 @@ pub(crate) fn render_class(
             }
         }
 
-        let shown: String = line.chars().take(28).collect();
+        let shown = super::prefix(line, 28);
         return Err(fail(
-            format!("cannot read class statement '{shown}'").into(),
+            weavon_ast::join_text!("cannot read class statement '", shown, "'").into(),
         ));
     }
 
@@ -351,11 +375,14 @@ pub(crate) fn render_class(
             check_label(ann)?;
         }
         for m in cls.fields.iter().chain(&cls.methods) {
-            check_label(m)?;
+            check_label(&m.text)?;
         }
     }
     for edge in &diagram.edges {
-        if let Some(label) = &edge.label {
+        for label in [&edge.label, &edge.start_label, &edge.end_label]
+            .into_iter()
+            .flatten()
+        {
             check_label(label)?;
         }
     }
@@ -363,7 +390,7 @@ pub(crate) fn render_class(
         check_label(&note.text)?;
     }
 
-    layout_and_draw(&diagram, ids, theme)
+    layout_and_draw(&diagram, ids, theme, budget)
 }
 
 fn unquote(text: &str) -> String {
@@ -398,31 +425,6 @@ fn parse_annotation(text: &str) -> Option<&str> {
     let inner = text.strip_prefix("<<")?.strip_suffix(">>")?;
     let trimmed = inner.trim();
     (!trimmed.is_empty()).then_some(trimmed)
-}
-
-/// Converts Mermaid generic syntax `List~T~` to `List<T>`.
-fn format_generics(text: &str) -> String {
-    if !text.contains('~') {
-        return text.to_owned();
-    }
-    // Preserve leading visibility `~` (package-private).
-    let (prefix, rest) = if let Some(after) = text.strip_prefix('~') {
-        ("~", after)
-    } else {
-        ("", text)
-    };
-    let mut out = String::with_capacity(text.len());
-    out.push_str(prefix);
-    let mut open = false;
-    for ch in rest.chars() {
-        if ch == '~' {
-            out.push(if open { '>' } else { '<' });
-            open = !open;
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 type RelOp = ([u8; 4], u8, Stroke, Option<Marker>, Option<Marker>);
@@ -544,7 +546,7 @@ fn find_rel_op(expr: &str) -> Option<RelMatch> {
         let rest = crate::shared::str_from(expr, idx);
         for &(ref op, len, stroke, start_marker, end_marker) in REL_OPS {
             let len = usize::from(len);
-            if rest.as_bytes().starts_with(&op[..len]) {
+            if rest.as_bytes().starts_with(op.at(..len)) {
                 return Some(RelMatch {
                     start: idx,
                     end: idx + len,
@@ -578,17 +580,10 @@ fn parse_relationship(
     let to = diagram.class_idx(rhs_name, None)?;
     diagram.add_to_ns(open_namespace, from);
     diagram.add_to_ns(open_namespace, to);
-    let mut parts = Vec::new();
-    if let Some(c) = lhs_card {
-        parts.push(c);
-    }
-    if let Some(lbl) = label_opt.map(str::trim).filter(|s| !s.is_empty()) {
-        parts.push(lbl.to_owned());
-    }
-    if let Some(c) = rhs_card {
-        parts.push(c);
-    }
-    let label = (!parts.is_empty()).then(|| parts.join(" "));
+    let label = label_opt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     Ok(Some(ClassEdge {
         from,
         to,
@@ -596,6 +591,8 @@ fn parse_relationship(
         start_marker: m.start_marker,
         end_marker: m.end_marker,
         label,
+        start_label: lhs_card,
+        end_label: rhs_card,
     }))
 }
 
@@ -637,11 +634,11 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     let ann_scale = ANN_FONT / FONT_SIZE;
     let mut max_w = text_width(&cls.label);
     if let Some(ann) = &cls.annotation {
-        let ann_text = format!("\u{00AB}{ann}\u{00BB}");
+        let ann_text = weavon_ast::join_text!("«", ann, "»");
         max_w = max_w.max(text_width(&ann_text) * ann_scale);
     }
     for m in cls.fields.iter().chain(&cls.methods) {
-        max_w = max_w.max(text_width(m) * mem_scale);
+        max_w = max_w.max(text_width(&m.text) * mem_scale);
     }
     let width = (max_w + PAD_X * 2.0).max(110.0);
     let header_h = if cls.annotation.is_some() {
@@ -670,7 +667,7 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
 
 fn measure_note(text: &str) -> ClassMetrics {
     let lines = label_lines(text);
-    let (width, height) = label_size(&lines);
+    let (width, height) = Metrics::MERMAID.label_size(&lines);
     ClassMetrics {
         width: (width + NOTE_PAD * 2.0).max(90.0),
         height: height + NOTE_PAD,
@@ -679,52 +676,88 @@ fn measure_note(text: &str) -> ClassMetrics {
     }
 }
 
-fn draw_underline(svg: &mut Svg, x: f64, y: f64, text: &str) {
-    let scale = MEMBER_FONT / FONT_SIZE;
-    let width = text_width(text) * scale;
-    svg.line(
-        (x, y + MEMBER_FONT * 0.6),
-        (x + width, y + MEMBER_FONT * 0.6),
+const END_LABEL_FONT: f64 = 11.0;
+
+/// Draws a relationship cardinality near the start or end of an edge.
+fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_start: bool) {
+    let theme = svg.theme();
+    let (origin, target) = if at_start {
+        match (points.first(), points.get(1)) {
+            (Some(origin), Some(target)) => (*origin, *target),
+            _ => return,
+        }
+    } else {
+        match (
+            points.last(),
+            points.len().checked_sub(2).and_then(|i| points.get(i)),
+        ) {
+            (Some(origin), Some(target)) => (*origin, *target),
+            _ => return,
+        }
+    };
+    let dx = target.0 - origin.0;
+    let dy = target.1 - origin.1;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1e-9 {
+        return;
+    }
+    let (ux, uy) = (dx / length, dy / length);
+    let step = 14.0_f64.min(length / 2.0);
+    // The text is beside the line, also when it is wide.
+    let half = text_width(label) * (END_LABEL_FONT / FONT_SIZE) / 2.0;
+    let away = 4.0 + half * uy.abs() + END_LABEL_FONT / 2.0 * ux.abs();
+    let x = origin.0 + ux * step - uy * away;
+    let y = origin.1 + uy * step + ux * away;
+    svg.text_styled(
+        x,
+        y,
+        label,
+        Anchor::Middle,
+        END_LABEL_FONT,
+        theme.ink,
+        false,
         false,
     );
 }
 
-fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
+fn layout_and_draw(
+    diagram: &ClassDiagram,
+    ids: &str,
+    theme: &Theme,
+    budget: &Budget,
+) -> crate::StrResult<String> {
     let class_count = diagram.classes.len();
-    let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
-    let note_metrics: Vec<ClassMetrics> = diagram
-        .notes
-        .iter()
-        .map(|note| measure_note(&note.text))
-        .collect();
-    let sizes: Vec<(f64, f64)> = metrics
-        .iter()
-        .chain(&note_metrics)
-        .map(|m| (m.width, m.height))
-        .collect();
-    let note_places = diagram
-        .notes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, note)| Some((class_count + index, note.class?)));
-    let layout_pairs: Vec<(usize, usize)> = diagram
-        .edges
-        .iter()
-        .map(|e| (e.from, e.to))
-        .chain(note_places)
-        .collect();
-    let has_labels = diagram.edges.iter().any(|e| e.label.is_some());
-
-    let layout = compute_layout(
-        diagram.direction,
-        &sizes,
-        &layout_pairs,
-        &diagram.groups,
-        has_labels,
-        diagram.limits,
-    )?;
-
-    let mut svg = Svg::new(ids, *theme);
+    let mut metrics: Vec<_> = diagram.classes.iter().map(measure_class).collect();
+    let mut edges = Connections::new(diagram.edges.len() + diagram.notes.len());
+    for edge in &diagram.edges {
+        edges.push(
+            Endpoint::Node(edge.from),
+            Endpoint::Node(edge.to),
+            edge.label.as_deref(),
+        );
+        edges.end_room = edges.end_room.max(label_room(&[
+            edge.start_label.as_deref(),
+            edge.end_label.as_deref(),
+        ]));
+    }
+    for note in &diagram.notes {
+        if let Some(class) = note.class {
+            edges.push(Endpoint::Node(metrics.len()), Endpoint::Node(class), None);
+        }
+        metrics.push(measure_note(&note.text));
+    }
+    let sizes: Vec<_> = metrics.iter().map(|m| (m.width, m.height)).collect();
+    let (metrics, note_metrics) = metrics.split_at(class_count);
+    let Drawing {
+        layout,
+        boxes,
+        routes,
+    } = Layout {
+        direction: diagram.direction,
+        metrics: &Metrics::MERMAID,
+    }
+    .connect(&sizes, edges, &diagram.groups, None, diagram.limits, budget)?;
+    let mut svg = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
 
     // Namespace boxes behind classes.
     for &idx in &layout.group_order {
@@ -756,55 +789,48 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
 
     // Relationships.
     let mut labels = Vec::new();
-    for (edge, middle) in diagram.edges.iter().zip(&layout.edge_middle) {
-        let (Some(&from_center), Some(&to_center), Some(&from_size), Some(&to_size)) = (
-            layout.node_center.get(edge.from),
-            layout.node_center.get(edge.to),
-            sizes.get(edge.from),
-            sizes.get(edge.to),
-        ) else {
-            continue;
-        };
-        let mut points = if edge.from == edge.to {
-            self_loop_points(from_center, from_size)
-        } else {
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = rect_boundary(from_size, from_center, first_toward);
-            let end = rect_boundary(to_size, to_center, last_from);
-            let mut pts = vec![start];
-            pts.extend_from_slice(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(&points, edge.stroke, edge.start_marker, edge.end_marker);
+    for (edge, points) in diagram.edges.iter().zip(routes) {
+        budget.step()?;
+        svg.polyline_rounded(
+            &points,
+            Paint::default(),
+            edge.stroke,
+            edge.start_marker,
+            edge.end_marker,
+        );
+        if let Some(label) = &edge.start_label {
+            draw_endpoint_label(&mut svg, &points, label, true);
+        }
+        if let Some(label) = &edge.end_label {
+            draw_endpoint_label(&mut svg, &points, label, false);
+        }
         if let Some(label) = &edge.label {
-            labels.push((points, label.clone()));
+            labels.push((points, label.as_str()));
         }
     }
 
     // Class boxes with compartments.
+    let styles = diagram.styles.resolve(&diagram.ids, diagram.classes.len());
     draw_classes(
         &mut svg,
         &diagram.classes,
         &layout.node_center,
-        &metrics,
+        metrics,
+        &styles,
         theme,
-    );
+        budget,
+    )?;
 
     draw_notes(
         &mut svg,
         &diagram.notes,
-        &note_metrics,
+        note_metrics,
         layout.node_center.get(class_count..).unwrap_or_default(),
         theme,
-    );
+        budget,
+    )?;
 
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    for ((x, y), label) in place_edge_labels(labels, &boxes) {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
 
     svg.finish("Class diagram")
 }
@@ -814,99 +840,16 @@ fn draw_classes(
     classes: &[ClassBox],
     centers: &[(f64, f64)],
     metrics: &[ClassMetrics],
+    styles: &[Style],
     theme: &Theme,
-) {
-    for ((cls, &(cx, cy)), m) in classes.iter().zip(centers).zip(metrics) {
-        let left = cx - m.width / 2.0;
-        let top = cy - m.height / 2.0;
-
-        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
-        svg.rect(left, top, m.width, m.header_h, 4.0, theme.node_fill, false);
-        if !cls.fields.is_empty() || !cls.methods.is_empty() {
-            svg.line(
-                (left, top + m.header_h),
-                (left + m.width, top + m.header_h),
-                false,
-            );
-        }
-
-        if let Some(ann) = &cls.annotation {
-            let ann_text = format!("\u{00AB}{ann}\u{00BB}");
-            svg.text_styled(
-                cx,
-                top + PAD_Y / 2.0 + LINE_HEIGHT * 0.45,
-                &ann_text,
-                Anchor::Middle,
-                ANN_FONT,
-                theme.muted,
-                false,
-                true,
-            );
-            svg.text(
-                cx,
-                top + PAD_Y / 2.0 + LINE_HEIGHT * 1.4,
-                std::slice::from_ref(&cls.label),
-                Anchor::Middle,
-                true,
-            );
-        } else {
-            svg.text(
-                cx,
-                top + m.header_h / 2.0,
-                std::slice::from_ref(&cls.label),
-                Anchor::Middle,
-                true,
-            );
-        }
-
-        let mut cursor_y = top + m.header_h;
-        if !cls.fields.is_empty() {
-            for (i, field) in cls.fields.iter().enumerate() {
-                let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                let italic = field.ends_with('*');
-                let underline = field.ends_with('$');
-                let display = field.trim_end_matches(['*', '$']);
-                svg.text_styled(
-                    left + PAD_X,
-                    y,
-                    display,
-                    Anchor::Start,
-                    MEMBER_FONT,
-                    theme.ink,
-                    false,
-                    italic,
-                );
-                if underline {
-                    draw_underline(svg, left + PAD_X, y, display);
-                }
-            }
-            cursor_y += m.fields_h;
-            if !cls.methods.is_empty() {
-                svg.line((left, cursor_y), (left + m.width, cursor_y), false);
-            }
-        }
-        if !cls.methods.is_empty() {
-            for (i, method) in cls.methods.iter().enumerate() {
-                let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                let italic = method.ends_with('*');
-                let underline = method.ends_with('$');
-                let display = method.trim_end_matches(['*', '$']);
-                svg.text_styled(
-                    left + PAD_X,
-                    y,
-                    display,
-                    Anchor::Start,
-                    MEMBER_FONT,
-                    theme.ink,
-                    false,
-                    italic,
-                );
-                if underline {
-                    draw_underline(svg, left + PAD_X, y, display);
-                }
-            }
-        }
+    budget: &Budget,
+) -> crate::StrResult<()> {
+    for (index, ((cls, &center), m)) in classes.iter().zip(centers).zip(metrics).enumerate() {
+        budget.step()?;
+        let style = styles.get(index).unwrap_or(&Style::EMPTY);
+        paint::draw_class_box(svg, cls, center, m, style, theme.neo_color(index), theme);
     }
+    Ok(())
 }
 
 fn draw_notes(
@@ -915,8 +858,10 @@ fn draw_notes(
     metrics: &[ClassMetrics],
     centers: &[(f64, f64)],
     theme: &Theme,
-) {
+    budget: &Budget,
+) -> crate::StrResult<()> {
     for ((note, m), &(cx, cy)) in notes.iter().zip(metrics).zip(centers) {
+        budget.step()?;
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
         svg.rect_styled(
@@ -931,4 +876,5 @@ fn draw_notes(
         );
         svg.text(cx, cy, &label_lines(&note.text), Anchor::Middle, false);
     }
+    Ok(())
 }

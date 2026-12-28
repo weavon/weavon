@@ -21,18 +21,21 @@
 //!   in seconds, the letter `s` and the body without line wrapping.
 
 use std::cell::RefCell;
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::walk::query_inlines;
-use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Pandoc, Row};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
-use weavon_core::{CiteMethod, Context, Error, LogMessage, Result, TopLevelDivision};
+use weavon_core::{CiteMethod, Context, Error, LogMessage, TopLevelDivision};
 use weavon_highlight::Style;
 use weavon_layout::Tape;
+use weavon_layout::sink::TapeEvent;
 use weavon_templates::{Context as TemplateContext, Val};
 
-use crate::LatexWriter;
 use crate::escape::StringContext;
+use crate::{LatexWriter, Result};
 pub(crate) use weavon_core::shared::meta_context::check_variable_depth;
 
 /// The features that the output uses. Each one sets the template variable
@@ -73,6 +76,30 @@ const CHAPTER_CLASSES: &[&str] = &[
 /// The classes that have `\frontmatter`.
 const FRONTMATTER_CLASSES: &[&str] = &["book", "memoir", "scrbook", "extbook", "tufte-book"];
 
+/// The flags that `add_writer_fields` always sets, in its order.
+const FLAGS: [&str; 20] = [
+    "toc",
+    "lof",
+    "lot",
+    "numbersections",
+    "beamer",
+    "listings",
+    "lhs",
+    "tables",
+    "multirow",
+    "graphics",
+    "svg",
+    "subfigure",
+    "strikeout",
+    "url",
+    "verbatim-in-note",
+    "csl-refs",
+    "cancel",
+    "deferred-notes",
+    "zero-width-non-joiner",
+    "section-titles",
+];
+
 /// The template variables that make links colored.
 const LINK_COLORS: &[&str] = &[
     "linkcolor",
@@ -103,7 +130,7 @@ pub(crate) fn document_class(meta: &Meta, variables: &TemplateContext) -> Option
 
 /// `true` when the class has chapters.
 pub(crate) fn has_chapters(class: Option<&str>) -> bool {
-    class.is_some_and(|class| CHAPTER_CLASSES.contains(&class))
+    class.is_some_and(|class| weavon_ast::is_name!(class, in CHAPTER_CLASSES))
 }
 
 /// The text of a template value: a list gives its first item. The loop
@@ -157,7 +184,7 @@ fn pdf_standard(value: &Val, warnings: &mut Vec<LogMessage>) -> Val {
     for value in values {
         let text = val_text(value);
         let standard = text.trim().to_lowercase();
-        let version = match standard.as_str() {
+        let version = weavon_ast::match_name! { standard.as_str(),
             "1.4" => Some("1.4"),
             "1.5" => Some("1.5"),
             "1.6" => Some("1.6"),
@@ -169,26 +196,26 @@ fn pdf_standard(value: &Val, warnings: &mut Vec<LogMessage>) -> Val {
             explicit_version.get_or_insert(version);
             continue;
         }
-        match standard.as_str() {
+        weavon_ast::match_name! { standard.as_str(),
             "a-1b" => {
                 implied_version.get_or_insert("1.4");
-            }
+            },
             "a-2a" | "a-3a" => {
                 implied_version.get_or_insert("1.7");
                 tagging = true;
-            }
+            },
             "a-2b" | "a-2u" | "a-3b" | "a-3u" => {
                 implied_version.get_or_insert("1.7");
-            }
+            },
             "ua-1" | "ua-2" => tagging = true,
             "a-4" | "a-4e" | "a-4f" | "x-4" | "x-4p" | "x-5g" | "x-5n" | "x-5pg" | "x-6"
-            | "x-6p" | "x-6n" => {}
+            | "x-6p" | "x-6n" => {},
             _ => {
                 warnings.push(LogMessage::MakePdfWarning(
                     format!(
                         "PDF standard '{standard}' is not supported by LaTeX and will be ignored."
                     )
-                    .into(),
+                    .into_text(),
                 ));
                 continue;
             }
@@ -213,25 +240,25 @@ impl LatexWriter<'_> {
         let max_depth = self.max_depth;
         let variables = &self.options.variables;
         let writer = RefCell::new(&mut *self);
-        meta_to_context(
+        Ok(meta_to_context(
             meta,
             variables,
             max_depth,
             &mut |blocks| {
-                let mut w = writer.borrow_mut();
+                let mut w = writer.write_ref();
                 let tape = w.record(|w| w.write_blocks(blocks))?;
                 let doc = weavon_layout::tape_to_doc(&tape);
                 w.out.recycle(tape);
                 Ok(doc)
             },
             &mut |inlines| {
-                let mut w = writer.borrow_mut();
+                let mut w = writer.write_ref();
                 let tape = w.record(|w| w.write_inlines(inlines))?;
                 let doc = weavon_layout::tape_to_doc(&tape);
                 w.out.recycle(tape);
                 Ok(doc)
             },
-        )
+        )?)
     }
 
     /// Adds the fields of the writer to a context from `meta_context`.
@@ -248,22 +275,35 @@ impl LatexWriter<'_> {
         if let Some(value) = fields.0.get_mut("pdfstandard") {
             *value = pdf_standard(value, &mut self.warnings);
         }
-        let body_text = body.render(None);
-        let mut new: Vec<(&str, Val)> = Vec::new();
-        if let Some(epoch) = context.host().environment_variable("SOURCE_DATE_EPOCH") {
-            let seconds = epoch_seconds(&epoch)
-                .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string());
-            let digest: String =
-                weavon_core::shared::md5_parts(&[seconds.as_bytes(), b"s", body_text.as_bytes()])
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect();
-            new.push((
-                "pdf-trailer-id",
-                Val::text(format!("<{digest}> <{digest}>")),
-            ));
+        let fixed = match context.source_date_epoch() {
+            Some(seconds) => Some(seconds.to_string()),
+            None => context
+                .host()
+                .environment_variable("SOURCE_DATE_EPOCH")
+                .map(|epoch| {
+                    epoch_seconds(&epoch)
+                        .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string())
+                }),
+        };
+        if let Some(seconds) = fixed {
+            let digest: String = weavon_core::shared::md5_parts(&[
+                seconds.as_bytes(),
+                b"s",
+                body.render(None).as_bytes(),
+            ])
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+            let id = weavon_ast::join_text!("<", digest, "> <", digest, ">");
+            set_text(fields, "pdf-trailer-id", &id);
         }
-        let zero_width_non_joiner = body_text.contains('\u{200C}')
+        let mut zero_width_non_joiner = false;
+        body.for_each_event(|event| {
+            if let TapeEvent::Text(text, _) = event {
+                zero_width_non_joiner |= text.contains('\u{200C}');
+            }
+        });
+        zero_width_non_joiner = zero_width_non_joiner
             || meta
                 .0
                 .values()
@@ -271,7 +311,7 @@ impl LatexWriter<'_> {
         for (name, key) in [("title-meta", "title"), ("subtitle-meta", "subtitle")] {
             if let Some(value) = meta.get(key) {
                 let text = self.escape(StringContext::Text, &stringify_meta(value));
-                new.push((name, Val::text(text)));
+                set_text(fields, name, &text);
             }
         }
         let authors: Vec<String> = match meta.get("author") {
@@ -281,7 +321,7 @@ impl LatexWriter<'_> {
         };
         if !authors.is_empty() {
             let text = self.escape(StringContext::Text, &authors.join("; "));
-            new.push(("author-meta", Val::text(text)));
+            set_text(fields, "author-meta", &text);
         }
 
         let class = document_class(meta, &options.variables);
@@ -298,38 +338,39 @@ impl LatexWriter<'_> {
         };
         let chapters = division_chapters || has_chapters(class.as_deref());
         let frontmatter_class = class.as_deref().unwrap_or(default_class);
-        new.push(("documentclass", Val::text(default_class)));
-        new.push(("has-chapters", Val::Bool(chapters)));
-        new.push((
+        set_text(fields, "documentclass", default_class);
+        set_default(fields, "has-chapters", Val::Bool(chapters));
+        set_default(
+            fields,
             "has-frontmatter",
-            Val::Bool(FRONTMATTER_CLASSES.contains(&frontmatter_class)),
-        ));
+            Val::Bool(weavon_ast::is_name!(frontmatter_class, in FRONTMATTER_CLASSES)),
+        );
         // Pandoc's `Int` arithmetic wraps.
         let toc_depth = options.toc_depth.wrapping_sub(i64::from(chapters));
-        new.push(("toc-depth", Val::text(toc_depth.to_string())));
-        for (name, on) in [
-            ("toc", options.table_of_contents),
-            ("lof", options.list_of_figures),
-            ("lot", options.list_of_tables),
-            ("numbersections", options.number_sections),
-            ("beamer", self.beamer),
-            ("listings", options.listings || self.usage.lhs),
-            ("lhs", self.usage.lhs),
-            ("tables", self.usage.tables),
-            ("multirow", self.usage.multirow),
-            ("graphics", self.usage.graphics),
-            ("svg", self.usage.svg),
-            ("subfigure", self.usage.subfigure),
-            ("strikeout", self.usage.strikeout),
-            ("url", self.usage.url),
-            ("verbatim-in-note", self.usage.verbatim_in_note),
-            ("csl-refs", self.usage.csl_refs),
-            ("cancel", self.usage.cancel),
-            ("deferred-notes", self.usage.deferred_notes),
-            ("zero-width-non-joiner", zero_width_non_joiner),
-            ("section-titles", true),
-        ] {
-            new.push((name, Val::Bool(on)));
+        set_text(fields, "toc-depth", &toc_depth.to_string());
+        for (name, on) in FLAGS.into_iter().zip([
+            options.table_of_contents,
+            options.list_of_figures,
+            options.list_of_tables,
+            options.number_sections,
+            self.beamer,
+            options.listings || self.usage.lhs,
+            self.usage.lhs,
+            self.usage.tables,
+            self.usage.multirow,
+            self.usage.graphics,
+            self.usage.svg,
+            self.usage.subfigure,
+            self.usage.strikeout,
+            self.usage.url,
+            self.usage.verbatim_in_note,
+            self.usage.csl_refs,
+            self.usage.cancel,
+            self.usage.deferred_notes,
+            zero_width_non_joiner,
+            true,
+        ]) {
+            set_default(fields, name, Val::Bool(on));
         }
         // Pandoc leaves out these two flags when they are off.
         for (name, on) in [
@@ -337,7 +378,7 @@ impl LatexWriter<'_> {
             ("biblatex", options.cite_method == CiteMethod::Biblatex),
         ] {
             if on {
-                new.push((name, Val::Bool(true)));
+                set_default(fields, name, Val::Bool(true));
             }
         }
         if self.usage.highlighting
@@ -348,18 +389,16 @@ impl LatexWriter<'_> {
                 options.highlight_theme.as_ref(),
                 context,
             )?);
-            new.push(("highlighting-macros", Val::text(macros)));
+            set_text(fields, "highlighting-macros", &macros);
         }
-        new.push((
-            "colorlinks",
-            Val::Bool(LINK_COLORS.iter().any(|name| fields.get(name).is_some())),
-        ));
+        let colored = LINK_COLORS.iter().any(|name| fields.get(name).is_some());
+        set_default(fields, "colorlinks", Val::Bool(colored));
         if options.cite_method != CiteMethod::Citeproc {
             if let Some(title) = bibliography_title(&doc.blocks) {
                 let tape = self.record(|w| w.write_inlines(title))?;
                 let title_doc = weavon_layout::tape_to_doc(&tape);
                 self.out.recycle(tape);
-                new.push(("biblio-title", Val::Simple(title_doc)));
+                set_default(fields, "biblio-title", Val::from(title_doc));
             }
             if let Some(nocite) = meta.get("nocite") {
                 let mut ids = Vec::new();
@@ -370,36 +409,32 @@ impl LatexWriter<'_> {
                     }
                 });
                 if !ids.is_empty() {
-                    new.push(("nocite-ids", Val::List(ids)));
+                    set_default(fields, "nocite-ids", Val::List(ids));
                 }
             }
         }
 
         let (languages, has_dir) = attribute_languages(&doc.blocks, self.max_depth)?;
         if !languages.is_empty() {
-            new.push(("lang", Val::text("en")));
+            set_text(fields, "lang", "en");
         }
         if has_dir {
-            new.push(("dir", Val::text("ltr")));
+            set_text(fields, "dir", "ltr");
         }
-        for (name, value) in new {
-            fields.0.entry(name.to_owned()).or_insert(value);
+        // The Babel names follow the final `lang`, without LaTeX escapes.
+        let main = match doc.meta.get("lang") {
+            Some(value) if self.options.variables.get("lang").is_none() => language_tag(value),
+            _ => fields.get("lang").map(val_text),
         }
-        // The Babel names follow the final `lang`.
-        let main = fields
-            .get("lang")
-            .map(val_text)
-            .and_then(|tag| crate::lang::babel_name(&tag));
+        .and_then(|tag| crate::lang::babel_name(&tag));
         if let Some(name) = main {
-            fields
-                .0
-                .entry("babel-lang".to_owned())
-                .or_insert(Val::text(name));
+            set_text(fields, "babel-lang", name);
             if crate::lang::babel_needs_provide(name) {
-                fields
-                    .0
-                    .entry("babeloptions".to_owned())
-                    .or_insert(Val::List(vec![Val::text("provide=*")]));
+                set_default(
+                    fields,
+                    "babeloptions",
+                    Val::List(vec![Val::text("provide=*")]),
+                );
             }
         }
         let mut others: Vec<&str> = Vec::new();
@@ -415,13 +450,24 @@ impl LatexWriter<'_> {
             }
         }
         if !others.is_empty() {
-            fields
-                .0
-                .entry("babel-otherlangs".to_owned())
-                .or_insert(Val::List(others.into_iter().map(Val::text).collect()));
+            set_default(
+                fields,
+                "babel-otherlangs",
+                Val::List(others.into_iter().map(Val::text).collect()),
+            );
         }
         Ok(())
     }
+}
+
+/// Sets a field that the metadata and the variables do not set.
+#[inline(never)]
+fn set_text(fields: &mut TemplateContext, name: &str, text: &str) {
+    set_default(fields, name, Val::text(text));
+}
+
+fn set_default(fields: &mut TemplateContext, name: &str, value: Val) {
+    fields.0.entry(name.to_owned()).or_insert(value);
 }
 
 /// The epoch of `SOURCE_DATE_EPOCH` as Haskell shows an integer, or `None`
@@ -464,7 +510,7 @@ fn epoch_seconds(text: &str) -> Option<String> {
     };
     Some(match (decimal.is_empty(), negative) {
         (true, _) => "0".to_owned(),
-        (false, true) => format!("-{decimal}"),
+        (false, true) => weavon_ast::join_text!("-", decimal),
         (false, false) => decimal,
     })
 }
@@ -530,143 +576,55 @@ fn bibliography_title(blocks: &[Block]) -> Option<&[Inline]> {
     }
 }
 
-/// The `lang` attributes of the divs and spans of the blocks, in document
-/// order, and whether one of them has a `dir` attribute. The walk uses a
-/// stack on the heap and fails for a tree deeper than `max_depth`: the
-/// writer does not render a `refs` div that it drops, so this walk is the
-/// first to see its depth.
-fn attribute_languages(blocks: &[Block], max_depth: usize) -> Result<(Vec<String>, bool)> {
-    enum Node<'a> {
-        Block(&'a Block),
-        Inline(&'a Inline),
-    }
-    fn push_blocks<'a>(stack: &mut Vec<(Node<'a>, usize)>, blocks: &'a [Block], depth: usize) {
-        stack.extend(blocks.iter().rev().map(|b| (Node::Block(b), depth)));
-    }
-    fn push_inlines<'a>(stack: &mut Vec<(Node<'a>, usize)>, inlines: &'a [Inline], depth: usize) {
-        stack.extend(inlines.iter().rev().map(|i| (Node::Inline(i), depth)));
-    }
-    fn push_rows<'a>(stack: &mut Vec<(Node<'a>, usize)>, rows: &'a [Row], depth: usize) {
-        for row in rows.iter().rev() {
-            for cell in row.cells.iter().rev() {
-                push_blocks(stack, &cell.content, depth);
-            }
-        }
-    }
-    fn push_caption<'a>(stack: &mut Vec<(Node<'a>, usize)>, caption: &'a Caption, depth: usize) {
-        push_blocks(stack, &caption.long, depth);
-        if let Some(short) = &caption.short {
-            push_inlines(stack, short, depth);
-        }
-    }
-    let mut languages = Vec::new();
-    let mut has_dir = false;
-    let mut note = |attr: &Attr| {
-        if let Some(lang) = attr.get("lang") {
-            languages.push(lang.to_owned());
-        }
-        has_dir |= attr.get("dir").is_some();
+/// The language tag in the metadata. Only one plain text is a tag.
+fn language_tag(value: &MetaValue) -> Option<String> {
+    let inlines = match value {
+        MetaValue::MetaString(text) => return Some(text.to_string()),
+        MetaValue::MetaInlines(inlines) => inlines,
+        MetaValue::MetaBlocks(blocks) => match blocks.as_slice() {
+            [Block::Plain(inlines) | Block::Para(inlines)] => inlines,
+            _ => return None,
+        },
+        _ => return None,
     };
-    let mut stack = Vec::new();
-    push_blocks(&mut stack, blocks, 1);
-    while let Some((node, depth)) = stack.pop() {
-        if depth > max_depth {
-            return Err(crate::too_deep());
-        }
-        let inner = depth + 1;
-        match node {
-            Node::Block(block) => match block {
-                Block::Plain(inlines) | Block::Para(inlines) => {
-                    push_inlines(&mut stack, inlines, inner);
-                }
-                Block::Header(b) => {
-                    let (_, _, inlines) = &**b;
-                    push_inlines(&mut stack, inlines, inner);
-                }
-                Block::LineBlock(lines) => {
-                    for line in lines.iter().rev() {
-                        push_inlines(&mut stack, line, inner);
-                    }
-                }
-                Block::Div(b) => {
-                    let (attr, blocks) = &**b;
-                    note(attr);
-                    push_blocks(&mut stack, blocks, inner);
-                }
-                Block::BlockQuote(blocks) => push_blocks(&mut stack, blocks, inner),
-                Block::BulletList(items) => {
-                    for item in items.iter().rev() {
-                        push_blocks(&mut stack, item, inner);
-                    }
-                }
-                Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    for item in items.iter().rev() {
-                        push_blocks(&mut stack, item, inner);
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (term, definitions) in items.iter().rev() {
-                        for definition in definitions.iter().rev() {
-                            push_blocks(&mut stack, definition, inner);
-                        }
-                        push_inlines(&mut stack, term, inner);
-                    }
-                }
-                Block::Table(table) => {
-                    push_rows(&mut stack, &table.foot.rows, inner);
-                    for body in table.bodies.iter().rev() {
-                        push_rows(&mut stack, &body.body, inner);
-                        push_rows(&mut stack, &body.head, inner);
-                    }
-                    push_rows(&mut stack, &table.head.rows, inner);
-                    push_caption(&mut stack, &table.caption, inner);
-                }
-                Block::Figure(b) => {
-                    let (_, caption, blocks) = &**b;
-                    push_blocks(&mut stack, blocks, inner);
-                    push_caption(&mut stack, caption, inner);
-                }
-                Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-            },
-            Node::Inline(inline) => match inline {
-                Inline::Span(b) => {
-                    let (attr, inlines) = &**b;
-                    note(attr);
-                    push_inlines(&mut stack, inlines, inner);
-                }
-                Inline::Emph(inlines)
-                | Inline::Underline(inlines)
-                | Inline::Strong(inlines)
-                | Inline::Strikeout(inlines)
-                | Inline::Superscript(inlines)
-                | Inline::Subscript(inlines)
-                | Inline::SmallCaps(inlines)
-                | Inline::Quoted(_, inlines) => push_inlines(&mut stack, inlines, inner),
-                Inline::Link(b) | Inline::Image(b) => {
-                    let (_, inlines, _) = &**b;
-                    push_inlines(&mut stack, inlines, inner)
-                }
-                Inline::Cite(b) => {
-                    let (citations, inlines) = &**b;
-                    push_inlines(&mut stack, inlines, inner);
-                    for citation in citations.iter().rev() {
-                        push_inlines(&mut stack, &citation.suffix, inner);
-                        push_inlines(&mut stack, &citation.prefix, inner);
-                    }
-                }
-                Inline::Note(blocks) => push_blocks(&mut stack, blocks, inner),
-                Inline::Str(_)
-                | Inline::Code(..)
-                | Inline::Space
-                | Inline::SoftBreak
-                | Inline::LineBreak
-                | Inline::Math(..)
-                | Inline::RawInline(..) => {}
-            },
-        }
+    match inlines.as_slice() {
+        [Inline::Str(text)] => Some(text.to_string()),
+        _ => None,
     }
-    Ok((languages, has_dir))
+}
+
+/// The `lang` attributes of the divs and spans of the blocks, in document
+/// order, and whether one of them has a `dir` attribute. Fails for a tree
+/// deeper than `max_depth`: the writer does not render a `refs` div that it
+/// drops, so this walk is the first to see its depth.
+fn attribute_languages(blocks: &[Block], max_depth: usize) -> Result<(Vec<String>, bool)> {
+    let found = RefCell::new((Vec::new(), false));
+    let note = |attr: &Attr| {
+        let mut found = found.write_ref();
+        if let Some(lang) = attr.get("lang") {
+            found.0.push(lang.to_owned());
+        }
+        found.1 |= attr.get("dir").is_some();
+    };
+    let is_whole = crate::shared::visit(
+        blocks,
+        max_depth,
+        &|inline| {
+            if let Inline::Span(b) = inline {
+                note(&b.0);
+            }
+        },
+        &|block| {
+            if let Block::Div(b) = block {
+                note(&b.0);
+            }
+        },
+    );
+    if is_whole {
+        Ok(found.into_inner())
+    } else {
+        Err(crate::too_deep())
+    }
 }
 
 /// Reads a highlighting style: a built-in name or a theme file (reusing
@@ -691,7 +649,12 @@ fn load_style(
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| Style::from_json(text).ok())
-        .ok_or_else(|| Error::Option(format!("Could not read highlighting theme {name}").into()))
+        .ok_or_else(|| {
+            Error::Option(
+                weavon_ast::join_text!("Could not read highlighting theme ", name).into_text(),
+            )
+            .into()
+        })
 }
 
 #[cfg(test)]
@@ -827,6 +790,26 @@ mod tests {
                 None
             ),
             "en|english|ngerman,french|ltr"
+        );
+    }
+
+    #[test]
+    fn deterministic_trailer_id_uses_the_context_without_an_environment() {
+        let doc = weavon_ast::Pandoc {
+            blocks: vec![weavon_ast::Block::Para(vec![weavon_ast::Inline::Str(
+                "a".into(),
+            )])],
+            ..Default::default()
+        };
+        let mut context = Context::pure();
+        context.set_source_date_epoch(Some(5));
+        let mut options = WriterOptions::default();
+        options.template =
+            Template::compile("t", "$pdf-trailer-id$", 16, &mut |_| Err::<String, ()>(())).ok();
+        let text = crate::write_latex(&doc, &options, &mut context).unwrap();
+        assert_eq!(
+            text,
+            "<dc05382add96eed532988d1ea93f056d> <dc05382add96eed532988d1ea93f056d>"
         );
     }
 
@@ -985,13 +968,17 @@ mod tests {
             ("zh", "chinese", "provide=*"),
             ("zh-Hans", "chinese-hans", "provide=*"),
             ("zh-Hant", "chinese-hant", "provide=*"),
+            ("zh-Hant-HK", "chinese-hant-hk", "provide=*"),
             ("ko", "korean", "provide=*"),
             ("ar", "arabic", "provide=*"),
             ("he", "hebrew", "provide=*"),
             ("ru", "russian", "provide=*"),
+            ("hy", "armenian", "provide=*"),
+            ("gez", "ethiopic", "provide=*"),
             ("de", "ngerman", ""),
             ("fr", "french", ""),
             ("en", "english", ""),
+            ("en_GB", "british", ""),
         ] {
             let json = format!(
                 r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{"lang":{{"t":"MetaInlines","c":[{{"t":"Str","c":"{lang}"}}]}}}},"blocks":[]}}"#

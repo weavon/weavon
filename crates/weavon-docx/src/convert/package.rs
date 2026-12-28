@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::BTreeMap;
+use weavon_core::shared::IntoText;
 
 pub(super) fn snapshot_package(
     zip: &mut Archive<'_>,
@@ -7,7 +9,7 @@ pub(super) fn snapshot_package(
     if !context.preserve_office_shadow() {
         return Ok(None);
     }
-    context.office_shadow = None;
+    context.set_office_shadow(None);
     let mut entries = BTreeMap::new();
     let names: Vec<_> = zip.entry_names().into_iter().map(str::to_owned).collect();
     for name in names {
@@ -26,15 +28,15 @@ pub(super) fn main_part_path(
     let root_rels_bytes = archive
         .read("_rels/.rels")
         .map_err(map_read_error)?
-        .ok_or_else(|| Error::Some(DOC_ERROR.into()))?;
+        .ok_or_else(|| Error::Some(doc_error().into_text()))?;
     let root_rels_doc = parse_xml_strict(root_rels_bytes, xml_budget)?;
     let root_rels = parse_relationships(&root_rels_doc);
     let main_target = root_rels
         .iter()
         .find(|r| !r.external && r.kind.ends_with("/officeDocument"))
         .map(|r| r.target.as_str())
-        .ok_or_else(|| Error::Some(DOC_ERROR.into()))?;
-    resolve_target("", main_target).ok_or_else(|| Error::Some(DOC_ERROR.into()))
+        .ok_or_else(|| Error::Some(doc_error().into_text()))?;
+    resolve_target("", main_target).ok_or_else(|| Error::Some(doc_error().into_text()).into())
 }
 
 pub(super) fn record_shadow(
@@ -56,20 +58,14 @@ pub(super) fn record_shadow(
             shadow.record_block(block, xml);
         }
     }
-    shadow
-        .blocks
-        .entry(crate::shadow::document_hash(doc))
-        .or_default();
+    shadow.record_hash(crate::shadow::document_hash(doc));
     for &(key, separator) in crate::writer::CORE_PROPERTY_SEPARATORS {
         if let Some(value) = doc.meta.0.get(key) {
             let text = crate::writer::metadata::core_value(value, separator);
-            shadow
-                .blocks
-                .entry(crate::shadow::meta_property_hash(key, &text))
-                .or_default();
+            shadow.record_hash(crate::shadow::meta_property_hash(key, &text));
         }
     }
-    shadow.archive = Some(Arc::from(bytes));
+    shadow.keep_archive(bytes);
     shadow
 }
 
@@ -142,6 +138,8 @@ pub(super) fn has_revisions(source: &SourcePackage, main_part: &str) -> bool {
     })
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn map_open_error(err: ArchiveOpenError) -> Error {
     match err {
         ArchiveOpenError::Archive(
@@ -151,42 +149,68 @@ pub(super) fn map_open_error(err: ArchiveOpenError) -> Error {
             | ArchiveError::EntryTooLarge { .. }
             | ArchiveError::TotalTooLarge { .. }
             | ArchiveError::CompressionRatioExceeded { .. },
-        ) => Error::Parse(err.to_string().into()),
-        _ => Error::Some(format!("couldn't unpack docx container: {err}").into()),
+        ) => Error::Parse(err.to_string().into_text()),
+        _ => Error::Some(
+            weavon_ast::join_text!(crate::cold::get(crate::cold::ERR_UNPACK_PREFIX), err)
+                .into_text(),
+        ),
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn map_read_error(err: ArchiveError) -> Error {
     match err {
         ArchiveError::EntryTooLarge { .. }
         | ArchiveError::TotalTooLarge { .. }
-        | ArchiveError::CompressionRatioExceeded { .. } => Error::Parse(err.to_string().into()),
-        _ => Error::Some(DOC_ERROR.into()),
+        | ArchiveError::CompressionRatioExceeded { .. } => {
+            Error::Parse(err.to_string().into_text())
+        }
+        _ => Error::Some(doc_error().into_text()),
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn map_xml_error(err: XmlParseError) -> Error {
     if let Some(refusal) = err.native_refusal("DOCX") {
         return refusal;
     }
     match XmlError::from(err) {
-        XmlError::NotUtf8 { byte, .. } => Error::Fatal(
-            format!(
-                "Cannot decode byte '\\x{byte:02x}': Data.Text.Internal.Encoding: Invalid UTF-8 stream"
-            )
-            .into(),
-        ),
-        XmlError::Depth(limit) => {
-            Error::Parse(format!("DOCX XML nesting exceeded limit of {limit} levels").into())
+        XmlError::NotUtf8 { byte, .. } => {
+            let mut msg = String::from("Cannot decode byte '\\x");
+            weavon_data::push_hex(&mut msg, u64::from(byte), 2, false);
+            msg.push_str("': Data.Text.Internal.Encoding: Invalid UTF-8 stream");
+            Error::Fatal(msg.into_text())
         }
-        XmlError::EntityBudget => Error::Parse("DOCX XML entity expansion exceeded limit".into()),
-        XmlError::DomBudget => Error::Parse("DOCX XML DOM allocation exceeded limit".into()),
-        _ => Error::Some(DOC_ERROR.into()),
+        XmlError::Depth(limit) => Error::Parse(
+            weavon_data::wrap_u64(
+                crate::cold::get(crate::cold::ERR_XML_DEPTH),
+                limit as u64,
+                " levels",
+            )
+            .into_text(),
+        ),
+        XmlError::EntityBudget => {
+            Error::Parse(crate::cold::get(crate::cold::ERR_XML_ENTITY).into_text())
+        }
+        XmlError::DomBudget => Error::Parse(crate::cold::get(crate::cold::ERR_XML_DOM).into_text()),
+        _ => Error::Some(doc_error().into_text()),
     }
 }
 
 fn parse_xml_strict(bytes: Vec<u8>, limits: &XmlBudget) -> Result<CompactDoc> {
-    CompactDoc::parse_bytes(bytes, limits).map_err(map_xml_error)
+    CompactDoc::parse_bytes(bytes, limits).map_err(|err| map_xml_error(err).into())
+}
+
+#[cold]
+#[inline(never)]
+fn check_optional_err(err: XmlParseError) -> Result<()> {
+    match err {
+        XmlParseError::Xml(XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget)
+        | XmlParseError::ExternalEntity { .. } => Err(map_xml_error(err).into()),
+        _ => Ok(()),
+    }
 }
 
 /// Returns the result of parsing an optional part. A syntax error drops the
@@ -196,13 +220,10 @@ fn parse_xml_strict(bytes: Vec<u8>, limits: &XmlBudget) -> Result<CompactDoc> {
 pub(super) fn optional_part<T>(parsed: std::result::Result<T, XmlParseError>) -> Result<Option<T>> {
     match parsed {
         Ok(part) => Ok(Some(part)),
-        Err(
-            err @ (XmlParseError::Xml(
-                XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget,
-            )
-            | XmlParseError::ExternalEntity { .. }),
-        ) => Err(map_xml_error(err)),
-        Err(_) => Ok(None),
+        Err(err) => {
+            check_optional_err(err)?;
+            Ok(None)
+        }
     }
 }
 

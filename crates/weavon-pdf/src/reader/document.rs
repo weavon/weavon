@@ -6,29 +6,42 @@
 //! cross-reference data is broken, it scans the file for objects one
 //! time. Fixed limits bound the work and the memory for hostile input,
 //! also when the caller sets no deadline. The object cache keeps each
-//! object and each failure, so a lookup does each parse one time only.
+//! object and each failure until the cache is too large.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
+use weavon_cos::{Token, read::Counted};
 
 use weavon_core::byte_source::ByteSource;
 use weavon_core::{Context, Password};
 
-use crate::{BoxError, PdfResult as Result};
+use crate::PdfResult as Result;
 
 use super::budget::{MAX_CMAP_TEXT, MAX_FONT_WORK, Steps};
 use super::decrypt::Decryptor;
 use super::filters::{self, FilterError};
-use super::parser::{Dict, Object, Parser, Stream, Token, find, parse_error, rfind};
+use super::parser::{Dict, Object, Stream, find, parse_error, rfind};
 
+fn next_integer(parser: &mut Counted<'_>) -> Option<i64> {
+    match parser.next_token() {
+        Ok(Some(Token::Int(value))) => Some(value),
+        _ => None,
+    }
+}
+
+mod entries;
 mod input;
+mod limits;
+mod object_parts;
+mod sections;
 #[cfg(test)]
 mod tests;
-mod xref;
 
 use input::{FIRST_WINDOW, Input};
+use object_parts::ObjectParts;
 
 /// The largest input that the reader accepts, also when the context limit
 /// is higher.
@@ -43,22 +56,20 @@ const MAX_XREF_SECTIONS: usize = 64;
 const MAX_ENTRIES: usize = 1 << 20;
 /// The largest number of indirect objects that the reader loads.
 const MAX_OBJECTS: usize = 1 << 20;
+const MAX_PAGE_TREE_TOKENS: usize = 1 << 20;
 /// The largest number of pages.
 pub(crate) const MAX_PAGES: usize = 10_000;
 /// The largest number of page tree nodes.
 const MAX_PAGE_NODES: usize = 100_000;
 /// The largest depth of the page tree.
 const MAX_PAGE_DEPTH: usize = 64;
-/// The object parser can lex each byte of the file and of the decoded
-/// streams this number of times. A valid file parses each object one
-/// time. Hostile input with objects that do not end cannot make the work
-/// quadratic.
-const LEX_FACTOR: usize = 4;
-/// The bytes that the object parser can lex in addition.
-const LEX_BASE: usize = 1 << 20;
 const WINDOW_MARGIN: usize = 64;
 const MAX_CACHED_OBJECTS: usize = 1024;
+const MAX_CACHED_TOKENS: usize = 1 << 20;
 const MAX_CACHED_STREAM_BYTES: usize = 4 << 20;
+/// More than [`MAX_DECODED`], so only streams with very many objects go over
+/// it.
+const MAX_LIVE_STREAM_BYTES: usize = 96 << 20;
 
 #[derive(Clone, Copy, Debug)]
 enum Entry {
@@ -73,9 +84,8 @@ struct ObjectStream {
     data: Vec<u8>,
     first: usize,
     /// The object number and the offset after `/First` of each object.
-    objects: Vec<(u32, usize)>,
-    /// The index in `objects` of each object number.
-    index: HashMap<u32, usize>,
+    objects: Vec<(u32, u32)>,
+    by_number: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Default)]
@@ -105,14 +115,6 @@ pub(crate) struct Page {
     pub(crate) rotate: i64,
 }
 
-#[cold]
-#[inline(never)]
-fn limit_error() -> BoxError {
-    parse_error(format!(
-        "a stream decodes to more than {MAX_STREAM} bytes, or all streams to more than {MAX_DECODED} bytes"
-    ))
-}
-
 /// The filters of a stream and their parameters. `crypt` is the `/Name` of
 /// a first `/Crypt` filter, which is not in `names`.
 pub(crate) struct Filters {
@@ -121,19 +123,29 @@ pub(crate) struct Filters {
     pub(crate) crypt: Option<Rc<str>>,
 }
 
+type PageVisitor<'v, 'a> = dyn FnMut(&mut Document<'a>, PageNode, Rc<Dict>) -> Result<()> + 'v;
+
 /// An open PDF file.
 pub(crate) struct Document<'a> {
     input: Input<'a>,
     context: &'a Context,
     max_depth: usize,
     header_offset: usize,
-    entries: xref::Entries,
+    entries: entries::Entries,
     pub(crate) trailer: Dict,
     crypt: Option<Decryptor>,
     /// Each loaded object, or the error of its parse.
     cache: crate::U32Map<Result<Object>>,
     object_streams: crate::U32Map<Rc<ObjectStream>>,
     object_stream_bytes: usize,
+    cached_tokens: usize,
+    /// The tokens that all objects can still have.
+    pub(crate) tokens_left: usize,
+    /// The value of `tokens_left` at the start of a part of the work.
+    pub(crate) part_tokens: usize,
+    visits: usize,
+    /// Whether a limit stopped a part of the work.
+    pub(crate) limited: bool,
     resolving: Vec<u32>,
     loaded: usize,
     /// The bytes that all streams can still decode to.
@@ -147,6 +159,8 @@ pub(crate) struct Document<'a> {
     pub(crate) font_work: usize,
     /// The bytes of text that all `/ToUnicode` CMaps can still keep.
     pub(crate) cmap_text: usize,
+    /// `true` when a limit dropped a part of a CMap of the document.
+    pub(crate) cmap_truncated: bool,
 }
 
 fn empty_dict() -> Rc<Dict> {
@@ -219,26 +233,33 @@ impl<'a> Document<'a> {
     fn open_raw_input(input: Input<'a>, context: &'a Context) -> Result<Self> {
         let len = input.len();
         if len as u64 > context.limits.max_input_size || len > MAX_INPUT {
-            return Err(parse_error(format!(
+            return Err(parse_error(say!(
                 "the input exceeds {} bytes",
                 context.limits.max_input_size.min(MAX_INPUT as u64)
             )));
         }
         let head = input.window(0, 1024)?;
         let Some(header_offset) = find(&head[..head.len().min(1024)], b"%PDF-", 0) else {
-            return Err(parse_error("the input is not a PDF file: no %PDF- header"));
+            return Err(parse_error(note!(
+                "the input is not a PDF file: no %PDF- header"
+            )));
         };
         let mut document = Document {
             input,
             context,
             max_depth: context.limits.max_nesting_depth.clamp(1, 64),
             header_offset,
-            entries: xref::Entries::default(),
+            entries: entries::Entries::default(),
             trailer: Dict::new(),
             crypt: None,
             cache: crate::U32Map::new(),
             object_streams: crate::U32Map::new(),
             object_stream_bytes: 0,
+            cached_tokens: 0,
+            tokens_left: usize::MAX,
+            part_tokens: usize::MAX,
+            visits: 0,
+            limited: false,
             resolving: Vec::new(),
             loaded: 0,
             decode_budget: MAX_DECODED,
@@ -246,12 +267,13 @@ impl<'a> Document<'a> {
             endstreams: Vec::new(),
             font_work: MAX_FONT_WORK,
             cmap_text: MAX_CMAP_TEXT,
+            cmap_truncated: false,
         };
         if !document.read_xref()? || !document.trailer.contains_key("Root") {
             document.reconstruct()?;
         }
         if !document.trailer.contains_key("Root") {
-            return Err(parse_error("the file has no document catalog"));
+            return Err(parse_error(note!("the file has no document catalog")));
         }
         Ok(document)
     }
@@ -292,7 +314,7 @@ impl<'a> Document<'a> {
             None => None,
         };
         match cipher {
-            Some(_) if raw.len() > MAX_STREAM => Err(limit_error()),
+            Some(_) if raw.len() > MAX_STREAM => Err(self.decode_limit()),
             Some(cipher) => Ok(cipher.decrypt(&raw, self.context)?.map(Cow::Owned)),
             None => Ok(Some(raw)),
         }
@@ -324,67 +346,51 @@ impl<'a> Document<'a> {
         self.input.len().saturating_add(decoded)
     }
 
-    fn lex_limit(&self) -> usize {
-        LEX_FACTOR
-            .saturating_mul(self.source_bytes())
-            .saturating_add(LEX_BASE)
-    }
-
-    /// Returns an error when the object parser has used its work.
-    fn check_lexed(&self) -> Result<()> {
-        if self.lexed > self.lex_limit() {
-            return Err(parse_error(format!(
-                "the objects need more parse work than {} times the file size",
-                LEX_FACTOR
-            )));
-        }
-        Ok(())
-    }
-
-    /// Adds the bytes from `from` to `to` to the parse work.
-    fn charge_lexed(&mut self, from: usize, to: usize) -> Result<()> {
-        self.lexed = self.lexed.saturating_add(to.saturating_sub(from));
-        self.check_lexed()
-    }
-
     // Objects.
 
     /// Returns indirect object `id`. A missing object is `null`. The cache
-    /// keeps each result, an error too, so the next lookup of the same
-    /// object does no work.
+    /// keeps each result, an error too, until it is too large.
     pub(crate) fn get(&mut self, id: u32) -> Result<Object> {
         if let Some(cached) = self.cache.get(&id) {
             return cached.clone();
         }
+        self.load(id, None)
+    }
+
+    fn load(&mut self, id: u32, mut parts: Option<&mut ObjectParts>) -> Result<Object> {
         if self.resolving.contains(&id) {
-            return Err(parse_error(format!("object {id} refers to itself")));
+            return Err(parse_error(say!("object {} refers to itself", id)));
         }
         let Some(entry) = self.entries.get(id) else {
             return Ok(Object::Null);
         };
         self.loaded += 1;
         if self.loaded > MAX_OBJECTS {
-            return Err(parse_error(format!(
-                "the file has more than {MAX_OBJECTS} indirect objects"
-            )));
+            return Err(self.object_limit());
         }
         if self.resolving.len() >= 32 {
-            return Err(parse_error("indirect objects nest too deeply"));
+            return Err(parse_error(note!("indirect objects nest too deeply")));
         }
         self.resolving.push(id);
         let result = match entry {
-            Entry::Offset(offset) => self.parse_indirect_at(offset, Some(id)).or_else(|error| {
-                match offset.checked_add(self.header_offset) {
+            Entry::Offset(offset) => self
+                .parse_indirect_at(offset, Some(id), parts.as_deref_mut())
+                .or_else(|error| match offset.checked_add(self.header_offset) {
                     Some(moved) if self.header_offset > 0 => {
-                        self.parse_indirect_at(moved, Some(id))
+                        self.parse_indirect_at(moved, Some(id), parts.as_deref_mut())
                     }
                     _ => Err(error),
-                }
-            }),
-            Entry::Packed { stream, index } => self.packed(stream, index, id),
+                }),
+            Entry::Packed { stream, index } => self.packed(stream, index, id, parts.as_deref_mut()),
         };
         self.resolving.pop();
-        self.cache.insert(id, result.clone());
+        if self.cached_tokens > MAX_CACHED_TOKENS {
+            self.cache.clear();
+            self.cached_tokens = 0;
+        }
+        if !parts.is_some_and(|parts| parts.is_large) {
+            self.cache.insert(id, result.clone());
+        }
         result
     }
 
@@ -418,39 +424,41 @@ impl<'a> Document<'a> {
             .unwrap_or_else(empty_dict))
     }
 
-    fn parse_indirect_at(&mut self, offset: usize, expect: Option<u32>) -> Result<Object> {
+    fn parse_indirect_at(
+        &mut self,
+        offset: usize,
+        expect: Option<u32>,
+        mut parts: Option<&mut ObjectParts>,
+    ) -> Result<Object> {
         if offset >= self.input.len() {
-            return Err(parse_error("an object offset is outside the file"));
+            return Err(parse_error(note!("an object offset is outside the file")));
         }
         self.check_lexed()?;
         let mut size = FIRST_WINDOW;
-        let (object, generation, end, data) = loop {
+        let (object, generation, end, data, tokens, full) = loop {
             let window = self.input.window(offset, size)?;
-            let mut parser = Parser::new(&window, offset - window.base, self.max_depth);
+            let mut parser = self.object_parser(&window, offset - window.base);
             let header = (
-                parser.lexer.next(),
-                parser.lexer.next(),
-                parser.lexer.next(),
+                next_integer(&mut parser),
+                next_integer(&mut parser),
+                parser.next_token(),
             );
             let (object, generation) = match header {
-                (
-                    Ok(Some(Token::Int(id))),
-                    Ok(Some(Token::Int(generation))),
-                    Ok(Some(Token::Keyword(b"obj"))),
-                ) => {
+                (Some(id), Some(generation), Ok(Some(Token::Keyword(b"obj")))) => {
                     let generation = u16::try_from(generation).unwrap_or_default();
                     if expect.is_some_and(|expect| i64::from(expect) != id) {
                         (
-                            Err(parse_error("an object number does not match")),
+                            Err(parse_error(note!("an object number does not match"))),
                             generation,
                         )
                     } else {
-                        (parser.object(), generation)
+                        let object = self.read_object(&mut parser, parts.as_deref_mut());
+                        (object, generation)
                     }
                 }
-                _ => (Err(parse_error("an object header is not valid")), 0),
+                _ => (Err(parse_error(note!("an object header is not valid"))), 0),
             };
-            let end = parser.lexer.pos;
+            let end = parser.pos();
             let mut read = end;
             let mut data = None;
             if let Ok(Object::Dict(_)) = object {
@@ -473,11 +481,13 @@ impl<'a> Document<'a> {
                 read += b"stream\r\n".len();
             }
             if window.reaches_end || read + WINDOW_MARGIN <= window.len() {
-                break (object, generation, window.base + end, data);
+                let tokens = parser.tokens();
+                let full = parser.at_token_limit();
+                break (object, generation, window.base + end, data, tokens, full);
             }
             size = size.saturating_mul(4);
         };
-        self.charge_lexed(offset, end)?;
+        self.charge_read(offset..end, tokens, full, parts.as_deref())?;
         let mut object = object?;
         let crypt = match (&self.crypt, expect) {
             (Some(crypt), Some(id)) => {
@@ -508,7 +518,7 @@ impl<'a> Document<'a> {
             Some(end) if self.endstream_at(end)? => end,
             _ => {
                 let Some(end) = self.endstream_after(start)? else {
-                    return Err(parse_error("a stream has no endstream"));
+                    return Err(parse_error(note!("a stream has no endstream")));
                 };
                 let eol = self.input.bytes(end.saturating_sub(2).max(start)..end)?;
                 let eol = eol.as_deref().unwrap_or_default();
@@ -551,67 +561,83 @@ impl<'a> Document<'a> {
             return Ok(Rc::clone(stream));
         }
         let Object::Stream(stream) = self.get(id)? else {
-            return Err(parse_error("an object stream is not a stream"));
+            return Err(parse_error(note!("an object stream is not a stream")));
         };
-        let count = stream.dict.get("N").and_then(Object::as_i64).unwrap_or(0);
-        let first = stream
-            .dict
-            .get("First")
-            .and_then(Object::as_i64)
-            .unwrap_or(0);
-        let data = self.decode_strict(&stream)?;
+        let count = stream.dict.get_i64("N").unwrap_or(0);
+        let first = stream.dict.get_i64("First").unwrap_or(0);
+        let mut data = self.decode_strict(&stream)?;
+        data.shrink_to_fit();
         let (Ok(count), Ok(first)) = (usize::try_from(count), usize::try_from(first)) else {
-            return Err(parse_error("an object stream header is not valid"));
+            return Err(parse_error(note!("an object stream header is not valid")));
         };
         if first > data.len() || count > data.len() / 2 + 1 {
-            return Err(parse_error("an object stream header is not valid"));
+            return Err(parse_error(note!("an object stream header is not valid")));
         }
         let Some(head) = data.get(..first) else {
-            return Err(parse_error("an object stream header is not valid"));
+            return Err(parse_error(note!("an object stream header is not valid")));
         };
-        let mut parser = Parser::new(head, 0, 1);
+        let mut parser = Counted::new(head, 0, 1, usize::MAX);
         let mut objects = Vec::new();
-        let mut index = HashMap::new();
         for _ in 0..count {
-            let (Ok(Some(Token::Int(packed))), Ok(Some(Token::Int(offset)))) =
-                (parser.lexer.next(), parser.lexer.next())
+            if objects.len() >= MAX_OBJECTS {
+                return Err(self.object_limit());
+            }
+            let (Some(packed), Some(offset)) =
+                (next_integer(&mut parser), next_integer(&mut parser))
             else {
                 break;
             };
-            let (Ok(packed), Ok(offset)) = (u32::try_from(packed), usize::try_from(offset)) else {
+            let (Ok(packed), Ok(offset)) = (u32::try_from(packed), u32::try_from(offset)) else {
                 break;
             };
-            index.entry(packed).or_insert(objects.len());
             objects.push((packed, offset));
         }
-        self.object_stream_bytes = self.object_stream_bytes.saturating_add(data.len());
+        objects.shrink_to_fit();
+        let mut by_number = objects.clone();
+        by_number.sort_cold_by_key(|&(packed, _)| packed);
+        if self.object_stream_bytes > MAX_LIVE_STREAM_BYTES {
+            self.object_streams.clear();
+            self.object_stream_bytes = 0;
+        }
+        self.object_stream_bytes += data.len() + 2 * std::mem::size_of_val(objects.as_slice());
         let stream = Rc::new(ObjectStream {
             data,
             first,
             objects,
-            index,
+            by_number,
         });
         self.object_streams.insert(id, Rc::clone(&stream));
         Ok(stream)
     }
 
-    fn packed(&mut self, stream: u32, index: u32, id: u32) -> Result<Object> {
+    fn packed(
+        &mut self,
+        stream: u32,
+        index: u32,
+        id: u32,
+        mut parts: Option<&mut ObjectParts>,
+    ) -> Result<Object> {
         let stream = self.object_stream(stream)?;
         let offset = match stream.objects.get(index as usize) {
             Some(&(packed, offset)) if packed == id => offset,
-            _ => match stream.index.get(&id).and_then(|&f| stream.objects.get(f)) {
-                Some(&(_, offset)) => offset,
-                None => return Ok(Object::Null),
-            },
+            _ => {
+                let first = stream.by_number.partition_point(|&(packed, _)| packed < id);
+                match stream.by_number.get(first) {
+                    Some(&(packed, offset)) if packed == id => offset,
+                    _ => return Ok(Object::Null),
+                }
+            }
         };
-        let start = stream.first.saturating_add(offset);
+        let start = stream.first.saturating_add(offset as usize);
         if start >= stream.data.len() {
-            return Err(parse_error("an object stream offset is not valid"));
+            return Err(parse_error(note!("an object stream offset is not valid")));
         }
         self.check_lexed()?;
-        let mut parser = Parser::new(&stream.data, start, self.max_depth);
-        let object = parser.object();
-        self.charge_lexed(start, parser.lexer.pos)?;
+        let mut parser = self.object_parser(&stream.data, start);
+        let object = self.read_object(&mut parser, parts.as_deref_mut());
+        let full = parser.at_token_limit();
+        let (pos, tokens) = (parser.pos(), parser.tokens());
+        self.charge_read(start..pos, tokens, full, parts.as_deref())?;
         object
     }
 
@@ -631,14 +657,14 @@ impl<'a> Document<'a> {
             crypt,
         } = self.stream_filters(&stream.dict)?;
         if filters.is_empty() && stream.data.len() > self.decode_budget {
-            return Err(limit_error());
+            return Err(self.decode_limit());
         }
         let Some(raw) = self.decrypted(stream, crypt.as_deref())? else {
-            return Ok(Err("the encrypted stream data is not valid".into()));
+            return Ok(Err(cold!("the encrypted stream data is not valid").into()));
         };
         match filters::decode(&raw, &filters, &parms, MAX_STREAM, &mut self.decode_budget) {
             Ok(data) => Ok(Ok(data)),
-            Err(FilterError::Limit) => Err(limit_error()),
+            Err(FilterError::Limit) => Err(self.decode_limit()),
             Err(FilterError::Other(message)) => Ok(Err(message)),
         }
     }
@@ -683,10 +709,15 @@ impl<'a> Document<'a> {
             let parms = if parms.is_empty() {
                 None
             } else {
-                parms.remove(0)
+                parms.remove_at(0)
             };
             crypt = Some(match parms.as_ref().and_then(|parms| parms.get("Name")) {
                 Some(Object::Name(name)) => name.clone(),
+                Some(name) if self.crypt.is_some() && !name.is_null() => {
+                    return Err(parse_error(note!(
+                        "the /Name of a /Crypt filter is no name"
+                    )));
+                }
                 _ => "Identity".into(),
             });
         }
@@ -718,7 +749,9 @@ impl<'a> Document<'a> {
         let root = self.trailer.get("Root").cloned().unwrap_or(Object::Null);
         match self.resolve(&root)? {
             Object::Dict(dict) => Ok(dict),
-            _ => Err(parse_error("the document catalog is not a dictionary")),
+            _ => Err(parse_error(note!(
+                "the document catalog is not a dictionary"
+            ))),
         }
     }
 
@@ -734,16 +767,20 @@ impl<'a> Document<'a> {
     /// Returns the pages in order. A cycle in the page tree is an error.
     pub(crate) fn pages(&mut self) -> Result<Vec<Page>> {
         let mut pages = Vec::new();
-        self.walk_pages(|document, node, dict| {
+        let left = self.tokens_left;
+        let cap = left.min(MAX_PAGE_TREE_TOKENS);
+        self.tokens_left = cap;
+        let walked = self.walk_pages(&mut |document, node, dict| {
             pages.push(document.page_of(&node, dict)?);
             Ok(())
-        })?;
-        Ok(pages)
+        });
+        self.tokens_left += left - cap;
+        walked.map(|()| pages)
     }
 
     pub(crate) fn page_nodes(&mut self) -> Result<Vec<PageNode>> {
         let mut nodes = Vec::new();
-        self.walk_pages(|document, node, _| {
+        self.walk_pages(&mut |document, node, _| {
             nodes.push(node);
             document.trim_cache();
             Ok(())
@@ -753,7 +790,7 @@ impl<'a> Document<'a> {
 
     pub(crate) fn page(&mut self, node: &PageNode) -> Result<Page> {
         let Some(dict) = self.resolve(&node.object)?.shared_dict().cloned() else {
-            return Err(parse_error("a page is not a dictionary"));
+            return Err(parse_error(note!("a page is not a dictionary")));
         };
         self.page_of(node, dict)
     }
@@ -761,6 +798,7 @@ impl<'a> Document<'a> {
     pub(crate) fn trim_cache(&mut self) {
         if self.cache.len() > MAX_CACHED_OBJECTS {
             self.cache.clear();
+            self.cached_tokens = 0;
         }
         if self.object_stream_bytes > MAX_CACHED_STREAM_BYTES {
             self.object_streams.clear();
@@ -772,13 +810,12 @@ impl<'a> Document<'a> {
     /// applies before the kids of a node go on the stack. The inherited
     /// attributes are shared objects, so a node with many kids copies
     /// pointers only.
-    fn walk_pages(
-        &mut self,
-        mut leaf: impl FnMut(&mut Self, PageNode, Rc<Dict>) -> Result<()>,
-    ) -> Result<()> {
+    fn walk_pages(&mut self, leaf: &mut PageVisitor<'_, 'a>) -> Result<()> {
         let catalog = self.catalog()?;
         let Some(root) = catalog.get("Pages").cloned() else {
-            return Err(parse_error("the document catalog has no /Pages tree"));
+            return Err(parse_error(note!(
+                "the document catalog has no /Pages tree"
+            )));
         };
         let mut leaves = 0usize;
         let mut visited = HashSet::new();
@@ -790,43 +827,44 @@ impl<'a> Document<'a> {
             self.check_deadline()?;
             nodes += 1;
             if depth > MAX_PAGE_DEPTH {
-                return Err(parse_error(format!(
-                    "the page tree is deeper than {MAX_PAGE_DEPTH} levels"
+                return Err(parse_error(say!(
+                    "the page tree is deeper than {} levels",
+                    MAX_PAGE_DEPTH
                 )));
             }
             let id = node.ref_id();
             if let Some(id) = id
                 && !visited.insert(id)
             {
-                return Err(parse_error("the /Pages tree has a cycle"));
+                return Err(parse_error(note!("the /Pages tree has a cycle")));
             }
             let Some(dict) = self.resolve(&node)?.shared_dict().cloned() else {
                 if depth == 0 {
-                    return Err(parse_error(
-                        "the /Pages root object is missing or not a dictionary",
-                    ));
+                    return Err(parse_error(note!(
+                        "the /Pages root object is missing or not a dictionary"
+                    )));
                 }
                 continue;
             };
-            let kind = dict.get("Type").and_then(Object::as_name);
+            let kind = dict.get_name("Type");
             let kids = dict.get("Kids").cloned();
             if depth == 0 {
                 if kind != Some("Pages") && kind != Some("Page") && kids.is_none() {
-                    return Err(parse_error(
-                        "the /Pages root is not a valid page tree dictionary",
-                    ));
+                    return Err(parse_error(note!(
+                        "the /Pages root is not a valid page tree dictionary"
+                    )));
                 }
                 saw_valid_root = true;
-                declared_count = dict.get("Count").and_then(Object::as_i64).unwrap_or(0);
+                declared_count = dict.get_i64("Count").unwrap_or(0);
             }
             if kind == Some("Pages") || (kind != Some("Page") && kids.is_some()) {
                 let kids = match kids {
                     Some(kids) => self.resolve(&kids)?,
                     None => {
                         if depth == 0 && declared_count > 0 {
-                            return Err(parse_error(
-                                "the /Pages root declares pages but has no /Kids array",
-                            ));
+                            return Err(parse_error(note!(
+                                "the /Pages root declares pages but has no /Kids array"
+                            )));
                         }
                         Object::Null
                     }
@@ -835,12 +873,13 @@ impl<'a> Document<'a> {
                     Some(arr) => arr,
                     None if kids.is_null() => &[],
                     None => {
-                        return Err(parse_error("the /Pages /Kids entry is not an array"));
+                        return Err(parse_error(note!("the /Pages /Kids entry is not an array")));
                     }
                 };
                 if nodes + stack.len() + kids.len() > MAX_PAGE_NODES {
-                    return Err(parse_error(format!(
-                        "the page tree has more than {MAX_PAGE_NODES} nodes"
+                    return Err(parse_error(say!(
+                        "the page tree has more than {} nodes",
+                        MAX_PAGE_NODES
                     )));
                 }
                 let mut inherited = inherited;
@@ -851,8 +890,9 @@ impl<'a> Document<'a> {
                 continue;
             }
             if leaves >= MAX_PAGES {
-                return Err(parse_error(format!(
-                    "the document has more than {MAX_PAGES} pages"
+                return Err(parse_error(say!(
+                    "the document has more than {} pages",
+                    MAX_PAGES
                 )));
             }
             leaves += 1;
@@ -866,7 +906,7 @@ impl<'a> Document<'a> {
             )?;
         }
         if !saw_valid_root {
-            return Err(parse_error("the /Pages tree is missing or invalid"));
+            return Err(parse_error(note!("the /Pages tree is missing or invalid")));
         }
         Ok(())
     }

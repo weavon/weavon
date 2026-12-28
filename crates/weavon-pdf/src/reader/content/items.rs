@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use weavon_pages::{
-    Color, Fill, FillRule, Glyph, GlyphRun, PageImage, PageItem, PathOp, Point, Rect, Stroke,
-    TextRenderMode, Transform2D, VectorPath, WritingDirection,
+    Color, Fill, FillRule, Glyph, GlyphRun, MarkedContentSpan, PageImage, PageItem, PathOp, Point,
+    Rect, Stroke, TextRenderMode, Transform2D, VectorPath, WritingDirection,
 };
 
 use super::*;
@@ -50,6 +50,17 @@ pub(super) struct Geometry {
     bytes_left: usize,
     clip_pending: bool,
     pub(super) items: Vec<PageItem>,
+    pub(super) preflight: bool,
+    pub(super) substitutes: Vec<usize>,
+    artifact_start: Option<usize>,
+    artifacts: Vec<MarkedContentSpan>,
+}
+
+#[derive(Default)]
+pub(crate) struct PageGeometry {
+    pub(crate) items: Vec<PageItem>,
+    pub(crate) substitutes: Vec<usize>,
+    pub(crate) artifacts: Vec<MarkedContentSpan>,
 }
 
 impl Geometry {
@@ -60,6 +71,35 @@ impl Geometry {
             bytes_left: MAX_PAGE_ITEM_BYTES.min(max_output),
             clip_pending: false,
             items: Vec::new(),
+            preflight: false,
+            substitutes: Vec::new(),
+            artifact_start: None,
+            artifacts: Vec::new(),
+        }
+    }
+
+    pub(super) fn begin_artifact(&mut self) {
+        self.artifact_start.get_or_insert(self.items.len());
+    }
+
+    pub(super) fn end_artifact(&mut self) {
+        let Some(start) = self.artifact_start.take() else {
+            return;
+        };
+        if let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(self.items.len()))
+            && start < end
+        {
+            self.artifacts
+                .push(MarkedContentSpan::new("Artifact", start..end));
+        }
+    }
+
+    pub(super) fn finish(mut self) -> PageGeometry {
+        self.end_artifact();
+        PageGeometry {
+            items: self.items,
+            substitutes: self.substitutes,
+            artifacts: self.artifacts,
         }
     }
 
@@ -93,7 +133,7 @@ struct Tint {
 
 impl ColorSpace {
     fn named(family: &str) -> Self {
-        match family {
+        weavon_ast::match_name! { family,
             "DeviceGray" | "CalGray" => Self::Gray,
             "DeviceRGB" | "CalRGB" => Self::Rgb,
             "DeviceCMYK" => Self::Cmyk,
@@ -846,6 +886,12 @@ impl Interpreter<'_, '_> {
         run.transform = transform;
         run.mcid = mcid_of(self.mcid());
         run.clipped_out = !self.is_visible(bbox);
+        if font.needs_substitute
+            && let Some(geometry) = &mut self.geometry
+            && geometry.preflight
+        {
+            geometry.substitutes.push(geometry.items.len());
+        }
         self.push_item(PageItem::GlyphRun(run));
     }
 }

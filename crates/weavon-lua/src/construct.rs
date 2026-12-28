@@ -9,14 +9,15 @@ use weavon_ast::{
     Attr, Cell, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
 
-use crate::object::{Node, new_object};
+use crate::object::Node;
 use crate::peek::{Cx, LuaText, Peek, PeekError, all_choices, is_none_or_nil, none, retrieving};
 use crate::push;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation,
     SCitationData, SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData,
-    STable, STableBody, STableBodyData, STableFoot, STableHead, STableSectionData,
+    STable, STableBody, STableBodyData, STableSection, STableSectionData,
 };
+use crate::typed::new_object;
 
 /// The arguments of one call of a function of the `pandoc` module.
 pub(crate) struct Call<'a> {
@@ -141,40 +142,40 @@ impl Call<'_> {
 
 fn inline(call: &Call, kind: SInlineKind) -> Peek<Value> {
     let inline = SInline::new(call.cx, kind)?;
-    Ok(new_object(call.cx.lua, Node::Inline(inline))?)
+    new_object(call.cx.lua, Node::Inline(inline))
 }
 
 fn block(call: &Call, kind: SBlockKind) -> Peek<Value> {
     let block = SBlock::new(call.cx, kind)?;
-    Ok(new_object(call.cx.lua, Node::Block(block))?)
+    new_object(call.cx.lua, Node::Block(block))
 }
 
 fn object(call: &Call, node: Node) -> Peek<Value> {
-    Ok(new_object(call.cx.lua, node)?)
+    new_object(call.cx.lua, node)
 }
 
 /// Runs the constructor `call.name`.
 pub(crate) fn construct(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let lua = cx.lua;
-    match call.name {
+    weavon_ast::match_name! { call.name,
         "Cite" => {
             let content = call.sinlines(0, "content")?;
             let citations = call.required(1, "citations", |v| cx.list(v, |c| cx.scitation(c)))?;
             inline(call, SInlineKind::Cite(citations, content))
-        }
+        },
         "Code" => {
             let text = call.text(0, "code")?;
             inline(call, SInlineKind::Code(call.attr(1)?, text))
-        }
+        },
         "Emph" => inline(call, SInlineKind::Emph(call.sinlines(0, "content")?)),
-        "Image" => build_image(call),
+        "Image" => build_target(call, "caption", "src", SInlineKind::Image),
         "LineBreak" => inline(call, SInlineKind::LineBreak),
-        "Link" => build_link(call),
+        "Link" => build_target(call, "content", "target", SInlineKind::Link),
         "Math" => {
             let math_type = call.required(0, "mathtype", |v| cx.math_type(v))?;
             inline(call, SInlineKind::Math(math_type, call.text(1, "text")?))
-        }
+        },
         "Note" => inline(call, SInlineKind::Note(call.sblocks(0, "content")?)),
         "Quoted" => {
             let quote_type = call.required(0, "quotetype", |v| cx.quote_type(v))?;
@@ -182,18 +183,18 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
                 call,
                 SInlineKind::Quoted(quote_type, call.sinlines(1, "content")?),
             )
-        }
+        },
         "RawInline" => {
             let format = call.required(0, "format", |v| cx.format(v))?;
             inline(call, SInlineKind::RawInline(format, call.text(1, "text")?))
-        }
+        },
         "SmallCaps" => inline(call, SInlineKind::SmallCaps(call.sinlines(0, "content")?)),
         "SoftBreak" => inline(call, SInlineKind::SoftBreak),
         "Space" => inline(call, SInlineKind::Space),
         "Span" => {
             let content = call.sinlines(0, "content")?;
             inline(call, SInlineKind::Span(call.attr(1)?, content))
-        }
+        },
         "Str" => inline(call, SInlineKind::Str(call.text(0, "text")?)),
         "Strikeout" => inline(call, SInlineKind::Strikeout(call.sinlines(0, "content")?)),
         "Strong" => inline(call, SInlineKind::Strong(call.sinlines(0, "content")?)),
@@ -208,40 +209,40 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
         "BulletList" => {
             let items = call.required(0, "items", |v| cx.sitems_fuzzy(v))?;
             block(call, SBlockKind::BulletList(items))
-        }
+        },
         "CodeBlock" => {
             let text = call.text(0, "text")?;
             block(call, SBlockKind::CodeBlock(call.attr(1)?, text))
-        }
+        },
         "DefinitionList" => build_definition_list(call),
         "Div" => {
             let content = call.sblocks(0, "content")?;
             block(call, SBlockKind::Div(call.attr(1)?, content))
-        }
+        },
         "Figure" => build_figure(call),
         "Header" => {
             let level = call.integral(0, "level")?;
             let content = call.sinlines(1, "content")?;
             block(call, SBlockKind::Header(level, call.attr(2)?, content))
-        }
+        },
         "HorizontalRule" => block(call, SBlockKind::HorizontalRule),
         "LineBlock" => {
             let lines = call.required(0, "content", |v| cx.list(v, |l| cx.sinlines_fuzzy(l)))?;
             block(call, SBlockKind::LineBlock(lines))
-        }
+        },
         "OrderedList" => {
             let items = call.required(0, "items", |v| cx.sitems_fuzzy(v))?;
             let attributes = call
                 .optional(1, "listAttributes", |v| cx.list_attributes(v))?
                 .unwrap_or_default();
             block(call, SBlockKind::OrderedList(attributes, items))
-        }
+        },
         "Para" => block(call, SBlockKind::Para(call.sinlines(0, "content")?)),
         "Plain" => block(call, SBlockKind::Plain(call.sinlines(0, "content")?)),
         "RawBlock" => {
             let format = call.required(0, "format", |v| cx.format(v))?;
             block(call, SBlockKind::RawBlock(format, call.text(1, "text")?))
-        }
+        },
         "Table" => build_table(call),
         "Blocks" => Ok(push::sblocks(
             lua,
@@ -251,11 +252,11 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
             let attr =
                 cx.attr_arguments(&call.argument(0), &call.argument(1), &call.argument(2))?;
             object(call, Node::Attr(SAttr::new(cx, attr)?))
-        }
+        },
         "AttributeList" => {
             let pairs = call.required(0, "attribs", |v| cx.attribute_list(v))?;
             object(call, Node::AttributeList(SAttributeList::new(cx, pairs)?))
-        }
+        },
         "Caption" => build_caption(call),
         "Cell" => build_cell(call),
         "Citation" => build_citation(call),
@@ -263,25 +264,25 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
         "Meta" => {
             let meta = call.required(0, "meta", |v| cx.smeta(v))?;
             Ok(push::smeta(lua, &meta)?)
-        }
+        },
         "MetaBlocks" => {
             let content = call.sblocks(0, "content")?;
             Ok(push::smeta_value(lua, &SMetaValue::MetaBlocks(content))?)
-        }
+        },
         "MetaBool" => {
             let argument = call.argument(0);
             let falsy = is_none_or_nil(&argument) || argument == Value::Boolean(false);
             Ok(Value::Boolean(!falsy))
-        }
+        },
         "MetaInlines" => {
             let content = call.sinlines(0, "inlines")?;
             Ok(push::smeta_value(lua, &SMetaValue::MetaInlines(content))?)
-        }
+        },
         "MetaList" => {
             let items =
                 call.required(0, "values", |v| cx.list(v, |item| cx.smeta_value(item, 1)))?;
             Ok(push::smeta_value(lua, &SMetaValue::MetaList(items))?)
-        }
+        },
         "MetaMap" => {
             let map = call.required(0, "key_value_map", |v| {
                 // `cx.smeta` adds the context of the type `Meta`, which
@@ -289,45 +290,31 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
                 cx.smeta(v).map_err(PeekError::pop_context)
             })?;
             Ok(push::smeta_value(lua, &SMetaValue::MetaMap(map.0))?)
-        }
+        },
         "MetaString" => Ok(push::text(lua, &call.text(0, "s")?)?),
         "Pandoc" => build_pandoc(call),
         "Row" => build_row(call),
         "TableBody" => build_table_body(call),
         "TableFoot" => build_table_foot(call),
         "TableHead" => build_table_head(call),
-        other => Err(PeekError::throw(format!(
-            "pandoc.{other} is not a constructor of Weavon"
+        other => Err(PeekError::throw(weavon_ast::join_text!(
+            "pandoc.",
+            other,
+            " is not a constructor of Weavon"
         ))),
     }
 }
 
-fn build_image(call: &Call) -> Peek<Value> {
-    let cx = call.cx;
-    let caption = call.sinlines(0, "caption")?;
-    let src = call.text(1, "src")?;
-    let title = call
-        .optional(2, "title", |v| cx.text(v))?
-        .unwrap_or_default();
-    let attr = call.attr(3)?;
-    inline(
-        call,
-        SInlineKind::Image(attr, caption, Target::new(src, title)),
-    )
-}
-
-fn build_link(call: &Call) -> Peek<Value> {
-    let cx = call.cx;
-    let content = call.sinlines(0, "content")?;
-    let target = call.text(1, "target")?;
-    let title = call
-        .optional(2, "title", |v| cx.text(v))?
-        .unwrap_or_default();
-    let attr = call.attr(3)?;
-    inline(
-        call,
-        SInlineKind::Link(attr, content, Target::new(target, title)),
-    )
+fn build_target(
+    call: &Call,
+    body: &str,
+    destination: &str,
+    kind: fn(Attr, Vec<SInline>, Target) -> SInlineKind,
+) -> Peek<Value> {
+    let content = call.sinlines(0, body)?;
+    let url = call.text(1, destination)?;
+    let title = call.opt_text(2, "title")?.unwrap_or_default();
+    inline(call, kind(call.attr(3)?, content, Target::new(url, title)))
 }
 
 fn build_definition_list(call: &Call) -> Peek<Value> {
@@ -501,7 +488,7 @@ fn build_table_body(call: &Call) -> Peek<Value> {
 fn build_table_foot(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let rows = call.srows(0, "rows")?;
-    let foot = STableFoot::new(
+    let foot = STableSection::new(
         cx,
         STableSectionData {
             attr: call.attr(1)?,
@@ -514,7 +501,7 @@ fn build_table_foot(call: &Call) -> Peek<Value> {
 fn build_table_head(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let rows = call.srows(0, "rows")?;
-    let head = STableHead::new(
+    let head = STableSection::new(
         cx,
         STableSectionData {
             attr: call.attr(1)?,
@@ -541,17 +528,18 @@ pub(crate) fn version(cx: &Cx, value: &Value) -> Peek<Vec<i64>> {
     let read = || match value {
         Value::String(text) => {
             let text = text.text();
-            parse(&text)
-                .ok_or_else(|| PeekError::failure(format!("could not parse as Version: {text}")))
+            parse(&text).ok_or_else(|| {
+                PeekError::failure(weavon_ast::join_text!("could not parse as Version: ", text))
+            })
         }
         Value::Integer(number) => Ok(vec![*number]),
         Value::Number(_) => cx.integral(value).map(|number| vec![number]),
         Value::Table(_) => cx.list(value, |item| cx.integral(item)),
         Value::UserData(_) => match cx.object("Version", value)? {
             Node::Version(parts) => Ok(parts.get().to_vec()),
-            _ => Err(crate::peek::mismatch("Version", value)),
+            _ => Err(crate::peek::mismatch(cx.lua, "Version", value)),
         },
-        _ => Err(crate::peek::mismatch("Version", value)),
+        _ => Err(PeekError::failure("could not peek Version")),
     };
     retrieving("Version", read())
 }

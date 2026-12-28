@@ -7,10 +7,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_facts  # noqa: E402
+import site_data  # noqa: E402
 
 ORACLE = "3.14"
 OLD = "3.13"
 OTHER = "3.10"
+NEXT = "3.15"
 
 
 def allowlist(*pairs: tuple[str, str]) -> dict[tuple[str, str], check_facts.AllowlistEntry]:
@@ -32,6 +34,38 @@ class AllowlistOracleVersionTests(unittest.TestCase):
             (f"If you compare output with Pandoc {OTHER} or older, add", f"historical Pandoc {OTHER} legacy math flag example"),
         )
         self.assertEqual(check_facts.check_allowlist_oracle_versions(entries, ORACLE), [])
+
+
+class HelpVersionRewriteTests(unittest.TestCase):
+    def test_a_rewrite_changes_the_oracle_version_and_keeps_each_alias(self) -> None:
+        text = f"Same output as Pandoc {ORACLE}. The names pandoc-{ORACLE} and pandoc-{OLD} stay.\n"
+        self.assertEqual(
+            check_facts._rewrite_help_pandoc_versions(text, NEXT),
+            f"Same output as Pandoc {NEXT}. The names pandoc-{ORACLE} and pandoc-{OLD} stay.\n",
+        )
+
+
+class TestSuiteResultScopeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tokens = check_facts.build_fact_tokens(site_data._REPO)
+        self.result = self.tokens["pandoc_testsuite_of"].value
+
+    def unscoped_lines(self, text: str) -> list[int]:
+        return [f.line for f in check_facts._scope_findings("CHANGELOG.md", text, self.tokens)]
+
+    def test_a_released_section_keeps_its_result_without_the_tree_count(self) -> None:
+        text = (
+            "# Changelog\n\n## [Unreleased]\n\n- Fix a reader.\n\n"
+            f"## [0.1.0] - 2026-12-01\n\n- {self.result} tests pass.\n"
+        )
+        self.assertEqual(self.unscoped_lines(text), [])
+
+    def test_the_unreleased_section_states_the_tree_count_with_the_result(self) -> None:
+        text = (
+            f"# Changelog\n\n## [Unreleased]\n\n- {self.result} tests pass.\n\n"
+            "## [0.1.0] - 2026-12-01\n\n- Fix a reader.\n"
+        )
+        self.assertEqual(self.unscoped_lines(text), [5])
 
 
 if __name__ == "__main__":

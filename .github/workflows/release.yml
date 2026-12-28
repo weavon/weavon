@@ -14,7 +14,7 @@ concurrency:
 jobs:
   verify-version:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -39,6 +39,10 @@ jobs:
         with:
           # The pins are PINNED_TOOLS in scripts/gate.py.
           tool: cargo-deny@0.22.1,cargo-audit@0.23.0,cargo-semver-checks@0.52.0
+      - name: Install Poppler for Shield tool tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Run the unified release gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -97,47 +101,10 @@ jobs:
         run: |
           rustup show
           rustup target add "$TARGET"
-      # The workspace `[profile.dist]` sets the size and speed levels of each crate.
-      # tools/measure/dist_build.py prints the size flags of each target, the
-      # same flags as the dist build that the CI size gate measures.
-      # For macOS 12+ on arm64 and macOS 13+ on x86_64 the linker writes chained
-      # fixups, so dyld starts the program faster.
-      # For Linux musl targets, `musl-gcc` compiles the bundled Lua 5.4.8 and
-      # LPeg 1.1.0 C sources against musl headers and links a static ELF binary.
       - name: Build the stripped binary
         shell: bash
         run: |
-          if [[ "$TARGET" == *-unknown-linux-* ]]; then
-            export WEAVON_DIST_LINK=1
-            host="$(rustc -vV | sed -n 's/^host: //p')"
-            gcc_ld="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
-            test -x "$gcc_ld/ld.lld" || { echo "missing bundled lld at $gcc_ld/ld.lld"; exit 1; }
-            lld_flags="-C link-arg=-B$gcc_ld -C link-arg=-fuse-ld=lld"
-          fi
-          if [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            export MACOSX_DEPLOYMENT_TARGET=12.0
-          elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
-            export MACOSX_DEPLOYMENT_TARGET=13.0
-          elif [[ "$TARGET" == x86_64-unknown-linux-gnu || "$TARGET" == aarch64-unknown-linux-gnu ]]; then
-            export RUSTFLAGS="$lld_flags"
-          elif [[ "$TARGET" == x86_64-unknown-linux-musl ]]; then
-            export CC_x86_64_unknown_linux_musl=musl-gcc
-            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
-            export RUSTFLAGS="-C target-feature=+crt-static $lld_flags"
-          elif [[ "$TARGET" == aarch64-unknown-linux-musl ]]; then
-            export CC_aarch64_unknown_linux_musl=musl-gcc
-            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
-            # 16 KiB ELF LOAD alignment also allows direct execution on Android arm64-v8a.
-            # Pass --no-dynamic-linker so bundled ld.lld drops the PT_INTERP header
-            # that musl-gcc.specs injects on non-PIE aarch64 static links.
-            export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,--no-dynamic-linker -C link-arg=-Wl,-z,max-page-size=16384 $lld_flags"
-          fi
-          RUSTFLAGS="${RUSTFLAGS:-} $(python -B tools/measure/dist_build.py rustflags "$TARGET")"
-          if [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
-          cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
+          python -B tools/measure/dist_build.py build --target "$TARGET"
       - name: Build the C ABI shared library
         if: "!endsWith(matrix.target, '-unknown-linux-musl')"
         shell: bash
@@ -146,16 +113,9 @@ jobs:
             export MACOSX_DEPLOYMENT_TARGET=12.0
           elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
-          elif [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
-            export RUSTFLAGS="-C target-feature=+crt-static"
           fi
-          if [[ "$TARGET" == aarch64-* ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          fi
-          if [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python -B tools/measure/dist_build.py library-rustflags --target "$TARGET")"
+          export RUSTFLAGS
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
       # The gate checks the binary and the C ABI library of this target.
       - name: Run the unified release-build gate
@@ -317,13 +277,43 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           test -s notes/release-notes.md || { echo "verified release notes missing"; exit 1; }
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
-          else
+          # gh release create uploads the files to a draft and then publishes it.
+          if ! draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/view-error"); then
+            if ! grep -qE 'release not found|HTTP 404' "$RUNNER_TEMP/view-error"; then
+              cat "$RUNNER_TEMP/view-error" >&2
+              exit 1
+            fi
+            draft=""
+          fi
+          if [[ "$draft" == true ]]; then
+            echo "The release $GITHUB_REF_NAME is a draft. The step makes it again with the checked files."
+            gh release delete "$GITHUB_REF_NAME" --yes
+            draft=""
+          fi
+          if [[ -z "$draft" ]]; then
             flags=()
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then
               flags+=(--prerelease)
             fi
             gh release create "$GITHUB_REF_NAME" artifacts/* --verify-tag \
               --title "$GITHUB_REF_NAME" --notes-file notes/release-notes.md "${flags[@]}"
+            exit 0
+          fi
+          published=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          mkdir -p "$RUNNER_TEMP/published"
+          missing=()
+          for file in artifacts/*; do
+            name="${file##*/}"
+            if ! grep -qxF "$name" <<<"$published"; then
+              missing+=("$file")
+              continue
+            fi
+            gh release download "$GITHUB_REF_NAME" --pattern "$name" --dir "$RUNNER_TEMP/published"
+            if ! cmp -s "$file" "$RUNNER_TEMP/published/$name"; then
+              echo "::error::$name of the published release $GITHUB_REF_NAME differs from the checked file."
+              exit 1
+            fi
+          done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
           fi

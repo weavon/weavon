@@ -4,12 +4,12 @@ use crate::CrateResult as Result;
 impl<'a> Parser<'a> {
     pub(super) fn keyword_expr(&mut self, depth: usize) -> Result<Kind<'a>> {
         let word = self.word();
-        Ok(match word {
+        Ok(weavon_ast::match_name! { word,
             "" => {
                 return Err(crate::BoxError::from(
                     self.fail("Expected a Typst expression."),
                 ));
-            }
+            },
             "let" => return self.let_expr(depth),
             "if" => return self.if_expr(depth),
             "while" => {
@@ -17,22 +17,22 @@ impl<'a> Parser<'a> {
                 let condition = self.expr(depth, 0, true)?;
                 self.whitespace(true)?;
                 Kind::While(Box::new(condition), Box::new(self.branch(depth)?))
-            }
+            },
             "for" => return self.for_expr(depth),
             "context" => {
                 self.whitespace(true)?;
                 self.expr(depth, 0, true)?.kind
-            }
+            },
             "not" => {
                 self.whitespace(true)?;
                 Kind::Unary(word, Box::new(self.expr(depth, 4, true)?))
-            }
+            },
             "set" => return self.set_expr(depth),
             "show" => return self.show_expr(depth),
             "include" => {
                 self.whitespace(true)?;
                 Kind::Include(Box::new(self.expr(depth, 0, true)?))
-            }
+            },
             "import" => return self.import_expr(depth),
             "break" => Kind::Break,
             "continue" => Kind::Continue,
@@ -44,7 +44,7 @@ impl<'a> Parser<'a> {
                     Some(Box::new(self.expr(depth, 0, true)?))
                 };
                 Kind::Return(expr)
-            }
+            },
             _ => Kind::Name(word),
         })
     }
@@ -133,26 +133,52 @@ impl<'a> Parser<'a> {
         self.whitespace(true)?;
         let source = self.expr(depth, 0, true)?;
         self.whitespace(false)?;
+        let alias = self.import_alias()?;
         let mut names = Vec::new();
         if self.take(":") {
             self.whitespace(true)?;
+            let group = self.take("(");
+            self.whitespace(group)?;
             if self.take("*") {
-                names.push("*");
+                names.push((Vec::new(), "*"));
             } else {
                 loop {
                     let name = self.word();
                     if name.is_empty() {
-                        return Err(crate::BoxError::from(self.fail("Expected an import name.")));
+                        break;
                     }
-                    names.push(name);
-                    self.whitespace(false)?;
+                    let mut path = vec![name];
+                    while self.take(".") {
+                        path.push(self.word());
+                    }
+                    self.whitespace(group)?;
+                    let last = path.last().copied().unwrap_or(name);
+                    names.push((path, self.import_alias()?.unwrap_or(last)));
+                    self.whitespace(group)?;
                     if !self.take(",") {
                         break;
                     }
                     self.whitespace(true)?;
                 }
+                if names.is_empty() {
+                    return Err(crate::BoxError::from(self.fail("Expected an import name.")));
+                }
+            }
+            if group {
+                self.whitespace(true)?;
+                self.expect(")")?;
             }
         }
-        Ok(Kind::Import(Box::new(source), names))
+        Ok(Kind::Import(Box::new(source), alias, names))
+    }
+
+    fn import_alias(&mut self) -> Result<Option<&'a str>> {
+        if !self.keyword("as") {
+            return Ok(None);
+        }
+        self.whitespace(false)?;
+        let alias = self.word();
+        self.whitespace(false)?;
+        Ok(Some(alias))
     }
 }

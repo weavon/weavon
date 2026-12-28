@@ -1,0 +1,3 @@
+# Load files have CR LF line ends.
+*.dat binary
+*.opt binary

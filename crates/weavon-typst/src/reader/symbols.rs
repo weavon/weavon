@@ -4,12 +4,16 @@
 
 use std::sync::OnceLock;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Finds a symbol by its Typst path.
 pub(super) fn lookup(path: &str) -> Option<&'static str> {
     let mut parts = path.splitn(3, '.');
     let module = parts.next()?;
     let name = parts.next()?;
+    if module == "sym" && name == "chevron" {
+        return lookup(&path.replacen("chevron", "angle", 1));
+    }
     let table = table();
     let Some(modifiers) = parts.next() else {
         return table.exact(path);
@@ -34,15 +38,29 @@ pub(super) fn lookup(path: &str) -> Option<&'static str> {
     table.resolve_modifiers(module, name, &requested)
 }
 
+/// The TeX of a character when the TeX is not the character itself. The flag is
+/// `true` for a character that has a space on each side.
+pub(super) fn character(c: char) -> Option<(&'static str, bool)> {
+    let lines = &table().characters;
+    let index = lines.binary_search_by(|line| line.chars().next().cmp(&Some(c)));
+    let tex = lines.get(index.ok()?)?.strip_prefix(c)?;
+    Some(match tex.strip_prefix(' ') {
+        Some(tex) => (tex, true),
+        None => (tex, false),
+    })
+}
+
 /// Start and end byte offsets in the packed text.
 type Span = (u16, u16);
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.zlib"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.lzma"));
 
 #[derive(Default)]
 struct Table {
     text: String,
     rows: Vec<(Span, Span)>,
+    /// The lines of `data/characters.txt`, in the order of the characters.
+    characters: Vec<String>,
 }
 
 fn table() -> &'static Table {
@@ -52,7 +70,7 @@ fn table() -> &'static Table {
 
 impl Table {
     fn load() -> Option<Self> {
-        let bytes = weavon_data::inflate_zlib(BLOB).ok()?;
+        let bytes = weavon_data::lzma_decompress_prefix(BLOB, usize::MAX)?;
         let count = usize::from(u16::from_le_bytes(*bytes.first_chunk::<2>()?));
         let mut pos = 2usize;
         let mut text = String::new();
@@ -103,7 +121,13 @@ impl Table {
                 (u16::try_from(val_start).ok()?, u16::try_from(val_end).ok()?),
             ));
         }
-        Some(Self { text, rows })
+        let characters = std::str::from_utf8(bytes.get(pos..)?).ok()?;
+        let characters = characters.lines().map(Into::into).collect();
+        Some(Self {
+            text,
+            rows,
+            characters,
+        })
     }
 
     fn text(&self, (start, end): Span) -> &str {
@@ -126,10 +150,12 @@ impl Table {
         let start = self
             .rows
             .partition_point(|&(row_name, _)| self.text(row_name) < prefix.as_str());
-        let variants_end = self.rows[start..]
+        let variants_end = self
+            .rows
+            .at(start..)
             .partition_point(|&(row_name, _)| self.text(row_name).starts_with(prefix.as_str()))
             + start;
-        let variants = &self.rows[start..variants_end];
+        let variants = self.rows.at(start..variants_end);
         if variants.is_empty() {
             return None;
         }

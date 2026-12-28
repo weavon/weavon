@@ -1,8 +1,16 @@
+use std::cell::RefCell;
+
 use crate::CrateResult as Result;
 use weavon_archive::xml::{
-    self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError,
+    self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError, XmlPos,
 };
+use weavon_ast::SortCold as _;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
+use weavon_core::shared::IntoText as _;
+use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name};
 use weavon_core::shared::{meta_context, stringify_meta};
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WriterOptions};
 use weavon_layout::literal;
@@ -15,29 +23,20 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
     let budget = expansion_budget(input.len(), context.limits.max_input_size);
     xml_budget.limits.max_entity_bytes = xml_budget.limits.max_entity_bytes.min(budget);
     xml_budget.limits.max_dom_bytes = xml_budget.limits.max_dom_bytes.min(budget);
-    let doc = xml_budget
-        .parse(input, XmlOptions::default())
-        .map_err(|error| {
-            error.native_refusal("OPML").unwrap_or_else(|| Error::Xml {
-                file: Default::default(),
-                message: error.format_pandoc(),
-            })
-        })?;
-    let mut meta = Meta::default();
-    let head = doc.root.child_local("head");
-    for (field, tag) in [("title", "title"), ("date", "dateModified")] {
-        let value = head
-            .and_then(|h| h.child_local(tag))
-            .map(XmlElement::all_text)
-            .unwrap_or_default();
-        meta.insert(field, MetaValue::MetaInlines(metadata_text(&value)));
+    let fragment = xml_budget
+        .parse_fragment(input, XmlOptions::default())
+        .map_err(xml_error)?;
+    if !has_plain_tags(input) {
+        check_tags(input)?;
     }
-    let owners = head
-        .and_then(|h| h.child_local("ownerName"))
-        .map(|owner| MetaValue::MetaInlines(metadata_text(&owner.all_text())))
-        .into_iter()
-        .collect();
-    meta.insert("author", MetaValue::MetaList(owners));
+    let mut meta = Meta::default();
+    for (field, value) in [
+        ("date", MetaValue::MetaInlines(Vec::new())),
+        ("author", MetaValue::MetaList(Vec::new())),
+        ("title", MetaValue::MetaInlines(Vec::new())),
+    ] {
+        meta.insert(field, value);
+    }
 
     let Some(Reader::Text(markdown)) = weavon_markdown::reader("markdown") else {
         return Err(crate::BoxError::from(Error::UnknownReader(
@@ -47,15 +46,27 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
     let mut note_options = options.clone();
     note_options.standalone = false;
     let mut blocks = Vec::new();
-    let mut stack = Vec::new();
     let mut remaining = budget;
-    if let Some(body) = doc.root.child_local("body") {
-        stack.extend(body.children.iter().rev().map(|node| (node, 0usize)));
-    }
+    let mut stack: Vec<_> = fragment.nodes.iter().rev().map(|node| (node, 0)).collect();
     while let Some((node, mut depth)) = stack.pop() {
+        context.check_deadline()?;
         let XmlNode::Element(element) = node else {
             continue;
         };
+        let field = weavon_ast::match_name! { element.name.local.as_str(),
+            "title" => Some("title"),
+            "dateModified" => Some("date"),
+            "ownerName" => Some("author"),
+            _ => None,
+        };
+        if let Some(field) = field {
+            let mut value = MetaValue::MetaInlines(metadata_text(&element.text()));
+            if field == "author" {
+                value = MetaValue::MetaList(vec![value]);
+            }
+            meta.insert(field, value);
+            continue;
+        }
         if element.name.local == "outline" {
             depth += 1;
             check_depth(depth, context.limits.max_nesting_depth)?;
@@ -64,13 +75,22 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
             remaining = remaining
                 .checked_sub(text.len().saturating_add(note.len()))
                 .ok_or_else(|| crate::app_err("The outline attributes are too large."))?;
-            let mut label_budget = xml_budget.clone();
-            label_budget.limits.max_depth = label_budget.limits.max_depth.saturating_sub(depth);
-            let mut xs = read_label(
-                text,
-                &label_budget,
-                options.extensions.contains(weavon_core::Extension::Smart),
-            )?;
+            let smart = options.extensions.contains(weavon_core::Extension::Smart);
+            let max_depth = xml_budget.limits.max_depth.saturating_sub(depth);
+            // XML refuses some characters that start with the byte 0xEF.
+            let mut xs = if text
+                .bytes()
+                .any(|byte| byte < b' ' || matches!(byte, b'<' | b'>' | b'&' | 0xef))
+            {
+                let mut label_budget = xml_budget.clone();
+                label_budget.limits.max_depth = max_depth;
+                read_label(text, &label_budget, smart)?
+            } else {
+                let text = XmlNode::Text(weavon_core::shared::text_from(text));
+                let mut xs = label_nodes(&[text], 0, max_depth, smart)?;
+                trim_label(&mut xs);
+                xs
+            };
             if element
                 .attr_unqualified("type")
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("link"))
@@ -99,6 +119,93 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
     Ok(Pandoc { meta, blocks })
 }
 
+fn xml_error(error: XmlParseError) -> Error {
+    error.native_refusal("OPML").unwrap_or_else(|| Error::Xml {
+        file: Default::default(),
+        message: error.format_pandoc(),
+    })
+}
+
+/// Whether each tag has only simple names and no `<` in a value, so that
+/// [`check_tags`] refuses no tag. Other markup gives `false`.
+fn has_plain_tags(input: &str) -> bool {
+    let name_end = |text: &str| {
+        text.bytes()
+            .position(|byte| !(byte.is_ascii_alphanumeric() || b"_-.".contains(&byte)))
+            .filter(|&end| end > 0)
+    };
+    let mut rest = input;
+    while let Some((_, tag)) = rest.split_once('<') {
+        rest = tag;
+        if tag.starts_with('/') {
+            continue;
+        }
+        if tag.starts_with('?') {
+            let Some((_, after)) = tag.split_once("?>") else {
+                return false;
+            };
+            rest = after;
+            continue;
+        }
+        let Some(attributes) = name_end(tag).and_then(|end| tag.get(end..)) else {
+            return false;
+        };
+        rest = attributes.trim_ascii_start();
+        while !rest.starts_with(['>', '/']) {
+            let Some(value) = name_end(rest)
+                .and_then(|end| rest.get(end..))
+                .and_then(|text| text.strip_prefix("=\""))
+                .and_then(|text| text.split_once('"'))
+                .filter(|(value, _)| !value.contains('<'))
+            else {
+                return false;
+            };
+            rest = value.1.trim_ascii_start();
+        }
+    }
+    true
+}
+
+/// Refuses the tags that [`XmlBudget::parse_fragment`] accepts and Pandoc does
+/// not accept.
+fn check_tags(input: &str) -> Result<()> {
+    let mut scanner = Scanner::new(input.as_bytes());
+    let mut start = 0;
+    while let Ok(token) = scanner.read()
+        && token.kind != Kind::Eof
+    {
+        let end = scanner.position();
+        if matches!(token.kind, Kind::Start | Kind::Empty)
+            && let Some(detail) = tag_error(input.at(token.body))
+        {
+            let error = XmlError::Syntax {
+                start: XmlPos::at(input, start),
+                end: XmlPos::at(input, end),
+                detail: detail.into(),
+            };
+            return Err(xml_error(error.into()).into());
+        }
+        start = end;
+    }
+    Ok(())
+}
+
+fn tag_error(tag: &str) -> Option<&'static str> {
+    if tag.contains('<') {
+        return Some("unescaped '<' in attribute");
+    }
+    let (mut name, _) = split_name(tag);
+    let mut attributes = Attributes::new(tag, name.len());
+    loop {
+        if name.contains(['"', '\'', '#', '&', '/', ';', '=', '?', '[', ']'])
+            || name.split(':').nth(2).is_some()
+        {
+            return Some("invalid name in tag");
+        }
+        name = attributes.read().ok()??.name;
+    }
+}
+
 fn metadata_text(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
     for word in text
@@ -111,7 +218,7 @@ fn metadata_text(text: &str) -> Vec<Inline> {
         out.push(Inline::Str(weavon_core::shared::text_from(word)));
     }
     if text.starts_with(inline::markup_space) {
-        out.insert(0, Inline::Space);
+        out.insert_at(0, Inline::Space);
     }
     if text.ends_with(inline::markup_space) && !matches!(out.last(), Some(Inline::Space)) {
         out.push(Inline::Space);
@@ -142,7 +249,7 @@ fn read_label(text: &str, budget: &XmlBudget, smart: bool) -> Result<Vec<Inline>
             let trimmed = text.trim();
             if let Some((tag, closing, token)) = label_tag(trimmed)
                 && token == trimmed
-                && !matches!(tag, "html" | "head" | "body")
+                && !weavon_ast::is_name!(tag, "html" | "head" | "body")
                 && (closing || !matches!(tag, "div" | "p"))
             {
                 vec![Inline::raw_inline(
@@ -160,14 +267,7 @@ fn read_label(text: &str, budget: &XmlBudget, smart: bool) -> Result<Vec<Inline>
         }
         Err(error) => return Err(crate::BoxError::from(Error::App(error.format_pandoc()))),
     };
-    while matches!(xs.last(), Some(Inline::Space | Inline::LineBreak)) {
-        xs.pop();
-    }
-    let start = xs
-        .iter()
-        .take_while(|x| matches!(x, Inline::Space | Inline::LineBreak))
-        .count();
-    xs.drain(..start);
+    trim_label(&mut xs);
     for tag in ["meta", "link"] {
         let closing = weavon_data::concat3("</", tag, ">");
         let text = text.trim_end();
@@ -185,6 +285,15 @@ fn read_label(text: &str, budget: &XmlBudget, smart: bool) -> Result<Vec<Inline>
     Ok(xs)
 }
 
+fn trim_label(xs: &mut Vec<Inline>) {
+    let space = |x: &Inline| matches!(x, Inline::Space | Inline::LineBreak);
+    while xs.last().is_some_and(space) {
+        xs.pop();
+    }
+    let start = xs.iter().take_while(|x| space(x)).count();
+    xs.drain(..start);
+}
+
 fn close_void_tags(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -194,7 +303,7 @@ fn close_void_tags(text: &str) -> String {
         let name_end = rest
             .find(|c: char| !c.is_ascii_alphanumeric())
             .unwrap_or(rest.len());
-        if matches!(
+        if weavon_ast::is_name!(
             weavon_core::shared::str_to(rest, name_end)
                 .to_ascii_lowercase()
                 .as_str(),
@@ -266,13 +375,14 @@ fn recover_label(mut text: &str, budget: &XmlBudget) -> Result<Vec<XmlNode>> {
                         XmlNode::Text(_) => None,
                     })
                     .unwrap_or(element);
-                if token.ends_with("/>") || matches!(tag.as_str(), "br" | "img" | "hr") {
+                if token.ends_with("/>") || weavon_ast::is_name!(tag.as_str(), "br" | "img" | "hr")
+                {
                     content.push(XmlNode::Element(element));
                 } else {
                     check_depth(open.len() + 1, budget.limits.max_depth)?;
                     open.push(element);
                 }
-            } else if !matches!(tag.as_str(), "html" | "head" | "body" | "div" | "p") {
+            } else if !weavon_ast::is_name!(tag.as_str(), "html" | "head" | "body" | "div" | "p") {
                 // An empty element name marks raw HTML for label_nodes.
                 content.push(XmlNode::Element(XmlElement {
                     name: QName {
@@ -391,7 +501,7 @@ fn label_text(text: &str, smart: bool, limit: usize) -> Result<Vec<Inline>> {
     }
     .parse(&adjusted, 0)?;
     if text.starts_with(inline::markup_space) {
-        xs.insert(0, Inline::Space);
+        xs.insert_at(0, Inline::Space);
     }
     if text.ends_with(inline::markup_space) && !matches!(xs.last(), Some(Inline::Space)) {
         xs.push(Inline::Space);
@@ -541,39 +651,53 @@ pub(crate) fn write(
     let mut output = String::new();
     let mut stack = Vec::new();
     let mut blocks = doc.blocks.iter().collect::<Vec<_>>();
-    let mut heading_divs: Vec<*const Block> = Vec::new();
+    let mut heading_divs = Vec::new();
     let mut scan = vec![(None, &doc.blocks[..])];
-    let mut parents = Vec::new();
+    let mut parents: Vec<(Option<usize>, usize, bool)> = Vec::new();
     while let Some((parent, children)) = scan.pop() {
         for block in children {
             match block {
                 Block::Div(b) => {
                     let (_, contents) = &**b;
                     let id = parents.len();
-                    parents.push((parent, std::ptr::from_ref(block)));
+                    parents.push((parent, std::ptr::from_ref(block) as usize, false));
                     scan.push((Some(id), contents));
                 }
                 Block::Header(..) => {
                     let mut current = parent;
                     while let Some(index) = current {
-                        let (parent, ptr) = parents[index];
-                        if heading_divs.contains(&ptr) {
+                        let (parent, ptr, seen) = parents.at_mut(index);
+                        if *seen {
                             break;
                         }
-                        heading_divs.push(ptr);
-                        current = parent;
+                        *seen = true;
+                        heading_divs.push(*ptr);
+                        current = *parent;
                     }
                 }
                 _ => {}
             }
         }
     }
+    heading_divs.sort_cold();
     blocks.reverse();
+    let mut label_options = options.clone();
+    label_options.template = None;
+    label_options.wrap_text = weavon_core::WrapOption::WrapNone;
+    let mut note_options = label_options.clone();
+    note_options.wrap_text = options.wrap_text;
+    note_options.extensions = weavon_core::default_extensions("markdown");
+    note_options.table_of_contents = false;
+    let options_of = [&label_options, &note_options];
     let mut heading = None;
     let mut note = Vec::new();
     while let Some(block) = blocks.pop() {
         match block {
-            Block::Div(b) if heading_divs.contains(&std::ptr::from_ref(block)) => {
+            Block::Div(b)
+                if heading_divs
+                    .binary_search(&(std::ptr::from_ref(block) as usize))
+                    .is_ok() =>
+            {
                 let (_, children) = &**b;
                 blocks.extend(children.iter().rev())
             }
@@ -585,7 +709,7 @@ pub(crate) fn write(
                         stack.len() - 1,
                         label,
                         std::mem::take(&mut note),
-                        options,
+                        options_of,
                         context,
                     )?;
                 }
@@ -607,7 +731,14 @@ pub(crate) fn write(
         }
     }
     if let Some(label) = heading {
-        open_outline(&mut output, stack.len() - 1, label, note, options, context)?;
+        open_outline(
+            &mut output,
+            stack.len() - 1,
+            label,
+            note,
+            options_of,
+            context,
+        )?;
     }
     while stack.pop().is_some() {
         close_outline(&mut output, stack.len());
@@ -621,38 +752,47 @@ pub(crate) fn write(
     let Some(template) = &options.template else {
         return Ok(weavon_core::shared::text_owned(output));
     };
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> puts the metadata text in the template as it is, so
-    // `title: R&D` gives XML that is not well-formed. Native mode escapes it.
-    let native = options.native_features;
-    let text = |plain: weavon_ast::Text| {
-        if native {
-            let mut escaped = String::with_capacity(plain.len());
-            xml::escape_xml_text(&plain, &mut escaped);
-            literal(escaped)
-        } else {
-            literal(plain)
-        }
+    let Some(markdown) = weavon_markdown_writer::writer("markdown") else {
+        return Err(crate::BoxError::from(Error::UnknownWriter(
+            weavon_core::shared::text_from("markdown"),
+        )));
+    };
+    let max_depth = context.limits.max_nesting_depth;
+    let shared = RefCell::new(&mut *context);
+    let render_meta = |blocks: Vec<Block>| -> weavon_core::Result<weavon_layout::Doc> {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks,
+        };
+        let bytes = markdown
+            .write(&doc, &note_options, &mut shared.write_ref())?
+            .into_bytes();
+        let text = String::from_utf8(bytes)
+            .map_err(|_| crate::app_err("The metadata is not valid UTF-8."))?;
+        let trimmed = text.trim_end_matches('\n');
+        let mut escaped = String::with_capacity(trimmed.len());
+        xml::escape_xml_text_quot(trimmed, &mut escaped);
+        Ok(literal(escaped))
     };
     let mut vars = meta_context::meta_to_context(
         &doc.meta,
         &options.variables,
-        context.limits.max_nesting_depth,
-        &mut |blocks| Ok(text(weavon_core::shared::stringify_blocks(blocks))),
-        &mut |xs| Ok(text(weavon_core::shared::stringify(xs))),
+        max_depth,
+        &mut |blocks| render_meta(blocks.to_vec()),
+        &mut |xs| render_meta(vec![Block::Plain(xs.to_vec())]),
     )?;
-    let date = doc
-        .meta
-        .get("date")
-        .and_then(|date| meta_context::normalize_date(&stringify_meta(date)))
-        .and_then(|date| opml_date(&date))
-        .unwrap_or_default();
-    vars.insert("date", Val::text(date));
-    vars.insert("body", Val::text(output));
-    let output = context.render_template_limited(template, &vars, None, budget, budget)?;
-    (output
+    if options.variables.get("date").is_none() {
+        let date = doc
+            .meta
+            .get("date")
+            .and_then(|date| meta_context::normalize_date(&stringify_meta(date)))
+            .and_then(|date| opml_date(&date))
+            .unwrap_or_default();
+        vars.insert("date", Val::text(date));
+    }
+    crate::write::render_template(context, template, &mut vars, output, budget)?
         .map(weavon_ast::Text::from)
-        .ok_or_else(|| crate::app_err("The outline output is too large.")))
-    .map_err(Into::into)
+        .ok_or_else(|| crate::app_err("The outline output is too large.").into())
 }
 
 fn open_outline(
@@ -660,18 +800,16 @@ fn open_outline(
     depth: usize,
     label: &[Inline],
     note: Vec<&Block>,
-    options: &WriterOptions,
+    [label_options, note_options]: [&WriterOptions; 2],
     context: &mut Context,
 ) -> Result<()> {
-    let mut fragment = options.clone();
-    fragment.template = None;
-    fragment.wrap_text = weavon_core::WrapOption::WrapNone;
-    let label = weavon_html::render_blocks(&[Block::Plain(label.to_vec())], &fragment, context)?;
     indent(output, depth);
     output.push_str("<outline text=\"");
-    let mut escaped = String::new();
-    xml::escape_xml_attr(label.trim(), &mut escaped);
-    output.push_str(&escaped.replace('\n', "&#10;"));
+    if !push_plain_label(output, label) {
+        let plain = Block::Plain(label.to_vec());
+        let label = weavon_html::render_blocks(&[plain], label_options, context)?;
+        push_attribute(output, label.trim());
+    }
     output.push('"');
     if !note.is_empty() {
         let Some(markdown) = weavon_markdown_writer::writer("markdown") else {
@@ -679,25 +817,64 @@ fn open_outline(
                 weavon_core::shared::text_from("markdown"),
             )));
         };
-        fragment.wrap_text = options.wrap_text;
-        fragment.extensions = weavon_core::default_extensions("markdown");
-        fragment.table_of_contents = false;
         let doc = Pandoc {
             meta: Meta::default(),
             blocks: note.into_iter().cloned().collect(),
         };
-        let note = String::from_utf8(markdown.write(&doc, &fragment, context)?.into_bytes())
+        let note = String::from_utf8(markdown.write(&doc, note_options, context)?.into_bytes())
             .map_err(|_| crate::app_err("The note is not valid UTF-8."))?;
         if !note.trim().is_empty() {
             output.push_str(" _note=\"");
-            let mut escaped = String::new();
-            xml::escape_xml_attr(note.trim_matches('\n'), &mut escaped);
-            output.push_str(&escaped.replace('\n', "&#10;"));
+            push_attribute(output, note.trim_matches('\n'));
             output.push('"');
         }
     }
     output.push_str(">\n");
     Ok(())
+}
+
+/// Writes a label of words that HTML writes as they are. Returns `false` and
+/// writes nothing for a label with other content.
+fn push_plain_label(output: &mut String, label: &[Inline]) -> bool {
+    let start = output.len();
+    let plain = label.iter().all(|x| match x {
+        Inline::Str(text) => {
+            output.push_str(text);
+            text.bytes()
+                .all(|byte| matches!(byte, b'!'..=b'~') && !b"&<>\"'".contains(&byte))
+        }
+        Inline::Space => {
+            if output.len() > start {
+                output.push(' ');
+            }
+            true
+        }
+        _ => false,
+    });
+    let end = if plain {
+        output.trim_ascii_end().len().max(start)
+    } else {
+        start
+    };
+    output.truncate_at(end);
+    plain
+}
+
+fn push_attribute(output: &mut String, value: &str) {
+    let mut rest = value;
+    while let Some(at) = rest
+        .bytes()
+        .position(|byte| !matches!(byte, b' '..=b'~') || b"&<>\"".contains(&byte))
+    {
+        output.push_str(rest.at(..at));
+        let end = at + rest.at(at..).chars().next().map_or(1, char::len_utf8);
+        match rest.at(at..end) {
+            "\n" => output.push_str("&#10;"),
+            text => xml::escape_xml_attr(text, output),
+        }
+        rest = rest.at(end..);
+    }
+    output.push_str(rest);
 }
 
 fn indent(output: &mut String, depth: usize) {
@@ -724,11 +901,31 @@ fn opml_date(date: &str) -> Option<String> {
         (adjusted + adjusted / 4 - adjusted / 100 + adjusted / 400 + offset.get(index)? + day)
             .rem_euclid(7);
     let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    Some(format!(
-        "{}, {day:02} {} {year:04} 00:00:00 UTC",
+    let day = zero_pad(day, 2);
+    let year = zero_pad(year, 4);
+    Some(weavon_data::concat_slices(&[
         weekdays.get(weekday as usize)?,
-        months.get(index)?
-    ))
+        ", ",
+        &day,
+        " ",
+        months.get(index)?,
+        " ",
+        &year,
+        " 00:00:00 UTC",
+    ]))
+}
+
+fn zero_pad(value: i64, width: usize) -> String {
+    let raw = weavon_data::i64_str(value);
+    let pad = width.saturating_sub(raw.len());
+    if pad == 0 {
+        return raw;
+    }
+    if let Some(digits) = raw.strip_prefix('-') {
+        weavon_data::concat3("-", &"0".repeat(pad), digits)
+    } else {
+        weavon_data::concat2(&"0".repeat(pad), &raw)
+    }
 }
 
 fn label_tags(element: &XmlElement) -> (String, Option<String>) {
@@ -741,7 +938,7 @@ fn label_tags(element: &XmlElement) -> (String, Option<String>) {
         opening.push('"');
     }
     opening.push('>');
-    let closing = (!matches!(
+    let closing = (!weavon_ast::is_name!(
         element.name.local.as_str(),
         "meta" | "link" | "hr" | "input"
     ))
@@ -755,7 +952,7 @@ fn label_attributes(element: &XmlElement, consumed: &[&str]) -> Attr {
             .attr_local("id")
             .or_else(|| element.attr_local("name"))
             .unwrap_or("")
-            .into(),
+            .into_text(),
         ..Attr::default()
     };
     for (name, value) in &element.attrs {

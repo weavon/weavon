@@ -1,22 +1,3 @@
-Inline|attr caption citations content format mathtype quotetype src target title text|tag|t=tag c=content @A|clone walk
-Block|attr bodies caption colspecs content foot format head level listAttributes text|tag|t=tag c=content @A start=listAttributes.start style=listAttributes.style delimiter=listAttributes.delimiter|clone show walk
-Pandoc|blocks meta|||clone normalize walk
-Attr|identifier classes attributes|tag|t=tag|clone
-Citation|id mode prefix suffix note_num hash|||clone
-ListAttributes|start style delimiter|||clone
-Cell|attr alignment row_span col_span contents||content=contents @A|walk
-Row|attr cells||@A|clone walk
-TableHead|attr rows||@A|clone
-TableFoot|attr rows||@A|clone
-TableBody|attr row_head_columns head body||@A|clone
-Caption|short long|||clone
----
-Cite Code Emph Image LineBreak Link Math Note Quoted RawInline SmallCaps SoftBreak Space Span Str Strikeout Strong Subscript Superscript Underline Inlines BlockQuote BulletList CodeBlock DefinitionList Div Figure Header HorizontalRule LineBlock OrderedList Para Plain RawBlock Table Blocks Attr AttributeList Caption Cell Citation ListAttributes Meta MetaBlocks MetaBool MetaInlines MetaList MetaMap MetaString Pandoc Row TableBody TableFoot TableHead
----
-AlignCenter AlignDefault AlignLeft AlignRight AuthorInText Decimal DefaultDelim DefaultStyle DisplayMath DoubleQuote Example InlineMath LowerAlpha LowerRoman NormalCitation OneParen Period SingleQuote SuppressAuthor TwoParens UpperAlpha UpperRoman
----
-input_files output_file log request_headers resource_path source_url user_data_dir trace verbosity
----
 Div Figure Table HorizontalRule Header DefinitionList BulletList OrderedList BlockQuote RawBlock CodeBlock LineBlock Para Plain Span Note Image Link RawInline Math LineBreak SoftBreak Space Code Cite Quoted SmallCaps Subscript Superscript Strikeout Strong Underline Emph Str Inlines Blocks Inline Block Meta Pandoc
 ---
 xml|xlsx|vimwiki|typst|twiki|tsv|tikiwiki|textile|t2t|rtf|rst|ris|pptx|pod|org|opml|odt|native|muse|mediawiki|mdoc|markdown_strict|markdown_phpextra|markdown_mmd|markdown_github|markdown|man|latex|json|jira|jats|ipynb|html|haddock|gfm|fodt|fb2|epub|endnotexml|dokuwiki|docx|docbook|djot|csv|csljson|creole|commonmark_x|commonmark|bits|bibtex|biblatex|asciidoc

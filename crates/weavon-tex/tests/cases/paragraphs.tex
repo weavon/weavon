@@ -1,0 +1,39 @@
+\input fonts.inc
+\rm \hsize=150pt
+\long\def\W#1{\shipout\vbox{#1}}
+\def\T{The quick brown fox jumps over the lazy dog and runs into the forest where nobody can find it }
+\W{\noindent\T\T}
+\W{\T$$a+b=c$$\T\par}
+\W{\T$$a+b=c$$ \T\par}
+\W{\T$$a+b=c\eqno(1)$$ \T\par}
+\W{\T$$a+b=c\leqno(1)$$\T\par}
+\W{$$a+b=c\leqno(1)$$\T\par}
+\W{\noindent$$a+b=c+c+c+c+c+c+c+c+c+c+c+c\leqno(1)$$\T\par}
+\W{\noindent$$a+b=c+c+c+c+c+c+c+c+c+c+c+c+c+c+c+c+c+c\eqno(1)$$\T\par}
+\W{\noindent$$a+b=c+c+c+c+c+c+c+c+c+c+c+c+c+c+c+c+c+c\leqno(1)$$\T\par}
+\W{\hangindent 30pt \hangafter=1\T\T$$a+b=c$$\T\T\par}
+\W{\hangindent -30pt \hangafter=-3\T\T$$a+b=c$$\T\T\par}
+\W{\parshape 4 0pt 100pt 10pt 90pt 20pt 100pt 5pt 50pt \T\T$$a+b=c$$\T\T\par\penalty\prevgraf}
+\W{\parshape 4 0pt 100pt 10pt 90pt 20pt 100pt 5pt 50pt \T\par\T\par}
+\W{\leftskip=10pt\rightskip 0pt plus 1fil\T\par}
+\W{\looseness=1\T\T\T\par}
+\W{\looseness=-1\T\T\T\par}
+\W{\emergencystretch=10pt \tolerance=5\T\T\T\par}
+\W{\noindent short$$a+b=c$$and\par}
+\W{\noindent short text$$\halign{##\hfil&\hfil##\cr a&b\cr ccc&ddd\cr\noalign{\hrule}\cr}$$and\par}
+\W{\noindent short$$\hskip 0pt plus 1fil a+b=c\eqno{x+y}$$and\par}
+\W{\T\vadjust{\hbox{X}}\T\mark{abc}\T\par}
+\W{\T\penalty-10000 \T\penalty-10000\hfil\T\hskip 0pt plus 1fil\par}
+\W{\T-- and-or-and-or and-or---and\par}
+\W{\parfillskip=0pt \T\T\par}
+\W{\lastlinefit=500 \parfillskip=0pt plus 1fil \T\T\par}
+\W{\lastlinefit=1000 \T\T\T a b\par}
+\W{\interlinepenalties 3 10 20 30 \clubpenalties 2 1000 500 \widowpenalties 3 700 300 50 \T\T\T\par}
+\W{\displaywidowpenalties 2 77 66 \T\T$$x$$\T}
+\W{\noindent\hsize=30pt\T\par}
+\W{\noindent\hsize=30pt\tolerance=10000\T\par}
+\W{\noindent\hsize=30pt\tolerance=10000\hfuzz=1pt\overfullrule=5pt\T\par}
+\W{\predisplaypenalty=5 \postdisplaypenalty=7 \T$$x$$\T\par}
+\W{\everydisplay{x}\everymath{y}\everypar{z}\T$$x$$\T$y$\par b}
+\W{\hsize=60pt \noindent difficult office fluffy $x$\par}
+\end

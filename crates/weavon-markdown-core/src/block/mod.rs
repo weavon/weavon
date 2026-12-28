@@ -1,7 +1,10 @@
 //! The block phase and the driver of the reader.
 
+use weavon_core::shared::{IntoText, text_from};
+mod clock;
 pub mod code;
 pub mod containers;
+mod definitions;
 pub mod headings;
 mod hooks;
 pub mod html_tags;
@@ -10,11 +13,14 @@ pub mod lists;
 mod paragraph;
 mod pending;
 pub mod references;
+pub mod sections;
 mod starts;
 
+pub use clock::Clock;
 pub use code::fence_open;
 pub use containers::{closes_fence, container_content, div_fence};
-pub use headings::is_setext_underline;
+pub use definitions::{Definition, Definitions, Pending};
+pub use headings::{is_setext_underline, strip_closing_hashes};
 pub use hooks::ColdHooks;
 pub use html_tags::{
     BLOCK_TAGS, MATH_ENVIRONMENTS, MID_LINE_INLINE_TAGS, NON_INTERRUPTING_TAGS, VOID_TAGS,
@@ -22,8 +28,9 @@ pub use html_tags::{
     is_mid_line_block_tag_name, starts_comment_or_pi,
 };
 pub use lines::{
-    FenceMemo, FenceSearch, LN_HAS_BSLASH, LN_HAS_EAGER_BLOCKER, LN_HAS_LT, Ln, Tokens, blank,
-    dedent, ends_with_escape, expand_tabs, indent, scan_document_lines, trim_end_unescaped,
+    FenceMemo, FenceSearch, LN_HAS_BSLASH, LN_HAS_EAGER_BLOCKER, LN_HAS_LT, LN_HAS_PLAIN_BAIL, Ln,
+    Tokens, blank, dedent, ends_with_escape, expand_tabs, indent, scan_document_lines,
+    trim_end_unescaped, trim_end_unescaped_byte, trim_end_unescaped_space,
 };
 pub use paragraph::{ParagraphBoundary, ends_with_space_break};
 use paragraph::{contiguous_lines_span, has_eager_blocker};
@@ -31,7 +38,7 @@ pub use pending::{
     PLACEHOLDER, PendingInline, PendingText, encode_placeholder_index, placeholder_index,
 };
 pub use references::{
-    escape_uri, escape_uri_cow, mmd_label, normalize_key_into, rebase_target, source_directory,
+    escape_uri, escape_uri_cow, normalize_key, normalize_key_into, rebase_target, source_directory,
 };
 
 /// The rest of a line after an HTML element is read in a loop.
@@ -53,18 +60,18 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use weavon_ast::{
-    Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta,
-    MetaValue, Pandoc, Target, Text,
+    Attr, Block, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta, MetaValue,
+    Pandoc, Target, Text,
 };
-use weavon_core::options::Abbreviations;
 use weavon_core::{
     Error, Extension, Extensions, FormatId, LogMessage, ReaderOptions, Result, SourcePos,
 };
 
-use crate::inline::FastHashMap;
-use crate::tokens::{BracketRegion, TokenIndex, TokenRules, View};
+use self::sections::{Fork, Section, ThreadExpansions, Threads};
+use crate::tokens::{TokenRules, View};
 use weavon_core::shared::{
     FastIdentifierSet, ascii_auto_identifier_into, auto_identifier, parse_roman_numeral,
 };
@@ -95,7 +102,7 @@ pub fn may_start_ordered_list(bytes: &[u8], ind: usize, first_byte: u8) -> bool 
 /// Raw source text of a pending heading, borrowing the shared line buffer when
 /// possible to avoid heap allocation.
 pub enum HeaderRaw {
-    Shared(Rc<str>, usize, usize),
+    Shared(Arc<str>, usize, usize),
     Owned(Text),
 }
 
@@ -111,12 +118,13 @@ impl HeaderRaw {
 /// Stored body of a footnote definition. Simple single-line plain paragraphs
 /// borrow the shared document buffer directly (zero heap allocations, zero
 /// deep-clone on use).
+#[derive(Clone)]
 pub enum NoteBody {
     Blocks(Vec<Block>),
-    PlainLine(Rc<str>, usize, usize),
+    PlainLine(Arc<str>, usize, usize),
 }
 
-/// Phase-1 metadata for a heading, kept in `Parser::pending_headers` instead
+/// Phase-1 metadata for a heading, kept in `Parser::pending` instead
 /// of allocating temporary `Attr::attributes` entries on every heading.
 pub struct PendingHeader {
     pub level: i64,
@@ -126,6 +134,15 @@ pub struct PendingHeader {
     pub has_lbracket: bool,
 }
 
+pub(crate) struct InlineCheckpoint {
+    note_number: i64,
+    used_notes: usize,
+    log: usize,
+    pub(crate) emphasis_failures: usize,
+    block_tag_cuts: usize,
+    crossing_closers: usize,
+}
+
 /// The parser state of both phases.
 pub struct Parser {
     pub cold: &'static ColdHooks,
@@ -133,15 +150,14 @@ pub struct Parser {
     pub has_spans: bool,
     pub inline_sink: Option<InlineSink>,
     pub exts: Extensions,
+    pub(crate) native_features: bool,
     /// Precomputed byte-class table for `try_parse_plain_inlines`, specialized
     /// for `exts`.
     pub plain_table: [u8; 256],
     /// Precomputed byte-class table for `seq_into_tracked`, specialized for
     /// `exts`.
     pub seq_table: [u8; 256],
-    pub abbreviations: Abbreviations,
-    /// The last characters of `abbreviations`.
-    pub abbreviation_ends: crate::inline::AbbreviationEnds,
+    pub abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
     pub columns: usize,
     pub tab_stop: usize,
     pub indented_code_classes: Vec<Text>,
@@ -153,20 +169,13 @@ pub struct Parser {
     pub max_depth: usize,
     pub depth: usize,
     pub log: Vec<LogMessage>,
-    pub refs: FastHashMap<Text, (Target, Attr)>,
-    pub header_refs: FastHashMap<Text, Target>,
-    /// Deferred implicit header reference entries `(pending_header_idx, id)`
-    /// materialized lazily into `header_refs` only on a reference lookup miss.
-    pub pending_header_refs: Vec<(usize, Text)>,
-    /// ASCII first-byte bitmask of lowercased pending header reference keys.
-    pub header_first_bytes: u128,
-    /// True if any pending header reference starts with a non-ASCII character.
-    pub header_has_non_ascii: bool,
-    /// True once `pending_header_refs` has been flushed into `header_refs`.
-    pub header_refs_ready: bool,
-    /// The largest number of characters of a key of `refs` or `header_refs`.
-    pub longest_key: usize,
-    pub notes: FastHashMap<Rc<str>, (NoteBody, u64)>,
+    pub defs: Definitions,
+    /// The definitions of the document, for a thread of the inline phase.
+    shared: Option<Arc<Definitions>>,
+    /// `None` outside a thread of the inline phase.
+    expansions: Option<ThreadExpansions>,
+    /// What this block parser leaves for the inline phase.
+    pub pending: Pending,
     pub expansion_left: u64,
     pub deadline: Option<std::time::Instant>,
     /// The cancel token of the context. `can_read` checks it with the deadline.
@@ -175,10 +184,10 @@ pub struct Parser {
     pub max_table_cells: usize,
     pub read_error: Option<Error>,
     pub deadline_steps: usize,
-    pub note_pos: Vec<(Rc<str>, SourcePos)>,
+    pub note_pos: Vec<(Text, SourcePos)>,
     /// The keys of the note references in the order of use. A parse that
     /// Pandoc discards truncates it.
-    pub used_notes: Vec<Rc<str>>,
+    pub used_notes: Vec<Text>,
     pub end_blank: bool,
     /// For the opening fence of a div (`Ln::src_id` and `Ln::text_start`),
     /// the number of lines to its closing fence, or `None` when it has no
@@ -204,7 +213,6 @@ pub struct Parser {
     /// no line from this one to it holds the marker.
     pub rest: RestHandoff,
     pub idset: FastIdentifierSet,
-    pub examples: FastHashMap<Text, (i64, u32)>,
     pub example_count: i64,
     pub note_number: i64,
     pub in_note: bool,
@@ -213,6 +221,11 @@ pub struct Parser {
     /// The characters that the note count of the labels of failed images
     /// can still read again.
     pub label_budget: usize,
+    /// The bytes of failed citation groups that the reader can still read
+    /// again.
+    pub failed_cite_budget: usize,
+    /// The number of citation groups that the reader now tries.
+    pub open_cite_groups: usize,
     /// The inline parse runs only for a note count or a syntax check: it
     /// defines no macro and copies no note.
     pub counting: bool,
@@ -223,9 +236,14 @@ pub struct Parser {
     pub strip_comments: bool,
     /// Some raw element has the format `KEPT_HTML`.
     pub kept_html: bool,
+    /// The raw TeX texts that can add folders to the resource path, and
+    /// whether the document keeps the text.
+    pub graphicspath_texts: Vec<(Text, bool)>,
     /// An escaped period emitted `ESCAPED_PERIOD` under `Smart`, so the final
     /// cleanup walk is needed.
     pub has_escaped_period: bool,
+    /// True once raw TeX may have defined a LaTeX macro for `latex_macros`.
+    pub has_macros: bool,
     /// The macro definitions of the raw TeX read so far (`latex_macros`).
     /// The blocks being read are in an HTML element with Markdown content
     /// that `markdown_attribute` gave: an element without the attribute
@@ -246,6 +264,8 @@ pub struct Parser {
     /// The line (`Ln::src_id`, `Ln::text_start`, `Ln::n`) of the block that
     /// starts now and the number of spaces that `gobble` took from it.
     pub gobbled: (usize, usize, u32, usize),
+    /// The line where the input ends, for messages, or 0 when a thread does
+    /// not know it. See [`Parser::last_line`].
     pub end_line: u32,
     /// The number of the closing tag line that ends the lines of the
     /// element content that `blocks` reads now.
@@ -279,12 +299,8 @@ pub struct Parser {
     /// or more spaces precede a line break (e.g. a tight list item before the
     /// next item or a plain paragraph interrupted by a block HTML tag).
     pub trailing_space_break: bool,
-    /// Deferred heading metadata indexed by negative `Block::Header` levels.
-    pub pending_headers: Vec<PendingHeader>,
-    /// Deferred inline payloads indexed by `PLACEHOLDER` raw inlines.
-    pub pending_inlines: Vec<PendingInline>,
     /// Counter bumped whenever phase-1 creates a `RawBlock("tex")` or grid
-    /// table that requires phase-2 processing even without `pending_inlines`.
+    /// table that requires phase-2 processing even without placeholders.
     pub phase2_extra: usize,
     /// Top-level document block indices that contain a `PendingHeader`.
     pub top_header_blocks: Vec<usize>,
@@ -297,6 +313,33 @@ pub struct Parser {
     /// The source spans, for `Context::track_source_spans`.
     /// Record source spans in the next `parse_document`.
     pub track_spans: bool,
+    /// The index of the first placeholder that this parser makes.
+    pending_base: usize,
+    /// The definitions that a thread found, each with the number of messages
+    /// before it. `None` in the parser of the document.
+    later: Option<Vec<(usize, Text, u32, Definition)>>,
+    /// See [`Parser::doubt`].
+    doubtful: bool,
+    /// See [`Parser::leave_open`].
+    open: bool,
+    /// The levels of nesting that fit on the stack of a thread.
+    thread_depth: usize,
+    /// Some text has more levels than `thread_depth`.
+    deep: bool,
+    /// See [`Parser::note_ordered_tex`].
+    ordered_tex: bool,
+    /// Some citation took its note number from `note_number`.
+    pub numbers_cites: bool,
+    /// The number of headings with an identifier.
+    finished_headers: usize,
+    /// The sections that threads read, the next one last.
+    ready: Vec<Section>,
+    /// The first line of the next section.
+    stop_line: u32,
+    /// The line where a thread came to the end of its section.
+    stopped_at: u32,
+    /// The top-level blocks before the lines that this parser reads next.
+    top_blocks: Vec<Block>,
 }
 
 /// The characters that Pandoc trims as white space in Markdown. Other
@@ -304,19 +347,19 @@ pub struct Parser {
 pub const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
 
 pub fn is_hrule(s: &str) -> bool {
-    let t = s.trim_matches(SPACE);
+    let bytes = Parser::trim_space(s).as_bytes();
     crate::step(1);
-    let Some(first) = t.chars().next() else {
+    let Some(&first) = bytes.first() else {
         return false;
     };
-    if !matches!(first, '*' | '-' | '_') || !t.ends_with(first) {
+    if !matches!(first, b'*' | b'-' | b'_') || bytes.last() != Some(&first) {
         return false;
     }
-    let mut count = 0;
-    for c in t.chars() {
-        if c == first {
+    let mut count = 0usize;
+    for &b in bytes {
+        if b == first {
             count += 1;
-        } else if c != ' ' {
+        } else if b != b' ' {
             return false;
         }
     }
@@ -326,40 +369,59 @@ pub fn is_hrule(s: &str) -> bool {
 impl Parser {
     pub fn new(
         options: &ReaderOptions,
+        abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
         source: &str,
         max_depth: usize,
         cold: &'static ColdHooks,
         cold_state: Box<dyn std::any::Any>,
     ) -> Self {
-        let abbreviations = options.abbreviations.clone();
+        Self::new_with_tables(
+            options,
+            (
+                crate::inline::build_plain_table(options.extensions),
+                crate::inline::build_seq_table(options.extensions),
+            ),
+            abbreviation_ends,
+            source,
+            max_depth,
+            cold,
+            cold_state,
+        )
+    }
+
+    pub fn new_with_tables(
+        options: &ReaderOptions,
+        (plain_table, seq_table): ([u8; 256], [u8; 256]),
+        abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
+        source: &str,
+        max_depth: usize,
+        cold: &'static ColdHooks,
+        cold_state: Box<dyn std::any::Any>,
+    ) -> Self {
         Parser {
             cold,
             cold_state,
             has_spans: false,
             inline_sink: None,
             exts: options.extensions,
-            plain_table: crate::inline::build_plain_table(options.extensions),
-            seq_table: crate::inline::build_seq_table(options.extensions),
-            abbreviation_ends: crate::inline::AbbreviationEnds::new(&abbreviations),
-            abbreviations,
+            native_features: options.native_features,
+            plain_table,
+            seq_table,
+            abbreviation_ends,
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
             indented_code_classes: options.indented_code_classes.clone(),
-            source: Text::new(source),
+            source: text_from(source),
             source_lines: Vec::new(),
             source_line: 1,
             inline_directory: Text::default(),
             max_depth,
             depth: 0,
             log: Vec::new(),
-            refs: FastHashMap::default(),
-            header_refs: FastHashMap::default(),
-            pending_header_refs: Vec::new(),
-            header_first_bytes: 0,
-            header_has_non_ascii: false,
-            header_refs_ready: false,
-            longest_key: 0,
-            notes: FastHashMap::default(),
+            defs: Definitions::default(),
+            shared: None,
+            expansions: None,
+            pending: Pending::default(),
             expansion_left: u64::MAX,
             deadline: None,
             cancel: None,
@@ -372,18 +434,21 @@ impl Parser {
             token_scopes: Vec::new(),
             rest: RestHandoff::Off,
             idset: FastIdentifierSet::default(),
-            examples: FastHashMap::default(),
             example_count: 0,
             note_number: 0,
             in_note: false,
             inline_cells: false,
             strip_comments: options.strip_comments,
             kept_html: false,
+            graphicspath_texts: Vec::new(),
             has_escaped_period: false,
+            has_macros: false,
             markdown_inside: false,
             in_fenced_div: false,
             split_budget: 0,
             label_budget: 0,
+            failed_cite_budget: 0,
+            open_cite_groups: 0,
             counting: false,
             emphasis_failures: 0,
             crossing_closers: 0,
@@ -404,14 +469,25 @@ impl Parser {
             no_final_newline: false,
             no_trailing_newline: false,
             trailing_space_break: false,
-            pending_headers: Vec::new(),
-            pending_inlines: Vec::new(),
             phase2_extra: 0,
             top_header_blocks: Vec::new(),
             top_resolve_blocks: Vec::new(),
             tracking_top: false,
             ln_buffers: Vec::new(),
             track_spans: false,
+            pending_base: 0,
+            later: None,
+            doubtful: false,
+            open: false,
+            thread_depth: sections::THREAD_DEPTH,
+            deep: false,
+            ordered_tex: false,
+            numbers_cites: false,
+            finished_headers: 0,
+            ready: Vec::new(),
+            stop_line: u32::MAX,
+            stopped_at: 0,
+            top_blocks: Vec::new(),
         }
     }
 
@@ -425,7 +501,7 @@ impl Parser {
         let mut line = 1u32;
         for source in &sources.0 {
             self.source_lines
-                .push((line, source_directory(&source.name).into()));
+                .push((line, source_directory(&source.name).into_text()));
             let newlines = u32::try_from(source.text.bytes().filter(|byte| *byte == b'\n').count())
                 .unwrap_or(u32::MAX);
             let implicit_newline =
@@ -467,12 +543,17 @@ impl Parser {
     }
 
     pub fn charge_expansion(&mut self, bytes: u64) -> bool {
-        if let Some(left) = self.expansion_left.checked_sub(bytes) {
+        if self
+            .expansions
+            .as_mut()
+            .is_none_or(|expansions| expansions.take(bytes))
+            && let Some(left) = self.expansion_left.checked_sub(bytes)
+        {
             self.expansion_left = left;
             return true;
         }
-        self.read_error = Some(Error::App(
-            "Markdown references exceed the expansion limit.".into(),
+        self.fail(Error::App(
+            "Markdown references exceed the expansion limit.".into_text(),
         ));
         false
     }
@@ -485,23 +566,6 @@ impl Parser {
         self.read_error.is_none()
     }
 
-    #[cold]
-    #[inline(never)]
-    fn check_deadline_slow(&mut self) {
-        if self.deadline_steps.is_multiple_of(256) {
-            if self
-                .cancel
-                .as_ref()
-                .is_some_and(weavon_core::CancelToken::is_cancelled)
-            {
-                self.read_error = Some(Error::Cancelled);
-            } else {
-                self.read_error = weavon_core::Context::check_deadline_at(self.deadline).err();
-            }
-        }
-        self.deadline_steps = self.deadline_steps.wrapping_add(1);
-    }
-
     /// Stops the read with an error. `can_read` then returns `false`.
     pub fn fail(&mut self, error: Error) {
         if self.read_error.is_none() {
@@ -509,26 +573,92 @@ impl Parser {
         }
     }
 
-    /// Parses a whole document.
-    pub fn parse_document(&mut self, text: &str) -> Result<Pandoc> {
-        self.split_budget = text.len().saturating_mul(4).saturating_add(4096);
-        self.label_budget = text.len().saturating_add(4096);
+    /// Parses a whole document. More than one thread can read a long text,
+    /// each with parsers from `fork`.
+    pub fn parse_document(&mut self, text: &str, fork: &Fork<'_>) -> Result<Pandoc> {
+        self.check_now()?;
+        if let Some(threads) = Threads::new(self, text.len(), fork)
+            && let Some((parser, doc)) = threads.read(text)
+        {
+            *self = parser;
+            return doc;
+        }
+        self.start_document(text.len());
+        let blocks = self.read_lines(text, 1, true)?;
+        self.finish_document(blocks, None)
+    }
+
+    fn check_now(&mut self) -> Result<()> {
+        if !self.can_read_now()
+            && let Some(error) = self.read_error.take()
+        {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn start_document(&mut self, len: usize) {
+        self.split_budget = len.saturating_mul(4).saturating_add(4096);
+        self.label_budget = len.saturating_add(4096);
+        self.failed_cite_budget = len.saturating_mul(8).saturating_add(4096);
+    }
+
+    /// Reads the top-level blocks of `text`, which starts on line `first`
+    /// of the document and ends with it when `to_end` is set.
+    fn read_lines(&mut self, text: &str, first: u32, to_end: bool) -> Result<Vec<Block>> {
+        self.check_now()?;
         let tab_stop = self.tab_stop;
         let body = text.strip_suffix('\n').unwrap_or(text);
-        let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 8);
+        let mut lines = self.take_ln_buf();
+        let want = body.len() / 24 + 16;
+        if lines.capacity() < want {
+            lines.reserve(want - lines.len());
+        }
         if !text.is_empty() {
-            let doc_src: Rc<str> = Rc::from(body);
+            let doc_src: Arc<str> = Arc::from(body);
             if self.track_spans {
                 self.has_spans = true;
-                (self.cold.span_init)(self, Rc::clone(&doc_src));
+                (self.cold.span_init)(self, Arc::clone(&doc_src));
             }
-            if !scan_document_lines(&doc_src, tab_stop, &mut lines, || self.can_read())
+            if !scan_document_lines(&doc_src, tab_stop, first, &mut lines, || self.can_read())
                 && let Some(error) = self.read_error.take()
             {
                 return Err(error);
             }
         }
-        let count = u32::try_from(lines.len()).unwrap_or(u32::MAX);
+        if to_end {
+            self.end_document(&mut lines, first);
+        } else {
+            lines.push(Ln::past());
+            self.end_line = 0;
+        }
+        let mut start = 0;
+        if first == 1 {
+            if self.ext(Extension::PandocTitleBlock) {
+                start = (self.cold.title_block)(self, &lines);
+            }
+            if start == 0 && self.ext(Extension::MmdTitleBlock) {
+                start = (self.cold.mmd_title_block)(self, &lines);
+            }
+        }
+        self.tracking_top = true;
+        let blocks = self.blocks(lines.get(start..).unwrap_or(&[]));
+        self.tracking_top = false;
+        if lines.last().is_some_and(Ln::was_read) {
+            self.doubt();
+        }
+        self.put_ln_buf(lines);
+        blocks
+    }
+
+    /// Adds the end of the input to `lines`, the last lines of the document
+    /// from line `first` on.
+    fn end_document(&mut self, lines: &mut Vec<Ln>, first: u32) {
+        let line = |index: usize| {
+            u32::try_from(index)
+                .unwrap_or(u32::MAX)
+                .saturating_add(first - 1)
+        };
         // Pandoc reports the end of the input 3 lines after the last
         // non-empty line, or 2 lines after the last line when that is later
         // (oracle probes with an unclosed div and blank lines at the end: a
@@ -537,10 +667,8 @@ impl Parser {
             .iter()
             .rposition(|l| !l.t().is_empty())
             .map_or(0, |k| k + 1);
-        self.end_line = u32::try_from(content)
-            .unwrap_or(u32::MAX)
-            .saturating_add(3)
-            .max(count.saturating_add(2));
+        let count = line(lines.len());
+        self.end_line = line(content).saturating_add(3).max(count.saturating_add(2));
         let empty1 = lines.last().map_or_else(
             || Ln::new("", count.saturating_add(1)),
             |l| l.as_empty_with_n(count.saturating_add(1)),
@@ -548,26 +676,23 @@ impl Parser {
         let empty2 = empty1.as_empty_with_n(count.saturating_add(2));
         lines.push(empty1);
         lines.push(empty2);
-        let mut start = 0;
-        if self.ext(Extension::PandocTitleBlock) {
-            start = (self.cold.title_block)(self, &lines);
+    }
+
+    /// Reads the inlines of `blocks`, the blocks of the whole document.
+    fn finish_document(
+        &mut self,
+        mut blocks: Vec<Block>,
+        threads: Option<&Threads<'_>>,
+    ) -> Result<Pandoc> {
+        let pending = std::mem::take(&mut self.pending);
+        match self.defs.pending.first_mut() {
+            Some(first) => *first = pending,
+            None => self.defs.pending.push(pending),
         }
-        if start == 0 && self.ext(Extension::MmdTitleBlock) {
-            start = (self.cold.mmd_title_block)(self, &lines);
-        }
-        let rest = lines.get(start..).unwrap_or(&[]);
-        self.top_header_blocks.clear();
-        self.top_resolve_blocks.clear();
-        self.tracking_top = true;
-        let blocks = self.blocks(rest);
-        self.tracking_top = false;
-        let mut blocks = blocks?;
         if self.has_spans {
             (self.cold.span_blocks_done)(self);
         }
-        if let Some(error) = self.read_error.take() {
-            return Err(error);
-        }
+        self.check_now()?;
         // The metadata text is read after all references are known, but
         // before the text of the body: its headings, notes and citations
         // count first.
@@ -577,47 +702,19 @@ impl Parser {
         }
         let top_headers = std::mem::take(&mut self.top_header_blocks);
         self.assign_top_header_ids(&mut blocks, &top_headers);
-        for (key, value) in std::mem::take(&mut meta.0) {
-            let value = self.resolve_meta(value);
-            meta.insert(key, value);
+        for value in meta.0.values_mut() {
+            self.resolve_meta_in_place(value);
         }
+        self.check_now()?;
         let top_resolve = std::mem::take(&mut self.top_resolve_blocks);
-        self.resolve_document(&mut blocks, &top_resolve);
-        if let Some(error) = self.read_error.take() {
-            return Err(error);
-        }
+        self.resolve_document(&mut blocks, &top_resolve, threads);
+        self.check_now()?;
         let mut doc = Pandoc { meta, blocks };
-        if self.kept_html {
-            let html = || Format::new("html");
-            weavon_ast::walk::walk_inlines_mut(&mut doc, |x| {
-                if let Inline::RawInline(b) = x
-                    && b.0.as_str() == crate::inline::KEPT_HTML
-                {
-                    b.0 = html();
-                }
-            });
-            weavon_ast::walk::walk_blocks_mut(&mut doc, |x| {
-                if let Block::RawBlock(b) = x
-                    && b.0.as_str() == crate::inline::KEPT_HTML
-                {
-                    b.0 = html();
-                }
-            });
-        }
-        if self.ext(Extension::XBlockRefs) {
-            (self.cold.anchor_block_refs)(&mut doc);
-        }
-        if self.has_escaped_period && self.ext(Extension::Smart) {
-            let mark = format!("{}.", crate::inline::ESCAPED_PERIOD);
-            weavon_ast::walk::walk_inlines_mut(&mut doc, |x| {
-                // The character test is fast and rejects almost each string.
-                if let Inline::Str(s) = x
-                    && s.contains(crate::inline::ESCAPED_PERIOD)
-                    && s.contains(&mark)
-                {
-                    *s = Text::new(s.replace(&mark, "."));
-                }
-            });
+        if self.kept_html
+            || self.ext(Extension::XBlockRefs)
+            || (self.has_escaped_period && self.ext(Extension::Smart))
+        {
+            (self.cold.finish_cold)(self, &mut doc);
         }
         Ok(doc)
     }
@@ -674,9 +771,13 @@ impl Parser {
             if blank(&text) {
                 return Ok(Vec::new());
             }
-            return Ok(vec![Block::Para(vec![Inline::Str(Text::new(
+            return Ok(vec![Block::Para(vec![Inline::Str(text_from(
                 text.trim_matches(SPACE),
             ))])]);
+        }
+        let open = self.depth > 0 && lines.last().is_some_and(Ln::is_past);
+        if self.stop_if_too_deep(self.depth) || (open && self.leave_open()) {
+            return Ok(Vec::new());
         }
         self.depth += 1;
         let result = self.blocks_inner(lines, gobble);
@@ -704,8 +805,11 @@ impl Parser {
         // Most nested containers (list items, quotes, definitions, notes) hold
         // a single block; starting at capacity 1 avoids allocating 4 * 144 = 576
         // bytes for every 1-block container.
-        let mut out = if self.depth == 1 && self.tracking_top {
-            Vec::with_capacity((lines.len() / 5).max(16))
+        let track_this = self.depth == 1 && self.tracking_top;
+        let mut out = if track_this {
+            let mut out = std::mem::take(&mut self.top_blocks);
+            out.reserve((lines.len() / 5).max(16));
+            out
         } else if lines.len() <= 4 {
             Vec::with_capacity(1)
         } else {
@@ -719,6 +823,16 @@ impl Parser {
                 i += 1;
                 continue;
             }
+            if track_this && line.n >= self.stop_line {
+                if self.later.is_some() {
+                    self.stopped_at = line.n;
+                    break;
+                }
+                if let Some(span) = self.take_section(line.n, &mut out) {
+                    i += (span.next_line - line.n) as usize;
+                    continue;
+                }
+            }
             // The content of a list item or a block quote on a line that
             // lost spaces keeps that count (oracle: `<section>`, `  - <div>`
             // reports column 3).
@@ -729,25 +843,24 @@ impl Parser {
             self.gobbled = (line.src_id(), line.text_start(), line.n, shift);
             line.gobble(gobble);
             let prev_blank = i == 0 || lines.get(i - 1).is_some_and(|l| l.is_blank());
-            fences.tokens.skip_to(lines, i);
+            fences.tokens.skip_to(lines, i, self.cold);
             let before = if self.has_spans {
                 (self.cold.span_before_block)(self, &out, line)
             } else {
                 None
             };
-            let track_this = self.depth == 1 && self.tracking_top;
             let mark_out = out.len();
-            let mark_pending_inlines = self.pending_inlines.len();
-            let mark_pending_headers = self.pending_headers.len();
+            let mark_pending_inlines = self.pending.inlines.len();
+            let mark_pending_headers = self.pending.headers.len();
             let mark_phase2_extra = self.phase2_extra;
             let used = self.block_at(lines, i, prev_blank, fences, &mut out)?;
             if track_this && out.len() > mark_out {
-                let headers_grew = self.pending_headers.len() > mark_pending_headers;
+                let headers_grew = self.pending.headers.len() > mark_pending_headers;
                 if headers_grew {
                     self.top_header_blocks.extend(mark_out..out.len());
                 }
                 if headers_grew
-                    || self.pending_inlines.len() > mark_pending_inlines
+                    || self.pending.inlines.len() > mark_pending_inlines
                     || self.phase2_extra > mark_phase2_extra
                 {
                     self.top_resolve_blocks.extend(mark_out..out.len());
@@ -776,7 +889,7 @@ impl Parser {
 
     /// Parses an attribute block at the start of `text`. Returns it and its
     /// byte length.
-    fn attr_prefix(&self, text: &str) -> Option<(Attr, usize)> {
+    pub fn attr_prefix(&self, text: &str) -> Option<(Attr, usize)> {
         let all = self.ext(Extension::AllSymbolsEscapable);
         let angles = self.ext(Extension::AngleBracketsEscapable);
         let esc = |b: u8| {
@@ -793,21 +906,10 @@ impl Parser {
     /// makes the identifier: no reference link and no note is known yet, so
     /// `[text][ref]` and `[^n]` stay text. The parse changes no state.
     fn first_pass_inlines(&mut self, text: &str) -> Vec<Inline> {
-        let refs = std::mem::take(&mut self.refs);
-        let header_refs = std::mem::take(&mut self.header_refs);
-        let pending_header_refs = std::mem::take(&mut self.pending_header_refs);
-        let header_first_bytes = std::mem::replace(&mut self.header_first_bytes, 0);
-        let header_has_non_ascii = std::mem::replace(&mut self.header_has_non_ascii, false);
-        let header_refs_ready = std::mem::replace(&mut self.header_refs_ready, false);
-        let notes = std::mem::take(&mut self.notes);
+        let first_pass = self.defs.take_first_pass();
+        let known = std::mem::replace(&mut self.defs, first_pass);
         let inlines = self.without_effects(|p| p.parse_inlines(text));
-        self.refs = refs;
-        self.header_refs = header_refs;
-        self.pending_header_refs = pending_header_refs;
-        self.header_first_bytes = header_first_bytes;
-        self.header_has_non_ascii = header_has_non_ascii;
-        self.header_refs_ready = header_refs_ready;
-        self.notes = notes;
+        self.defs.examples = std::mem::replace(&mut self.defs, known).examples;
         inlines
     }
 
@@ -815,24 +917,30 @@ impl Parser {
     /// messages and the failure counts, so that a parse made only for an
     /// identifier leaves no trace.
     pub fn without_effects<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let note_number = self.note_number;
-        let used_notes = self.used_notes.len();
-        let log = self.log.len();
-        let counts = (
-            self.emphasis_failures,
-            self.block_tag_cuts,
-            self.crossing_closers,
-        );
+        let checkpoint = self.checkpoint();
         let out = f(self);
-        self.note_number = note_number;
-        self.used_notes.truncate(used_notes);
-        self.log.truncate(log);
-        (
-            self.emphasis_failures,
-            self.block_tag_cuts,
-            self.crossing_closers,
-        ) = counts;
+        self.restore(checkpoint);
         out
+    }
+
+    pub(crate) fn checkpoint(&self) -> InlineCheckpoint {
+        InlineCheckpoint {
+            note_number: self.note_number,
+            used_notes: self.used_notes.len(),
+            log: self.log.len(),
+            emphasis_failures: self.emphasis_failures,
+            block_tag_cuts: self.block_tag_cuts,
+            crossing_closers: self.crossing_closers,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, checkpoint: InlineCheckpoint) {
+        self.note_number = checkpoint.note_number;
+        self.used_notes.truncate(checkpoint.used_notes);
+        self.log.truncate(checkpoint.log);
+        self.emphasis_failures = checkpoint.emphasis_failures;
+        self.block_tag_cuts = checkpoint.block_tag_cuts;
+        self.crossing_closers = checkpoint.crossing_closers;
     }
 
     /// Returns the format of an explicit raw element (`{=html}`): a raw HTML

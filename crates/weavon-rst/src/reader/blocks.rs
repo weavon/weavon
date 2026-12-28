@@ -1,4 +1,6 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim as Delim, ListNumberStyle as Style,
 };
@@ -44,11 +46,14 @@ pub(super) fn indented<'a>(
 }
 
 pub(super) fn joined(input: &[Line<'_>]) -> String {
-    input
-        .iter()
-        .map(|line| line.text)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(input.iter().map(|line| line.text.len() + 1).sum());
+    for (i, line) in input.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.text);
+    }
+    out
 }
 
 fn adornment(text: &str) -> Option<(char, usize)> {
@@ -275,7 +280,7 @@ impl Parser<'_> {
                 if produced.is_empty() {
                     continue;
                 }
-                let first = produced.remove(0);
+                let first = produced.remove_at(0);
                 out.push(self.apply_pending(first, &mut targets, &mut classes, depth)?);
                 out.extend(produced);
                 continue;
@@ -350,7 +355,6 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    #[inline(always)]
     fn heading_block(
         &mut self,
         style: (char, bool),
@@ -382,7 +386,6 @@ impl Parser<'_> {
         Block::header(level as i64 + 1, attr(id, &[]), label)
     }
 
-    #[inline(always)]
     fn line_block(&mut self, input: &[Line<'_>], start: usize) -> (Block, usize) {
         let mut i = start;
         let mut rows = Vec::new();
@@ -410,7 +413,6 @@ impl Parser<'_> {
         (Block::LineBlock(rows), i)
     }
 
-    #[inline(always)]
     fn field_list_block(
         &mut self,
         input: &[Line<'_>],
@@ -436,6 +438,7 @@ impl Parser<'_> {
         let block = if self.options.standalone
             && preceding.iter().all(|b| matches!(b, Block::Header(..)))
         {
+            self.has_field_div = true;
             Block::div(
                 attr("", &["\0rst-fields"]),
                 vec![Block::DefinitionList(fields)],
@@ -446,7 +449,6 @@ impl Parser<'_> {
         Ok((block, i))
     }
 
-    #[inline(always)]
     fn definition_block(
         &mut self,
         input: &[Line<'_>],
@@ -456,7 +458,9 @@ impl Parser<'_> {
         let mut i = start;
         let mut items = Vec::new();
         let is_option_list = option_list(input[start].text).is_some();
-        while definition_start(input, i) && option_list(input[i].text).is_some() == is_option_list {
+        while definition_start(input, i)
+            && option_list(input.at(i).text).is_some() == is_option_list
+        {
             let line = input[i];
             let (body, end) = indented(input, i + 1, 1);
             let (term, body) = if let Some((name, description)) = option_list(line.text) {
@@ -480,7 +484,6 @@ impl Parser<'_> {
         Ok((Block::DefinitionList(items), i))
     }
 
-    #[inline(always)]
     fn paragraph_block(
         &mut self,
         input: &[Line<'_>],
@@ -513,10 +516,10 @@ impl Parser<'_> {
                 }
             }
             if literal.is_some() {
-                para.truncate(if para.trim() == "::" { 0 } else { end - 1 });
+                para.truncate_at(if para.trim() == "::" { 0 } else { end - 1 });
             }
         }
-        let inlines = if literal.is_none() && para.contains("``") {
+        let inlines = if literal.is_none() && para.contains('`') && para.contains("``") {
             let (source, offsets) = paragraph_source.get_or_insert_with(|| {
                 let mut offsets = Vec::with_capacity(input.len() + 1);
                 let mut source = String::new();
@@ -528,15 +531,15 @@ impl Parser<'_> {
                 offsets.push(source.len());
                 (source, offsets)
             });
-            let from = offsets[start];
+            let from = offsets.copy_at(start);
             self.paragraph(
                 weavon_core::shared::str_from(source, from),
-                offsets[i] - from - 1,
+                offsets.copy_at(i) - from - 1,
                 &line.pos(),
                 |close| {
                     let row = offsets.partition_point(|offset| *offset < from + close) - 1;
                     i = paragraph_end(input, row);
-                    offsets[i] - from - 1
+                    offsets.copy_at(i) - from - 1
                 },
             )
         } else {
@@ -627,7 +630,7 @@ impl Parser<'_> {
 fn paragraph_end(input: &[Line<'_>], start: usize) -> usize {
     let mut next = start + 1;
     while input.get(next).is_some_and(|line| !line.blank())
-        && !input[next - 1].text.trim_end().ends_with("::")
+        && !input.at(next - 1).text.trim_end().ends_with("::")
     {
         next += 1;
     }
@@ -704,18 +707,19 @@ fn bird_track_end(input: &[Line<'_>], start: usize, run_end: &mut usize) -> Opti
         .then_some(*run_end)
 }
 
-#[inline(always)]
 fn bird_tracks(content: &[Line<'_>]) -> Block {
     let margin = usize::from(
         content
             .iter()
             .all(|l| l.text.len() == 1 || l.text.starts_with("> ")),
     );
-    let body = content
-        .iter()
-        .map(|l| l.text.get(1 + margin..).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut body = String::new();
+    for (index, line) in content.iter().enumerate() {
+        if index > 0 {
+            body.push('\n');
+        }
+        body.push_str(line.text.get(1 + margin..).unwrap_or_default());
+    }
     Block::code_block(
         attr("", &["haskell", "literate"]),
         weavon_core::shared::text_owned(body),

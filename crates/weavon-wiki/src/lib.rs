@@ -41,15 +41,6 @@ impl Wiki {
             _ => None,
         }
     }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Media => "mediawiki",
-            Self::Doku => "dokuwiki",
-            Self::Jira => "jira",
-            Self::Creole => "creole",
-        }
-    }
 }
 
 /// Returns the text reader for the selected wiki format.
@@ -90,14 +81,14 @@ pub fn reader(format: &str) -> Option<Reader> {
 pub fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
         Some(FormatId::Xwiki) => {
-            return Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-                |doc, options, context| xwiki::write(doc, options, context).map_err(Into::into),
-            ))));
+            return Some(TemplateWriter::writer(|doc, options, context| {
+                xwiki::write(doc, options, context).map_err(Into::into)
+            }));
         }
         Some(FormatId::Zimwiki) => {
-            return Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-                |doc, options, context| zimwiki::write(doc, options, context).map_err(Into::into),
-            ))));
+            return Some(TemplateWriter::writer(|doc, options, context| {
+                zimwiki::write(doc, options, context).map_err(Into::into)
+            }));
         }
         _ => {}
     }
@@ -110,6 +101,11 @@ pub fn writer(format: &str) -> Option<Writer> {
             writer::write(wiki, doc, options, context).map_err(Into::into)
         },
     ))))
+}
+
+fn output_limit(context: &Context) -> u64 {
+    let limits = &context.limits;
+    (limits.max_input_size.min(limits.max_output_size)).min(64 << 20)
 }
 
 fn depth_error() -> weavon_core::Error {

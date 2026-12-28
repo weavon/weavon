@@ -1,11 +1,13 @@
 use crate::content::{self, Item};
-use crate::error::{Result, skip_damage};
+use crate::error::{CosError, Result, skip_damage};
 use crate::font::{Font, StandardFont};
 use crate::forms::{FieldTree, TerminalField};
 use crate::geometry::{Bounds, Matrix, number};
-use crate::object::{Dict, Name, Object, PdfString};
+use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Overlay, Stream};
+use crate::pdfx::StandardClaims;
 use crate::serialize::write_object;
+use crate::stamp_font::EmbeddedFont;
 
 pub(crate) enum Shown {
     /// One line, or the lines of a multiline field.
@@ -22,6 +24,47 @@ pub(crate) enum Shown {
     },
 }
 
+impl Shown {
+    /// The texts that the appearance encodes, with no line break.
+    fn texts(&self) -> Vec<&str> {
+        match self {
+            Shown::Text { text, .. } | Shown::Comb { text, .. } => text.split('\n').collect(),
+            Shown::List { options, .. } => options.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+/// The font for a value that the font of a field cannot show. It goes
+/// into the file once, at its first use.
+pub(crate) struct Fallback<'f> {
+    font: Option<&'f EmbeddedFont>,
+    embedded: Option<ObjRef>,
+    needs_embedded_fonts: bool,
+}
+
+impl<'f> Fallback<'f> {
+    pub(crate) fn new(overlay: &Overlay<'_, '_>, font: Option<&'f EmbeddedFont>) -> Result<Self> {
+        // PDF/A and PDF/UA need each font of the text in the file.
+        let claims = StandardClaims::of(overlay.doc())?;
+        Ok(Fallback {
+            font,
+            embedded: None,
+            needs_embedded_fonts: font.is_some() && claims != StandardClaims::default(),
+        })
+    }
+
+    fn embed(&mut self, overlay: &mut Overlay<'_, '_>, font: &EmbeddedFont) -> Result<ObjRef> {
+        match self.embedded {
+            Some(r) => Ok(r),
+            None => {
+                let r = font.embed(overlay)?;
+                self.embedded = Some(r);
+                Ok(r)
+            }
+        }
+    }
+}
+
 const DEFAULT_SIZE: f64 = 12.0;
 const MIN_SIZE: f64 = 4.0;
 const LEADING: f64 = 1.15;
@@ -35,7 +78,25 @@ struct Style {
     color: Vec<Item>,
 }
 
-fn style(overlay: &Overlay<'_, '_>, tree: &FieldTree, field: &TerminalField) -> Result<Style> {
+impl Style {
+    /// Returns the codes of `text`, which [`style`] checked.
+    fn encode(&self, text: &str) -> Vec<u8> {
+        self.font.encode(text).unwrap_or_default()
+    }
+}
+
+/// Returns the style of the `/DA` of a field, in a font that encodes each
+/// character of `shown`. The font is the font of the `/DA`, else Helvetica
+/// in WinAnsiEncoding, else the font of `fallback`. In a file that needs
+/// embedded fonts, the font of `fallback` comes before a font whose glyphs
+/// are not all in the file.
+fn style(
+    overlay: &mut Overlay<'_, '_>,
+    tree: &FieldTree,
+    field: &TerminalField,
+    shown: &Shown,
+    fallback: &mut Fallback<'_>,
+) -> Result<Style> {
     let da = tree.default_appearance(field);
     let items = skip_damage(content::parse(&da, overlay.limits()))?.unwrap_or_default();
     let mut name = Name::from("Helv");
@@ -67,14 +128,36 @@ fn style(overlay: &Overlay<'_, '_>, tree: &FieldTree, field: &TerminalField) -> 
     };
     let found = fonts.get(name.as_bytes()).cloned();
     let font_dict = overlay.dict(found.as_ref())?;
-    let (resource, font) = match (found, font_dict) {
-        (Some(resource), Some(dict)) if !dict.has_name(b"Subtype", b"Type0") => {
-            (resource, Font::load(overlay, &dict)?)
+    let texts = shown.texts();
+    let fits = |font: &Font| texts.iter().all(|text| font.encode(text).is_some());
+    let mut named = None;
+    let mut is_embedded = texts.iter().all(|text| text.is_empty());
+    if let (Some(resource), Some(dict)) = (found, font_dict)
+        && !dict.has_name(b"Subtype", b"Type0")
+    {
+        let font = Font::load(overlay, &dict)?;
+        if fits(&font) {
+            is_embedded |= has_whole_program(overlay, &dict)?;
+            named = Some((resource, font));
         }
-        _ => (
-            Object::Dict(StandardFont::Helvetica.dict()),
-            Font::standard(StandardFont::Helvetica),
-        ),
+    }
+    let named = named.or_else(|| {
+        let font = Font::standard(StandardFont::Helvetica);
+        fits(&font).then(|| (Object::Dict(StandardFont::Helvetica.dict()), font))
+    });
+    let given = fallback
+        .font
+        .map(|font| (font, font.metrics()))
+        .filter(|(_, metrics)| fits(metrics));
+    let (resource, font) = match (named, given) {
+        (Some(named), None) => named,
+        (Some(named), Some(_)) if is_embedded || !fallback.needs_embedded_fonts => named,
+        (_, Some((given, metrics))) => (Object::Ref(fallback.embed(overlay, given)?), metrics),
+        (None, None) => {
+            return Err(CosError::Invalid(
+                "no font of the form has a glyph for each character of the value",
+            ));
+        }
     };
     Ok(Style {
         name,
@@ -85,14 +168,32 @@ fn style(overlay: &Overlay<'_, '_>, tree: &FieldTree, field: &TerminalField) -> 
     })
 }
 
+/// Returns `true` when the file holds each glyph of the simple font `dict`.
+/// The name of a subset starts with a tag of six capital letters and `+`
+/// (ISO 32000-1, 9.6.4).
+fn has_whole_program(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<bool> {
+    let descriptor = overlay
+        .dict(dict.get(b"FontDescriptor"))?
+        .unwrap_or_default();
+    let is_subset = dict.get_name(b"BaseFont").is_some_and(|name| {
+        matches!(name.as_bytes().split_at_checked(6), Some((tag, [b'+', ..]))
+            if tag.iter().all(u8::is_ascii_uppercase))
+    });
+    Ok(!is_subset
+        && [&b"FontFile"[..], b"FontFile2", b"FontFile3"]
+            .iter()
+            .any(|key| descriptor.get(key).is_some()))
+}
+
 pub(crate) fn text_appearance(
-    overlay: &Overlay<'_, '_>,
+    overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     field: &TerminalField,
     widget: &Dict,
     shown: &Shown,
+    fallback: &mut Fallback<'_>,
 ) -> Result<Stream> {
-    let style = style(overlay, tree, field)?;
+    let style = style(overlay, tree, field, shown, fallback)?;
     let rect = overlay
         .array(widget.get(b"Rect"))?
         .and_then(|rect| Bounds::from_objects(&rect))
@@ -139,7 +240,7 @@ pub(crate) fn text_appearance(
             multiline: false,
         } => {
             let by_height = inner.height() / line_height(1.0);
-            let text_width = style.font.text_width(&style.font.encode_lossy(text)) / 1000.0;
+            let text_width = style.font.text_width(&style.encode(text)) / 1000.0;
             let by_width = if text_width > 0.0 {
                 inner.width() / text_width
             } else {
@@ -164,7 +265,7 @@ pub(crate) fn text_appearance(
             text,
             multiline: false,
         } => {
-            let bytes = style.font.encode_lossy(text);
+            let bytes = style.encode(text);
             let text_width = style.font.text_width(&bytes) * size / 1000.0;
             let y = inner.y0 + (inner.height() - line_height(size)) / 2.0
                 - size * style.font.descent / 1000.0;
@@ -175,7 +276,7 @@ pub(crate) fn text_appearance(
             multiline: true,
         } => {
             let mut y = inner.y1 - baseline_from_top;
-            for line in wrap(&style.font, text, size, inner.width()) {
+            for line in wrap(&style, text, size, inner.width()) {
                 let text_width = style.font.text_width(&line) * size / 1000.0;
                 lines.push((place(text_width), y, line));
                 y -= leading;
@@ -186,7 +287,7 @@ pub(crate) fn text_appearance(
             let y = inner.y0 + (inner.height() - line_height(size)) / 2.0
                 - size * style.font.descent / 1000.0;
             for (index, c) in text.chars().take(*cells).enumerate() {
-                let bytes = style.font.encode_lossy(&c.to_string());
+                let bytes = style.encode(&c.to_string());
                 let char_width = style.font.text_width(&bytes) * size / 1000.0;
                 lines.push((index as f64 * cell + (cell - char_width) / 2.0, y, bytes));
             }
@@ -206,32 +307,36 @@ pub(crate) fn text_appearance(
                     ));
                 }
                 let baseline = y - (leading - line_height(size)) / 2.0 - baseline_from_top;
-                lines.push((inner.x0, baseline, style.font.encode_lossy(option)));
+                lines.push((inner.x0, baseline, style.encode(option)));
                 y -= leading;
             }
         }
     }
-    out.extend_from_slice(b"BT\n");
-    out.extend_from_slice(&content::op_bytes(
-        b"Tf",
-        &[Object::Name(style.name.clone()), number(size)],
-    ));
-    content::write(&style.color, &mut out);
-    let mut at = (0.0, 0.0);
-    for (x, y, bytes) in lines {
-        out.extend_from_slice(&content::op_bytes(
-            b"Td",
-            &[number(x - at.0), number(y - at.1)],
-        ));
-        at = (x, y);
-        write_object(&Object::String(PdfString::literal(bytes)), &mut out);
-        out.extend_from_slice(b" Tj\n");
-    }
-    out.extend_from_slice(b"ET\nQ\nEMC\n");
-    let mut fonts = Dict::new();
-    fonts.insert(style.name, style.resource);
+    lines.retain(|(_, _, bytes)| !bytes.is_empty());
     let mut resources = Dict::new();
-    resources.insert("Font", Object::Dict(fonts));
+    if !lines.is_empty() {
+        out.extend_from_slice(b"BT\n");
+        out.extend_from_slice(&content::op_bytes(
+            b"Tf",
+            &[Object::Name(style.name.clone()), number(size)],
+        ));
+        content::write(&style.color, &mut out);
+        let mut at = (0.0, 0.0);
+        for (x, y, bytes) in lines {
+            out.extend_from_slice(&content::op_bytes(
+                b"Td",
+                &[number(x - at.0), number(y - at.1)],
+            ));
+            at = (x, y);
+            write_object(&Object::String(PdfString::literal(bytes)), &mut out);
+            out.extend_from_slice(b" Tj\n");
+        }
+        out.extend_from_slice(b"ET\n");
+        let mut fonts = Dict::new();
+        fonts.insert(style.name, style.resource);
+        resources.insert("Font", Object::Dict(fonts));
+    }
+    out.extend_from_slice(b"Q\nEMC\n");
     let matrix = match turn {
         90 => Some(Matrix::rotate(90.0)),
         180 => Some(Matrix::rotate(180.0)),
@@ -246,8 +351,8 @@ pub(crate) fn text_appearance(
 
 pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -> Dict {
     let mut dict = Dict::new();
-    dict.insert("Type", Object::Name(Name::from("XObject")));
-    dict.insert("Subtype", Object::Name(Name::from("Form")));
+    dict.insert_name("Type", "XObject");
+    dict.insert_name("Subtype", "Form");
     dict.insert("BBox", Object::Array(bbox.to_objects()));
     if let Some(matrix) = matrix {
         dict.insert("Matrix", Object::Array(matrix.to_objects()));
@@ -256,30 +361,27 @@ pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -
     dict
 }
 
+/// Returns the on appearance and the off appearance of a check box. The
+/// check mark is a line, so it needs no font.
 pub(crate) fn check_appearances(rect: Bounds) -> (Stream, Stream) {
-    let size = rect.height().min(rect.width()) * 0.8;
-    let x = (rect.width() - size * 0.8) / 2.0;
-    let y = (rect.height() - size * 0.7) / 2.0;
-    let mut on = b"q\n0 g\nBT\n".to_vec();
-    on.extend_from_slice(&content::op_bytes(
-        b"Tf",
-        &[Object::Name(Name::from("ZaDb")), number(size)],
-    ));
-    on.extend_from_slice(&content::op_bytes(b"Td", &[number(x), number(y)]));
-    on.extend_from_slice(b"(4) Tj\nET\nQ\n");
-    let mut zapf = Dict::new();
-    zapf.insert("Type", Object::Name(Name::from("Font")));
-    zapf.insert("Subtype", Object::Name(Name::from("Type1")));
-    zapf.insert("BaseFont", Object::Name(Name::from("ZapfDingbats")));
-    let mut fonts = Dict::new();
-    fonts.insert("ZaDb", Object::Dict(zapf));
-    let mut resources = Dict::new();
-    resources.insert("Font", Object::Dict(fonts));
-    let bbox = Bounds::new(0.0, 0.0, rect.width(), rect.height());
-    (
-        Stream::owned(form_dict(bbox, None, resources), on),
-        Stream::owned(form_dict(bbox, None, Dict::new()), Vec::new()),
-    )
+    let size = rect.height().min(rect.width()) * 0.6;
+    let left = (rect.width() - size) / 2.0;
+    let bottom = (rect.height() - size) / 2.0;
+    let point = |x: f64, y: f64| [number(left + x * size), number(bottom + y * size)];
+    let mut on = b"q\n0 G\n1 J\n1 j\n".to_vec();
+    on.extend_from_slice(&content::op_bytes(b"w", &[number(size * 0.15)]));
+    on.extend_from_slice(&content::op_bytes(b"m", &point(0.0, 0.5)));
+    on.extend_from_slice(&content::op_bytes(b"l", &point(0.35, 0.1)));
+    on.extend_from_slice(&content::op_bytes(b"l", &point(1.0, 0.95)));
+    on.extend_from_slice(b"S\nQ\n");
+    let form = || {
+        form_dict(
+            Bounds::new(0.0, 0.0, rect.width(), rect.height()),
+            None,
+            Dict::new(),
+        )
+    };
+    (Stream::owned(form(), on), Stream::owned(form(), Vec::new()))
 }
 
 fn rect_op(bounds: Bounds, paint: &[u8]) -> Vec<u8> {
@@ -322,16 +424,16 @@ fn color_op(characteristics: &Dict, key: &[u8], stroke: bool) -> Option<Vec<u8>>
     Some(content::op_bytes(operator, &numbers))
 }
 
-fn wrap(font: &Font, text: &str, size: f64, width: f64) -> Vec<Vec<u8>> {
-    let fits = |bytes: &[u8]| font.text_width(bytes) * size / 1000.0 <= width;
+fn wrap(style: &Style, text: &str, size: f64, width: f64) -> Vec<Vec<u8>> {
+    let fits = |bytes: &[u8]| style.font.text_width(bytes) * size / 1000.0 <= width;
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line: Vec<u8> = Vec::new();
         for word in paragraph.split(' ') {
-            let word = font.encode_lossy(word);
+            let word = style.encode(word);
             let mut candidate = line.clone();
             if !candidate.is_empty() {
-                candidate.push(b' ');
+                candidate.extend(style.encode(" "));
             }
             candidate.extend_from_slice(&word);
             if fits(&candidate) || line.is_empty() && fits(&word) {
@@ -341,11 +443,12 @@ fn wrap(font: &Font, text: &str, size: f64, width: f64) -> Vec<Vec<u8>> {
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
-            for &byte in &word {
-                line.push(byte);
-                if !fits(&line) && line.len() > 1 {
-                    let last = line.pop().unwrap_or(byte);
-                    lines.push(std::mem::replace(&mut line, vec![last]));
+            for glyph in style.font.glyphs(&word) {
+                let code = &word[glyph.bytes];
+                line.extend_from_slice(code);
+                if !fits(&line) && line.len() > code.len() {
+                    line.truncate(line.len() - code.len());
+                    lines.push(std::mem::replace(&mut line, code.to_vec()));
                 }
             }
         }

@@ -18,6 +18,10 @@
 //! `context.media` has its bytes or when it is a `data:` URI, so that no
 //! writer fetches or reads an image that the checks did not see.
 
+use crate::Result;
+use weavon::ast::slicing::EditExt as _;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 mod html_metadata;
 
 use std::collections::HashSet;
@@ -28,7 +32,7 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc, Text, walk};
 use weavon::formats;
 use weavon::{
     AddressPolicy, Context, Error, FetchRequest, FetchResponse, FormatId, LogMessage, MediaItem,
-    ReaderOptions, Result, Source, Sources, follow_redirects,
+    ReaderOptions, Source, Sources, follow_redirects,
 };
 
 use super::input::decode_input;
@@ -70,9 +74,10 @@ pub(crate) struct ClippedPage {
 pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage> {
     if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
         return Err(Error::Http {
-            url: url.into(),
-            message: "URL contains whitespace or control characters".into(),
-        });
+            url: url.into_text(),
+            message: cold!("URL contains whitespace or control characters").into_text(),
+        }
+        .into());
     }
     let headers = context.state.request_headers.clone();
     let max_bytes = context
@@ -87,11 +92,11 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
     if let Some(deadline) = context.deadline() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(Error::Timeout);
+            return Err(Error::Timeout.into());
         }
         request.timeout = Some(remaining);
     }
-    context.report(LogMessage::Fetching(url.into()));
+    context.report(LogMessage::Fetching(url.into_text()));
     let response = guarded_fetch(
         &request,
         Some(FetchRequest::NATIVE_IDLE_TIMEOUT),
@@ -101,16 +106,17 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
     )?;
     if !response.is_success() {
         return Err(Error::Http {
-            url: url.into(),
-            message: format!("HTTP error {}", response.status).into(),
-        });
+            url: url.into_text(),
+            message: weavon::ast::join_text!("HTTP error ", response.status).into_text(),
+        }
+        .into());
     }
     let final_url = if response.final_url.is_empty() {
         url.to_owned()
     } else {
         response.final_url.into_string()
     };
-    context.state.source_url = Some(final_url.as_str().into());
+    context.state.source_url = Some(final_url.as_str().into_text());
     let media_type = response
         .content_type
         .as_deref()
@@ -151,8 +157,8 @@ pub(crate) fn clip_html_article(
     )?;
     let extracted = extract_html_metadata(&html);
     let sources = Sources(vec![Source {
-        name: page.final_url.as_str().into(),
-        text: html.into(),
+        name: page.final_url.as_str().into_text(),
+        text: html.into_text(),
     }]);
     let mut doc = formats::read_html_main_content(&sources, reader_options, context)?;
     merge_metadata(&mut doc, extracted);
@@ -176,7 +182,7 @@ fn parse_media_type(header: &str) -> String {
 }
 
 fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
-    match media_type {
+    weavon::ast::match_name! { media_type,
         "text/markdown" | "text/x-markdown" => "markdown".to_owned(),
         "application/json" | "text/json" => {
             let sniffed = weavon::sniff_format(body).format;
@@ -185,14 +191,14 @@ fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
             } else {
                 "json".to_owned()
             }
-        }
+        },
         "application/x-ipynb+json" => "ipynb".to_owned(),
         "text/csv" => "csv".to_owned(),
         "text/tab-separated-values" => "tsv".to_owned(),
         "application/epub+zip" => "epub".to_owned(),
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
             "docx".to_owned()
-        }
+        },
         "application/x-latex" | "text/x-tex" => "latex".to_owned(),
         _ => {
             let path = url.split(['?', '#']).next().unwrap_or(url);
@@ -218,11 +224,13 @@ fn guarded_fetch(
 ) -> Result<FetchResponse> {
     if !context.host().supports_single_hop_fetch() {
         return Err(Error::Http {
-            url: request.url.into(),
-            message: "the host cannot enforce single-hop redirect and address checks".into(),
-        });
+            url: request.url.into_text(),
+            message: cold!("the host cannot enforce single-hop redirect and address checks")
+                .into_text(),
+        }
+        .into());
     }
-    follow_redirects(
+    Ok(follow_redirects(
         request,
         |hop| {
             let addresses = address_policy(hop.url, page_url);
@@ -230,8 +238,8 @@ fn guarded_fetch(
             if let Some(left) = bytes_left.as_deref() {
                 if *left == 0 {
                     return Err(Error::Http {
-                        url: hop.url.into(),
-                        message: "the images of the article exceed 64 MiB".into(),
+                        url: hop.url.into_text(),
+                        message: cold!("the images of the article exceed 64 MiB").into_text(),
                     });
                 }
                 bounded.max_bytes = bounded.max_bytes.min(*left);
@@ -257,11 +265,11 @@ fn guarded_fetch(
         },
         |url| {
             validate_url(url, page_url).map_err(|reason| Error::Http {
-                url: url.into(),
-                message: reason.into(),
+                url: url.into_text(),
+                message: reason.into_text(),
             })
         },
-    )
+    )?)
 }
 
 /// Returns the addresses that a fetch of `url` for the page at `page_url`
@@ -348,20 +356,21 @@ fn fetch_article_images(
             continue;
         }
         let skipped = if index >= MAX_CLIPPED_IMAGES {
-            Some(format!(
-                "the article has more than {MAX_CLIPPED_IMAGES} images"
+            Some(say!(
+                "the article has more than {} images",
+                display: MAX_CLIPPED_IMAGES
             ))
         } else if budget.bytes_left == 0 {
-            Some("the images of the article exceed 64 MiB".to_owned())
+            Some(cold!("the images of the article exceed 64 MiB").to_owned())
         } else if budget.time_left().is_none() {
-            Some("the image fetches of the article exceed 30 seconds".to_owned())
+            Some(cold!("the image fetches of the article exceed 30 seconds").to_owned())
         } else {
             validate_url(&image_url, page_url).err()
         };
         if let Some(reason) = skipped {
             context.report(LogMessage::CouldNotFetchResource(
-                image_url.as_str().into(),
-                reason.into(),
+                image_url.as_str().into_text(),
+                reason.into_text(),
             ));
             continue;
         }
@@ -379,15 +388,15 @@ fn fetch_article_images(
                 context.media.insert(
                     image_url,
                     MediaItem {
-                        mime_type: mime.into(),
+                        mime_type: mime.into_text(),
                         contents: bytes,
                     },
                 );
             }
             Err(reason) => {
                 context.report(LogMessage::CouldNotFetchResource(
-                    image_url.as_str().into(),
-                    reason.into(),
+                    image_url.as_str().into_text(),
+                    reason.into_text(),
                 ));
             }
         }
@@ -425,15 +434,15 @@ fn fetch_image(
         Some(&mut budget.bytes_left),
         context,
     )
-    .map_err(|error| match error {
+    .map_err(|error| match Error::from(error) {
         Error::Http { message, .. } => message.into_string(),
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(format!("HTTP status {}", response.status));
+        return Err(say!("HTTP status {}", display: response.status));
     }
     if u64::try_from(response.body.len()).unwrap_or(u64::MAX) > request.max_bytes {
-        return Err("the image exceeds the clipper limit".into());
+        return Err(cold!("the image exceeds the clipper limit").into());
     }
     let mime = detect_image_mime(
         response.content_type.as_deref(),
@@ -483,7 +492,7 @@ fn detect_image_mime(header: Option<&str>, url: &str, bytes: &[u8]) -> String {
 fn strip_remote_attrs(attr: &mut weavon::ast::Attr) {
     attr.attributes.retain(|(key, value)| {
         let lower = key.to_ascii_lowercase();
-        if matches!(
+        if weavon::ast::is_name!(
             lower.as_str(),
             "src"
                 | "srcset"
@@ -541,16 +550,18 @@ fn neutralize_unstored_images(doc: &mut Pandoc, context: &Context) {
             while i < inlines.len() {
                 match inlines.get_mut(i) {
                     Some(Inline::RawInline(raw)) if is_html_raw_format(raw.0.0.as_str()) => {
-                        inlines.remove(i);
+                        inlines.remove_at(i);
                         continue;
                     }
                     Some(Inline::Image(img)) => {
                         if !self.keeps(img.2.url.as_str()) {
-                            let removed = inlines.remove(i);
+                            let removed = inlines.remove_at(i);
                             if let Inline::Image(img) = removed {
                                 let alt = img.1;
                                 let count = alt.len();
-                                inlines.splice(i..i, alt);
+                                let mut rest = inlines.split_off(i);
+                                inlines.extend(alt);
+                                inlines.append(&mut rest);
                                 i += count;
                             }
                             continue;
@@ -608,30 +619,31 @@ fn is_html_raw_format(format: &str) -> bool {
 /// probing. The host checks the resolved address of a host name again.
 pub(crate) fn validate_url(url: &str, page_url: &str) -> std::result::Result<(), String> {
     if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
-        return Err("URL contains invalid whitespace or control characters".to_owned());
+        return Err(cold!("URL contains invalid whitespace or control characters").to_owned());
     }
-    let after_scheme =
-        strip_http_scheme(url).ok_or_else(|| "only http and https URLs are allowed".to_owned())?;
+    let after_scheme = strip_http_scheme(url)
+        .ok_or_else(|| cold!("only http and https URLs are allowed").to_owned())?;
     let authority = after_scheme
         .split(['/', '?', '#'])
         .next()
         .unwrap_or_default();
     if authority.is_empty() {
-        return Err("URL has an empty host".to_owned());
+        return Err(cold!("URL has an empty host").to_owned());
     }
     if authority.contains('@') {
-        return Err("URL must not contain credentials".to_owned());
+        return Err(cold!("URL must not contain credentials").to_owned());
     }
     if authority.contains(['%', '\\']) {
-        return Err("URL host contains a character that is not permitted".to_owned());
+        return Err(cold!("URL host contains a character that is not permitted").to_owned());
     }
-    let host = extract_host(authority).ok_or_else(|| "URL has an invalid host".to_owned())?;
+    let host =
+        extract_host(authority).ok_or_else(|| cold!("URL has an invalid host").to_owned())?;
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
     if normalized.is_empty() {
-        return Err("URL has an empty host".to_owned());
+        return Err(cold!("URL has an empty host").to_owned());
     }
     if is_blocked_metadata_hostname(&normalized) {
-        return Err(weavon_data::concat3("blocked metadata host '", host, "'"));
+        return Err(say!("blocked metadata host '{}'", host));
     }
     let page_authority = strip_http_scheme(page_url)
         .and_then(|rest| rest.split(['/', '?', '#']).next())
@@ -640,7 +652,7 @@ pub(crate) fn validate_url(url: &str, page_url: &str) -> std::result::Result<(),
     let same_authority = page_authority.as_deref() == Some(authority.to_ascii_lowercase().as_str());
 
     if is_loopback_hostname(&normalized) {
-        return Err(weavon_data::concat3("blocked loopback host '", host, "'"));
+        return Err(say!("blocked loopback host '{}'", host));
     }
 
     if let Ok(ip) = normalized.parse::<IpAddr>() {
@@ -649,7 +661,7 @@ pub(crate) fn validate_url(url: &str, page_url: &str) -> std::result::Result<(),
     // Reject non-standard integer/octal/hex IPv4 encodings such as 0x7f000001
     // or 2130706433 that curl/getaddrinfo could resolve to private IPs.
     if looks_like_numeric_ipv4(&normalized) {
-        return Err(weavon_data::concat3("blocked numeric IP host '", host, "'"));
+        return Err(say!("blocked numeric IP host '{}'", host));
     }
     Ok(())
 }
@@ -668,18 +680,18 @@ fn strip_http_scheme(url: &str) -> Option<&str> {
 fn extract_host(authority: &str) -> Option<&str> {
     if let Some(rest) = authority.strip_prefix('[') {
         let end = rest.find(']')?;
-        let after = &rest[end + 1..];
+        let after = rest.at(end + 1..);
         if !after.is_empty() && !after.starts_with(':') {
             return None;
         }
-        Some(&rest[..end])
+        Some(rest.at(..end))
     } else {
         Some(authority.split(':').next().unwrap_or(authority))
     }
 }
 
 fn is_blocked_metadata_hostname(host: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         host,
         "metadata.google.internal"
             | "metadata.goog"
@@ -732,7 +744,7 @@ fn check_ipv4(ip: Ipv4Addr, host: &str, same_authority: bool) -> std::result::Re
         return if same_authority {
             Ok(())
         } else {
-            Err(weavon_data::concat3("blocked loopback IP '", host, "'"))
+            Err(say!("blocked loopback IP '{}'", host))
         };
     }
     let blocked = ip.is_private()
@@ -747,7 +759,7 @@ fn check_ipv4(ip: Ipv4Addr, host: &str, same_authority: bool) -> std::result::Re
         || (a == 198 && (b == 18 || b == 19))
         || a >= 240;
     if blocked {
-        Err(weavon_data::concat3("blocked non-public IP '", host, "'"))
+        Err(say!("blocked non-public IP '{}'", host))
     } else {
         Ok(())
     }
@@ -758,7 +770,7 @@ fn check_ipv6(ip: Ipv6Addr, host: &str, same_authority: bool) -> std::result::Re
         return if same_authority {
             Ok(())
         } else {
-            Err(weavon_data::concat3("blocked loopback IP '", host, "'"))
+            Err(say!("blocked loopback IP '{}'", host))
         };
     }
     let segments = ip.segments();
@@ -771,7 +783,7 @@ fn check_ipv6(ip: Ipv6Addr, host: &str, same_authority: bool) -> std::result::Re
         || is_link_local
         || is_documentation
     {
-        Err(weavon_data::concat3("blocked non-public IP '", host, "'"))
+        Err(say!("blocked non-public IP '{}'", host))
     } else {
         Ok(())
     }
@@ -806,7 +818,7 @@ mod tests {
             true
         }
 
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse> {
             assert_eq!(request.max_redirects, 0, "the clipper follows redirects");
             if let Ok(mut seen) = self.seen.lock() {
                 seen.push(Seen {
@@ -1232,7 +1244,7 @@ mod tests {
             fn supports_single_hop_fetch(&self) -> bool {
                 true
             }
-            fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+            fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse> {
                 if let Ok(mut calls) = self.calls.lock() {
                     *calls += 1;
                 }

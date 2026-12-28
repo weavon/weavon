@@ -11,6 +11,7 @@ import site_data as D
 V = D.WEAVON_VERSION
 MV = D.MEASURED_VERSION
 P = D.PANDOC_VERSION
+MP = D.MEASURED_PANDOC_VERSION
 _WALL_BY_NAME = {name: (w_ms, p_ms, w_rss, p_rss) for name, w_ms, p_ms, w_rss, p_rss in D.WALL_ROWS}
 _LATEX_W, _, _, _ = _WALL_BY_NAME["LaTeX to JSON"]
 _DOCX_W, _DOCX_P, _DOCX_WR, _DOCX_PR = _WALL_BY_NAME["DOCX (106 KB) to JSON"]
@@ -42,7 +43,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
         "body": f"""<section id="numbers" aria-labelledby="numbers-title">
 <h2 id="numbers-title">One Rust binary with no Haskell runtime</h2>
 {_tiles([
-    ("gauge", "[[speed_min]]x to [[speed_max]]x", f"Faster than Pandoc {P} in v{MV} ({D.INPUT_TEXT} text, {D.INPUT_DOCX} DOCX)"),
+    ("gauge", "[[speed_min]]x to [[speed_max]]x", f"Faster than Pandoc {MP} in v{MV} ({D.INPUT_TEXT} text, {D.INPUT_DOCX} DOCX)"),
     ("size", "[[weavon_mb]]", "Stripped ARM64 [[binary_release]] binary, 1 macOS dylib"),
     ("equal-ok", "[[units_pct]]", "[[units_pass]] of [[units_total]] conformance units equal"),
     ("shield", "[[crates_forbid]] of [[crates]]", "Workspace crates forbid unsafe code"),
@@ -91,8 +92,8 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
         "faqs": [
             ("Is Weavon a port of Pandoc's Haskell source code?", f"No. Weavon was built with AI coding tools from the Pandoc manual, documented interfaces, and black-box Pandoc {P} tests, with companion library notices in `THIRD_PARTY_NOTICES.md`."),
             (f"How compatible is Weavon with Pandoc {P}?", f"[[units_pass]] of [[units_total]] conformance units match Pandoc {P} output, warnings, and exit codes ([[units_pct]]). {D.CONFORMANCE['deliberate']} units differ on purpose because of GPL data files or oracle crashes."),
-            ("How much smaller is the Rust binary than Pandoc?", f"The stripped ARM64 Weavon {D.RELEASE_BINARY_VERSION} binary is [[weavon_mb]] ([[weavon_mib]]), which is [[size_ratio]] times smaller than the [[pandoc_mb]] Pandoc {P} release binary."),
-            ("Does Weavon use unsafe Rust?", "[[crates_forbid]] of [[crates]] workspace crates set `#![forbid(unsafe_code)]`. Only `weavon-c`, `weavon-lua`, and `weavon-wasm` at FFI and WebAssembly boundaries, and `weavon-alloc` in the global allocator, use audited `unsafe` blocks."),
+            ("How much smaller is the Rust binary than Pandoc?", f"The stripped ARM64 Weavon {D.RELEASE_BINARY_VERSION} binary is [[weavon_mb]] ([[weavon_mib]]), which is [[size_ratio]] times smaller than the [[pandoc_mb]] Pandoc {MP} release binary."),
+            ("Does Weavon use unsafe Rust?", "[[crates_forbid]] of [[crates]] workspace crates set `#![forbid(unsafe_code)]`. Only `weavon-alloc`, `weavon-c`, `weavon-lua`, and `weavon-wasm` use audited `unsafe` blocks, at FFI and WebAssembly boundaries and in the global allocator."),
         ],
     }
 
@@ -106,7 +107,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
         "answer": f"Weavon {V} ships as one binary with built-in syntax highlighting, an embedded PDF engine, and native tools. The [[binary_release]] binary is [[weavon_mb]]. Carta 0.0.16 loads its syntax files from a separate folder and needs an external PDF engine.",
         "body": f"""<section id="scope" aria-labelledby="scope-title">
 <h2 id="scope-title">Deployment and feature scope</h2>
-<p class="prose">The committed benchmark results do not measure Carta, so this page compares scope only. The <a href="./benchmarks.html#wall-time">benchmarks page</a> compares the speed of Weavon {MV} and Pandoc {P}.</p>
+<p class="prose">The committed benchmark results do not measure Carta, so this page compares scope only. The <a href="./benchmarks.html#wall-time">benchmarks page</a> compares the speed of Weavon {MV} and Pandoc {MP}.</p>
 <div class="table-scroll"><table id="carta-scope"><caption class="sr-only">Packaging and built-in capabilities of Weavon {V} and Carta 0.0.16.</caption>
 <thead><tr><th scope="col">Area</th><th scope="col">Weavon {V}</th><th scope="col">Carta 0.0.16</th></tr></thead>
 <tbody>
@@ -144,7 +145,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
         "answer": f"Weavon {V} ships all {D._REPO['inputFormats']['total'] + D._REPO['outputFormats']['total']} Pandoc formats, a LaTeX reader, Lua 5.4, embedded PDF, and MCP in one binary. The [[binary_release]] binary is [[weavon_mb]]. ferrodoc 1.0.1 covers a smaller set of conversions.",
         "body": f"""<section id="scope" aria-labelledby="scope-title">
 <h2 id="scope-title">Format and runtime scope</h2>
-<p class="prose">The committed benchmark results do not measure ferrodoc, so this page compares scope only. The <a href="./benchmarks.html#wall-time">benchmarks page</a> compares the speed of Weavon {MV} and Pandoc {P}.</p>
+<p class="prose">The committed benchmark results do not measure ferrodoc, so this page compares scope only. The <a href="./benchmarks.html#wall-time">benchmarks page</a> compares the speed of Weavon {MV} and Pandoc {MP}.</p>
 <div class="table-scroll"><table id="ferrodoc-scope"><caption class="sr-only">Capabilities included in Weavon {V} and ferrodoc 1.0.1.</caption>
 <thead><tr><th scope="col">Capability</th><th scope="col">Weavon {V}</th><th scope="col">ferrodoc 1.0.1</th></tr></thead>
 <tbody>
@@ -176,21 +177,21 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
 
     docx_to_md = {
         "title": "Convert Word DOCX to Markdown fast in Rust with Weavon",
-        "description": f"Weavon v{MV} reads a {D.INPUT_DOCX} Word DOCX file in {_DOCX_W:.2f} ms, {_DOCX_SPEED}x faster than Pandoc {P}, and writes Markdown with lossless round-trip, tracked changes, and Git diffs.",
+        "description": f"Weavon v{MV} reads a {D.INPUT_DOCX} Word DOCX file in {_DOCX_W:.2f} ms, {_DOCX_SPEED}x faster than Pandoc {MP}, and writes Markdown with lossless round-trip, tracked changes, and Git diffs.",
         "h1": "Convert Word DOCX to Markdown with a fast Rust reader",
         "crumb": "DOCX to Markdown",
         "graph": GRAPH_HOWTO,
         "art": "diff",
-        "answer": f"Weavon {MV} reads a {D.INPUT_DOCX} Word DOCX file into the Pandoc document tree in {_DOCX_W:.2f} ms and {_DOCX_WR:.1f} MiB RSS, {_DOCX_SPEED} times faster than Pandoc {P}, and writes Markdown from that tree.",
+        "answer": f"Weavon {MV} reads a {D.INPUT_DOCX} Word DOCX file into the Pandoc document tree in {_DOCX_W:.2f} ms and {_DOCX_WR:.1f} MiB RSS, {_DOCX_SPEED} times faster than Pandoc {MP}, and writes Markdown from that tree.",
         "body": f"""<section id="speed" aria-labelledby="speed-title">
 <h2 id="speed-title">Fast DOCX parsing with low memory use</h2>
 {_tiles([
     ("gauge", f"{_DOCX_W:.2f} ms", f"{D.INPUT_DOCX} DOCX to JSON median in v{MV}, Pandoc needs {_DOCX_P:,.2f} ms"),
     ("memory", f"{_DOCX_WR:.1f} MiB", f"Peak RSS, Pandoc needs {_DOCX_PR:.1f} MiB"),
-    ("bolt", f"{_DOCX_SPEED}x", f"Faster than Pandoc {P} in v{MV}, with identical bytes"),
+    ("bolt", f"{_DOCX_SPEED}x", f"Faster than Pandoc {MP} in v{MV}, with identical bytes"),
     ("diff", "Lossless", "Round-trip DOCX and PPTX preservation"),
 ])}
-<p class="prose">Weavon reads styles, tables, footnotes, comments, and embedded media directly from OOXML in pure Rust. The benchmark reads the file to Pandoc JSON with {_DOCX_RSS_RATIO} times less peak memory than Pandoc {P}.</p>
+<p class="prose">Weavon reads styles, tables, footnotes, comments, and embedded media directly from OOXML in pure Rust. The benchmark reads the file to Pandoc JSON with {_DOCX_RSS_RATIO} times less peak memory than Pandoc {MP}.</p>
 </section>
 <section id="track-changes" aria-labelledby="track-changes-title">
 <h2 id="track-changes-title">Tracked changes, lossless round-trip, and Git diffs</h2>
@@ -231,7 +232,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
             ],
         },
         "faqs": [
-            ("How fast is Weavon at reading DOCX files?", f"On the {D.INPUT_DOCX} DOCX to JSON benchmark on {D.WALL_METHOD['where']}, Weavon {MV} takes {_DOCX_W:.2f} ms and {_DOCX_WR:.1f} MiB peak RSS compared with {_DOCX_P:,.2f} ms and {_DOCX_PR:.1f} MiB for Pandoc {P}, {_DOCX_SPEED} times faster."),
+            ("How fast is Weavon at reading DOCX files?", f"On the {D.INPUT_DOCX} DOCX to JSON benchmark on {D.WALL_METHOD['where']}, Weavon {MV} takes {_DOCX_W:.2f} ms and {_DOCX_WR:.1f} MiB peak RSS compared with {_DOCX_P:,.2f} ms and {_DOCX_PR:.1f} MiB for Pandoc {MP}, {_DOCX_SPEED} times faster."),
             ("Does Weavon support Word tracked changes?", "Yes. Pass `--track-changes=accept`, `--track-changes=reject`, or `--track-changes=all` when reading DOCX, or use `weavon diff` to generate new tracked changes."),
             ("Can Weavon diff Word files inside Git?", "Yes. Run `weavon git-setup` to configure Git textconv filters for DOCX, PPTX, and PDF files automatically."),
             ("Does Weavon work with Python or Node for batch DOCX conversion?", "Yes. Install `pip install weavon` (or build the optional Node.js N-API native addon) to convert DOCX files in process with zero subprocesses."),
@@ -240,19 +241,19 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
 
     pdf_to_md = {
         "title": "Convert PDF to Markdown in Rust with Weavon",
-        "description": "Extract born-digital and multi-column PDF files to Markdown, JSON, or RAG chunks in pure Rust using Weavon's structure-tree and XY-cut reader plus optional OCR hook.",
+        "description": "Extract born-digital and multi-column PDF files to Markdown, JSON, or RAG chunks in pure Rust using Weavon's structure-tree and XY-cut reader plus offline OCR.",
         "h1": "Convert PDF to Markdown in pure Rust",
         "crumb": "PDF to Markdown",
         "graph": GRAPH_HOWTO,
         "art": "docs",
-        "answer": "Weavon extracts born-digital and multi-column PDFs into clean Markdown, JSON, or RAG chunks using a structure tree and XY-cut layout engine with an optional OCR hook.",
+        "answer": "Weavon extracts born-digital and multi-column PDFs into clean Markdown, JSON, or RAG chunks using a structure tree and XY-cut layout engine, with offline OCR for scanned pages.",
         "body": f"""<section id="how-reader-works" aria-labelledby="how-reader-works-title">
 <h2 id="how-reader-works-title">Structure trees first, XY-cut columns second</h2>
 {_cards([
     ("tree", "Tagged PDF tree", None, "Reads `/StructTreeRoot` headings, lists, paragraphs, and tables directly when present.", None),
     ("layers", "Multi-column XY-cut", None, "Splits multi-column academic and report layouts into natural reading order on untagged PDFs.", None),
     ("chunk", "Direct RAG chunks", "weavon extract --format chunks", "Emits JSON Lines records with `heading_path` and token estimates in one pass.", "./llm-rag-pipeline.html"),
-    ("search", "Optional OCR hook", "--ocr CMD", "Pipes scanned image pages to your local OCR command with page metadata env vars.", None),
+    ("search", "OCR for scans", "weavon extract --ocr CMD", "Reads scanned image pages with your own OCR program, for example Tesseract.", None),
 ])}
 </section>
 <section id="extract-cli" aria-labelledby="extract-cli-title">
@@ -265,7 +266,7 @@ weavon extract scan.pdf --ocr "tesseract stdin stdout" -o scan.md</code></pre>
 <section id="limits" aria-labelledby="limits-title">
 <h2 id="limits-title">Known limits for PDF extraction</h2>
 <ul class="caveats">
-<li>Weavon does not bundle an embedded OCR neural model inside the [[weavon_mb]] [[binary_release]] binary. Scanned image pages emit <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code> unless you pass <code>--ocr CMD</code>.</li>
+<li>The [[weavon_mb]] [[binary_release]] binary has no OCR model. Scanned image pages emit <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code> until you pass an OCR program with <code>--ocr CMD</code>.</li>
 <li>Complex rotated tables and handwritten annotations may need a dedicated vision pipeline.</li>
 </ul>
 </section>
@@ -286,12 +287,12 @@ weavon extract scan.pdf --ocr "tesseract stdin stdout" -o scan.md</code></pre>
             "steps": [
                 {"id": "step-md", "name": "Extract clean Markdown", "text": "Run `weavon extract` on a born-digital PDF to get heading-structured Markdown.", "code": "weavon extract report.pdf --format markdown -o report.md"},
                 {"id": "step-chunks", "name": "Emit RAG JSON Lines", "text": "Switch `--format` to `chunks` for token-bounded retrieval records.", "code": "weavon extract report.pdf --format chunks --max-tokens 512 -o chunks.jsonl"},
-                {"id": "step-ocr", "name": "Add an OCR command for scans", "text": "Pass `--ocr CMD` when processing image-only scanned PDF pages.", "code": 'weavon extract scanned.pdf --ocr "tesseract stdin stdout" -o scanned.md'},
+                {"id": "step-ocr", "name": "Add OCR for scans", "text": "Pass your own OCR program with `--ocr CMD`, and `weavon extract` reads scanned pages with it.", "code": 'weavon extract scanned.pdf --ocr "tesseract stdin stdout" -o scanned.md'},
             ],
         },
         "faqs": [
             ("How does Weavon handle multi-column PDFs?", "When a PDF is tagged, Weavon reads the logical structure tree. For untagged PDFs, Weavon applies an XY-cut layout pass to reconstruct multi-column reading order."),
-            ("Does Weavon do OCR on scanned PDFs?", "Weavon does not bundle an OCR model in the [[weavon_mb]] [[binary_release]] binary. Pass `--ocr CMD` to `weavon extract` to run Tesseract or another local recognizer on scanned pages."),
+            ("Does Weavon do OCR on scanned PDFs?", "The [[weavon_mb]] [[binary_release]] binary has no OCR model. Pass `--ocr CMD` to `weavon extract` to run Tesseract or another local recognizer on the scanned pages."),
             ("Can I convert PDFs to Markdown in the browser?", "Yes. The `weavon-wasm` build with `--features pdf` reads born-digital PDFs locally in the playground with no file upload."),
             ("What output formats does weavon extract support?", "`weavon extract` writes `markdown`, `json` (Pandoc AST), or `chunks` (JSON Lines for RAG)."),
         ],
@@ -341,7 +342,7 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
 </section>
 {_related([
     ("./pdf-to-markdown-rust.html", "PDF to Markdown", "How Weavon reads multi-column and tagged PDFs."),
-    ("./weavon-mcp.html", "Weavon MCP server", "Expose extract, chunk, and convert directly to AI agents."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Let agents find, read, and check document content."),
     ("./llm-rag-pipeline.html", "LLM and RAG", "Heading-aware JSON Lines chunks and llms.txt generation."),
 ])}""",
         "howto": {
@@ -365,23 +366,21 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
 
     weavon_mcp = {
         "title": "Weavon MCP server for AI coding agents and document tools",
-        "description": "Run weavon mcp over stdio or Streamable HTTP to give Claude, Cursor, and MCP agents 8 sandboxed local tools for convert, extract, chunk, diff, lint, and citations.",
+        "description": "Run weavon mcp over stdio or Streamable HTTP to give Claude, Cursor, and MCP agents six local tools to find, inspect, read, edit, check, and convert documents.",
         "h1": "Connect AI agents to documents with weavon mcp",
         "crumb": "Weavon MCP",
         "graph": GRAPH_HOWTO,
         "art": "coding",
-        "answer": "Run `weavon mcp` to expose eight sandboxed document tools over stdio or Streamable HTTP so Claude, Cursor, and MCP clients convert, extract, chunk, diff, and lint locally.",
+        "answer": "Run `weavon mcp` to expose six document tools over stdio or Streamable HTTP for local files and inline documents.",
         "body": f"""<section id="tools" aria-labelledby="tools-title">
-<h2 id="tools-title">Eight local document tools in one MCP server</h2>
+<h2 id="tools-title">Six local document tools in one MCP server</h2>
 {_cmds([
+    ("find", "Search text and DOCX files for a phrase and get the block address of each match."),
+    ("inspect", "List the blocks and headings with their source locations when available."),
+    ("read", "Read a document or a block within a token limit."),
+    ("edit", "Replace text in a UTF-8 or DOCX file. In a text file, an edit can also replace one block of a specified revision. The default writes a copy."),
+    ("check", "Lint a document and scan for prompt injection. Treat findings as untrusted data. An incomplete scan is an error."),
     ("convert", f"Convert between {D.NATIVE_INPUT_FORMATS} input formats and {D.NATIVE_OUTPUT_FORMATS} output formats in native mode ({D._REPO['inputFormats']['total']} and {D._REPO['outputFormats']['total']} in compat mode), including embedded PDF."),
-    ("extract", "Extract Office, PDF, HTML, or allowed URLs to clean Markdown or chunks."),
-    ("chunk", "Split long documents into heading-aware JSON Lines retrieval chunks."),
-    ("diff", "Compare two document versions semantically into redlines or JSON."),
-    ("lint", "Run accessibility and DocOps lint checks with structured diagnostics."),
-    ("inspect", "Inspect detected format, enabled extensions, and document AST summary."),
-    ("fmt", "Format Markdown while refusing any change to the parsed AST."),
-    ("resolve_citations", "Resolve DOI, arXiv, PMID, and ISBN keys into a citation lockfile."),
 ])}
 </section>
 <section id="security" aria-labelledby="security-title">
@@ -427,7 +426,7 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
         "faqs": [
             ("Which MCP transports does weavon mcp support?", "`weavon mcp` serves standard stdio by default and Streamable HTTP at `/mcp` when you pass `--http ADDR`."),
             ("Can an AI agent read files outside my project folder?", "No. `--root DIR` restricts file paths to the chosen folder, and `--sandbox` disables filesystem access altogether."),
-            ("Which tools are exposed by weavon mcp?", "It exposes `convert`, `extract`, `chunk`, `diff`, `lint`, `inspect`, `fmt`, and `resolve_citations`."),
+            ("Which tools are exposed by weavon mcp?", "It lists `find`, `inspect`, `read`, `edit`, `check`, and `convert`."),
             ("Does weavon mcp require Node.js or Python?", "No. The MCP server is compiled directly into the single Weavon Rust binary, which is [[weavon_mb]] in [[binary_release]]."),
         ],
     }
@@ -472,7 +471,7 @@ weavon lsp --preview --format pdf</code></pre>
 <!--steps-->
 </section>
 {_related([
-    ("./weavon-mcp.html", "Weavon MCP server", "Give AI coding agents eight sandboxed document tools."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Give AI coding agents six document tools."),
     ("./better-pandoc.html", "Native workflows", "Multi-target books, live CSV includes, and starter templates."),
     ("./install.html", "Install Weavon", "CLI installers, VS Code extension, and Neovim plugin."),
 ])}""",

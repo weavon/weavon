@@ -1,21 +1,23 @@
 use std::collections::HashMap;
+use weavon_core::shared::IntoText;
 
 use weavon_scene::{LabelSuffix, ListId, NumberFormat};
 
-use super::props::{ParaProps, RunProps, ThemeFonts, decimal};
+use super::props::{ParaProps, RunProps, ThemeFonts, decimal, on};
 use crate::ns::DocxNs;
-use crate::symbol::decode_symbol;
+use crate::symbol::SymbolDecoder;
 use crate::xml::{CompactDoc, ElemRef};
 
 pub(super) const LEVELS: usize = 9;
 
 /// One level of a list definition (`w:lvl`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Level {
     pub(super) start: u32,
     pub(super) format: NumberFormat,
     pub(super) pattern: String,
     pub(super) suffix: LabelSuffix,
+    legal: bool,
     pub(super) para: ParaProps,
     pub(super) run: RunProps,
 }
@@ -25,7 +27,7 @@ impl Level {
     fn read(&mut self, ns: &DocxNs, lvl: ElemRef<'_>) {
         for child in lvl.elements().filter(|c| ns.in_w(*c)) {
             let val = ns.w_attr_val(child);
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "start" => self.start = decimal(val).unwrap_or(0),
                 "numFmt" => self.format = number_format(val.unwrap_or_default()),
                 "lvlText" => self.pattern = val.unwrap_or_default().to_owned(),
@@ -35,7 +37,8 @@ impl Level {
                         Some("nothing") => LabelSuffix::Nothing,
                         _ => LabelSuffix::Tab,
                     };
-                }
+                },
+                "isLgl" => self.legal = on(ns, child),
                 "pPr" => self.para = ParaProps::read(ns, child),
                 "rPr" => self.run = RunProps::read(ns, child),
                 _ => {}
@@ -105,10 +108,7 @@ impl Lists {
         let Some(id) = decimal(ns.w_attr(def, "abstractNumId")) else {
             return;
         };
-        let mut levels = Vec::with_capacity(LEVELS);
-        for _ in 0..LEVELS {
-            levels.push(Level::default());
-        }
+        let mut levels = vec![Level::default(); LEVELS];
         for lvl in ns.w_children(def, "lvl") {
             if let Some(slot) = ilvl(ns, lvl).and_then(|at| levels.get_mut(at)) {
                 slot.read(ns, lvl);
@@ -123,10 +123,11 @@ impl Lists {
         let def = ns
             .w_child(num, "abstractNumId")
             .and_then(|el| find(defs, decimal(ns.w_attr_val(el))?));
-        let (Some(id), Some(def)) = (decimal(ns.w_attr(num, "numId")), def) else {
+        let (Some(id), Some(mut def)) = (decimal(ns.w_attr(num, "numId")), def) else {
             return;
         };
         let mut starts = [None; LEVELS];
+        let mut own_levels = None;
         for over in ns.w_children(num, "lvlOverride") {
             let start = ns
                 .w_child(over, "startOverride")
@@ -134,6 +135,22 @@ impl Lists {
             if let Some(slot) = ilvl(ns, over).and_then(|at| starts.get_mut(at)) {
                 *slot = start;
             }
+            if let Some(lvl) = ns.w_child(over, "lvl")
+                && let Some(base) = self.defs.get(def)
+                && let Some(level) = ilvl(ns, over).and_then(|at| {
+                    own_levels
+                        .get_or_insert_with(|| base.levels.clone())
+                        .get_mut(at)
+                })
+            {
+                *level = Level::default();
+                level.read(ns, lvl);
+            }
+        }
+        if let Some(levels) = own_levels {
+            def = self.defs.len();
+            let counts = [None; LEVELS];
+            self.defs.push(Def { levels, counts });
         }
         add(&mut self.index, id, self.nums.len());
         let (counts, list) = ([None; LEVELS], None);
@@ -180,7 +197,7 @@ impl Lists {
         let start = |at: usize| starts[at].unwrap_or(levels[at].start);
         counts[ilvl] = Some(counts[ilvl].map_or(start(ilvl), |n| n.saturating_add(1)));
         counts[ilvl + 1..].fill(None);
-        let font = level.run.latin_font(theme);
+        let symbols = SymbolDecoder::native(level.run.latin_font(theme));
         let mut text = String::new();
         let mut chars = level.pattern.chars().peekable();
         while let Some(c) = chars.next() {
@@ -191,14 +208,14 @@ impl Lists {
             if let Some(place) = place {
                 chars.next();
                 let at = place as usize - 1;
-                push_number(
-                    &mut text,
-                    &levels[at].format,
-                    counts[at].unwrap_or(start(at)),
-                );
+                let format = match &levels[at].format {
+                    NumberFormat::None => &NumberFormat::None,
+                    _ if level.legal => &NumberFormat::Decimal,
+                    format => format,
+                };
+                push_number(&mut text, format, counts[at].unwrap_or(start(at)));
             } else {
-                let symbol = decode_symbol(font, &format!("{:X}", u32::from(c)));
-                text.push_str(symbol.as_deref().unwrap_or(c.encode_utf8(&mut [0; 4])));
+                text.push(symbols.char(c));
             }
         }
         Some(text)
@@ -223,7 +240,7 @@ fn add(map: &mut HashMap<u32, u32>, id: u32, at: usize) {
 
 #[inline(never)]
 fn number_format(name: &str) -> NumberFormat {
-    match name {
+    weavon_ast::match_name! { name,
         "decimal" => NumberFormat::Decimal,
         "lowerRoman" => NumberFormat::LowerRoman,
         "upperRoman" => NumberFormat::UpperRoman,
@@ -231,7 +248,9 @@ fn number_format(name: &str) -> NumberFormat {
         "upperLetter" => NumberFormat::UpperLetter,
         "bullet" => NumberFormat::Bullet,
         "none" => NumberFormat::None,
-        _ => NumberFormat::Other { name: name.into() },
+        _ => NumberFormat::Other {
+            name: name.into_text(),
+        },
     }
 }
 

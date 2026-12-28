@@ -2,7 +2,7 @@
 //! uses an external entity, a ZIP archive that is cut off before its
 //! end-of-central-directory record, and a password-protected Office file (an
 //! OLE compound file). Native mode names the cause and exits with 64. Compat
-//! mode keeps the message and the exit code of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! mode keeps the message and the exit code of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::expect_used,
@@ -234,7 +234,7 @@ fn an_unused_external_entity_declaration_still_converts() {
 }
 
 #[test]
-fn the_first_declaration_of_an_entity_binds_it_in_native_mode() {
+fn the_first_declaration_of_an_entity_binds_it() {
     let work = Work::new("first-binds");
     let external = r#"<!ENTITY xxe SYSTEM "file:///etc/hosts">"#;
     let internal = r#"<!ENTITY xxe "SAFE">"#;
@@ -259,19 +259,21 @@ fn the_first_declaration_of_an_entity_binds_it_in_native_mode() {
         &native,
         &["DOCX", "external entity &xxe;", "file:///etc/hosts"],
     );
-    let native = weavon(&work.0, &[&internal_first, "-t", "plain"]);
-    assert_eq!(
-        (native.code, native.stdout.as_str()),
-        (0, converted.as_str())
+    let compat = weavon(
+        &work.0,
+        &["--compat=pandoc-3.14", &external_first, "-t", "plain"],
     );
+    assert_compat(&compat, 63, "couldn't parse docx file: DocxError\n");
 
-    for input in [&external_first, &internal_first] {
-        let compat = weavon(&work.0, &["--compat=pandoc-3.14", input, "-t", "plain"]);
+    for mode in [None, Some("--compat=pandoc-3.14")] {
+        let mut args = vec![internal_first.as_str(), "-t", "plain"];
+        args.extend(mode);
+        let run = weavon(&work.0, &args);
         assert_eq!(
-            (compat.code, compat.stdout.as_str()),
+            (run.code, run.stdout.as_str()),
             (0, converted.as_str()),
-            "{input}: {}",
-            compat.stderr
+            "{mode:?}: {}",
+            run.stderr
         );
     }
 }
@@ -496,6 +498,9 @@ const XML_READERS: [(&str, &str, &str); 4] = [
     ),
 ];
 
+const EXTERNAL_ENTITY: &str =
+    ": reference to external entity 'xxe' (external entities are not loaded)\n";
+
 #[test]
 fn each_xml_reader_refuses_a_used_external_entity_by_name() {
     let work = Work::new("xml-readers");
@@ -513,8 +518,7 @@ fn each_xml_reader_refuses_a_used_external_entity_by_name() {
         );
         assert_eq!(compat.code, 44, "{format}: {}", compat.stderr);
         assert!(
-            compat.stderr.starts_with("Invalid XML:\n")
-                && compat.stderr.ends_with(": Unresolved entity &xxe;\n"),
+            compat.stderr.starts_with("Invalid XML:\n") && compat.stderr.ends_with(EXTERNAL_ENTITY),
             "{format}: {}",
             compat.stderr
         );
@@ -629,7 +633,7 @@ fn an_xml_part_of_a_reference_document_refuses_an_external_entity() {
             compat
                 .stderr
                 .starts_with(&format!("Invalid XML in '{part}':\n"))
-                && compat.stderr.ends_with(": Unresolved entity &xxe;\n"),
+                && compat.stderr.ends_with(EXTERNAL_ENTITY),
             "{format}: {}",
             compat.stderr
         );
@@ -761,6 +765,8 @@ fn mcp_convert_by_extension(dir: &Path, path: &str) -> String {
     mcp_convert(dir, &format!(r#"{{"path":"{path}","to":"plain"}}"#))
 }
 
+const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#;
+
 fn mcp_convert(dir: &Path, arguments: &str) -> String {
     let call = format!(
         r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"convert","arguments":{arguments}}}}}"#
@@ -781,10 +787,11 @@ fn mcp_convert(dir: &Path, arguments: &str) -> String {
         .expect("run weavon mcp");
     child_stdin::write(
         child.stdin.take().expect("stdin is piped"),
-        format!("{call}\n").as_bytes(),
+        format!("{INITIALIZE}\n{call}\n").as_bytes(),
     );
     let out = child.wait_with_output().expect("weavon mcp ends");
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    let out = String::from_utf8_lossy(&out.stdout);
+    out.lines().last().unwrap_or_default().to_owned()
 }
 
 #[test]

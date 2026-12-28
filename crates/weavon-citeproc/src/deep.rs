@@ -30,6 +30,10 @@ pub(crate) fn check_document(doc: &Pandoc, max_depth: usize) -> Result<(), TooDe
 /// Checks that no inline and no block (also in a note) is nested deeper
 /// than `max_depth`.
 pub(crate) fn check_inlines(inlines: &[Inline], max_depth: usize) -> Result<(), TooDeep> {
+    let is_text = |inline: &Inline| matches!(inline, Inline::Str(_) | Inline::Space);
+    if max_depth > 0 && inlines.iter().all(is_text) {
+        return Ok(());
+    }
     check(
         inlines.iter().map(|i| (Node::Inline(i), 1)).collect(),
         max_depth,

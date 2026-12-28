@@ -3,7 +3,7 @@
 //! A measurement with the oracle chose 18.0 for NFC; the identifier classes use
 //! 15.1 (`I-SHARED-04`).
 //!
-//! The CommonMark reader of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> normalizes its input to NFC before it
+//! The CommonMark reader of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> normalizes its input to NFC before it
 //! parses. The algorithm is the one of Unicode Standard Annex #15: full
 //! canonical decomposition, canonical ordering of each run of combining
 //! marks, then canonical composition. Hangul syllables use the arithmetic
@@ -15,7 +15,8 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use super::nfc_tables::UNSAFE;
+use super::nfc_tables::{PLANE_1_UNSAFE, UNSAFE};
+use super::packed::{Reader, in_runs};
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -27,7 +28,7 @@ const T_COUNT: u32 = 28;
 const N_COUNT: u32 = V_COUNT * T_COUNT;
 const S_COUNT: u32 = L_COUNT * N_COUNT;
 
-/// The cold NFC tables. `build.rs` packs them and compresses them with zlib;
+/// The cold NFC tables. `build.rs` packs them and compresses them with LZMA;
 /// [`tables`] inflates them on the first text that is not in NFC.
 #[derive(Default)]
 struct Tables {
@@ -42,71 +43,70 @@ struct Tables {
     compositions: Vec<(char, char, char)>,
 }
 
-/// Reads the varints of a blob that `build.rs` writes.
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn byte(&mut self) -> Option<u8> {
-        let (&first, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(first)
-    }
-
-    fn count(&mut self) -> Option<usize> {
-        let (head, rest) = self.0.split_first_chunk::<4>()?;
-        self.0 = rest;
-        usize::try_from(u32::from_le_bytes(*head)).ok()
-    }
-
-    fn varint(&mut self) -> Option<u32> {
-        let mut value = 0u32;
-        for shift in (0..35).step_by(7) {
-            let byte = self.byte()?;
-            value |= u32::from(byte & 0x7F).checked_shl(shift)?;
-            if byte < 0x80 {
-                return Some(value);
-            }
-        }
-        None
-    }
-
-    fn char(&mut self) -> Option<char> {
-        char::from_u32(self.varint()?)
-    }
-}
-
 impl Tables {
-    /// Reads the blob of `build.rs`: see `pack_nfc` there.
+    /// Reads the columnar blob of `build.rs`.
     fn parse(raw: &[u8]) -> Option<Self> {
         let mut reader = Reader(raw);
+        let n_comb = reader.count()?;
+        let n_dec = reader.count()?;
+        let mut c_gaps = Vec::with_capacity(n_comb);
+        for _ in 0..n_comb {
+            c_gaps.push(reader.varint()?);
+        }
+        let mut c_lens = Vec::with_capacity(n_comb);
+        for _ in 0..n_comb {
+            c_lens.push(reader.varint()?);
+        }
+        let c_cls = reader.bytes(n_comb)?;
+
         let mut tables = Self::default();
+        tables.combining.reserve(n_comb);
         let mut prev = 0u32;
-        for _ in 0..reader.count()? {
-            let low = prev.checked_add(reader.varint()?)?;
-            let high = low.checked_add(reader.varint()?)?;
-            tables.combining.push((low, high, reader.byte()?));
+        for i in 0..n_comb {
+            let low = prev.checked_add(c_gaps[i])?;
+            let high = low.checked_add(c_lens[i])?;
+            tables.combining.push((low, high, c_cls[i]));
             prev = high;
         }
+
+        let mut d_gaps = Vec::with_capacity(n_dec);
+        for _ in 0..n_dec {
+            d_gaps.push(reader.varint()?);
+        }
+        let d_flags = reader.bytes(n_dec)?;
+        let mut d_p0 = Vec::with_capacity(n_dec);
+        for _ in 0..n_dec {
+            d_p0.push(reader.char()?);
+        }
+
+        tables.decompositions.reserve(n_dec);
         let mut prev = 0u32;
-        for _ in 0..reader.count()? {
-            prev = prev.checked_add(reader.varint()?)?;
-            let start = u32::try_from(tables.parts.len()).ok()?;
-            for _ in 0..reader.byte()? {
+        for i in 0..n_dec {
+            prev = prev.checked_add(d_gaps[i])?;
+            let c = char::from_u32(prev)?;
+            let len = d_flags[i];
+            let count = usize::from(len & 0x7F);
+            if count == 0 {
+                return None;
+            }
+            let start = tables.parts.len();
+            tables.parts.push(d_p0[i]);
+            for _ in 1..count {
                 tables.parts.push(reader.char()?);
             }
+            if len >= 0x80 {
+                let (&second, before) = tables.parts.get(start..)?.split_last()?;
+                let first = match before {
+                    [first] => *first,
+                    _ => reader.char()?,
+                };
+                tables.compositions.push((first, second, c));
+            }
             let end = u32::try_from(tables.parts.len()).ok()?;
-            tables
-                .decompositions
-                .push((char::from_u32(prev)?, start, end));
+            let start = u32::try_from(start).ok()?;
+            tables.decompositions.push((c, start, end));
         }
-        let mut prev = 0u32;
-        for _ in 0..reader.count()? {
-            prev = prev.checked_add(reader.varint()?)?;
-            let first = char::from_u32(prev)?;
-            tables
-                .compositions
-                .push((first, reader.char()?, reader.char()?));
-        }
+        tables.compositions.sort_cold();
         reader.0.is_empty().then_some(tables)
     }
 
@@ -126,10 +126,12 @@ impl Tables {
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        weavon_data::inflate_zlib(include_bytes!(concat!(env!("OUT_DIR"), "/nfc.zlib")))
-            .ok()
-            .and_then(|raw| Tables::parse(&raw))
-            .unwrap_or_default()
+        crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/nfc.lzma")),
+            usize::MAX,
+        )
+        .and_then(|raw| Tables::parse(&raw))
+        .unwrap_or_default()
     })
 }
 
@@ -148,28 +150,19 @@ fn in_ranges<T>(ranges: &[(u32, u32, T)], code: u32) -> Option<&T> {
     ranges.get(index).map(|(_, _, value)| value)
 }
 
-fn combining_class(tables: &Tables, c: char) -> u8 {
+fn class_in(tables: &Tables, c: char) -> u8 {
     in_ranges(&tables.combining, u32::from(c))
         .copied()
         .unwrap_or(0)
 }
 
 fn is_unsafe(c: char) -> bool {
-    let code = u32::from(c);
-    code >= 0x300
-        && UNSAFE
-            .binary_search_by(|&entry| {
-                let low = entry >> 10;
-                let high = low + (entry & 0x3FF);
-                if high < code {
-                    Ordering::Less
-                } else if low > code {
-                    Ordering::Greater
-                } else {
-                    Ordering::Equal
-                }
-            })
-            .is_ok()
+    match c {
+        ..'\u{300}' => false,
+        ..'\u{10000}' => in_runs(&UNSAFE, c),
+        ..'\u{20000}' => in_runs(&PLANE_1_UNSAFE, c),
+        _ => matches!(c, '\u{2F800}'..='\u{2FA1D}'),
+    }
 }
 
 /// Returns `true` when NFC does not change the text.
@@ -213,6 +206,32 @@ pub fn nfc(text: &str) -> Cow<'_, str> {
     }
     order(&mut decomposed);
     Cow::Owned(compose(tables, &decomposed).into_iter().collect())
+}
+
+/// Returns the full canonical decomposition of a character, or `None` for a
+/// Hangul syllable and for a character that does not decompose.
+///
+/// ```
+/// use weavon_core::shared::canonical_decomposition;
+///
+/// let parts: &[char] = &['a', '\u{323}', '\u{302}'];
+/// assert_eq!(canonical_decomposition('\u{1EAD}'), Some(parts));
+/// assert_eq!(canonical_decomposition('a'), None);
+/// ```
+pub fn canonical_decomposition(c: char) -> Option<&'static [char]> {
+    tables().decomposition(c)
+}
+
+/// Returns the canonical combining class of a character.
+///
+/// ```
+/// use weavon_core::shared::combining_class;
+///
+/// assert_eq!(combining_class('\u{301}'), 230);
+/// assert_eq!(combining_class('a'), 0);
+/// ```
+pub fn combining_class(c: char) -> u8 {
+    class_in(tables(), c)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,7 +414,7 @@ pub fn nfc_with_spans(text: &str) -> Option<(String, NfcSpans)> {
     Some((normalized, spans))
 }
 
-fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
+fn decompose_char(tables: &Tables, c: char, push: &mut dyn FnMut(char, u8)) {
     let code = u32::from(c);
     if let Some(index) = code.checked_sub(S_BASE).filter(|&index| index < S_COUNT) {
         let jamo = [
@@ -405,19 +424,23 @@ fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
         ];
         for code in jamo.into_iter().filter(|&code| code != T_BASE) {
             if let Some(c) = char::from_u32(code) {
-                out.push((c, 0));
+                push(c, 0);
             }
         }
         return;
     }
     match tables.decomposition(c) {
-        Some(parts) => out.extend(
-            parts
-                .iter()
-                .map(|&part| (part, combining_class(tables, part))),
-        ),
-        None => out.push((c, combining_class(tables, c))),
+        Some(parts) => {
+            for &part in parts {
+                push(part, class_in(tables, part));
+            }
+        }
+        None => push(c, class_in(tables, c)),
     }
+}
+
+fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
+    decompose_char(tables, c, &mut |ch, class| out.push((ch, class)));
 }
 
 /// Sorts each run of characters with a combining class that is not zero, by class.
@@ -427,6 +450,7 @@ fn order(chars: &mut [(char, u8)]) {
     }
 }
 
+#[inline(never)]
 fn compose_pair(tables: &Tables, first: char, second: char) -> Option<char> {
     let (a, b) = (u32::from(first), u32::from(second));
     if let (Some(l), Some(v)) = (a.checked_sub(L_BASE), b.checked_sub(V_BASE))
@@ -486,28 +510,9 @@ fn decompose_with_span(
     end: usize,
     out: &mut Vec<(char, u8, usize, usize)>,
 ) {
-    let code = u32::from(c);
-    if let Some(index) = code.checked_sub(S_BASE).filter(|&index| index < S_COUNT) {
-        let jamo = [
-            L_BASE + index / N_COUNT,
-            V_BASE + (index % N_COUNT) / T_COUNT,
-            T_BASE + index % T_COUNT,
-        ];
-        for code in jamo.into_iter().filter(|&code| code != T_BASE) {
-            if let Some(c) = char::from_u32(code) {
-                out.push((c, 0, start, end));
-            }
-        }
-        return;
-    }
-    match tables.decomposition(c) {
-        Some(parts) => out.extend(
-            parts
-                .iter()
-                .map(|&part| (part, combining_class(tables, part), start, end)),
-        ),
-        None => out.push((c, combining_class(tables, c), start, end)),
-    }
+    decompose_char(tables, c, &mut |ch, class| {
+        out.push((ch, class, start, end))
+    });
 }
 
 fn order_with_spans(chars: &mut [(char, u8, usize, usize)]) {
@@ -573,11 +578,24 @@ mod tests {
                 .windows(2)
                 .all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1))
         );
-        assert!(UNSAFE.windows(2).all(|pair| {
-            let high0 = (pair[0] >> 10) + (pair[0] & 0x3FF);
-            let low1 = pair[1] >> 10;
-            high0 < low1
-        }));
+    }
+
+    #[test]
+    fn the_quick_check_finds_each_character_that_can_change() {
+        let tables = tables();
+        let seconds: std::collections::HashSet<char> = tables
+            .compositions
+            .iter()
+            .map(|&(_, second, _)| second)
+            .collect();
+        for c in '\u{300}'..=char::MAX {
+            let can_change = class_in(tables, c) != 0
+                || tables.decomposition(c).is_some()
+                || seconds.contains(&c)
+                || matches!(c, '\u{1161}'..='\u{1175}' | '\u{11A8}'..='\u{11C2}');
+            assert_eq!(is_unsafe(c), can_change, "{c:?}");
+        }
+        assert!(!('\0'..'\u{300}').any(is_unsafe));
     }
 
     // The fingerprint of the `[(char, &str)]` table before it was packed.
@@ -614,11 +632,29 @@ mod tests {
         assert_eq!(out, [('a', 0)]);
     }
 
+    // The fingerprint of the `COMPOSITIONS` table of `data/nfc_tables.rs`.
+    #[test]
+    fn each_composition_is_the_one_of_the_unpacked_table() {
+        let rows: Vec<[String; 3]> = tables()
+            .compositions
+            .iter()
+            .map(|&(first, second, composite)| [first, second, composite].map(String::from))
+            .collect();
+        let fields = rows.iter().flatten().map(String::as_str);
+        assert_eq!(
+            super::super::packed::fingerprint(fields),
+            0xAD01_3B76_5304_A83D
+        );
+    }
+
     // A blob with a cut or a trailing byte gives no tables.
     #[test]
     fn a_damaged_blob_gives_no_tables() {
-        let raw = weavon_data::inflate_zlib(include_bytes!(concat!(env!("OUT_DIR"), "/nfc.zlib")))
-            .unwrap_or_default();
+        let raw = crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/nfc.lzma")),
+            usize::MAX,
+        )
+        .unwrap_or_default();
         assert!(Tables::parse(&raw).is_some());
         assert!(Tables::parse(raw.get(..raw.len() / 2).unwrap_or_default()).is_none());
         let mut longer = raw.clone();
@@ -653,7 +689,7 @@ mod tests {
         assert_eq!(nfc("\u{AC00}\u{11A8}e\u{301}"), "\u{AC01}\u{E9}");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f commonmark`: marks of Unicode 17.0 and 18.0.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f commonmark`: marks of Unicode 17.0 and 18.0.
     #[test]
     fn marks_of_unicode_18_are_ordered() {
         assert_eq!(nfc("e\u{5C8}\u{301}"), "\u{E9}\u{5C8}");

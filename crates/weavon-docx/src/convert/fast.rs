@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'b> Converter<'a, 'b> {
     fn render_fast_runs<'s>(
@@ -11,6 +12,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Option<(Vec<Inline>, bool)>> {
         let mut scratch = std::mem::take(&mut self.inline_scratch);
         scratch.clear();
+        let joiner = self.joiner();
         let mut has_non_ws = false;
         let mut prev_is_fmt = false;
         let mut bailed = false;
@@ -19,9 +21,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         for (run_idx, &run) in runs.iter().enumerate() {
             match run {
                 FastRun::Space => {
-                    if !matches!(scratch.last(), Some(Inline::Space | Inline::SoftBreak)) {
-                        scratch.push(Inline::Space);
-                    }
+                    joiner.push(&mut scratch, Inline::Space);
                     prev_is_fmt = false;
                 }
                 FastRun::Text {
@@ -38,7 +38,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                         continue;
                     }
                     if kind == FastTextKind::Plain {
-                        has_non_ws |= push_text_tokens(run_text, &mut scratch, str_merge_floor);
+                        has_non_ws |=
+                            push_run_text(joiner, run_text, &mut scratch, str_merge_floor);
                         prev_is_fmt = false;
                     } else {
                         if prev_is_fmt || has_edge_ws(run_text) {
@@ -80,12 +81,13 @@ impl<'a, 'b> Converter<'a, 'b> {
                                 bailed = true;
                                 break;
                             }
-                            scratch.push(Inline::code(Attr::default(), run_text.into()));
+                            scratch.push(Inline::code(Attr::default(), run_text.into_text()));
                             has_non_ws = true;
                             prev_is_fmt = false;
                         }
                         FastRunStyle::Plain => {
-                            has_non_ws |= push_text_tokens(run_text, &mut scratch, str_merge_floor);
+                            has_non_ws |=
+                                push_run_text(joiner, run_text, &mut scratch, str_merge_floor);
                             prev_is_fmt = false;
                         }
                         FastRunStyle::Other => {
@@ -95,8 +97,12 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 FastRun::Hyperlink(link_idx) => {
-                    let link = text.links[link_idx as usize];
-                    let Some(inline) = self.fast_link(link, text, doc_rels, mode.keep_styles)
+                    if !joiner.native && matches!(scratch.last(), Some(Inline::Link(_))) {
+                        bailed = true;
+                        break;
+                    }
+                    let link = text.links.copy_at(link_idx as usize);
+                    let Some(inline) = self.fast_link(link, text, doc_rels, mode.keep_styles)?
                     else {
                         bailed = true;
                         break;
@@ -106,11 +112,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                     prev_is_fmt = false;
                 }
                 FastRun::LineBreak => {
-                    scratch.push(Inline::LineBreak);
+                    joiner.push(&mut scratch, Inline::LineBreak);
                     prev_is_fmt = false;
                 }
                 FastRun::OMath { start, end } => {
-                    let body = &text.source[start as usize..end as usize];
+                    let body = text.source.at(start as usize..end as usize);
                     let tex = omml_fast_runs_to_tex(body);
                     scratch.push(Inline::Math(MathType::InlineMath, tex));
                     has_non_ws = true;
@@ -141,7 +147,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         self.has_anchors = true;
                         self.anchor_count += 1;
                         scratch.push(Inline::span(
-                            Attr::new(name, vec!["anchor".into()], vec![]),
+                            Attr::new(name, vec!["anchor".into_text()], vec![]),
                             Vec::new(),
                         ));
                         has_non_ws = true;
@@ -192,33 +198,36 @@ impl<'a, 'b> Converter<'a, 'b> {
         text: FastText<'_>,
         doc_rels: &parts::RelsIndex,
         keep_styles: bool,
-    ) -> Option<Inline> {
+    ) -> Result<Option<Inline>> {
         let (link_text, is_ascii) = text.text(link.text_start, link.text_len_and_flags);
         if link_text.is_empty() || (!is_ascii && has_pua_char(link_text)) || has_edge_ws(link_text)
         {
-            return None;
+            return Ok(None);
         }
-        let rel = doc_rels.get(text.slice(link.rid_start, link.rid_len))?;
+        let Some(rel) = doc_rels.get(text.slice(link.rid_start, link.rid_len)) else {
+            return Ok(None);
+        };
         if rel.target.is_empty() {
-            return None;
-        }
-        if rel.target.starts_with('#') {
-            self.has_hash_links = true;
+            return Ok(None);
         }
         if link.style_len > 0 {
             let sid = text.slice(link.style_start, link.style_len);
             if self.styles.classify_run_style_fast(sid, keep_styles, true) != FastRunStyle::Plain {
-                return None;
+                return Ok(None);
             }
+        }
+        self.charge_expanded_link_bytes(rel.target.len())?;
+        if rel.target.starts_with('#') {
+            self.has_hash_links = true;
         }
         let mut inner = Vec::with_capacity(3);
         push_text_tokens(link_text, &mut inner, 0);
         let tip = text.slice(link.tip_start, link.tip_len);
-        Some(Inline::link(
+        Ok(Some(Inline::link(
             Attr::default(),
             inner,
             Target::new(rel.target, tip),
-        ))
+        )))
     }
 
     fn fast_snapshot(&self) -> FastSnapshot {
@@ -230,6 +239,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_comments: self.has_comments,
             expanded_nodes_used: self.expanded_nodes_used,
             expanded_text_bytes_used: self.expanded_text_bytes_used,
+            expanded_link_bytes_used: self.expanded_link_bytes_used,
         }
     }
 
@@ -241,6 +251,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.has_comments = snapshot.has_comments;
         self.expanded_nodes_used = snapshot.expanded_nodes_used;
         self.expanded_text_bytes_used = snapshot.expanded_text_bytes_used;
+        self.expanded_link_bytes_used = snapshot.expanded_link_bytes_used;
     }
 
     pub(super) fn try_fast_table(
@@ -269,7 +280,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(false);
         }
         let num_cols = (rows[0].cell_end - rows[0].cell_start) as usize;
-        if num_cols == 0 || (!grid_widths.is_empty() && num_cols > grid_widths.len()) {
+        if num_cols == 0 || (!grid_widths.is_empty() && num_cols != grid_widths.len()) {
             return Ok(false);
         }
         let num_rows = rows.len();
@@ -292,8 +303,8 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         for (r_idx, row) in rows.iter().enumerate() {
             let mut out_cells = Vec::with_capacity(num_cols);
-            for cell in &cells[row.cell_start as usize..row.cell_end as usize] {
-                let cell_runs = &runs[cell.run_start as usize..cell.run_end as usize];
+            for cell in cells.at(row.cell_start as usize..row.cell_end as usize) {
+                let cell_runs = runs.at(cell.run_start as usize..cell.run_end as usize);
                 let Some((mut inlines, _)) = self.render_fast_runs(
                     cell_runs,
                     text,
@@ -338,7 +349,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             } else {
                 0
             })
-            .map(|r| &cells[r.cell_start as usize..r.cell_end as usize]);
+            .map(|r| cells.at(r.cell_start as usize..r.cell_end as usize));
         let grid_widths = if table.grid_widths_valid {
             grid_widths
         } else {
@@ -465,7 +476,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
                 let block_idx = blocks.len();
                 for name in deferred_heading_bms {
-                    self.heading_bookmarks.push((block_idx, Text::from(name)));
+                    self.heading_bookmarks.push((block_idx, text_from(name)));
                 }
                 blocks.push(Block::header(
                     level,
@@ -499,7 +510,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .as_mut()
             .filter(|loose| !loose.is_empty())
         {
-            inlines.splice(0..0, loose.drain(..));
+            let mut combined = std::mem::take(loose);
+            combined.append(&mut inlines);
+            inlines = combined;
         }
 
         out.push(BodyItem::Para(ParsedPara {
@@ -513,7 +526,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             is_bibl_end: false,
             rule: false,
             only_rule: false,
-            needs_normalize: false,
             holds_moved_text: false,
         }));
         Ok(true)
@@ -567,7 +579,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 Some((false, route))
             } else {
                 let sid = style_id.unwrap_or_default();
-                let names = StyleNames::from_vec(vec![Text::from(sid)]);
+                let names = StyleNames::from_vec(vec![text_from(sid)]);
                 if is_caption_style(&names) {
                     return None;
                 }
@@ -630,7 +642,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let fp = view.para;
         if fp.has_num_pr {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(view.text.slice(fp.num_id_start, fp.num_id_len)),
+                num_id: text_from(view.text.slice(fp.num_id_start, fp.num_id_len)),
                 ilvl: fp.ilvl,
             });
         } else if props.num_pr.is_none()
@@ -638,7 +650,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some((nid, ilvl)) = self.numbering.by_style_id(sid)
         {
             props.num_pr = Some(crate::styles::NumPr {
-                num_id: Text::from(nid),
+                num_id: text_from(nid),
                 ilvl,
             });
         }
@@ -675,6 +687,7 @@ struct FastSnapshot {
     has_comments: bool,
     expanded_nodes_used: usize,
     expanded_text_bytes_used: u64,
+    expanded_link_bytes_used: u64,
 }
 
 fn fast_table_header_count(
@@ -709,8 +722,9 @@ fn fast_col_specs(
     num_cols: usize,
     page_width: f64,
 ) -> Vec<weavon_ast::ColSpec> {
-    let align_of =
-        |c_idx: usize| body_cells.map_or(weavon_ast::Alignment::AlignDefault, |bc| bc[c_idx].align);
+    let align_of = |c_idx: usize| {
+        body_cells.map_or(weavon_ast::Alignment::AlignDefault, |bc| bc.at(c_idx).align)
+    };
     if grid_widths.is_empty() {
         return (0..num_cols)
             .map(|c_idx| weavon_ast::ColSpec {

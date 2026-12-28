@@ -1,13 +1,14 @@
 use super::*;
+use weavon_core::shared::IntoText as _;
 
 const SVG_RASTER_SCALE: f64 = 2.0;
 
 /// Companion PNG path for a MediaBag SVG path (`media/diagram-1.svg` -> `media/diagram-1.png`).
 fn companion_png_path(path: &str) -> String {
-    if path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(".svg") {
-        format!("{}.png", &path[..path.len() - 4])
+    if path.len() >= 4 && path.at(path.len() - 4..).eq_ignore_ascii_case(".svg") {
+        weavon_ast::join_text!(&path[..path.len() - 4], ".png")
     } else {
-        format!("{path}.png")
+        weavon_ast::join_text!(path, ".png")
     }
 }
 
@@ -15,7 +16,7 @@ fn companion_png_path(path: &str) -> String {
 fn encode_image_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
-        if "[]^`{|}".contains(c) {
+        if matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}') {
             out.push_str(&format!("%{:02X}", u32::from(c)));
         } else {
             out.push(c);
@@ -26,14 +27,11 @@ fn encode_image_path(path: &str) -> String {
 
 impl LatexWriter<'_> {
     pub(super) fn write_image(&mut self, attr: &Attr, description: &[Inline], target: &Target) {
-        if contains_code(description, self.max_depth.saturating_sub(self.depth)) {
-            // Code in an image description also makes a Beamer frame fragile.
-            self.saw_code = true;
-        }
         let url = &target.url;
         if url.starts_with("data:") {
             return;
         }
+        self.empty_line = false;
         let width = dimension(Direction::Width, attr);
         let height = dimension(Direction::Height, attr);
         let mut options: Vec<String> = Vec::new();
@@ -42,11 +40,13 @@ impl LatexWriter<'_> {
             options.push("keepaspectratio".into());
         } else {
             options.push(match &width {
-                Some(dim) => format!("width={}", self.show_dim(dim, Direction::Width)),
+                Some(dim) => weavon_ast::join_text!("width=", self.show_dim(dim, Direction::Width)),
                 None => "width=\\linewidth".into(),
             });
             options.push(match &height {
-                Some(dim) => format!("height={}", self.show_dim(dim, Direction::Height)),
+                Some(dim) => {
+                    weavon_ast::join_text!("height=", self.show_dim(dim, Direction::Height))
+                }
                 None => "height=\\textheight".into(),
             });
             if width.is_none() || height.is_none() {
@@ -55,7 +55,7 @@ impl LatexWriter<'_> {
         }
         for key in ["page", "trim"] {
             if let Some(value) = attr.get(key) {
-                options.push(format!("{key}={value}"));
+                options.push(weavon_ast::join_text!(key, "=", value));
             }
         }
         let clip = attr.get("clip").is_some();
@@ -160,7 +160,7 @@ impl LatexWriter<'_> {
         media.insert(
             png_path.clone(),
             MediaItem {
-                mime_type: "image/png".into(),
+                mime_type: "image/png".into_text(),
                 contents: png_bytes,
             },
         );
@@ -175,7 +175,7 @@ impl LatexWriter<'_> {
                 } else {
                     96
                 };
-                format!("{}in", show_fl(pixels.floor() / dpi as f64))
+                weavon_ast::join_text!(show_fl(pixels.floor() / dpi as f64), "in")
             }
             Dimension::Percent(percent) => {
                 let base = match direction {

@@ -280,7 +280,7 @@ fn alignment_skips_records_of_dropped_nodes_and_unrecorded_nodes() {
 #[test]
 fn retain_valid_drops_entries_of_a_changed_tree() {
     let mut blocks = sample();
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     map.insert(path(&[0]), NodeKind::Header, span(0, 7));
     map.insert(path(&[2]), NodeKind::Para, span(24, 34));
     map.insert(path(&[2, 2]), NodeKind::Link, span(28, 34));
@@ -290,8 +290,71 @@ fn retain_valid_drops_entries_of_a_changed_tree() {
     assert!(map.is_empty());
 }
 
+#[test]
+fn retain_valid_keeps_the_entries_that_resolve() {
+    let old = vec![
+        Block::BulletList(vec![
+            vec![para(4), para(2)],
+            vec![Block::BlockQuote(vec![para(3)])],
+            vec![para(1)],
+        ]),
+        Block::figure(Attr::default(), crate::Caption::default(), vec![para(2)]),
+        para(5),
+    ];
+    let new = vec![
+        Block::BulletList(vec![
+            vec![para(2)],
+            vec![Block::BlockQuote(vec![para(1), para(3)]), para(1)],
+        ]),
+        Block::Div(Box::new((Attr::default(), vec![para(2)]))),
+        Block::Plain(vec![Inline::Space; 7]),
+    ];
+    let mut map = SpanTable::new();
+    for_each_node(&old, &mut |path, node| {
+        map.insert(path.clone(), node.kind(), span(0, 1));
+        true
+    });
+    map.insert(NodePath::root(), NodeKind::Para, span(0, 1));
+    map.insert(path(&[0, 7, 0]), NodeKind::Para, span(0, 1));
+    map.insert(path(&[9, 0, 0]), NodeKind::Str, span(0, 1));
+    let expected: Vec<NodePath> = map
+        .iter()
+        .filter(|(path, entry)| {
+            resolve(&new, path).is_some_and(|node| entry.kind.matches(node.kind()))
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+    let removed = map.len() - expected.len();
+    assert_eq!(map.retain_valid(&new), removed);
+    let kept: Vec<NodePath> = map.iter().map(|(path, _)| path.clone()).collect();
+    assert_eq!(kept, expected);
+    assert_eq!((kept.len(), removed), (10, 23));
+}
+
+#[test]
+fn retain_valid_takes_time_linear_in_the_number_of_entries() {
+    let run = |nodes: u32| {
+        let blocks = vec![para(nodes)];
+        let mut map = SpanTable::new();
+        for index in 0..nodes {
+            map.insert(path(&[0, index]), NodeKind::Str, span(index, index + 1));
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(map.retain_valid(&blocks), 0);
+        started.elapsed().as_secs_f64()
+    };
+    let (small, large) = (run(4_000), run(16_000));
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(large < small * 9.0 + 0.15, "{small:.3}s then {large:.3}s");
+    }
+}
+
+fn para(words: u32) -> Block {
+    Block::Para((0..words).map(|_| str_("x")).collect())
+}
+
 /// Two paragraphs with the same emphasis, from the text `A *x*\n\nB *x*`.
-fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
+fn twin_paragraphs() -> (Vec<Block>, SpanTable) {
     let para = |word: &str| {
         Block::Para(vec![
             str_(word),
@@ -299,7 +362,7 @@ fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
             Inline::Emph(vec![str_("x")]),
         ])
     };
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     map.insert(path(&[0]), NodeKind::Para, span(0, 5));
     map.insert(path(&[0, 2]), NodeKind::Emph, span(2, 5));
     map.insert(path(&[1]), NodeKind::Para, span(7, 12));
@@ -307,7 +370,7 @@ fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
     (vec![para("A"), para("B")], map)
 }
 
-fn followed(map: &SourceMap, old: &[Block], new: &[Block]) -> Vec<(NodePath, SourceSpan)> {
+fn followed(map: &SpanTable, old: &[Block], new: &[Block]) -> Vec<(NodePath, SourceSpan)> {
     let mut map = map.clone();
     map.follow(old, new);
     map.iter()
@@ -373,8 +436,53 @@ fn follow_drops_the_entries_of_a_node_that_it_cannot_pair() {
 }
 
 #[test]
+fn a_check_that_turns_false_stops_the_follow() {
+    let blocks: Vec<Block> = (0..600)
+        .map(|index| Block::Para(vec![str_(&index.to_string())]))
+        .collect();
+    let mut map = SpanTable::new();
+    for index in 0..600 {
+        map.insert(path(&[index]), NodeKind::Para, span(index, index + 1));
+    }
+    let mut kept = map.clone();
+    assert!(kept.follow_with_check(&blocks, &blocks, &mut || true));
+    assert_eq!(kept, map);
+
+    let mut calls = 0;
+    let mut check = || {
+        calls += 1;
+        calls == 1
+    };
+    assert!(!map.follow_with_check(&blocks, &blocks, &mut check));
+    assert!(map.is_empty());
+}
+
+#[test]
+fn a_check_that_turns_false_stops_the_match_of_the_records() {
+    let blocks: Vec<Block> = (0..600)
+        .map(|index| Block::Para(vec![str_(&index.to_string())]))
+        .collect();
+    let recorder = || {
+        let mut recorder = SpanRecorder::new();
+        for index in 0..600 {
+            recorder.record(NodeKind::Para, span(index * 2, index * 2 + 1));
+        }
+        recorder
+    };
+    let map = recorder().finish_with_check(&blocks, &mut || true).unwrap();
+    assert_eq!(map.iter().count(), 600);
+
+    let mut calls = 0;
+    let mut check = || {
+        calls += 1;
+        calls == 1
+    };
+    assert_eq!(recorder().finish_with_check(&blocks, &mut check), None);
+}
+
+#[test]
 fn invalid_spans_finds_spans_outside_the_text() {
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     map.insert(path(&[0]), NodeKind::Para, span(0, 2));
     map.insert(path(&[1]), NodeKind::Para, span(0, 1));
     map.insert(path(&[2]), NodeKind::Para, span(3, 9));

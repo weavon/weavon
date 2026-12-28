@@ -1,6 +1,7 @@
 //! Scalar resolution: the YAML 1.2 core schema, the standard tags and the
-//! text form of numbers that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints.
+//! text form of numbers that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> prints.
 
+use crate::radix::to_decimal;
 use crate::{Node, Style};
 
 /// The value of a node, as Pandoc resolves it.
@@ -23,10 +24,6 @@ pub enum Value<'a> {
     Mapping(&'a [(Node, Node)]),
 }
 
-/// The largest number of significant digits of a hexadecimal or octal number.
-/// Pandoc has no limit; this limit bounds the time of the conversion.
-const MAX_RADIX_DIGITS: usize = 20_000;
-
 /// The range of the decimal exponent of a number.
 const MAX_EXPONENT: i64 = 1000;
 
@@ -39,12 +36,8 @@ struct Decimal {
 }
 
 /// Resolves a scalar with its tag, or with the core schema when it is plain
-/// and has no tag or the tag `!`. A hexadecimal or octal integer can have at
-/// most 20000 significant digits (`MAX_RADIX_DIGITS`); Pandoc has no limit.
-/// The conversion takes time that grows with the square of the digits: one
-/// number of 19999 hexadecimal digits takes 0.036 s and 49 such numbers
-/// (957 KB) take 4.5 s of wall time in a debug build on a loaded machine.
-/// The error is the message of an invalid value.
+/// and has no tag or the tag `!`. The error is the message of an invalid
+/// value.
 pub(crate) fn resolve<'a>(
     text: &'a str,
     style: Style,
@@ -143,12 +136,8 @@ fn is_yaml11_bool(text: &str) -> bool {
 /// A parsed number, or one of the special floating-point values.
 enum Number {
     Decimal(Decimal),
-    Infinity {
-        negative: bool,
-    },
+    Infinity { negative: bool },
     NaN,
-    /// A hexadecimal or octal integer with more than `MAX_RADIX_DIGITS` digits.
-    TooLong,
 }
 
 impl Number {
@@ -161,9 +150,6 @@ impl Number {
                 if negative { "-inf" } else { "+inf" }.to_string(),
             )),
             Number::Decimal(decimal) => decimal.value(text, hint),
-            Number::TooLong => Err(format!(
-                "the number has more than {MAX_RADIX_DIGITS} digits, quote the value if it is a string"
-            )),
         }
     }
 }
@@ -227,9 +213,6 @@ fn int_number(text: &str) -> Option<Number> {
             .map(|d| (d, radix))
     };
     if let Some((digits, radix)) = radix_digits("0x", 16).or_else(|| radix_digits("0o", 8)) {
-        if digits.len() > MAX_RADIX_DIGITS {
-            return Some(Number::TooLong);
-        }
         return Some(Number::Decimal(Decimal {
             negative: false,
             digits: to_decimal(digits, radix),
@@ -292,44 +275,6 @@ fn split_sign(text: &str) -> (bool, &str) {
     } else {
         (false, text.strip_prefix('+').unwrap_or(text))
     }
-}
-
-/// Converts digits in a radix to decimal digits. The work is about
-/// `(n / 7) × (n / 8)` steps for `n` digits, which `MAX_RADIX_DIGITS` bounds.
-fn to_decimal(digits: &str, radix: u32) -> String {
-    const BASE: u64 = 1_000_000_000;
-    // A chunk of digits has a value below 2^31.
-    let chunk = if radix == 16 { 7 } else { 10 };
-    let mut limbs: Vec<u64> = vec![0];
-    let bytes = digits.as_bytes();
-    for part in bytes.chunks(chunk) {
-        let mut multiplier = 1u64;
-        let mut carry = 0u64;
-        for b in part {
-            multiplier *= u64::from(radix);
-            carry =
-                carry * u64::from(radix) + u64::from(char::from(*b).to_digit(radix).unwrap_or(0));
-        }
-        crate::steps::add(limbs.len());
-        for limb in limbs.iter_mut() {
-            let value = *limb * multiplier + carry;
-            *limb = value % BASE;
-            carry = value / BASE;
-        }
-        while carry > 0 {
-            limbs.push(carry % BASE);
-            carry /= BASE;
-        }
-    }
-    let mut out = String::new();
-    for (i, limb) in limbs.iter().rev().enumerate() {
-        if i == 0 {
-            out.push_str(&limb.to_string());
-        } else {
-            out.push_str(&format!("{limb:09}"));
-        }
-    }
-    out
 }
 
 /// Writes `0.digits × 10^exponent` like Haskell's `show` for `Scientific`.

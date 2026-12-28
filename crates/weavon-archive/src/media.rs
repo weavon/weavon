@@ -2,6 +2,9 @@
 //! MIME detection, image dimension sniffing, and Base64 encoding/decoding.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::CopyExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 /// Computes the lowercase hexadecimal SHA-1 digest of `bytes` (FIPS 180-4).
 pub fn sha1_hex(bytes: &[u8]) -> String {
@@ -28,21 +31,22 @@ fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
     }
 
     let mut pad = [0u8; 128];
-    pad[..rem.len()].copy_from_slice(rem);
+    pad.at_mut(..rem.len()).copy_all(rem);
     pad[rem.len()] = 0x80;
     let total_pad_len = if rem.len() < 56 { 64 } else { 128 };
-    pad[total_pad_len - 8..total_pad_len].copy_from_slice(&bit_len.to_be_bytes());
+    pad.at_mut(total_pad_len - 8..total_pad_len)
+        .copy_all(&bit_len.to_be_bytes());
     let (pad_blocks, _) = pad[..total_pad_len].as_chunks::<64>();
     for block in pad_blocks {
         sha1_block(block, &mut h0, &mut h1, &mut h2, &mut h3, &mut h4);
     }
 
     let mut out = [0u8; 20];
-    out[0..4].copy_from_slice(&h0.to_be_bytes());
-    out[4..8].copy_from_slice(&h1.to_be_bytes());
-    out[8..12].copy_from_slice(&h2.to_be_bytes());
-    out[12..16].copy_from_slice(&h3.to_be_bytes());
-    out[16..20].copy_from_slice(&h4.to_be_bytes());
+    out.at_mut(0..4).copy_all(&h0.to_be_bytes());
+    out.at_mut(4..8).copy_all(&h1.to_be_bytes());
+    out.at_mut(8..12).copy_all(&h2.to_be_bytes());
+    out.at_mut(12..16).copy_all(&h3.to_be_bytes());
+    out.at_mut(16..20).copy_all(&h4.to_be_bytes());
     out
 }
 
@@ -114,7 +118,7 @@ pub fn sanitize_media_path(path: &str, contents: &[u8]) -> Text {
 /// Returns the original safe path or a content hash with a filename extension.
 pub fn media_key(path: &str, mime: Option<&str>, contents: &[u8]) -> Text {
     if is_safe_media_path(path) && !path.contains('%') {
-        return Text::from(path);
+        return text_from(path);
     }
     let extension = safe_extension(path).or_else(|| mime.and_then(extension_for_mime));
     hash_with_extension(contents, extension)
@@ -128,8 +132,8 @@ pub fn hashed_media_path(path: &str, contents: &[u8]) -> Text {
 fn hash_with_extension(contents: &[u8], extension: Option<&str>) -> Text {
     let digest = sha1_hex(contents);
     match extension {
-        Some(ext) => format!("{digest}.{ext}").into(),
-        None => digest.into(),
+        Some(ext) => weavon_ast::join_text!(digest, ".", ext).into_text(),
+        None => digest.into_text(),
     }
 }
 
@@ -158,52 +162,33 @@ pub fn mime_from_extension(path: &str) -> Option<&'static str> {
     None
 }
 
+/// MIME types with their preferred filename extensions.
+const EXTENSIONS: &str = "\
+    image/png=png image/jpeg=jpg image/jpg=jpg image/gif=gif image/svg+xml=svg \
+    image/webp=webp image/bmp=bmp image/tiff=tif image/avif=avif image/x-icon=ico \
+    image/vnd.microsoft.icon=ico image/emf=emf image/x-emf=emf image/wmf=wmf \
+    image/x-wmf=wmf application/postscript=eps audio/mpeg=mp3 audio/mp4=m4a audio/ogg=ogg \
+    audio/wav=wav audio/x-wav=wav audio/webm=weba audio/flac=flac video/mp4=mp4 \
+    video/mpeg=mpeg video/ogg=ogv video/webm=webm font/ttf=ttf application/x-font-ttf=ttf \
+    font/otf=otf application/x-font-opentype=otf font/woff=woff application/font-woff=woff \
+    font/woff2=woff2 text/plain=txt text/css=css text/html=html text/xml=xml \
+    application/xml=xml application/xhtml+xml=xhtml application/pdf=pdf \
+    application/epub+zip=epub application/rtf=rtf text/rtf=rtf application/msword=doc \
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document=docx \
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=xlsx \
+    application/vnd.openxmlformats-officedocument.presentationml.presentation=pptx \
+    application/vnd.oasis.opendocument.text=odt \
+    application/vnd.oasis.opendocument.spreadsheet=ods \
+    application/vnd.oasis.opendocument.presentation=odp";
+
 /// Returns the preferred filename extension for a MIME type.
 pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
-    match mime.split(';').next()?.trim().to_ascii_lowercase().as_str() {
-        "image/png" => Some("png"),
-        "image/jpeg" | "image/jpg" => Some("jpg"),
-        "image/gif" => Some("gif"),
-        "image/svg+xml" => Some("svg"),
-        "image/webp" => Some("webp"),
-        "image/bmp" => Some("bmp"),
-        "image/tiff" => Some("tif"),
-        "image/avif" => Some("avif"),
-        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
-        "image/emf" | "image/x-emf" => Some("emf"),
-        "image/wmf" | "image/x-wmf" => Some("wmf"),
-        "application/postscript" => Some("eps"),
-        "audio/mpeg" => Some("mp3"),
-        "audio/mp4" => Some("m4a"),
-        "audio/ogg" => Some("ogg"),
-        "audio/wav" | "audio/x-wav" => Some("wav"),
-        "audio/webm" => Some("weba"),
-        "audio/flac" => Some("flac"),
-        "video/mp4" => Some("mp4"),
-        "video/mpeg" => Some("mpeg"),
-        "video/ogg" => Some("ogv"),
-        "video/webm" => Some("webm"),
-        "font/ttf" | "application/x-font-ttf" => Some("ttf"),
-        "font/otf" | "application/x-font-opentype" => Some("otf"),
-        "font/woff" | "application/font-woff" => Some("woff"),
-        "font/woff2" => Some("woff2"),
-        "text/plain" => Some("txt"),
-        "text/css" => Some("css"),
-        "text/html" => Some("html"),
-        "text/xml" | "application/xml" => Some("xml"),
-        "application/xhtml+xml" => Some("xhtml"),
-        "application/pdf" => Some("pdf"),
-        "application/epub+zip" => Some("epub"),
-        "application/rtf" | "text/rtf" => Some("rtf"),
-        "application/msword" => Some("doc"),
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
-        "application/vnd.oasis.opendocument.text" => Some("odt"),
-        "application/vnd.oasis.opendocument.spreadsheet" => Some("ods"),
-        "application/vnd.oasis.opendocument.presentation" => Some("odp"),
-        _ => None,
-    }
+    let mime = mime.split(';').next()?.trim().to_ascii_lowercase();
+    EXTENSIONS
+        .split(' ')
+        .filter_map(|row| row.split_once('='))
+        .find(|(known, _)| *known == mime)
+        .map(|(_, extension)| extension)
 }
 
 /// Detects the pixel dimensions `(width, height)` and MIME type of an image
@@ -280,8 +265,14 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
         );
         if is_sof && len >= 7 {
-            let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
-            let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            let h = u32::from(u16::from_be_bytes([
+                bytes.copy_at(i + 3),
+                bytes.copy_at(i + 4),
+            ]));
+            let w = u32::from(u16::from_be_bytes([
+                bytes.copy_at(i + 5),
+                bytes.copy_at(i + 6),
+            ]));
             return Some((w, h));
         }
         i += len;
@@ -290,34 +281,8 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 16 {
-        return None;
-    }
-    match &bytes[12..16] {
-        b"VP8X" if bytes.len() >= 30 => {
-            let w = 1
-                + (u32::from(bytes[24])
-                    | (u32::from(bytes[25]) << 8)
-                    | (u32::from(bytes[26]) << 16));
-            let h = 1
-                + (u32::from(bytes[27])
-                    | (u32::from(bytes[28]) << 8)
-                    | (u32::from(bytes[29]) << 16));
-            Some((w, h))
-        }
-        b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {
-            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
-            let w = (bits & 0x3FFF) + 1;
-            let h = ((bits >> 14) & 0x3FFF) + 1;
-            Some((w, h))
-        }
-        b"VP8 " if bytes.len() >= 30 && bytes[23..26] == [0x9D, 0x01, 0x2A] => {
-            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
-            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
-            Some((w, h))
-        }
-        _ => None,
-    }
+    let size = crate::image::webp_frame(bytes.get(12..16)?, bytes.get(20..)?)??;
+    Some((size.width, size.height))
 }
 
 fn svg_dimensions(tag: &str, name_end: usize) -> Option<(u32, u32)> {
@@ -376,7 +341,7 @@ const B64_ENC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy
 pub fn base64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b0 = u32::from(chunk[0]);
+        let b0 = u32::from(chunk.copy_at(0));
         let b1 = if chunk.len() > 1 {
             u32::from(chunk[1])
         } else {
@@ -405,30 +370,49 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 }
 
 /// Decodes a data URI and returns its MIME type and content within the byte limit.
+///
+/// `;BASE64` does not mark base64 data here, as in Pandoc.
+/// [`decode_data_uri_as_browser`] accepts it.
 pub fn decode_data_uri(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
-    let rest = url.strip_prefix("data:")?;
+    decode_marked_data_uri(url, max_bytes, |mark| mark == "base64")
+}
+
+/// Decodes a data URI as [`decode_data_uri`] does, and ignores the letter
+/// case of `base64` and the spaces around it, as a web browser does.
+pub fn decode_data_uri_as_browser(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
+    decode_marked_data_uri(url, max_bytes, |mark| {
+        mark.trim().eq_ignore_ascii_case("base64")
+    })
+}
+
+fn decode_marked_data_uri(
+    url: &str,
+    max_bytes: u64,
+    marks_base64: fn(&str) -> bool,
+) -> Option<(String, Vec<u8>)> {
+    let (scheme, rest) = url.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("data") {
+        return None;
+    }
     let (meta, payload) = rest.split_once(',')?;
-    let is_base64 = meta.ends_with(";base64");
-    let mime_raw = if is_base64 {
-        meta.strip_suffix(";base64").unwrap_or("")
-    } else {
-        meta
-    };
-    let mime = mime_raw.split(';').next().unwrap_or("").trim();
+    let mime = meta.split(';').next().unwrap_or("").trim();
     let mime_type = if mime.is_empty() {
         "text/plain".to_owned()
     } else {
         mime.to_ascii_lowercase()
     };
     let max_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    if is_base64 {
+    let is_base64 = (meta.rsplit_once(';')).is_some_and(|(_, mark)| marks_base64(mark));
+    let bytes = if is_base64 {
         let mut raw = payload.as_bytes();
-        let decoded = std::iter::from_fn(|| next_percent_byte(&mut raw));
-        Some((mime_type, decode_base64_bytes(decoded, max_usize)?))
+        decode_base64_bytes(
+            std::iter::from_fn(|| next_percent_byte(&mut raw)),
+            max_usize,
+        )?
     } else {
-        let bytes = decode_percent_bytes(payload, max_usize)?;
-        Some((mime_type, bytes))
-    }
+        decode_percent_bytes(payload, max_usize)?
+    };
+    Some((mime_type, bytes))
 }
 
 /// Decodes percent escapes within the byte limit. Leaves invalid escapes as text.
@@ -531,13 +515,13 @@ fn decode_base64_bytes_dyn(input: &mut dyn Iterator<Item = u8>, limit: usize) ->
         }
         if b == b'=' {
             pad += 1;
-            buf[count] = 0;
+            *buf.at_mut(count) = 0;
             count += 1;
         } else {
             if pad > 0 {
                 return None;
             }
-            buf[count] = base64_value(b)?;
+            *buf.at_mut(count) = base64_value(b)?;
             count += 1;
         }
         if count == 4 {
@@ -607,6 +591,37 @@ mod tests {
             Some(("text/plain".into(), b"A".to_vec()))
         );
         assert_eq!(decode_data_uri("data:;base64,QQ%FF%3D%3D", 1), None);
+    }
+
+    #[test]
+    fn a_data_uri_scheme_has_no_letter_case() {
+        for input in ["data:image/gif;base64,YWJj", "DATA:IMAGE/GIF;base64,YWJj"] {
+            assert_eq!(
+                decode_data_uri(input, 3),
+                Some(("image/gif".into(), b"abc".to_vec())),
+                "{input}"
+            );
+        }
+        assert_eq!(decode_data_uri("dat\u{e9}:,a", 3), None);
+    }
+
+    #[test]
+    fn a_browser_ignores_the_letter_case_and_the_spaces_of_the_base64_mark() {
+        for mark in [";base64", ";BASE64", "; base64 ", ";name=a;Base64"] {
+            let uri = weavon_ast::join_text!("data:image/gif", mark, ",YWJj");
+            assert_eq!(
+                decode_data_uri_as_browser(&uri, 4),
+                Some(("image/gif".into(), b"abc".to_vec())),
+                "{uri}"
+            );
+        }
+        for uri in ["data:image/gif;BASE64,YWJj", "data:image/gif,YWJj"] {
+            assert_eq!(
+                decode_data_uri(uri, 4),
+                Some(("image/gif".into(), b"YWJj".to_vec())),
+                "{uri}"
+            );
+        }
     }
 
     #[test]

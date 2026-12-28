@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record synthetic Wave 10 citation filter replays with Pandoc 3.14.
+"""Record synthetic Wave 10 citation filter replays with the declared Pandoc oracle.
 
 Set WEAVON_ORACLE_PANDOC to the Pandoc executable, then run python3 -B crates/weavon-citeproc/tools/wave10_engine.py.
 """
@@ -8,11 +8,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from document_cases import style
 
 CRATE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CRATE.parents[1] / "tools"))
+from oracle import checked_oracle
+
 REFS = [
     {"id": "a", "type": "book", "title": "river maps", "author": [{"family": "Reed"}]},
     {"id": "q", "type": "book", "title": "river maps."},
@@ -131,18 +135,20 @@ K
            "[@p]", ["protected.json"], {})
 
 
-def record(folder):
+def record(folder, cases, refs, external):
+    pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
+    version = checked_oracle(pandoc)
+
     def run(args, data=""):
-        result = subprocess.run([os.environ["WEAVON_ORACLE_PANDOC"], *args],
+        result = subprocess.run([pandoc, *args],
                                 input=data, text=True, cwd=folder, capture_output=True, check=True)
         return json.loads(result.stdout)
 
     def compact(value):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
-    external = {"recs.ris": ("ris", RIS), "protected.bib": ("biblatex", BIBLATEX)}
     files = {
-        "refs.json": compact(REFS),
+        "refs.json": compact(refs),
         "other.json": compact([{"id": "unused", "title": "Unused JSON record"}]),
         "protected.json": compact([{"id": "p", "title": 'm<span class="nocase">ACM</span> maps'}]),
         **{name: contents for name, (_, contents) in external.items()},
@@ -151,7 +157,8 @@ def record(folder):
         (folder / name).write_text(contents, encoding="utf-8")
     external_meta = {name: run(["-f", fmt, "-t", "json", "-s", name])["meta"]["references"]
                      for name, (fmt, _) in external.items()}
-    rows = ["# ID, synthetic style, input document, host files, reader metadata, oracle document."]
+    rows = [f"# Oracle: {version}",
+            "# ID, synthetic style, input document, host files, reader metadata, oracle document."]
     for name, generated_style, md, filenames, meta in cases():
         (folder / "s.csl").write_text(generated_style, encoding="utf-8")
         refs = ["refs.json", *filenames]
@@ -168,7 +175,12 @@ def record(folder):
     return "\n".join(rows) + "\n"
 
 
-if __name__ == "__main__":
+def write(name, cases, refs, external):
     with tempfile.TemporaryDirectory() as tmp:
-        replay = record(Path(tmp))
-    (CRATE / "tests/replay/wave10-engine.txt").write_text(replay, encoding="utf-8")
+        replay = record(Path(tmp), cases, refs, external)
+    (CRATE / "tests/replay" / name).write_text(replay, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    write("wave10-engine.txt", cases, REFS,
+          {"recs.ris": ("ris", RIS), "protected.bib": ("biblatex", BIBLATEX)})

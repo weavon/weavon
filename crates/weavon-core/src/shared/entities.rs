@@ -6,9 +6,16 @@
 
 use std::sync::OnceLock;
 
+use super::packed::{self, NameFilter};
+
 type Span = (u32, u32);
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.bwt"));
+static NAMES: NameFilter = NameFilter::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/entities.filter")),
+    5,
+);
+
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.lzma"));
 
 #[derive(Default)]
 struct EntityTable {
@@ -18,23 +25,57 @@ struct EntityTable {
 
 impl EntityTable {
     fn load() -> Option<Self> {
-        let bytes = crate::decompress_bwt(BLOB)?;
-        let text = String::from_utf8(bytes).ok()?;
-        let mut rows = Vec::new();
-        let mut iter = text.split('\0');
-        let mut offset = 0usize;
-        while let Some(name) = iter.next() {
-            if name.is_empty() && iter.next().is_none() {
-                break;
+        use weavon_ast::SortCold as _;
+
+        let bytes = crate::lzma_decompress_prefix(BLOB, usize::MAX)?;
+        let mut reader = packed::Reader(&bytes);
+        let count = reader.count()?;
+        let mut text = String::new();
+        let mut value_spans = Vec::with_capacity(count);
+        let mut prev_first = 0u32;
+        for _ in 0..count {
+            let head = reader.varint()?;
+            let has_second = (head & 1) != 0;
+            let first = prev_first.checked_add(head >> 1)?;
+            prev_first = first;
+            let start = u32::try_from(text.len()).ok()?;
+            text.push(char::from_u32(first)?);
+            if has_second {
+                text.push(reader.char()?);
             }
-            let value = iter.next()?;
-            let name_start = u32::try_from(offset).ok()?;
-            let name_end = name_start.checked_add(u32::try_from(name.len()).ok()?)?;
-            let val_start = name_end.checked_add(1)?;
-            let val_end = val_start.checked_add(u32::try_from(value.len()).ok()?)?;
-            offset = usize::try_from(val_end).ok()?.checked_add(1)?;
-            rows.push(((name_start, name_end), (val_start, val_end)));
+            let end = u32::try_from(text.len()).ok()?;
+            value_spans.push((start, end));
         }
+
+        let names_str = std::str::from_utf8(reader.0).ok()?;
+        let mut rows = Vec::with_capacity(count);
+        let mut lines = names_str.split_terminator('\n');
+        for val_span in value_spans {
+            let line = lines.next()?;
+            for entry in line.split(',') {
+                let (stem, has_legacy) = match entry.strip_prefix('+') {
+                    Some(stem) => (stem, true),
+                    None => (entry, false),
+                };
+                let start = u32::try_from(text.len()).ok()?;
+                text.push_str(stem);
+                let bare_end = u32::try_from(text.len()).ok()?;
+                text.push(';');
+                let full_end = u32::try_from(text.len()).ok()?;
+                rows.push(((start, full_end), val_span));
+                if has_legacy {
+                    rows.push(((start, bare_end), val_span));
+                }
+            }
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+        rows.sort_cold_by(|&(a, _), &(b, _)| {
+            let sa = text.get(a.0 as usize..a.1 as usize).unwrap_or_default();
+            let sb = text.get(b.0 as usize..b.1 as usize).unwrap_or_default();
+            sa.cmp(sb)
+        });
         Some(Self { text, rows })
     }
 
@@ -48,6 +89,8 @@ impl EntityTable {
 }
 
 fn table() -> &'static EntityTable {
+    #[cfg(test)]
+    TABLE_USES.set(TABLE_USES.get() + 1);
     static TABLE: OnceLock<EntityTable> = OnceLock::new();
     TABLE.get_or_init(|| EntityTable::load().unwrap_or_default())
 }
@@ -68,14 +111,49 @@ fn table() -> &'static EntityTable {
 /// assert_eq!(named_entity("nosuch;"), None);
 /// ```
 pub fn named_entity(name: &str) -> Option<&'static str> {
-    match name {
+    weavon_ast::match_name! { name,
         "amp;" | "amp" | "AMP;" | "AMP" => return Some("&"),
         "lt;" | "lt" | "LT;" | "LT" => return Some("<"),
         "gt;" | "gt" | "GT;" | "GT" => return Some(">"),
         "quot;" | "quot" | "QUOT;" | "QUOT" => return Some("\""),
         "apos;" => return Some("'"),
         "nbsp;" | "nbsp" => return Some("\u{A0}"),
+        "cent;" | "cent" => return Some("\u{A2}"),
+        "pound;" | "pound" => return Some("\u{A3}"),
+        "yen;" | "yen" => return Some("\u{A5}"),
+        "sect;" | "sect" => return Some("\u{A7}"),
+        "copy;" | "copy" => return Some("\u{A9}"),
+        "laquo;" | "laquo" => return Some("\u{AB}"),
+        "shy;" | "shy" => return Some("\u{AD}"),
+        "reg;" | "reg" => return Some("\u{AE}"),
+        "deg;" | "deg" => return Some("\u{B0}"),
+        "plusmn;" | "plusmn" => return Some("\u{B1}"),
+        "para;" | "para" => return Some("\u{B6}"),
+        "middot;" | "middot" => return Some("\u{B7}"),
+        "raquo;" | "raquo" => return Some("\u{BB}"),
+        "times;" | "times" => return Some("\u{D7}"),
+        "eacute;" | "eacute" => return Some("\u{E9}"),
+        "divide;" | "divide" => return Some("\u{F7}"),
+        "ndash;" => return Some("\u{2013}"),
+        "mdash;" => return Some("\u{2014}"),
+        "lsquo;" => return Some("\u{2018}"),
+        "rsquo;" => return Some("\u{2019}"),
+        "ldquo;" => return Some("\u{201C}"),
+        "rdquo;" => return Some("\u{201D}"),
+        "bull;" => return Some("\u{2022}"),
+        "hellip;" => return Some("\u{2026}"),
+        "euro;" => return Some("\u{20AC}"),
+        "trade;" => return Some("\u{2122}"),
+        "larr;" => return Some("\u{2190}"),
+        "uarr;" => return Some("\u{2191}"),
+        "rarr;" => return Some("\u{2192}"),
+        "darr;" => return Some("\u{2193}"),
+        "harr;" => return Some("\u{2194}"),
+        "minus;" => return Some("\u{2212}"),
         _ => {}
+    }
+    if !NAMES.may_have(name) {
+        return None;
     }
     let table = table();
     let index = table
@@ -92,7 +170,7 @@ pub fn named_entity(name: &str) -> Option<&'static str> {
 /// [`named_entity`] whose text is the character alone. Of two names of
 /// equal length, the first in byte order without case wins, then the first
 /// in byte order: `die` for U+00A8, not `Dot`. These are the names of the
-/// Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. An ASCII character, and a character
+/// Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. An ASCII character, and a character
 /// without a name, gives `None`.
 ///
 /// ```
@@ -186,6 +264,11 @@ pub fn numeric_entity(digits: &str, hex: bool) -> Option<char> {
 }
 
 #[cfg(test)]
+thread_local! {
+    static TABLE_USES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -248,7 +331,64 @@ mod tests {
         assert_eq!(named_entity("zwnj;;"), None);
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: `&#xD800;` and `&#1114112;` give U+FFFD.
+    fn table_uses(run: impl FnOnce()) -> usize {
+        TABLE_USES.set(0);
+        run();
+        TABLE_USES.get()
+    }
+
+    #[test]
+    fn common_names_do_not_inflate_the_table() {
+        for name in [
+            "middot", "nbsp", "mdash", "ndash", "hellip", "copy", "reg", "trade", "times",
+            "divide", "plusmn", "deg", "laquo", "raquo", "lsquo", "rsquo", "ldquo", "rdquo",
+            "bull", "sect", "para", "euro", "pound", "yen", "cent", "rarr", "larr", "uarr", "darr",
+            "harr", "minus", "shy", "eacute",
+        ] {
+            let name = format!("{name};");
+            let uses = table_uses(|| assert!(named_entity(&name).is_some(), "{name}"));
+            assert_eq!(uses, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn unknown_names_do_not_inflate_the_table() {
+        for name in ["foo;", "x;", "p;", "b", "id", "utm;", "convert;", "", ";"] {
+            let uses = table_uses(|| assert_eq!(named_entity(name), None, "{name}"));
+            assert_eq!(uses, 0, "{name}");
+        }
+        assert_ne!(table_uses(|| assert!(named_entity("ngeqq;").is_some())), 0);
+    }
+
+    #[test]
+    fn each_name_near_an_entity_gives_the_row_of_the_table() {
+        let rows: std::collections::HashMap<_, _> = entries().collect();
+        for (name, _) in entries() {
+            let bare = name.trim_end_matches(';');
+            let mut names = Vec::new();
+            for bare in [
+                bare.to_owned(),
+                bare.to_lowercase(),
+                bare.to_uppercase(),
+                format!("{bare}x"),
+                bare[1..].to_owned(),
+                bare[..bare.len() - 1].to_owned(),
+            ] {
+                names.push(format!("{bare};"));
+                names.push(format!("&{bare};"));
+                names.push(bare);
+            }
+            for name in &names {
+                assert_eq!(
+                    named_entity(name),
+                    rows.get(name.as_str()).copied(),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown`: `&#xD800;` and `&#1114112;` give U+FFFD.
     #[test]
     fn invalid_code_points_give_the_replacement_character() {
         assert_eq!(numeric_entity("D800", true), Some('\u{FFFD}'));

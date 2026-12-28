@@ -12,11 +12,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, Stdio};
-
-use weavon_server::worker::Isolation;
-use weavon_server::{CompatMode, ServerConfig, bind_server};
 
 #[cfg(unix)]
 mod process;
@@ -161,6 +157,7 @@ fn max_memory_must_be_a_positive_number_of_mebibytes() {
     }
 }
 
+#[cfg(feature = "lua")]
 fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::new();
@@ -179,6 +176,7 @@ fn base64(bytes: &[u8]) -> String {
     text
 }
 
+#[cfg(feature = "lua")]
 fn lua_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("\\{byte}")).collect()
 }
@@ -186,6 +184,11 @@ fn lua_bytes(bytes: &[u8]) -> String {
 #[cfg(feature = "lua")]
 #[test]
 fn text_that_a_filter_writes_to_standard_output_does_not_reach_a_client() {
+    use std::path::PathBuf;
+
+    use weavon_server::worker::Isolation;
+    use weavon_server::{CompatMode, ServerConfig, bind_server};
+
     let mut config = ServerConfig::default().with_compat(CompatMode::Native);
     config.port = 0;
     config.bind_addr = "127.0.0.1".into();

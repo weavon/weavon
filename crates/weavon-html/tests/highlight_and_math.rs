@@ -1,4 +1,4 @@
-//! Checks highlighted blocks and TeX fallback warnings against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Checks highlighted blocks and TeX fallback warnings against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

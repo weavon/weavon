@@ -5,7 +5,7 @@ mod child_stdin;
 use std::process::{Command, Stdio};
 
 fn nested_block_quotes(depth: usize) -> String {
-    let mut text = String::from(r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":["#);
+    let mut text = String::from(r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":["#);
     text.push_str(&r#"{"t":"BlockQuote","c":["#.repeat(depth));
     text.push_str(&"]}".repeat(depth));
     text.push_str("]}");
@@ -15,7 +15,7 @@ fn nested_block_quotes(depth: usize) -> String {
 fn convert(input: &str) -> std::io::Result<std::process::Output> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["-f", "json", "-t", "json"])
-        // ADR 28: at the depth limit the output is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Over the
+        // ADR 28: at the depth limit the output is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Over the
         // limit, Weavon stops and Pandoc does not (`docs/ISSUES.md`, D-002).
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .stdin(Stdio::piped())
@@ -30,7 +30,7 @@ fn convert(input: &str) -> std::io::Result<std::process::Output> {
 
 #[test]
 fn a_document_at_the_depth_limit_converts() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives the same bytes. 16383 block quotes use 32768 JSON levels.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives the same bytes. 16383 block quotes use 32768 JSON levels.
     let input = nested_block_quotes(16_383);
     let output = convert(&input).unwrap();
     assert!(

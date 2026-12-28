@@ -32,7 +32,6 @@ pub(crate) mod cmap;
 pub(crate) mod content;
 mod decrypt;
 pub(crate) mod document;
-mod encoding;
 mod filters;
 mod footnotes;
 mod layout;
@@ -44,6 +43,7 @@ mod tags;
 pub(crate) mod text;
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Meta, MetaValue, Pandoc};
 use weavon_core::{Context, Diagnostic, ReaderOptions, Result};
@@ -68,8 +68,8 @@ pub const STRUCTURE_TREE_DIAGNOSTIC_CODE: &str = "W_PDF_STRUCTURE_TREE_INVALID";
 /// example a stream with a filter that is not supported.
 pub const STREAM_SKIPPED_DIAGNOSTIC_CODE: &str = "W_PDF_STREAM_SKIPPED";
 
-/// The diagnostic code of a page or a document with more content than a
-/// work limit. The reader keeps the text before the limit.
+/// The diagnostic code of a page, a document or a font CMap with more
+/// content than a work limit. The reader keeps the text before the limit.
 pub const PAGE_TRUNCATED_DIAGNOSTIC_CODE: &str = "W_PDF_PAGE_TRUNCATED";
 
 /// Facts about one page that has images and no extractable text.
@@ -153,9 +153,7 @@ pub fn read_pdf_with_fallback(
             index,
             &mcid_dirs,
         )?;
-        if content.skipped_streams > 0 {
-            diagnostics.push(skipped_streams_warning(index, content.skipped_streams));
-        }
+        report_skipped_streams(index, &content, &mut diagnostics);
         if budget.exhausted {
             contents.push(content);
             diagnostics.push(document_truncated_warning(index, pages.len() - index - 1));
@@ -166,6 +164,9 @@ pub fn read_pdf_with_fallback(
         }
         contents.push(content);
     }
+    if document.cmap_truncated {
+        diagnostics.push(cmap_truncated_warning());
+    }
 
     let mut cells_left = max_cells;
     let tagged = match tree_result {
@@ -173,22 +174,19 @@ pub fn read_pdf_with_fallback(
             if tree.dropped_text > 0 {
                 diagnostics.push(Diagnostic::warning(
                     PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-                    format!(
-                        "the structure tree has more alternate text than the reader work limit; the reader drops {} alternate text(s) or link target(s)",
-                        tree.dropped_text
-                    ),
+                    say!("the structure tree has more alternate text than the reader work limit; the reader drops {} alternate text(s) or link target(s)", tree.dropped_text),
                 ));
             }
-            let built = tags::build(&tree, &contents, cells_left);
+            let built = tags::build(&tree, &contents, cells_left, shared)?;
             (!built.blocks.is_empty()).then_some(built)
         }
         Some(Err(message)) => {
             diagnostics.push(
                 Diagnostic::warning(
                     STRUCTURE_TREE_DIAGNOSTIC_CODE,
-                    format!("the reader ignores the structure tree: {message}"),
+                    say!("the reader ignores the structure tree: {}", message),
                 )
-                .with_help("The reader uses the page layout to find the blocks."),
+                .with_help(cold!("The reader uses the page layout to find the blocks.")),
             );
             None
         }
@@ -281,22 +279,36 @@ pub fn read_pdf_with_fallback(
     Ok(Pandoc { meta, blocks })
 }
 
-fn skipped_streams_warning(index: usize, count: usize) -> Diagnostic {
-    Diagnostic::warning(
-        STREAM_SKIPPED_DIAGNOSTIC_CODE,
-        format!(
-            "page {}: the reader skipped {count} content stream(s) that did not decode",
-            index + 1
-        ),
-    )
+fn report_skipped_streams(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
+    if content.skipped_streams > 0 {
+        diagnostics.push(Diagnostic::warning(
+            STREAM_SKIPPED_DIAGNOSTIC_CODE,
+            say!(
+                "page {}: the reader skipped {} content stream(s) that did not decode. Reason: {}",
+                index + 1,
+                content.skipped_streams,
+                content.skip_reasons.join("; ")
+            ),
+        ));
+    }
 }
 
 fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {
     Diagnostic::warning(
         PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-        format!(
-            "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {pages_after} page(s) after it",
-            index + 1
+        say!(
+            "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {} page(s) after it",
+            index + 1,
+            pages_after
+        ),
+    )
+}
+
+fn cmap_truncated_warning() -> Diagnostic {
+    Diagnostic::warning(
+        PAGE_TRUNCATED_DIAGNOSTIC_CODE,
+        cold!(
+            "a font CMap has more entries than the reader work limit; the reader keeps the entries before the limit, so the text of some characters can be missing"
         ),
     )
 }
@@ -304,7 +316,7 @@ fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {
 fn page_truncated_warning(index: usize) -> Diagnostic {
     Diagnostic::warning(
         PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-        format!(
+        say!(
             "page {}: the page has more content than the limit; the reader keeps the text before the limit",
             index + 1
         ),
@@ -325,7 +337,9 @@ fn is_bare_page_number_text(trimmed: &str) -> bool {
         });
         if !stripped.is_empty() && stripped.chars().all(|c| c.is_ascii_digit()) {
             saw_digit = true;
-        } else if stripped.is_empty() || matches!(lower.as_str(), "page" | "p." | "pp." | "of") {
+        } else if stripped.is_empty()
+            || weavon_ast::is_name!(lower.as_str(), "page" | "p." | "pp." | "of")
+        {
             continue;
         } else {
             return false;
@@ -372,7 +386,7 @@ fn only_margin_page_numbers(runs: &[&content::TextRun], media_box: [f64; 4]) -> 
         let mut spaced = String::new();
         for (idx, run) in line.iter().enumerate() {
             if idx > 0 {
-                if text::separator(line[idx - 1], run) == text::Separator::Space {
+                if text::separator(line.copy_at(idx - 1), run) == text::Separator::Space {
                     assembled.push(' ');
                 }
                 spaced.push(' ');
@@ -419,13 +433,10 @@ fn scanned_page(index: usize, page: &document::Page, content: &PageContent) -> O
 fn scanned_warning(info: &PdfPageInfo) -> Diagnostic {
     Diagnostic::warning(
         SCANNED_PAGE_DIAGNOSTIC_CODE,
-        format!(
-            "ScannedPageNeedsOcr: page {} contains images with no extractable text; supply a PdfPageFallback hook for OCR",
-            info.page_number
-        ),
+        say!("ScannedPageNeedsOcr: page {} contains images with no extractable text; supply a PdfPageFallback hook for OCR", info.page_number),
     )
     .with_help(
-        "The page is possibly a scanned image. Run OCR on the file, or call read_pdf_with_fallback with a PdfPageFallback hook.",
+        cold!("The page is possibly a scanned image. Run OCR on the file, or call read_pdf_with_fallback with a PdfPageFallback hook."),
     )
 }
 

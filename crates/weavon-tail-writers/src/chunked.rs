@@ -3,6 +3,8 @@ use weavon_archive::{
     media::{hashed_media_path, is_safe_media_path},
     zip::ArchiveWriter,
 };
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::{query_inlines, walk_inlines_mut};
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::shared::chunks::{Chunk, split_into_chunks};
@@ -87,11 +89,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     let sitemap = sitemap(&sections);
     let mut remaining = limits.max_input_size;
     super::charge_output(&mut remaining, sitemap.len())?;
-    let timestamp = context
-        .host()
-        .environment_variable("SOURCE_DATE_EPOCH")
-        .and_then(|time| time.parse().ok())
-        .unwrap_or_else(|| context.host().current_time().unix_seconds);
+    let timestamp = weavon_core::shared::archive_timestamp(context);
     let mut archive = ArchiveWriter::with_input_limit(limits.max_archive_size);
     let mut used: Vec<String> = Vec::new();
     add(
@@ -103,45 +101,44 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
         limits.max_archive_entries,
     )?;
     let toc = options.table_of_contents.then(|| toc(&sections, options));
-    let mut page_options = options.clone();
-    page_options.template = Some(template);
-    page_options.table_of_contents = false;
-    page_options.number_sections = false;
-    page_options.section_divs = false;
-    if page_options.variables.get("lang").is_none() && doc.meta.get("lang").is_none() {
-        page_options.variables.insert("lang", Val::text(""));
-    }
+    let no_language = options.variables.get("lang").is_none() && doc.meta.get("lang").is_none();
     let media = collect_media(media_order, context, limits.max_archive_size)?;
     let mut bodies = Vec::new();
     for page in &mut pages {
         bodies.push(std::mem::take(&mut page.blocks));
     }
     for (index, blocks) in bodies.into_iter().enumerate() {
-        let page = &pages[index];
+        let page = pages.at(index);
         if used.contains(&page.path) {
             continue;
         }
-        let mut current = page_options.clone();
+        let mut current = options.clone();
+        current.template = Some(template.clone());
+        current.table_of_contents = false;
+        current.number_sections = false;
+        current.section_divs = false;
+        let mut set = |name: &str, value: Val| {
+            current.variables.insert(name, value);
+        };
+        if no_language {
+            set("lang", Val::text(""));
+        }
         let title = if page.title.is_empty() {
             "-"
         } else {
             &page.title
         };
-        current
-            .variables
-            .insert("pagetitle", Val::text(escape_attribute(title, false)));
+        set("pagetitle", Val::text(escape_attribute(title, false)));
         if index > 0 {
-            current.variables.insert("up", nav(&pages[page.up]));
-            current.variables.insert("top", nav(&pages[0]));
-            current.variables.insert("previous", nav(&pages[index - 1]));
+            set("up", nav(pages.at(page.up)));
+            set("top", nav(pages.at(0)));
+            set("previous", nav(pages.at(index - 1)));
         } else if let Some(toc) = &toc {
-            current.variables.insert("toc", Val::Bool(true));
-            current
-                .variables
-                .insert("table-of-contents", Val::text(toc));
+            set("toc", Val::Bool(true));
+            set("table-of-contents", Val::text(toc));
         }
         if let Some(next) = pages.get(index + 1) {
-            current.variables.insert("next", nav(next));
+            set("next", nav(next));
         }
         if remaining == 0 {
             return Err(crate::BoxError::from(super::output_limit_error()));
@@ -292,7 +289,7 @@ fn index_chunks(
             &mut blocks,
         );
         let page_title = if chunk.level == 0 {
-            pages[0].title.clone()
+            pages.at(0).title.clone()
         } else {
             stringify(&chunk.title).into_string()
         };
@@ -419,7 +416,7 @@ fn flatten_sections(
             while ancestors.len() > 1
                 && ancestors
                     .last()
-                    .is_some_and(|index| sections[*index].level >= level)
+                    .is_some_and(|index| sections.at(*index).level >= level)
             {
                 ancestors.pop();
             }
@@ -448,7 +445,7 @@ fn flatten_sections(
             }
             if let Some(number) = number {
                 attr.attributes.retain(|(key, _)| key != "number");
-                attr.attributes.insert(
+                attr.attributes.insert_at(
                     0,
                     (
                         weavon_core::shared::text_from("number"),
@@ -493,7 +490,7 @@ fn sitemap(sections: &[Section]) -> String {
     while let Some(event) = work.pop() {
         match event {
             Event::Section(index) => {
-                let section = &sections[index];
+                let section = sections.at(index);
                 let number = section
                     .number
                     .as_deref()
@@ -549,18 +546,18 @@ fn toc(sections: &[Section], options: &WriterOptions) -> String {
                         .rev()
                         .copied()
                         .filter(|&i| {
-                            let section = &sections[i];
+                            let section = sections.at(i);
                             !section.unlisted && section.level <= options.toc_depth
                         })
                         .map(Event::Item),
                 );
                 if work.len() != start {
                     out.push_str("\n<ul>\n");
-                    work.insert(start, Event::EndList);
+                    work.insert_at(start, Event::EndList);
                 }
             }
             Event::Item(index) => {
-                let section = &sections[index];
+                let section = sections.at(index);
                 weavon_data::push_slices(
                     &mut out,
                     &[
@@ -595,4 +592,13 @@ fn toc(sections: &[Section], options: &WriterOptions) -> String {
         return "<ul class=\"task-list\">\n</ul>".into();
     }
     out.trim_start_matches('\n').into()
+}
+
+#[test]
+fn deterministic_chunked_zip_uses_the_context_time() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let bytes = write_inner(&Pandoc::default(), &WriterOptions::default(), &mut context).unwrap();
+    // The first local header stores 2023-11-14 22:13:20 in DOS format.
+    assert_eq!(&bytes[10..14], &[0xaa, 0xb1, 0x6e, 0x57]);
 }

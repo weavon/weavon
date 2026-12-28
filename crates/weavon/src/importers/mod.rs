@@ -3,6 +3,9 @@
 //! Both formats are registered exclusively in [`weavon_core::CompatMode::Native`]
 //! and are completely absent in `--compat=pandoc`.
 
+use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::is_non_local_url as is_external_or_special_url;
 pub(crate) use weavon_core::shared::words_to_inlines;
 
@@ -29,6 +32,7 @@ use weavon_core::{
     Context, Diagnostic, Error, Extension, MediaItem, Reader, ReaderOptions, Result, Sources,
     default_extensions,
 };
+use weavon_tagsoup::{BorrowedTokenKind, BorrowedTokens};
 
 /// Maximum nesting depth for ZIP-inside-ZIP archives (outer export + inner `Export-*.zip`).
 pub(crate) const MAX_ZIP_DEPTH: usize = 2;
@@ -65,7 +69,7 @@ pub(crate) fn validate_archive_entry_path(name: &str) -> Result<()> {
         || name.contains('\0')
     {
         return Err(Error::Parse(
-            format!("unsafe archive entry path '{name}'").into(),
+            weavon_ast::join_text!("unsafe archive entry path '", name, "'").into_text(),
         ));
     }
     let trimmed = name.trim_end_matches('/');
@@ -80,7 +84,7 @@ pub(crate) fn validate_archive_entry_path(name: &str) -> Result<()> {
             || segment.bytes().any(|b| b < 0x20 || b == 0x7f)
         {
             return Err(Error::Parse(
-                format!("unsafe archive entry path '{name}'").into(),
+                weavon_ast::join_text!("unsafe archive entry path '", name, "'").into_text(),
             ));
         }
     }
@@ -135,8 +139,9 @@ pub(crate) fn unpack_zip_entries(
     archive_limits.max_total = archive_limits.max_total.min(budget.remaining_bytes);
     archive_limits.max_entries = archive_limits.max_entries.min(budget.remaining_entries);
 
-    let mut archive = Archive::open(bytes, archive_limits)
-        .map_err(|err| Error::Parse(format!("invalid archive: {err}").into()))?;
+    let mut archive = Archive::open(bytes, archive_limits).map_err(|err| {
+        Error::Parse(weavon_ast::join_text!("invalid archive: ", err).into_text())
+    })?;
 
     let names: Vec<String> = archive
         .entry_names()
@@ -161,7 +166,11 @@ pub(crate) fn unpack_zip_entries(
         }
         let data = archive
             .read(&name)
-            .map_err(|err| Error::Parse(format!("archive entry '{name}': {err}").into()))?
+            .map_err(|err| {
+                Error::Parse(
+                    weavon_ast::join_text!("archive entry '", name, "': ", err).into_text(),
+                )
+            })?
             .unwrap_or_default();
         let data_len = data.len() as u64;
         if data_len > budget.remaining_bytes {
@@ -174,7 +183,7 @@ pub(crate) fn unpack_zip_entries(
         let full_path = if prefix.is_empty() {
             name.clone()
         } else {
-            format!("{prefix}/{name}")
+            weavon_ast::join_text!(prefix, "/", name)
         };
 
         if name.to_ascii_lowercase().ends_with(".zip") && is_zip_bytes(&data) {
@@ -255,8 +264,10 @@ pub(crate) fn resolve_virtual_path(base_dir: &str, rel: &str) -> Option<String> 
 pub(crate) fn warn_escaping_archive_image(context: &mut Context, raw_url: &str) {
     context.emit_diagnostic(Diagnostic::warning(
         "unsafe-archive-image-path",
-        format!(
-            "archive image URL '{raw_url}' escapes archive root and was cleared to prevent host filesystem reads"
+        weavon_ast::join_text!(
+            "archive image URL '",
+            raw_url,
+            "' escapes archive root and was cleared to prevent host filesystem reads"
         ),
     ));
 }
@@ -274,6 +285,52 @@ pub(crate) fn init_media_dedup(context: &Context) -> (HashMap<String, Text>, Has
     (hash_to_key, used_keys)
 }
 
+pub(crate) fn store_media_entries(
+    context: &mut Context,
+    mut entries: Vec<(String, Vec<u8>)>,
+    clean_stem: fn(&str) -> &str,
+    add_names: fn(lookup: &mut HashMap<String, String>, path: &str, filename: &str, key: &str),
+) -> HashMap<String, String> {
+    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    let (mut hash_to_key, mut used_keys) = init_media_dedup(context);
+    let mut lookup: HashMap<String, String> = HashMap::new();
+    for (path, data) in entries {
+        let filename = path.rsplit('/').next().unwrap_or(&path);
+        let (stem, ext) = match filename.rsplit_once('.') {
+            Some((stem, ext)) => (stem, Some(ext)),
+            None => (filename, None),
+        };
+        let stem = clean_stem(stem);
+        let key = store_dedup_media(context, stem, ext, data, &mut hash_to_key, &mut used_keys)
+            .into_string();
+        lookup.insert(path.clone(), key.clone());
+        lookup.insert(path.to_ascii_lowercase(), key.clone());
+        lookup
+            .entry(filename.to_owned())
+            .or_insert_with(|| key.clone());
+        add_names(&mut lookup, &path, filename, &key);
+    }
+    lookup
+}
+
+pub(crate) fn element_text(tokens: &BorrowedTokens<'_>, start: usize, tag_lower: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 1usize;
+    let mut i = start + 1;
+    while depth > 0
+        && let Some(tok) = tokens.tokens.get(i)
+    {
+        match &tok.kind {
+            BorrowedTokenKind::Open(n, _) if n.eq_ignore_ascii_case(tag_lower) => depth += 1,
+            BorrowedTokenKind::Close(n) if n.eq_ignore_ascii_case(tag_lower) => depth -= 1,
+            BorrowedTokenKind::Text(t) => out.push_str(t),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Builds a canonical Weavon callout `Div` that also carries `callout-<kind>`.
 #[cfg(feature = "format-markdown")]
 pub(crate) fn make_callout_block(
@@ -283,7 +340,8 @@ pub(crate) fn make_callout_block(
     mut extra_classes: Vec<Text>,
     body: Vec<Block>,
 ) -> Block {
-    let kind_class = Text::from(format!("callout-{}", kind.as_str()));
+    let kind_class =
+        weavon_core::shared::text_owned(weavon_ast::join_text!("callout-", kind.as_str()));
     if !extra_classes.contains(&kind_class) {
         extra_classes.insert(0, kind_class);
     }
@@ -317,8 +375,8 @@ pub(crate) fn store_dedup_media(
 
     let slug = slugify(clean_stem);
     let make_path = |base: &str| match &safe_ext {
-        Some(ext) => format!("media/{base}.{ext}"),
-        None => format!("media/{base}"),
+        Some(ext) => weavon_ast::join_text!("media/", base, ".", ext),
+        None => weavon_ast::join_text!("media/", base),
     };
     let is_taken = |cand: &str, used: &HashSet<String>, ctx: &Context| {
         !is_safe_media_path(cand) || used.contains(cand) || ctx.media.get(cand).is_some()
@@ -326,13 +384,13 @@ pub(crate) fn store_dedup_media(
     let mut candidate = make_path(&slug);
     if is_taken(&candidate, used_keys, context) {
         let short_hash = digest.get(..12.min(digest.len())).unwrap_or(&digest);
-        candidate = make_path(&format!("{slug}-{short_hash}"));
+        candidate = make_path(&weavon_ast::join_text!(slug, "-", short_hash));
         if is_taken(&candidate, used_keys, context) {
             let h16 = digest.get(..16.min(digest.len())).unwrap_or(&digest);
             candidate = make_path(h16);
             let mut suffix = 1usize;
             while is_taken(&candidate, used_keys, context) {
-                candidate = make_path(&format!("{h16}-{suffix}"));
+                candidate = make_path(&weavon_ast::join_text!(h16, "-", suffix));
                 suffix += 1;
             }
         }
@@ -383,7 +441,7 @@ pub(crate) fn ensure_page_anchor(doc: &mut Pandoc, title: &str, slug: &str) {
         return;
     }
     if !title.is_empty() {
-        doc.blocks.insert(
+        doc.blocks.insert_at(
             0,
             Block::header(
                 1,
@@ -412,7 +470,7 @@ impl SlugPool {
         loop {
             let n = *counter;
             *counter = n + 1;
-            let candidate = format!("{base}-{n}");
+            let candidate = weavon_ast::join_text!(base, "-", n);
             if self.used.insert(candidate.clone()) {
                 return candidate;
             }
@@ -436,7 +494,7 @@ pub(crate) fn merge_page_into(combined: &mut Pandoc, part: Pandoc, is_first: boo
 /// Returns `true` for HTML/XHTML void element names (already lowercase).
 #[cfg(feature = "format-html")]
 pub(crate) fn is_html_void(lower: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         lower,
         "area"
             | "base"

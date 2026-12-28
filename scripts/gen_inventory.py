@@ -6,33 +6,36 @@ format, and `pandoc --help`. It writes JSON files to `spec/inventory/` and the
 Rust extension tables to `crates/weavon-core/src/extensions_data.rs`.
 
 Usage: scripts/gen_inventory.py [--check]
-The oracle path comes from the WEAVON_ORACLE_PANDOC environment variable.
+The oracle path comes from the WEAVON_ORACLE_PANDOC environment variable. The
+script stops when the binary is not the oracle that `spec/inventory/oracle.json`
+declares. It never writes that file, because `weavon-harness record
+--register-oracle` owns it.
 With --check, the script writes nothing and fails if a file is out of date.
 """
 
-import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from string import Template
 
 ROOT = Path(__file__).resolve().parent.parent
 INVENTORY = ROOT / "spec" / "inventory"
 RUST_OUT = ROOT / "crates" / "weavon-core" / "src" / "extensions_data.rs"
+sys.path.insert(0, str(ROOT / "tools"))
+
+import oracle  # noqa: E402
 
 
-def oracle(*args):
-    binary = os.environ.get("WEAVON_ORACLE_PANDOC")
-    if not binary:
-        sys.exit("gen_inventory: set WEAVON_ORACLE_PANDOC to the Pandoc 3.14 binary")
-    result = subprocess.run([binary, *args], capture_output=True, text=True, check=True)
-    return result.stdout
+def pandoc(*args):
+    binary = os.environ["WEAVON_ORACLE_PANDOC"]
+    return subprocess.run([binary, *args], capture_output=True, text=True, check=True).stdout
 
 
 def lines(*args):
-    return [line for line in oracle(*args).splitlines() if line.strip()]
+    return [line for line in pandoc(*args).splitlines() if line.strip()]
 
 
 def extension_lines(fmt):
@@ -91,9 +94,145 @@ NATIVE_EXTENSIONS = [
 ]
 
 
-def rust_tables(extensions, by_format):
+RUST_EXTENSION_MASK = """\
+const fn extension_mask(list: &[Extension]) -> u128 {
+    let mut mask = 0u128;
+    let mut index = 0;
+    while index < list.len() {
+        mask |= 1u128 << (list[index] as u8);
+        index += 1;
+    }
+    mask
+}
+"""
+
+RUST_FORMAT_MASKS = Template("""\
+const fn count_unique_masks() -> usize {
+    let mut seen = [0u128; $masks];
+    let mut len = 0usize;
+    let mut index = 0;
+    while index < FORMAT_EXTENSIONS.len() {
+        let entry = &FORMAT_EXTENSIONS[index];
+        let pair = [extension_mask(entry.default), extension_mask(entry.supported)];
+        let mut p = 0;
+        while p < 2 {
+            let m = pair[p];
+            let mut found = false;
+            let mut j = 0;
+            while j < len {
+                if seen[j] == m {
+                    found = true;
+                    break;
+                }
+                j += 1;
+            }
+            if !found {
+                seen[len] = m;
+                len += 1;
+            }
+            p += 1;
+        }
+        index += 1;
+    }
+    len
+}
+
+const UNIQUE_MASK_COUNT: usize = count_unique_masks();
+
+type FormatMaskEntry = ((u16, u16), u8, u8);
+type PackedMasks = ([u128; UNIQUE_MASK_COUNT], [FormatMaskEntry; $formats]);
+
+const fn build_packed_masks() -> PackedMasks {
+    let mut masks = [0u128; UNIQUE_MASK_COUNT];
+    let mut entries = [((0u16, 0u16), 0u8, 0u8); $formats];
+    let mut len = 0usize;
+    let mut index = 0;
+    while index < FORMAT_EXTENSIONS.len() {
+        let entry = &FORMAT_EXTENSIONS[index];
+        let pair = [extension_mask(entry.default), extension_mask(entry.supported)];
+        let mut idxs = [0u8; 2];
+        let mut p = 0;
+        while p < 2 {
+            let m = pair[p];
+            let mut pos = len;
+            let mut j = 0;
+            while j < len {
+                if masks[j] == m {
+                    pos = j;
+                    break;
+                }
+                j += 1;
+            }
+            if pos == len {
+                masks[len] = m;
+                len += 1;
+            }
+            idxs[p] = pos as u8;
+            p += 1;
+        }
+        entries[index] = (FORMAT_NAME_SPANS[index], idxs[0], idxs[1]);
+        index += 1;
+    }
+    (masks, entries)
+}
+
+const PACKED_MASKS: PackedMasks = build_packed_masks();
+
+/// Deduplicated extension bitmasks referenced by [`FORMAT_EXTENSION_INDEX`].
+pub(crate) static UNIQUE_EXTENSION_MASKS: [u128; UNIQUE_MASK_COUNT] = PACKED_MASKS.0;
+
+/// Packed format extension table, sorted by format name (zero pointers, no padding).
+pub(crate) static FORMAT_EXTENSION_INDEX: [FormatMaskEntry; $formats] = PACKED_MASKS.1;
+""")
+
+
+def pack_names(names):
+    text = ""
+    for name in sorted(names, key=lambda name: (-len(name), name)):
+        if name not in text:
+            text += name
+    spans = [(text.index(name), text.index(name) + len(name)) for name in names]
+    return text, spans
+
+
+def rust_text(text, width=88):
+    return [f'    "{text[at:at + width]}",' for at in range(0, len(text), width)]
+
+
+def rust_name_tables(extensions, formats):
+    extension_text, extension_spans = pack_names(extensions)
+    format_text, format_spans = pack_names(formats)
+    rows = [", ".join(map(str, format_spans[at:at + 8])) for at in range(0, len(formats), 8)]
+    return [
+        "",
+        "/// Packed extension name blob (zero pointers in `__DATA_CONST`).",
+        "/// The text of `EXTENSION_NAME_SPANS`.",
+        "pub(crate) const EXTENSION_NAMES_TEXT: &str = concat!(",
+        *rust_text(extension_text),
+        ");",
+        "",
+        "/// Each Pandoc extension with its name span in `EXTENSION_NAMES_TEXT`.",
+        f"pub(crate) static EXTENSION_NAME_SPANS: [(Extension, (u16, u16)); {len(extensions)}] = [",
+        *(f"    (Extension::{camel(name)}, {span})," for name, span in zip(extensions, extension_spans)),
+        "];",
+        "",
+        "/// The text of `FORMAT_EXTENSION_MASKS`.",
+        "pub(crate) const FORMAT_NAMES_TEXT: &str = concat!(",
+        *rust_text(format_text),
+        ");",
+        "",
+        RUST_EXTENSION_MASK,
+        f"const FORMAT_NAME_SPANS: [(u16, u16); {len(formats)}] = [",
+        *(f"    {row}," for row in rows),
+        "];",
+        "",
+        RUST_FORMAT_MASKS.substitute(formats=len(formats), masks=2 * len(formats)),
+    ]
+
+
+def rust_tables(number, extensions, by_format):
     out = [
-        "// Generated by scripts/gen_inventory.py from Pandoc 3.14. Do not edit.",
+        f"// Generated by scripts/gen_inventory.py from Pandoc {number}. Do not edit.",
         "",
         "/// A syntax extension that a format can enable or disable.",
         "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]",
@@ -147,13 +286,13 @@ def rust_tables(extensions, by_format):
             f"        supported: &[{supported}],",
             "    },",
         ]
-    out += ["];", ""]
+    out += ["];", *rust_name_tables(extensions, sorted(by_format))]
     return "\n".join(out)
 
 
 def main():
     check = "--check" in sys.argv[1:]
-    version = oracle("--version").splitlines()[0]
+    version = oracle.checked_oracle(os.environ.get("WEAVON_ORACLE_PANDOC"))
     input_formats = lines("--list-input-formats")
     output_formats = lines("--list-output-formats")
 
@@ -170,18 +309,16 @@ def main():
         by_format[fmt] = {"default": sorted(default), "supported": sorted(supported)}
     extensions = sorted(names)
 
-    oracle_sha256 = hashlib.sha256(Path(os.environ["WEAVON_ORACLE_PANDOC"]).read_bytes()).hexdigest()
     files = {
-        INVENTORY / "oracle.json": {"version": version, "sha256": oracle_sha256},
         INVENTORY / "input-formats.json": input_formats,
         INVENTORY / "output-formats.json": output_formats,
         INVENTORY / "extensions.json": {"extensions": extensions, "formats": by_format},
         INVENTORY / "highlight-languages.json": lines("--list-highlight-languages"),
         INVENTORY / "highlight-styles.json": lines("--list-highlight-styles"),
-        INVENTORY / "options.json": parse_help(oracle("--help")),
+        INVENTORY / "options.json": parse_help(pandoc("--help")),
     }
     rendered = {path: json.dumps(data, indent=1, ensure_ascii=False) + "\n" for path, data in files.items()}
-    rendered[RUST_OUT] = rust_tables(extensions, by_format)
+    rendered[RUST_OUT] = rust_tables(oracle.declared_number(), extensions, by_format)
 
     stale = []
     for path, text in rendered.items():

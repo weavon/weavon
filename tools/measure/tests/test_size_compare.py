@@ -33,6 +33,9 @@ jobs:
           cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
 """
 
+CARGO_LINE = 'cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon'
+RECIPE_LINE = 'python -B tools/measure/dist_build.py build --target "$TARGET"'
+
 FAKE_CARGO = """#!/bin/sh
 echo "$*" >> "$CARGO_LOG"
 mkdir -p "target/$TARGET/dist"
@@ -54,9 +57,11 @@ class ReleaseBuild(unittest.TestCase):
         )
 
     def test_a_feature_set_goes_on_the_dist_build_only(self):
-        _, script = size_compare.release_build(RELEASE, TARGET, "next")
-        self.assertIn("-p weavon-cli --bin weavon --features next\n", script)
-        self.assertEqual(script.count("--features"), 1)
+        for line in (CARGO_LINE, RECIPE_LINE):
+            with self.subTest(line=line):
+                _, script = size_compare.release_build(RELEASE.replace(CARGO_LINE, line), TARGET, "next")
+                self.assertIn(f"{line} --features next\n", script)
+                self.assertEqual(script.count("--features"), 1)
 
     def test_a_workflow_with_two_dist_builds_has_no_place_for_a_feature_set(self):
         twice = RELEASE.replace("          cargo build", "          cargo build --profile dist\n          cargo build")
@@ -70,7 +75,7 @@ class ReleaseBuild(unittest.TestCase):
     def test_the_release_workflow_of_this_repository_has_one_dist_build(self):
         env, script = size_compare.release_build((ROOT / size_compare.RELEASE_WORKFLOW).read_text(encoding="utf-8"), TARGET, "next")
         self.assertEqual(env["TARGET"], TARGET)
-        self.assertIn("--profile dist --target \"$TARGET\" -p weavon-cli --bin weavon --features next", script)
+        self.assertIn(f"{RECIPE_LINE} --features next\n", script)
 
 
 class SizeWorkflow(unittest.TestCase):

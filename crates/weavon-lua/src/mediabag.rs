@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
+use weavon_core::shared::IntoText;
 
 use mlua::{Lua, Value};
 use weavon_archive::{fetch, media, mime};
@@ -11,8 +12,8 @@ use weavon_core::{Context, LogMessage, MediaItem, error::io_error};
 
 use crate::construct::Call;
 use crate::host::Host;
-use crate::peek::{Cx, Peek, PeekError, is_none, mismatch};
-use crate::tree::{AstAlloc, alloc_peek, check_can_alloc_peek};
+use crate::peek::{Cx, Peek, PeekError, is_none};
+use crate::tree::{AstAlloc, alloc_lua, check_can_alloc_lua};
 use crate::{push, walk::check_document};
 
 /// Tracks live bytes inserted into `context.media` by this Lua state so
@@ -42,12 +43,12 @@ fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<Option<A
         .and_then(|allocs| allocs.0.get(path).map(AstAlloc::bytes))
         .unwrap_or(0);
     if new_bytes > old_bytes {
-        check_can_alloc_peek(cx, new_bytes - old_bytes)?;
+        check_can_alloc_lua(cx.lua, new_bytes - old_bytes)?;
     }
     if let Some(mut allocs) = cx.lua.app_data_mut::<MediaAllocs>() {
         allocs.0.remove(path);
     }
-    alloc_peek(cx, new_bytes)
+    alloc_lua(cx.lua, new_bytes)
 }
 
 fn record_media_alloc(lua: &Lua, path: Text, alloc: Option<AstAlloc>) {
@@ -71,17 +72,11 @@ fn clear_media_allocs(lua: &Lua) {
     }
 }
 
-pub(crate) fn bytes(cx: &Cx, value: &Value) -> Peek<mlua::LuaString> {
-    cx.lua
-        .coerce_string(value.clone())?
-        .ok_or_else(|| mismatch("string", value))
-}
-
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let lua = cx.lua;
     let text = |index, name| call.text(index, name);
-    match call.name {
+    weavon_ast::match_name! { call.name,
         "insert" => {
             let path = text(0, "filepath")?;
             let mime_type = if is_none(&call.argument(1)) {
@@ -92,9 +87,9 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             .unwrap_or_else(|| {
                 mime::by_path(&path)
                     .unwrap_or("application/octet-stream")
-                    .into()
+                    .into_text()
             });
-            let raw = call.required(2, "contents", |v| bytes(cx, v))?;
+            let raw = call.required(2, "contents", |v| cx.bytes(v))?;
             let byte_len = raw.as_bytes().len();
             let new_bytes = media_item_bytes(&path, &mime_type, byte_len);
             crate::runtime::charge_host_work(lua, (byte_len as u64).min(100_000_000))?;
@@ -113,7 +108,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             })?;
             record_media_alloc(lua, key, alloc);
             Ok(vec![])
-        }
+        },
         "lookup" => {
             let path = text(0, "filepath")?;
             let item = host.context(|context| Ok(context.media.get(&path).cloned()))?;
@@ -121,7 +116,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 Some(item) => pair(lua, &item.mime_type, &item.contents),
                 None => Ok(vec![Value::Nil, Value::Nil]),
             }
-        }
+        },
         "list" | "items" => {
             if call.name == "items" {
                 let total_bytes: usize = host.context(|context| {
@@ -131,7 +126,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                         .map(|(_, item)| item.contents.len())
                         .fold(0usize, usize::saturating_add))
                 })?;
-                check_can_alloc_peek(cx, total_bytes)?;
+                check_can_alloc_lua(cx.lua, total_bytes)?;
                 crate::runtime::charge_host_work(lua, (total_bytes as u64).min(100_000_000))?;
             }
             let snapshot = host.context(|context| {
@@ -155,7 +150,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 if let Some(contents) = contents {
                     push::raw_set_index(&entry, 1, push::text(lua, &path)?)?;
                     push::raw_set_index(&entry, 2, push::text(lua, &mime)?)?;
-                    push::raw_set_index(&entry, 3, Value::String(lua.create_string(contents)?))?;
+                    push::raw_set_index(&entry, 3, push::bytes(lua, &contents)?)?;
                 } else {
                     push::raw_set_text(lua, &entry, "path", path.as_str())?;
                     push::raw_set_text(lua, &entry, "type", mime.as_str())?;
@@ -163,8 +158,8 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 }
                 items.push(Value::Table(entry));
             }
-            Ok(vec![push::list_of(lua, "List", items)?])
-        }
+            push::one(push::list_of(lua, "List", items)?)
+        },
         "delete" => {
             let path = text(0, "filepath")?;
             release_media_alloc(lua, &path);
@@ -172,32 +167,32 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 context.media.remove(&path);
                 Ok(vec![])
             })
-        }
+        },
         "empty" => {
             clear_media_allocs(lua);
             host.context(|context| {
                 context.media = Default::default();
                 Ok(vec![])
             })
-        }
+        },
         "make_data_uri" => {
             let mime = text(0, "mime_type")?;
-            let data = call.required(1, "raw_data", |v| bytes(cx, v))?;
+            let data = call.required(1, "raw_data", |v| cx.bytes(v))?;
             let raw = data.as_bytes();
             let est = if mime.starts_with("text/") {
                 raw.len().saturating_mul(3)
             } else {
                 raw.len().saturating_mul(2)
             };
-            check_can_alloc_peek(cx, est)?;
+            check_can_alloc_lua(cx.lua, est)?;
             crate::runtime::charge_host_work(lua, (raw.len() as u64).min(100_000_000))?;
-            Ok(vec![push::text(lua, &data_uri(&mime, &raw))?])
-        }
+            push::one(push::text(lua, &data_uri(&mime, &raw))?)
+        },
         "fetch" => {
             let source = text(0, "source")?;
             let (bytes, mime) = host.system(|context| fetch_one(host, context, &source))?;
             pair(lua, &mime, &bytes)
-        }
+        },
         "fill" => {
             let mut doc = call.pandoc(0, "doc")?;
             check_document(cx, &doc)?;
@@ -215,24 +210,21 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             if let Some(err) = fill_error {
                 return Err(err);
             }
-            Ok(vec![push::pandoc(lua, &doc)?])
-        }
+            push::one(push::pandoc(lua, &doc)?)
+        },
         "write" => {
             let dir = text(0, "dir")?;
             let path = call.opt_text(1, "fp")?;
             host.require_full("pandoc.mediabag.write")?;
             host.system(|context| write_items(context, &dir, path.as_deref()))?;
             Ok(vec![])
-        }
+        },
         other => Err(crate::host::missing("pandoc.mediabag", other)),
     }
 }
 
 fn pair(lua: &Lua, mime: &str, bytes: &[u8]) -> Peek<Vec<Value>> {
-    Ok(vec![
-        push::text(lua, mime)?,
-        Value::String(lua.create_string(bytes)?),
-    ])
+    Ok(vec![push::text(lua, mime)?, push::bytes(lua, bytes)?])
 }
 
 fn data_uri(mime: &str, data: &[u8]) -> String {
@@ -244,7 +236,7 @@ fn data_uri(mime: &str, data: &[u8]) -> String {
     } else {
         ";charset=utf-8"
     };
-    let mut result = format!("data:{mime}{charset},");
+    let mut result = weavon_ast::join_text!("data:", mime, "", charset, ",");
     for &byte in data {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             result.push(char::from(byte));
@@ -319,8 +311,9 @@ fn fill_image(cx: &Cx, host: &Host, context: &mut Context, inline: &mut Inline) 
 fn write_items(context: &mut Context, dir: &str, selected: Option<&str>) -> Peek<()> {
     let paths = if let Some(path) = selected {
         if context.media.get(path).is_none() {
-            return Err(PeekError::throw(format!(
-                "Resource not in mediabag: {path}"
+            return Err(PeekError::throw(weavon_ast::join_text!(
+                "Resource not in mediabag: ",
+                path
             )));
         }
         vec![weavon_core::shared::text_from(path)]

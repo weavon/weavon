@@ -3,34 +3,36 @@
 //! Both parts are built directly on `flate2`. They support the `Stored`
 //! (method 0) and `Deflated` (method 8) compression methods, UTF-8 entry
 //! names (general purpose flag bit 11), data descriptors (flag bit 3), and
-//! ZIP64 sizes, offsets, and entry counts. The reader rejects encrypted
-//! entries and all other compression methods.
+//! ZIP64 sizes, offsets, and entry counts. In native mode, an archive with an
+//! encrypted entry does not open. The reader rejects all other compression
+//! methods.
 
 use std::fmt;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::Text;
 use weavon_core::{CompatMode, Error, Limits};
 
 use weavon_core::cfb::CompoundFile;
 
+mod budget;
+mod deflater;
 mod directory;
+mod kernel;
 mod overlay;
 mod raw;
 mod reader;
 mod sequential;
 mod writer;
 
+pub use kernel::{FlateCodec, KernelSource};
 pub use overlay::{ArchiveOverlay, OverlayOutput};
 pub use raw::RawEntry;
 pub use reader::Archive;
 pub use writer::ArchiveWriter;
 
 #[cfg(test)]
-use directory::{precheck_eocd_entry_count, zip64_eocd};
-#[cfg(test)]
 use reader::next_zip_buffer_extra;
-#[cfg(test)]
-use writer::deflate_into;
 
 /// Threshold above which compression-ratio protection is checked (1 MiB).
 const RATIO_CHECK_MIN_BYTES: u64 = 1 << 20;
@@ -105,6 +107,12 @@ impl ArchiveLimits {
     }
 }
 
+fn excess_ratio(max_ratio: Option<u64>, size: u64, compressed: u64) -> Option<(u64, u64)> {
+    let limit = max_ratio?;
+    let ratio = size.div_ceil(compressed.max(1));
+    (size > RATIO_CHECK_MIN_BYTES && ratio > limit).then_some((ratio, limit))
+}
+
 impl Default for ArchiveLimits {
     fn default() -> Self {
         Self::from_limits(&Limits::default())
@@ -169,8 +177,8 @@ pub enum ArchiveError {
     },
 }
 
-/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Each display text is the
-/// text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. Each display text is the
+/// text of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Malformed {
@@ -271,7 +279,7 @@ pub enum ArchiveOpenError {
     /// Input is an OLE compound file, not a ZIP archive (`Did not find end of
     /// central directory signature` in Pandoc).
     CompoundFile(CompoundFile),
-    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Only
+    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. Only
     /// compat mode returns it.
     Malformed(Malformed),
 }
@@ -318,8 +326,10 @@ impl ArchiveOpenError {
             return None;
         }
         let message = match self {
-            ArchiveOpenError::Truncated => format!(
-                "The {format} file is cut off. Its ZIP archive has no end-of-central-directory record, so the archive is incomplete and invalid. Get a complete copy of the file and convert it again."
+            ArchiveOpenError::Truncated => weavon_ast::join_text!(
+                "The ",
+                format,
+                " file is cut off. Its ZIP archive has no end-of-central-directory record, so the archive is incomplete and invalid. Get a complete copy of the file and convert it again."
             ),
             ArchiveOpenError::CompoundFile(CompoundFile::Encrypted) => format!(
                 "The {format} file is encrypted with a password. It is an encrypted OLE compound file, not a ZIP archive, so Weavon cannot read it. Open it in {} and save it with no password.",
@@ -331,7 +341,7 @@ impl ArchiveOpenError {
             ),
             _ => return None,
         };
-        Some(Error::Parse(message.into()))
+        Some(Error::Parse(message.into_text()))
     }
 
     /// Returns the error for a reference document `name` whose archive does
@@ -344,12 +354,12 @@ impl ArchiveOpenError {
             Some(Error::Parse(refusal)) => refusal.to_string(),
             _ => self.to_string(),
         };
-        Error::Parse(format!("Could not parse reference-doc {name:?}: {cause}").into())
+        Error::Parse(format!("Could not parse reference-doc {name:?}: {cause}").into_text())
     }
 }
 
 fn office_program(format: &str) -> &'static str {
-    match format {
+    weavon_ast::match_name! { format,
         "DOCX" => "Microsoft Word",
         "PPTX" => "Microsoft PowerPoint",
         "XLSX" => "Microsoft Excel",
@@ -365,8 +375,8 @@ fn corrupt(name: &str, detail: impl AsRef<str>) -> ArchiveError {
 #[inline(never)]
 fn corrupt_str(name: &str, detail: &str) -> ArchiveError {
     ArchiveError::Corrupt {
-        name: name.into(),
-        detail: detail.into(),
+        name: name.into_text(),
+        detail: detail.into_text(),
     }
 }
 
@@ -378,7 +388,7 @@ fn write_error(detail: impl AsRef<str>) -> ArchiveError {
 #[inline(never)]
 fn write_error_str(detail: &str) -> ArchiveError {
     ArchiveError::Write {
-        detail: detail.into(),
+        detail: detail.into_text(),
     }
 }
 
@@ -478,6 +488,32 @@ mod tests {
         le_u32(bytes, eocd + 16).unwrap() as usize
     }
 
+    #[test]
+    fn a_stream_cannot_copy_bytes_of_an_entry_read_before_it() {
+        // A block with fixed codes that only copies from distance 1.
+        let copy = [0x03, 0x02, 0x00];
+        let mut bytes = make_zip(&[("a", b"secret secret", false), ("b", &copy, true)]);
+        let central = central_start(&bytes);
+        let local_b = le_u32(&bytes, central + CENTRAL_LEN + 1 + 42).unwrap() as usize;
+        for method in [local_b + 8, central + CENTRAL_LEN + 1 + 10] {
+            assert_eq!(bytes[method..method + 2], STORED.to_le_bytes());
+            bytes[method..method + 2].copy_from_slice(&DEFLATED.to_le_bytes());
+        }
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
+            let open = || Archive::open_in_mode(&bytes, ArchiveLimits::default(), mode).unwrap();
+            let alone = open().read("b");
+            assert!(
+                matches!(&alone, Err(ArchiveError::Corrupt { .. })),
+                "{alone:?}"
+            );
+            let mut archive = open();
+            for _ in 0..2 {
+                assert_eq!(archive.read("a"), Ok(Some(b"secret secret".to_vec())));
+                assert_eq!(archive.read("b"), alone);
+            }
+        }
+    }
+
     /// A hand-built entry for archives that the writer cannot produce.
     /// The offset of the name in a local header at the archive start.
     const LOCAL_HEADER_NAME: usize = 30;
@@ -510,7 +546,9 @@ mod tests {
         for entry in entries {
             let data = if entry.method == DEFLATED {
                 let mut data = Vec::new();
-                deflate_into(&mut data, entry.payload, &mut || false).unwrap();
+                deflater::Deflater::new()
+                    .append(&mut data, entry.payload, &mut || false)
+                    .unwrap();
                 data
             } else {
                 entry.payload.to_vec()
@@ -600,7 +638,7 @@ mod tests {
         writer.write_stored("mimetype", b"abc").expect("stored");
         assert!(matches!(
             writer.write_deflated("rejected", b"def"),
-            Err(ArchiveError::Write { .. })
+            Err(ArchiveError::TotalTooLarge { limit: 5 })
         ));
         writer
             .write_deflated("content", b"de")
@@ -608,7 +646,7 @@ mod tests {
         writer.write_stored("empty", b"").expect("empty entry");
         assert!(matches!(
             writer.write_stored("too-much", b"f"),
-            Err(ArchiveError::Write { .. })
+            Err(ArchiveError::TotalTooLarge { limit: 5 })
         ));
         let bytes = writer.finish().expect("archive bytes");
         let archive = Archive::open(&bytes, ArchiveLimits::default()).expect("open archive");
@@ -760,7 +798,7 @@ mod tests {
 
     #[test]
     fn compat_mode_keeps_each_limit() {
-        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc3_14);
+        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc);
         let zeros = vec![0u8; 4 * 1024 * 1024];
         let bomb = make_zip(&[("bomb.bin", &zeros, false)]);
         let small_entry = ArchiveLimits {
@@ -860,8 +898,7 @@ mod tests {
             Some(ArchiveError::DuplicateNames)
         );
         let mut arc =
-            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc3_14)
-                .unwrap();
+            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc).unwrap();
         assert_eq!(arc.read("a.txt").unwrap().as_deref(), Some(&b"first"[..]));
     }
 
@@ -931,11 +968,8 @@ mod tests {
         );
         buf[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(
-            precheck_eocd_entry_count(&buf, 100),
-            Err(ArchiveError::TooManyEntries {
-                count: 65_535,
-                limit: 100
-            })
+            Archive::open(&buf, limits).err(),
+            Some(ArchiveError::NoCentralDirectory)
         );
     }
 
@@ -1289,7 +1323,7 @@ mod tests {
             .expect("a central entry");
         bytes[central + 10..central + 12].copy_from_slice(&99u16.to_le_bytes());
         let opened =
-            Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+            Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc).err();
         assert_eq!(
             opened,
             Some(ArchiveOpenError::Malformed(Malformed::UnknownMethod(99)))
@@ -1318,10 +1352,7 @@ mod tests {
     #[test]
     fn a_native_refusal_exists_only_in_native_mode_and_for_a_named_cause() {
         let encrypted = ArchiveOpenError::CompoundFile(CompoundFile::Encrypted);
-        assert_eq!(
-            encrypted.native_refusal("DOCX", CompatMode::Pandoc3_14),
-            None
-        );
+        assert_eq!(encrypted.native_refusal("DOCX", CompatMode::Pandoc), None);
         let Some(Error::Parse(message)) = encrypted.native_refusal("DOCX", CompatMode::Native)
         else {
             panic!("an encrypted file has a native refusal");
@@ -1367,27 +1398,66 @@ mod tests {
     }
 
     #[test]
-    fn rejects_encrypted_entries_and_unsupported_methods() {
-        let bytes = build_raw(&[
-            Raw {
-                flags: FLAG_ENCRYPTED,
-                ..Raw::new(b"secret.txt", b"ciphertext")
-            },
-            Raw {
-                method: 12,
-                ..Raw::new(b"bzip2.bin", b"BZh")
-            },
-        ]);
-        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
-        for (name, detail) in [
-            ("secret.txt", "encrypted"),
-            ("bzip2.bin", "compression method 12"),
+    fn an_archive_with_an_encrypted_entry_does_not_open() {
+        for (name, local, central) in [
+            (&b"secret.txt"[..], FLAG_ENCRYPTED, FLAG_ENCRYPTED),
+            (b"secret.txt", FLAG_ENCRYPTED, 0),
+            (b"secret.txt", 0, FLAG_ENCRYPTED),
+            (b"caf\x82.txt", FLAG_ENCRYPTED, FLAG_ENCRYPTED),
+            (b"caf\x82.txt", FLAG_ENCRYPTED, 0),
         ] {
-            let Err(ArchiveError::Corrupt { detail: got, .. }) = archive.read(name) else {
-                panic!("{name} must be rejected");
+            let mut bytes = build_raw(&[
+                Raw {
+                    flags: local,
+                    ..Raw::new(name, b"ciphertext")
+                },
+                Raw::new(b"plain.txt", b"text"),
+            ]);
+            let header = central_start(&bytes);
+            bytes[header + 8..header + 10].copy_from_slice(&central.to_le_bytes());
+            let opened = Archive::open(&bytes, ArchiveLimits::default()).map(|_| ());
+            let Err(ArchiveError::Corrupt { detail, .. }) = opened else {
+                panic!("the archive must not open: {opened:?}");
             };
-            assert!(got.contains(detail), "{got}");
+            assert_eq!(detail, "encrypted entries are not supported");
+            let overlay = ArchiveOverlay::open(&bytes, ArchiveLimits::default()).map(|_| ());
+            assert!(
+                matches!(overlay, Err(ArchiveError::Corrupt { .. })),
+                "{overlay:?}"
+            );
+            let compat =
+                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc);
+            assert!(compat.is_ok());
         }
+    }
+
+    #[test]
+    fn an_entry_without_a_local_header_is_corrupt_when_it_is_read() {
+        let bytes = make_zip(&[("a.txt", b"one", true), ("b.txt", b"two", true)]);
+        let central = central_start(&bytes);
+        for offset in [1, central as u32 - 3, bytes.len() as u32 - 1, u32::MAX - 1] {
+            let mut bytes = bytes.clone();
+            bytes[central + 42..central + 46].copy_from_slice(&offset.to_le_bytes());
+            let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+            let Err(ArchiveError::Corrupt { name, detail }) = archive.read("a.txt") else {
+                panic!("the entry at {offset} must be rejected");
+            };
+            assert_eq!(name.as_str(), "a.txt");
+            assert_eq!(detail, "local file header is invalid or out of bounds");
+        }
+    }
+
+    #[test]
+    fn rejects_an_unsupported_method() {
+        let bytes = build_raw(&[Raw {
+            method: 12,
+            ..Raw::new(b"bzip2.bin", b"BZh")
+        }]);
+        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let Err(ArchiveError::Corrupt { detail, .. }) = archive.read("bzip2.bin") else {
+            panic!("the entry must be rejected");
+        };
+        assert!(detail.contains("compression method 12"), "{detail}");
         assert_eq!(archive.used_bytes(), 0);
     }
 
@@ -1471,6 +1541,49 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn writer_rejects_an_entry_name_that_leaves_the_archive_folder() {
+        for name in [
+            "../../tmp/x.txt",
+            "a/../b.txt",
+            "..",
+            "/abs.txt",
+            "word/media/..\\..\\evil.png",
+            "C:/drive.txt",
+            "c:evil.txt",
+        ] {
+            let mut writer = ArchiveWriter::new();
+            assert!(
+                matches!(
+                    writer.write_stored(name, b"1"),
+                    Err(ArchiveError::Write { .. })
+                ),
+                "{name}"
+            );
+        }
+        let mut writer = ArchiveWriter::new();
+        for name in [
+            "word/document.xml",
+            "META-INF/",
+            "a..b/c.txt",
+            "x/.hidden",
+            "\u{540d}.txt",
+        ] {
+            writer.write_stored(name, b"").unwrap();
+        }
+        let mut bytes = make_zip(&[("ok.txt", b"1", true), ("xx/evil.txt", b"2", true)]);
+        while let Some(at) = bytes.windows(11).position(|w| w == b"xx/evil.txt") {
+            bytes[at..at + 2].copy_from_slice(b"..");
+        }
+        let source = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let mut writer = ArchiveWriter::new();
+        let copied: Vec<bool> = source
+            .raw_entries()
+            .map(|entry| writer.copy_raw(&entry.unwrap()).is_ok())
+            .collect();
+        assert_eq!(copied, [true, false]);
     }
 
     #[test]
@@ -1628,7 +1741,10 @@ mod tests {
         let bytes = writer.finish().unwrap();
         let eocd = bytes.len() - EOCD_LEN;
         assert_eq!(le_u16(&bytes, eocd + 10), Some(SENTINEL16));
-        assert!(zip64_eocd(&bytes, eocd).is_some());
+        assert_eq!(
+            le_u32(&bytes, eocd - ZIP64_LOCATOR_LEN),
+            Some(ZIP64_LOCATOR_SIG)
+        );
         let limits = ArchiveLimits {
             max_entries: count,
             ..ArchiveLimits::default()

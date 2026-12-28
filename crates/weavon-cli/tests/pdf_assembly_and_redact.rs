@@ -3,7 +3,7 @@
 //! - Diagonal Watermarks (`--pdf-watermark`) & Bates Numbering (`--pdf-bates`)
 //! - Built-in PDF/A-2u & PDF/UA-1 Compliance Checks (`--pdf-check`)
 //! - Deep Redaction Verification (`weavon redact --verify`) on Markdown, DOCX, and PDF
-//! - <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat-mode rejection of all new native flags
+//! - <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat-mode rejection of all new native flags
 
 #![allow(
     clippy::expect_used,
@@ -423,18 +423,17 @@ fn cli_pdf_check_passes_valid_and_fails_non_compliant_pdfs() {
     ]);
     assert_eq!(r.code, 0, "a2u check failed: {}", r.stderr);
 
-    // Fails when checking PDF/UA-1 on a PDF/A-only output
     let r_fail = w.run(&[
         "doc.md",
         "--pdf-engine=embedded",
-        "--pdf-standard=a-2u",
+        "--pdf-standard=none",
         "--pdf-check=pdfua-1",
         "-o",
-        "a2u_fail.pdf",
+        "no_claim.pdf",
     ]);
     assert_ne!(
         r_fail.code, 0,
-        "PDF/A-only output must fail --pdf-check=pdfua-1"
+        "output without the claim must fail --pdf-check=pdfua-1"
     );
     assert!(
         r_fail.stderr.contains("pdfua.xmp_metadata"),
@@ -458,6 +457,14 @@ fn cli_pdf_check_passes_valid_and_fails_non_compliant_pdfs() {
     assert_ne!(
         r_bad.code, 0,
         "non-compliant PDF must fail standalone --pdf-check"
+    );
+    // The report is the output of the check, so a failing check still writes
+    // it to stdout instead of leaving stdout empty.
+    assert!(r_bad.stdout.contains("FAIL"), "{}", r_bad.stdout);
+    assert!(
+        r_bad.stdout.contains("pdfa.fonts_embedded"),
+        "{}",
+        r_bad.stdout
     );
     assert!(
         r_bad.stderr.contains("pdfa.fonts_embedded"),
@@ -686,6 +693,174 @@ fn compat_pandoc_rejects_all_new_feature_7_flags() {
             r.stderr
         );
     }
+}
+
+#[test]
+fn redact_reports_mixed_case_parts_and_checks_the_scrubbed_archive() {
+    let w = Work::new("mixed-parts");
+    let mut zip = ArchiveWriter::new();
+    for (part, xml) in [
+        (
+            "_rels/.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        ),
+        (
+            "word/document.xml",
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:ins><w:r><w:t>Added</w:t></w:r></w:ins><w:del><w:r><w:delText>Removed</w:delText></w:r></w:del></w:p></w:body></w:document>"#,
+        ),
+        (
+            "Word/Comments.xml",
+            r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1"><w:p><w:r><w:t>Note</w:t></w:r></w:p></w:comment></w:comments>"#,
+        ),
+        (
+            "DOCPROPS/CORE.XML",
+            r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Reviewer</dc:creator></cp:coreProperties>"#,
+        ),
+    ] {
+        zip.write_deflated(part, xml.as_bytes()).unwrap();
+    }
+    let input = zip.finish().unwrap();
+    w.write("in.docx", &input);
+    let r = w.run(&[
+        "--json",
+        "redact",
+        "in.docx",
+        "--dry-run",
+        "--profile",
+        "all",
+    ]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let report: serde_json::Value =
+        serde_json::from_str(&r.stdout).unwrap_or_else(|e| panic!("{r:?} {e}"));
+    assert_eq!(report["comments"], 1, "{report}");
+    assert_eq!(report["omitted_parts"]["comments"], 1);
+    assert_eq!(report["omitted_parts"]["tracked_changes"], 2);
+    assert_eq!(report["omitted_parts"]["core_properties"], 1);
+    let options = RedactOptions {
+        scrub_metadata: true,
+        ..Default::default()
+    };
+    let verify = |bytes| verify_redacted_output(bytes, "docx", &options, &[], &[]).unwrap();
+    let before = verify(&input);
+    for category in ["DOCX_METADATA", "DOCX_COMMENT", "DOCX_REVISION"] {
+        assert!(
+            before.leaks.iter().any(|l| l.category == category),
+            "{before:?}"
+        );
+    }
+    let clean = weavon_cli::subcommands::redact::deep_scrub_docx(&input, true).unwrap();
+    assert!(verify(&clean).passed);
+}
+
+#[test]
+fn cli_redact_verifies_the_odt_manifest() {
+    let w = Work::new("verify-odt");
+    w.write("clean.md", b"Clean report.\n");
+    let result = w.run(&[
+        "redact",
+        "clean.md",
+        "--profile",
+        "all",
+        "--term",
+        "Project Falcon",
+        "--verify",
+        "-o",
+        "clean_out.odt",
+    ]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let output = w.read("clean_out.odt");
+    let mut archive = Archive::open(&output, ArchiveLimits::default()).unwrap();
+    assert!(archive.read("manifest.rdf").unwrap().is_some());
+
+    let mut zip = ArchiveWriter::new();
+    zip.write_stored("manifest.rdf", br#"<entry title="Project Falcon"/>"#)
+        .unwrap();
+    let options = RedactOptions {
+        terms: vec!["Project Falcon".into()],
+        ..RedactOptions::default()
+    };
+    let report = verify_redacted_output(&zip.finish().unwrap(), "odt", &options, &[], &[]).unwrap();
+    assert!(
+        report
+            .leaks
+            .iter()
+            .any(|leak| leak.location == "odt:manifest.rdf" && leak.category == "TERM"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn verification_reports_each_uninspected_archive_entry() {
+    let parts = [
+        "word/item.bin",
+        "word/items.vml",
+        "word/table.xlsx",
+        "customXml/blob",
+    ];
+    let mut zip = ArchiveWriter::new();
+    for part in parts {
+        zip.write_stored(part, b"content").unwrap();
+    }
+    let bytes = zip.finish().unwrap();
+    let report =
+        verify_redacted_output(&bytes, "docx", &RedactOptions::default(), &[], &[]).unwrap();
+    assert!(!report.passed, "{report:?}");
+    for part in parts {
+        assert!(
+            report
+                .leaks
+                .iter()
+                .any(|leak| leak.category == "AUDIT_INCOMPLETE" && leak.location.ends_with(part)),
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn cli_redact_reports_the_docx_parts_that_the_rebuild_omits() {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let w = Work::new("redact-omitted");
+    let mut zip = ArchiveWriter::new();
+    let parts = [
+        ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
+        ("word/document.xml", format!(r#"<w:document xmlns:w="{W}"><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Body text.</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>Removed words</w:delText></w:r></w:del></w:p></w:body></w:document>"#)),
+        ("word/comments.xml", format!(r#"<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="A"><w:p><w:r><w:t>A note</w:t></w:r></w:p></w:comment></w:comments>"#)),
+        ("word/header1.xml", format!(r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Header text</w:t></w:r></w:p></w:hdr>"#)),
+        ("word/footer1.xml", format!(r#"<w:ftr xmlns:w="{W}"><w:p><w:r><w:t>Footer text</w:t></w:r></w:p></w:ftr>"#)),
+        ("customXml/item1.xml", "<data>Customer record</data>".to_owned()),
+    ];
+    for (name, xml) in parts {
+        zip.write_deflated(name, xml.as_bytes()).unwrap();
+    }
+    w.write("in.docx", &zip.finish().unwrap());
+
+    let r = w.run(&["redact", "in.docx", "-o", "out.docx", "--report", "json"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let report: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(report["comments"], 1, "{report}");
+    assert_eq!(
+        report["omitted_parts"],
+        serde_json::json!({"headers": 1, "footers": 1, "comments": 1, "tracked_changes": 1, "custom_xml": 1, "embedded_files": 0, "svg_images": 0}),
+        "{report}"
+    );
+
+    let r = w.run(&["redact", "in.docx", "-o", "out.md"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stderr.contains("1 header")
+            && r.stderr.contains("1 footer")
+            && r.stderr.contains("1 comment")
+            && r.stderr.contains("1 tracked change"),
+        "{}",
+        r.stderr
+    );
+
+    w.write("in.md", b"Plain text.\n");
+    let r = w.run(&["redact", "in.md", "-o", "out.md", "--report", "json"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let report: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert!(report.get("omitted_parts").is_none(), "{report}");
+    assert!(!r.stderr.contains("omits"), "{}", r.stderr);
 }
 
 #[test]
@@ -1000,17 +1175,20 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
         "cover.pdf must not be duplicated when weavon.yaml is loaded"
     );
 
-    // 2. Explicit `--pdf-standard=ua-1` + `--pdf-prepend` must fail cleanly.
+    // 2. `--pdf-standard=ua-1` needs the claim of each prepended file.
+    let r = w.run(&["cover.md", "--pdf-standard=none", "-o", "no_claim.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
     let r_ua = w.run(&[
         "body.md",
         "--pdf-engine=embedded",
         "--pdf-standard=ua-1",
-        "--pdf-prepend=cover.pdf",
+        "--pdf-prepend=no_claim.pdf",
         "-o",
         "ua_attach.pdf",
     ]);
-    assert_ne!(r_ua.code, 0, "PDF/UA-1 with --pdf-prepend must be rejected");
-    assert!(r_ua.stderr.contains("PDF/UA-1"), "{}", r_ua.stderr);
+    assert_ne!(r_ua.code, 0);
+    let message = "prepended PDF #1 does not claim PDF/UA-1";
+    assert!(r_ua.stderr.contains(message), "{}", r_ua.stderr);
 
     // 3. Invalid `--pdf-check` combo (markdown input without PDF output) must error upfront.
     let r_bad_check = w.run(&["body.md", "--pdf-check"]);
@@ -1070,6 +1248,15 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
     let parsed_json: serde_json::Value = serde_json::from_str(&r_json.stderr)
         .unwrap_or_else(|e| panic!("stderr must be single valid JSON: {e}\n{}", r_json.stderr));
     assert!(parsed_json.is_array() && !parsed_json.as_array().unwrap().is_empty());
+    // The machine-readable report stays on stdout when the check fails.
+    let report_json: serde_json::Value = serde_json::from_str(&r_json.stdout)
+        .unwrap_or_else(|e| panic!("stdout must be single valid JSON: {e}\n{}", r_json.stdout));
+    assert_eq!(report_json["passed"], false);
+    assert!(
+        report_json["checks"]
+            .as_array()
+            .is_some_and(|checks| !checks.is_empty())
+    );
 
     let r_sarif = w.run(&["--pdf-check", "--diagnostics=sarif", "bad.pdf"]);
     assert_ne!(r_sarif.code, 0);

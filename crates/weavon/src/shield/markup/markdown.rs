@@ -1,18 +1,21 @@
+use weavon_ast::SortCold as _;
+
+use crate::shield::cache::Cache;
 use crate::shield::rules;
-use crate::shield::stages::Stage;
-use crate::shield::{Sink, Site};
+use crate::shield::{Sink, Site, intent};
 
-use super::{
-    VisibleBlock, check_url, decode_entities, hidden_entities, html, lines_with_offsets, mask,
-};
-
-use std::collections::{HashMap, HashSet};
+use super::{VisibleBlock, check_url, decode_entities, html, lines_with_offsets, mask};
 
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     let code = code_ranges(text, metadata_end(text).unwrap_or(0));
     for &(start, end) in &code {
         if let Some(code_text) = text.get(start..end) {
-            sink.code_text(&base.sub(start, end), code_text);
+            let site = base.sub(start, end);
+            if !intent::opens_fence(code_text) && is_paragraph(text, start, end) {
+                sink.visible_text(&site, code_text);
+            } else {
+                sink.code_text(&site, code_text);
+            }
         }
     }
     let masked = mask(text, &code);
@@ -26,51 +29,17 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     definitions(sink, &masked, base, &mut hidden);
     links(sink, &masked, base, &mut hidden);
     let rest = mask(&masked, &hidden);
-    match sink.stages.markup_html_css {
-        Some(stage) => (stage.document)(sink, &rest, html::Mode::Markdown, base),
-        None => without_html_stage(sink, &rest, base),
-    }
+    html::scan(sink, &rest, html::Mode::Markdown, None, base);
 }
 
-fn without_html_stage(sink: &mut Sink<'_>, rest: &str, base: &Site) {
-    let mut block = VisibleBlock::default();
-    let mut at = 0;
-    while let Some(part) = rest.get(at..).filter(|part| !part.is_empty()) {
-        let len = match part.strip_prefix("<!--") {
-            Some(body) => {
-                let (body, len) = body.find("-->").map_or((body, part.len()), |close| {
-                    (body.get(..close).unwrap_or(""), close + "<!---->".len())
-                });
-                hidden_entities(sink, rules::MD_HIDDEN, &base.sub(at, at + len), body);
-                len
-            }
-            None => {
-                if starts_raw_html(part) {
-                    sink.missing(Stage::MarkupHtmlCss, base);
-                }
-                let skip = usize::from(part.starts_with('<'));
-                let len = part
-                    .get(skip..)
-                    .and_then(|after| after.find('<'))
-                    .map_or(part.len(), |offset| skip + offset);
-                text(sink, base, &mut block, at, part.get(..len).unwrap_or(""));
-                len
-            }
-        };
-        at += len;
-    }
-    block.flush(sink, base);
-}
-
-fn starts_raw_html(part: &str) -> bool {
-    let bytes = part.as_bytes();
-    bytes.first() == Some(&b'<')
-        && match bytes.get(1) {
-            Some(b'!' | b'?') => true,
-            Some(b'/') => bytes.get(2).is_some_and(u8::is_ascii_alphabetic),
-            Some(byte) => byte.is_ascii_alphabetic(),
-            None => false,
-        }
+/// Tells if blank lines, or the ends of the text, are around a range.
+fn is_paragraph(text: &str, start: usize, end: usize) -> bool {
+    let before = text.get(..start).unwrap_or("");
+    let after = text.get(end..).unwrap_or("");
+    let (above, below) = (before.trim_end().len(), after.trim_start().len());
+    let blank = |gap: Option<&str>| gap.unwrap_or("").matches('\n').count() > 1;
+    (above == 0 || blank(before.get(above..)))
+        && (below == 0 || blank(after.get(..after.len() - below)))
 }
 
 pub(super) fn text(
@@ -160,72 +129,100 @@ fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
     for (start, end) in outside {
         code_spans(text, start, end, &mut ranges);
     }
-    ranges.sort_unstable();
+    ranges.sort_cold();
     ranges
+}
+
+/// A run of backticks, and the end of the next run of the same length in the
+/// paragraph.
+struct BacktickRun {
+    start: usize,
+    end: usize,
+    close: Option<usize>,
 }
 
 fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usize)>) {
     let bytes = text.as_bytes();
     let mut at = start;
+    let mut comment_close = 0;
+    let mut para_limit = 0usize;
+    let mut runs: Vec<BacktickRun> = Vec::new();
     while at < end {
         if bytes
             .get(at..end)
             .is_some_and(|rest| rest.starts_with(b"<!--"))
         {
-            at = text
-                .get(at + 4..end)
-                .and_then(comment_end)
-                .map_or(at + 4, |close| at + 4 + close);
+            let body = text.get(at + 4..end).unwrap_or("");
+            if body.starts_with('>') {
+                at += 5;
+            } else if body.starts_with("->") {
+                at += 6;
+            } else {
+                if comment_close < at + 4 {
+                    comment_close = body.find("-->").map_or(usize::MAX, |off| at + 4 + off);
+                }
+                at = if comment_close == usize::MAX {
+                    at + 4
+                } else {
+                    comment_close + 3
+                };
+            }
             continue;
         }
         if bytes.get(at) != Some(&b'`') {
             at += 1;
             continue;
         }
-        let run = bytes
-            .get(at..end)
-            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-        let open_end = at + run;
-        let limit = text
-            .get(open_end..end)
-            .and_then(|rest| rest.find("\n\n"))
-            .map_or(end, |blank| open_end + blank);
-        let mut probe = open_end;
-        let mut close = None;
-        while probe < limit {
-            if bytes.get(probe) == Some(&b'`') {
-                let length = bytes
-                    .get(probe..limit)
-                    .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-                if length == run {
-                    close = Some(probe + length);
-                    break;
-                }
-                probe += length;
-            } else {
-                probe += 1;
-            }
+        if at >= para_limit {
+            para_limit = text
+                .get(at..end)
+                .and_then(|rest| rest.find("\n\n"))
+                .map_or(end, |blank| at + blank);
+            runs = backtick_runs(bytes, at, para_limit);
         }
-        match close {
+        while runs.last().is_some_and(|run| run.start < at) {
+            runs.pop();
+        }
+        let Some(run) = runs.pop() else {
+            at = para_limit;
+            continue;
+        };
+        at = match run.close {
             Some(close) => {
-                ranges.push((at, close));
-                at = close;
+                ranges.push((run.start, close));
+                close
             }
-            None => at = open_end,
-        }
+            None => run.end,
+        };
     }
 }
 
-/// Returns the end of an inline HTML comment in the text after its `<!--`
-/// (CommonMark 0.31, clause 6.6).
-fn comment_end(rest: &str) -> Option<usize> {
-    if rest.starts_with('>') {
-        return Some(1);
+/// Returns the backtick runs of a paragraph, the last one first.
+fn backtick_runs(bytes: &[u8], from: usize, limit: usize) -> Vec<BacktickRun> {
+    let mut runs = Vec::new();
+    let mut next_end: Vec<Option<usize>> = Vec::new();
+    let mut end = limit;
+    while end > from {
+        let mut start = end;
+        while start > from && bytes.get(start - 1) == Some(&b'`') {
+            start -= 1;
+        }
+        let length = end - start;
+        if length == 0 {
+            end -= 1;
+            continue;
+        }
+        if next_end.len() <= length {
+            next_end.resize(length + 1, None);
+        }
+        runs.push(BacktickRun {
+            start,
+            end,
+            close: next_end.get_mut(length).and_then(|next| next.replace(end)),
+        });
+        end = start;
     }
-    if rest.starts_with("->") {
-        return Some(2);
-    }
-    rest.find("-->").map(|at| at + 3)
+    runs
 }
 
 fn metadata_end(text: &str) -> Option<usize> {
@@ -252,10 +249,10 @@ fn label_key(label: &str) -> String {
 
 /// Returns the labels that an image uses, as in `![alt][label]`,
 /// `![label][]` and `![label]`.
-fn image_labels(text: &str) -> HashSet<String> {
+fn image_labels(text: &str) -> Cache<()> {
     let bytes = text.as_bytes();
     let (mut alts, mut references) = (Closers::default(), Closers::default());
-    let mut labels = HashSet::new();
+    let mut labels = Cache::default();
     for (at, _) in text.match_indices("![") {
         let Some(alt_end) = alts
             .find(bytes, at + 2, b"]\n")
@@ -270,14 +267,19 @@ fn image_labels(text: &str) -> HashSet<String> {
             .filter(|&end| bytes.get(end) == Some(&b']'))
             .and_then(|end| text.get(alt_end + 2..end))
             .filter(|reference| !reference.trim().is_empty());
-        labels.insert(label_key(reference.unwrap_or(alt)));
+        labels.insert(&label_key(reference.unwrap_or(alt)), ());
     }
     labels
 }
 
 fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, usize)>) {
     let images = image_labels(text);
+    let bytes = text.as_bytes();
+    let mut skip_until = 0usize;
     for (offset, line) in lines_with_offsets(text) {
+        if offset < skip_until {
+            continue;
+        }
         let indent = line.len() - line.trim_start_matches(' ').len();
         let Some(rest) = line.get(indent..).and_then(|rest| rest.strip_prefix('[')) else {
             continue;
@@ -292,30 +294,125 @@ fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(u
         if label.trim().is_empty() || label.contains(['[', ']']) {
             continue;
         }
-        let after = rest.get(label_end + 2..).unwrap_or("").trim();
-        let (destination, title) = after.split_once(char::is_whitespace).unwrap_or((after, ""));
-        let title = title.trim();
-        let quoted = title.len() >= 2
-            && matches!(
-                (title.chars().next(), title.chars().last()),
-                (Some('"'), Some('"')) | (Some('\''), Some('\'')) | (Some('('), Some(')'))
-            );
-        if destination.is_empty() || !(title.is_empty() || quoted) {
+        let colon_end = offset + indent + 1 + label_end + 2;
+        let Some((dest_start, dest_end, after_dest)) = parse_def_destination(text, colon_end)
+        else {
             continue;
-        }
-        let end = offset + line.trim_end().len();
-        let site = base.sub(offset, end);
-        sink.hidden_text(rules::MD_HIDDEN, &site, line.trim());
-        let destination = destination.trim_start_matches('<').trim_end_matches('>');
+        };
+        let (title_end, line_ok) = parse_def_title(text, after_dest);
+        let Some(end) = title_end.or_else(|| line_ok.then_some(after_dest)) else {
+            continue;
+        };
+        let def_end = end.min(bytes.len());
+        let def_text = text.get(offset..def_end).unwrap_or("").trim();
+        let site = base.sub(offset, def_end);
+        sink.hidden_text(rules::MD_HIDDEN, &site, def_text);
+        let destination = text.get(dest_start..dest_end).unwrap_or("");
         check_url(
             sink,
             &site,
             destination,
             "address of a Markdown link reference",
-            images.contains(&label_key(label)),
+            images.get(&label_key(label)).is_some(),
         );
-        hidden.push((offset, end));
+        hidden.push((offset, def_end));
+        skip_until = def_end;
     }
+}
+
+fn skip_hspace(bytes: &[u8], mut at: usize) -> usize {
+    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    at
+}
+
+fn skip_one_newline(bytes: &[u8], at: usize) -> Option<usize> {
+    match bytes.get(at) {
+        Some(b'\r') if bytes.get(at + 1) == Some(&b'\n') => Some(at + 2),
+        Some(b'\n' | b'\r') => Some(at + 1),
+        _ => None,
+    }
+}
+
+fn at_line_end(bytes: &[u8], at: usize) -> bool {
+    matches!(bytes.get(at), None | Some(b'\n' | b'\r'))
+}
+
+fn parse_def_destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut at = skip_hspace(bytes, start);
+    if let Some(next_line) = skip_one_newline(bytes, at) {
+        at = skip_hspace(bytes, next_line);
+    }
+    if bytes.get(at) == Some(&b'<') {
+        let mut cursor = at + 1;
+        while let Some(&b) = bytes.get(cursor) {
+            match b {
+                b'\\' => cursor = (cursor + 2).min(bytes.len()),
+                b'>' => return Some((at + 1, cursor, cursor + 1)),
+                b'\n' | b'\r' | b'<' => return None,
+                _ => cursor += 1,
+            }
+        }
+        return None;
+    }
+    let mut cursor = at;
+    while let Some(&b) = bytes.get(cursor) {
+        if b <= b' ' || b == 0x7F {
+            break;
+        }
+        cursor += 1;
+    }
+    (cursor > at).then_some((at, cursor, cursor))
+}
+
+fn parse_def_title(text: &str, after_dest: usize) -> (Option<usize>, bool) {
+    let bytes = text.as_bytes();
+    let same_line_after_space = skip_hspace(bytes, after_dest);
+    let dest_ends_line = at_line_end(bytes, same_line_after_space);
+    let title_start = if dest_ends_line {
+        match skip_one_newline(bytes, same_line_after_space) {
+            Some(next_line) => skip_hspace(bytes, next_line),
+            None => return (None, true),
+        }
+    } else if same_line_after_space > after_dest {
+        same_line_after_space
+    } else {
+        return (None, false);
+    };
+    let close = match bytes.get(title_start) {
+        Some(b'"') => b'"',
+        Some(b'\'') => b'\'',
+        Some(b'(') => b')',
+        _ => return (None, dest_ends_line),
+    };
+    let mut cursor = title_start + 1;
+    let mut blank_run = 0u8;
+    while let Some(&b) = bytes.get(cursor) {
+        if b == b'\\' {
+            blank_run = 0;
+            cursor = (cursor + 2).min(bytes.len());
+            continue;
+        }
+        if b == close {
+            let after_title = skip_hspace(bytes, cursor + 1);
+            if at_line_end(bytes, after_title) {
+                return (Some(cursor + 1), true);
+            }
+            return (None, dest_ends_line);
+        }
+        if b == b'\n' {
+            blank_run += 1;
+            if blank_run >= 2 {
+                return (None, dest_ends_line);
+            }
+        } else if !matches!(b, b' ' | b'\t' | b'\r') {
+            blank_run = 0;
+        }
+        cursor += 1;
+    }
+    (None, dest_ends_line)
 }
 
 struct Inline {
@@ -331,7 +428,11 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
     while let Some(offset) = text.get(at..).and_then(|rest| rest.find("](")) {
         let close = at + offset;
         at = close + 2;
-        let Some(&open) = opens.get(&close) else {
+        let Some(&(_, open)) = opens
+            .binary_search_by_key(&close, |&(close, _)| close)
+            .ok()
+            .and_then(|pair| opens.get(pair))
+        else {
             continue;
         };
         let Some(inline) = parse_inline(text, close + 2, &mut closers) else {
@@ -353,6 +454,16 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
                 "address of a Markdown image",
                 true,
             );
+            let sentence = text
+                .get(..open - 1)
+                .and_then(|before| before.rsplit(['.', '!', '?', '\n']).next())
+                .unwrap_or("");
+            crate::shield::intent::image_request(
+                sink,
+                &base.sub(open - 1 - sentence.len(), inline.end),
+                sentence,
+                destination,
+            );
             hidden.push((open - 1, inline.end));
         } else {
             check_url(
@@ -372,10 +483,11 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
     }
 }
 
-/// Maps each `]` to the `[` that it closes. A blank line closes each open
-/// bracket, because a link text cannot span paragraphs.
-fn bracket_pairs(text: &str) -> HashMap<usize, usize> {
-    let mut pairs = HashMap::new();
+/// Returns each `]` in the order of the text, with the `[` that it closes. A
+/// blank line closes each open bracket, because a link text cannot span
+/// paragraphs.
+fn bracket_pairs(text: &str) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
     let mut open = Vec::new();
     let mut blank = true;
     for (index, c) in text.char_indices() {
@@ -383,7 +495,7 @@ fn bracket_pairs(text: &str) -> HashMap<usize, usize> {
             '[' => open.push(index),
             ']' => {
                 if let Some(start) = open.pop() {
-                    pairs.insert(index, start);
+                    pairs.push((index, start));
                 }
             }
             '\n' if blank => open.clear(),

@@ -2,13 +2,15 @@
 
 use weavon_ast::{Attr, Block, Caption, Inline, MathType, Text};
 use weavon_core::shared::emoji_from_alias;
+use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::text_from;
 
 use crate::attrs;
 use crate::marks::is_mark;
 
 #[inline]
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || is_mark(c)
+    is_haskell_alphanum(c) || is_mark(c)
 }
 
 #[inline]
@@ -152,7 +154,7 @@ pub fn scan_raw_attribute(text: &str, pos: usize) -> Option<(usize, Text)> {
     if p == start {
         return None;
     }
-    let format = Text::new(text.get(start..p).unwrap_or(""));
+    let format = text_from(text.get(start..p).unwrap_or(""));
     while matches!(s.get(p).copied().unwrap_or(0), b' ' | b'\t' | b'\n') {
         p += 1;
     }
@@ -236,7 +238,7 @@ pub fn scan_math_span(text: &str, pos: usize, math_gfm: bool) -> Option<(usize, 
     }
     let content = text.get(content_start..content_end).unwrap_or("");
     if display {
-        return Some((p, MathType::DisplayMath, Text::new(content)));
+        return Some((p, MathType::DisplayMath, text_from(content)));
     }
     if content.is_empty()
         || content.ends_with([' ', '\t', '\n', '\r'])
@@ -246,9 +248,9 @@ pub fn scan_math_span(text: &str, pos: usize, math_gfm: bool) -> Option<(usize, 
     }
     let content = if math_gfm {
         let cleaned = gfm_math_braces(&strip_math_ticks(content.to_owned()));
-        Text::new(&cleaned)
+        text_from(&cleaned)
     } else {
-        Text::new(content)
+        text_from(content)
     };
     Some((p, MathType::InlineMath, content))
 }

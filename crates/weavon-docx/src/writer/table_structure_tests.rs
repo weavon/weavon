@@ -165,7 +165,7 @@ fn native_mode_writes_no_table_without_a_row() {
 
 #[test]
 fn every_cell_ends_with_a_paragraph() {
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         for (label, blocks) in inputs() {
             assert_each_cell_ends_with_a_paragraph(label, &document(blocks, mode));
         }
@@ -196,14 +196,14 @@ fn compat_mode_writes_the_empty_tables_of_pandoc() {
         ),
     ];
     for (block, expected) in cases {
-        let xml = document(vec![block], CompatMode::Pandoc3_14);
+        let xml = document(vec![block], CompatMode::Pandoc);
         assert!(xml.contains(&expected), "{xml}");
     }
 }
 
 #[test]
 fn a_table_or_figure_with_no_content_keeps_its_caption() {
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         for blocks in [
             vec![empty_figure()],
             vec![table(1, Vec::new(), "Cap")],
@@ -218,10 +218,7 @@ fn a_table_or_figure_with_no_content_keeps_its_caption() {
 #[test]
 fn a_cell_that_ends_with_a_table_gets_an_empty_paragraph_after_it() {
     let inner = table(1, vec![vec![text("x")]], "");
-    let xml = document(
-        vec![table(1, vec![vec![inner]], "")],
-        CompatMode::Pandoc3_14,
-    );
+    let xml = document(vec![table(1, vec![vec![inner]], "")], CompatMode::Pandoc);
     assert!(xml.contains("</w:tbl><w:p /></w:tc>"), "{xml}");
 }
 
@@ -230,14 +227,14 @@ fn compat_nested_table_cells_take_the_alignment_of_the_outer_cell() {
     const INNER_CELL: &str = r#"<w:pStyle w:val="Compact" /><w:jc w:val="center" /></w:pPr><w:r><w:t xml:space="preserve">x</w:t>"#;
     let inner = || table(1, vec![vec![text("x")]], "");
     let figure = Block::figure(Attr::default(), caption("Cap"), vec![inner()]);
-    let xml = document(vec![figure], CompatMode::Pandoc3_14);
+    let xml = document(vec![figure], CompatMode::Pandoc);
     assert!(xml.contains(INNER_CELL), "figure: {xml}");
 
     let Block::Table(mut outer) = table(1, vec![vec![inner()]], "") else {
         unreachable!()
     };
     outer.col_specs[0].align = Alignment::AlignCenter;
-    let xml = document(vec![Block::Table(outer)], CompatMode::Pandoc3_14);
+    let xml = document(vec![Block::Table(outer)], CompatMode::Pandoc);
     assert!(xml.contains(INNER_CELL), "centred column: {xml}");
 
     let Block::Table(mut inner) = inner() else {
@@ -248,7 +245,7 @@ fn compat_nested_table_cells_take_the_alignment_of_the_outer_cell() {
         unreachable!()
     };
     outer.col_specs[0].align = Alignment::AlignLeft;
-    let xml = document(vec![Block::Table(outer)], CompatMode::Pandoc3_14);
+    let xml = document(vec![Block::Table(outer)], CompatMode::Pandoc);
     assert!(
         xml.contains(r#"<w:jc w:val="left" /><w:jc w:val="right" /></w:pPr>"#),
         "two alignments: {xml}"
@@ -266,7 +263,7 @@ fn two_adjacent_tables_get_an_empty_paragraph_between_them() {
         (vec![t(), text("y"), t()], 0),
         (vec![t(), Block::div(Attr::default(), vec![t()])], 0),
     ];
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         for (index, (blocks, want)) in cases.iter().enumerate() {
             let xml: String = document(blocks.clone(), mode)
                 .lines()

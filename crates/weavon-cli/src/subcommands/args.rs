@@ -3,15 +3,18 @@
 //! An option is `--name`, `--name=VALUE`, `--name VALUE`, `-x`, `-xVALUE`
 //! or `-x VALUE`. `--` ends the options, and `-` is standard input.
 
-use weavon::{Error, Result, did_you_mean};
+use crate::BoxError;
+use crate::Result;
+use crate::cold_text::MessageId;
+use weavon::did_you_mean;
 
 /// One argument.
-pub(super) enum Arg {
+pub(super) enum Arg<'a> {
     /// An option as the user typed its name (`--from`, `-f`) and the value
     /// after `=` or after a short name.
-    Option(String, Option<String>),
+    Option(&'a str, Option<&'a str>),
     /// An input.
-    Positional(String),
+    Positional(&'a str),
 }
 
 /// The arguments of one subcommand.
@@ -19,13 +22,12 @@ pub(super) struct Args<'a> {
     rest: std::slice::Iter<'a, String>,
     only_inputs: bool,
     command: &'static str,
-    known: &'static str,
+    known: MessageId,
 }
 
 impl<'a> Args<'a> {
-    /// `known` holds space-separated long option names of the subcommand, for the
-    /// "did you mean?" hint.
-    pub(super) fn new(command: &'static str, known: &'static str, args: &'a [String]) -> Self {
+    #[inline(never)]
+    pub(super) fn new(command: &'static str, known: MessageId, args: &'a [String]) -> Self {
         Args {
             rest: args.iter(),
             only_inputs: false,
@@ -35,90 +37,86 @@ impl<'a> Args<'a> {
     }
 
     /// Returns the next argument.
-    pub(super) fn next_arg(&mut self) -> Option<Arg> {
+    pub(super) fn next_arg(&mut self) -> Option<Arg<'a>> {
         let arg = self.rest.next()?;
         if self.only_inputs || arg == "-" || !arg.starts_with('-') {
-            return Some(Arg::Positional(arg.clone()));
+            return Some(Arg::Positional(arg));
         }
         if arg == "--" {
             self.only_inputs = true;
             return self.next_arg();
         }
-        if let Some(long) = arg.strip_prefix("--") {
-            return Some(match long.split_once('=') {
-                Some((name, value)) => {
-                    Arg::Option(weavon_data::concat2("--", name), Some(value.to_owned()))
-                }
-                None => Arg::Option(arg.clone(), None),
-            });
+        if arg.starts_with("--") {
+            let (name, value) = arg
+                .split_once('=')
+                .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)));
+            return Some(Arg::Option(name, value));
         }
-        let mut chars = arg[1..].chars();
-        let short = chars.next().map(String::from).unwrap_or_default();
-        let tail = chars.as_str();
-        Some(Arg::Option(
-            weavon_data::concat2("-", &short),
-            (!tail.is_empty()).then(|| tail.to_owned()),
-        ))
+        let end = arg.char_indices().nth(2).map_or(arg.len(), |(i, _)| i);
+        let (name, tail) = arg.split_at(end);
+        Some(Arg::Option(name, (!tail.is_empty()).then_some(tail)))
     }
 
-    /// Returns the value of an option: the inline value, else the next
-    /// argument.
-    pub(super) fn value(&mut self, name: &str, inline: Option<String>) -> Result<String> {
-        match inline {
-            Some(value) => Ok(value),
-            None => self.rest.next().cloned().ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "weavon {}: option `{name}' requires an argument",
-                    self.command
-                ))
-            }),
-        }
+    pub(super) fn text(&mut self, name: &str, inline: Option<&'a str>) -> Result<&'a str> {
+        inline
+            .or_else(|| self.rest.next().map(String::as_str))
+            .ok_or_else(|| {
+                opt_err!(
+                    "weavon {}: option `{}' requires an argument",
+                    self.command,
+                    name
+                )
+            })
     }
 
     /// Returns the value of an option as a whole number.
-    pub(super) fn number(&mut self, name: &str, inline: Option<String>) -> Result<usize> {
-        let value = self.value(name, inline)?;
+    pub(super) fn number(&mut self, name: &str, inline: Option<&'a str>) -> Result<usize> {
+        let value = self.text(name, inline)?;
         value.parse().map_err(|_| {
-            crate::opt_err_fmt(format_args!(
-                "weavon {}: option `{name}' needs a whole number, not '{value}'",
-                self.command
-            ))
+            opt_err!(
+                "weavon {}: option `{}' needs a whole number, not '{}'",
+                self.command,
+                name,
+                value
+            )
         })
     }
 
     /// Checks that a flag has no value.
-    pub(super) fn flag(&self, name: &str, inline: Option<String>) -> Result<()> {
+    pub(super) fn flag(&self, name: &str, inline: Option<&str>) -> Result<()> {
         match inline {
             None => Ok(()),
-            Some(_) => Err(crate::opt_err_fmt(format_args!(
-                "weavon {}: option `{name}' doesn't allow an argument",
-                self.command
-            ))),
+            Some(_) => Err(opt_err!(
+                "weavon {}: option `{}' doesn't allow an argument",
+                self.command,
+                name
+            )),
         }
     }
 
     /// Returns the error for an unknown option, with a "did you mean?" hint.
-    pub(super) fn unknown(&self, name: &str) -> Error {
-        let mut message =
-            weavon_data::concat5("weavon ", self.command, ": unknown option ", name, ".");
-        if let Some(near) = name
-            .strip_prefix("--")
-            .and_then(|long| did_you_mean(long, self.known.split_ascii_whitespace()))
-        {
-            message.push_str(&weavon_data::concat3("\nDid you mean '--", near, "'?"));
+    pub(super) fn unknown(&self, name: &str) -> BoxError {
+        let mut message = say!("weavon {}: unknown option {}.", self.command, name);
+        if let Some(near) = name.strip_prefix("--").and_then(|long| {
+            let mut known = crate::cold_text::message(self.known).split_ascii_whitespace();
+            did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
+        }) {
+            message.push_str(&say!("\nDid you mean '--{}'?", near));
         }
-        message.push_str(&format!(
+        message.push_str(&say!(
             "\nTry weavon {} --help for more information.",
             self.command
         ));
-        Error::Option(message.into())
+        crate::opt_err(&message)
     }
 
     /// Returns the error for an extra input.
-    pub(super) fn extra(&self, input: &str) -> Error {
-        crate::opt_err_fmt(format_args!(
-            "weavon {}: unexpected argument '{input}'.\nTry weavon {} --help for more information.",
-            self.command, self.command
-        ))
+    pub(super) fn extra(&self, input: &str) -> BoxError {
+        opt_err!(
+            "weavon {}: unexpected argument '{}'.\nTry weavon {} --help for more information.",
+            self.command,
+            input,
+            self.command
+        )
     }
 }

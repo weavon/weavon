@@ -624,6 +624,11 @@ cmd = ["-f", "json", "-t", "json", "-M", "a=cli", "-d", "p.yaml", "-M", "a=cli2"
 files = { "p.yaml" = "metadata:\n  a: dflt\n", "a.json" = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}" }
 
 [[case]]
+id = "defaults-metadata-list-takes-later-cli-values"
+cmd = ["-f", "json", "-t", "json", "-M", "a=1", "-M", "a=2", "-d", "p.yaml", "-M", "a=3", "-M", "a", "a.json"]
+files = { "p.yaml" = "metadata:\n  a: [x, y]\n", "a.json" = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}" }
+
+[[case]]
 id = "defaults-input-files-of-two-files-are-joined"
 cmd = ["-d", "p.yaml", "-d", "q.yaml"]
 files = { "p.yaml" = "from: json\nto: json\ninput-files: [nosuch1.json]\n", "q.yaml" = "input-files: [a.json]\n", "a.json" = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}" }

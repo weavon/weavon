@@ -1,0 +1,8 @@
+{
+  "abi": "weavon-plugin-1",
+  "output": "pandoc-json",
+  "formats": [
+    {"name": "apkg", "extensions": ["apkg", "colpkg"], "module": "study.wasm"},
+    {"name": "omr", "extensions": ["omr"], "module": "study.wasm"}
+  ]
+}

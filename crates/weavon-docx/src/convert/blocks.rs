@@ -1,44 +1,47 @@
 use std::ops::Range;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, Text};
 use weavon_core::shared::stringify;
-use weavon_core::{Error, Result, TrackChanges};
+use weavon_core::{Error, TrackChanges};
 
-use super::formatting::{
-    is_space, normalize_inline_list, push_normalized_inline, trim_para_edges_in_place,
-};
-use super::{BodyItem, Converter, ListCounters, ParaMarkChange, ParsedPara, reset_deeper_lists};
+use super::formatting::{is_space, trim_para_edges_in_place};
+use super::{BodyItem, Converter, ParaMarkChange, ParsedPara};
 use crate::numbering::{ListKind, ResolvedListItem};
 use crate::styles::{StyleNames, heading_info};
 
 mod lists;
 mod mark_merge;
 
-use self::lists::ListRoot;
+pub(super) use self::lists::ListCounters;
+use self::lists::{ListRoot, OpenItem, is_list_continuation};
 
 impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn build_blocks(
         &mut self,
         items: Vec<BodyItem>,
         allow_meta: bool,
-        allow_lists: bool,
+        join_paragraphs: bool,
     ) -> Result<Vec<Block>> {
-        self.build_blocks_with_origins(items, allow_meta, allow_lists, None)
+        self.build_blocks_with_origins(items, allow_meta, join_paragraphs, None)
     }
 
     pub(super) fn build_blocks_with_origins(
         &mut self,
         mut items: Vec<BodyItem>,
         allow_meta: bool,
-        allow_lists: bool,
+        join_paragraphs: bool,
         origins: Option<&mut Vec<Option<Range<usize>>>>,
     ) -> Result<Vec<Block>> {
         let mut blocks = Vec::with_capacity(items.len());
-        let mut list_counters = ListCounters::new();
+        let mut list_counters = ListCounters::default();
         self.build_blocks_into(
             &mut items,
             allow_meta,
-            allow_lists,
+            join_paragraphs,
             origins,
             &mut list_counters,
             &mut blocks,
@@ -50,7 +53,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         &mut self,
         items: &mut Vec<BodyItem>,
         allow_meta: bool,
-        allow_lists: bool,
+        join_paragraphs: bool,
         mut origins: Option<&mut Vec<Option<Range<usize>>>>,
         list_counters: &mut ListCounters,
         blocks: &mut Vec<Block>,
@@ -67,15 +70,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             if let Some(item_origins) = &mut item_origins {
                 item_origins.extend((0..items.len()).map(|index| Some(index..index + 1)));
             }
-            if self.has_needs_normalize {
-                for item in items.iter_mut() {
-                    if let BodyItem::Para(p) = item
-                        && p.needs_normalize
-                    {
-                        p.inlines = normalize_inline_list(std::mem::take(&mut p.inlines));
-                    }
-                }
-            }
             items.as_mut_slice()
         };
         blocks.reserve(merged.len());
@@ -91,7 +85,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 item_origins.as_deref().unwrap_or_default(),
                 &mut previous,
                 idx,
-                blocks.len(),
+                blocks,
             );
             if in_bibl {
                 if let BodyItem::Para(p) = &merged[idx]
@@ -115,12 +109,12 @@ impl<'a, 'b> Converter<'a, 'b> {
             // caption paragraph.
             let table = match (current, next) {
                 (BodyItem::Para(p), Some(BodyItem::Table(_, level, _)))
-                    if is_caption_style(&p.style_names) =>
+                    if join_paragraphs && is_caption_style(&p.style_names) =>
                 {
                     Some((idx + 1, *level, Some(idx)))
                 }
                 (BodyItem::Table(_, level, _), Some(BodyItem::Para(p)))
-                    if is_caption_style(&p.style_names) =>
+                    if join_paragraphs && is_caption_style(&p.style_names) =>
                 {
                     Some((idx, *level, Some(idx + 1)))
                 }
@@ -146,7 +140,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 idx += 1;
                 continue;
             }
-            if is_image_only_inlines(&p.inlines)
+            if join_paragraphs
+                && is_image_only_inlines(&p.inlines)
                 && let Some(BodyItem::Para(next_p)) = merged.get(idx + 1)
                 && is_caption_style(&next_p.style_names)
                 && !next_p.inlines.is_empty()
@@ -162,11 +157,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             if is_source_code_style(&p.style_names) && !p.style_names.is_blockquote() {
-                idx = self.emit_source_code(merged, idx, blocks);
+                idx = self.emit_source_code_with(merged, idx, None, blocks);
                 continue;
             }
 
-            // `trim_para_edges` gives an empty list. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps such
+            // `trim_para_edges` gives an empty list. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps such
             // a heading (it counts for the identifiers of later headings)
             // and such a leading metadata paragraph, also with a bottom
             // border: neither gives a horizontal rule.
@@ -174,7 +169,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 && p.inlines
                     .iter()
                     .all(|i| matches!(i, Inline::Space | Inline::SoftBreak | Inline::LineBreak))
-                && !(allow_lists && self.para_list_info(p).is_some())
+                && !(join_paragraphs && self.para_list_info(p).is_some())
                 && !(self.keep_heading_edges()
                     && (heading_info(&p.style_names).is_some()
                         || (allow_meta
@@ -191,8 +186,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 blocks.push(Block::div(
                     Attr::new(
                         "",
-                        vec!["__docx_meta".into()],
-                        vec![("key".into(), meta_key.into())],
+                        vec!["__docx_meta".into_text()],
+                        vec![("key".into_text(), meta_key.into_text())],
                     ),
                     vec![Block::Para(take_inlines(merged, idx))],
                 ));
@@ -207,8 +202,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 continue;
             }
 
-            if allow_lists && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
-                let num_id = Text::from(num_id);
+            if join_paragraphs && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
+                let num_id = text_from(num_id);
                 let root = ListRoot {
                     num_id: &num_id,
                     ilvl,
@@ -222,7 +217,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             if is_blockquote_para(p) {
-                let (end, definition) = self.emit_blockquote(merged, idx, blocks);
+                let (end, definition) = self.emit_blockquote_with(merged, idx, None, blocks);
                 has_definitions |= definition;
                 idx = end;
                 continue;
@@ -236,9 +231,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             item_origins.as_deref().unwrap_or_default(),
             &mut previous,
             idx,
-            blocks.len(),
+            blocks,
         );
-        if has_definitions {
+        if has_definitions && join_paragraphs {
             join_definitions(blocks, first_block, origins);
             self.needs_post_trim = true;
         }
@@ -256,14 +251,14 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> usize {
         let (table_idx, level, caption_idx) = place;
         if let Some(level) = level {
-            reset_deeper_lists(list_counters, level);
+            list_counters.reset_deeper(level);
         }
-        let mut table = match &mut merged[table_idx] {
+        let mut table = match merged.at_mut(table_idx) {
             BodyItem::Table(table, ..) => std::mem::take(table),
             BodyItem::Para(_) => Box::default(),
         };
         let mut caption_extra = Vec::new();
-        if let Some(BodyItem::Para(p)) = caption_idx.map(|i| &mut merged[i]) {
+        if let Some(BodyItem::Para(p)) = caption_idx.map(|i| merged.at_mut(i)) {
             table.caption.long = caption_blocks(p);
             caption_extra = p.take_extra_blocks();
         }
@@ -273,50 +268,56 @@ impl<'a, 'b> Converter<'a, 'b> {
         idx + 1 + usize::from(caption_idx.is_some())
     }
 
-    fn emit_source_code(
-        &mut self,
+    fn emit_source_code_with(
+        &self,
         merged: &mut [BodyItem],
         idx: usize,
+        open: Option<OpenItem>,
         blocks: &mut Vec<Block>,
     ) -> usize {
         let BodyItem::Para(p) = &merged[idx] else {
             return idx + 1;
         };
-        if self.keep_styles() {
-            let name = primary_style_name(&p.style_names).unwrap_or("Source Code");
-            let name_text: Text = name.into();
-            let rule = p.rule;
-            let code = take_source_code_text(merged, idx);
-            blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), name_text)]),
-                vec![Block::code_block(Attr::default(), code)],
-            ));
-            if rule {
-                blocks.push(Block::HorizontalRule);
-            }
-            blocks.extend(take_extra(merged, idx));
-            return idx + 1;
-        }
+        let style = self
+            .keep_styles()
+            .then(|| Text::from(primary_style_name(&p.style_names).unwrap_or("Source Code")));
         let mut rule = p.rule;
         let mut joined = take_source_code_text(merged, idx);
+        let mut extra = take_extra(merged, idx);
         let mut end = idx + 1;
         while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
-            if is_source_code_style(&next_p.style_names) && !next_p.style_names.is_blockquote() {
+            let cont = open.is_none_or(|o| {
+                self.para_list_info(next_p).is_none() && is_list_continuation(next_p, o.indent)
+            });
+            let same_style = style
+                .as_deref()
+                .is_none_or(|style| primary_style_name(&next_p.style_names) == Some(style));
+            if cont
+                && same_style
+                && is_source_code_style(&next_p.style_names)
+                && !next_p.style_names.is_blockquote()
+            {
                 joined.push('\n');
                 append_source_code_inlines(&mut next_p.inlines, &mut joined);
                 rule = next_p.rule;
+                extra.extend(next_p.take_extra_blocks());
                 end += 1;
             } else {
                 break;
             }
         }
-        if !joined.is_empty() || self.empty_paragraphs() {
+        if let Some(style) = style {
+            blocks.push(Block::div(
+                Attr::new("", vec![], vec![("custom-style".into_text(), style)]),
+                vec![Block::code_block(Attr::default(), joined)],
+            ));
+        } else if !joined.is_empty() || self.empty_paragraphs() {
             blocks.push(Block::code_block(Attr::default(), joined));
         }
         if rule {
             blocks.push(Block::HorizontalRule);
         }
-        blocks.extend(take_extra(merged, idx));
+        blocks.extend(extra);
         end
     }
 
@@ -376,7 +377,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let attributes = if self.shadow.is_some() && custom_class.is_some() {
             primary_style_name(&p.style_names)
-                .map(|name| ("custom-style".into(), name.into()))
+                .map(|name| ("custom-style".into_text(), name.into_text()))
                 .into_iter()
                 .collect()
         } else {
@@ -395,17 +396,22 @@ impl<'a, 'b> Converter<'a, 'b> {
         blocks.extend(take_extra(merged, idx));
     }
 
-    fn emit_blockquote(
-        &mut self,
+    fn emit_blockquote_with(
+        &self,
         merged: &mut [BodyItem],
         idx: usize,
+        open: Option<OpenItem>,
         blocks: &mut Vec<Block>,
     ) -> (usize, bool) {
         let BodyItem::Para(p) = &merged[idx] else {
             return (idx + 1, false);
         };
         let style_name = primary_style_name(&p.style_names).map(Text::new);
-        let definition = definition_class(&p.style_names);
+        let definition = if open.is_none() {
+            definition_class(&p.style_names)
+        } else {
+            None
+        };
         let explicit = p.props.has_explicit_style;
         let mut rule = p.rule;
         let mut quote_paras: Vec<Block> = Vec::new();
@@ -424,14 +430,26 @@ impl<'a, 'b> Converter<'a, 'b> {
             end = idx + 1;
         } else {
             while let Some(BodyItem::Para(cur_p)) = merged.get(end) {
-                if end > idx
-                    && (definition.is_some()
-                        || definition_class(&cur_p.style_names).is_some()
-                        || !(is_blockquote_para(cur_p)
-                            && (is_source_code_style(&cur_p.style_names)
-                                || !cur_p.inlines.is_empty())))
-                {
-                    break;
+                if end > idx {
+                    let keep = match open {
+                        Some(o) => {
+                            self.para_list_info(cur_p).is_none()
+                                && cur_p.style_names.is_blockquote()
+                                && is_list_continuation(cur_p, o.indent)
+                                && (is_source_code_style(&cur_p.style_names)
+                                    || !cur_p.inlines.is_empty())
+                        }
+                        None => {
+                            definition.is_none()
+                                && definition_class(&cur_p.style_names).is_none()
+                                && is_blockquote_para(cur_p)
+                                && (is_source_code_style(&cur_p.style_names)
+                                    || !cur_p.inlines.is_empty())
+                        }
+                    };
+                    if !keep {
+                        break;
+                    }
                 }
                 let is_code = is_source_code_style(&cur_p.style_names);
                 rule = cur_p.rule;
@@ -440,7 +458,12 @@ impl<'a, 'b> Converter<'a, 'b> {
                     extras.extend(take_extra(merged, end));
                     end += 1;
                     while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
-                        if is_source_code_style(&next_p.style_names)
+                        let cont = open.is_none_or(|o| {
+                            self.para_list_info(next_p).is_none()
+                                && is_list_continuation(next_p, o.indent)
+                        });
+                        if cont
+                            && is_source_code_style(&next_p.style_names)
                             && next_p.style_names.is_blockquote()
                         {
                             joined.push('\n');
@@ -478,7 +501,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && !is_compact_style_name(&sn)
         {
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![bq],
             ));
         } else {
@@ -522,7 +545,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_definition = true;
         } else if let Some(sn) = custom_style {
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![para],
             ));
         } else {
@@ -556,12 +579,13 @@ fn trimmed_para_edges(inlines: &[Inline]) -> &[Inline] {
     let is_edge = |i: &Inline| matches!(i, Inline::Space | Inline::SoftBreak | Inline::LineBreak);
     let start = inlines.iter().take_while(|i| is_edge(i)).count();
     let end = inlines.len()
-        - inlines[start..]
+        - inlines
+            .at(start..)
             .iter()
             .rev()
             .take_while(|i| is_edge(i))
             .count();
-    &inlines[start..end]
+    inlines.at(start..end)
 }
 
 fn is_image_only_inlines(inlines: &[Inline]) -> bool {
@@ -603,9 +627,14 @@ pub(super) fn is_source_code_style(names: &StyleNames) -> bool {
 }
 
 fn caption_blocks(p: &ParsedPara) -> Vec<Block> {
-    let text = (!p.inlines.is_empty()).then(|| Block::Para(p.inlines.clone()));
-    let rule = p.rule.then_some(Block::HorizontalRule);
-    text.into_iter().chain(rule).collect()
+    let mut out = Vec::new();
+    if !p.inlines.is_empty() {
+        out.push(Block::Para(p.inlines.clone()));
+    }
+    if p.rule {
+        out.push(Block::HorizontalRule);
+    }
+    out
 }
 
 #[inline]
@@ -617,7 +646,7 @@ pub(super) fn is_caption_style(names: &StyleNames) -> bool {
 /// the style name with `-` for each space.
 fn definition_class(names: &StyleNames) -> Option<Text> {
     if names.is_def_term() || names.is_def_body() {
-        primary_style_name(names).map(|name| name.replace(' ', "-").into())
+        primary_style_name(names).map(|name| name.replace(' ', "-").into_text())
     } else {
         None
     }
@@ -646,7 +675,7 @@ fn join_definitions(
     first: usize,
     mut origins: Option<&mut Vec<Option<Range<usize>>>>,
 ) {
-    let tail = blocks.split_off(first);
+    let tail = blocks.split_from(first);
     let tail_origins = origins
         .as_mut()
         .map(|origins| origins.split_off(first.min(origins.len())))
@@ -656,12 +685,12 @@ fn join_definitions(
     let mut index = 0;
     while index < tail.len() {
         let end = (index + 1..tail.len())
-            .find(|&next| definition_part(&tail[next], "Definition").is_none())
+            .find(|&next| definition_part(tail.at(next), "Definition").is_none())
             .unwrap_or(tail.len());
         let Some(term) =
-            definition_part(&tail[index], "Definition-Term").filter(|_| end > index + 1)
+            definition_part(tail.at(index), "Definition-Term").filter(|_| end > index + 1)
         else {
-            blocks.push(tail[index].clone());
+            blocks.push(tail.at(index).clone());
             if let Some(origins) = origins.as_mut() {
                 origins.push(origin(index));
             }
@@ -673,12 +702,12 @@ fn join_definitions(
             [Block::Para(inlines) | Block::Plain(inlines)] => inlines.clone(),
             _ => Vec::new(),
         };
-        let definition: Vec<Block> = tail[index + 1..end]
-            .iter()
-            .filter_map(|block| definition_part(block, "Definition"))
-            .flatten()
-            .cloned()
-            .collect();
+        let mut definition: Vec<Block> = Vec::new();
+        for block in &tail[index + 1..end] {
+            if let Some(inner) = definition_part(block, "Definition") {
+                definition.extend_from_slice(inner);
+            }
+        }
         let range = (index..end)
             .map(origin)
             .collect::<Option<Vec<_>>>()
@@ -740,12 +769,13 @@ fn for_each_origin(
     item_origins: &[Option<Range<usize>>],
     previous: &mut (usize, usize),
     item_end: usize,
-    block_end: usize,
+    blocks: &[Block],
 ) {
     if let Some(origins) = origins {
-        let block_count = block_end - previous.1;
-        if block_count == 1 {
-            let items = &item_origins[previous.0..item_end];
+        let added = blocks.get(previous.1..).unwrap_or_default();
+        let has_bottom_border = matches!(added, [_, Block::HorizontalRule]);
+        if added.len() == 1 || has_bottom_border {
+            let items = item_origins.at(previous.0..item_end);
             let contiguous = items.iter().all(Option::is_some);
             let range = items
                 .first()
@@ -753,15 +783,14 @@ fn for_each_origin(
                 .and_then(|(first, last)| Some(first.as_ref()?.start..last.as_ref()?.end))
                 .filter(|_| contiguous);
             origins.push(range);
-        } else {
-            origins.resize(block_end, None);
         }
-        *previous = (item_end, block_end);
+        origins.resize(blocks.len(), None);
+        *previous = (item_end, blocks.len());
     }
 }
 
 fn take_source_code_text(items: &mut [BodyItem], idx: usize) -> Text {
-    let BodyItem::Para(p) = &mut items[idx] else {
+    let BodyItem::Para(p) = items.at_mut(idx) else {
         return Text::default();
     };
     let mut inlines = std::mem::take(&mut p.inlines);

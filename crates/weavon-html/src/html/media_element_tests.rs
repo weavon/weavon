@@ -44,6 +44,14 @@ fn the_type_of_the_extension_picks_the_element() {
 }
 
 #[test]
+fn the_types_without_a_table_lookup_are_images_in_the_table() {
+    for extension in inlines::IMAGES_WITHOUT_TABLE_LOOKUP {
+        let mime = weavon_archive::mime::by_extension(extension);
+        assert!(mime.is_some_and(|mime| mime.starts_with("image/")));
+    }
+}
+
+#[test]
 fn an_epub_image_with_no_description_has_an_empty_alt() {
     assert_eq!(
         image("a.png", Version::Epub3),

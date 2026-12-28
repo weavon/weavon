@@ -1,18 +1,23 @@
 //! `weavon inspect`: the format, the extensions and the tree of a document
 //! (ADR 34 item 5).
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::walk::{Visitor, query};
 use weavon::ast::{Block, Inline, Pandoc};
-use weavon::{CompatMode, NativeHost, Result, SniffConfidence, shared::stringify};
+use weavon::locator::{BlockNo, Locator, Part};
+use weavon::parts::Pieces;
+use weavon::{CompatMode, FormatId, Host as _, NativeHost, SniffConfidence, shared::stringify};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, Loaded, load, native_context, write_output};
+use super::document::{LoadOptions, Loaded, load, native_context};
 use weavon::shared::block_kind_name as block_kind;
 
-const KNOWN: &str = "from extensions meta ast json help";
+const KNOWN: MessageId = text_id!("from extensions meta ast json help password-env");
 
 /// The counts of the elements of a document.
 #[derive(Debug, Default)]
@@ -64,34 +69,69 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => {
-                let target = match name.as_str() {
+                let target = weavon::ast::match_name! { name,
                     "-f" | "--from" => {
-                        load_options.from = Some(args.value(&name, value)?);
+                        load_options.from = Some(args.text(name, value)?);
                         continue;
-                    }
+                    },
+                    "--password-env" => {
+                        load_options.password = weavon::Password::new(crate::native::password_env(
+                            args.text(name, value)?,
+                        )?);
+                        continue;
+                    },
                     "--extensions" => &mut extensions,
                     "--meta" => &mut meta,
                     "--ast" => &mut ast,
                     "--json" => &mut json,
-                    _ => return Err(args.unknown(&name)),
+                    _ => return Err(args.unknown(name)),
                 };
-                args.flag(&name, value)?;
+                args.flag(name, value)?;
                 *target = true;
             }
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let mut context = native_context();
-    let loaded = load(input.as_deref(), &load_options, &mut context)?;
+    let requested = input.filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
+    let locator = requested
+        .map(|s| {
+            s.parse::<Locator>()
+                .map_err(|_| weavon::Error::address(s, None))
+        })
+        .transpose()?;
+    let source = locator.as_ref().map(Locator::path).or(input);
+    load_options.quiet = json;
+    let mut loaded = load(source, &load_options, &mut context)?;
+    let path = source.unwrap_or("-");
+    let addressable = !matches!(
+        FormatId::from_name(&loaded.format),
+        Some(FormatId::Pdf | FormatId::Pptx | FormatId::Xlsx)
+    ) && !weavon::parts::is_ods_format(&loaded.format);
+    let mut first = 1;
+    if let Some(locator) = &locator {
+        let count = loaded.doc.blocks.len();
+        match locator.part() {
+            Part::DocBlock { block } if addressable && block.get() as usize <= count => {
+                first = block.get() as usize;
+                loaded.doc.blocks = vec![loaded.doc.blocks.swap_remove(first - 1)];
+            }
+            _ => {
+                let nearest = addressable.then(|| block_address(path, count)).flatten();
+                return Err(
+                    weavon::Error::address(&locator.to_string(), nearest.as_deref()).into(),
+                );
+            }
+        }
+    }
     let start = input
-        .as_deref()
         .filter(|path| *path != "-")
         .and_then(|path| std::path::Path::new(path).parent())
         .map(|parent| parent.to_string_lossy().into_owned())
         .filter(|parent| !parent.is_empty())
         .unwrap_or_else(|| ".".to_owned());
-    let config = crate::native::config::discover(&start, &mut NativeHost);
+    let config = crate::native::config::discover(&start, NativeHost.as_dyn());
     let sections = Sections {
         summary: !(extensions || meta),
         extensions: extensions || !meta,
@@ -99,11 +139,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ast,
     };
     let text = if json {
-        report_json(&loaded, config.as_deref(), &sections)
+        report_json(
+            &loaded,
+            config.as_deref(),
+            &sections,
+            addressable.then_some(path),
+            first,
+        )
     } else {
         report_text(&loaded, config.as_deref(), &sections)
     };
-    write_output(None, text.as_bytes())?;
+    crate::write_stdout(text.as_bytes())?;
     Ok(0)
 }
 
@@ -112,11 +158,11 @@ fn extension_names(loaded: &Loaded) -> Vec<&'static str> {
         .extensions
         .iter()
         .map(weavon::Extension::name)
-        .collect()
+        .collect_vec()
 }
 
 fn meta_keys(doc: &Pandoc) -> Vec<String> {
-    doc.meta.0.keys().map(ToString::to_string).collect()
+    doc.meta.0.keys().map(ToString::to_string).collect_vec()
 }
 
 fn counts(doc: &Pandoc) -> Counts {
@@ -128,7 +174,7 @@ fn counts(doc: &Pandoc) -> Counts {
 fn sniffed_text(loaded: &Loaded) -> String {
     match &loaded.sniffed {
         None => loaded.format.clone(),
-        Some(sniffed) => format!(
+        Some(sniffed) => say!(
             "{} (sniffed, {} confidence: {})",
             loaded.format,
             confidence(sniffed.confidence),
@@ -160,17 +206,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.summary {
         let counts = counts(&loaded.doc);
-        let _ = writeln!(
-            out,
-            "counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}",
-            counts.blocks,
-            counts.inlines,
-            counts.headings,
-            counts.tables,
-            counts.code_blocks,
-            counts.images,
-            counts.links
-        );
+        out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n", display: counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
         out.push_str("outline:\n");
         for (level, title) in headings(&loaded.doc) {
             let indent = "  ".repeat(usize::try_from(level).unwrap_or(1).max(1));
@@ -180,13 +216,28 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.ast {
         out.push_str("ast:\n");
-        let blocks: Vec<&Block> = loaded.doc.blocks.iter().collect();
+        let blocks: Vec<&Block> = loaded.doc.blocks.iter().collect_vec();
         block_tree(&blocks, 1, &mut out);
     }
     weavon::terminal_text(&out).into_owned()
 }
 
-fn report_json(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> String {
+fn block_address(path: &str, number: usize) -> Option<String> {
+    let block = BlockNo::new(u32::try_from(number).ok()?)?;
+    Some(
+        Locator::new(path, Part::DocBlock { block })
+            .ok()?
+            .to_string(),
+    )
+}
+
+fn report_json(
+    loaded: &Loaded,
+    config: Option<&str>,
+    sections: &Sections,
+    path: Option<&str>,
+    first: usize,
+) -> String {
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
         if sections.ast {
@@ -199,6 +250,27 @@ fn report_json(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
             });
         }
         if sections.summary {
+            if let Some(path) = path {
+                w.field("addresses", |w| {
+                    w.array(|w| {
+                        for (number, block) in (first..).zip(&loaded.doc.blocks) {
+                            let Some(block_no) = u32::try_from(number).ok().and_then(BlockNo::new)
+                            else {
+                                break;
+                            };
+                            let part = [Part::DocBlock { block: block_no }];
+                            let pieces = Pieces::of_blocks(std::slice::from_ref(block), &part);
+                            if pieces.texts().is_empty() {
+                                continue;
+                            }
+                            let [part] = part;
+                            if let Ok(locator) = Locator::new(path, part) {
+                                w.item_str(&locator.to_string());
+                            }
+                        }
+                    });
+                });
+            }
             w.field_opt_str("config", config);
             let counts = counts(&loaded.doc);
             w.field("counts", |w| {
@@ -284,23 +356,23 @@ fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
 /// Returns the blocks inside a block.
 fn children(block: &Block) -> Vec<&Block> {
     match block {
-        Block::BlockQuote(blocks) => blocks.iter().collect(),
+        Block::BlockQuote(blocks) => blocks.iter().collect_vec(),
         Block::Div(b) => {
             let (_, blocks) = &**b;
-            blocks.iter().collect()
+            blocks.iter().collect_vec()
         }
-        Block::BulletList(items) => items.iter().flatten().collect(),
+        Block::BulletList(items) => items.iter().flatten().collect_vec(),
         Block::OrderedList(b) => {
             let (_, items) = &**b;
-            items.iter().flatten().collect()
+            items.iter().flatten().collect_vec()
         }
         Block::DefinitionList(items) => items
             .iter()
             .flat_map(|(_, definitions)| definitions.iter().flatten())
-            .collect(),
+            .collect_vec(),
         Block::Figure(b) => {
             let (_, _, blocks) = &**b;
-            blocks.iter().collect()
+            blocks.iter().collect_vec()
         }
         _ => Vec::new(),
     }

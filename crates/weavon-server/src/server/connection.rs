@@ -3,6 +3,7 @@ use std::net::{Shutdown, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::CancelToken;
 
@@ -18,6 +19,7 @@ use super::{
     WRITE_GRACE,
 };
 
+#[inline(never)]
 pub(super) fn run_conversion(
     job: ConversionJob,
     timed_out: u16,
@@ -80,6 +82,7 @@ fn busy_response(structured: bool) -> Response {
 
 /// Fast-path handler for `/healthz` probes when the main connection pool is
 /// saturated. Always closes the connection and refuses non-health requests.
+#[inline(never)]
 pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
     let Connection {
         stream,
@@ -92,7 +95,7 @@ pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
     }
     let short = Deadline::new(deadline.timeout().min(IDLE_FIRST_BYTE_TIMEOUT));
     let conn_deadline = accepted + deadline.timeout().max(MIN_CONNECTION_LIFETIME);
-    let _in_flight = shared.metrics.enter();
+    let in_flight = shared.metrics.enter();
     let mut reader = RequestReader::new(&stream, short);
     let Ok(request) = reader.head(false) else {
         return;
@@ -109,12 +112,12 @@ pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
         ),
     };
     if let Some(response) = response {
-        shared.metrics.respond(response.status);
+        in_flight.respond(response.status);
         send(&stream, response, is_head, short, conn_deadline, false);
         return;
     }
     shared.metrics.reject();
-    shared.metrics.respond(503);
+    in_flight.respond(503);
     send(
         &stream,
         busy_response(structured),
@@ -131,6 +134,7 @@ pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
 /// response keeps the connection open only with a keep-alive place
 /// ([`Shared::reserve_keep_alive`]) and inside the lifetime of the
 /// connection: the request timeout, at least [`MIN_CONNECTION_LIFETIME`].
+#[inline(never)]
 pub(super) fn serve_connection(
     connection: Connection,
     shared: &Shared,
@@ -142,7 +146,11 @@ pub(super) fn serve_connection(
         accepted,
         first_byte,
     } = connection;
-    let _active = shared.enter();
+    let _active = if first_byte.is_some() {
+        Slot(&shared.active)
+    } else {
+        shared.enter()
+    };
     if stream.set_nonblocking(false).is_err() {
         return;
     }
@@ -238,25 +246,29 @@ fn serve_request<'a>(
 ) -> bool {
     let deadline = budgets.request;
     let conn_deadline = budgets.conn_deadline;
-    let _in_flight = shared.metrics.enter();
+    let in_flight = shared.metrics.enter();
     let native = shared.compat.is_native();
     let timed_out = shared.timeout_status();
-    let respond = |status: u16| {
+    let respond = |request: metrics::InFlight<'_>, status: u16| {
         if status == timed_out {
             shared.metrics.timeout();
         }
-        shared.metrics.respond(status);
+        request.respond(status);
     };
     if deadline.remaining().is_zero() {
-        respond(timed_out);
+        respond(in_flight, timed_out);
         send_timeout(stream, conn_deadline, timed_out);
         return false;
     }
     let mut request = match reader.head(shared.allow_inline_lua) {
         Ok(request) => request,
         Err(error) => {
-            if let Some(status) = error.status(native) {
-                respond(status);
+            let status = match error {
+                ReadError::NullTarget if shared.ui.is_some() => Some(404),
+                _ => error.status(native),
+            };
+            if let Some(status) = status {
+                respond(in_flight, status);
                 let response = if error == ReadError::LuaHeaderLimit {
                     v1::lua_header_too_large()
                 } else {
@@ -270,7 +282,7 @@ fn serve_request<'a>(
     let is_head = request.method == "HEAD";
     let structured = native && v1::handles(&request.target);
     if let Some(refusal) = shared.refusal(&request) {
-        respond(403);
+        respond(in_flight, 403);
         let response = refused(refusal, &request, structured, shared);
         send(stream, response, is_head, deadline, conn_deadline, true);
         return false;
@@ -283,7 +295,7 @@ fn serve_request<'a>(
                 if status == 400 {
                     response.cors(shared.cors(&request));
                 }
-                respond(status);
+                respond(in_flight, status);
                 send(stream, response, is_head, deadline, conn_deadline, true);
             }
             return false;
@@ -301,8 +313,15 @@ fn serve_request<'a>(
             || shared.ready(),
             shared.cors(&request),
         )
+        .or_else(|| {
+            shared.ui.as_ref()?.route(
+                &request,
+                shared.limits.max_response_bytes,
+                shared.cors(&request),
+            )
+        })
     {
-        respond(response.status);
+        respond(in_flight, response.status);
         return send_reply(
             stream,
             response,
@@ -346,7 +365,7 @@ fn serve_request<'a>(
         },
         Err(_) => {
             shared.metrics.reject();
-            shared.metrics.respond(503);
+            in_flight.respond(503);
             send(
                 stream,
                 busy_response(structured),
@@ -358,7 +377,7 @@ fn serve_request<'a>(
             return false;
         }
     };
-    respond(response.status);
+    respond(in_flight, response.status);
     send_reply(
         stream,
         response,
@@ -453,11 +472,21 @@ pub(super) fn reject_busy(mut stream: &TcpStream) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-pub(super) fn reject_timeout(mut stream: &TcpStream, status: u16) {
+pub(super) fn reject_status(mut stream: &TcpStream, status: u16) {
     if stream.set_nonblocking(true).is_ok() {
+        let mut discard = [0_u8; 2048];
+        for _ in 0..128 {
+            if !matches!(stream.read(&mut discard), Ok(n) if n > 0) {
+                break;
+            }
+        }
         let _ = stream.write(Response::empty(status).head().as_bytes());
     }
     let _ = stream.shutdown(Shutdown::Write);
+}
+
+pub(super) fn reject_timeout(stream: &TcpStream, status: u16) {
+    reject_status(stream, status);
 }
 
 fn send_timeout(stream: &TcpStream, conn_deadline: Instant, status: u16) {
@@ -470,7 +499,7 @@ fn send_timeout(stream: &TcpStream, conn_deadline: Instant, status: u16) {
     finish_response(stream, Response::empty(status), false, limit, true);
 }
 
-fn finish_response(
+pub(crate) fn finish_response(
     stream: &TcpStream,
     response: Response,
     head: bool,
@@ -497,7 +526,7 @@ fn drain_unread_body(mut stream: &TcpStream) {
             break;
         }
         let chunk = bytes_left.min(buffer.len());
-        match stream.read(&mut buffer[..chunk]) {
+        match stream.read(buffer.at_mut(..chunk)) {
             Ok(0) | Err(_) => break,
             Ok(bytes) => bytes_left -= bytes,
         }

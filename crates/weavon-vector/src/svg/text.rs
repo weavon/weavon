@@ -1,10 +1,13 @@
 use std::sync::Arc;
+use weavon_ast::slicing::EditExt as _;
 
-use crate::VecResult;
 use crate::scene::{ClipPath, Item, TextAnchor, TextChunk, TextItem, TextSpan, Transform};
+use crate::{VecResult, limit_err};
 
+use super::SvgParser;
+use super::css::Prop;
+use super::dom::{Child, Node, Tag};
 use super::style::{BaselineAlign, StyleState, apply_properties, parse_first_length};
-use super::{Child, SvgParser, limit_err};
 
 struct RawTextSpan {
     span: TextSpan,
@@ -22,18 +25,13 @@ struct TextChunkBuilder {
     has_text: bool,
 }
 
-fn baseline_align_offset(style: &StyleState) -> f64 {
+fn baseline_align_offset(style: &StyleState<'_>) -> f64 {
     match style.dominant_baseline {
         BaselineAlign::Auto => 0.0,
         BaselineAlign::Central => style.font_size * 0.35,
         BaselineAlign::Hanging => style.font_size * 0.8,
         BaselineAlign::TextAfterEdge => -style.font_size * 0.2,
     }
-}
-
-enum EitherText {
-    TextIndex(usize),
-    Elem(usize),
 }
 
 fn normalize_chunk_text(
@@ -90,40 +88,29 @@ fn normalize_chunk_text(
     Ok(out)
 }
 
-impl SvgParser<'_> {
+impl<'a> SvgParser<'a> {
     pub(super) fn emit_text_element(
         &mut self,
-        node_id: usize,
-        style: &StyleState,
+        node: &'a Node<'a>,
+        style: &StyleState<'a>,
         xform: Transform,
         depth: usize,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        let (base_x, base_y) = {
-            let Some(node) = self.nodes.get(node_id) else {
-                return Ok(());
-            };
-            let x = node
-                .attr("x")
-                .and_then(|v| parse_first_length(v, self.viewport_w, style.font_size))
-                .unwrap_or(0.0);
-            let y = node
-                .attr("y")
-                .and_then(|v| parse_first_length(v, self.viewport_h, style.font_size))
-                .unwrap_or(0.0);
-            let dx = node
-                .attr("dx")
-                .and_then(|v| parse_first_length(v, self.viewport_w, style.font_size))
-                .unwrap_or(0.0);
-            let dy = node
-                .attr("dy")
-                .and_then(|v| parse_first_length(v, self.viewport_h, style.font_size))
-                .unwrap_or(0.0);
-            (x + dx, y + dy)
-        };
+        if !style.visible {
+            return Ok(());
+        }
+        let [x, y, dx, dy] = self
+            .axis_lengths(
+                node,
+                ["x", "y", "dx", "dy"],
+                style.font_size,
+                parse_first_length,
+            )
+            .map(|len| len.unwrap_or(0.0));
         let mut builder = TextChunkBuilder {
-            chunk_x: base_x,
-            chunk_y: base_y,
+            chunk_x: x + dx,
+            chunk_y: y + dy,
             chunk_anchor: style.text_anchor,
             cur_dy: 0.0,
             pending_dx: 0.0,
@@ -131,162 +118,124 @@ impl SvgParser<'_> {
             prev_ws: false,
             has_text: false,
         };
-        self.visit_text_children(node_id, style, depth, &mut builder, xform, items)?;
+        self.visit_text_children(node, style, depth, &mut builder, xform, items)?;
         self.flush_text_chunk(&mut builder, style.clip.clone(), xform, items)
     }
 
     fn visit_text_children(
         &mut self,
-        node_id: usize,
-        style: &StyleState,
+        node: &'a Node<'a>,
+        style: &StyleState<'a>,
         depth: usize,
         builder: &mut TextChunkBuilder,
         xform: Transform,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        let child_count = self.nodes.get(node_id).map_or(0, |n| n.children.len());
-        self.ancestors.push(node_id);
-        let mut res = Ok(());
-        for child_idx in 0..child_count {
-            let child_kind = match self
-                .nodes
-                .get(node_id)
-                .and_then(|n| n.children.get(child_idx))
-            {
-                Some(Child::Text(_)) => EitherText::TextIndex(child_idx),
-                Some(Child::Element(id)) => EitherText::Elem(*id),
-                None => continue,
-            };
-            match child_kind {
-                EitherText::TextIndex(idx) => {
+        self.ancestors.push(node);
+        let res = self.visit_text_nodes(node, style, depth, builder, xform, items);
+        self.ancestors.pop();
+        res
+    }
+
+    fn visit_text_nodes(
+        &mut self,
+        node: &'a Node<'a>,
+        style: &StyleState<'a>,
+        depth: usize,
+        builder: &mut TextChunkBuilder,
+        xform: Transform,
+        items: &mut Vec<Item>,
+    ) -> VecResult<()> {
+        for child in &node.children {
+            let child = match child {
+                Child::Text(raw) => {
                     if !style.visible {
                         continue;
                     }
-                    let normalized = {
-                        let Some(Child::Text(raw)) =
-                            self.nodes.get(node_id).and_then(|n| n.children.get(idx))
-                        else {
-                            continue;
-                        };
-                        match normalize_chunk_text(
-                            raw,
-                            style.preserve_space,
-                            !builder.has_text,
-                            builder.prev_ws,
-                            self.remaining_text_bytes(),
-                        ) {
-                            Ok(s) => s,
-                            Err(err) => {
-                                res = Err(err);
-                                break;
-                            }
-                        }
-                    };
-                    if normalized.is_empty() {
-                        continue;
+                    let normalized = normalize_chunk_text(
+                        raw,
+                        style.preserve_space,
+                        !builder.has_text,
+                        builder.prev_ws,
+                        self.remaining_text_bytes(),
+                    )?;
+                    if !normalized.is_empty() {
+                        self.push_text_span(normalized, style, depth, builder)?;
                     }
-                    let y_offset =
-                        builder.cur_dy + baseline_align_offset(style) + style.baseline_shift;
-                    let dx = std::mem::take(&mut builder.pending_dx);
-                    let fill = self.resolve_fill(style).map(|mut f| {
-                        f.opacity *= style.opacity;
-                        f
-                    });
-                    let stroke = self.resolve_stroke(style).map(|mut s| {
-                        s.opacity *= style.opacity;
-                        s
-                    });
-                    builder.has_text = true;
-                    builder.prev_ws = !style.preserve_space && normalized.ends_with(' ');
-                    builder.spans.push(RawTextSpan {
-                        span: TextSpan {
-                            text: normalized,
-                            dx,
-                            y_offset,
-                            font_family: style.font_family.clone(),
-                            font_size: style.font_size,
-                            bold: style.bold,
-                            italic: style.italic,
-                            fill,
-                            stroke,
-                        },
-                        preserve_space: style.preserve_space,
-                    });
+                    continue;
                 }
-                EitherText::Elem(cid) => {
-                    let is_inline_text = self.nodes.get(cid).is_some_and(|n| {
-                        n.tag.eq_ignore_ascii_case("tspan") || n.tag.eq_ignore_ascii_case("a")
-                    });
-                    if !is_inline_text {
-                        continue;
-                    }
-                    if depth + 1 > self.limits.max_depth {
-                        res = Err(limit_err("max_depth"));
-                        break;
-                    }
-                    if let Err(err) = self.charge_visit() {
-                        res = Err(err);
-                        break;
-                    }
-                    let tprops = self.collect_properties(cid);
-                    if tprops
-                        .get("display")
-                        .is_some_and(|v| v.eq_ignore_ascii_case("none"))
-                    {
-                        continue;
-                    }
-                    let tstyle = apply_properties(style, &tprops);
-                    let (explicit_x, explicit_y, dx, dy) = {
-                        let Some(tnode) = self.nodes.get(cid) else {
-                            continue;
-                        };
-                        let x = tnode
-                            .attr("x")
-                            .and_then(|v| parse_first_length(v, self.viewport_w, tstyle.font_size));
-                        let y = tnode
-                            .attr("y")
-                            .and_then(|v| parse_first_length(v, self.viewport_h, tstyle.font_size));
-                        let dx = tnode
-                            .attr("dx")
-                            .and_then(|v| parse_first_length(v, self.viewport_w, tstyle.font_size))
-                            .unwrap_or(0.0);
-                        let dy = tnode
-                            .attr("dy")
-                            .and_then(|v| parse_first_length(v, self.viewport_h, tstyle.font_size))
-                            .unwrap_or(0.0);
-                        (x, y, dx, dy)
-                    };
-                    if explicit_x.is_some() || explicit_y.is_some() {
-                        if let Err(err) =
-                            self.flush_text_chunk(builder, style.clip.clone(), xform, items)
-                        {
-                            res = Err(err);
-                            break;
-                        }
-                        let next_x = explicit_x.unwrap_or(builder.chunk_x) + dx;
-                        let next_y = explicit_y.unwrap_or(builder.chunk_y + builder.cur_dy) + dy;
-                        builder.chunk_x = next_x;
-                        builder.chunk_y = next_y;
-                        builder.chunk_anchor = tstyle.text_anchor;
-                        builder.cur_dy = 0.0;
-                        builder.pending_dx = 0.0;
-                        builder.has_text = false;
-                        builder.prev_ws = false;
-                    } else {
-                        builder.pending_dx += dx;
-                        builder.cur_dy += dy;
-                    }
-                    if let Err(err) =
-                        self.visit_text_children(cid, &tstyle, depth + 1, builder, xform, items)
-                    {
-                        res = Err(err);
-                        break;
-                    }
-                }
+                Child::Element(id) => self.nodes.get(*id),
+            };
+            let is_inline = |n: &&Node<'_>| matches!(n.tag, Some(Tag::Tspan | Tag::A));
+            let Some(child) = child.filter(is_inline) else {
+                continue;
+            };
+            if depth + 1 > self.limits.max_depth {
+                return Err(limit_err("max_depth"));
             }
+            self.charge_visit()?;
+            let tprops = self.collect_properties(child);
+            if tprops.is_none(Prop::Display) {
+                continue;
+            }
+            let tstyle = apply_properties(style, &tprops);
+            let [x, y, dx, dy] = self.axis_lengths(
+                child,
+                ["x", "y", "dx", "dy"],
+                tstyle.font_size,
+                parse_first_length,
+            );
+            let (dx, dy) = (dx.unwrap_or(0.0), dy.unwrap_or(0.0));
+            if x.is_some() || y.is_some() {
+                self.flush_text_chunk(builder, style.clip.clone(), xform, items)?;
+                builder.chunk_x = x.unwrap_or(builder.chunk_x) + dx;
+                builder.chunk_y = y.unwrap_or(builder.chunk_y + builder.cur_dy) + dy;
+                builder.chunk_anchor = tstyle.text_anchor;
+                builder.cur_dy = 0.0;
+                builder.pending_dx = 0.0;
+                builder.has_text = false;
+                builder.prev_ws = false;
+            } else {
+                builder.pending_dx += dx;
+                builder.cur_dy += dy;
+            }
+            self.visit_text_children(child, &tstyle, depth + 1, builder, xform, items)?;
         }
-        self.ancestors.pop();
-        res
+        Ok(())
+    }
+
+    fn push_text_span(
+        &mut self,
+        text: String,
+        style: &StyleState<'a>,
+        depth: usize,
+        builder: &mut TextChunkBuilder,
+    ) -> VecResult<()> {
+        let mut fill = self.resolve_fill(style, depth)?;
+        let mut stroke = self.resolve_stroke(style, depth)?;
+        if let Some(f) = &mut fill {
+            f.opacity *= style.opacity;
+        }
+        if let Some(s) = &mut stroke {
+            s.opacity *= style.opacity;
+        }
+        builder.has_text = true;
+        builder.prev_ws = !style.preserve_space && text.ends_with(' ');
+        builder.spans.push(RawTextSpan {
+            span: TextSpan {
+                text,
+                dx: std::mem::take(&mut builder.pending_dx),
+                y_offset: builder.cur_dy + baseline_align_offset(style) + style.baseline_shift,
+                font_family: style.font_family.to_owned(),
+                font_size: style.font_size,
+                bold: style.bold,
+                italic: style.italic,
+                fill,
+                stroke,
+            },
+            preserve_space: style.preserve_space,
+        });
+        Ok(())
     }
 
     fn flush_text_chunk(
@@ -310,7 +259,7 @@ impl SvgParser<'_> {
             if trimmed_len == 0 {
                 raw_spans.pop();
             } else {
-                last.span.text.truncate(trimmed_len);
+                last.span.text.truncate_at(trimmed_len);
                 break;
             }
         }
@@ -322,7 +271,7 @@ impl SvgParser<'_> {
             self.charge_text_bytes(raw.span.text.len())?;
         }
         if raw_spans.len() == 1 {
-            let single = raw_spans.remove(0).span;
+            let single = raw_spans.remove_at(0).span;
             items.push(Item::Text(TextItem {
                 text: single.text,
                 x: builder.chunk_x + single.dx,

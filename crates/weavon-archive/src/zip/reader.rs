@@ -1,14 +1,17 @@
 //! The bounded ZIP archive reader.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
+use weavon_ast::slicing::SliceExt as _;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use weavon_core::CompatMode;
 use weavon_core::cfb;
 
+use super::budget::Budget;
 use super::directory::{
-    Directory, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
-    orphans_data, parse_directory, precheck_eocd_entry_count, set_entry_ends,
+    Directory, EndRecord, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
+    orphans_data, parse_directory, set_entry_ends,
 };
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, DEFLATED, FLAG_DESCRIPTOR, FLAG_ENCRYPTED,
@@ -22,7 +25,7 @@ pub(super) enum Layout {
     /// The central directory from the end record names each entry. A read
     /// checks the local header, the size and the CRC-32 of the entry.
     Directory,
-    /// The layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. The data range of each entry is
+    /// The layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. The data range of each entry is
     /// known at open, and a read checks only the limits.
     Sequential,
 }
@@ -30,22 +33,34 @@ pub(super) enum Layout {
 /// A bounded, read-only ZIP archive backed by an in-memory byte slice.
 pub struct Archive<'a> {
     pub(super) bytes: &'a [u8],
-    limits: ArchiveLimits,
+    budget: Budget,
     pub(super) layout: Layout,
     pub(super) entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
-    used: u64,
+    eocd: usize,
+    inflater: Option<Inflater>,
+}
+
+/// Maps the name of each addressable entry to its first place.
+fn name_index<'a>(entries: &[Entry<'a>]) -> HashMap<&'a str, usize> {
+    let mut index = HashMap::with_capacity(entries.len());
+    for (idx, entry) in entries.iter().enumerate() {
+        if let Some(name) = entry.name {
+            index.entry(name).or_insert(idx);
+        }
+    }
+    index
 }
 
 impl<'a> Archive<'a> {
     /// Opens a ZIP archive from `bytes`, validating input size, entry count,
-    /// duplicate entry names, and UTF-8 addressability.
+    /// duplicate entry names, encryption, and UTF-8 addressability.
     pub fn open(bytes: &'a [u8], limits: ArchiveLimits) -> Result<Self, ArchiveError> {
         Ok(Self::open_in_mode(bytes, limits, CompatMode::Native)?)
     }
 
     /// Opens a ZIP archive from `bytes` as `mode` reads it. In compat mode
-    /// the reader accepts and refuses the archives that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> accepts
+    /// the reader accepts and refuses the archives that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> accepts
     /// and refuses, with the same messages, and a later entry with the name
     /// of an earlier entry stays hidden. The limits apply in each mode.
     pub fn open_in_mode(
@@ -65,7 +80,7 @@ impl<'a> Archive<'a> {
             return Err(ArchiveError::NotEnoughBytes.into());
         }
         // A compound file is not an archive, also when a ZIP archive follows
-        // it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read such a file either.
+        // it. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not read such a file either.
         if let Some(file) = cfb::sniff(bytes) {
             return Err(ArchiveOpenError::CompoundFile(file));
         }
@@ -74,66 +89,130 @@ impl<'a> Archive<'a> {
                 .max_total
                 .min(size.saturating_mul(ratio).max(RATIO_CHECK_MIN_BYTES));
         }
+        let mut inflater = None;
         if !mode.is_native() {
-            let entries = sequential::entries(bytes, &limits)?;
-            let mut index = HashMap::with_capacity(entries.len());
-            for (idx, entry) in entries.iter().enumerate() {
-                if let Some(name) = entry.name {
-                    index.entry(name).or_insert(idx);
-                }
-            }
+            let (entries, eocd) = sequential::entries(bytes, &limits, &mut inflater)?;
             return Ok(Self {
                 bytes,
-                limits,
+                budget: Budget::new(limits),
                 layout: Layout::Sequential,
+                index: name_index(&entries),
                 entries,
-                index,
-                used: 0,
+                eocd,
+                inflater,
             });
         }
-        precheck_eocd_entry_count(bytes, limits.max_entries)?;
         let (mut cursor, first) = eocd_start(bytes);
         let mut directory = None;
         let mut saw_eocd = false;
+        let mut too_many = None;
         for _ in 0..MAX_EOCD_ATTEMPTS {
             let Some(eocd) = next_eocd(bytes, &mut cursor, first) else {
                 break;
             };
             saw_eocd |= ends_file(bytes, eocd);
-            if let Some(dir) = parse_directory(bytes, eocd).filter(|dir| !orphans_data(bytes, dir))
+            // A search past a damaged ZIP64 tail can find the end record of
+            // an archive in the entry data.
+            let Some(record) = EndRecord::read(bytes, eocd) else {
+                break;
+            };
+            if record.largest_count > limits.max_entries as u64 {
+                let error = ArchiveError::TooManyEntries {
+                    count: usize::try_from(record.largest_count).unwrap_or(usize::MAX),
+                    limit: limits.max_entries,
+                };
+                if record.has_room_for_each_entry(bytes) {
+                    return Err(error.into());
+                }
+                too_many.get_or_insert(error);
+                continue;
+            }
+            // Only the archive that has the refused record in its comment
+            // can replace it.
+            if too_many.is_some() && !ends_file(bytes, eocd) {
+                continue;
+            }
+            if let Some(dir) =
+                parse_directory(bytes, &record).filter(|dir| !orphans_data(bytes, dir))
             {
-                directory = Some(dir);
+                directory = Some((dir, eocd));
                 break;
             }
         }
-        let Directory { mut entries, start } =
-            directory.ok_or_else(|| missing_directory(bytes, saw_eocd))?;
-        let count = entries.len();
-        if count > limits.max_entries {
-            return Err(ArchiveError::TooManyEntries {
-                count,
-                limit: limits.max_entries,
-            }
-            .into());
-        }
-        let mut seen = HashSet::with_capacity(count);
+        let (Directory { mut entries, start }, eocd) = directory.ok_or_else(|| {
+            too_many.map_or_else(|| missing_directory(bytes, saw_eocd), Into::into)
+        })?;
+        let mut seen = HashSet::with_capacity(entries.len());
         if !entries.iter().all(|entry| seen.insert(entry.raw)) {
             return Err(ArchiveError::DuplicateNames.into());
         }
+        let is_encrypted = |entry: &&Entry<'_>| {
+            let start = usize::try_from(entry.header_start).unwrap_or(usize::MAX);
+            let local = bytes.get(start..).unwrap_or_default();
+            let local = match local.strip_prefix(&LOCAL_SIG.to_le_bytes()) {
+                Some([_, _, flags, ..]) => u16::from(*flags),
+                _ => 0,
+            };
+            (entry.flags | local) & FLAG_ENCRYPTED != 0
+        };
+        if let Some(entry) = entries.iter().find(is_encrypted) {
+            let name = String::from_utf8_lossy(entry.raw);
+            return Err(corrupt(&name, "encrypted entries are not supported").into());
+        }
         set_entry_ends(&mut entries, start);
-        let index = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, entry)| Some((entry.name?, idx)))
-            .collect();
         Ok(Self {
             bytes,
-            limits,
+            budget: Budget::new(limits),
             layout: Layout::Directory,
+            index: name_index(&entries),
             entries,
-            index,
-            used: 0,
+            eocd,
+            inflater,
         })
+    }
+
+    /// Checks for a local header outside the records listed in the directory.
+    /// The check reads no compressed data.
+    #[doc(hidden)]
+    pub fn has_unlisted_local_header(&self) -> Result<bool, ArchiveError> {
+        let has_header = |bytes: &[u8]| bytes.windows(4).any(|w| w == LOCAL_SIG.to_le_bytes());
+        let mut first = self.bytes.len();
+        let mut directory = 0;
+        let mut central_len = 0;
+        for (entry, raw) in self.entries.iter().zip(self.raw_entries()) {
+            let raw = raw?;
+            let start = raw.local_header_offset() as usize;
+            let end = entry.end as usize;
+            first = first.min(start);
+            directory = directory.max(end);
+            central_len += raw.central_header().len();
+            let used = raw
+                .local_record()
+                .iter()
+                .map(|part| part.len())
+                .sum::<usize>();
+            if self.bytes.get(start + used..end).is_some_and(has_header) {
+                return Ok(true);
+            }
+        }
+        Ok(self.bytes.get(..first).is_some_and(has_header)
+            || self
+                .bytes
+                .get(directory + central_len..self.eocd)
+                .is_some_and(has_header)
+            || self
+                .bytes
+                .get(self.eocd + super::EOCD_LEN..)
+                .is_some_and(has_header))
+    }
+
+    /// Returns the final ZIP comment if it is present and nonempty.
+    #[doc(hidden)]
+    pub fn comment(&self) -> Option<&'a [u8]> {
+        ends_file(self.bytes, self.eocd)
+            .then(|| self.bytes.get(self.eocd + super::EOCD_LEN..))
+            .flatten()
+            .filter(|text| !text.is_empty())
     }
 
     /// Returns the total number of entries in the archive.
@@ -148,7 +227,7 @@ impl<'a> Archive<'a> {
 
     /// Returns the cumulative decompressed bytes read so far.
     pub fn used_bytes(&self) -> u64 {
-        self.used
+        self.budget.used()
     }
 
     /// Returns `true` if an addressable entry with exact raw name `name` exists.
@@ -195,28 +274,26 @@ impl<'a> Archive<'a> {
         let entry = *self
             .entries
             .get(idx)
-            .ok_or_else(|| corrupt("", format!("no entry at index {idx}")))?;
+            .ok_or_else(|| corrupt("", weavon_ast::join_text!("no entry at index ", idx)))?;
         let name = entry.name.unwrap_or("");
         // The size and the CRC-32 that the data must have, when known.
         let (data, expected) = match self.layout {
             Layout::Directory => {
-                if entry.flags & FLAG_ENCRYPTED != 0 {
-                    return Err(corrupt(name, "encrypted entries are not supported"));
-                }
                 let data = local_record(self.bytes, &entry)
                     .map_err(|detail| corrupt(name, detail))?
                     .data;
                 (data, Some((entry.uncompressed, entry.crc)))
             }
             Layout::Sequential => (
-                &self.bytes[entry.header_start as usize..entry.end as usize],
+                self.bytes
+                    .at(entry.header_start as usize..entry.end as usize),
                 None,
             ),
         };
         if !matches!(entry.method, STORED | DEFLATED) {
             return Err(corrupt(
                 name,
-                format!("unsupported compression method {}", entry.method),
+                weavon_ast::join_text!("unsupported compression method ", entry.method),
             ));
         }
         let compressed = data.len() as u64;
@@ -225,46 +302,12 @@ impl<'a> Archive<'a> {
             None if entry.method == STORED => compressed,
             None => 0,
         };
-        let remaining_total = self.limits.max_total.saturating_sub(self.used);
-        self.check_declared(name, declared, compressed, remaining_total)?;
-        let read_cap = self.limits.max_entry.min(remaining_total);
+        self.budget.check_declared(name, declared, compressed)?;
+        let read_cap = self.budget.read_cap();
         if entry.method == STORED {
             return self.read_stored(name, data, expected, declared, read_cap);
         }
         self.inflate_entry(name, data, expected, read_cap)
-    }
-
-    fn check_declared(
-        &self,
-        name: &str,
-        declared: u64,
-        compressed: u64,
-        remaining_total: u64,
-    ) -> Result<(), ArchiveError> {
-        if let Some(max_ratio) = self.limits.max_ratio
-            && declared > RATIO_CHECK_MIN_BYTES
-        {
-            let ratio = declared.div_ceil(compressed.max(1));
-            if ratio > max_ratio {
-                return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into(),
-                    ratio,
-                    limit: max_ratio,
-                });
-            }
-        }
-        if declared > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into(),
-                limit: self.limits.max_entry,
-            });
-        }
-        if declared > remaining_total {
-            return Err(ArchiveError::TotalTooLarge {
-                limit: self.limits.max_total,
-            });
-        }
-        Ok(())
     }
 
     fn read_stored(
@@ -277,7 +320,7 @@ impl<'a> Archive<'a> {
     ) -> Result<Vec<u8>, ArchiveError> {
         let compressed = data.len() as u64;
         if compressed == declared {
-            self.used = self.used.saturating_add(declared);
+            self.budget.charge(declared);
             if let Some((_, crc)) = expected
                 && crc32_bytes(data) != crc
             {
@@ -287,40 +330,12 @@ impl<'a> Archive<'a> {
         }
         let read_limit = declared.min(read_cap).saturating_add(1);
         let actual = compressed.min(read_limit);
-        self.used = self.used.saturating_add(actual);
-        self.check_actual(name, actual, compressed)?;
+        self.budget.charge(actual);
+        self.budget.check_actual(name, actual, compressed)?;
         Err(corrupt(
             name,
             "entry size does not match the declared uncompressed size",
         ))
-    }
-
-    #[inline]
-    fn check_actual(&self, name: &str, actual: u64, compressed: u64) -> Result<(), ArchiveError> {
-        if actual > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into(),
-                limit: self.limits.max_entry,
-            });
-        }
-        if let Some(max_ratio) = self.limits.max_ratio
-            && actual > RATIO_CHECK_MIN_BYTES
-        {
-            let ratio = actual.div_ceil(compressed.max(1));
-            if ratio > max_ratio {
-                return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into(),
-                    ratio,
-                    limit: max_ratio,
-                });
-            }
-        }
-        if self.used > self.limits.max_total {
-            return Err(ArchiveError::TotalTooLarge {
-                limit: self.limits.max_total,
-            });
-        }
-        Ok(())
     }
 
     #[inline(always)]
@@ -332,9 +347,7 @@ impl<'a> Archive<'a> {
         read_cap: u64,
     ) -> Result<Vec<u8>, ArchiveError> {
         let compressed = data.len() as u64;
-        let ratio_cap = self.limits.max_ratio.map_or(u64::MAX, |max_ratio| {
-            RATIO_CHECK_MIN_BYTES.max(max_ratio.saturating_mul(compressed.max(1)))
-        });
+        let ratio_cap = self.budget.ratio_cap(compressed);
         // Maximum valid output bytes that can satisfy declared, entry/total,
         // and compression-ratio limits before a 1-byte overflow probe.
         let target = expected.map_or(u64::MAX, |(size, _)| size);
@@ -343,7 +356,7 @@ impl<'a> Archive<'a> {
         let mut buf = Vec::with_capacity(initial_cap);
         let mut actual: u64 = 0;
         let mut crc = flate2::Crc::new();
-        let mut decomp = Decompress::new(false);
+        let decomp = start_inflate(&mut self.inflater);
         let mut in_pos = 0usize;
         let mut stream_done = false;
 
@@ -360,7 +373,7 @@ impl<'a> Archive<'a> {
             let prev_out = decomp.total_out();
             let prev_len = buf.len();
             let status = decomp
-                .decompress_vec(&data[in_pos..], &mut buf, FlushDecompress::None)
+                .decompress_vec(data.at(in_pos..), &mut buf, FlushDecompress::None)
                 .map_err(|error| corrupt(name, error.to_string()))?;
             let consumed = (decomp.total_in() - prev_in) as usize;
             let produced = decomp.total_out() - prev_out;
@@ -368,9 +381,9 @@ impl<'a> Archive<'a> {
             actual = actual.saturating_add(produced);
             // Charge inflated bytes immediately so failed reads (CRC/ratio/limit)
             // cannot escape the cumulative archive budget.
-            self.used = self.used.saturating_add(produced);
+            self.budget.charge(produced);
             if buf.len() > prev_len {
-                crc.update(&buf[prev_len..]);
+                crc.update(buf.at(prev_len..));
             }
             match status {
                 Status::StreamEnd => {
@@ -401,14 +414,14 @@ impl<'a> Archive<'a> {
                 let prev_in = decomp.total_in();
                 let prev_out = decomp.total_out();
                 let status = decomp
-                    .decompress(&data[in_pos..], &mut probe, FlushDecompress::None)
+                    .decompress(data.at(in_pos..), &mut probe, FlushDecompress::None)
                     .map_err(|error| corrupt(name, error.to_string()))?;
                 let consumed = (decomp.total_in() - prev_in) as usize;
                 let produced = decomp.total_out() - prev_out;
                 in_pos += consumed;
                 actual = actual.saturating_add(produced);
-                self.used = self.used.saturating_add(produced);
-                self.check_actual(name, actual, compressed)?;
+                self.budget.charge(produced);
+                self.budget.check_actual(name, actual, compressed)?;
                 if produced > 0 {
                     break;
                 }
@@ -435,6 +448,18 @@ impl<'a> Archive<'a> {
         }
         Ok(buf)
     }
+}
+
+/// The inflater that all entries share. A panic can leave a half-read state, and
+/// [`start_inflate`] resets it.
+pub(super) type Inflater = AssertUnwindSafe<Decompress>;
+
+/// The reset forgets the window, so a stream cannot refer to an earlier entry.
+pub(super) fn start_inflate(inflater: &mut Option<Inflater>) -> &mut Decompress {
+    if let Some(used) = inflater {
+        used.reset(false);
+    }
+    inflater.get_or_insert_with(|| AssertUnwindSafe(Decompress::new(false)))
 }
 
 pub(super) struct LocalRecord<'a> {
@@ -558,3 +583,6 @@ pub(super) fn next_zip_buffer_extra(
     let extra = usize::try_from(step).ok()?;
     (extra >= needed).then_some(extra)
 }
+
+#[cfg(kani)]
+mod proofs;

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// The preamble after `\documentclass`: definitions and metadata count,
@@ -25,7 +26,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(());
             };
             let definition = self.peek_raw().is_some_and(|tok| {
-                tok.kind() == Kind::Word && self.tok_word(tok).is_some_and(is_definition)
+                tok.tag() == KindTag::Word
+                    && self.tok_word(tok).is_some_and(|w| {
+                        is_definition(w)
+                            && (w != "global" || self.as_ref().is_global_definition_prefix())
+                    })
             });
             match self.preamble_item(kind, blocks) {
                 Ok(Item::Read) => {}
@@ -50,10 +55,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             // reading its content, and a `$` that no `$` closes.
             if self
                 .peek_raw()
-                .is_some_and(|tok| tok.literal_kind() == Kind::Open)
+                .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
                 self.bump();
-                if !self.skip_until_close_or_end() {
+                if !self.skip_until_close_or_end_checked()? {
                     self.ends_inside("unexpected end of input")?;
                 }
                 return Ok(Item::Read);
@@ -73,10 +78,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             self.check_argument(&name, 1)?;
             let mut ignored = Vec::new();
-            if is_definition(&name) && !self.is_active_definition(&name) {
+            if is_definition(&name)
+                && (name != "global" || self.as_ref().is_global_definition_prefix())
+                && !self.is_active_definition(&name)
+            {
                 blocks.push(Block::raw_block(
                     Format::new("latex"),
-                    self.definition_raw(),
+                    self.definition_raw()?,
                 ));
                 return Ok(Item::Read);
             }
@@ -85,15 +93,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 && environment_class(&environment, false, self.native_features).kind
                     == EnvironmentKind::FileContents
             {
-                self.known_environment(
-                    &environment,
-                    EnvironmentKind::FileContents,
-                    &mut ignored,
-                    false,
-                )?;
+                self.known_environment(&environment, EnvironmentKind::FileContents, &mut ignored)?;
                 return Ok(Item::Read);
             }
             if self.block_command(&name, &mut ignored)? {
+                return Ok(Item::Read);
+            }
+            if !self.raw_tex()
+                && self.context.records_info()
+                && is_latex_unknown_command(&name, self.native_features)
+                && !self.is_active_definition(&name)
+            {
+                self.context.hold_messages();
+                let res =
+                    self.nested(|parser| parser.inline(&mut Inlines::default(), Until::Paragraph));
+                let _ = self.context.release_messages();
+                res?;
                 return Ok(Item::Read);
             }
         }
@@ -109,7 +124,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// True when a `$` after the next one comes before `\begin{document}`.
     fn math_closes_before_document(&self) -> bool {
-        let mut tokens = self.scan().skip(1);
+        let mut tokens = self.ahead_from(1);
         while let Some(tok) = tokens.next() {
             match tok.kind() {
                 Kind::Dollar => return true,
@@ -117,9 +132,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let mut name = tokens.clone();
                     if let (Some(open), Some(word), Some(close)) =
                         (name.next(), name.next(), name.next())
-                        && open.kind() == Kind::Open
+                        && open.tag() == KindTag::Open
                         && self.tok_text(word) == "document"
-                        && close.kind() == Kind::Close
+                        && close.tag() == KindTag::Close
                     {
                         return false;
                     }
@@ -138,7 +153,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// document, such a failure drops each definition of the file, without
     /// a message. In a package file, it fails the `\usepackage` item.
     pub(super) fn use_package(&mut self, name: &str) -> R<()> {
-        let mut path = Text::new(name);
+        let mut path = text_from(name);
         if !name.ends_with(".sty") {
             path.push_str(".sty");
         }
@@ -154,7 +169,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let text = String::from_utf8_lossy(&bytes).replace('\r', "");
         let mut temp_pool = TextPool::with_max_bytes(self.max_input_bytes);
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let mut tokens = tokenize_for_include(&text, &mut temp_pool, lhs)?;
+        let mut tokens = tokenize_for_include(&text, &mut temp_pool, lhs, self.context)?;
         self.pool
             .commit_source_tokens(&path, &text, &temp_pool, &mut tokens)?;
         let Some(last) = tokens.last() else {
@@ -164,6 +179,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.input_tokens = self.input_tokens.saturating_add(tokens.len());
         let in_main_preamble = self.in_preamble && self.package_end.is_none();
         let native = self.native_features;
+        let conditional_state = self.conditional_state();
         let before =
             (in_main_preamble || native).then(|| (self.macros.clone(), self.environments.clone()));
         // A package holds code of the LaTeX kernel that the reader does not
@@ -193,12 +209,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         };
         if drops && let Some((macros, environments)) = before {
             (self.macros, self.environments) = (macros, environments);
+            self.revert_conditionals(conditional_state);
             return Ok(());
         }
         let failed = failed?;
         if let Some(pos) = failed {
             self.context
-                .report(LogMessage::CouldNotParseIncludeFile(name.into(), pos));
+                .report(LogMessage::CouldNotParseIncludeFile(name.into_text(), pos));
         }
         Ok(())
     }
@@ -227,16 +244,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let document_definition =
                 word.is_some_and(|word| xparse::definition_kind(word).is_some());
             let stops_document = self.peek_raw().is_some_and(|tok| match tok.kind() {
-                Kind::Word => !document_definition && word.is_some_and(is_definition),
+                Kind::Word => {
+                    !document_definition
+                        && word.is_some_and(|w| {
+                            is_definition(w)
+                                && (w != "global" || self.as_ref().is_global_definition_prefix())
+                        })
+                }
                 Kind::Dollar => self
-                    .scan()
+                    .ahead()
                     .nth(1)
-                    .is_none_or(|next| next.kind() != Kind::Dollar),
+                    .is_none_or(|next| next.tag() != KindTag::Dollar),
                 _ => false,
             });
             // Pandoc skips an xparse definition that fails. When its name is
             // not in braces, the item that fails starts at the name.
-            let start = match self.scan().skip(1).find(|tok| tok.kind() != Kind::Space) {
+            let start = match self.ahead_from(1).find(|tok| tok.tag() != KindTag::Space) {
                 Some(name)
                     if document_definition
                         && matches!(name.kind(), Kind::Word | Kind::Symbol(_)) =>

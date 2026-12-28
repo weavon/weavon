@@ -4,9 +4,11 @@
 
 mod access;
 
-pub(crate) use access::{call, reader_options, writer_options};
+pub(crate) use access::{call, reader_options, writer_argument, writer_options};
 
-use mlua::{Lua, Table, UserData, UserDataFields, Value};
+use std::cell::RefCell;
+
+use mlua::{Lua, Table, Value};
 use weavon_core::{
     CaptionPosition, CiteMethod, Extensions, HighlightMethod, HtmlMathMethod, ObfuscationMethod,
     ReaderOptions, ReferenceLocation, Text, TopLevelDivision, TrackChanges, WrapOption,
@@ -15,9 +17,9 @@ use weavon_core::{
 use weavon_highlight::{Color, Style};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
-use crate::object::{ensure_cache, typed_fields};
 use crate::peek::{Cx, LuaText, Peek, PeekError};
 use crate::push;
+use crate::typed::{HostType, ensure_cache, new_host};
 use access::{EPUB_CHAPTER_LEVEL, SPLIT_LEVEL};
 
 /// The reader options of the command line of Pandoc for the input format
@@ -46,7 +48,7 @@ fn default_writer_options_inner(format: &str, include_curdir: bool) -> WriterOpt
     let mut options = WriterOptions::default();
     options.extensions = crate::formats::default_extensions_of(format);
     options.number_offset = Vec::new();
-    let text = |value: &str| Val::Simple(weavon_layout::literal(value));
+    let text = |value: &str| Val::from(weavon_layout::literal(value));
     if include_curdir {
         let current = std::env::current_dir()
             .map(|path| path.display().to_string())
@@ -170,7 +172,7 @@ fn writer_fields(options: &WriterOptions) -> Vec<(&'static str, Field<'_>)> {
             "email_obfuscation",
             text(name_of(&OBFUSCATION_METHODS, &options.email_obfuscation)),
         ),
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps one value for both names.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps one value for both names.
         (EPUB_CHAPTER_LEVEL, Integer(options.split_level)),
         ("epub_fonts", Texts(&options.epub_fonts)),
         ("epub_metadata", optional_text(&options.epub_metadata)),
@@ -234,15 +236,11 @@ fn writer_fields(options: &WriterOptions) -> Vec<(&'static str, Field<'_>)> {
 }
 
 /// Converts a template value to Lua. The depth limit applies to lists and maps.
-fn push_template_value(
-    lua: &Lua,
-    value: &Val,
-    level: usize,
-    max_depth: usize,
-) -> mlua::Result<Value> {
+fn push_template_value(lua: &Lua, value: &Val, level: usize, max_depth: usize) -> Peek<Value> {
     Ok(match value {
-        Val::Simple(doc) => crate::layout::userdata(lua, doc.clone())
-            .map_err(|error| mlua::Error::runtime(error.text()))?,
+        Val::Simple(doc) => {
+            crate::layout::userdata(lua, doc.as_layout().clone()).map_err(PeekError::thrown)?
+        }
         Val::List(items) => {
             let level = inner_level(level, max_depth)?;
             let mut values = Vec::with_capacity(items.len());
@@ -262,9 +260,9 @@ fn push_template_value(
     })
 }
 
-fn inner_level(level: usize, max_depth: usize) -> mlua::Result<usize> {
+fn inner_level(level: usize, max_depth: usize) -> Peek<usize> {
     if level >= max_depth {
-        return Err(mlua::Error::runtime(crate::peek::depth_message(max_depth)));
+        return Err(PeekError::throw(crate::peek::depth_message(max_depth)));
     }
     crate::bridge::ensure_stack(0)?;
     Ok(level + 1)
@@ -275,7 +273,7 @@ fn push_context(
     context: &TemplateContext,
     level: usize,
     max_depth: usize,
-) -> mlua::Result<Table> {
+) -> Peek<Table> {
     let table = crate::template::context_table(lua)?;
     for (name, value) in &context.0 {
         push::set_value(
@@ -287,7 +285,7 @@ fn push_context(
     Ok(table)
 }
 
-fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> mlua::Result<Value> {
+fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> Peek<Value> {
     Ok(match field {
         Field::Boolean(value) => Value::Boolean(*value),
         Field::Integer(value) => Value::Integer(*value),
@@ -306,7 +304,7 @@ fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> mlua::Result<Value>
             }
             Value::Table(table)
         }
-        Field::Math(method, None) => push::text(lua, method)?,
+        Field::Math(method, None | Some("")) => push::text(lua, method)?,
         Field::Math(method, Some(url)) => {
             let table = lua.create_table()?;
             push::set_text(lua, &table, "method", method)?;
@@ -324,57 +322,53 @@ fn push_field(lua: &Lua, field: &Field, max_depth: usize) -> mlua::Result<Value>
 /// function uses the object.
 type Assigned = Vec<&'static str>;
 
-#[derive(Clone)]
-struct LuaReaderOptions(ReaderOptions, Option<Vec<Text>>, Assigned);
+struct LuaReaderOptions(ReaderOptions, Option<Vec<Text>>, RefCell<Assigned>);
 struct ReadOnlyReaderOptions(ReaderOptions);
-#[derive(Clone)]
-struct LuaWriterOptions(WriterOptions, Option<Vec<Text>>, Assigned);
+struct LuaWriterOptions(WriterOptions, Option<Vec<Text>>, RefCell<Assigned>);
 
-impl UserData for LuaReaderOptions {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "ReaderOptions", &[]);
-    }
+impl HostType for LuaReaderOptions {
+    const NAME: &'static str = "ReaderOptions";
 }
 
-impl UserData for ReadOnlyReaderOptions {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "ReaderOptions (read-only)", &[]);
-    }
+impl HostType for ReadOnlyReaderOptions {
+    const NAME: &'static str = "ReaderOptions (read-only)";
 }
 
-impl UserData for LuaWriterOptions {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "WriterOptions", &[]);
-    }
+impl HostType for LuaWriterOptions {
+    const NAME: &'static str = "WriterOptions";
 }
 
 pub(crate) fn reader_object(
     cx: &Cx,
     options: &ReaderOptions,
     extensions: Option<&[Text]>,
-) -> mlua::Result<Value> {
-    Ok(Value::UserData(cx.lua.create_userdata(
+) -> Peek<Value> {
+    new_host(
+        cx.lua,
         LuaReaderOptions(
             options.clone(),
             extensions.map(<[Text]>::to_vec),
-            Vec::new(),
+            RefCell::default(),
         ),
-    )?))
+    )
 }
 
 pub(crate) fn writer_object(
     cx: &Cx,
     options: &WriterOptions,
     extensions: Option<&[Text]>,
-) -> mlua::Result<Value> {
+) -> Peek<Value> {
     let variables = push_field(cx.lua, &Field::Variables(&options.variables), cx.max_depth)?;
-    let object = cx.lua.create_userdata(LuaWriterOptions(
-        options.clone(),
-        extensions.map(<[Text]>::to_vec),
-        Vec::new(),
-    ))?;
+    let object = new_host(
+        cx.lua,
+        LuaWriterOptions(
+            options.clone(),
+            extensions.map(<[Text]>::to_vec),
+            RefCell::default(),
+        ),
+    )?;
     push::raw_set_value(&ensure_cache(cx.lua, &object)?, "variables", variables)?;
-    Ok(Value::UserData(object))
+    Ok(object)
 }
 
 pub(crate) fn set_globals(
@@ -382,12 +376,12 @@ pub(crate) fn set_globals(
     reader: &ReaderOptions,
     writer: &WriterOptions,
     max_depth: usize,
-) -> mlua::Result<()> {
+) -> Peek<()> {
     let globals = lua.globals();
     push::set_value(
         &globals,
         "PANDOC_READER_OPTIONS",
-        Value::UserData(lua.create_userdata(ReadOnlyReaderOptions(reader.clone()))?),
+        new_host(lua, ReadOnlyReaderOptions(reader.clone()))?,
     )?;
     push::set_value(
         &globals,
@@ -398,7 +392,7 @@ pub(crate) fn set_globals(
 
 /// The Lua names of the values of each option type with fixed names. The
 /// first row of a value gives the name that Lua reads. Each later row is a
-/// name that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> also accepts as input.
+/// name that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> also accepts as input.
 const TRACK_CHANGES: [(TrackChanges, &str); 9] = [
     (TrackChanges::AcceptChanges, "accept-changes"),
     (TrackChanges::RejectChanges, "reject-changes"),
@@ -479,8 +473,8 @@ fn text_list(cx: &Cx, value: &Value) -> Peek<Vec<Text>> {
 fn json_text(value: &Value) -> Peek<String> {
     match value {
         Value::String(text) => Ok((text.text()).into_string()),
-        other => Err(PeekError::throw(format!(
-            "failed to decode: parsing Text failed, expected String, but encountered {}",
+        other => Err(PeekError::throw(weavon_ast::join_text!(
+            "failed to decode: parsing Text failed, expected String, but encountered ",
             json_kind(other)
         ))),
     }
@@ -506,8 +500,11 @@ fn named_string(label: &str, value: &Value) -> Peek<Text> {
         Value::Boolean(on) => on.to_string(),
         other => json_kind(other).to_string(),
     };
-    Err(PeekError::throw(format!(
-        "failed to decode: Unknown {label} {shown}"
+    Err(PeekError::throw(weavon_ast::join_text!(
+        "failed to decode: Unknown ",
+        label,
+        " ",
+        shown
     )))
 }
 
@@ -516,7 +513,12 @@ fn named_string(label: &str, value: &Value) -> Peek<Text> {
 fn unknown_named(label: &str, text: &str) -> PeekError {
     let mut quoted = String::new();
     crate::json::write_string(&mut quoted, text);
-    PeekError::throw(format!("failed to decode: Unknown {label} {quoted}"))
+    PeekError::throw(weavon_ast::join_text!(
+        "failed to decode: Unknown ",
+        label,
+        " ",
+        quoted
+    ))
 }
 
 /// A value with a fixed name; `label` is the type in the error text of
@@ -537,13 +539,13 @@ fn show_reader(
     let quote = |text: &str| crate::show::show_text(text, depth);
     let extensions = crate::formats::extension_names(options.extensions)
         .into_iter()
-        .map(|name| format!("Ext_{name}"))
+        .map(|name| weavon_ast::join_text!("Ext_", name))
         .chain(
             custom_extensions
                 .into_iter()
                 .flatten()
                 .filter(|name| weavon_core::Extension::from_name(name).is_none())
-                .map(|name| format!("CustomExtension {}", quote(name))),
+                .map(|name| weavon_ast::join_text!("CustomExtension ", quote(name))),
         )
         .collect::<Vec<_>>()
         .join(",");
@@ -568,14 +570,14 @@ fn show_reader(
     )
 }
 
-fn push_opt_color(lua: &Lua, color: Option<Color>) -> mlua::Result<Value> {
+fn push_opt_color(lua: &Lua, color: Option<Color>) -> Peek<Value> {
     match color {
         Some(color) => push::text(lua, &color.to_string()),
         None => Ok(crate::json::null()),
     }
 }
 
-fn push_highlight_style(lua: &Lua, style: &Style) -> mlua::Result<Value> {
+fn push_highlight_style(lua: &Lua, style: &Style) -> Peek<Value> {
     let table = lua.create_table()?;
     push::set_value(
         &table,
@@ -624,13 +626,13 @@ fn show_writer(
     let flag = |value| if value { "True" } else { "False" };
     let extensions = crate::formats::extension_names(options.extensions)
         .into_iter()
-        .map(|name| format!("Ext_{name}"))
+        .map(|name| weavon_ast::join_text!("Ext_", name))
         .chain(
             custom_extensions
                 .into_iter()
                 .flatten()
                 .filter(|name| weavon_core::Extension::from_name(name).is_none())
-                .map(|name| format!("CustomExtension {}", quote(name))),
+                .map(|name| weavon_ast::join_text!("CustomExtension ", quote(name))),
         )
         .collect::<Vec<_>>()
         .join(",");
@@ -653,11 +655,11 @@ fn show_writer(
     };
     let math = match &options.html_math_method {
         HtmlMathMethod::PlainMath => "PlainMath".to_owned(),
-        HtmlMathMethod::WebTex(u) => format!("WebTeX {}", quote(u)),
+        HtmlMathMethod::WebTex(u) => weavon_ast::join_text!("WebTeX ", quote(u)),
         HtmlMathMethod::GladTex => "GladTeX".to_owned(),
         HtmlMathMethod::MathMl => "MathML".to_owned(),
-        HtmlMathMethod::MathJax(u) => format!("MathJax {}", quote(u)),
-        HtmlMathMethod::KaTex(u) => format!("KaTeX {}", quote(u)),
+        HtmlMathMethod::MathJax(u) => weavon_ast::join_text!("MathJax ", quote(u)),
+        HtmlMathMethod::KaTex(u) => weavon_ast::join_text!("KaTeX ", quote(u)),
         HtmlMathMethod::MathSvg => "MathSVG".to_owned(),
     };
     let highlight =
@@ -668,16 +670,16 @@ fn show_writer(
         {
             "NoHighlighting".to_owned()
         } else if let HighlightMethod::Style(style) = &options.highlight_method {
-            format!("Skylighting {}", quote(style))
+            weavon_ast::join_text!("Skylighting ", quote(style))
         } else {
             "DefaultHighlighting".to_owned()
         };
     let opt_text = |value: &Option<Text>| match value {
-        Some(t) => format!("Just {}", quote(t)),
+        Some(t) => weavon_ast::join_text!("Just ", quote(t)),
         None => "Nothing".to_owned(),
     };
     let slide_level = match options.slide_level {
-        Some(n) => format!("Just {n}"),
+        Some(n) => weavon_ast::join_text!("Just ", n),
         None => "Nothing".to_owned(),
     };
     format!(

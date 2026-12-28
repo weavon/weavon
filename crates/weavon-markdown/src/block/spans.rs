@@ -8,7 +8,8 @@
 //! [`SpanRecorder::record_nested`].
 
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::{LineIndex, NodeKind, SourceSpan, SpanRecorder};
 
@@ -30,7 +31,7 @@ impl OffsetMap {
             .segments
             .partition_point(|(text, _, _)| *text <= at)
             .checked_sub(1)?;
-        let (text, input, len) = self.segments[index];
+        let (text, input, len) = self.segments.copy_at(index);
         (at - text <= len).then_some(input + (at - text))
     }
 }
@@ -40,7 +41,7 @@ impl OffsetMap {
 pub(crate) struct SpanState {
     pub(crate) recorder: SpanRecorder,
     /// The input text that the lines share.
-    src: Rc<str>,
+    src: Arc<str>,
     lines: LineIndex,
     /// The offset maps of paragraph texts that wait for their inline parse.
     texts: HashMap<Box<str>, VecDeque<OffsetMap>>,
@@ -50,7 +51,7 @@ pub(crate) struct SpanState {
 }
 
 impl SpanState {
-    pub(crate) fn new(src: Rc<str>) -> Self {
+    pub(crate) fn new(src: Arc<str>) -> Self {
         SpanState {
             recorder: SpanRecorder::new(),
             lines: LineIndex::new(&src),

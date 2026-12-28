@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use weavon::memory::MemoryLimit;
 use worker::Isolation;
 
+#[macro_use]
+mod cold_text;
 mod cgi;
 mod channel;
 mod citations;
 mod cli;
-mod cold_text;
 mod convert;
 mod http;
 pub mod lsp;
@@ -54,8 +55,10 @@ pub struct ServerConfig {
     pub timeout_secs: u64,
     /// The local address on which to listen.
     pub bind_addr: String,
-    /// The server mode. [`CompatMode::Pandoc3_14`], the default, serves only
-    /// the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
+    /// Directory for the optional native web interface.
+    pub ui: Option<std::path::PathBuf>,
+    /// The server mode. [`CompatMode::Pandoc`], the default, serves only
+    /// the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
     /// `/metrics` and the `/v1/` routes.
     pub compat: CompatMode,
     /// Lua source by filter name. Native `/v1/convert` selects a filter
@@ -107,7 +110,7 @@ impl ServerConfig {
             if !http::is_valid_cors_origin(origin) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("Invalid CORS origin `{origin}`."),
+                    weavon_ast::join_text!("Invalid CORS origin `", origin, "`."),
                 ));
             }
         }
@@ -119,9 +122,10 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             port: 3030,
+            ui: None,
             timeout_secs: 2,
             bind_addr: "0.0.0.0".into(),
-            compat: CompatMode::Pandoc3_14,
+            compat: CompatMode::Pandoc,
             lua_filters: BTreeMap::new(),
             allow_inline_lua_filters: false,
             max_memory: None,
@@ -161,7 +165,7 @@ impl Default for ServerLimits {
     }
 }
 
-pub(crate) use weavon_core::error::{app_err, app_err_fmt};
+pub(crate) use weavon_core::error::app_err;
 
 /// Spawns a thread with an erased closure so `std::thread::Builder::spawn` and
 /// `___rust_begin_short_backtrace` are monomorphized once across the crate.

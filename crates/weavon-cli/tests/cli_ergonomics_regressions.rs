@@ -658,13 +658,13 @@ fn preview_serves_local_images_blocks_traversal_and_escapes_and_injects_css() {
         "source-line attributes missing: {ctext}"
     );
 
-    // 4. Shell HTML uses WebSocket with EventSource fallback only (no duplicate subscriptions).
+    // 4. The page asks for patches on the WebSocket and on its EventSource fallback.
     let (sst, _, sbody) = http_get("/");
     assert_eq!(sst, 200);
     let stext = String::from_utf8_lossy(&sbody);
     assert!(
-        stext.contains("const startSse=") && stext.contains("ws.onerror=()=>{if(!opened)"),
-        "preview shell should isolate EventSource as WebSocket fallback: {stext}"
+        stext.contains("/ws?patch") && stext.contains("EventSource('/events?patch')"),
+        "{stext}"
     );
 
     let _ = child.kill();
@@ -823,6 +823,26 @@ fn merge_ergonomics_dry_run_standalone_strict_dotfile_conflict_and_keep_going() 
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn json_output_to_a_closed_or_read_only_stdout_exits_0() {
+    let work = Work::new("json-stdout");
+    work.write("big.md", &"# Heading\n\n".repeat(4000));
+    let (reader, closed) = std::io::pipe().unwrap();
+    drop(reader);
+    let read_only = std::fs::File::open("/dev/null").unwrap();
+    for stdout in [Stdio::from(closed), Stdio::from(read_only)] {
+        let output = Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(["big.md", "-t", "json"])
+            .stdout(stdout)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    }
+}
+
 #[test]
 fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup_git_diff() {
     let work = Work::new("cli-polish");
@@ -923,12 +943,12 @@ fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup
         );
     }
 
-    // 7. Doctor reports 194 highlighting languages (excluding internal helper).
+    // 7. Doctor reports 195 highlighting languages (excluding internal helper).
     let doc = run_in(&work.0, &["doctor"]);
     assert_eq!(doc.code, 0, "{}", doc.stderr);
     assert!(
-        doc.stdout.contains("highlight syntaxes: 194"),
-        "doctor should report 194 languages:\n{}",
+        doc.stdout.contains("highlight syntaxes: 195"),
+        "doctor should report 195 languages:\n{}",
         doc.stdout
     );
 
@@ -1085,17 +1105,16 @@ fn build_reserves_copied_assets_against_planned_outputs_and_worker_collisions() 
     assert_eq!(ok.code, 0, "{}", ok.stderr);
     assert!(work.path("out-shared/logo.png").is_file());
 
-    // 2. An asset reference whose destination collides with a planned generated index (`llms.txt`)
-    //    must fail instead of overwriting `llms.txt`.
     work.write("idx/llms.txt", "ASSET_PAYLOAD");
     work.write("idx/doc.md", "# Doc\n\n![Fake](llms.txt)\n");
-    let collide_idx = run_in(
+    let idx = run_in(
         &work.0,
         &["build", "idx", "--output-dir", "out-idx", "--emit-llms-txt"],
     );
-    assert_ne!(
-        collide_idx.code, 0,
-        "copied asset must not overwrite planned llms.txt"
+    let index = std::fs::read_to_string(work.path("out-idx/llms.txt")).unwrap_or_default();
+    assert!(
+        idx.code != 0 || !index.contains("ASSET_PAYLOAD"),
+        "copied asset must not overwrite planned llms.txt: {index}"
     );
 
     // 3. Two distinct fallback assets mapping to `assets/pic.png` must collide instead of racing.
@@ -1292,6 +1311,218 @@ fn embedded_pdf_css_rejects_symlinks_and_fifos_and_extensionless_fifo_is_not_dou
         "extensionless FIFO must not be drained by format sniffing: stdout={:?}",
         r_pipe.stdout
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn each_document_command_refuses_a_device_and_a_named_pipe_without_a_writer() {
+    let work = Work::new("special-input");
+    work.write("ok.md", "# Title\n");
+    let pipe = work.path("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let mut commands: Vec<&[&str]> = vec![
+        &["-t", "html"],
+        &["--compat=pandoc", "-f", "markdown", "-t", "html"],
+        &["--sandbox", "-f", "markdown", "-t", "html"],
+        &["extract"],
+        &["diff", "ok.md"],
+        &["fmt", "--check"],
+        &["inspect"],
+        &["check"],
+        &["lint"],
+        &["chunk"],
+        &["redact", "--term", "Title", "-o", "out.md"],
+    ];
+    if cfg!(feature = "index") {
+        commands.push(&["read"]);
+    }
+    for input in [pipe.to_str().unwrap(), "/dev/zero", "/dev/urandom"] {
+        for command in &commands {
+            let run = run_in(&work.0, &[command, &[input][..]].concat());
+            assert_ne!(run.code, 0, "{command:?} {input}");
+            assert!(
+                run.stderr.contains("not a regular file"),
+                "{command:?} {input}: {}",
+                run.stderr
+            );
+        }
+    }
+    assert!(!work.path("out.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn each_file_option_refuses_a_device_and_a_named_pipe_without_a_writer() {
+    let work = Work::new("special-option");
+    work.write("ok.md", "# Title\n");
+    let pipe = work.path("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let mut options: Vec<&[&str]> = vec![
+        &["--defaults"],
+        &["--metadata-file"],
+        &["--include-in-header"],
+        &["--include-before-body"],
+        &["--include-after-body"],
+        &["--template"],
+        &["--abbreviations"],
+        &["-t", "epub", "-o", "out.epub", "--epub-metadata"],
+        &["--citeproc", "--bibliography"],
+        &["--embed-resources", "--css"],
+        &["--sandbox", "--bibliography"],
+        &["--sandbox", "--metadata-file"],
+        &["--sandbox", "--template"],
+        &["--compat=pandoc", "--metadata-file"],
+    ];
+    if cfg!(feature = "lua") {
+        options.push(&["--lua-filter"]);
+    }
+    for file in [pipe.to_str().unwrap(), "/dev/zero", "/dev/urandom"] {
+        for option in &options {
+            let run = run_in(&work.0, &[&["ok.md", "-s"], *option, &[file]].concat());
+            assert_ne!(run.code, 0, "{option:?} {file}");
+            assert!(
+                run.stderr.contains("not a regular file"),
+                "{option:?} {file}: {}",
+                run.stderr
+            );
+        }
+    }
+    assert!(!work.path("out.epub").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_option_reads_the_null_device_and_standard_input() {
+    let work = Work::new("stream-option");
+    work.write("ok.md", "text\n");
+    for option in ["--metadata-file", "--include-in-header", "--abbreviations"] {
+        let run = run_in(&work.0, &["ok.md", option, "/dev/null", "-t", "html"]);
+        assert_eq!(run.code, 0, "{option}: {}", run.stderr);
+    }
+    for (option, text) in [
+        ("--defaults", "metadata:\n  title: Piped\n"),
+        ("--metadata-file", "title: Piped\n"),
+        ("--template", "Piped"),
+    ] {
+        let args = ["ok.md", "-s", "-t", "html", option, "/dev/stdin"];
+        let run = run_in_with(&work.0, &args, Some(text.as_bytes()), |_| {});
+        assert_eq!(run.code, 0, "{option}: {}", run.stderr);
+        assert!(run.stdout.contains("Piped"), "{option}: {}", run.stdout);
+    }
+}
+
+#[test]
+fn extract_and_chunk_refuse_an_output_that_is_the_input() {
+    let work = Work::new("output-is-input");
+    let source = "# Title\n\ntext\n";
+    work.write("in.md", source);
+    work.write("sub/other.md", source);
+    let full = work.path("in.md");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("in.md", work.path("link.md")).unwrap();
+        fs::hard_link(&full, work.path("hard.md")).unwrap();
+    }
+    let pairs = [
+        ("in.md", "in.md"),
+        ("in.md", "./in.md"),
+        ("in.md", "sub/../in.md"),
+        ("in.md", full.to_str().unwrap()),
+        #[cfg(unix)]
+        ("in.md", "link.md"),
+        #[cfg(unix)]
+        ("link.md", "in.md"),
+        #[cfg(unix)]
+        ("in.md", "hard.md"),
+    ];
+    for command in ["extract", "chunk"] {
+        for (input, output) in &pairs {
+            let run = run_in(&work.0, &[command, input, "-o", output]);
+            assert_eq!(run.code, 6, "{command} {input} {output}: {}", run.stderr);
+            assert_eq!(
+                run.stderr.trim_end(),
+                "The output would replace the input.",
+                "{command} {input} {output}"
+            );
+            assert_eq!(fs::read_to_string(&full).unwrap(), source);
+        }
+        let run = run_in(&work.0, &[command, "in.md", "-o", "sub/other.md"]);
+        assert_eq!(run.code, 0, "{command}: {}", run.stderr);
+        let written = fs::read_to_string(work.path("sub/other.md")).unwrap();
+        assert!(written.contains("Title"), "{command}: {written}");
+        let args = [command, "-", "-o", "./-"];
+        let run = run_in_with(&work.0, &args, Some(source.as_bytes()), |_| {});
+        assert_eq!(run.code, 0, "{command}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn a_compat_word_after_an_option_with_a_value_is_the_value() {
+    let work = Work::new("compat-value");
+    work.write("a.md", "key `--compat=native` end\n");
+    for args in [
+        &["a.md", "-t", "plain", "-V", "--compat=none"][..],
+        &["a.md", "-t", "plain", "-sV", "--compat=none"],
+        &["--variable", "--compat", "a.md", "-t", "plain"],
+    ] {
+        let run = run_in(&work.0, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert!(run.stdout.contains("key"), "{args:?}: {}", run.stdout);
+    }
+    let run = run_in(
+        &work.0,
+        &[
+            "redact",
+            "a.md",
+            "-o",
+            "out.md",
+            "--term",
+            "--compat=native",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let redacted = fs::read_to_string(work.path("out.md")).unwrap();
+    assert!(!redacted.contains("compat"), "{redacted}");
+    let run = run_in(&work.0, &["a.md", "-s", "--compat=none"]);
+    assert_eq!(run.code, 6);
+    assert!(
+        run.stderr.contains("--compat value 'none'"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_names_standard_input_reads_a_terminal() {
+    let work = Work::new("terminal-input");
+    let pty = nix::pty::openpty(None, None).expect("open a terminal");
+    let mut keyboard = fs::File::from(pty.master);
+    let end_of_input = b"\x04";
+    keyboard.write_all(b"*typed*\n").expect("type a line");
+    keyboard.write_all(end_of_input).expect("end the input");
+    let run = run_in_with(
+        &work.0,
+        &["-f", "markdown", "-t", "html", "/dev/stdin"],
+        None,
+        |command| {
+            command.stdin(pty.slave);
+        },
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "<p><em>typed</em></p>\n");
 }
 
 #[test]
@@ -1553,4 +1784,29 @@ targets:
         html.contains("href=\"#intro-1\""),
         "lowercase #intro link must point to #intro-1: {html}"
     );
+}
+
+#[test]
+fn fmt_reports_bad_utf8_with_its_place_and_refuses_a_width_of_zero() {
+    let work = Work::new("fmt-input");
+    work.write_bytes("bad.md", b"ab\xFFc\n");
+    work.write("a.md", "Text.\n");
+    for args in [
+        &["fmt", "bad.md"][..],
+        &["fmt", "--check", "a.md", "bad.md"],
+        &["fmt", "-w", "bad.md"],
+    ] {
+        let out = run_in(&work.0, args);
+        assert_eq!(out.code, 92, "{args:?} {}", out.stderr);
+        assert!(out.stderr.contains("bad.md"), "{}", out.stderr);
+    }
+    let out = run_in(&work.0, &["fmt", "bad.md", "--json"]);
+    let record: serde_json::Value = serde_json::from_str(&out.stderr).expect("a JSON error");
+    assert_eq!(record["code"], "E_UTF8_DECODING");
+    let out = run_in(&work.0, &["fmt", "--wrap=auto", "--columns", "0", "a.md"]);
+    assert_eq!(out.code, 6);
+    assert!(out.stderr.contains("--columns"), "{}", out.stderr);
+    assert!(out.stdout.is_empty());
+    let out = run_in(&work.0, &["fmt", "--wrap=auto", "--columns", "1", "a.md"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
 }

@@ -3,7 +3,8 @@
 //! HTTP.
 //!
 //! Each tool call gets a new [`Context`] with a deadline. With a root, a
-//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root.
+//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root,
+//! which is a [`PinnedRoot`] from the start of the server.
 //! Without a root (sandbox mode), the host has no files and no network.
 
 use std::io;
@@ -13,18 +14,24 @@ use std::time::{Duration, Instant};
 
 use weavon::ast::json::{JsonTape, JsonValue};
 use weavon::memory::MemoryLimit;
+use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
-    LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
+    LOCAL_SERVER_INPUT, NetworkPolicy, PinnedRoot, PolicyHost, PureHost, Reader, formats,
 };
 
-use crate::rpc::{self, Call, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
+use crate::rpc::{
+    self, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
+};
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
 mod document;
 mod edit;
+mod find;
 mod handlers;
+mod lock;
+mod resources;
 mod tools;
 mod transport;
 
@@ -126,21 +133,30 @@ impl McpConfig {
 /// server with the input limit `max_input`.
 fn too_large(what: &str, limit: u64, max_input: u64) -> String {
     if max_input.is_multiple_of(MIB) {
-        format!(
-            "the {what} is larger than {limit} bytes, the limit that --max-input {} sets",
-            max_input / MIB
+        say!(
+            "the {} is larger than {} bytes, the limit that --max-input {} sets",
+            what,
+            &limit.to_string(),
+            &(max_input / MIB).to_string()
         )
     } else {
-        format!("the {what} is larger than {limit} bytes")
+        weavon_ast::join_text!("the ", what, " is larger than ", limit, " bytes")
     }
 }
 
 /// Returns `true` when `input` is Base64 because `from` names a binary
 /// format.
 fn binary_input(a: Args<'_>) -> bool {
-    a.str("from")
-        .and_then(|from| formats::reader_with_mode(from, CompatMode::Native))
-        .is_some_and(|reader| matches!(reader, Reader::Binary(_)))
+    a.str("from").is_some_and(is_binary_format)
+}
+
+fn is_binary_format(format: &str) -> bool {
+    let name = formats::format_spec_with_mode(format, CompatMode::Native).name;
+    is_ods_format(&name)
+        || matches!(
+            formats::reader_with_mode(&name, CompatMode::Native),
+            Some(Reader::Binary(_))
+        )
 }
 
 impl Default for McpConfig {
@@ -163,8 +179,21 @@ impl Default for McpConfig {
 pub struct McpServer {
     config: McpConfig,
     root: Option<String>,
+    pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
+    scan: InjectionScan,
 }
+
+/// Adds source text and injection diagnostics for one input.
+pub type InjectionScan = fn(
+    Vec<u8>,
+    Option<&str>,
+    Option<weavon::FormatId>,
+    &mut weavon::SourceMap,
+    &mut Vec<weavon::Diagnostic>,
+);
+
+pub(crate) use document::scan_injection;
 
 type Fail = (i64, String);
 
@@ -209,11 +238,11 @@ impl ProtocolVersion {
             return None;
         }
         if self >= Self::V2025_06_18 {
-            return Some("protocol version 2025-06-18 has no batches");
+            return Some(cold!("protocol version 2025-06-18 has no batches"));
         }
         root.items()
             .any(|message| message.lookup("method").and_then(|m| m.as_str()) == Some("initialize"))
-            .then_some("an initialize request cannot be in a batch")
+            .then_some(cold!("an initialize request cannot be in a batch"))
     }
 }
 
@@ -244,17 +273,36 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// A root that does not exist.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn new(config: McpConfig) -> io::Result<Self> {
-        let root = match &config.root {
-            Some(root) => Some(std::fs::canonicalize(root)?.to_string_lossy().into_owned()),
-            None => None,
+        Self::with_scan(config, scan_injection)
+    }
+
+    /// Makes a server that calls `scan` to check for prompt injection.
+    ///
+    /// # Errors
+    ///
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
+    pub fn with_scan(config: McpConfig, scan: InjectionScan) -> io::Result<Self> {
+        let Some(root) = &config.root else {
+            return Ok(Self::with_root(config, None, scan));
         };
-        Ok(McpServer {
+        let root = PinnedRoot::new(root)?;
+        Ok(Self::with_root(config, Some(root), scan))
+    }
+
+    fn with_root(config: McpConfig, pinned_root: Option<PinnedRoot>, scan: InjectionScan) -> Self {
+        let root = pinned_root.as_ref();
+        let root = root.map(|root| root.path().to_string_lossy().into_owned());
+        McpServer {
             config,
             root,
+            pinned_root,
             children: AtomicUsize::new(0),
-        })
+            scan,
+        }
     }
 
     /// Returns the settings.
@@ -267,27 +315,44 @@ impl McpServer {
     /// time limit, [`McpConfig::timeout`]. This call keeps no session, so a
     /// tool call gets the results of protocol version `2025-03-26`.
     pub fn handle(&self, bytes: &[u8]) -> Option<String> {
-        match self.respond(rpc::parse(bytes), bytes.len(), ProtocolVersion::ASSUMED) {
+        match self.respond(
+            rpc::parse(bytes),
+            bytes.len(),
+            Some(ProtocolVersion::ASSUMED),
+        ) {
             Ok(response) => response.json,
             Err(refusal) => Some(refusal),
         }
     }
 
+    /// Handles one message of a session. `session` is the negotiated
+    /// protocol version, or `None` before an `initialize` request.
     fn respond(
         &self,
         parsed: Result<JsonTape<'_>, String>,
         message_len: usize,
-        version: ProtocolVersion,
+        session: Option<ProtocolVersion>,
     ) -> Result<Response, String> {
-        if let Ok(tape) = &parsed
-            && let Some(message) = version.refusal(tape.root())
-        {
-            return Err(rpc::error("null", rpc::INVALID_REQUEST, message));
+        let version = session.unwrap_or(ProtocolVersion::ASSUMED);
+        if let Ok(tape) = &parsed {
+            let root = tape.root();
+            let refusal = if repeats_a_key(root) {
+                Some("a JSON object repeats a key")
+            } else {
+                version.refusal(root)
+            };
+            if let Some(message) = refusal {
+                return Err(rpc::error("null", INVALID_REQUEST, message));
+            }
         }
         let deadline = Instant::now().checked_add(self.config.timeout);
         let mut negotiated = None;
         let max_response = self.config.max_response();
         let json = rpc::dispatch_parsed(parsed, deadline, max_response, &mut |call| {
+            if call.id.is_some_and(|id| !request_id(id)) {
+                let message = "an MCP request id is a string or an integer";
+                return Some(rpc::error("null", INVALID_REQUEST, message));
+            }
             let result = match call.method {
                 "initialize" => {
                     let requested = call.param("protocolVersion").and_then(|v| v.as_str());
@@ -295,11 +360,22 @@ impl McpServer {
                     if call.id.is_some() {
                         negotiated = Some(offered);
                     }
-                    Ok(initialize(offered))
+                    Ok(self.initialize(offered))
                 }
                 "ping" => Ok("{}".to_owned()),
                 "tools/list" => Ok(tools::list(version)),
-                "tools/call" => self.tools_call(call, deadline, message_len, version),
+                "tools/call" | "resources/list" | "resources/templates/list" | "resources/read" => {
+                    match session {
+                        None => Err((
+                            INVALID_REQUEST,
+                            weavon_data::concat2("send initialize before ", call.method),
+                        )),
+                        Some(version) if call.method == "tools/call" => {
+                            self.tools_call(call.params, deadline, message_len, version)
+                        }
+                        Some(_) => self.resources(call, deadline),
+                    }
+                }
                 method => Err((
                     METHOD_NOT_FOUND,
                     weavon_data::concat2("unknown method ", method),
@@ -315,14 +391,25 @@ impl McpServer {
         Ok(Response { json, negotiated })
     }
 
+    fn initialize(&self, version: ProtocolVersion) -> String {
+        let resources = match self.root {
+            Some(_) => cold!(r#","resources":{"subscribe":false,"listChanged":false}"#),
+            None => "",
+        };
+        say!(
+            r#"{"protocolVersion":"{}","capabilities":{"tools":{"listChanged":false}{}},"serverInfo":{"name":"weavon","version":"{}"},"instructions":{}}"#,
+            version.as_str(),
+            resources,
+            weavon::WEAVON_VERSION,
+            &q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
+        )
+    }
+
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
-        let mut context = match &self.root {
-            None => Context::pure(),
+        let mut context = match &self.pinned_root {
+            None => Context::new(PureHost::sandboxed().boxed()),
             Some(root) => {
-                let mut policy = CapabilityPolicy::deny_all().allow_read_root(root.as_str());
-                if self.config.allow_write && tool.writes() {
-                    policy = policy.allow_write_root(root.as_str());
-                }
+                let mut policy = CapabilityPolicy::deny_all();
                 let mut network = NetworkPolicy::Disabled;
                 if self.config.allow_network && tool.open_world() {
                     network = NetworkPolicy::Enabled;
@@ -330,11 +417,17 @@ impl McpServer {
                         policy = policy.allow_network_host(*host);
                     }
                 }
-                let host = PolicyHost::new(ConfiguredNativeHost::new(network), policy);
+                let mut host = PolicyHost::new(ConfiguredNativeHost::new(network), policy)
+                    .allow_pinned_read_root(root);
+                if self.config.allow_write && tool.writes() {
+                    host = host.allow_pinned_write_root(root);
+                }
                 Context::new(Box::new(host))
             }
         };
         context.set_compat_mode(CompatMode::Native);
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").ok();
+        context.set_source_date_epoch(epoch.and_then(|value| value.trim().parse().ok()));
         context.set_conversion_limits(ConversionLimits::local_server(self.config.max_input));
         context.set_deadline(deadline);
         context
@@ -342,15 +435,15 @@ impl McpServer {
 
     fn tools_call(
         &self,
-        call: Call<'_>,
+        params: Option<JsonValue<'_>>,
         deadline: Option<Instant>,
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
         match &self.config.isolation {
-            Isolation::InProcess => self.call_tool(call.params, deadline, version),
+            Isolation::InProcess => self.call_tool(params, deadline, version),
             Isolation::Children(program) => {
-                self.call_in_child(program, call.params, deadline, message_len, version)
+                self.call_in_child(program, params, deadline, message_len, version)
             }
         }
     }
@@ -378,13 +471,20 @@ impl McpServer {
     }
 }
 
-fn initialize(version: ProtocolVersion) -> String {
-    format!(
-        r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
-        version.as_str(),
-        weavon::WEAVON_VERSION,
-        q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
-    )
+/// MCP permits a string or an integer as a request id.
+fn request_id(id: JsonValue<'_>) -> bool {
+    id.is_string()
+        || id
+            .as_number_str()
+            .is_some_and(|number| number.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+}
+
+fn repeats_a_key(value: JsonValue<'_>) -> bool {
+    let mut keys = std::collections::HashSet::new();
+    value.items().any(repeats_a_key)
+        || value
+            .entries()
+            .any(|(key, item)| !keys.insert(key) || repeats_a_key(item))
 }
 
 #[cfg(test)]
@@ -404,7 +504,7 @@ fn session(
     let init = serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": version}});
     let input: String = std::iter::once(&init)
         .chain(requests)
-        .map(|message| format!("{message}\n"))
+        .map(|message| weavon_ast::join_text!(message, "\n"))
         .collect();
     let mut out = Vec::new();
     serve_stream(server, &mut input.as_bytes(), &mut out).unwrap();
@@ -424,7 +524,12 @@ fn tool_call(tool: &str, arguments: serde_json::Value) -> serde_json::Value {
 
 #[cfg(test)]
 fn temp_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("weavon-mcp-{name}-{}", std::process::id()));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "weavon-mcp-{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     root
@@ -472,6 +577,38 @@ mod tests {
             assert_eq!(offered(params), "2025-06-18", "{params}");
         }
         assert_eq!(PROTOCOL_VERSION, "2025-06-18");
+    }
+
+    #[test]
+    fn deterministic_mcp_conversion_inherits_the_process_epoch() {
+        const CHILD: &str = "WEAVON_MCP_EPOCH_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("deterministic_mcp_conversion_inherits_the_process_epoch")
+                .env(CHILD, "1")
+                .env("SOURCE_DATE_EPOCH", " 1700000000 ")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let mut context = server.context(None, tools::find("convert").unwrap());
+        assert_eq!(context.source_date_epoch(), Some(1_700_000_000));
+        assert_eq!(
+            context.host().environment_variable("SOURCE_DATE_EPOCH"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_server_with_no_root_gives_each_tool_a_sandbox() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        assert!(server.root.is_none());
+        for name in ["convert", "edit", "extract", "lint"] {
+            let tool = tools::find(name).unwrap();
+            assert!(server.context(None, tool).is_sandboxed(), "{name}");
+        }
     }
 
     #[test]
@@ -579,10 +716,103 @@ mod tests {
             "{reply}"
         );
         assert!(server.handle(b"[]").unwrap().contains("-32600"));
-        let null_id = server
-            .handle(br#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
-            .unwrap();
-        assert_eq!(null_id, r#"{"jsonrpc":"2.0","id":null,"result":{}}"#);
+    }
+
+    fn invalid_request(message: &str) -> Value {
+        json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": message}})
+    }
+
+    fn reply(server: &McpServer, message: &[u8]) -> Value {
+        serde_json::from_str(&server.handle(message).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_request_id_is_a_string_or_an_integer() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let ping = |id: &str| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping"}}"#);
+        for id in [r#""a""#, "7", "-3", "123456789012345678901234567890"] {
+            let pong = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#);
+            assert_eq!(server.handle(ping(id).as_bytes()).unwrap(), pong);
+        }
+        for id in ["null", "1.5", "1e2"] {
+            assert_eq!(
+                reply(&server, ping(id).as_bytes()),
+                invalid_request("an MCP request id is a string or an integer"),
+                "{id}"
+            );
+        }
+        assert!(
+            server
+                .handle(br#"{"jsonrpc":"2.0","method":"ping"}"#)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_stream_refuses_tools_call_before_initialize() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let fmt = tool_call("fmt", json!({"input": "# A"}));
+        let ping = json!({"jsonrpc": "2.0", "id": 2, "method": "ping"});
+        let init = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}});
+        let input: String = [&fmt, &ping, &init, &fmt]
+            .iter()
+            .map(|message| weavon_ast::join_text!(message, "\n"))
+            .collect();
+        let mut out = Vec::new();
+        serve_stream(&server, &mut input.as_bytes(), &mut out).unwrap();
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            replies[0],
+            json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "send initialize before tools/call"}})
+        );
+        assert_eq!(replies[1]["result"], json!({}));
+        assert_eq!(replies[3]["result"]["content"][0]["text"], "# A\n");
+    }
+
+    #[test]
+    fn a_message_that_repeats_a_key_is_refused() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        for message in [
+            r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fmt","arguments":{"input":"# A","input":"# B"}}}"##,
+            r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}"#,
+            r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"ping","params":{"a":[{"b":1,"b":2}]}}]"#,
+        ] {
+            assert_eq!(
+                reply(&server, message.as_bytes()),
+                invalid_request("a JSON object repeats a key"),
+                "{message}"
+            );
+        }
+        let once = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fmt","arguments":{"input":"# A"}}}"##;
+        assert_eq!(reply(&server, once.as_bytes())["result"]["isError"], false);
+    }
+
+    #[test]
+    fn a_bad_string_gets_a_parse_error_without_haskell_text() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        for message in [
+            &br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"\ud83d"}}"#[..],
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"\q"}}"#,
+        ] {
+            assert_eq!(
+                reply(&server, message),
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "a JSON string has a bad escape"}})
+            );
+        }
+        let bytes = reply(
+            &server,
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"\xff\"}",
+        );
+        assert_eq!(bytes["error"]["code"], -32700);
+        let message = bytes["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("utf-8") && !message.contains("Data.Text"),
+            "{message}"
+        );
     }
 
     #[test]

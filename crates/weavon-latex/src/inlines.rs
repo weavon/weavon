@@ -1,42 +1,42 @@
 //! Inline elements.
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target,
 };
-use weavon_core::{CiteMethod, Diagnostic, FormatId, LogMessage, MediaItem, Result, WrapOption};
-use weavon_layout::Tape;
+use weavon_core::{CiteMethod, Diagnostic, FormatId, LogMessage, MediaItem, WrapOption};
 use weavon_vector::SvgLimits;
 
-use crate::LatexWriter;
 use crate::escape::{StringContext, escape_code_cow, escape_url_cow, to_label_cow};
 use crate::highlight::{HighlightOutcome, highlight_escape};
 use crate::shared::{Dimension, Direction, dimension, inlines_any, show_fl};
+use crate::{LatexWriter, Result};
 use weavon_core::shared::percent_decode;
 
 mod citations;
 mod emphasis;
+mod locator;
 mod media;
 
-use citations::{SuffixPiece, is_space};
-use emphasis::without_emphasis;
+pub(crate) use emphasis::SplitEmphasis;
+use emphasis::split_emphasis;
+pub(crate) use locator::LocatorLabels;
 
 const NBSP: char = '\u{a0}';
 
 impl LatexWriter<'_> {
     /// Renders a list of inlines directly into `self.out`.
     pub(crate) fn write_inlines(&mut self, inlines: &[Inline]) -> Result<()> {
-        if !self.box_lines || !inlines.iter().any(|i| matches!(i, Inline::LineBreak)) {
-            return self.write_inline_slice_unboxed(inlines);
-        }
-        self.write_inline_seq_boxed(inlines.iter())
-    }
-
-    fn write_inline_slice_unboxed(&mut self, inlines: &[Inline]) -> Result<()> {
         let len = inlines.len();
         let mut i = 0;
-        while i < len && matches!(inlines[i], Inline::LineBreak) {
+        // `\\` at the start of a paragraph is an error in LaTeX.
+        while let Some(inline) = inlines.get(i) {
+            if !matches!(inline, Inline::LineBreak) {
+                break;
+            }
             self.out.text("\\hfill\\break\n");
             self.empty_line = false;
             i += 1;
@@ -49,17 +49,13 @@ impl LatexWriter<'_> {
         let fast_cfg = weavon_latex_core::FastLatexConfig {
             wraps,
             smart: self.smart,
-            can_nest: self.depth + 2 < self.max_depth && !self.skip_invalid,
+            can_nest: self.depth + 2 < self.max_depth,
             plain_code_ok: self.depth + 1 < self.max_depth
-                && !self.skip_invalid
                 && !self.in_soul
                 && !self.in_caption
                 && !self.options.listings,
-            plain_math_ok: self.depth + 1 < self.max_depth && !self.skip_invalid && !self.in_soul,
-            plain_link_ok: self.depth + 2 < self.max_depth
-                && !self.skip_invalid
-                && !self.in_soul
-                && !self.links_as_groups,
+            plain_math_ok: self.depth + 1 < self.max_depth && !self.in_soul,
+            plain_link_ok: self.depth + 2 < self.max_depth && !self.in_soul && !self.links_as_spans,
         };
         while i < len {
             // Register-local fast path for contiguous words, escaped text, spaces,
@@ -94,9 +90,6 @@ impl LatexWriter<'_> {
                 if res.saw_non_empty {
                     self.empty_line = false;
                 }
-                if res.saw_code {
-                    self.saw_code = true;
-                }
                 if res.saw_url {
                     self.usage.url = true;
                 }
@@ -107,7 +100,7 @@ impl LatexWriter<'_> {
                     continue;
                 }
             }
-            let inline = &inlines[i];
+            let inline = inlines.at(i);
             if (matches!(previous, Some(Inline::Quoted(..)))
                 || matches!(inline, Inline::Quoted(..)))
                 && quote_meets_quote(previous, inline)
@@ -171,42 +164,9 @@ impl LatexWriter<'_> {
 
     /// Renders a sequence of inlines, for example the lines of a line block
     /// with line breaks between them.
-    pub(crate) fn write_inline_seq<'i>(
+    pub(crate) fn write_inline_seq(
         &mut self,
-        inlines: impl Iterator<Item = &'i Inline>,
-    ) -> Result<()> {
-        if !self.box_lines {
-            return self.write_inline_seq_unboxed(inlines);
-        }
-        self.write_inline_seq_boxed(inlines)
-    }
-
-    fn write_inline_seq_boxed<'i>(
-        &mut self,
-        inlines: impl Iterator<Item = &'i Inline>,
-    ) -> Result<()> {
-        let mut items: Vec<&Inline> = inlines.collect();
-        // A line break at the end of a boxed cell gives no line.
-        while matches!(items.last(), Some(Inline::LineBreak)) {
-            items.pop();
-        }
-        if items.iter().any(|i| matches!(i, Inline::LineBreak)) {
-            // A cell of a column with no width cannot break lines: each line is a box.
-            self.out.text("\\vtop{");
-            for line in items.split(|i| matches!(i, Inline::LineBreak)) {
-                self.out.text("\\hbox{\\strut ");
-                self.write_inline_seq_unboxed(line.iter().copied())?;
-                self.out.text("}");
-            }
-            self.out.text("}");
-            return Ok(());
-        }
-        self.write_inline_seq_unboxed(items.into_iter())
-    }
-
-    fn write_inline_seq_unboxed<'i>(
-        &mut self,
-        inlines: impl Iterator<Item = &'i Inline>,
+        inlines: &mut dyn Iterator<Item = &Inline>,
     ) -> Result<()> {
         let mut rest = inlines.peekable();
         // `\\` at the start of a paragraph is an error in LaTeX.
@@ -248,35 +208,14 @@ impl LatexWriter<'_> {
         Ok(())
     }
 
-    fn write_inline(&mut self, inline: &Inline) -> Result<()> {
+    pub(crate) fn write_inline(&mut self, inline: &Inline) -> Result<()> {
         if self.skip_notes && matches!(inline, Inline::Note(_)) {
+            // The note stays as empty text, so the line does not start empty.
+            self.empty_line = false;
             return Ok(());
         }
-        if is_invalid_in_bookmark(inline) {
-            self.saw_invalid = true;
-            if self.skip_invalid {
-                return Ok(());
-            }
-        }
-        if matches!(inline, Inline::Note(_)) {
-            self.saw_note = true;
-        }
         self.enter()?;
-        let outer_saw_invalid = std::mem::replace(&mut self.saw_invalid, false);
-        let result = if self.skip_invalid {
-            self.out.begin();
-            let res = self.write_inline_inner(inline);
-            let tape = self.out.end();
-            if res.is_ok() && !self.saw_invalid {
-                self.emit(tape);
-            } else {
-                self.out.recycle(tape);
-            }
-            res
-        } else {
-            self.write_inline_inner(inline)
-        };
-        self.saw_invalid |= outer_saw_invalid;
+        let result = self.write_inline_inner(inline);
         self.leave();
         result
     }
@@ -297,6 +236,7 @@ impl LatexWriter<'_> {
             | Inline::SmallCaps(_)
             | Inline::Span(..)
             | Inline::Link(..)
+            | Inline::Image(..)
             | Inline::Quoted(..)
             | Inline::Cite(..) => true,
             Inline::RawInline(b) => {
@@ -336,7 +276,6 @@ impl LatexWriter<'_> {
             }
             Inline::Code(b) => {
                 let (attr, code) = &**b;
-                self.saw_code = true;
                 if self.in_soul {
                     self.out.text("\\mbox{");
                     self.write_code(attr, code);
@@ -361,24 +300,22 @@ impl LatexWriter<'_> {
             }
             Inline::Math(kind, math) => {
                 self.usage.cancel |= uses_cancel(math);
-                if *kind == MathType::DisplayMath && has_display_environment(math) {
-                    self.out.text(math);
+                if has_display_environment(math) {
+                    self.out.cr();
+                    self.out.text(math.trim());
+                    self.out.cr();
                     return Ok(());
                 }
-                let math = handle_math_comment(math);
-                match kind {
-                    MathType::InlineMath if self.in_soul => {
-                        self.out.text_parts(&["$", &math, "$"]);
-                    }
-                    MathType::DisplayMath if self.in_soul => {
-                        self.out.text_parts(&["$$", &math, "$$"]);
-                    }
-                    MathType::InlineMath => self.out.text_parts(&["\\(", &math, "\\)"]),
-                    MathType::DisplayMath if self.in_cell => {
-                        self.out.text_parts(&["\\(", &math, "\\)"]);
-                    }
-                    MathType::DisplayMath => self.out.text_parts(&["\\[", &math, "\\]"]),
-                }
+                // A comment hides the rest of its line, also the delimiter.
+                let end = if ends_in_comment(math) { "\n" } else { "" };
+                let (open, close) =
+                    match (*kind == MathType::InlineMath || self.in_cell, self.in_soul) {
+                        (true, true) => ("$", "$"),
+                        (false, true) => ("$$", "$$"),
+                        (true, false) => ("\\(", "\\)"),
+                        (false, false) => ("\\[", "\\]"),
+                    };
+                self.out.text_parts(&[open, math, end, close]);
             }
             Inline::RawInline(b) => {
                 let (format, text) = &**b;
@@ -392,21 +329,13 @@ impl LatexWriter<'_> {
                         )));
                 }
             }
-            Inline::Link(b) if self.links_as_groups => {
-                let (_, inlines, _) = &**b;
-                self.out.text("{");
-                self.write_inlines(inlines)?;
-                self.out.text("}");
+            Inline::Link(b) if self.links_as_spans => {
+                let (attr, inlines, _) = &**b;
+                self.write_span(attr, inlines)?;
             }
             Inline::Link(b) => {
                 let (attr, inlines, target) = &**b;
-                if self.in_soul && !target.url.starts_with('#') {
-                    self.out.text("\\mbox{");
-                    self.write_link(attr, inlines, target)?;
-                    self.out.text("}");
-                } else {
-                    self.write_link(attr, inlines, target)?;
-                }
+                self.write_link(attr, inlines, target)?;
             }
             Inline::Image(b) => {
                 let (attr, inlines, target) = &**b;
@@ -457,19 +386,24 @@ impl LatexWriter<'_> {
     }
 
     fn write_code(&mut self, attr: &Attr, code: &str) {
-        let protect = if self.in_caption { "\\protect" } else { "" };
-        // `\lstinline` cannot be in a moving argument, so a heading and a
-        // term get `\texttt`.
-        if self.options.listings && !self.in_heading && !self.in_term {
-            self.usage.verbatim_in_note |= self.in_note;
+        let protect = if self.in_caption && !self.in_soul {
+            "\\protect"
+        } else {
+            ""
+        };
+        // Verbatim code cannot be in the argument of a command, so a heading
+        // and a term get `\texttt`.
+        let verbatim = !self.in_heading && !self.in_term;
+        if self.options.listings && verbatim {
+            self.usage.verbatim_in_note |= self.verbatim_note;
             let inline = listings_inline(attr, code);
             self.out.text_parts(&[protect, &inline]);
             return;
         }
-        let highlight = if self.in_heading {
-            None
-        } else {
+        let highlight = if verbatim && self.options.highlight_style.is_some() {
             self.highlight_into(attr, code, true)
+        } else {
+            None
         };
         if highlight == Some(HighlightOutcome::Written) {
             self.usage.highlighting = true;
@@ -478,7 +412,7 @@ impl LatexWriter<'_> {
         }
         if highlight.is_none()
             && self.options.highlight_style.is_some()
-            && !self.in_heading
+            && verbatim
             && (attr
                 .classes
                 .iter()
@@ -501,7 +435,18 @@ impl LatexWriter<'_> {
     }
 
     fn write_link(&mut self, attr: &Attr, inlines: &[Inline], target: &Target) -> Result<()> {
-        self.write_inline_anchor(&attr.id);
+        if attr.id.is_empty() {
+            return self.write_link_target(inlines, target);
+        }
+        // The text comes before the anchor, so a heading in a note of the
+        // text ends the heading state first.
+        let link = self.record(|w| w.write_link_target(inlines, target))?;
+        self.write_anchor(&attr.id);
+        self.emit(link);
+        Ok(())
+    }
+
+    fn write_link_target(&mut self, inlines: &[Inline], target: &Target) -> Result<()> {
         let url = &target.url;
         if let Some(identifier) = url.strip_prefix('#') {
             let label = to_label_cow(identifier);
@@ -515,6 +460,9 @@ impl LatexWriter<'_> {
             self.write_inlines(inlines)?;
             self.out.text("}");
         } else {
+            if self.in_soul {
+                self.out.text("\\mbox{");
+            }
             let source = escape_url_cow(url);
             let uri_matches = |a: &str, b: &str| {
                 if !a.contains('%') && !b.contains('%') {
@@ -544,11 +492,14 @@ impl LatexWriter<'_> {
                     self.out.text("}");
                 }
             }
+            if self.in_soul {
+                self.out.text("}");
+            }
         }
         Ok(())
     }
 
-    pub(crate) fn write_inline_anchor(&mut self, identifier: &str) {
+    pub(crate) fn write_anchor(&mut self, identifier: &str) {
         if identifier.is_empty() {
             return;
         }
@@ -556,6 +507,9 @@ impl LatexWriter<'_> {
         if self.in_heading {
             self.out
                 .text_parts(&["\\protect\\hypertarget{", &label, "}{}"]);
+        } else if label.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+            self.out
+                .ascii_parts(&["\\protect\\phantomsection\\label{", &label, "}"]);
         } else {
             self.out
                 .text_parts(&["\\protect\\phantomsection\\label{", &label, "}"]);
@@ -563,36 +517,25 @@ impl LatexWriter<'_> {
     }
 
     fn write_note(&mut self, blocks: &[Block]) -> Result<()> {
-        if self.repeated_head {
-            self.out.text("{}");
-            return Ok(());
-        }
         let nested = self.in_note;
         self.in_note = true;
-        let outer_notes = if nested || self.in_minipage {
-            None
-        } else {
-            Some(std::mem::take(&mut self.table_notes))
-        };
+        self.verbatim_note = true;
         if self.in_minipage || nested {
-            let saved_notes = std::mem::take(&mut self.table_notes);
+            let queued_before = self.pending_notes.len();
             let tape = self.record(|w| {
                 w.out.open_nest(2);
                 let res = w.write_blocks(blocks);
                 w.out.close();
+                w.end_note_code(blocks);
                 res
             });
             self.in_note = nested;
-            let nested_notes = std::mem::replace(&mut self.table_notes, saved_notes);
-            if let Some(outer) = outer_notes {
-                self.table_notes = outer;
-            }
             let tape = tape?;
             self.next_note_id += 1;
             let id = self.next_note_id;
             self.usage.deferred_notes = true;
-            self.table_notes.push((id, tape));
-            self.table_notes.extend(nested_notes);
+            let place = queued_before.min(self.pending_notes.len());
+            self.pending_notes.insert(place, (id, tape));
             self.out.text(&format!("\\pandocfootnotemark{{{id}}}"));
             return Ok(());
         }
@@ -607,15 +550,20 @@ impl LatexWriter<'_> {
         self.out.open_nest(2);
         let result = self.write_blocks(blocks);
         self.out.close();
+        self.end_note_code(blocks);
         self.in_note = nested;
-        let inner_notes = match outer_notes {
-            Some(outer) => std::mem::replace(&mut self.table_notes, outer),
-            None => Vec::new(),
-        };
         result?;
-        self.block_notes.extend(inner_notes);
         self.out.text("}");
         Ok(())
+    }
+
+    /// Ends the text of a note. Code at its end needs a line end before the
+    /// brace, and the code after a note in a note gets `verbatim` again.
+    fn end_note_code(&mut self, blocks: &[Block]) {
+        self.verbatim_note = false;
+        if matches!(blocks.last(), Some(Block::CodeBlock(_))) {
+            self.out.cr();
+        }
     }
 
     fn write_span(&mut self, attr: &Attr, inlines: &[Inline]) -> Result<()> {
@@ -632,7 +580,7 @@ impl LatexWriter<'_> {
                 return Ok(());
             }
         }
-        let mut commands: Vec<String> = Vec::new();
+        let mut commands: Vec<Cow<'static, str>> = Vec::new();
         if attr.has_class("csl-no-emph") {
             commands.push("textup".into());
         }
@@ -644,15 +592,17 @@ impl LatexWriter<'_> {
             Some("ltr") => commands.push("LR".into()),
             _ => {}
         }
-        let soul = attr.has_class("mark") && !attr.has_class("underline") && attr.id.is_empty();
+        let soul = attr.id.is_empty()
+            && attr.attributes.is_empty()
+            && matches!(attr.classes.as_slice(), [class] if class == "mark");
         if soul {
             self.usage.strikeout = true;
             commands.push("hl".into());
         }
         if let Some(name) = attr.get("lang").and_then(crate::lang::babel_name) {
-            commands.push(format!("foreignlanguage{{{name}}}"));
+            commands.push(format!("foreignlanguage{{{name}}}").into());
         }
-        self.write_inline_anchor(&attr.id);
+        self.write_anchor(&attr.id);
         if commands.is_empty() {
             self.out.text("{");
         } else {
@@ -712,36 +662,44 @@ fn quote_meets_quote(previous: Option<&Inline>, current: &Inline) -> bool {
     ends_with_quote && starts_with_quote && one_quoted
 }
 
-/// The index of the first piece at or after `from` that is not a space.
-fn after_spaces(items: &[SuffixPiece<'_>], from: usize) -> usize {
-    let rest = items.get(from..).unwrap_or_default();
-    from + rest.iter().take_while(|piece| is_space(piece)).count()
-}
-
-/// Returns `true` when inlines hold code, down to `depth` levels.
-fn contains_code(inlines: &[Inline], depth: usize) -> bool {
-    inlines_any(
-        inlines,
-        depth,
-        &|inline| matches!(inline, Inline::Code(..)),
-        &|block| matches!(block, Block::CodeBlock(..)),
-    )
-}
-
 /// `true` for a note that is not one paragraph.
 fn is_complex_note(blocks: &[Block]) -> bool {
-    !matches!(blocks, [] | [Block::Plain(_) | Block::Para(_)])
+    !matches!(blocks, [Block::Plain(_) | Block::Para(_)])
 }
 
-/// Notes, images and spans with an identifier cannot be in a PDF bookmark.
-pub(crate) fn is_invalid_in_bookmark(inline: &Inline) -> bool {
-    match inline {
-        Inline::Note(_) | Inline::Image(..) => true,
-        Inline::Span(b) => {
-            let (attr, _) = &**b;
-            !attr.id.is_empty()
+impl LatexWriter<'_> {
+    /// Notes, images and spans with an identifier cannot be in a PDF bookmark.
+    fn holds_invalid_in_bookmark(&self, inline: &Inline) -> bool {
+        inlines_any(
+            std::slice::from_ref(inline),
+            self.max_depth,
+            &|inline| match inline {
+                Inline::Note(_) | Inline::Image(..) => true,
+                Inline::Span(b) => !b.0.id.is_empty(),
+                _ => false,
+            },
+            &|_| false,
+        )
+    }
+
+    /// The inlines of a heading that a PDF bookmark can show, or `None` when
+    /// the bookmark can show each inline.
+    pub(crate) fn bookmark_inlines(&self, inlines: &[Inline]) -> Option<Vec<Inline>> {
+        if !inlines.iter().any(|i| self.holds_invalid_in_bookmark(i)) {
+            return None;
         }
-        _ => false,
+        let mut kept = Vec::new();
+        for inline in inlines {
+            if !self.holds_invalid_in_bookmark(inline) {
+                kept.push(inline.clone());
+            } else if !self.beamer
+                && let Some(mut parts) = split_emphasis(inline, self.max_depth)
+            {
+                parts.retain(|part| !self.holds_invalid_in_bookmark(part));
+                kept.append(&mut parts);
+            }
+        }
+        Some(kept)
     }
 }
 
@@ -749,10 +707,10 @@ pub(crate) fn is_invalid_in_bookmark(inline: &Inline) -> bool {
 /// `\\bcancel` or `\\xcancel` (not `\\cancelto`).
 fn uses_cancel(math: &str) -> bool {
     math.split('\\').skip(1).any(|rest| {
-        let name_end = rest
-            .find(|c: char| !c.is_ascii_alphabetic())
-            .unwrap_or(rest.len());
-        matches!(&rest[..name_end], "cancel" | "bcancel" | "xcancel")
+        rest.strip_prefix(['b', 'x'])
+            .unwrap_or(rest)
+            .strip_prefix("cancel")
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()))
     })
 }
 
@@ -788,23 +746,13 @@ fn has_display_environment(math: &str) -> bool {
     )
 }
 
-/// Math that ends in a comment needs a newline before the closing delimiter.
-fn handle_math_comment(math: &str) -> String {
+fn ends_in_comment(math: &str) -> bool {
     let last_line = math.rsplit('\n').next().unwrap_or(math);
-    let mut previous = ' ';
-    let mut comment = false;
-    for c in last_line.chars() {
-        if c == '%' && previous != '\\' {
-            comment = true;
-            break;
-        }
-        previous = c;
-    }
-    if comment {
-        format!("{math}\n")
-    } else {
-        math.to_owned()
-    }
+    last_line
+        .split('%')
+        .rev()
+        .skip(1)
+        .any(|before| !before.ends_with('\\'))
 }
 
 fn listings_inline(attr: &Attr, code: &str) -> String {
@@ -820,16 +768,17 @@ fn listings_inline(attr: &Attr, code: &str) -> String {
         escaped.push(c);
     }
     let options: Vec<_> = crate::blocks::listings_language(attr)
-        .map(|language| format!("language={language}"))
+        .map(|language| weavon_ast::join_text!("language=", language))
         .into_iter()
         .chain(
-            crate::blocks::listings_attributes(attr).map(|(key, value)| format!("{key}={value}")),
+            crate::blocks::listings_attributes(attr)
+                .map(|(key, value)| weavon_ast::join_text!(key, "=", value)),
         )
         .collect();
     let options = if options.is_empty() {
         String::new()
     } else {
-        format!("[{}]", options.join(", "))
+        weavon_ast::join_text!("[", options.join(", "), "]")
     };
     format!("\\passthrough{{\\lstinline{options}{delimiter}{escaped}{delimiter}}}")
 }
@@ -842,8 +791,9 @@ mod tests {
 
     #[test]
     fn math_comments_get_a_newline() {
-        assert_eq!(handle_math_comment("x % c"), "x % c\n");
-        assert_eq!(handle_math_comment("x \\% c"), "x \\% c");
-        assert_eq!(handle_math_comment("a % b\nc"), "a % b\nc");
+        assert!(ends_in_comment("x % c"));
+        assert!(ends_in_comment("x \\%% c"));
+        assert!(!ends_in_comment("x \\% c"));
+        assert!(!ends_in_comment("a % b\nc"));
     }
 }

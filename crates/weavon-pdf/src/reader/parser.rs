@@ -1,15 +1,15 @@
-//! The PDF object syntax: the lexer and the object parser.
-//!
-//! The lexer turns bytes into tokens. The parser turns tokens into
-//! [`Object`] values. The parser limits the nesting depth of arrays and
-//! dictionaries, so hostile input cannot overflow the stack.
+//! Shared reader values and PDF diagnostics.
 
 use std::ops::Range;
 use std::rc::Rc;
 
+use weavon_ast::SortCold as _;
 use weavon_core::Error;
+use weavon_cos::read::{ReadFault, Value};
+use weavon_cos::{Name, ObjRef, PdfString, StringForm};
+pub(crate) use weavon_cos::{is_delimiter, is_whitespace as is_white};
 
-use crate::{BoxError, PdfResult as Result};
+use crate::BoxError;
 
 /// A PDF dictionary. The keys are names without the leading slash, kept sorted.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,19 +20,36 @@ impl Dict {
         Self(Vec::new())
     }
 
+    fn index_of(&self, key: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(k, _)| k.as_str().cmp(key))
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Object> {
-        let idx = self.0.binary_search_by(|(k, _)| k.as_str().cmp(key)).ok()?;
+        let idx = self.index_of(key).ok()?;
         self.0.get(idx).map(|(_, v)| v)
     }
 
+    #[inline(never)]
+    pub(crate) fn get_name(&self, key: &str) -> Option<&str> {
+        self.get(key)?.as_name()
+    }
+
+    #[inline(never)]
+    pub(crate) fn get_i64(&self, key: &str) -> Option<i64> {
+        self.get(key)?.as_i64()
+    }
+
+    #[inline(never)]
+    pub(crate) fn get_f64(&self, key: &str) -> Option<f64> {
+        self.get(key)?.as_f64()
+    }
+
     pub(crate) fn contains_key(&self, key: &str) -> bool {
-        self.0
-            .binary_search_by(|(k, _)| k.as_str().cmp(key))
-            .is_ok()
+        self.get(key).is_some()
     }
 
     pub(crate) fn insert(&mut self, key: String, value: Object) -> Option<Object> {
-        match self.0.binary_search_by(|(k, _)| k.as_str().cmp(&key)) {
+        match self.index_of(&key) {
             Ok(idx) => Some(std::mem::replace(&mut self.0[idx].1, value)),
             Err(idx) => {
                 self.0.insert(idx, (key, value));
@@ -42,8 +59,8 @@ impl Dict {
     }
 
     pub(crate) fn insert_if_absent(&mut self, key: String, value: Object) {
-        if !self.contains_key(&key) {
-            self.insert(key, value);
+        if let Err(idx) = self.index_of(&key) {
+            self.0.insert(idx, (key, value));
         }
     }
 
@@ -61,6 +78,10 @@ impl Dict {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -86,11 +107,7 @@ impl std::ops::Index<&str> for Dict {
     type Output = Object;
 
     fn index(&self, key: &str) -> &Self::Output {
-        let idx = self
-            .0
-            .binary_search_by(|(k, _)| k.as_str().cmp(key))
-            .unwrap_or_else(|_| panic!("missing key {key}"));
-        &self.0[idx].1
+        self.get(key).unwrap_or_else(|| panic!("missing key {key}"))
     }
 }
 
@@ -176,11 +193,13 @@ impl Object {
     }
 
     /// Returns the dictionary of a dictionary or of a stream.
+    #[inline(never)]
     pub(crate) fn as_dict(&self) -> Option<&Dict> {
         self.shared_dict().map(|dict| &**dict)
     }
 
     /// Returns the shared dictionary of a dictionary or of a stream.
+    #[inline(never)]
     pub(crate) fn shared_dict(&self) -> Option<&Rc<Dict>> {
         match self {
             Object::Dict(dict) => Some(dict),
@@ -210,400 +229,65 @@ pub(crate) fn parse_error(message: impl Into<String>) -> BoxError {
 #[cold]
 #[inline(never)]
 fn parse_error_str(message: &str) -> BoxError {
-    BoxError(Box::new(Error::Parse(format!("PDF: {message}").into())))
+    BoxError(Box::new(Error::Parse(
+        weavon_ast::join_text!("PDF: ", message).into(),
+    )))
 }
 
-/// One token of PDF syntax.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Token<'a> {
-    Int(i64),
-    Real(f64),
-    Name(String),
-    Str(Vec<u8>),
-    ArrayOpen,
-    ArrayClose,
-    DictOpen,
-    DictClose,
-    /// A bare word, such as `obj`, `R`, `true` or a content operator.
-    Keyword(&'a [u8]),
-}
-
-pub(crate) fn is_white(byte: u8) -> bool {
-    matches!(byte, 0 | 9 | 10 | 12 | 13 | 32)
-}
-
-pub(crate) fn is_delimiter(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-    )
-}
-
-fn is_regular(byte: u8) -> bool {
-    !is_white(byte) && !is_delimiter(byte)
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
+#[cold]
+pub(crate) fn read_error(error: ReadFault<'_>) -> BoxError {
+    match error {
+        ReadFault::Lex(StringForm::Hex) => parse_error(note!("unterminated hexadecimal string")),
+        ReadFault::Lex(_) => parse_error(note!("unterminated literal string")),
+        ReadFault::Tokens => parse_error_str(cold!("the data has more tokens than the limit")),
+        ReadFault::Depth(limit) => parse_error(say!("objects nest deeper than {} levels", limit)),
+        ReadFault::End => parse_error(note!("unexpected end of data")),
+        ReadFault::EndArray => parse_error(note!("unterminated array")),
+        ReadFault::EndDict => parse_error(note!("unterminated dictionary")),
+        ReadFault::Keyword(word) => parse_error(say!(
+            "unexpected keyword `{}`",
+            String::from_utf8_lossy(word)
+        )),
+        ReadFault::Closing => parse_error(note!("unexpected closing delimiter")),
+        _ => parse_error(note!("invalid object")),
     }
 }
 
-/// The lexer. Each call to [`Lexer::next`] moves `pos` forward by at least
-/// one byte or returns `None` at the end.
-pub(crate) struct Lexer<'a> {
-    pub(crate) data: &'a [u8],
-    pub(crate) pos: usize,
-    /// The number of tokens that the lexer returned, the tokens inside
-    /// arrays and dictionaries included.
-    pub(crate) tokens: usize,
-    /// The largest value of `tokens`. After it, [`Lexer::next`] returns an
-    /// error, also inside an array.
-    pub(crate) max_tokens: usize,
-}
-
-impl<'a> Lexer<'a> {
-    pub(crate) fn new(data: &'a [u8], pos: usize) -> Self {
-        Lexer {
-            data,
-            pos,
-            tokens: 0,
-            max_tokens: usize::MAX,
-        }
-    }
-
-    /// Returns `true` when the lexer stopped at `max_tokens`.
-    pub(crate) fn at_token_limit(&self) -> bool {
-        self.tokens >= self.max_tokens
-    }
-
-    /// Skips white space and comments.
-    pub(crate) fn skip_white(&mut self) {
-        while let Some(&byte) = self.data.get(self.pos) {
-            if is_white(byte) {
-                self.pos += 1;
-            } else if byte == b'%' {
-                while let Some(&byte) = self.data.get(self.pos) {
-                    if byte == b'\n' || byte == b'\r' {
-                        break;
-                    }
-                    self.pos += 1;
-                }
-            } else {
-                break;
-            }
-        }
-    }
-
-    /// Returns the next token, or `None` at the end of the data.
-    pub(crate) fn next(&mut self) -> Result<Option<Token<'a>>> {
-        if self.at_token_limit() {
-            return Err(parse_error("the data has more tokens than the limit"));
-        }
-        self.skip_white();
-        let Some(&byte) = self.data.get(self.pos) else {
-            return Ok(None);
-        };
-        let next = self.data.get(self.pos + 1).copied();
-        let token = match byte {
-            b'[' => {
-                self.pos += 1;
-                Token::ArrayOpen
-            }
-            b']' => {
-                self.pos += 1;
-                Token::ArrayClose
-            }
-            b'<' if next == Some(b'<') => {
-                self.pos += 2;
-                Token::DictOpen
-            }
-            b'>' if next == Some(b'>') => {
-                self.pos += 2;
-                Token::DictClose
-            }
-            b'<' => Token::Str(self.hex_string()?),
-            b'(' => Token::Str(self.literal_string()?),
-            b'/' => Token::Name(self.name()),
-            b'+' | b'-' | b'.' | b'0'..=b'9' => self.number(),
-            _ if is_regular(byte) => {
-                let start = self.pos;
-                while self.data.get(self.pos).is_some_and(|&b| is_regular(b)) {
-                    self.pos += 1;
-                }
-                Token::Keyword(self.data.get(start..self.pos).unwrap_or_default())
-            }
-            _ => {
-                // A stray delimiter such as `)`, `>`, `{` or `}`.
-                self.pos += 1;
-                Token::Keyword(self.data.get(self.pos - 1..self.pos).unwrap_or_default())
-            }
-        };
-        self.tokens += 1;
-        Ok(Some(token))
-    }
-
-    fn number(&mut self) -> Token<'a> {
-        let start = self.pos;
-        if matches!(self.data.get(self.pos), Some(b'+' | b'-')) {
-            self.pos += 1;
-        }
-        let mut real = false;
-        while let Some(&byte) = self.data.get(self.pos) {
-            match byte {
-                b'0'..=b'9' => self.pos += 1,
-                b'.' if !real => {
-                    real = true;
-                    self.pos += 1;
-                }
-                _ => break,
-            }
-        }
-        let text = self
-            .data
-            .get(start..self.pos)
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .unwrap_or("0");
-        if !real && let Ok(value) = text.parse::<i64>() {
-            return Token::Int(value);
-        }
-        let value = match text {
-            "" | "+" | "-" | "." | "+." | "-." => 0.0,
-            _ => text.parse::<f64>().unwrap_or(0.0),
-        };
-        // An integer that does not fit in `i64` stays a real number.
-        if real || text.chars().any(|c| c.is_ascii_digit()) {
-            Token::Real(value)
-        } else {
-            Token::Int(0)
-        }
-    }
-
-    fn name(&mut self) -> String {
-        self.pos += 1;
-        let mut out = Vec::new();
-        while let Some(&byte) = self.data.get(self.pos) {
-            if !is_regular(byte) {
-                break;
-            }
-            if byte == b'#'
-                && let (Some(high), Some(low)) = (
-                    self.data.get(self.pos + 1).copied().and_then(hex_value),
-                    self.data.get(self.pos + 2).copied().and_then(hex_value),
-                )
-            {
-                out.push(high << 4 | low);
-                self.pos += 3;
-                continue;
-            }
-            out.push(byte);
-            self.pos += 1;
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    }
-
-    pub(crate) fn hex_string(&mut self) -> Result<Vec<u8>> {
-        self.pos += 1;
-        let mut out = Vec::new();
-        let mut high: Option<u8> = None;
-        loop {
-            let Some(&byte) = self.data.get(self.pos) else {
-                return Err(parse_error("unterminated hexadecimal string"));
-            };
-            self.pos += 1;
-            if byte == b'>' {
-                break;
-            }
-            let Some(value) = hex_value(byte) else {
-                continue;
-            };
-            match high.take() {
-                Some(first) => out.push(first << 4 | value),
-                None => high = Some(value),
-            }
-        }
-        if let Some(first) = high {
-            out.push(first << 4);
-        }
-        Ok(out)
-    }
-
-    pub(crate) fn literal_string(&mut self) -> Result<Vec<u8>> {
-        self.pos += 1;
-        let mut out = Vec::new();
-        let mut depth = 1usize;
-        loop {
-            let Some(&byte) = self.data.get(self.pos) else {
-                return Err(parse_error("unterminated literal string"));
-            };
-            self.pos += 1;
-            match byte {
-                b'(' => {
-                    depth += 1;
-                    out.push(byte);
-                }
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Ok(out);
-                    }
-                    out.push(byte);
-                }
-                b'\\' => self.escape(&mut out),
-                b'\r' => {
-                    if self.data.get(self.pos) == Some(&b'\n') {
-                        self.pos += 1;
-                    }
-                    out.push(b'\n');
-                }
-                _ => out.push(byte),
-            }
-        }
-    }
-
-    fn escape(&mut self, out: &mut Vec<u8>) {
-        let Some(&byte) = self.data.get(self.pos) else {
-            return;
-        };
-        self.pos += 1;
-        match byte {
-            b'n' => out.push(b'\n'),
-            b'r' => out.push(b'\r'),
-            b't' => out.push(b'\t'),
-            b'b' => out.push(8),
-            b'f' => out.push(12),
-            b'0'..=b'7' => {
-                let mut value = u32::from(byte - b'0');
-                for _ in 0..2 {
-                    match self.data.get(self.pos) {
-                        Some(&digit @ b'0'..=b'7') => {
-                            value = value * 8 + u32::from(digit - b'0');
-                            self.pos += 1;
-                        }
-                        _ => break,
-                    }
-                }
-                out.push((value & 0xFF) as u8);
-            }
-            b'\r' => {
-                if self.data.get(self.pos) == Some(&b'\n') {
-                    self.pos += 1;
-                }
-            }
-            b'\n' => {}
-            other => out.push(other),
-        }
+impl From<i64> for Object {
+    fn from(value: i64) -> Self {
+        Self::Int(value)
     }
 }
 
-/// The object parser.
-pub(crate) struct Parser<'a> {
-    pub(crate) lexer: Lexer<'a>,
-    max_depth: usize,
+impl From<f64> for Object {
+    fn from(value: f64) -> Self {
+        Self::Real(value)
+    }
 }
 
-impl<'a> Parser<'a> {
-    pub(crate) fn new(data: &'a [u8], pos: usize, max_depth: usize) -> Self {
-        Parser {
-            lexer: Lexer::new(data, pos),
-            max_depth,
-        }
-    }
+impl Value for Object {
+    const NULL: Self = Self::Null;
+    const BOOL: fn(bool) -> Self = Self::Bool;
+    const NAME: fn(Name) -> Self = |name| Self::Name(name.into_string_lossy().into());
+    const STRING: fn(PdfString) -> Self = |string| Self::Str(string.bytes.into());
+    const ARRAY: fn(Vec<Self>) -> Self = |items| Self::Array(items.into());
+    const REF: fn(ObjRef) -> Self = |reference| Self::Ref(reference.num, reference.generation);
 
-    /// Parses the next object. The end of the data is an error.
-    pub(crate) fn object(&mut self) -> Result<Object> {
-        match self.lexer.next()? {
-            Some(token) => self.object_from(token, 0),
-            None => Err(parse_error("unexpected end of data")),
-        }
-    }
-
-    /// Parses an object that starts with `token`.
-    pub(crate) fn object_from(&mut self, token: Token<'a>, depth: usize) -> Result<Object> {
-        Ok(match token {
-            Token::Int(value) => self.maybe_reference(value),
-            Token::Real(value) => Object::Real(value),
-            Token::Name(name) => Object::Name(name.into()),
-            Token::Str(bytes) => Object::Str(bytes.into()),
-            Token::ArrayOpen => {
-                self.check_depth(depth)?;
-                let mut items = Vec::new();
-                loop {
-                    match self.lexer.next()? {
-                        None => return Err(parse_error("unterminated array")),
-                        Some(Token::ArrayClose) => break,
-                        Some(token) => items.push(self.object_from(token, depth + 1)?),
-                    }
-                }
-                Object::Array(items.into())
+    fn dict(entries: Vec<(Name, Self)>) -> Self {
+        let mut entries: Vec<_> = entries
+            .into_iter()
+            .map(|(key, value)| (key.into_string_lossy(), value))
+            .collect();
+        entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
+        entries.dedup_by(|next, kept| {
+            let same = next.0 == kept.0;
+            if same {
+                std::mem::swap(next, kept);
             }
-            Token::DictOpen => {
-                self.check_depth(depth)?;
-                Object::Dict(Rc::new(self.dict_body(depth)?))
-            }
-            Token::Keyword(b"true") => Object::Bool(true),
-            Token::Keyword(b"false") => Object::Bool(false),
-            Token::Keyword(b"null") => Object::Null,
-            Token::Keyword(word) => {
-                return Err(parse_error(format!(
-                    "unexpected keyword `{}`",
-                    String::from_utf8_lossy(&word[..word.len().min(32)])
-                )));
-            }
-            Token::ArrayClose | Token::DictClose => {
-                return Err(parse_error("unexpected closing delimiter"));
-            }
-        })
-    }
-
-    fn check_depth(&self, depth: usize) -> Result<()> {
-        if depth >= self.max_depth {
-            return Err(parse_error(format!(
-                "objects nest deeper than {} levels",
-                self.max_depth
-            )));
-        }
-        Ok(())
-    }
-
-    fn dict_body(&mut self, depth: usize) -> Result<Dict> {
-        let mut dict = Dict::new();
-        loop {
-            let key = match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
-                Some(Token::DictClose) => break,
-                Some(Token::Name(key)) => key,
-                // A key that is not a name: skip it.
-                Some(_) => continue,
-            };
-            match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
-                Some(Token::DictClose) => break,
-                Some(token) => {
-                    let value = self.object_from(token, depth + 1)?;
-                    dict.insert(key, value);
-                }
-            }
-        }
-        Ok(dict)
-    }
-
-    /// Reads `n g R` as a reference. Any other input after the first
-    /// integer stays unread.
-    fn maybe_reference(&mut self, value: i64) -> Object {
-        let save = self.lexer.pos;
-        if let Ok(id) = u32::try_from(value)
-            && let Ok(Some(Token::Int(generation))) = self.lexer.next()
-            && let Ok(generation) = u16::try_from(generation)
-            && let Ok(Some(Token::Keyword(b"R"))) = self.lexer.next()
-        {
-            return Object::Ref(id, generation);
-        }
-        self.lexer.pos = save;
-        Object::Int(value)
+            same
+        });
+        entries.shrink_to_fit();
+        Self::Dict(Rc::new(Dict(entries)))
     }
 }
 
@@ -632,9 +316,63 @@ pub(crate) fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PdfResult as Result;
+    use weavon_cos::read::Counted;
 
     fn parse(text: &[u8]) -> Result<Object> {
-        Parser::new(text, 0, 16).object()
+        Counted::new(text, 0, 16, usize::MAX)
+            .object_as::<Object>()
+            .map_err(read_error)
+    }
+
+    #[test]
+    fn repaired_keys_compare_after_lossy_decoding() {
+        let object =
+            parse(b"<< stray 3 /#FF 1 /K /old /#FE 2 /K null /#FF /#80 /dangling >>").unwrap();
+        let dict = object.as_dict().unwrap();
+        assert_eq!(dict.len(), 2);
+        assert_eq!(dict["K"], Object::Null);
+        assert_eq!(dict["\u{fffd}"].as_name(), Some("\u{fffd}"));
+    }
+
+    #[test]
+    fn failed_references_keep_the_token_charge() {
+        for (bytes, count) in [
+            (&b"1 0 Q"[..], 3),
+            (b"1 65536 R", 2),
+            (b"1 -1 R", 2),
+            (b"1 0.0 R", 2),
+            (b"1 (", 1),
+        ] {
+            let mut parser = Counted::new(bytes, 0, 1, usize::MAX);
+            assert_eq!(parser.object().unwrap(), weavon_cos::Object::Int(1));
+            assert_eq!((parser.pos(), parser.tokens()), (1, count));
+        }
+        let mut parser = Counted::new(b"1 0 Q", 0, 1, 2);
+        assert!(
+            parser
+                .object()
+                .map_err(read_error)
+                .unwrap_err()
+                .to_string()
+                .contains("more tokens")
+        );
+        assert_eq!((parser.pos(), parser.tokens()), (3, 2));
+    }
+
+    #[test]
+    fn only_opening_a_container_spends_depth() {
+        assert!(Counted::new(b"[true]", 0, 1, usize::MAX).object().is_ok());
+        for input in [b"[[]]".as_slice(), b"<< /a [] >>"] {
+            assert!(
+                Counted::new(input, 0, 1, usize::MAX)
+                    .object()
+                    .map_err(read_error)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("deeper than 1")
+            );
+        }
     }
 
     #[test]

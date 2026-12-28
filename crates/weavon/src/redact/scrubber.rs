@@ -1,9 +1,10 @@
 //! Finds and replaces the sensitive text of a document.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::walk::{self, VisitorMut};
-use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc, Text};
+use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Text};
 use weavon_core::FormatId;
 
 use crate::MediaBag;
@@ -13,10 +14,8 @@ use crate::shared::{
 };
 
 use super::image_metadata::{ImageScrubber, PNG_SIGNATURE, strip_gif, strip_jpeg, strip_png};
-use super::pii::{
-    best_match, email, email_local, merge_hits, normalize_obfuscated, percent_decoded, pii_matches,
-    uri_credentials, word,
-};
+use super::pii::{best_match, email, email_local, merge_hits, pii_matches, uri_credentials, word};
+use super::reading::any_reading;
 use super::secrets::{credential_key, has_doc_aws_context, secret};
 use super::terms::{Atom, Terms, glob_matches};
 use super::{
@@ -24,64 +23,26 @@ use super::{
     collaboration, raw_fragments, rewrite_raw_fragments, table_rows, visit_anchors,
 };
 
-impl Scrubber<'_> {
+impl Scrubber {
     /// Returns the sensitive spans of `text`. The detectors also read the
     /// percent-decoded text, so `alice%40example.com` in a URL is found.
     pub(super) fn hits(&mut self, text: &str) -> Vec<Hit> {
-        self.hits_except(text, |_, _| false)
+        self.hits_except(text, &|_, _| false)
     }
 
-    /// Returns the spans of [`Self::hits`] without each span of the decoded
-    /// text for which `skip` gives `true`.
-    fn hits_except(&mut self, text: &str, skip: impl Fn(usize, usize) -> bool) -> Vec<Hit> {
+    /// Returns the spans of [`Self::hits`] without each span of a reading for
+    /// which `skip` gives `true`.
+    fn hits_except(&mut self, text: &str, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Hit> {
         let mut hits = self.plain_hits(text);
-        if let Some((normalized, starts, ends)) = normalize_obfuscated(text) {
-            for (start, end, category) in self.plain_hits(&normalized) {
-                if start < end
-                    && let (Some(&orig_start), Some(&orig_end)) =
-                        (starts.get(start), ends.get(end - 1))
-                    && !skip(orig_start, orig_end)
-                {
-                    hits.push((orig_start, orig_end, category));
+        any_reading(text, &mut |reading, source| {
+            for (start, end, category) in self.plain_hits(reading) {
+                let (start, end) = source.span(start, end);
+                if !skip(start, end) {
+                    hits.push((start, end, category));
                 }
             }
-        }
-        let mut decoded = text.to_owned();
-        let mut origin: Vec<usize> = (0..=text.len()).collect();
-        // Two rounds also decode a double-encoded value such as `%2540`.
-        for _ in 0..2 {
-            let Some((next, next_origin)) = percent_decoded(&decoded) else {
-                break;
-            };
-            origin = next_origin
-                .into_iter()
-                .map(|at| origin.get(at).copied().unwrap_or(0))
-                .collect();
-            decoded = next;
-            let mut found = self.plain_hits(&decoded);
-            if let Some((normalized, starts, ends)) = normalize_obfuscated(&decoded) {
-                for (start, end, category) in self.plain_hits(&normalized) {
-                    if start < end
-                        && let (Some(&orig_start), Some(&orig_end)) =
-                            (starts.get(start), ends.get(end - 1))
-                    {
-                        found.push((orig_start, orig_end, category));
-                    }
-                }
-            }
-            hits.extend(
-                found
-                    .into_iter()
-                    .map(|(start, end, category)| {
-                        (
-                            origin.get(start).copied().unwrap_or(0),
-                            origin.get(end).copied().unwrap_or(0),
-                            category,
-                        )
-                    })
-                    .filter(|&(start, end, _)| !skip(start, end)),
-            );
-        }
+            self.exceeded
+        });
         merge_hits(hits)
     }
 
@@ -189,7 +150,7 @@ impl Scrubber<'_> {
         self.replace_hits(text, hits);
     }
 
-    fn replace_hits(&mut self, text: &mut Text, hits: Vec<Hit>) {
+    pub(super) fn replace_hits(&mut self, text: &mut Text, hits: Vec<Hit>) {
         if hits.is_empty() {
             return;
         }
@@ -202,7 +163,7 @@ impl Scrubber<'_> {
             last = end;
         }
         out.push_str(str_from(text, last));
-        *text = out.into();
+        *text = out.into_text();
     }
 
     fn remember_slug(&mut self, matched: &str, category: Category) {
@@ -211,19 +172,27 @@ impl Scrubber<'_> {
         }
         if !matches!(category, Category::Term | Category::Pattern) || self.options.case_insensitive
         {
-            let label = [Inline::Str(format!("x {matched}").into())];
+            let label = [Inline::Str(
+                weavon_ast::join_text!("x ", matched).into_text(),
+            )];
             for slug in [
                 auto_identifier(&label, Default::default()),
                 commonmark_auto_identifier(&label, Default::default()),
             ] {
                 if let Some(token) = slug.strip_prefix("x-").filter(|token| !token.is_empty()) {
-                    self.pii_slug_tokens.insert(format!("-{token}-"));
+                    self.pii_slug_tokens
+                        .insert(weavon_ast::join_text!("-", token, "-"));
                 }
             }
         } else if matched.chars().any(char::is_whitespace) {
-            let hyphenated = matched.split_whitespace().collect::<Vec<_>>().join("-");
-            if !hyphenated.is_empty() {
-                self.term_slug_tokens.insert(format!("-{hyphenated}-"));
+            let mut slug = String::new();
+            for word in matched.split_whitespace() {
+                slug.push('-');
+                slug.push_str(word);
+            }
+            if !slug.is_empty() {
+                slug.push('-');
+                self.term_slug_tokens.insert(slug);
             }
         }
     }
@@ -234,20 +203,10 @@ impl Scrubber<'_> {
         original: &HashMap<Text, Text>,
         ids: &mut IdentifierSet,
     ) {
-        let pii_slugs = Terms::new(
-            &std::mem::take(&mut self.pii_slug_tokens)
-                .into_iter()
-                .collect::<Vec<_>>(),
-            true,
-        );
-        let term_slugs = Terms::new(
-            &std::mem::take(&mut self.term_slug_tokens)
-                .into_iter()
-                .collect::<Vec<_>>(),
-            false,
-        );
+        let pii_slugs = Terms::new(self.pii_slug_tokens.iter(), true);
+        let term_slugs = Terms::new(self.term_slug_tokens.iter(), false);
         let has_sensitive_slug = |id: &str| {
-            let wrapped = format!("-{id}-");
+            let wrapped = weavon_ast::join_text!("-", id, "-");
             let mut matches = Vec::new();
             pii_slugs.matches(&wrapped, &mut matches);
             if !matches.is_empty() {
@@ -257,7 +216,7 @@ impl Scrubber<'_> {
             !matches.is_empty()
         };
         let mut renamed = HashMap::new();
-        visit_anchors(doc, |attr, label, _| {
+        visit_anchors(doc, &mut |attr, label, _| {
             let old = attr.id.clone();
             let changed = original
                 .get(&old)
@@ -293,7 +252,7 @@ impl Scrubber<'_> {
         walk::walk_inlines_mut(doc, |inline| match inline {
             Inline::Link(link) => {
                 if let Some(id) = link.2.url.strip_prefix('#').and_then(&mut fragment) {
-                    link.2.url = format!("#{id}").into();
+                    link.2.url = weavon_ast::join_text!("#", id).into_text();
                 }
             }
             Inline::RawInline(raw) if raw.0.0 == FormatId::Html => {
@@ -310,16 +269,16 @@ impl Scrubber<'_> {
         });
     }
 
-    pub(super) fn metadata(&mut self, map: &mut BTreeMap<Text, MetaValue>) {
+    pub(super) fn metadata(&mut self, map: &mut OrderedMap<MetaValue>) {
         let all = self.scrubs_metadata();
-        let mut keep = BTreeMap::new();
+        let mut keep = OrderedMap::new();
         for (key, mut value) in std::mem::take(map) {
             let known = METADATA.split(' ').find(|k| key.eq_ignore_ascii_case(k));
             if all {
                 self.report.metadata_keys.push(known.unwrap_or("[custom]"));
                 let text = crate::shared::stringify_meta(&value);
                 let trimmed = text.trim();
-                if trimmed.len() >= 3 {
+                if super::RedactionVerifier::keeps_token(trimmed) {
                     self.removed_metadata_values.insert(trimmed.to_owned());
                 }
             } else {
@@ -334,7 +293,7 @@ impl Scrubber<'_> {
         *map = keep;
     }
 
-    fn scrubs_metadata(&self) -> bool {
+    pub(super) fn scrubs_metadata(&self) -> bool {
         self.options.scrub_metadata
             || matches!(
                 self.options.profile,
@@ -422,11 +381,19 @@ impl Scrubber<'_> {
                     image.contents = clean;
                 }
             }
+            if image.mime_type == "image/svg+xml" {
+                let Some(clean) = self.svg(&image.contents) else {
+                    self.removed_media.insert(path.clone());
+                    self.report.skipped_images += 1;
+                    continue;
+                };
+                image.contents = clean;
+            }
             let mut name = path.clone();
             self.text(&mut name);
             if name != *path {
                 // A generated name preserves the file extension and cannot contain source text.
-                let extension = match image.mime_type.as_str() {
+                let extension = weavon_ast::match_name! { image.mime_type.as_str(),
                     "image/jpeg" => ".jpg",
                     "image/png" => ".png",
                     "image/gif" => ".gif",
@@ -435,7 +402,8 @@ impl Scrubber<'_> {
                 };
                 let mut suffix = index;
                 loop {
-                    name = format!("redacted-media/{suffix}{extension}").into();
+                    name = weavon_ast::join_text!("redacted-media/", suffix, "", extension)
+                        .into_text();
                     if original.get(&name).is_none() && media.get(&name).is_none() {
                         break;
                     }
@@ -477,12 +445,12 @@ impl Scrubber<'_> {
                 rest = after.split_once("-->").map_or("", |(_, tail)| tail);
             }
             kept.push_str(rest);
-            *text = kept.into();
+            *text = kept.into_text();
         }
         // `anchors` rewrites each `#fragment` of a raw link, so the decoded
         // text of a fragment such as `#alice%40example.com` stays for it.
         let fragments = raw_fragments(text);
-        let hits = self.hits_except(text, |start, end| {
+        let hits = self.hits_except(text, &|start, end| {
             fragments
                 .iter()
                 .any(|&(first, last)| first <= start && end <= last)
@@ -653,14 +621,15 @@ impl Scrubber<'_> {
                     out.push_str(str_range(&text, cursor, end));
                 }
                 covered = cursor;
-                **node = Inline::Str(out.into());
+                **node = Inline::Str(out.into_text());
             }
             offset = end;
         }
         true
     }
 }
-impl VisitorMut for Scrubber<'_> {
+
+impl VisitorMut for Scrubber {
     fn inline(&mut self, inline: &mut Inline) {
         match inline {
             Inline::Code(b) => {

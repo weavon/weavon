@@ -1,9 +1,9 @@
 use std::io::Write;
 
-use super::{Error, Failure, Input, MAX_READ, Output, run_on_bytes};
+use super::{Error, Failure, Input, MAX_READ, Output, RESTRICTED_FUEL, run_on_bytes};
 
 fn input(len: usize) -> Input {
-    Input::from_bytes((0..len).map(|i| i as u8).collect())
+    Input::from_bytes((0..len).map(|i| i as u8).collect(), RESTRICTED_FUEL)
 }
 
 #[test]
@@ -45,6 +45,18 @@ fn read_slice_at_checks_the_cap_and_the_input_size_before_it_allocates() {
         input.read_slice_at(u64::MAX, 2, 64),
         Err(Error::UnexpectedEof)
     );
+}
+
+#[test]
+fn read_slice_at_refuses_a_range_that_is_larger_than_the_memory() {
+    let len = u64::MAX;
+    let input = Input {
+        len,
+        fuel: RESTRICTED_FUEL,
+        bytes: Vec::new(),
+    };
+    let result = input.read_slice_at(0, len, len);
+    assert_eq!(result, Err(Error::TooLarge { len, cap: len }));
 }
 
 fn echo_then(
@@ -102,4 +114,13 @@ fn a_write_of_one_large_piece_passes_the_buffer_unchanged() {
     assert_eq!(&run.output[..4], b"head");
     assert_eq!(&run.output[4..100_004], large.as_slice());
     assert_eq!(&run.output[100_004..], b"tail");
+}
+
+#[test]
+fn a_budget_scales_with_the_fuel_of_the_host_and_never_overflows() {
+    let scale = |fuel, units| Input::from_bytes(Vec::new(), fuel).scale(units);
+    assert_eq!(scale(RESTRICTED_FUEL, 18_000_000), 18_000_000);
+    assert_eq!(scale(500_000_000, 18_000_000), 360_000_000);
+    assert_eq!(scale(1_000_000, 18_000_000), 720_000);
+    assert_eq!(scale(u64::MAX, 50_000_000), u64::MAX);
 }

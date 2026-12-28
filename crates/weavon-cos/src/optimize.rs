@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -9,11 +8,13 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::forms::{FieldTree, has_signature, strip_signatures};
-use crate::object::{Dict, Name, ObjRef, Object};
+use crate::map::{CosMap, CosSet};
+use crate::object::{Dict, ObjRef, Object};
 use crate::output::Layout;
 use crate::overlay::{Data, Node, Overlay, Rewrite, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
 use crate::serialize::write_object;
+use crate::syntax::is_one_of;
 use crate::xref::XrefEntry;
 
 /// What [`optimize_pdf`] removes beyond the objects that the catalog does
@@ -52,41 +53,21 @@ pub struct OptimizeStats {
     pub compressed_streams: u64,
 }
 
-const NEVER_MERGED_TYPES: [&[u8]; 13] = [
-    b"Catalog",
-    b"Pages",
-    b"Page",
-    b"Annot",
-    b"StructTreeRoot",
-    b"StructElem",
-    b"OBJR",
-    b"MCR",
-    b"Outlines",
-    b"OCG",
-    b"Sig",
-    b"Thread",
-    b"Bead",
-];
+const NEVER_MERGED_TYPES: &str = "\
+    Catalog Pages Page Annot StructTreeRoot StructElem OBJR MCR Outlines OCG \
+    Sig Thread Bead";
 
 const NEVER_MERGED_KEYS: [&[u8]; 4] = [b"Parent", b"Kids", b"P", b"FT"];
 
 /// The color spaces that a page uses with no name in its content (ISO
 /// 32000-1, 8.6.5.6).
-const DEFAULT_COLOR_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
+const DEFAULT_COLOR_SPACES: &str = "DefaultGray DefaultRGB DefaultCMYK";
 
 const CHUNK: usize = 1 << 20;
 
 /// The resource categories that a content stream names (ISO 32000-1,
 /// Table 33).
-const CATEGORIES: [&[u8]; 7] = [
-    b"Font",
-    b"XObject",
-    b"ExtGState",
-    b"ColorSpace",
-    b"Pattern",
-    b"Shading",
-    b"Properties",
-];
+const CATEGORIES: &str = "Font XObject ExtGState ColorSpace Pattern Shading Properties";
 
 /// Writes a new file with the objects of `doc` that the catalog reaches,
 /// and returns the counts. The new file has one revision, so it keeps no
@@ -132,7 +113,11 @@ pub fn optimize_pdf(
     let reachable = overlay.reachable()?;
     let redirects = equal_objects(&overlay, &reachable)?;
     let mut compressed_streams = 0;
-    for &r in reachable.iter().filter(|r| !redirects.contains_key(r)) {
+    for &r in reachable.iter().filter(|&&r| {
+        redirects
+            .binary_search_by_key(&r, |&(from, _)| from)
+            .is_err()
+    }) {
         overlay.limits().check()?;
         if let Node::Stream(stream) = overlay.get(r)?
             && let Some(smaller) = compress(&overlay, &stream)?
@@ -193,7 +178,7 @@ fn strip_metadata(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Owner {
     Shared(ObjRef),
     Direct(ObjRef),
@@ -201,11 +186,11 @@ enum Owner {
 
 enum Used {
     All,
-    Names(BTreeSet<(Vec<u8>, Vec<u8>)>),
+    Names(CosSet<(Vec<u8>, Vec<u8>)>),
 }
 
 fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
-    let mut owners: BTreeMap<Owner, (Dict, Used)> = BTreeMap::new();
+    let mut owners: CosMap<Owner, (Dict, Used)> = CosMap::new();
     for page in overlay.doc().pages()? {
         overlay.limits().check()?;
         let Some(value) = page.get(b"Resources") else {
@@ -219,9 +204,7 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             continue;
         };
         let used = used_names(overlay, page.dict.get(b"Contents"))?;
-        let entry = owners
-            .entry(owner)
-            .or_insert((resources, Used::Names(BTreeSet::new())));
+        let entry = owners.get_or_insert_with(owner, || (resources, Used::Names(CosSet::new())));
         if let (Used::Names(all), Used::Names(used)) = (&mut entry.1, &used) {
             all.extend(used.iter().cloned());
         } else {
@@ -229,27 +212,27 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
         }
     }
     let only_pages = shared_by_pages_only(overlay, &owners)?;
-    for (owner, (resources, used)) in owners {
+    for (owner, (resources, used)) in owners.into_sorted_vec() {
         let Used::Names(used) = used else {
             continue;
         };
         let mut pruned = resources.clone();
-        for category in CATEGORIES {
-            let Some(named) = overlay.dict(resources.get(category))? else {
+        for category in CATEGORIES.split(' ') {
+            let Some(named) = overlay.dict(resources.get(category.as_bytes()))? else {
                 continue;
             };
             let mut kept = Dict::new();
             for (name, value) in named.iter() {
                 let implicit =
-                    category == b"ColorSpace" && DEFAULT_COLOR_SPACES.contains(&name.as_bytes());
-                if implicit || used.contains(&(category.to_vec(), name.as_bytes().to_vec())) {
+                    category == "ColorSpace" && is_one_of(name.as_bytes(), DEFAULT_COLOR_SPACES);
+                if implicit || used.contains(&(category.into(), name.as_bytes().to_vec())) {
                     kept.insert(name.clone(), value.clone());
                 }
             }
             if kept.is_empty() {
-                pruned.remove(category);
+                pruned.remove(category.as_bytes());
             } else if kept.len() < named.len() {
-                pruned.insert(Name::new(category), Object::Dict(kept));
+                pruned.insert(category, Object::Dict(kept));
             }
         }
         if pruned == resources {
@@ -261,9 +244,7 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             }
             Owner::Shared(_) => {}
             Owner::Direct(page) => {
-                let mut dict = overlay.dict(Some(&Object::Ref(page)))?.unwrap_or_default();
-                dict.insert("Resources", Object::Dict(pruned));
-                overlay.set_object(page, Object::Dict(dict));
+                overlay.set_entry(page, "Resources", Object::Dict(pruned))?;
             }
         }
     }
@@ -272,9 +253,9 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
 
 fn shared_by_pages_only(
     overlay: &Overlay<'_, '_>,
-    owners: &BTreeMap<Owner, (Dict, Used)>,
-) -> Result<BTreeSet<ObjRef>> {
-    let mut shared: BTreeSet<ObjRef> = owners
+    owners: &CosMap<Owner, (Dict, Used)>,
+) -> Result<CosSet<ObjRef>> {
+    let mut shared: CosSet<ObjRef> = owners
         .keys()
         .filter_map(|owner| match owner {
             Owner::Shared(r) => Some(*r),
@@ -321,7 +302,7 @@ fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Us
     let Some(items) = skip_damage(content::parse(&data, overlay.limits()))? else {
         return Ok(Used::All);
     };
-    let mut used = BTreeSet::new();
+    let mut used = CosSet::new();
     for item in &items {
         let (category, name): (&[u8], Option<&Object>) = match item {
             Item::Op { operands, operator } => match operator.as_slice() {
@@ -346,16 +327,13 @@ fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Us
     Ok(Used::Names(used))
 }
 
-fn equal_objects(
-    overlay: &Overlay<'_, '_>,
-    reachable: &BTreeSet<ObjRef>,
-) -> Result<BTreeMap<ObjRef, ObjRef>> {
+fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<(ObjRef, ObjRef)>> {
     let root = overlay.root()?;
     let info = match overlay.info() {
         Some(Object::Ref(r)) => Some(*r),
         _ => None,
     };
-    let mut digests: HashMap<[u8; 32], u32> = HashMap::new();
+    let mut digests: CosMap<[u8; 32], u32> = CosMap::new();
     let mut nodes: Vec<(ObjRef, u32, Vec<ObjRef>)> = Vec::with_capacity(reachable.len());
     for &r in reachable {
         overlay.limits().check()?;
@@ -368,18 +346,18 @@ fn equal_objects(
             digests.insert(digest_of_ref(r), next);
             next
         } else {
-            *digests.entry(digest).or_insert(next)
+            *digests.get_or_insert(digest, next)
         };
         nodes.push((r, class, children));
     }
     let classes = split_by_children(overlay, &nodes, digests.len())?;
-    let mut first: HashMap<u32, ObjRef> = HashMap::new();
-    let mut redirects = BTreeMap::new();
+    let mut first: CosMap<u32, ObjRef> = CosMap::new();
+    let mut redirects = Vec::new();
     for &r in reachable {
-        let class = classes[&r];
+        let class = classes.get(&r).copied().unwrap_or(u32::MAX);
         match first.get(&class) {
             Some(&to) => {
-                redirects.insert(r, to);
+                redirects.push((r, to));
             }
             None => {
                 first.insert(class, r);
@@ -393,23 +371,23 @@ fn split_by_children(
     overlay: &Overlay<'_, '_>,
     nodes: &[(ObjRef, u32, Vec<ObjRef>)],
     mut count: usize,
-) -> Result<HashMap<ObjRef, u32>> {
-    let mut classes: HashMap<ObjRef, u32> =
-        nodes.iter().map(|(r, class, _)| (*r, *class)).collect();
+) -> Result<CosMap<ObjRef, u32>> {
+    let mut classes: CosMap<ObjRef, u32> = nodes.iter().map(|(r, class, _)| (*r, *class)).collect();
     loop {
         overlay.limits().check()?;
-        let mut signatures: HashMap<(u32, Vec<u32>), u32> = HashMap::new();
-        let mut next = HashMap::with_capacity(classes.len());
+        let mut signatures: CosMap<(u32, Vec<u32>), u32> = CosMap::new();
+        let mut next = CosMap::with_capacity(classes.len());
         for (r, _, children) in nodes {
             let signature = (
-                classes[r],
+                classes.get(r).copied().unwrap_or(u32::MAX),
                 children
                     .iter()
                     .map(|child| classes.get(child).copied().unwrap_or(u32::MAX))
                     .collect(),
             );
             let fresh = signatures.len() as u32;
-            next.insert(*r, *signatures.entry(signature).or_insert(fresh));
+            let assigned = *signatures.get_or_insert(signature, fresh);
+            next.insert(*r, assigned);
         }
         classes = next;
         if signatures.len() == count {
@@ -420,9 +398,8 @@ fn split_by_children(
 }
 
 fn never_merged(dict: &Dict) -> bool {
-    NEVER_MERGED_TYPES
-        .iter()
-        .any(|kind| dict.has_name(b"Type", kind))
+    dict.get_name(b"Type")
+        .is_some_and(|kind| is_one_of(kind.as_bytes(), NEVER_MERGED_TYPES))
         || NEVER_MERGED_KEYS.iter().any(|key| dict.get(key).is_some())
         || (dict.get(b"Rect").is_some() && dict.get(b"Subtype").is_some())
 }
@@ -512,7 +489,7 @@ fn compress(overlay: &Overlay<'_, '_>, stream: &Stream) -> Result<Option<Stream>
         return Ok(None);
     }
     let mut dict = stream.dict.clone();
-    dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+    dict.insert_name("Filter", "FlateDecode");
     dict.remove(b"DecodeParms");
     Ok(Some(Stream::owned(dict, encoded)))
 }

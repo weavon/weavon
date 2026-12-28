@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::regex;
 use crate::syntax::{Context, Re};
@@ -55,46 +55,12 @@ impl Captures<'_> {
     }
 }
 
-/// A hasher for keys that are addresses or characters: one multiplication
-/// instead of SipHash.
-#[derive(Default)]
-pub(super) struct AddressHasher(u64);
-
-impl Hasher for AddressHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
-        }
-    }
-
-    fn write_u32(&mut self, n: u32) {
-        self.write_u64(u64::from(n));
-    }
-
-    fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0 ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-
-    fn write_usize(&mut self, n: usize) {
-        self.write_u64(n as u64);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 29
-    }
-}
-
-pub(super) type AddressMap<K, V> = HashMap<K, V, BuildHasherDefault<AddressHasher>>;
-
-type DynamicCache = AddressMap<*const Re, Option<Rc<Dynamic>>>;
+pub(super) type DynamicMap = regex::AddressMap<*const Re, Option<Rc<Dynamic>>>;
 
 pub(super) struct Frame<'s, 'l> {
     pub(super) context: &'s Context,
     pub(super) captures: Captures<'l>,
-    /// The dynamic patterns of the context with these captures, by the
-    /// address of the rule pattern. Lazily allocated only when a dynamic
-    /// regex actually runs in this frame.
-    pub(super) dynamic: Option<Box<DynamicCache>>,
+    pub(super) dynamic: Option<Box<DynamicMap>>,
     /// Cached stop mask for this frame (`None` = uncomputed, `Some(mask)` = cached).
     pub(super) stop_mask: Option<Option<u128>>,
 }
@@ -139,7 +105,7 @@ impl<'s, 'l> FrameStack<'s, 'l> {
         if let Some(frame) = self.overflow.last() {
             Some(frame)
         } else if self.inline_len > 0 {
-            self.inline[self.inline_len - 1].as_ref()
+            self.inline.at(self.inline_len - 1).as_ref()
         } else {
             None
         }
@@ -181,7 +147,7 @@ impl<'s, 'l> FrameStack<'s, 'l> {
     #[inline(always)]
     pub(super) fn context_at(&self, idx: usize) -> Option<&'s Context> {
         if idx < self.inline_len {
-            self.inline[idx].as_ref().map(|f| f.context)
+            self.inline.at(idx).as_ref().map(|f| f.context)
         } else {
             self.overflow.get(idx - self.inline_len).map(|f| f.context)
         }
@@ -191,4 +157,5 @@ impl<'s, 'l> FrameStack<'s, 'l> {
 pub(super) struct Dynamic {
     pub(super) re: regex::Regex,
     pub(super) groups: HashMap<usize, regex::Regex>,
+    pub(super) program: regex::ProgramCell,
 }

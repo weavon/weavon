@@ -5,15 +5,17 @@
 //! `after <id>` dependencies, durations (`5d`, `2w`, `12h`, etc.), timeline
 //! header ticks, gridlines, and horizontal task bars / milestone diamonds.
 
+use super::budget::Budget;
 use super::graph::{Limits, MAX_GROUPS, check_label};
 use super::source::strip_comment;
 use super::svg::{Anchor, FONT_SIZE, Svg, text_width};
 use super::theme::Theme;
+use weavon_ast::slicing::SliceExt as _;
 
 mod excludes;
 mod ticks;
 use excludes::Excludes;
-use ticks::{TickInterval, parse_tick_interval, tick_days};
+use ticks::{TickInterval, draw_ticks, parse_tick_interval};
 
 const ROW_H: f64 = 28.0;
 const SECTION_H: f64 = 26.0;
@@ -67,6 +69,7 @@ pub(crate) fn render_gantt(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut title: Option<String> = None;
     let mut date_order = DateOrder::Ymd;
@@ -82,6 +85,7 @@ pub(crate) fn render_gantt(
     let mut excludes = Excludes::default();
 
     for &(line_number, raw_line) in body {
+        budget.step()?;
         let line = strip_comment(raw_line).trim();
         if line.is_empty() {
             continue;
@@ -92,25 +96,25 @@ pub(crate) fn render_gantt(
             None => (line, ""),
         };
 
-        match first {
+        weavon_ast::match_name! { first,
             "title" => {
                 if !rest.is_empty() {
                     check_label(rest).map_err(fail)?;
                     title = Some(rest.to_owned());
                 }
                 continue;
-            }
+            },
             "dateFormat" => {
                 date_order = parse_date_format(rest).map_err(fail)?;
                 continue;
-            }
+            },
             "axisFormat" => {
                 if !rest.is_empty() {
                     check_label(rest).map_err(fail)?;
                     axis_format = Some(rest.to_owned());
                 }
                 continue;
-            }
+            },
             "section" => {
                 if sections.len() >= MAX_GROUPS {
                     return Err(fail(
@@ -124,39 +128,40 @@ pub(crate) fn render_gantt(
                 sections.push(rest.to_owned());
                 current_section = Some(sections.len() - 1);
                 continue;
-            }
+            },
             "tickInterval" => {
                 tick_interval = Some(parse_tick_interval(rest).map_err(fail)?);
                 continue;
-            }
+            },
             "weekday" => {
                 week_start = weekday_number(rest)
-                    .ok_or_else(|| fail(format!("unknown weekday '{rest}'").into()))?;
+                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown weekday '", rest, "'").into()))?;
                 continue;
-            }
+            },
             "excludes" => {
                 excludes.add(rest, date_order).map_err(fail)?;
                 continue;
-            }
+            },
             "weekend" => {
                 excludes.set_weekend(rest).map_err(fail)?;
                 continue;
-            }
+            },
             "todayMarker" | "accTitle" | "accDescr" | "click" => continue,
             _ => {}
         }
 
         // Task line: `Task Name : meta...`
         let Some((name, meta)) = line.split_once(':') else {
-            let shown: String = line.chars().take(28).collect();
+            let shown = super::prefix(line, 28);
             return Err(fail(
-                format!("cannot read Gantt statement '{shown}'").into(),
+                weavon_ast::join_text!("cannot read Gantt statement '", shown, "'").into(),
             ));
         };
         if tasks.len() >= limits.max_nodes {
-            return Err(format!(
-                "the Gantt chart has more than {} tasks (the node limit)",
-                limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the Gantt chart has more than ",
+                limits.max_nodes,
+                " tasks (the node limit)"
             )
             .into());
         }
@@ -204,13 +209,16 @@ pub(crate) fn render_gantt(
         },
         ids,
         theme,
+        budget,
     )
 }
 
 fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
     let unsupported = || {
-        format!(
-            "the dateFormat '{fmt}' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
+        weavon_ast::join_text!(
+            "the dateFormat '",
+            fmt,
+            "' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
         )
         .into()
     };
@@ -226,7 +234,7 @@ fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
         .ok_or_else(unsupported)?;
     let mut order = String::with_capacity(3);
     for field in date.split(sep) {
-        let kind = match field {
+        let kind = weavon_ast::match_name! { field,
             "YYYY" => 'Y',
             "MM" | "M" => 'M',
             "DD" | "D" => 'D',
@@ -237,7 +245,7 @@ fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
         }
         order.push(kind);
     }
-    match order.as_str() {
+    weavon_ast::match_name! { order.as_str(),
         "YMD" => Ok(DateOrder::Ymd),
         "DMY" => Ok(DateOrder::Dmy),
         "MDY" => Ok(DateOrder::Mdy),
@@ -266,12 +274,12 @@ fn parse_task(
         if tok.is_empty() {
             continue;
         }
-        match tok {
+        weavon_ast::match_name! { tok,
             "done" => flags.done = true,
             "active" => flags.active = true,
             "crit" => flags.crit = true,
             "milestone" => flags.milestone = true,
-            "vert" => {}
+            "vert" => {},
             _ => tokens.push(tok),
         }
     }
@@ -289,7 +297,7 @@ fn parse_task(
                     .binary_search_by(|(k, _)| k.as_str().cmp(dep))
                     .ok()
                     .map(|i| task_ends[i].1)
-                    .ok_or_else(|| format!("unknown task dependency '{dep}'"))?;
+                    .ok_or_else(|| weavon_ast::join_text!("unknown task dependency '", dep, "'"))?;
                 max_end = Some(max_end.map_or(dep_end, |cur| cur.max(dep_end)));
             }
             if let Some(val) = max_end {
@@ -316,7 +324,12 @@ fn parse_task(
         start_day
     } else if let Some(e) = end {
         if e < start_day {
-            return Err(format!("the Gantt task '{label}' ends before it starts").into());
+            return Err(weavon_ast::join_text!(
+                "the Gantt task '",
+                label,
+                "' ends before it starts"
+            )
+            .into());
         }
         e.max(start_day + 0.5)
     } else if let Some(d) = duration {
@@ -379,11 +392,18 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
         return Ok(None);
     };
     if !val.is_finite() || val < 0.0 {
-        return Err(format!("Gantt task duration '{tok}' is out of range").into());
+        return Err(
+            weavon_ast::join_text!("Gantt task duration '", tok, "' is out of range").into(),
+        );
     }
     let days = val * multiplier;
     if !days.is_finite() || days > MAX_DURATION_DAYS {
-        return Err(format!("Gantt task duration '{tok}' exceeds the supported limit").into());
+        return Err(weavon_ast::join_text!(
+            "Gantt task duration '",
+            tok,
+            "' exceeds the supported limit"
+        )
+        .into());
     }
     Ok(Some(days))
 }
@@ -427,16 +447,16 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
     let mut days = days_from_civil(year, month, day) as f64;
     if let Some(t) = time_part {
         let Some((hh, mm)) = t.split_once(':') else {
-            return Err(format!("the time '{t}' is not HH:mm").into());
+            return Err(weavon_ast::join_text!("the time '", t, "' is not HH:mm").into());
         };
         let (Ok(h), Ok(m)) = (
             hh.parse::<f64>(),
             mm.split(':').next().unwrap_or("0").parse::<f64>(),
         ) else {
-            return Err(format!("the time '{t}' is not a number").into());
+            return Err(weavon_ast::join_text!("the time '", t, "' is not a number").into());
         };
         if !(0.0..=24.0).contains(&h) || !(0.0..=59.0).contains(&m) {
-            return Err(format!("the time '{t}' is not a valid time").into());
+            return Err(weavon_ast::join_text!("the time '", t, "' is not a valid time").into());
         }
         days += (h + m / 60.0) / 24.0;
     }
@@ -508,6 +528,18 @@ fn weekday_of(days: i64) -> usize {
     ((days.rem_euclid(7) + EPOCH_WEEKDAY) % 7) as usize
 }
 
+/// Returns the ISO 8601 week-based year and the week number of a day.
+///
+/// A week belongs to the year of its Thursday, so 2024-12-30 is in
+/// 2025-W01 and 2021-01-01 is in 2020-W53.
+fn iso_week(days: i64) -> (i64, i64) {
+    let monday_weekday = (weekday_of(days) + 6) % 7;
+    let thursday = days - monday_weekday as i64 + 3;
+    let (iso_year, _, _) = civil_from_days(thursday);
+    let week = (thursday - days_from_civil(iso_year, 1, 1)) / 7 + 1;
+    (iso_year, week)
+}
+
 const MIDNIGHT: &str = "12:00:00 AM";
 
 fn month_name(month: u32) -> &'static str {
@@ -539,15 +571,9 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
         0
     };
     if !is_calendar {
-        return format!("Day {clamped_day}");
+        return weavon_ast::join_text!("Day ", clamped_day);
     }
-    match axis_format {
-        Some(format) => format_axis_day(format, clamped_day),
-        None => {
-            let (_, month, d) = civil_from_days(clamped_day);
-            format!("{} {d:02}", abbreviation(month_name(month)))
-        }
-    }
+    format_axis_day(axis_format.unwrap_or("%Y-%m-%d"), clamped_day)
 }
 
 pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
@@ -555,6 +581,8 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
     let weekday = weekday_of(days);
     let monday_weekday = (weekday + 6) % 7;
     let day_of_year = days - days_from_civil(year, 1, 1) + 1;
+    use std::fmt::Write as _;
+    let (iso_year, iso_week) = iso_week(days);
     let mut out = String::with_capacity(format.len() + 8);
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
@@ -567,28 +595,68 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
             break;
         };
         match specifier {
-            'Y' => out.push_str(&format!("{year:04}")),
-            'y' => out.push_str(&format!("{:02}", year.rem_euclid(100))),
-            'm' => out.push_str(&format!("{month:02}")),
-            'd' => out.push_str(&format!("{day:02}")),
-            'e' => out.push_str(&format!("{day:2}")),
+            'Y' => {
+                let _ = write!(out, "{year:04}");
+            }
+            'y' => {
+                let _ = write!(out, "{:02}", year.rem_euclid(100));
+            }
+            'm' => {
+                let _ = write!(out, "{month:02}");
+            }
+            'd' => {
+                let _ = write!(out, "{day:02}");
+            }
+            'e' => {
+                let _ = write!(out, "{day:2}");
+            }
             'b' => out.push_str(abbreviation(month_name(month))),
             'B' => out.push_str(month_name(month)),
-            'a' => out.push_str(abbreviation(WEEKDAY_NAMES[weekday])),
-            'A' => out.push_str(WEEKDAY_NAMES[weekday]),
-            'j' => out.push_str(&format!("{day_of_year:03}")),
-            'q' => out.push_str(&format!("{}", (month - 1) / 3 + 1)),
-            'u' => out.push_str(&format!("{}", monday_weekday + 1)),
-            'w' => out.push_str(&format!("{weekday}")),
-            'U' => out.push_str(&format!("{:02}", (day_of_year + 6 - weekday as i64) / 7)),
-            'W' => out.push_str(&format!(
-                "{:02}",
-                (day_of_year + 6 - monday_weekday as i64) / 7
-            )),
-            'x' => out.push_str(&format!("{month}/{day}/{year}")),
-            'c' => out.push_str(&format!("{month}/{day}/{year}, {MIDNIGHT}")),
-            's' => out.push_str(&format!("{}", days * 86_400)),
-            'Q' => out.push_str(&format!("{}", days * 86_400_000)),
+            'a' => out.push_str(abbreviation(WEEKDAY_NAMES.copy_at(weekday))),
+            'A' => out.push_str(WEEKDAY_NAMES.copy_at(weekday)),
+            'j' => {
+                let _ = write!(out, "{day_of_year:03}");
+            }
+            'q' => {
+                let _ = write!(out, "{}", (month - 1) / 3 + 1);
+            }
+            'u' => {
+                let _ = write!(out, "{}", monday_weekday + 1);
+            }
+            'w' => {
+                let _ = write!(out, "{weekday}");
+            }
+            'U' => {
+                let _ = write!(out, "{:02}", (day_of_year + 6 - weekday as i64) / 7);
+            }
+            'W' => {
+                let _ = write!(out, "{:02}", (day_of_year + 6 - monday_weekday as i64) / 7);
+            }
+            'G' => {
+                let _ = write!(out, "{iso_year:04}");
+            }
+            'g' => {
+                let _ = write!(out, "{:02}", iso_year.rem_euclid(100));
+            }
+            'V' => {
+                let _ = write!(out, "{iso_week:02}");
+            }
+            // `%Z` is the time zone of the moment, and a civil day has none.
+            // The zone of the machine would change the output bytes between
+            // machines, so it stays literal.
+            'Z' => out.push_str("%Z"),
+            'x' => {
+                let _ = write!(out, "{month}/{day}/{year}");
+            }
+            'c' => {
+                let _ = write!(out, "{month}/{day}/{year}, {MIDNIGHT}");
+            }
+            's' => {
+                let _ = write!(out, "{}", days * 86_400);
+            }
+            'Q' => {
+                let _ = write!(out, "{}", days * 86_400_000);
+            }
             '%' => out.push('%'),
             other => match midnight_field(other) {
                 Some(field) => out.push_str(field),
@@ -602,6 +670,10 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
     out
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the chart keeps its parsed parts as separate arguments"
+)]
 fn draw_gantt(
     title: Option<&str>,
     sections: &[String],
@@ -610,6 +682,7 @@ fn draw_gantt(
     axis: Axis<'_>,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut min_day = f64::INFINITY;
     let mut max_day = f64::NEG_INFINITY;
@@ -624,6 +697,7 @@ fn draw_gantt(
     if !raw_span.is_finite() || raw_span > MAX_TIMELINE_SPAN_DAYS {
         return Err("the Gantt chart timeline span exceeds the supported range".into());
     }
+    let raw_max_day = max_day;
     let mut span = raw_span.max(1.0);
     // Add slight right breathing room for milestones / labels at the end.
     let pad_days = (span * 0.06).max(0.5);
@@ -637,6 +711,7 @@ fn draw_gantt(
     let mut rows: Vec<Row<'_>> = Vec::new();
     let mut last_sec: Option<usize> = None;
     for task in tasks {
+        budget.step()?;
         if task.section != last_sec {
             if let Some(sec_idx) = task.section
                 && let Some(sec_name) = sections.get(sec_idx)
@@ -675,6 +750,7 @@ fn draw_gantt(
     let timeline = Timeline {
         min_day,
         max_day,
+        raw_max_day,
         span,
         label_col_w,
         timeline_w,
@@ -684,7 +760,7 @@ fn draw_gantt(
         grid_bottom,
     };
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::with_metrics(ids, *theme, &super::metrics::Metrics::MERMAID);
 
     // Clean white backdrop.
     svg.rect_styled(
@@ -782,7 +858,8 @@ fn draw_gantt(
         false,
     );
 
-    draw_rows(&mut svg, &rows, &timeline);
+    draw_rows(&mut svg, &rows, &timeline, budget);
+    budget.check()?;
 
     let aria = title.unwrap_or("Gantt chart");
     svg.finish(aria)
@@ -796,6 +873,7 @@ enum Row<'a> {
 struct Timeline {
     min_day: f64,
     max_day: f64,
+    raw_max_day: f64,
     span: f64,
     label_col_w: f64,
     timeline_w: f64,
@@ -811,53 +889,7 @@ impl Timeline {
     }
 }
 
-fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis: Axis<'_>) {
-    let theme = svg.theme();
-    let &Timeline {
-        min_day,
-        max_day,
-        span,
-        label_col_w,
-        total_w,
-        top_y,
-        grid_top,
-        grid_bottom,
-        ..
-    } = timeline;
-    let mut prev_label_right = label_col_w;
-    let ticks = tick_days(min_day, max_day, span, axis.interval, axis.week_start);
-    for (tick_count, day) in ticks.into_iter().enumerate() {
-        let tick = day as f64;
-        let x = timeline.day_to_x(tick);
-        svg.line_styled((x, grid_top), (x, grid_bottom), theme.grid, false);
-        let text = format_tick_day(tick, is_calendar, axis.format);
-        let label_w = text_width(&text) * (AXIS_FONT / FONT_SIZE);
-        let (label_x, anchor, left, right) = if x - label_w / 2.0 < label_col_w + 4.0 {
-            let start = label_col_w + 4.0;
-            (start, Anchor::Start, start, start + label_w)
-        } else if x + label_w / 2.0 > total_w - 4.0 {
-            let end = total_w - 4.0;
-            (end, Anchor::End, end - label_w, end)
-        } else {
-            (x, Anchor::Middle, x - label_w / 2.0, x + label_w / 2.0)
-        };
-        if left >= prev_label_right + 4.0 || tick_count == 0 {
-            svg.text_styled(
-                label_x,
-                top_y + HEADER_H / 2.0,
-                &text,
-                anchor,
-                AXIS_FONT,
-                theme.muted,
-                false,
-                false,
-            );
-            prev_label_right = right;
-        }
-    }
-}
-
-fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline) {
+fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline, budget: &Budget) {
     let theme = svg.theme();
     let &Timeline {
         label_col_w,
@@ -866,6 +898,9 @@ fn draw_rows(svg: &mut Svg, rows: &[Row<'_>], timeline: &Timeline) {
     } = timeline;
     let mut y = grid_top;
     for row in rows {
+        if budget.spent() {
+            break;
+        }
         match row {
             Row::Section(name) => {
                 svg.text_styled(

@@ -1,0 +1,30 @@
+\input fonts.inc
+\def\T#1{\say{\the#1,\meaning#1}}
+{\font\local=wvtext at 7.5pt \local \global\textfont5=\local \global\let\same=\local \T\font \T\local}
+\say{\the\textfont5,\the\same,\ifx\local\undefined undefined\else defined\fi}
+\edef\x{\the\textfont5}\say{\meaning\x,\expandafter\string\the\same,\expandafter\meaning\the\same}
+{\x \T\font\say{\fontname\font,\the\fontdimen6\font}}
+\expandafter\ifx\the\same\same \say{same}\else\say{different}\fi
+\def\local{macro}\say{\the\textfont5,\x}{\x\setbox0\hbox{a}\showbox0 }
+\font\other=wvtext at 7.5pt \T\same\say{\meaning\x}\setbox0\hbox{\x a}\showbox0
+\catcode`\~=13 \font~=wvtext at 7.6pt \T~\say{\string~,\noexpand~}\setbox0\hbox{~a}\showbox0
+\font\*=wvtext at 7.7pt \T\*\say{\string\*,\noexpand\*}
+\expandafter\font\csname\endcsname=wvtext at 7.8pt \expandafter\T\csname\endcsname
+\font\A=wvtext at 7.9pt \T\A\say{\string\A,\noexpand\A}
+\escapechar=-1 \T\A\T~\T\*\expandafter\T\csname\endcsname \escapechar=`\\
+\T\nullfont \font\none=nofont \T\none \T\nullfont \setbox0\hbox{\nullfont a}
+\pdfcopyfont\copied\A \T\copied \letterspacefont~\A 50 \T~
+\expandafter\def\the\A{x}\T\A
+\expandafter\let\the\A=\relax \T\A
+\expandafter\chardef\the\A=65 \T\A
+\count1=\expandafter`\the\A \say{\number\count1}
+\uppercase\expandafter{\the\A}\T\font
+\toks1=\expandafter{\the\A}\say{\the\toks1}\uppercase\expandafter{\expandafter\toks\expandafter2\expandafter{\the\toks1}}\say{\the\toks2}
+\expandafter\csname\the\A\endcsname
+\if\the\A\the\same \say{equal}\else\say{unequal}\fi \ifcat\the\A\relax\say{equal}\else\say{unequal}\fi
+\expandafter\if\expandafter\noexpand\the\A a\say{equal}\else\say{unequal}\fi
+\immediate\openout3=names.txt \immediate\write3{\the\same\the\A}\immediate\closeout3 \immediate\openin3=names.txt \read3to\y \say{\meaning\y}
+\expandafter\ifx\csname A\expandafter\endcsname\the\A \say{same}\else\say{different}\fi
+\expandafter\ifdefined\the\A\say{defined}\fi
+\setbox0\hbox{\the\A a\hskip\fontdimen2\the\A\relax}\showbox0 \fontdimen2\the\A=9pt \T{\fontdimen2\A}
+\end

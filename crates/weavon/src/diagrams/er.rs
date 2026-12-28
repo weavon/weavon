@@ -7,12 +7,12 @@
 
 use std::collections::HashMap;
 
-use super::graph::{
-    Direction, Limits, check_label, compute_layout, draw_edge_label, node_boxes, place_edge_labels,
-    rect_boundary, self_loop_points,
-};
+use super::budget::Budget;
+use super::graph::{Connections, Drawing, Layout};
+use super::graph::{Direction, Endpoint, Limits, check_label, draw_edge_labels};
+use super::metrics::Metrics;
 use super::source::strip_comment as strip_inline_comment;
-use super::svg::{Anchor, Marker, Stroke, Svg, text_width};
+use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
 use super::theme::Theme;
 
 /// Maximum attributes allowed on a single entity box.
@@ -105,9 +105,10 @@ impl ErDiagram {
             return Ok(idx);
         }
         if self.entities.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} entities (the node limit)",
-                self.limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " entities (the node limit)"
             )
             .into());
         }
@@ -131,11 +132,13 @@ pub(crate) fn render_er(
     limits: Limits,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     let mut diagram = ErDiagram::new(limits);
     let mut open_entity: Option<usize> = None;
 
     for &(line_number, raw_line) in body {
+        budget.step()?;
         let line = strip_inline_comment(raw_line).trim();
         if line.is_empty() {
             continue;
@@ -164,16 +167,16 @@ pub(crate) fn render_er(
         }
 
         let first_word = line.split_whitespace().next().unwrap_or_default();
-        match first_word {
+        weavon_ast::match_name! { first_word,
             "direction" => {
                 let dir_token = line
                     .split_whitespace()
                     .nth(1)
                     .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
                 diagram.direction = Direction::parse(dir_token)
-                    .ok_or_else(|| fail(format!("unknown direction '{dir_token}'").into()))?;
+                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", dir_token, "'").into()))?;
                 continue;
-            }
+            },
             "title" => {
                 let title = line.strip_prefix("title").unwrap_or("").trim();
                 if !title.is_empty() {
@@ -181,7 +184,7 @@ pub(crate) fn render_er(
                     diagram.title = Some(title.to_owned());
                 }
                 continue;
-            }
+            },
             "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             _ => {}
         }
@@ -190,9 +193,10 @@ pub(crate) fn render_er(
         // cardinality tokens `o{` and `|{` contain `{`).
         if let Some(rel) = parse_relation(&mut diagram, line).map_err(fail)? {
             if diagram.relations.len() >= limits.max_edges {
-                return Err(format!(
-                    "the diagram has more than {} relationships (the edge limit)",
-                    limits.max_edges
+                return Err(weavon_ast::join_text!(
+                    "the diagram has more than ",
+                    limits.max_edges,
+                    " relationships (the edge limit)"
                 )
                 .into());
             }
@@ -228,8 +232,10 @@ pub(crate) fn render_er(
         if is_valid_entity_name(id) {
             diagram.entity(id, alias).map_err(fail)?;
         } else {
-            let shown: String = line.chars().take(28).collect();
-            return Err(fail(format!("cannot read ER statement '{shown}'").into()));
+            let shown = super::prefix(line, 28);
+            return Err(fail(
+                weavon_ast::join_text!("cannot read ER statement '", shown, "'").into(),
+            ));
         }
     }
 
@@ -255,7 +261,7 @@ pub(crate) fn render_er(
         }
     }
 
-    layout_and_draw(&diagram, ids, theme)
+    layout_and_draw(&diagram, ids, theme, budget)
 }
 
 fn unquote(text: &str) -> String {
@@ -470,62 +476,52 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
     }
 }
 
-fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
+fn layout_and_draw(
+    diagram: &ErDiagram,
+    ids: &str,
+    theme: &Theme,
+    budget: &Budget,
+) -> crate::StrResult<String> {
     let metrics: Vec<EntityMetrics> = diagram.entities.iter().map(measure_entity).collect();
     let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
-    let edge_pairs: Vec<(usize, usize)> =
-        diagram.relations.iter().map(|r| (r.from, r.to)).collect();
-    let has_labels = diagram.relations.iter().any(|r| r.label.is_some());
-
-    let layout = compute_layout(
-        diagram.direction,
-        &sizes,
-        &edge_pairs,
-        &[],
-        has_labels,
-        diagram.limits,
-    )?;
-
-    let mut svg = Svg::new(ids, *theme);
+    let mut edges = Connections::new(diagram.relations.len());
+    for r in &diagram.relations {
+        edges.push(
+            Endpoint::Node(r.from),
+            Endpoint::Node(r.to),
+            r.label.as_deref(),
+        );
+    }
+    let Drawing {
+        layout,
+        boxes,
+        routes,
+    } = Layout {
+        direction: diagram.direction,
+        metrics: &Metrics::MERMAID,
+    }
+    .connect(&sizes, edges, &[], None, diagram.limits, budget)?;
+    let mut svg = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
     let mut labels = Vec::new();
 
     // Draw relationship lines first (behind entity boxes).
-    for (idx, rel) in diagram.relations.iter().enumerate() {
-        let from_center = layout
-            .node_center
-            .get(rel.from)
-            .copied()
-            .unwrap_or_default();
-        let to_center = layout.node_center.get(rel.to).copied().unwrap_or_default();
-        let from_size = sizes.get(rel.from).copied().unwrap_or_default();
-        let to_size = sizes.get(rel.to).copied().unwrap_or_default();
-        let mut points = if rel.from == rel.to {
-            self_loop_points(from_center, from_size)
-        } else {
-            let middle = layout.edge_middle.get(idx).map_or(&[][..], Vec::as_slice);
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = rect_boundary(from_size, from_center, first_toward);
-            let end = rect_boundary(to_size, to_center, last_from);
-            let mut pts = vec![start];
-            pts.extend_from_slice(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(
+    for (rel, points) in diagram.relations.iter().zip(routes) {
+        budget.step()?;
+        svg.polyline_rounded(
             &points,
+            Paint::default(),
             rel.stroke,
             Some(rel.left.marker()),
             Some(rel.right.marker()),
         );
         if let Some(label) = &rel.label {
-            labels.push((points, label.clone()));
+            labels.push((points, label.as_str()));
         }
     }
 
     // Draw entity boxes.
     for (idx, entity) in diagram.entities.iter().enumerate() {
+        budget.step()?;
         let Some(&(cx, cy)) = layout.node_center.get(idx) else {
             continue;
         };
@@ -534,16 +530,27 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
         };
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
+        let (outer_fill, header_fill, stroke) = theme.box_colors(idx);
 
         // Outer box.
-        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
+        svg.rect_styled(left, top, m.width, m.height, 4.0, outer_fill, stroke, false);
         // Header strip.
-        svg.rect(left, top, m.width, HEADER_H, 4.0, theme.node_fill, false);
+        svg.rect_styled(
+            left,
+            top,
+            m.width,
+            HEADER_H,
+            4.0,
+            header_fill,
+            stroke,
+            false,
+        );
         if !entity.attrs.is_empty() {
             // Square off bottom corners of header strip cleanly via separator line.
-            svg.line(
+            svg.line_styled(
                 (left, top + HEADER_H),
                 (left + m.width, top + HEADER_H),
+                stroke,
                 false,
             );
         }
@@ -577,7 +584,9 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
                     m.width - 2.0,
                     ROW_H,
                     0.0,
-                    theme.surface_alt,
+                    theme
+                        .neo_color(idx)
+                        .map_or(theme.surface_alt, |(fill, _)| fill),
                     "none",
                     false,
                 );
@@ -637,10 +646,7 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
     }
 
     // Draw relationship labels on top.
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    for ((x, y), label) in place_edge_labels(labels, &boxes) {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
 
     svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }

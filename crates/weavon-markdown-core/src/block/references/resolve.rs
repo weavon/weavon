@@ -1,7 +1,22 @@
 use super::*;
+use crate::tables::GRID_MARK;
 
 impl Parser {
-    pub fn resolve_document(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
+    pub(in crate::block) fn resolve_document(
+        &mut self,
+        blocks: &mut Vec<Block>,
+        top_resolve: &[usize],
+        threads: Option<&Threads<'_>>,
+    ) {
+        if !threads.is_some_and(|threads| threads.resolve(self, blocks, top_resolve)) {
+            self.resolve_in_order(blocks, top_resolve);
+        }
+        if !self.note_pos.is_empty() || !self.log.is_empty() {
+            (self.cold.sort_log)(self);
+        }
+    }
+
+    fn resolve_in_order(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
         if self.strip_comments || self.deadline.is_some() || self.cancel.is_some() {
             self.resolve_blocks_in_place(blocks);
         } else if self.depth < self.max_depth {
@@ -17,39 +32,6 @@ impl Parser {
             }
             self.depth -= 1;
         }
-        if self.note_pos.is_empty() && self.log.is_empty() {
-            return;
-        }
-        let mut unused: Vec<(Text, SourcePos)> = Vec::new();
-        let mut used = crate::inline::FastHashSet::default();
-        used.reserve(self.used_notes.len());
-        for s in &self.used_notes {
-            used.insert(s.as_ref());
-        }
-        let mut seen = crate::inline::FastHashSet::default();
-        for (key, pos) in self.note_pos.iter().rev() {
-            if !used.contains(key.as_ref()) && seen.insert(key.as_ref()) {
-                unused.push((Text::new(key.as_ref()), pos.clone()));
-            }
-        }
-        if unused.is_empty() && self.log.is_empty() {
-            return;
-        }
-        unused.reverse();
-        let mut messages: Vec<LogMessage> = unused
-            .into_iter()
-            .map(|(key, pos)| LogMessage::NoteDefinedButNotUsed(key, pos))
-            .collect();
-        let mut others: Vec<LogMessage> = Vec::new();
-        for message in self.log.drain(..) {
-            if let LogMessage::DuplicateNoteReference(..) = message {
-                messages.push(message);
-            } else {
-                others.push(message);
-            }
-        }
-        others.extend(messages);
-        self.log = others;
     }
 
     pub fn resolve_blocks(&mut self, mut blocks: Vec<Block>) -> Vec<Block> {
@@ -59,6 +41,12 @@ impl Parser {
 
     pub fn resolve_blocks_in_place(&mut self, blocks: &mut Vec<Block>) {
         if self.depth >= self.max_depth {
+            // The blocks keep their placeholders, whose indexes name the section.
+            let sections = self.pending_base > 0 || self.known().has_sections;
+            self.doubtful |= sections && !blocks.is_empty();
+            return;
+        }
+        if self.stop_if_too_deep(self.depth) {
             return;
         }
         self.depth += 1;
@@ -73,7 +61,7 @@ impl Parser {
                     if write != read {
                         blocks.swap(write, read);
                     }
-                    self.resolve_block_in_place(&mut blocks[write]);
+                    self.resolve_block_in_place(blocks.at_mut(write));
                     write += 1;
                 }
             }
@@ -93,49 +81,13 @@ impl Parser {
     }
 
     fn implicit_figure(&self, xs: &[Inline]) -> Option<Block> {
-        let [Inline::Image(b)] = xs else {
-            return None;
-        };
-        let (attr, alt, target) = &**b;
-        if !self.ext(Extension::ImplicitFigures) || alt.is_empty() {
+        if !matches!(xs, [Inline::Image(_)]) || !self.ext(Extension::ImplicitFigures) {
             return None;
         }
-        // An Obsidian embed stays an inline image: its alias is no caption.
-        if self.ext(Extension::XEmbeds) && attr.has_class("obsidian-embed") {
-            return None;
-        }
-        let mut image_attr = attr.clone();
-        let id = std::mem::take(&mut image_attr.id);
-        // The first `alt` value is the image description and the first
-        // `latex-placement` value moves to the figure. Each copy of the two
-        // keys leaves the image.
-        let first = |key: &str| {
-            image_attr
-                .attributes
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.clone())
-        };
-        let description = first("alt").map_or_else(|| alt.clone(), |text| words(&text));
-        let placement = first("latex-placement").map(|v| ("latex-placement".into(), v));
-        image_attr
-            .attributes
-            .retain(|(k, _)| k != "alt" && k != "latex-placement");
-        Some(Block::figure(
-            Attr::new(id, vec![], placement.into_iter().collect()),
-            Caption {
-                short: None,
-                long: vec![Block::Plain(alt.clone())],
-            },
-            vec![Block::Plain(vec![Inline::image(
-                image_attr,
-                description,
-                target.clone(),
-            )])],
-        ))
+        (self.cold.implicit_figure)(self, xs)
     }
 
-    fn resolve_block_in_place(&mut self, block: &mut Block) {
+    pub(in crate::block) fn resolve_block_in_place(&mut self, block: &mut Block) {
         match block {
             Block::RawBlock(b) if b.0.as_str() == "tex" => {
                 let (_, raw) = &mut **b;
@@ -263,8 +215,24 @@ impl Parser {
         }
     }
 
-    fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
-        let Some(pending) = self.pending_inlines.get(idx).cloned() else {
+    /// After the threads exceed the limit on expansions, each thread only
+    /// collects the other placeholders of its part.
+    pub(in crate::block) fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
+        let expansions = self.expansions.as_mut().filter(|_| !self.in_note);
+        let can_expand = expansions.map(|all| all.add_placeholder(idx, self.depth));
+        if can_expand != Some(false) {
+            let inlines = self.read_placeholder(idx);
+            if can_expand.is_none() || !matches!(self.read_error, Some(Error::App(_))) {
+                return inlines;
+            }
+            self.read_error = None;
+        }
+        self.expansion_left = 0;
+        Vec::new()
+    }
+
+    fn read_placeholder(&mut self, idx: usize) -> Vec<Inline> {
+        let Some(pending) = self.known().pending_inline(idx).cloned() else {
             return Vec::new();
         };
         let previous_line = self.source_line;
@@ -281,11 +249,14 @@ impl Parser {
         let prev_sp_brk =
             std::mem::replace(&mut self.trailing_space_break, pending.trailing_space_break);
         let text = pending.text.as_str();
-        let parsed = if pending.skip_plain {
+        let mut parsed = if pending.skip_plain {
             self.parse_inlines_skip_plain(text)
         } else {
             self.parse_inlines(text)
         };
+        if pending.space_after {
+            parsed.push(Inline::Space);
+        }
         self.trailing_space_break = prev_sp_brk;
         self.no_trailing_newline = prev_no_nl;
         if let Some(prev) = previous_dir {
@@ -356,19 +327,26 @@ impl Parser {
         }
     }
 
-    pub fn resolve_meta(&mut self, value: MetaValue) -> MetaValue {
+    pub fn resolve_meta(&mut self, mut value: MetaValue) -> MetaValue {
+        self.resolve_meta_in_place(&mut value);
+        value
+    }
+
+    pub(in crate::block) fn resolve_meta_in_place(&mut self, value: &mut MetaValue) {
         match value {
-            MetaValue::MetaInlines(xs) => MetaValue::MetaInlines(self.resolve_inlines(xs)),
-            MetaValue::MetaBlocks(xs) => MetaValue::MetaBlocks(self.resolve_blocks(xs)),
+            MetaValue::MetaInlines(xs) => *xs = self.resolve_inlines(std::mem::take(xs)),
+            MetaValue::MetaBlocks(xs) => *xs = self.resolve_blocks(std::mem::take(xs)),
             MetaValue::MetaList(xs) => {
-                MetaValue::MetaList(xs.into_iter().map(|x| self.resolve_meta(x)).collect())
+                for item in xs {
+                    self.resolve_meta_in_place(item);
+                }
             }
-            MetaValue::MetaMap(map) => MetaValue::MetaMap(
-                map.into_iter()
-                    .map(|(k, v)| (k, self.resolve_meta(v)))
-                    .collect(),
-            ),
-            other => other,
+            MetaValue::MetaMap(map) => {
+                for item in map.values_mut() {
+                    self.resolve_meta_in_place(item);
+                }
+            }
+            MetaValue::MetaString(_) | MetaValue::MetaBool(_) => {}
         }
     }
 }

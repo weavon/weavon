@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::CellExt as _;
 
 mod steps;
 
@@ -206,6 +207,7 @@ struct ScanLine<'l> {
     starts_block: bool,
     indent: usize,
     container_end: usize,
+    clock: &'l Clock,
 }
 
 #[derive(Clone, Copy)]
@@ -269,7 +271,7 @@ impl<'a> CloserScan<'a> {
     /// Tells what the opening tag `tag` of the element `name` starts in the
     /// content of an element, as `Parser::html_element_block` reads it.
     fn nested(self, name: &str, tag: &str, markdown_inside: bool) -> Option<Nested> {
-        if !BLOCK_TAGS.contains(&name) {
+        if !weavon_ast::is_name!(name, in BLOCK_TAGS) {
             return None;
         }
         if name == "div" && self.ext(Extension::NativeDivs) {
@@ -289,10 +291,7 @@ impl<'a> CloserScan<'a> {
             self.ext(Extension::MarkdownInHtmlBlocks)
         };
         Some(if verbatim || !in_markdown {
-            // A self-closing tag holds nothing (oracle: `<section/>`, `x`,
-            // `</section>` gives three blocks), but a raw `<hr>` reads up to
-            // a `</hr>`.
-            if tag.ends_with("/>")
+            if holds_nothing(name, tag)
                 || !verbatim
                     && (NON_INTERRUPTING_TAGS.contains(&name)
                         || MID_LINE_INLINE_TAGS.contains(&name))
@@ -326,15 +325,22 @@ impl<'a> CloserScan<'a> {
         mut found: impl FnMut(Pos, Option<Pos>, usize),
     ) -> Option<Pos> {
         let fences_rc = Rc::clone(tokens.ensure_fences());
-        let index_rc = Rc::clone(tokens.ensure_index());
-        let mut no_fence_closer = fences_rc.borrow_mut();
-        let mut index = index_rc.borrow_mut();
+        let index_rc = Rc::clone(tokens.ensure_index(parser.cold));
+        let mut no_fence_closer = fences_rc.write_ref();
+        let mut index_guard = index_rc.write_ref();
+        let Some(index) = index_guard.downcast_mut::<TokenIndex>() else {
+            unreachable!("TokenIndex")
+        };
         let off = tokens.offset;
+        let clock = parser.clock();
         let mut st = RunState {
             block_start: true,
             ..RunState::default()
         };
         for (j, line) in lines.iter().enumerate() {
+            if !clock.can_read() {
+                return None;
+            }
             let t = line.t();
             // The loop over the bytes below counts its own steps.
             crate::step(1);
@@ -400,6 +406,7 @@ impl<'a> CloserScan<'a> {
                 starts_block,
                 indent,
                 container_end: st.container.unwrap_or(usize::MAX),
+                clock: &clock,
             };
             let bytes = t.as_bytes();
             st.only_tags_before = st.byte_index == 0;
@@ -424,7 +431,7 @@ impl<'a> CloserScan<'a> {
                     after_comment,
                     prev_after_tag,
                 };
-                match self.byte_at(&mut st, &scan_line, at, &mut index, raw_ends, &mut found) {
+                match self.byte_at(&mut st, &scan_line, at, index, raw_ends, &mut found) {
                     Step::Next => {}
                     Step::Break => break,
                     Step::Found(closer) => return Some(closer),
@@ -489,7 +496,6 @@ impl RunState {
         }
     }
 
-    #[inline(always)]
     fn literal_line(&mut self, t: &str, end_byte: usize, end_kind: LiteralEnd) {
         self.literal_until = None;
         self.byte_index = end_byte;
@@ -523,7 +529,6 @@ impl RunState {
         }
     }
 
-    #[inline(always)]
     fn after_tag(&mut self, t: &str, end: Pos) {
         self.byte_index = end.1;
         self.block_start = t.get(end.1..).is_some_and(blank);
@@ -531,7 +536,6 @@ impl RunState {
         self.tag_ended = true;
     }
 
-    #[inline(always)]
     fn block_tag_end(
         &mut self,
         line: &ScanLine<'_>,
@@ -556,7 +560,6 @@ impl RunState {
         Step::Next
     }
 
-    #[inline(always)]
     fn nested_close_tag_at(&mut self, line: &ScanLine<'_>, rest: &str) -> Option<Step> {
         let top = self.stack.last()?;
         if !matches!(tag_of(top.name.as_str(), rest), Some(Tag::Close)) {
@@ -574,7 +577,6 @@ impl RunState {
     }
 }
 
-#[inline(always)]
 fn fence_closer_below(
     lines: &[Ln],
     off: usize,

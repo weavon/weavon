@@ -1,5 +1,6 @@
 //! WebP RIFF container and ALPH chunk decoder.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
 use super::super::image::{ColorSpace, Failure, skip};
@@ -18,7 +19,7 @@ pub(in super::super) fn decode_webp(
     max_bytes: usize,
 ) -> Result<DecodedImage, Failure> {
     if !is_webp(bytes) {
-        return skip("the WebP header is invalid");
+        return skip(note!("the WebP header is invalid"));
     }
     let max_peak = source_decode_budget(max_bytes);
     let mut pos = 12usize;
@@ -27,16 +28,16 @@ pub(in super::super) fn decode_webp(
 
     while pos + 8 <= bytes.len() {
         context.check_deadline()?;
-        let fourcc = &bytes[pos..pos + 4];
+        let fourcc = bytes.at(pos..pos + 4);
         let size = u32::from_le_bytes([
-            bytes[pos + 4],
-            bytes[pos + 5],
-            bytes[pos + 6],
-            bytes[pos + 7],
+            bytes.copy_at(pos + 4),
+            bytes.copy_at(pos + 5),
+            bytes.copy_at(pos + 6),
+            bytes.copy_at(pos + 7),
         ]) as usize;
         pos += 8;
         let Some(chunk) = bytes.get(pos..pos.saturating_add(size)) else {
-            return skip("the WebP chunk is truncated");
+            return skip(note!("the WebP chunk is truncated"));
         };
         pos = pos.saturating_add(size).saturating_add(size & 1);
         match fourcc {
@@ -106,7 +107,7 @@ pub(in super::super) fn decode_webp(
             _ => {}
         }
     }
-    skip("the WebP file contains no supported image stream")
+    skip(note!("the WebP file contains no supported image stream"))
 }
 
 fn decode_webp_alph(
@@ -121,14 +122,14 @@ fn decode_webp_alph(
     };
     let comp = header & 0x03;
     let filter = (header >> 2) & 0x03;
-    let payload = &chunk[1..];
+    let payload = chunk.at(1..);
     let n = (w as usize).checked_mul(h as usize);
     let mut plane = match comp {
         0 => {
             check_source_budget(n, max_peak)?;
             let n = n.unwrap_or(0);
             if payload.len() < n {
-                return skip("truncated raw WebP ALPH plane");
+                return skip(note!("truncated raw WebP ALPH plane"));
             }
             payload[..n].to_vec()
         }
@@ -142,7 +143,7 @@ fn decode_webp_alph(
                 .map(|px| ((px >> 8) & 0xFF) as u8)
                 .collect()
         }
-        _ => return skip("unknown WebP ALPH compression method"),
+        _ => return skip(note!("unknown WebP ALPH compression method")),
     };
     let width = w as usize;
     let height = h as usize;
@@ -156,41 +157,53 @@ fn decode_webp_alph(
                 let pred = match filter {
                     1 => {
                         if x > 0 {
-                            plane[idx - 1]
+                            plane.copy_at(idx - 1)
                         } else if y > 0 {
-                            plane[idx - width]
+                            plane.copy_at(idx - width)
                         } else {
                             0
                         }
                     }
                     2 => {
                         if y > 0 {
-                            plane[idx - width]
+                            plane.copy_at(idx - width)
                         } else if x > 0 {
-                            plane[idx - 1]
+                            plane.copy_at(idx - 1)
                         } else {
                             0
                         }
                     }
                     3 => {
                         if x > 0 && y > 0 {
-                            let l = i16::from(plane[idx - 1]);
-                            let t = i16::from(plane[idx - width]);
-                            let tl = i16::from(plane[idx - width - 1]);
+                            let l = i16::from(plane.copy_at(idx - 1));
+                            let t = i16::from(plane.copy_at(idx - width));
+                            let tl = i16::from(plane.copy_at(idx - width - 1));
                             (l + t - tl).clamp(0, 255) as u8
                         } else if x > 0 {
-                            plane[idx - 1]
+                            plane.copy_at(idx - 1)
                         } else if y > 0 {
-                            plane[idx - width]
+                            plane.copy_at(idx - width)
                         } else {
                             0
                         }
                     }
                     _ => 0,
                 };
-                plane[idx] = plane[idx].wrapping_add(pred);
+                *plane.at_mut(idx) = plane.at(idx).wrapping_add(pred);
             }
         }
     }
     Ok(plane.iter().any(|&a| a != 255).then_some(plane))
+}
+
+pub(super) fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> (u8, u8, u8) {
+    let yf = f64::from(y);
+    let cbf = f64::from(cb) - 128.0;
+    let crf = f64::from(cr) - 128.0;
+    let r = (yf + 1.402 * crf).round().clamp(0.0, 255.0) as u8;
+    let g = (yf - 0.344_136 * cbf - 0.714_136 * crf)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (yf + 1.772 * cbf).round().clamp(0.0, 255.0) as u8;
+    (r, g, b)
 }

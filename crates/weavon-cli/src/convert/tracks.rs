@@ -1,6 +1,7 @@
 use weavon::Text;
 use weavon::ast::walk::query_inlines;
 use weavon::ast::{Attr, Caption, Row};
+use weavon::shared::IntoText;
 
 use super::*;
 use crate::opts::{Opt, Parsed};
@@ -27,7 +28,7 @@ impl Step {
         let (keep, name) = value
             .strip_prefix('-')
             .map_or((true, value), |name| (false, name));
-        let track = match name {
+        let track = weavon::ast::match_name! { name,
             "body" => Track::Body,
             "notes" => Track::Notes,
             "comments" => Track::Comments,
@@ -42,9 +43,7 @@ impl Step {
                     Track::Lang(tag.to_ascii_lowercase())
                 }
                 _ => {
-                    return Err(crate::opt_err_fmt(format_args!(
-                        "weavon: --map {value} names no track. Give body, notes, comments, images or lang:TAG, with - before a track to drop it."
-                    )));
+                    return Err(opt_err!("weavon: --map {} names no track. Give body, notes, comments, images or lang:TAG, with - before a track to drop it.", value));
                 }
             },
         };
@@ -93,12 +92,12 @@ pub(crate) fn outputs(parsed: &Parsed) -> Result<(Vec<OutputFile>, Vec<Step>)> {
         return Ok((Vec::new(), map));
     }
     if !rest.is_empty() {
-        return Err(crate::opt_err(
-            "weavon: give each --map before the -o of its output.",
+        return Err(opt_err!(
+            "weavon: give each --map before the -o of its output."
         ));
     }
     Ok((
-        outputs.into_iter().map(|(_, output)| output).collect(),
+        outputs.into_iter().map(|(_, output)| output).collect_vec(),
         Vec::new(),
     ))
 }
@@ -121,10 +120,10 @@ pub(super) fn select(doc: &mut Pandoc, steps: &[Step]) -> Result<()> {
         .zip(&selection.found)
         .find(|(step, found)| step.keep && !**found)
     {
-        Some((missing, _)) => Err(crate::opt_err_fmt(format_args!(
+        Some((missing, _)) => Err(opt_err!(
             "weavon: --map {} found nothing in the input.",
             missing.name
-        ))),
+        )),
         None => Ok(()),
     }
 }
@@ -153,7 +152,7 @@ impl NodeTracks {
 
     fn tag(&mut self, attr: &Attr) {
         if let Some(lang) = attr.get("lang") {
-            self.lang = Some(lang.into());
+            self.lang = Some(lang.into_text());
         }
     }
 }

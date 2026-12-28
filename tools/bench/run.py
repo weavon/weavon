@@ -14,6 +14,7 @@ output also gives exit code 1. docs/BENCHMARKS.md describes the method.
 
 import argparse
 import contextlib
+import ctypes
 import dataclasses
 import datetime
 import functools
@@ -80,6 +81,7 @@ class Sample:
     sys: float
     wall: float
     maxrss: int
+    instructions: int | None = None
 
 
 def _string_list(table, key, where):
@@ -200,7 +202,7 @@ def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, t
         pid = os.posix_spawn(
             argv[0], list(argv), spawn_env, file_actions=actions, setpgroup=0
         )
-        status, usage, timed_out = _wait(pid, timeout)
+        status, usage, timed_out, instructions = _wait(pid, timeout)
         wall = time.perf_counter() - start
     if timed_out:
         raise subprocess.TimeoutExpired(list(argv), timeout)
@@ -210,20 +212,45 @@ def run_once(argv, stdin_path, stdout_path=os.devnull, stderr_path=os.devnull, t
         sys=usage.ru_stime,
         wall=wall,
         maxrss=usage.ru_maxrss * MAXRSS_UNIT,
+        instructions=instructions,
     )
     return os.waitstatus_to_exitcode(status), sample
 
 
+# `struct rusage_info_v4` of <sys/resource.h>: a 16-byte UUID and 35 fields of 64 bits.
+RUSAGE_INFO_V4 = 4
+RUSAGE_WORDS = 2 + 35
+CHILD_USER_TIME, CHILD_SYSTEM_TIME, INSTRUCTIONS = 2 + 10, 2 + 11, 2 + 29
+
+
+def read_instructions(pid):
+    """Return the instructions of a process that ended and that its parent did not reap.
+
+    The count has no child in it, so it is None when the process waited for a
+    child that used CPU time. A child that it did not wait for is not visible,
+    and then the count is too low. Only macOS gives this count to each user.
+    """
+    if sys.platform != "darwin":
+        return None
+    info = (ctypes.c_uint64 * RUSAGE_WORDS)()
+    if ctypes.CDLL(None).proc_pid_rusage(pid, RUSAGE_INFO_V4, ctypes.byref(info)) != 0:
+        return None
+    if info[CHILD_USER_TIME] or info[CHILD_SYSTEM_TIME]:
+        return None
+    return info[INSTRUCTIONS] or None
+
+
 def _wait(pid, timeout):
-    """Waits for a child and returns (status, rusage, timed_out).
+    """Waits for a child and returns (status, rusage, timed_out, instructions).
 
     The child leads its own process group. The tool sees the exit of the child
     before it reaps the child, so until then `pid` names only the child and its
     group, and a kill cannot reach a later process with the same number.
     """
     killed = _wait_for_exit(pid, timeout)
+    instructions = read_instructions(pid)
     _, status, usage = os.wait4(pid, 0)
-    return status, usage, timed_out(killed, status)
+    return status, usage, timed_out(killed, status), instructions
 
 
 def _wait_with_waitid(pid, timeout):
@@ -562,7 +589,7 @@ def environment():
         "cpu_count": os.cpu_count(),
         "cpu_model": None,
         "memory_bytes": None,
-        "load_average": list(os.getloadavg()),
+        "load_average": list(os.getloadavg()) if hasattr(os, "getloadavg") else [],
         "ghcrts": os.environ.get("GHCRTS"),
     }
     if sys.platform == "darwin":
@@ -572,10 +599,19 @@ def environment():
         env["cpu_model"] = _command_output(["sysctl", "-n", "machdep.cpu.brand_string"])
         memory = _command_output(["sysctl", "-n", "hw.memsize"])
         env["memory_bytes"] = int(memory) if memory else None
-        for level in ("perflevel0", "perflevel1"):
-            cores = _command_output(["sysctl", "-n", f"hw.{level}.physicalcpu"])
-            if cores:
-                env[f"{level}_cores"] = int(cores)
+        levels = []
+        for index in itertools.count():
+            key = f"hw.perflevel{index}"
+            cores = _command_output(["sysctl", "-n", f"{key}.logicalcpu"])
+            if not cores:
+                break
+            name = _command_output(["sysctl", "-n", f"{key}.name"])
+            physical = _command_output(["sysctl", "-n", f"{key}.physicalcpu"])
+            env[f"perflevel{index}_cores"] = int(physical or cores)
+            if name:
+                levels.append({"name": name, "cores": int(cores)})
+        if levels:
+            env["perflevels"] = levels
     else:
         try:
             cpuinfo = pathlib.Path("/proc/cpuinfo").read_text(encoding="utf-8")
@@ -895,7 +931,7 @@ def main(argv=None):
             measurement.run_rounds(benchmarks, args.runs, progress)
         results = measurement.finish()
     record["finished"] = _now()
-    record["environment"]["load_average_end"] = list(os.getloadavg())
+    record["environment"]["load_average_end"] = list(os.getloadavg()) if hasattr(os, "getloadavg") else []
     record["results"] = results
     record["derived"] = {role: derive(benchmarks, r) for role, r in results.items()}
     record["comparison"] = rows

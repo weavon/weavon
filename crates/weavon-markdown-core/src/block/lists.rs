@@ -1,4 +1,21 @@
 use super::*;
+use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::text_from;
+
+/// Returns the byte length of the example label at the start of `s`. In a
+/// label, a letter or a digit follows each `_` and each `-` (oracle: `(@a_)`
+/// and `(@a--b)` hold a citation).
+pub fn example_label_len(s: &str) -> usize {
+    let mut chars = s.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let joins =
+            matches!(c, '_' | '-') && chars.peek().is_some_and(|(_, c)| is_haskell_alphanum(*c));
+        if !is_haskell_alphanum(c) && !joins {
+            return at;
+        }
+    }
+    s.len()
+}
 
 /// Tells whether `t` starts with an example marker (`(@)`, `@x.`, `(@x)`)
 /// and a space or the line end.
@@ -13,7 +30,7 @@ fn is_example_marker(t: &str) -> bool {
     else {
         return false;
     };
-    let rest = label.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '-');
+    let rest = label.get(example_label_len(label)..).unwrap_or("");
     let after = if paren {
         rest.strip_prefix(')')
     } else {
@@ -106,11 +123,11 @@ impl Parser {
             && t.starts_with("p.")
             && spaces == 1
             && rest_text.starts_with(|c: char| c.is_ascii_digit())
-            && self.abbreviations.contains("p.")
+            && self.abbreviation_ends.contains("p.")
         {
             return None;
         }
-        let base = ind + width;
+        let base = ind + t.get(..width)?.chars().count();
         let text_from = s.len() - rest_text.len();
         let (content, rest_from) = if rest_text.is_empty() {
             (base + spaces.max(1), s.len())
@@ -178,17 +195,18 @@ impl Parser {
             Some(rest) if fancy => (true, rest),
             _ => (false, t),
         };
-        // The token has ASCII characters only, so its byte count is its
-        // character count.
         let body_bytes = body.as_bytes();
         let mut token_len = 0usize;
         while token_len < body_bytes.len() {
             let b = body_bytes[token_len];
-            if b.is_ascii_alphanumeric() || matches!(b, b'#' | b'@' | b'_' | b'-') {
-                token_len += 1;
-            } else {
+            if b == b'@' {
+                token_len += 1 + example_label_len(body.get(token_len + 1..)?);
                 break;
             }
+            if !b.is_ascii_alphanumeric() && !matches!(b, b'#' | b'_' | b'-') {
+                break;
+            }
+            token_len += 1;
         }
         let token = body.get(..token_len)?;
         let delim_byte = *body_bytes.get(token_len)?;
@@ -215,11 +233,7 @@ impl Parser {
         } else if let Some((number, label)) = token.split_once('@')
             && number.bytes().all(|b| b.is_ascii_digit())
         {
-            if !self.ext(Extension::ExampleLists)
-                || !label
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-            {
+            if !self.ext(Extension::ExampleLists) {
                 return None;
             }
             // A number before `@` sets the number of the example.
@@ -230,7 +244,7 @@ impl Parser {
                     acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'))
                 })
             };
-            candidates.push((Example, n, Some(Text::new(label))));
+            candidates.push((Example, n, Some(text_from(label))));
         } else {
             let mut chars = token.chars();
             let single = match (chars.next(), chars.next()) {
@@ -383,9 +397,13 @@ impl Parser {
                     || self.marker(only_t, None).is_none())
             {
                 let trimmed = Self::trim_start_space(only_t);
-                let inlines = self
-                    .try_parse_plain_inlines(trimmed)
-                    .unwrap_or_else(|| self.parse_inlines_skip_plain(trimmed));
+                let inlines = if !only.has_plain_bail()
+                    && let Some(fast) = self.try_parse_plain_inlines(trimmed)
+                {
+                    fast
+                } else {
+                    self.parse_inlines_skip_plain(trimmed)
+                };
                 items.push(vec![Block::Plain(inlines)]);
             } else {
                 match self.item_blocks(&item_buf, next_line) {
@@ -416,10 +434,11 @@ impl Parser {
         let known = m
             .label
             .as_ref()
-            .and_then(|label| self.examples.get(label).map(|&(number, _)| number));
+            .and_then(|label| self.defs.examples.get(label).map(|&(number, _)| number));
         match known {
             Some(n) => n,
             None => {
+                self.doubt();
                 self.example_count = if m.numbered {
                     m.start
                 } else {
@@ -433,7 +452,8 @@ impl Parser {
                     } else {
                         start_line
                     };
-                    self.examples
+                    self.defs
+                        .examples
                         .insert(label.clone(), (self.example_count, defined_on));
                 }
                 self.example_count
@@ -689,7 +709,7 @@ impl Parser {
         let Some(idx) = placeholder_index(&b.0, &b.1) else {
             return;
         };
-        let Some(pending) = self.pending_inlines.get_mut(idx) else {
+        let Some(pending) = self.own_pending(idx) else {
             return;
         };
         let text = pending.text.as_str();
@@ -712,11 +732,11 @@ impl Parser {
         if !rest_empty {
             match &mut pending.text {
                 PendingText::Shared(_, start, _) => *start += delta,
-                PendingText::Owned(s) => *s = Text::new(s.get(delta..).unwrap_or("")),
+                PendingText::Owned(s) => *s = text_from(s.get(delta..).unwrap_or("")),
             }
             pending.skip_plain = false;
         }
-        let mut inlines = vec![Inline::Str(Text::new(symbol))];
+        let mut inlines = vec![Inline::Str(text_from(symbol))];
         if !rest_empty {
             inlines.push(Inline::Space);
             inlines.push(Inline::raw_inline(
@@ -740,7 +760,10 @@ impl Parser {
         let spaces = indent(rest);
         let text = rest.get(spaces..)?;
         if spaces >= 5 && !text.is_empty() {
-            return Some(Cow::Owned(format!("{}{}", " ".repeat(spaces - 1), text)));
+            return Some(Cow::Owned(weavon_ast::join_text!(
+                " ".repeat(spaces - 1),
+                text
+            )));
         }
         Some(Cow::Borrowed(text))
     }

@@ -1,28 +1,36 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, blocks_into_inlines, text_from};
 
+use crate::Result;
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
 use weavon_archive::mime;
 use weavon_archive::opc::{Relationship, media_name, rels_part_for, resolve_target};
 use weavon_archive::xml::{XmlBudget, XmlParseError};
 use weavon_archive::zip::ArchiveError;
 use weavon_ast::{Attr, Block, Inline, Target, Text};
-use weavon_core::{Error, MediaItem, Result, TrackChanges};
+use weavon_core::{Error, MediaItem, TrackChanges};
 
 use super::blocks::is_caption_style;
 use super::document::trim_all_block_edges;
 use super::formatting::tokenize_plain_inlines;
+use super::join::Parts;
 use super::runs::RunAtom;
-use super::{BodyItem, Converter, ParaExtra, PartSource, map_read_error, optional_part};
+use super::{
+    BodyItem, Converter, ParaExtra, ParsedPara, PartSource, map_read_error, optional_part,
+};
 use crate::ns::DocxNs;
 use crate::xml::{
-    CompactDoc, ElemId, ElemRef, FULL_PARSE_COST_PER_BYTE, KnownTag, MAX_INDEX, SVG_NS_ID,
-    decode_owned_utf8, first_invalid_xml_char, prolog_has_doctype, swar_eq_mask,
+    CompactDoc, ElemId, ElemRef, FULL_PARSE_COST_PER_BYTE, KnownTag, MAX_INDEX, decode_owned_utf8,
+    first_invalid_xml_char, prolog_has_doctype, swar_eq_mask,
 };
 
+mod find;
 mod rels;
 
+pub(super) use self::find::{find_blip_rids, find_elem, find_txbx_content};
 pub(super) use self::rels::{RelRef, RelsIndex};
 
 #[derive(Clone, Copy)]
@@ -86,9 +94,9 @@ fn parse_relationship_el(el: ElemRef<'_>) -> Option<Relationship> {
         }
     }
     Some(Relationship {
-        id: Text::from(id?),
-        kind: Text::from(kind?),
-        target: Text::from(target?),
+        id: text_from(id?),
+        kind: text_from(kind?),
+        target: text_from(target?),
         external,
     })
 }
@@ -117,7 +125,7 @@ pub(super) fn load_part_rels(
 
 /// Returns the path of the part of type `kind` (for example `/styles`) of
 /// the main part. Native mode follows the relationship. Compat mode takes the
-/// fixed path in `word/` that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads, whatever the
+/// fixed path in `word/` that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads, whatever the
 /// relationships say.
 pub(super) fn main_child_part(
     main_part: &str,
@@ -128,7 +136,7 @@ pub(super) fn main_child_part(
     if native {
         rels.find_internal_target(main_part, kind)
     } else {
-        Some(format!("word{kind}.xml"))
+        Some(weavon_ast::join_text!("word", kind, ".xml"))
     }
 }
 
@@ -177,7 +185,7 @@ pub(super) struct NotesPart {
     ns: DocxNs,
     doc: Option<CompactDoc>,
     dense_notes: Vec<ElemId>,
-    notes: HashMap<Text, ElemId>,
+    notes: HashMap<Text, usize>,
 }
 
 impl NotesPart {
@@ -194,8 +202,18 @@ impl NotesPart {
         {
             return Some(elem_id);
         }
-        self.notes.get(id).copied()
+        self.notes.get(id).map(|&id| id as ElemId)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn expand_limit_err(limit: u64, unit: &str) -> weavon_core::error::BoxError {
+    Error::Parse(
+        weavon_data::wrap_u64(crate::cold::get(crate::cold::ERR_NOTE_EXPAND), limit, unit)
+            .into_text(),
+    )
+    .into()
 }
 
 pub(super) fn load_notes_part(
@@ -219,7 +237,7 @@ pub(super) fn load_notes_part(
     let mut count = 0usize;
     for el in ns.w_children(doc.root(), elem_local) {
         if let Some(ty) = ns.w_attr(el, "type")
-            && matches!(
+            && weavon_ast::is_name!(
                 ty,
                 "separator" | "continuationSeparator" | "continuationNotice"
             )
@@ -232,9 +250,9 @@ pub(super) fn load_notes_part(
                 if idx >= dense_notes.len() {
                     dense_notes.resize(idx + 1, NOTE_EMPTY);
                 }
-                dense_notes[idx] = el.id();
+                *dense_notes.at_mut(idx) = el.id();
             } else {
-                notes.insert(Text::from(id), el.id());
+                notes.insert(text_from(id), el.id() as usize);
             }
         }
     }
@@ -263,12 +281,21 @@ pub(super) struct CommentsPart {
     rels: OnceCell<RelsIndex>,
     ns: DocxNs,
     doc: Option<CompactDoc>,
-    pub(super) comments: HashMap<Text, CommentDef>,
+    comment_index: HashMap<Text, usize>,
+    comment_defs: Vec<CommentDef>,
 }
 
 impl CommentsPart {
     pub(super) fn has_tables(&self) -> bool {
         self.doc.as_ref().is_some_and(|doc| doc.has_local("tbl"))
+    }
+
+    pub(super) fn get(&self, id: &str) -> Option<&CommentDef> {
+        self.comment_defs.get(*self.comment_index.get(id)?)
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.comment_index.contains_key(id)
     }
 }
 
@@ -287,23 +314,28 @@ pub(super) fn load_comments_part(
         return Ok(CommentsPart::default());
     };
     let ns = DocxNs::from_doc(&doc);
-    let mut comments = HashMap::new();
+    let mut comment_index = HashMap::new();
+    let mut comment_defs = Vec::new();
     for el in ns.w_children(doc.root(), "comment") {
         let Some(id) = ns.w_attr(el, "id") else {
             continue;
         };
-        let author = Text::new(ns.w_attr(el, "author").unwrap_or(""));
-        let date = Text::new(ns.w_attr(el, "date").unwrap_or(""));
-        comments.insert(
-            Text::from(id),
-            CommentDef {
-                author,
-                date,
-                element: el.id(),
-            },
-        );
+        let author = text_from(ns.w_attr(el, "author").unwrap_or(""));
+        let date = text_from(ns.w_attr(el, "date").unwrap_or(""));
+        let def = CommentDef {
+            author,
+            date,
+            element: el.id(),
+        };
+        if let Some(&idx) = comment_index.get(id) {
+            comment_defs[idx] = def;
+        } else {
+            let idx = comment_defs.len();
+            comment_defs.push(def);
+            comment_index.insert(text_from(id), idx);
+        }
     }
-    if comments.is_empty() {
+    if comment_defs.is_empty() {
         return Ok(CommentsPart::default());
     }
     Ok(CommentsPart {
@@ -311,7 +343,8 @@ pub(super) fn load_comments_part(
         rels: OnceCell::new(),
         ns,
         doc: Some(doc),
-        comments,
+        comment_index,
+        comment_defs,
     })
 }
 
@@ -329,16 +362,23 @@ impl<'a, 'b> Converter<'a, 'b> {
             || !self.active_comments.is_empty()
     }
 
+    #[cold]
+    #[inline(never)]
+    pub(super) fn nesting_error(&self) -> Error {
+        Error::Parse(
+            weavon_data::wrap_u64(
+                crate::cold::get(crate::cold::ERR_NESTING_DEPTH),
+                self.context.limits.max_nesting_depth as u64,
+                " levels",
+            )
+            .into_text(),
+        )
+    }
+
     pub(super) fn charge_expanded_node(&mut self) -> Result<()> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
-            return Err(Error::Parse(
-                format!(
-                    "DOCX note/comment expansion exceeded limit of {} nodes",
-                    self.max_expanded_nodes
-                )
-                .into(),
-            ));
+            return Err(expand_limit_err(self.max_expanded_nodes as u64, " nodes"));
         }
         Ok(())
     }
@@ -359,12 +399,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .expanded_text_bytes_used
                 .saturating_add(text.len() as u64);
             if self.expanded_text_bytes_used > self.max_expanded_text_bytes {
-                return Err(Error::Parse(
-                    format!(
-                        "DOCX note/comment expansion exceeded limit of {} text bytes",
-                        self.max_expanded_text_bytes
-                    )
-                    .into(),
+                return Err(expand_limit_err(
+                    self.max_expanded_text_bytes,
+                    " text bytes",
                 ));
             }
         }
@@ -393,16 +430,21 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(fast_note);
         }
 
-        self.active_notes[kind as usize].push(Text::from(id));
+        self.active_notes[kind as usize].push(text_from(id));
+        let outer_moved_text = std::mem::take(&mut self.moved_mark_text);
         let parsed = self.parse_body_children(
             note_el,
             &part.ns,
             &part.part_path,
             PartRels::Lazy(&part.rels),
         );
+        let note_moved_text = std::mem::replace(&mut self.moved_mark_text, outer_moved_text);
         self.active_notes[kind as usize].pop();
-        let mut blocks = self.build_blocks(parsed?, false, false)?;
-        trim_all_block_edges(&mut blocks, self.keep_heading_edges());
+        let mut items = parsed?;
+        if !note_moved_text.is_empty() {
+            items.push(BodyItem::Para(ParsedPara::moved_text(note_moved_text)));
+        }
+        let blocks = self.build_blocks(items, false, false)?;
         if !blocks.is_empty() {
             self.has_notes = true;
         }
@@ -549,11 +591,11 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Returns the `comment-start` span of a `w:commentRangeStart`, with the
     /// comment text. Only `--track-changes=all` keeps comments, and only a
     /// comment that `word/comments.xml` has gives a span.
-    pub(super) fn comment_start(&mut self, el: ElemRef<'_>, ns: &DocxNs) -> Result<Option<Inline>> {
+    pub(super) fn comment_start(&mut self, el: ElemRef<'_>, ns: &DocxNs) -> Result<Option<Parts>> {
         let Some(id) = ns.w_attr(el, "id") else {
             return Ok(None);
         };
-        let Some(comment) = self.comments.comments.get(id) else {
+        let Some(comment) = self.comments.get(id) else {
             return Ok(None);
         };
         if self.options.track_changes != TrackChanges::AllChanges {
@@ -561,33 +603,34 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let author = comment.author.clone();
         let date = comment.date.clone();
-        let content = self.expand_comment(id)?;
-        let mut pairs = vec![("comment-id".into(), Text::from(id))];
+        let depth_around = std::mem::take(&mut self.max_inline_depth);
+        let content = Parts::plain(self.expand_comment(id)?, self.max_inline_depth);
+        self.max_inline_depth = self.max_inline_depth.max(depth_around);
+        let mut pairs = vec![("comment-id".into_text(), text_from(id))];
         if !author.is_empty() {
-            pairs.push(("author".into(), author));
+            pairs.push(("author".into_text(), author));
         }
         if !date.is_empty() {
-            pairs.push(("date".into(), date));
+            pairs.push(("date".into_text(), date));
         }
-        Ok(Some(Inline::span(
-            Attr::new("", vec!["comment-start".into()], pairs),
-            content,
-        )))
+        let attr = Attr::new("", vec!["comment-start".into_text()], pairs);
+        let start = Inline::span(attr, Vec::new());
+        Ok(Some(self.joiner().wrap(start, content)))
     }
 
     /// Returns the empty `comment-end` span of a `w:commentRangeEnd`, with
     /// the rules of [`Converter::comment_start`].
     pub(super) fn comment_end(&self, el: ElemRef<'_>, ns: &DocxNs) -> Option<Inline> {
         let id = ns.w_attr(el, "id")?;
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the end of a comment that has no definition.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the end of a comment that has no definition.
         (self.options.track_changes == TrackChanges::AllChanges
-            && (!self.context.compat_mode().is_native() || self.comments.comments.contains_key(id)))
+            && (!self.context.compat_mode().is_native() || self.comments.contains(id)))
         .then(|| {
             Inline::span(
                 Attr::new(
                     "",
-                    vec!["comment-end".into()],
-                    vec![("comment-id".into(), Text::from(id))],
+                    vec!["comment-end".into_text()],
+                    vec![("comment-id".into_text(), text_from(id))],
                 ),
                 Vec::new(),
             )
@@ -600,14 +643,14 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Vec::new());
         }
         let comments = self.comments;
-        let Some(comment) = comments.comments.get(id) else {
+        let Some(comment) = comments.get(id) else {
             return Ok(Vec::new());
         };
         let Some(doc) = comments.doc.as_ref() else {
             return Ok(Vec::new());
         };
 
-        self.active_comments.insert(Text::from(id));
+        self.active_comments.insert(text_from(id));
         let res = self.parse_body_children(
             doc.elem(comment.element),
             &comments.ns,
@@ -617,19 +660,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.active_comments.remove(id);
         let items = res?;
 
-        let mut blocks = self.build_blocks(items, false, true)?;
+        let mut blocks = self.build_blocks(items, false, false)?;
         trim_all_block_edges(&mut blocks, self.keep_heading_edges());
-        let mut out = Vec::new();
-        for (idx, block) in blocks.into_iter().enumerate() {
-            if idx > 0 && !out.is_empty() {
-                out.push(Inline::LineBreak);
-            }
-            match block {
-                Block::Para(inlines) | Block::Plain(inlines) => out.extend(inlines),
-                _ => {}
-            }
-        }
-        Ok(out)
+        self.context.check_deadline()?;
+        blocks_into_inlines(blocks, self.context.limits.max_nesting_depth)
+            .ok_or_else(|| self.nesting_error().into())
     }
 
     pub(super) fn parse_drawing(
@@ -704,7 +739,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     Inline::link(
                         Attr::default(),
                         vec![img],
-                        Target::new(Text::from(rel.target), ""),
+                        Target::new(text_from(rel.target), ""),
                     )
                 } else {
                     img
@@ -751,9 +786,19 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             let start = stack.len();
             stack.extend(el.elements());
-            stack[start..].reverse();
+            stack.at_mut(start..).reverse();
         }
         Ok(())
+    }
+
+    /// Warns that the PDF cannot hold the layout of the source `text` at
+    /// `address`.
+    pub(super) fn layout_unsupported(&mut self, address: String, text: &str, message: &str) {
+        let file = self.context.source_map_mut().add_file(address, text);
+        self.context.emit_diagnostic(
+            weavon_core::Diagnostic::warning("W_LAYOUT_UNSUPPORTED", message)
+                .with_span(weavon_core::ByteSpan::new(file, 0, text.len() as u32)),
+        );
     }
 
     fn push_text_box(
@@ -767,6 +812,13 @@ impl<'a, 'b> Converter<'a, 'b> {
             matches!(it, BodyItem::Para(p) if is_caption_style(&p.style_names) || p.has_seq_any)
         });
         let blocks = self.build_blocks(items, false, true)?;
+        if self.context.capture_scene() {
+            self.layout_unsupported(
+                weavon_ast::join_text!(scope.path, "#txbxContent-", content.id()),
+                &weavon_core::shared::stringify_blocks(&blocks),
+                crate::cold::get(crate::cold::WARN_TEXT_BOX),
+            );
+        }
         if is_cap {
             extra.caption_blocks.extend(blocks);
         } else {
@@ -793,10 +845,10 @@ impl<'a, 'b> Converter<'a, 'b> {
         };
         let mut kvs = Vec::new();
         if let Some(w) = width {
-            kvs.push(("width".into(), w));
+            kvs.push(("width".into_text(), w));
         }
         if let Some(h) = height {
-            kvs.push(("height".into(), h));
+            kvs.push(("height".into_text(), h));
         }
         let alt = tokenize_plain_inlines(descr);
 
@@ -804,41 +856,56 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Some(Inline::image(
                 Attr::new("", vec![], kvs),
                 alt,
-                Target::new(Text::from(rel.target), title),
+                Target::new(text_from(rel.target), title),
             )));
         }
 
         let Some(resolved) = resolve_target(part_path, rel.target) else {
             return Ok(None);
         };
-        if let Some(cached) = self.media_cache.get(&resolved) {
-            return Ok(cached.as_ref().map(|key| {
-                Inline::image(
-                    Attr::new("", vec![], kvs),
-                    alt,
-                    Target::new(key.clone(), title),
-                )
-            }));
+        let Some(key) = self.load_media(resolved)? else {
+            return Ok(None);
+        };
+        if matches!(scope.rels, PartRels::Loaded(_)) && self.context.capture_scene() {
+            if let Some((_, existing)) = self.body_images.iter_mut().find(|(k, _)| k == rid) {
+                *existing = key.clone();
+            } else {
+                self.body_images.push((rid.to_owned(), key.clone()));
+            }
         }
-        let bytes = match self.archive.read(&resolved) {
+        let target = Target::new(key, title);
+        Ok(Some(Inline::image(Attr::new("", vec![], kvs), alt, target)))
+    }
+
+    /// Returns the name of `part` in the media bag. `None` means that the package
+    /// has no such part, or that the part is not readable.
+    fn load_media(&mut self, part: String) -> Result<Option<Text>> {
+        if let Some(&idx) = self.media_index.get(&part) {
+            return Ok(self.media_cache[idx].clone());
+        }
+        let bytes = match self.archive.read(&part) {
             Ok(Some(bytes)) => bytes,
             Ok(None) | Err(ArchiveError::Corrupt { .. }) => {
-                self.media_cache.insert(resolved, None);
+                let idx = self.media_cache.len();
+                self.media_cache.push(None);
+                self.media_index.insert(part, idx);
                 return Ok(None);
             }
             Err(err) => {
-                self.media_cache.insert(resolved, None);
-                return Err(map_read_error(err));
+                let idx = self.media_cache.len();
+                self.media_cache.push(None);
+                self.media_index.insert(part, idx);
+                return Err(map_read_error(err).into());
             }
         };
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type from the extension of the part.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> names the type from the extension of the part.
         let mime = if self.context.compat_mode().is_native() {
-            image_size_and_mime(&bytes, Some(&resolved)).1
+            image_size_and_mime(&bytes, Some(&part)).1
         } else {
-            mime::by_path(&resolved)
+            mime::by_path(&part)
         };
-        let key = media_name(&resolved, "word/", &bytes);
-        let mime_type = Text::from(mime.unwrap_or(OCTET_STREAM));
+        let key = media_name(&part, "word/", &bytes);
+        let mime_type = text_from(mime.unwrap_or(OCTET_STREAM));
         self.context.media.insert(
             key.clone(),
             MediaItem {
@@ -846,12 +913,49 @@ impl<'a, 'b> Converter<'a, 'b> {
                 contents: bytes,
             },
         );
-        self.media_cache.insert(resolved, Some(key.clone()));
-        Ok(Some(Inline::image(
-            Attr::new("", vec![], kvs),
-            alt,
-            Target::new(key, title),
-        )))
+        let idx = self.media_cache.len();
+        self.media_cache.push(Some(key.clone()));
+        self.media_index.insert(part, idx);
+        Ok(Some(key))
+    }
+
+    /// The media name of each picture of the header or footer `part`, by
+    /// relationship identifier. An external or missing picture has no entry.
+    pub(super) fn part_images(
+        &mut self,
+        ns: &DocxNs,
+        root: ElemRef<'_>,
+        part: &str,
+        limits: &XmlBudget,
+    ) -> Result<Vec<(String, Text)>> {
+        let mut images: Vec<(String, Text)> = Vec::new();
+        let mut rels = None;
+        let mut stack = vec![root];
+        while let Some(el) = stack.pop() {
+            stack.extend(el.elements());
+            let vml = ns.is_v(el, "imagedata").then(|| ns.r_attr(el, "id"));
+            let Some(rid) = ns.r_attr(el, "embed").or(vml.flatten()) else {
+                continue;
+            };
+            let rels = match &mut rels {
+                Some(rels) => rels,
+                None => rels.insert(load_part_rels(self.archive, part, limits)?),
+            };
+            let target = rels
+                .get(rid)
+                .filter(|rel| !rel.external)
+                .and_then(|rel| resolve_target(part, rel.target));
+            if let Some(target) = target
+                && let Some(name) = self.load_media(target)?
+            {
+                if let Some((_, existing)) = images.iter_mut().find(|(k, _)| k == rid) {
+                    *existing = name;
+                } else {
+                    images.push((rid.to_owned(), name));
+                }
+            }
+        }
+        Ok(images)
     }
 }
 
@@ -876,49 +980,6 @@ pub(super) fn choose_alternate_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Opti
     el.elements()
         .find(|&c| ns.is_mc(c, "Choice"))
         .or_else(|| el.elements().find(|&c| ns.is_mc(c, "Fallback")))
-}
-
-fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
-    let mut stack = vec![el];
-    while let Some(cur) = stack.pop() {
-        if ns.is_a(cur, "blip") {
-            let svg = cur
-                .elements()
-                .filter(|&c| ns.is_a(c, "extLst"))
-                .flat_map(ElemRef::elements)
-                .filter(|&c| ns.is_a(c, "ext"))
-                .flat_map(ElemRef::elements)
-                .find_map(|c| {
-                    (c.ns_id() == SVG_NS_ID && c.local_is("svgBlip"))
-                        .then(|| ns.r_attr(c, "embed"))
-                        .flatten()
-                });
-            let fallback = ns.r_attr(cur, "embed").or_else(|| ns.r_attr(cur, "link"));
-            if svg.is_some() || fallback.is_some() {
-                return [svg, fallback];
-            }
-        }
-        let start = stack.len();
-        stack.extend(cur.elements().filter(|&c| !ns.is_wps(c, "txbx")));
-        stack[start..].reverse();
-    }
-    [None, None]
-}
-
-fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
-    let mut stack = vec![el];
-    while let Some(cur) = stack.pop() {
-        if ns.is_w(cur, "txbxContent") {
-            return Some(cur);
-        }
-        if ns.is_pic(cur, "pic") {
-            continue;
-        }
-        let start = stack.len();
-        stack.extend(cur.elements());
-        stack[start..].reverse();
-    }
-    None
 }
 
 fn emu_to_inches(emu: f64) -> Text {

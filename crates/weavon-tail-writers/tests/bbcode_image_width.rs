@@ -1,5 +1,5 @@
 //! Checks the width of an image in each BBCode dialect. The expected values
-//! are the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Inline, Meta, Pandoc, Target};
 use weavon_core::{Context, Output, WriterOptions};

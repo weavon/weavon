@@ -75,11 +75,11 @@ fn each_record_names_its_page_its_box_and_its_analysis() {
     assert_eq!(text_at(page, &["locator"]), "reports/q%233.pdf#p7");
     assert_eq!(number(page, &["blocks"]) as usize, understood.blocks.len());
     assert_eq!(text_at(page, &["analysis_mode"]), "document_wide");
-    assert_eq!(text_at(page, &["segmentation_version"]), "understand-1");
+    assert_eq!(text_at(page, &["segmentation_version"]), "understand-3");
     let fingerprint = understood.analysis.fingerprint.unwrap().to_string();
     assert_eq!(
         text_at(page, &["analysis_id"]),
-        format!("understand-1:{fingerprint}")
+        format!("understand-3:{fingerprint}")
     );
 
     let blocks = &tapes[1..];
@@ -97,13 +97,22 @@ fn each_record_names_its_page_its_box_and_its_analysis() {
         .collect();
     assert_eq!(furniture, [true, false, false, true]);
     assert_eq!(number(&blocks[1], &["level"]), 2.0);
+    let locators: Vec<&str> = blocks
+        .iter()
+        .map(|record| text_at(record, &["locator"]))
+        .collect();
+    assert_eq!(
+        locators,
+        [
+            "reports/q%233.pdf#p7",
+            "reports/q%233.pdf#p7/b1",
+            "reports/q%233.pdf#p7/b2",
+            "reports/q%233.pdf#p7",
+        ]
+    );
     let lines = records[1..].iter().zip(blocks);
-    for (index, ((line, record), block)) in lines.zip(&understood.blocks).enumerate() {
+    for ((line, record), block) in lines.zip(&understood.blocks) {
         assert_eq!(text_at(record, &["record"]), "block");
-        assert_eq!(
-            text_at(record, &["locator"]),
-            format!("reports/q%233.pdf#p7/b{}", index + 1)
-        );
         assert!(at(record, &["confidence"]).is_null());
         let bbox = block.source.bbox;
         let rounded = |value: f32| (f64::from(value) * 100.0).round() / 100.0;

@@ -1,6 +1,8 @@
 //! The plan of each row of the dataset and the summary of the results.
 
 use super::*;
+use crate::Result;
+use weavon::ast::slicing::SliceExt as _;
 
 /// Pre-validated execution plan for one dataset row.
 pub(super) struct RowPlan {
@@ -27,11 +29,11 @@ pub(super) struct RowResult {
     pub(super) relative: String,
     pub(super) format: String,
     pub(super) bytes: usize,
-    pub(super) error: Option<String>,
+    pub(super) error: Option<Error>,
 }
 
 impl RowPlan {
-    pub(super) fn result(&self, bytes: usize, error: Option<String>) -> RowResult {
+    pub(super) fn result(&self, bytes: usize, error: Option<Error>) -> RowResult {
         RowResult {
             index: self.index,
             display_path: self.display_path.clone(),
@@ -47,7 +49,7 @@ impl PlannedRow {
     /// The result of a row with no output. A failed plan keeps its own error.
     pub(super) fn error_result(&self, message: &str) -> RowResult {
         match self {
-            Self::Ready(plan) => plan.result(0, Some(message.to_owned())),
+            Self::Ready(plan) => plan.result(0, Some(Error::ShouldNeverHappen(message.into()))),
             Self::Failed(result) => result.clone(),
         }
     }
@@ -67,7 +69,7 @@ pub(super) fn dry_run_results(
         match planned {
             PlannedRow::Failed(result) => dry_results.push(result.clone()),
             PlannedRow::Ready(plan) => {
-                let row = &rows[plan.index];
+                let row = rows.at(plan.index);
                 let render_res = compiled_doc.render_tracking(
                     RowContext {
                         row,
@@ -84,7 +86,7 @@ pub(super) fn dry_run_results(
                 match checked {
                     Ok(rendered) => dry_results.push(plan.result(rendered.len(), None)),
                     Err(err) if cli.keep_going => {
-                        dry_results.push(plan.result(0, Some(err.to_string())));
+                        dry_results.push(plan.result(0, Some(err.into())));
                     }
                     Err(err) => return Err(err),
                 }
@@ -104,14 +106,16 @@ pub(super) fn handle_missing_placeholders(
     }
     let joined = missing.join(", ");
     if strict {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon merge: row {}: undefined placeholder(s): {joined}.",
-            row_index + 1
-        )));
+        return Err(opt_err!(
+            "weavon merge: row {}: undefined placeholder(s): {}.",
+            display: row_index + 1,
+            joined
+        ));
     }
-    note(&format!(
-        "[WARNING] weavon merge: row {}: undefined placeholder(s): {joined}",
-        row_index + 1
+    note(&say!(
+        "[WARNING] weavon merge: row {}: undefined placeholder(s): {}",
+        display: row_index + 1,
+        joined
     ));
     Ok(())
 }
@@ -160,18 +164,20 @@ pub(super) fn plan_rows(
             let real = verify_output_confinement(approved_output_root, &rel, index)?;
 
             if is_protected_input(&real, protected_inputs) {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon merge: row {}: rendered filename '{rel}' would overwrite an input file.",
-                    index + 1
-                )));
+                return Err(opt_err!(
+                    "weavon merge: row {}: rendered filename '{}' would overwrite an input file.",
+                    display: index + 1,
+                    rel
+                ));
             }
             let real_key = real.to_string_lossy().into_owned();
             if let Some(&prev_idx) = seen_real.get(&real_key) {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon merge: duplicate output filename '{rel}' for rows {} and {}; include a unique field or {{{{@index}}}} in --filename.",
+                return Err(opt_err!(
+                    "weavon merge: duplicate output filename '{}' for rows {} and {}; include a unique field or {{@index}} in --filename.",
+                    display: rel,
                     prev_idx + 1,
                     index + 1
-                )));
+                ));
             }
             check_path_conflicts(&rel, &rel, index, &seen_files, &seen_dirs, false)?;
 
@@ -203,8 +209,11 @@ pub(super) fn plan_rows(
                 && format_family(ext_fmt) != format_family(&target_spec.name)
             {
                 warned_ext_conflict = true;
-                note(&format!(
-                    "[WARNING] weavon merge: --to {fmt} conflicts with filename extension of '{rel}' (expected '{ext_fmt}')."
+                note(&say!(
+                    "[WARNING] weavon merge: --to {} conflicts with filename extension of '{}' (expected '{}').",
+                    fmt,
+                    rel,
+                    ext_fmt
                 ));
             }
 
@@ -230,11 +239,14 @@ pub(super) fn plan_rows(
             Ok(plan) => plans.push(PlannedRow::Ready(plan)),
             Err(err) if keep_going => plans.push(PlannedRow::Failed(RowResult {
                 index,
-                relative: format!("row-{}", index + 1),
-                display_path: join_display_path(output_dir_display, &format!("row-{}", index + 1)),
+                relative: weavon::ast::join_text!("row-", index + 1),
+                display_path: join_display_path(
+                    output_dir_display,
+                    &weavon::ast::join_text!("row-", index + 1),
+                ),
                 format: explicit_to.unwrap_or("unknown").to_owned(),
                 bytes: 0,
-                error: Some(err.to_string()),
+                error: Some(err.into()),
             })),
             Err(err) => return Err(err),
         }
@@ -248,7 +260,7 @@ pub(super) fn emit_summary(
     total_planned: usize,
     output_dir: &str,
     dry_run: bool,
-    json: bool,
+    json: crate::JsonMode,
     started: Instant,
 ) -> Result<i32> {
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -261,7 +273,14 @@ pub(super) fn emit_summary(
         error_count
     };
 
-    if json {
+    if json.enabled() {
+        for item in results {
+            if let Some(error) = &item.error {
+                crate::report::failure(error, Some(&item.display_path));
+            }
+        }
+    }
+    if json == crate::JsonMode::Output {
         let mut out = JsonWriter::pretty(2);
         out.object(|w| {
             w.field_usize("rendered", rendered)
@@ -286,14 +305,20 @@ pub(super) fn emit_summary(
                     });
                 });
             if error_count > 0 {
+                crate::report::partial(w);
                 w.field("errors", |w| {
                     w.array(|w| {
-                        for item in results.iter().filter(|r| r.error.is_some()) {
+                        for item in results {
+                            let Some(error) = &item.error else { continue };
+                            let message = error.message();
                             w.item(|w| {
                                 w.object(|w| {
                                     w.field_usize("index", item.index)
                                         .field_str("path", &item.display_path)
-                                        .field_str("error", item.error.as_deref().unwrap_or(""));
+                                        .field_str("error", &message);
+                                    error
+                                        .record(&message, Some(&item.display_path))
+                                        .write_fields(w);
                                 });
                             });
                         }
@@ -303,29 +328,40 @@ pub(super) fn emit_summary(
         });
         let mut text = out.into_string();
         text.push('\n');
-        write_output(None, text.as_bytes())?;
+        crate::write_stdout(text.as_bytes())?;
     } else if dry_run {
         let mut text = String::new();
         for item in results {
             let _ = writeln!(text, "{}", item.display_path);
         }
-        write_output(None, text.as_bytes())?;
-        note(&format!(
-            "Dry run: planned {rendered}/{total} documents into {output_dir} in {elapsed_ms} ms"
-        ));
-    } else {
+        crate::write_stdout(text.as_bytes())?;
+        if !json.enabled() {
+            note(&say!(
+                "Dry run: planned {}/{} documents into {} in {} ms",
+                display: rendered,
+                total,
+                output_dir,
+                elapsed_ms
+            ));
+        }
+    } else if !json.enabled() {
         for item in results {
             if let Some(err) = &item.error {
                 note(&format!(
                     "row {} ({}): {}",
                     item.index + 1,
                     item.relative,
-                    err.trim_end()
+                    err.to_string().trim_end()
                 ));
             }
         }
-        note(&format!(
-            "Merged {rendered}/{total} documents ({failed} failed) into {output_dir} in {elapsed_ms} ms"
+        note(&say!(
+            "Merged {}/{} documents ({} failed) into {} in {} ms",
+            display: rendered,
+            total,
+            failed,
+            output_dir,
+            elapsed_ms
         ));
     }
 

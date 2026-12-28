@@ -1,7 +1,9 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use crate::page::{GlyphRun, Page, PageItem, WritingDirection};
+use crate::geometry::Rect;
+use crate::page::{Page, PageItem, WritingDirection};
+use crate::sort::{sort_by_keys, total_cmp_key};
 
 /// How much of the document an analysis knew when it read a page.
 #[non_exhaustive]
@@ -71,7 +73,7 @@ pub struct RepeatedBand {
 #[derive(Clone, Debug)]
 struct SpaceSaving<K> {
     cap: usize,
-    entries: BTreeMap<K, Tally>,
+    entries: Vec<(K, Tally)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -84,7 +86,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
     fn new(cap: usize) -> Self {
         Self {
             cap,
-            entries: BTreeMap::new(),
+            entries: Vec::new(),
         }
     }
 
@@ -92,19 +94,20 @@ impl<K: Ord + Clone> SpaceSaving<K> {
         if weight == 0 || self.cap == 0 {
             return;
         }
-        if let Some(tally) = self.entries.get_mut(&key) {
-            tally.count = tally.count.saturating_add(weight);
-            return;
-        }
+        let mut place = match self.entries.binary_search_by(|(known, _)| known.cmp(&key)) {
+            Ok(place) => {
+                let count = &mut self.entries[place].1.count;
+                *count = count.saturating_add(weight);
+                return;
+            }
+            Err(place) => place,
+        };
         let mut floor = 0;
         if self.entries.len() >= self.cap {
-            let smallest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, tally)| tally.count)
-                .map(|(key, tally)| (key.clone(), tally.count));
-            if let Some((victim, count)) = smallest {
-                self.entries.remove(&victim);
+            let counts = self.entries.iter().map(|(_, tally)| tally.count);
+            if let Some((victim, count)) = counts.enumerate().min_by_key(|&(_, count)| count) {
+                self.entries.remove(victim);
+                place -= usize::from(victim < place);
                 floor = count;
             }
         }
@@ -112,7 +115,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
             count: floor.saturating_add(weight),
             inherited: floor,
         };
-        self.entries.insert(key, tally);
+        self.entries.insert(place, (key, tally));
     }
 
     fn lower_bounds(&self) -> impl Iterator<Item = (&K, u64)> {
@@ -146,7 +149,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
 ///
 /// Each call of [`Self::observe`] updates counters with caps from
 /// [`SummaryLimits`] and keeps no page. A run that a reader cannot see
-/// ([`GlyphRun::is_invisible`]) counts only in [`DocumentSummary::total_runs`].
+/// ([`crate::GlyphRun::is_invisible`]) counts only in [`DocumentSummary::total_runs`].
 #[derive(Clone, Debug)]
 pub struct DocumentSummaryBuilder {
     limits: SummaryLimits,
@@ -160,6 +163,8 @@ pub struct DocumentSummaryBuilder {
     directions: [u64; 4],
     header: SpaceSaving<String>,
     footer: SpaceSaving<String>,
+    header_lines: SpaceSaving<String>,
+    footer_lines: SpaceSaving<String>,
 }
 
 impl Default for DocumentSummaryBuilder {
@@ -196,6 +201,8 @@ impl DocumentSummaryBuilder {
             directions: [0; 4],
             header: SpaceSaving::new(limits.max_margin_candidates),
             footer: SpaceSaving::new(limits.max_margin_candidates),
+            header_lines: SpaceSaving::new(limits.max_margin_candidates),
+            footer_lines: SpaceSaving::new(limits.max_margin_candidates),
         }
     }
 
@@ -205,14 +212,18 @@ impl DocumentSummaryBuilder {
     /// with the number of characters of the run that are not white space.
     /// A size that is NaN, infinite, or rounds to less than a quarter point
     /// does not count. A margin band holds each visible run that is not all
-    /// white space and whose middle is in the band, on the page. The run
+    /// white space and whose middle is in the band, on the page. The bands
+    /// are at the top and the bottom of [`Page::reading_frame`]. The run
     /// joins the line of the runs above it whose vertical extent holds its
-    /// middle. Each line counts once for each page, as its template.
+    /// middle. Each line counts once for each page, as its template and as
+    /// its text.
     pub fn observe(&mut self, page: &Page) {
         self.page_count = self.page_count.saturating_add(1);
         let (width, height) = page.boxes.display_size();
         self.widths.add(whole_points(width), 1);
         self.heights.add(whole_points(height), 1);
+        let frame = page.reading_frame();
+        let (_, height) = frame.size();
         let header_end = height * self.limits.header_band_ratio;
         let footer_start = height * (1.0 - self.limits.footer_band_ratio);
         let mut header = Vec::new();
@@ -243,7 +254,15 @@ impl DocumentSummaryBuilder {
             }
             let direction = &mut self.directions[direction_index(run.direction)];
             *direction = direction.saturating_add(weight);
-            let middle = run.bbox.center().y();
+            let Some(bbox) = frame.from_display().transform_rect(run.bbox) else {
+                continue;
+            };
+            let middle = bbox.center().y();
+            let run = BandRun {
+                bbox,
+                text: &run.text,
+                font_size: run.font_size,
+            };
             if (0.0..header_end).contains(&middle) {
                 header.push(run);
             } else if middle > footer_start && middle <= height {
@@ -251,12 +270,16 @@ impl DocumentSummaryBuilder {
             }
         }
         let max_bytes = self.limits.max_margin_text_bytes;
-        for template in line_templates(header, max_bytes) {
-            self.header.add(template, 1);
-        }
-        for template in line_templates(footer, max_bytes) {
-            self.footer.add(template, 1);
-        }
+        count_band(
+            header,
+            max_bytes,
+            [&mut self.header, &mut self.header_lines],
+        );
+        count_band(
+            footer,
+            max_bytes,
+            [&mut self.footer, &mut self.footer_lines],
+        );
     }
 
     /// The number of font sizes that the builder counts. It is never more
@@ -293,17 +316,19 @@ impl DocumentSummaryBuilder {
 
     fn summarize(&self, mode: AnalysisMode) -> DocumentSummary {
         let repeated = |band: &SpaceSaving<String>| {
-            band.lower_bounds()
-                .filter(|&(_, pages)| {
-                    self.page_count >= 3
-                        && pages >= 3
-                        && pages.saturating_mul(2) >= u64::from(self.page_count)
-                })
-                .map(|(text, pages)| RepeatedBand {
-                    text: text.clone(),
-                    pages: u32::try_from(pages).unwrap_or(u32::MAX),
-                })
-                .collect()
+            let mut found = Vec::new();
+            for (text, pages) in band.lower_bounds() {
+                if self.page_count >= 3
+                    && pages >= 3
+                    && pages.saturating_mul(2) >= u64::from(self.page_count)
+                {
+                    found.push(RepeatedBand {
+                        text: text.clone(),
+                        pages: u32::try_from(pages).unwrap_or(u32::MAX),
+                    });
+                }
+            }
+            found
         };
         let directions = [
             WritingDirection::HorizontalLtr,
@@ -332,6 +357,8 @@ impl DocumentSummaryBuilder {
             direction,
             headers: repeated(&self.header),
             footers: repeated(&self.footer),
+            header_lines: repeated(&self.header_lines),
+            footer_lines: repeated(&self.footer_lines),
             max_margin_text_bytes: self.limits.max_margin_text_bytes,
         }
     }
@@ -351,6 +378,8 @@ pub struct DocumentSummary {
     direction: WritingDirection,
     headers: Vec<RepeatedBand>,
     footers: Vec<RepeatedBand>,
+    header_lines: Vec<RepeatedBand>,
+    footer_lines: Vec<RepeatedBand>,
     max_margin_text_bytes: usize,
 }
 
@@ -421,14 +450,31 @@ impl DocumentSummary {
     /// Whether the template of a line is a repeated template of the header
     /// band or of the footer band.
     pub fn is_repeated_running_text(&self, text: &str, in_header_band: bool) -> bool {
-        let mut template = Template::new(self.max_margin_text_bytes);
-        template.push(text);
-        let template = template.finish();
         let band = if in_header_band {
             &self.headers
         } else {
             &self.footers
         };
+        self.repeats(band, text, false)
+    }
+
+    /// Whether a line repeats with the same text, its digits included, as
+    /// often as a repeated template does. Only its white space can differ.
+    /// So `Annual report` repeats, and `Chapter 1` on one page and
+    /// `Chapter 2` on the next page do not.
+    pub fn is_repeated_running_line(&self, text: &str, in_header_band: bool) -> bool {
+        let band = if in_header_band {
+            &self.header_lines
+        } else {
+            &self.footer_lines
+        };
+        self.repeats(band, text, true)
+    }
+
+    fn repeats(&self, band: &[RepeatedBand], text: &str, keep_digits: bool) -> bool {
+        let mut template = Template::new(self.max_margin_text_bytes, keep_digits);
+        template.push(text);
+        let template = template.finish();
         band.binary_search_by(|repeated| repeated.text.as_str().cmp(&template))
             .is_ok()
     }
@@ -438,7 +484,7 @@ impl DocumentSummary {
     /// template has no white space at its ends. So `Page 9` and `Page 10`
     /// give the same template, `Page #`.
     pub fn normalize_running_text(text: &str) -> String {
-        let mut template = Template::new(usize::MAX);
+        let mut template = Template::new(usize::MAX, false);
         template.push(text);
         template.finish()
     }
@@ -477,7 +523,12 @@ impl DocumentSummary {
         hash.u64(height);
         hash.u64(direction_index(self.direction) as u64);
         hash.u64(self.max_margin_text_bytes as u64);
-        for band in [&self.headers, &self.footers] {
+        for band in [
+            &self.headers,
+            &self.footers,
+            &self.header_lines,
+            &self.footer_lines,
+        ] {
             hash.u64(band.len() as u64);
             for repeated in band {
                 hash.u64(repeated.text.len() as u64);
@@ -512,15 +563,17 @@ impl Fnv {
 struct Template {
     text: String,
     max_bytes: usize,
+    keep_digits: bool,
     full: bool,
     in_digits: bool,
 }
 
 impl Template {
-    fn new(max_bytes: usize) -> Self {
+    fn new(max_bytes: usize, keep_digits: bool) -> Self {
         Self {
             text: String::new(),
             max_bytes,
+            keep_digits,
             full: false,
             in_digits: false,
         }
@@ -531,7 +584,7 @@ impl Template {
             return;
         }
         for character in text.chars() {
-            let digit = character.is_ascii_digit();
+            let digit = character.is_ascii_digit() && !self.keep_digits;
             let (character, repeated) = if digit {
                 ('#', self.in_digits)
             } else if character.is_whitespace() {
@@ -561,14 +614,31 @@ impl Template {
 
 const WORD_GAP: f32 = 0.15;
 
-fn line_templates(mut runs: Vec<&GlyphRun>, max_bytes: usize) -> Vec<String> {
-    runs.sort_by(|a, b| {
-        a.bbox
-            .y0()
-            .total_cmp(&b.bbox.y0())
-            .then(a.bbox.x0().total_cmp(&b.bbox.x0()))
-    });
-    let mut lines: Vec<(f32, Vec<&GlyphRun>)> = Vec::new();
+struct BandRun<'p> {
+    bbox: Rect,
+    text: &'p str,
+    font_size: f32,
+}
+
+fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSaving<String>; 2]) {
+    let lines = band_lines(runs);
+    for (keep_digits, count) in [false, true].into_iter().zip(counts) {
+        let mut texts = BTreeSet::new();
+        for line in &lines {
+            texts.insert(line_text(line, max_bytes, keep_digits));
+        }
+        for text in texts {
+            if !text.is_empty() {
+                count.add(text, 1);
+            }
+        }
+    }
+}
+
+fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
+    let left = |run: &BandRun<'_>| total_cmp_key(run.bbox.x0());
+    sort_by_keys(&mut runs, &[&|run| total_cmp_key(run.bbox.y0()), &left]);
+    let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {
             Some((bottom, line)) if run.bbox.center().y() <= *bottom => {
@@ -578,30 +648,30 @@ fn line_templates(mut runs: Vec<&GlyphRun>, max_bytes: usize) -> Vec<String> {
             _ => lines.push((run.bbox.y1(), vec![run])),
         }
     }
-    let mut templates: Vec<String> = lines
+    lines
         .into_iter()
         .map(|(_, mut line)| {
-            line.sort_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
-            let mut template = Template::new(max_bytes);
-            let mut before: Option<(f32, f32)> = None;
-            for run in line {
-                let (x0, x1) = (run.bbox.x0(), run.bbox.x1());
-                if let Some((right, size)) = before
-                    && x0 - right > WORD_GAP * size.max(run.font_size)
-                {
-                    template.push(" ");
-                }
-                template.push(&run.text);
-                let right = before.map_or(x1, |(right, _)| right.max(x1));
-                before = Some((right, run.font_size));
-            }
-            template.finish()
+            sort_by_keys(&mut line, &[&left]);
+            line
         })
-        .filter(|template| !template.is_empty())
-        .collect();
-    templates.sort_unstable();
-    templates.dedup();
-    templates
+        .collect()
+}
+
+fn line_text(line: &[BandRun<'_>], max_bytes: usize, keep_digits: bool) -> String {
+    let mut template = Template::new(max_bytes, keep_digits);
+    let mut before: Option<(f32, f32)> = None;
+    for run in line {
+        let (x0, x1) = (run.bbox.x0(), run.bbox.x1());
+        if let Some((right, size)) = before
+            && x0 - right > WORD_GAP * size.max(run.font_size)
+        {
+            template.push(" ");
+        }
+        template.push(run.text);
+        let right = before.map_or(x1, |(right, _)| right.max(x1));
+        before = Some((right, run.font_size));
+    }
+    template.finish()
 }
 
 fn quarter_points(size: f32) -> Option<u32> {

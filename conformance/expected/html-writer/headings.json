@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "div-heading-not-first#e2e:html": {
       "key": "44a194a2c3ce2a19",
@@ -16,17 +16,17 @@
     "div-heading-not-first#read": {
       "key": "bbd7c5efed46a3a2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d2\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]},{\"t\":\"Header\",\"c\":[1,[\"mid\",[],[]],[{\"t\":\"Str\",\"c\":\"Mid\"}]]}]]},{\"t\":\"Header\",\"c\":[1,[\"last\",[],[]],[{\"t\":\"Str\",\"c\":\"Last\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d2\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"z\"}]},{\"t\":\"Header\",\"c\":[1,[\"mid\",[],[]],[{\"t\":\"Str\",\"c\":\"Mid\"}]]}]]},{\"t\":\"Header\",\"c\":[1,[\"last\",[],[]],[{\"t\":\"Str\",\"c\":\"Last\"}]]}]}\n",
       "stderr": ""
     },
     "div-heading-not-first#write:html": {
-      "key": "5133bfaa95c32409",
+      "key": "3fc7bd8955ecf419",
       "exit": 0,
       "stdout": "<div class=\"d2\">\n<p>z</p>\n<h1 id=\"mid\">Mid</h1>\n</div>\n<h1 id=\"last\">Last</h1>\n",
       "stderr": ""
     },
     "div-heading-not-first#write:html4": {
-      "key": "bdf9e88690833044",
+      "key": "3fc9a595fdf3d474",
       "exit": 0,
       "stdout": "<div class=\"d2\">\n<p>z</p>\n<h1 id=\"mid\">Mid</h1>\n</div>\n<h1 id=\"last\">Last</h1>\n",
       "stderr": ""
@@ -46,17 +46,17 @@
     "div-heading-then-higher#read": {
       "key": "9488012cca654d6e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[2,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[2,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]}]]}]}\n",
       "stderr": ""
     },
     "div-heading-then-higher#write:html": {
-      "key": "b3c6f011f68258a2",
+      "key": "418192ed1efce88a",
       "exit": 0,
       "stdout": "<div class=\"d\">\n<h2 id=\"a\">A</h2>\n<p>a</p>\n<h1 id=\"b\">B</h1>\n</div>\n",
       "stderr": ""
     },
     "div-heading-then-higher#write:html4": {
-      "key": "6b84fcf7454eb8f9",
+      "key": "386d44494343e781",
       "exit": 0,
       "stdout": "<div class=\"d\">\n<h2 id=\"a\">A</h2>\n<p>a</p>\n<h1 id=\"b\">B</h1>\n</div>\n",
       "stderr": ""
@@ -76,17 +76,17 @@
     "div-heading-then-lower#read": {
       "key": "d3a50a367cbfa9e3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
       "stderr": ""
     },
     "div-heading-then-lower#write:html": {
-      "key": "caa57b1f1fba5e6f",
+      "key": "3a62fc1a1a9e5ab7",
       "exit": 0,
       "stdout": "<section id=\"a\" class=\"d\">\n<h1>A</h1>\n<h2 id=\"b\">B</h2>\n<p>b</p>\n</section>\n",
       "stderr": ""
     },
     "div-heading-then-lower#write:html4": {
-      "key": "2ea2e92876b8a3dc",
+      "key": "2756b8b57270daa4",
       "exit": 0,
       "stdout": "<div id=\"a\" class=\"d\">\n<h1>A</h1>\n<h2 id=\"b\">B</h2>\n<p>b</p>\n</div>\n",
       "stderr": ""
@@ -106,17 +106,17 @@
     "div-two-headings-same-level#read": {
       "key": "8af24fd31b7fc473",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
       "stderr": ""
     },
     "div-two-headings-same-level#write:html": {
-      "key": "d8dccb2534f96c88",
+      "key": "1583c78674c38838",
       "exit": 0,
       "stdout": "<div class=\"d\">\n<h1 id=\"a\">A</h1>\n<p>a</p>\n<h1 id=\"b\">B</h1>\n<p>b</p>\n</div>\n",
       "stderr": ""
     },
     "div-two-headings-same-level#write:html4": {
-      "key": "f807b29c6c92b9a5",
+      "key": "41ebb0ffe7027175",
       "exit": 0,
       "stdout": "<div class=\"d\">\n<h1 id=\"a\">A</h1>\n<p>a</p>\n<h1 id=\"b\">B</h1>\n<p>b</p>\n</div>\n",
       "stderr": ""
@@ -136,17 +136,17 @@
     "div-with-section-heading-after#read": {
       "key": "ee3950851ddbc711",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Div\",\"c\":[[\"\",[\"x\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"inside\"}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Div\",\"c\":[[\"\",[\"x\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"inside\"}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"after\"}]}]}\n",
       "stderr": ""
     },
     "div-with-section-heading-after#write:html": {
-      "key": "432ce965f41e2cff",
+      "key": "c1b30514f7649707",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<div class=\"x\">\n<p>inside</p>\n</div>\n<p>after</p>\n",
       "stderr": ""
     },
     "div-with-section-heading-after#write:html4": {
-      "key": "b5466ea2fb19834a",
+      "key": "e12498f6ed65bc02",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<div class=\"x\">\n<p>inside</p>\n</div>\n<p>after</p>\n",
       "stderr": ""
@@ -166,17 +166,17 @@
     "h1-h6#read": {
       "key": "9f7d08a787aca538",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[{\"t\":\"Str\",\"c\":\"1\"}]]},{\"t\":\"Header\",\"c\":[2,[\"section-1\",[],[]],[{\"t\":\"Str\",\"c\":\"2\"}]]},{\"t\":\"Header\",\"c\":[3,[\"section-2\",[],[]],[{\"t\":\"Str\",\"c\":\"3\"}]]},{\"t\":\"Header\",\"c\":[4,[\"section-3\",[],[]],[{\"t\":\"Str\",\"c\":\"4\"}]]},{\"t\":\"Header\",\"c\":[5,[\"section-4\",[],[]],[{\"t\":\"Str\",\"c\":\"5\"}]]},{\"t\":\"Header\",\"c\":[6,[\"section-5\",[],[]],[{\"t\":\"Str\",\"c\":\"6\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[{\"t\":\"Str\",\"c\":\"1\"}]]},{\"t\":\"Header\",\"c\":[2,[\"section-1\",[],[]],[{\"t\":\"Str\",\"c\":\"2\"}]]},{\"t\":\"Header\",\"c\":[3,[\"section-2\",[],[]],[{\"t\":\"Str\",\"c\":\"3\"}]]},{\"t\":\"Header\",\"c\":[4,[\"section-3\",[],[]],[{\"t\":\"Str\",\"c\":\"4\"}]]},{\"t\":\"Header\",\"c\":[5,[\"section-4\",[],[]],[{\"t\":\"Str\",\"c\":\"5\"}]]},{\"t\":\"Header\",\"c\":[6,[\"section-5\",[],[]],[{\"t\":\"Str\",\"c\":\"6\"}]]}]}\n",
       "stderr": ""
     },
     "h1-h6#write:html": {
-      "key": "41702014f8d4e7b3",
+      "key": "df53e17c024de013",
       "exit": 0,
       "stdout": "<h1 id=\"section\">1</h1>\n<h2 id=\"section-1\">2</h2>\n<h3 id=\"section-2\">3</h3>\n<h4 id=\"section-3\">4</h4>\n<h5 id=\"section-4\">5</h5>\n<h6 id=\"section-5\">6</h6>\n",
       "stderr": ""
     },
     "h1-h6#write:html4": {
-      "key": "4c30a3525e7ec8de",
+      "key": "7f7cf1e64d494b4e",
       "exit": 0,
       "stdout": "<h1 id=\"section\">1</h1>\n<h2 id=\"section-1\">2</h2>\n<h3 id=\"section-2\">3</h3>\n<h4 id=\"section-3\">4</h4>\n<h5 id=\"section-4\">5</h5>\n<h6 id=\"section-5\">6</h6>\n",
       "stderr": ""
@@ -196,17 +196,17 @@
     "h7#read": {
       "key": "b32c1f8c5936375a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[7,[\"seven\",[],[]],[{\"t\":\"Str\",\"c\":\"seven\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[7,[\"seven\",[],[]],[{\"t\":\"Str\",\"c\":\"seven\"}]]}]}\n",
       "stderr": ""
     },
     "h7#write:html": {
-      "key": "ce4aa7d3e2c8c388",
+      "key": "1ddd660559ceec28",
       "exit": 0,
       "stdout": "<p class=\"heading\" id=\"seven\">seven</p>\n",
       "stderr": ""
     },
     "h7#write:html4": {
-      "key": "a167dc0b2a7b5ca7",
+      "key": "02993bd537f1e9f7",
       "exit": 0,
       "stdout": "<p class=\"heading\" id=\"seven\">seven</p>\n",
       "stderr": ""
@@ -226,17 +226,17 @@
     "heading-all-attrs#read": {
       "key": "142cd4adf823ca04",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"hid\",[\"c1\",\"c2\"],[[\"k\",\"v\"],[\"lang\",\"en\"]]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"hid\",[\"c1\",\"c2\"],[[\"k\",\"v\"],[\"lang\",\"en\"]]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
       "stderr": ""
     },
     "heading-all-attrs#write:html": {
-      "key": "8c172e55a76f23df",
+      "key": "2ea6f1444fcf5d0f",
       "exit": 0,
       "stdout": "<h1 class=\"c1 c2\" data-k=\"v\" lang=\"en\" id=\"hid\">Head</h1>\n",
       "stderr": ""
     },
     "heading-all-attrs#write:html4": {
-      "key": "9a4b6d1b77e9cd1a",
+      "key": "fc9ac4ffd618946a",
       "exit": 0,
       "stdout": "<h1 class=\"c1 c2\" lang=\"en\" id=\"hid\">Head</h1>\n",
       "stderr": ""
@@ -256,17 +256,17 @@
     "heading-auto-id-dup#read": {
       "key": "e4c301384b47e8ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"same\",[],[]],[{\"t\":\"Str\",\"c\":\"Same\"}]]},{\"t\":\"Header\",\"c\":[1,[\"same-1\",[],[]],[{\"t\":\"Str\",\"c\":\"Same\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"same\",[],[]],[{\"t\":\"Str\",\"c\":\"Same\"}]]},{\"t\":\"Header\",\"c\":[1,[\"same-1\",[],[]],[{\"t\":\"Str\",\"c\":\"Same\"}]]}]}\n",
       "stderr": ""
     },
     "heading-auto-id-dup#write:html": {
-      "key": "285cbeb95b455bb0",
+      "key": "6a16cc9e1e1099a8",
       "exit": 0,
       "stdout": "<h1 id=\"same\">Same</h1>\n<h1 id=\"same-1\">Same</h1>\n",
       "stderr": ""
     },
     "heading-auto-id-dup#write:html4": {
-      "key": "89cb9c1366180ad1",
+      "key": "60ef8a0079c6c839",
       "exit": 0,
       "stdout": "<h1 id=\"same\">Same</h1>\n<h1 id=\"same-1\">Same</h1>\n",
       "stderr": ""
@@ -286,17 +286,17 @@
     "heading-class#read": {
       "key": "7cf9e274b0710fc3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[\"cls\"],[]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[\"cls\"],[]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
       "stderr": ""
     },
     "heading-class#write:html": {
-      "key": "0fcbf02912b598a7",
+      "key": "7beb24903b3ad8d7",
       "exit": 0,
       "stdout": "<h1 class=\"cls\" id=\"head\">Head</h1>\n",
       "stderr": ""
     },
     "heading-class#write:html4": {
-      "key": "28ca0cfd022ef422",
+      "key": "9ec5494764859912",
       "exit": 0,
       "stdout": "<h1 class=\"cls\" id=\"head\">Head</h1>\n",
       "stderr": ""
@@ -316,17 +316,17 @@
     "heading-class-then-heading#read": {
       "key": "9e0416c232e49fea",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[\"x\"],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[\"y\"],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Header\",\"c\":[1,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"C\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[\"x\"],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[\"y\"],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Header\",\"c\":[1,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"C\"}]]}]}\n",
       "stderr": ""
     },
     "heading-class-then-heading#write:html": {
-      "key": "b8293710957bbfce",
+      "key": "72c5e82009ad756e",
       "exit": 0,
       "stdout": "<h1 class=\"x\" id=\"a\">A</h1>\n<h2 class=\"y\" id=\"b\">B</h2>\n<h1 id=\"c\">C</h1>\n",
       "stderr": ""
     },
     "heading-class-then-heading#write:html4": {
-      "key": "bcda19648ce21e21",
+      "key": "9adc9026187c98f1",
       "exit": 0,
       "stdout": "<h1 class=\"x\" id=\"a\">A</h1>\n<h2 class=\"y\" id=\"b\">B</h2>\n<h1 id=\"c\">C</h1>\n",
       "stderr": ""
@@ -346,17 +346,17 @@
     "heading-empty#read": {
       "key": "abcea09c2346d3a3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[]]}]}\n",
       "stderr": ""
     },
     "heading-empty#write:html": {
-      "key": "ab3a2d93cf94c438",
+      "key": "18cbccda38654b88",
       "exit": 0,
       "stdout": "<h1 id=\"section\"></h1>\n",
       "stderr": ""
     },
     "heading-empty#write:html4": {
-      "key": "ee9dc90c3131f6e9",
+      "key": "804bacd3ae6545b9",
       "exit": 0,
       "stdout": "<h1 id=\"section\"></h1>\n",
       "stderr": ""
@@ -376,17 +376,17 @@
     "heading-hierarchy#read": {
       "key": "c9321968c6e44a2d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"Header\",\"c\":[3,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"C\"}]]},{\"t\":\"Header\",\"c\":[2,[\"d\",[],[]],[{\"t\":\"Str\",\"c\":\"D\"}]]},{\"t\":\"Header\",\"c\":[1,[\"e\",[],[]],[{\"t\":\"Str\",\"c\":\"E\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"Header\",\"c\":[3,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"C\"}]]},{\"t\":\"Header\",\"c\":[2,[\"d\",[],[]],[{\"t\":\"Str\",\"c\":\"D\"}]]},{\"t\":\"Header\",\"c\":[1,[\"e\",[],[]],[{\"t\":\"Str\",\"c\":\"E\"}]]}]}\n",
       "stderr": ""
     },
     "heading-hierarchy#write:html": {
-      "key": "cc741d89ae903458",
+      "key": "126894122ef2bb70",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<p>text a</p>\n<h2 id=\"b\">B</h2>\n<p>text b</p>\n<h3 id=\"c\">C</h3>\n<h2 id=\"d\">D</h2>\n<h1 id=\"e\">E</h1>\n",
       "stderr": ""
     },
     "heading-hierarchy#write:html4": {
-      "key": "b0687372e213f43f",
+      "key": "a058310927c44c07",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<p>text a</p>\n<h2 id=\"b\">B</h2>\n<p>text b</p>\n<h3 id=\"c\">C</h3>\n<h2 id=\"d\">D</h2>\n<h1 id=\"e\">E</h1>\n",
       "stderr": ""
@@ -406,17 +406,17 @@
     "heading-id#read": {
       "key": "5cbd533b372a3212",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"custom\",[],[]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"custom\",[],[]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
       "stderr": ""
     },
     "heading-id#write:html": {
-      "key": "cdf931de1cd17a73",
+      "key": "39616ce67ba665d3",
       "exit": 0,
       "stdout": "<h1 id=\"custom\">Head</h1>\n",
       "stderr": ""
     },
     "heading-id#write:html4": {
-      "key": "0e0af2f9e905f53c",
+      "key": "b89793a8166a352c",
       "exit": 0,
       "stdout": "<h1 id=\"custom\">Head</h1>\n",
       "stderr": ""
@@ -436,17 +436,17 @@
     "heading-in-blockquote#read": {
       "key": "5484b06ac961eac6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[1,[\"quoted\",[],[]],[{\"t\":\"Str\",\"c\":\"Quoted\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[1,[\"quoted\",[],[]],[{\"t\":\"Str\",\"c\":\"Quoted\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}]}\n",
       "stderr": ""
     },
     "heading-in-blockquote#write:html": {
-      "key": "058e5a541fdb9f5d",
+      "key": "b2443c9ed56aa7ad",
       "exit": 0,
       "stdout": "<blockquote>\n<h1 id=\"quoted\">Quoted</h1>\n<p>text</p>\n</blockquote>\n",
       "stderr": ""
     },
     "heading-in-blockquote#write:html4": {
-      "key": "b40307cbe16aeb40",
+      "key": "9b44d0fe60fba6f0",
       "exit": 0,
       "stdout": "<blockquote>\n<h1 id=\"quoted\">Quoted</h1>\n<p>text</p>\n</blockquote>\n",
       "stderr": ""
@@ -466,17 +466,17 @@
     "heading-in-div#read": {
       "key": "a5688632066c99e1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"in-div\",[],[]],[{\"t\":\"Str\",\"c\":\"In\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"div\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"d\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"in-div\",[],[]],[{\"t\":\"Str\",\"c\":\"In\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"div\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]]}]}\n",
       "stderr": ""
     },
     "heading-in-div#write:html": {
-      "key": "0958edeb12d7bb9f",
+      "key": "8384e8341361c29f",
       "exit": 0,
       "stdout": "<section id=\"in-div\" class=\"d\">\n<h1>In div</h1>\n<p>text</p>\n</section>\n",
       "stderr": ""
     },
     "heading-in-div#write:html4": {
-      "key": "f188a22e16c52344",
+      "key": "8e5f403541e95454",
       "exit": 0,
       "stdout": "<div id=\"in-div\" class=\"d\">\n<h1>In div</h1>\n<p>text</p>\n</div>\n",
       "stderr": ""
@@ -496,17 +496,17 @@
     "heading-in-div-nested#read": {
       "key": "bcca052a3da429ea",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"a\"],[]],[{\"t\":\"Div\",\"c\":[[\"\",[\"b\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"h\",[],[]],[{\"t\":\"Str\",\"c\":\"H\"}]]}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"a\"],[]],[{\"t\":\"Div\",\"c\":[[\"\",[\"b\"],[]],[{\"t\":\"Header\",\"c\":[1,[\"h\",[],[]],[{\"t\":\"Str\",\"c\":\"H\"}]]}]]}]]}]}\n",
       "stderr": ""
     },
     "heading-in-div-nested#write:html": {
-      "key": "c9c8473582b56aed",
+      "key": "a5649f5b9d006e85",
       "exit": 0,
       "stdout": "<div class=\"a\">\n<section id=\"h\" class=\"b\">\n<h1>H</h1>\n</section>\n</div>\n",
       "stderr": ""
     },
     "heading-in-div-nested#write:html4": {
-      "key": "375ac2a92ec817fe",
+      "key": "1ebe157b9307e956",
       "exit": 0,
       "stdout": "<div class=\"a\">\n<div id=\"h\" class=\"b\">\n<h1>H</h1>\n</div>\n</div>\n",
       "stderr": ""
@@ -526,17 +526,17 @@
     "heading-in-div-with-id#read": {
       "key": "b8a38106e05b403c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"did\",[\"d\"],[[\"k\",\"v\"]]],[{\"t\":\"Header\",\"c\":[2,[\"hid\",[\"hc\"],[[\"hk\",\"hv\"]]],[{\"t\":\"Str\",\"c\":\"Inner\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"Header\",\"c\":[3,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"Sub\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"did\",[\"d\"],[[\"k\",\"v\"]]],[{\"t\":\"Header\",\"c\":[2,[\"hid\",[\"hc\"],[[\"hk\",\"hv\"]]],[{\"t\":\"Str\",\"c\":\"Inner\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"Header\",\"c\":[3,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"Sub\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]]}]}\n",
       "stderr": ""
     },
     "heading-in-div-with-id#write:html": {
-      "key": "4c94199c81c0032d",
+      "key": "2df281581b8491a5",
       "exit": 0,
       "stdout": "<section id=\"did\" class=\"hc d\" data-k=\"v\" data-hk=\"hv\">\n<h2 id=\"hid\" class=\"hc\" data-hk=\"hv\">Inner</h2>\n<p>x</p>\n<h3 id=\"sub\">Sub</h3>\n<p>y</p>\n</section>\n",
       "stderr": ""
     },
     "heading-in-div-with-id#write:html4": {
-      "key": "bde325ebe5568376",
+      "key": "3c0d6e841572f00e",
       "exit": 0,
       "stdout": "<div id=\"did\" class=\"hc d\" k=\"v\" hk=\"hv\">\n<h2 id=\"hid\" class=\"hc\">Inner</h2>\n<p>x</p>\n<h3 id=\"sub\">Sub</h3>\n<p>y</p>\n</div>\n",
       "stderr": ""
@@ -556,17 +556,17 @@
     "heading-in-list#read": {
       "key": "e31175a2b8c7e2df",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Header\",\"c\":[1,[\"in-list\",[],[]],[{\"t\":\"Str\",\"c\":\"In\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"list\"}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Header\",\"c\":[1,[\"in-list\",[],[]],[{\"t\":\"Str\",\"c\":\"In\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"list\"}]]}]]}]}\n",
       "stderr": ""
     },
     "heading-in-list#write:html": {
-      "key": "7ec84cfb850b3469",
+      "key": "4e037a63f97bf771",
       "exit": 0,
       "stdout": "<ul>\n<li><h1 id=\"in-list\">In list</h1></li>\n</ul>\n",
       "stderr": ""
     },
     "heading-in-list#write:html4": {
-      "key": "894e7df29ef98000",
+      "key": "fea9da5785218db8",
       "exit": 0,
       "stdout": "<ul>\n<li><h1 id=\"in-list\">In list</h1></li>\n</ul>\n",
       "stderr": ""
@@ -586,17 +586,17 @@
     "heading-in-table-cell-like#read": {
       "key": "5715f2eb6ae9b6e8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]}]}\n",
       "stderr": ""
     },
     "heading-in-table-cell-like#write:html": {
-      "key": "498856c751b4b120",
+      "key": "8760c72f65a97390",
       "exit": 0,
       "stdout": "<ul>\n<li>a</li>\n</ul>\n<h1 id=\"b\">B</h1>\n",
       "stderr": ""
     },
     "heading-in-table-cell-like#write:html4": {
-      "key": "702523777061ffe5",
+      "key": "2f22239b605e3015",
       "exit": 0,
       "stdout": "<ul>\n<li>a</li>\n</ul>\n<h1 id=\"b\">B</h1>\n",
       "stderr": ""
@@ -616,17 +616,17 @@
     "heading-kv#read": {
       "key": "4d1868d5bcf8e88e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[],[[\"k\",\"v\"]]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[],[[\"k\",\"v\"]]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
       "stderr": ""
     },
     "heading-kv#write:html": {
-      "key": "1a0603bf116d309e",
+      "key": "8352b61e1fe9b206",
       "exit": 0,
       "stdout": "<h1 data-k=\"v\" id=\"head\">Head</h1>\n",
       "stderr": ""
     },
     "heading-kv#write:html4": {
-      "key": "c0070eec0775581f",
+      "key": "4d068b3e7c0fda17",
       "exit": 0,
       "stdout": "<h1 id=\"head\">Head</h1>\n",
       "stderr": ""
@@ -646,17 +646,17 @@
     "heading-kv-data#read": {
       "key": "e763a2c70012a654",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h\",[],[[\"data-x\",\"1\"],[\"aria-label\",\"l\"],[\"style\",\"s\"]]],[{\"t\":\"Str\",\"c\":\"H\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h\",[],[[\"data-x\",\"1\"],[\"aria-label\",\"l\"],[\"style\",\"s\"]]],[{\"t\":\"Str\",\"c\":\"H\"}]]}]}\n",
       "stderr": ""
     },
     "heading-kv-data#write:html": {
-      "key": "c454d79cd08020b3",
+      "key": "c7405dae142560fb",
       "exit": 0,
       "stdout": "<h1 data-x=\"1\" aria-label=\"l\" style=\"s\" id=\"h\">H</h1>\n",
       "stderr": ""
     },
     "heading-kv-data#write:html4": {
-      "key": "c98d1f9f9e5bc1c6",
+      "key": "6e4096d3f2ef039e",
       "exit": 0,
       "stdout": "<h1 style=\"s\" id=\"h\">H</h1>\n",
       "stderr": ""
@@ -676,17 +676,17 @@
     "heading-level7-section#read": {
       "key": "d9a5f2b117c8e834",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[7,[\"seven\",[],[]],[{\"t\":\"Str\",\"c\":\"seven\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[7,[\"seven\",[],[]],[{\"t\":\"Str\",\"c\":\"seven\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}\n",
       "stderr": ""
     },
     "heading-level7-section#write:html": {
-      "key": "8feca4f3c943286a",
+      "key": "431b356d0226405a",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<p class=\"heading\" id=\"seven\">seven</p>\n<p>text</p>\n",
       "stderr": ""
     },
     "heading-level7-section#write:html4": {
-      "key": "b7f0ae3ffb4cfe5f",
+      "key": "98efcfd2d6e5afcf",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<p class=\"heading\" id=\"seven\">seven</p>\n<p>text</p>\n",
       "stderr": ""
@@ -706,17 +706,17 @@
     "heading-long-wrap#read": {
       "key": "d3984e59d7aa87c2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word\",[],[]],[{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word\",[],[]],[{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"}]]}]}\n",
       "stderr": ""
     },
     "heading-long-wrap#write:html": {
-      "key": "94df00e8b89f9d48",
+      "key": "0694123d210403f8",
       "exit": 0,
       "stdout": "<h1\nid=\"word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word\">word\nword word word word word word word word word word word word word word\nword word word word word</h1>\n",
       "stderr": ""
     },
     "heading-long-wrap#write:html4": {
-      "key": "1024898b624bd68b",
+      "key": "9fb7a8572f43c0d3",
       "exit": 0,
       "stdout": "<h1\nid=\"word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word-word\">word\nword word word word word word word word word word word word word word\nword word word word word</h1>\n",
       "stderr": ""
@@ -736,17 +736,17 @@
     "heading-markup#read": {
       "key": "08ed5c3b713f1675",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"em-and-code-link\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Em\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"code\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"&\"},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"link\"}],[\"u\",\"\"]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"em-and-code-link\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Em\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"code\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"&\"},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"link\"}],[\"u\",\"\"]]}]]}]}\n",
       "stderr": ""
     },
     "heading-markup#write:html": {
-      "key": "2aad1e42a872d871",
+      "key": "0c91194d30995ad1",
       "exit": 0,
       "stdout": "<h1 id=\"em-and-code-link\"><em>Em</em> and <code>code</code> &amp; <a\nhref=\"u\">link</a></h1>\n",
       "stderr": ""
     },
     "heading-markup#write:html4": {
-      "key": "2c0ddae34c2b36ba",
+      "key": "1f1fe5fb75253a2a",
       "exit": 0,
       "stdout": "<h1 id=\"em-and-code-link\"><em>Em</em> and <code>code</code> &amp; <a\nhref=\"u\">link</a></h1>\n",
       "stderr": ""
@@ -766,17 +766,17 @@
     "heading-only-symbols#read": {
       "key": "c995e7b8b3c8d378",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[{\"t\":\"Str\",\"c\":\"!!!\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[{\"t\":\"Str\",\"c\":\"!!!\"}]]}]}\n",
       "stderr": ""
     },
     "heading-only-symbols#write:html": {
-      "key": "7baeb0ee24aa38f4",
+      "key": "558d07301aa7fa94",
       "exit": 0,
       "stdout": "<h1 id=\"section\">!!!</h1>\n",
       "stderr": ""
     },
     "heading-only-symbols#write:html4": {
-      "key": "aeefa76e73abcd53",
+      "key": "c50bab1b8a0a0463",
       "exit": 0,
       "stdout": "<h1 id=\"section\">!!!</h1>\n",
       "stderr": ""
@@ -796,17 +796,17 @@
     "heading-section-class#read": {
       "key": "57a46cf7eaedf640",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[\"section\"],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[\"section\"],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]}]}\n",
       "stderr": ""
     },
     "heading-section-class#write:html": {
-      "key": "8e453b77d9887f32",
+      "key": "124c88d9afc69b5a",
       "exit": 0,
       "stdout": "<h1 class=\"section\" id=\"a\">A</h1>\n",
       "stderr": ""
     },
     "heading-section-class#write:html4": {
-      "key": "278758ff50d52d9f",
+      "key": "2f511cf8d9aea057",
       "exit": 0,
       "stdout": "<h1 class=\"section\" id=\"a\">A</h1>\n",
       "stderr": ""
@@ -826,17 +826,17 @@
     "heading-skip-level#read": {
       "key": "fcf182ae75089589",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[3,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"C\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Header\",\"c\":[3,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"C\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]}]}\n",
       "stderr": ""
     },
     "heading-skip-level#write:html": {
-      "key": "1ce84e248b6a6875",
+      "key": "4dcbd60219489c9d",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<h3 id=\"c\">C</h3>\n<h2 id=\"b\">B</h2>\n",
       "stderr": ""
     },
     "heading-skip-level#write:html4": {
-      "key": "2f7c8daf27921e9a",
+      "key": "001343777bb59ac2",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<h3 id=\"c\">C</h3>\n<h2 id=\"b\">B</h2>\n",
       "stderr": ""
@@ -856,17 +856,17 @@
     "heading-starts-at-2#read": {
       "key": "1144c56840609323",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"two\",[],[]],[{\"t\":\"Str\",\"c\":\"Two\"}]]},{\"t\":\"Header\",\"c\":[1,[\"one\",[],[]],[{\"t\":\"Str\",\"c\":\"One\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"two\",[],[]],[{\"t\":\"Str\",\"c\":\"Two\"}]]},{\"t\":\"Header\",\"c\":[1,[\"one\",[],[]],[{\"t\":\"Str\",\"c\":\"One\"}]]}]}\n",
       "stderr": ""
     },
     "heading-starts-at-2#write:html": {
-      "key": "740616da333690d9",
+      "key": "153fd2b8d187b6f1",
       "exit": 0,
       "stdout": "<h2 id=\"two\">Two</h2>\n<h1 id=\"one\">One</h1>\n",
       "stderr": ""
     },
     "heading-starts-at-2#write:html4": {
-      "key": "67ccd33b364c80e0",
+      "key": "ce1e7030830c4fa8",
       "exit": 0,
       "stdout": "<h2 id=\"two\">Two</h2>\n<h1 id=\"one\">One</h1>\n",
       "stderr": ""
@@ -886,17 +886,17 @@
     "heading-trailing-hashes#read": {
       "key": "b59b020f6a6049dc",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"title\",[],[]],[{\"t\":\"Str\",\"c\":\"Title\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"title\",[],[]],[{\"t\":\"Str\",\"c\":\"Title\"}]]}]}\n",
       "stderr": ""
     },
     "heading-trailing-hashes#write:html": {
-      "key": "31ad391bf4374f3f",
+      "key": "46e282cd7032d71f",
       "exit": 0,
       "stdout": "<h2 id=\"title\">Title</h2>\n",
       "stderr": ""
     },
     "heading-trailing-hashes#write:html4": {
-      "key": "8fdc1a291bd717cc",
+      "key": "d72611933e7828dc",
       "exit": 0,
       "stdout": "<h2 id=\"title\">Title</h2>\n",
       "stderr": ""
@@ -916,17 +916,17 @@
     "heading-unicode#read": {
       "key": "91f4f6812a230491",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"über-ñandú\",[],[]],[{\"t\":\"Str\",\"c\":\"Über\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Ñandú\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"über-ñandú\",[],[]],[{\"t\":\"Str\",\"c\":\"Über\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Ñandú\"}]]}]}\n",
       "stderr": ""
     },
     "heading-unicode#write:html": {
-      "key": "becd5fc2cb8c2d5d",
+      "key": "d3c8617cff341f3d",
       "exit": 0,
       "stdout": "<h1 id=\"über-ñandú\">Über Ñandú</h1>\n",
       "stderr": ""
     },
     "heading-unicode#write:html4": {
-      "key": "b43cfd18150660be",
+      "key": "67079d130386bfce",
       "exit": 0,
       "stdout": "<h1 id=\"über-ñandú\">Über Ñandú</h1>\n",
       "stderr": ""
@@ -946,17 +946,17 @@
     "heading-unlisted#read": {
       "key": "cc2a27e47878eb03",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[\"unlisted\",\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[\"unlisted\",\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]}]}\n",
       "stderr": ""
     },
     "heading-unlisted#write:html": {
-      "key": "12a26d2ce315ca4e",
+      "key": "69a5eb6904b98506",
       "exit": 0,
       "stdout": "<h1 class=\"unlisted unnumbered\" id=\"a\">A</h1>\n",
       "stderr": ""
     },
     "heading-unlisted#write:html4": {
-      "key": "04f53fbae139cd8f",
+      "key": "32c5d3d690d3dab7",
       "exit": 0,
       "stdout": "<h1 class=\"unlisted unnumbered\" id=\"a\">A</h1>\n",
       "stderr": ""
@@ -976,17 +976,17 @@
     "heading-unnumbered#read": {
       "key": "4ab449d8a5fd1c79",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Head\"}]]}]}\n",
       "stderr": ""
     },
     "heading-unnumbered#write:html": {
-      "key": "4c69f92a382e9ce3",
+      "key": "56044dbb4bb045bb",
       "exit": 0,
       "stdout": "<h1 class=\"unnumbered\" id=\"head\">Head</h1>\n",
       "stderr": ""
     },
     "heading-unnumbered#write:html4": {
-      "key": "c3a0aa092eda80a4",
+      "key": "e1fcb0cb189a1fbc",
       "exit": 0,
       "stdout": "<h1 class=\"unnumbered\" id=\"head\">Head</h1>\n",
       "stderr": ""
@@ -1006,17 +1006,17 @@
     "heading-with-linebreak#read": {
       "key": "9372d19d46863959",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"LineBreak\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"B\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"LineBreak\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"B\"}]}]}\n",
       "stderr": ""
     },
     "heading-with-linebreak#write:html": {
-      "key": "293916b3964aaaeb",
+      "key": "a8724d8b1c8169f3",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A<br />\n</h1>\n<p>B</p>\n",
       "stderr": ""
     },
     "heading-with-linebreak#write:html4": {
-      "key": "62b9c0ec1bcdec4e",
+      "key": "6f7ecb122caacf26",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A<br />\n</h1>\n<p>B</p>\n",
       "stderr": ""
@@ -1036,17 +1036,17 @@
     "heading-with-note#read": {
       "key": "aa4e8e883fbb1a44",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[],[]],[{\"t\":\"Str\",\"c\":\"Head\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"}]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"head\",[],[]],[{\"t\":\"Str\",\"c\":\"Head\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"}]}]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}\n",
       "stderr": ""
     },
     "heading-with-note#write:html": {
-      "key": "b1277db081ce1a2b",
+      "key": "e1009ed0cb40ebbb",
       "exit": 0,
       "stdout": "<h1 id=\"head\">Head<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n<p>text</p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>note<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "heading-with-note#write:html4": {
-      "key": "1af99f4c572c7206",
+      "key": "f0dc57f196aa5936",
       "exit": 0,
       "stdout": "<h1 id=\"head\">Head<a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a></h1>\n<p>text</p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>note<a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -1066,17 +1066,17 @@
     "headings-many#read": {
       "key": "7df5666047ee13d9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h0\",[],[]],[{\"t\":\"Str\",\"c\":\"H0\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p0\"}]},{\"t\":\"Header\",\"c\":[2,[\"h1\",[],[]],[{\"t\":\"Str\",\"c\":\"H1\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p1\"}]},{\"t\":\"Header\",\"c\":[3,[\"h2\",[],[]],[{\"t\":\"Str\",\"c\":\"H2\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p2\"}]},{\"t\":\"Header\",\"c\":[1,[\"h3\",[],[]],[{\"t\":\"Str\",\"c\":\"H3\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p3\"}]},{\"t\":\"Header\",\"c\":[2,[\"h4\",[],[]],[{\"t\":\"Str\",\"c\":\"H4\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p4\"}]},{\"t\":\"Header\",\"c\":[3,[\"h5\",[],[]],[{\"t\":\"Str\",\"c\":\"H5\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p5\"}]},{\"t\":\"Header\",\"c\":[1,[\"h6\",[],[]],[{\"t\":\"Str\",\"c\":\"H6\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p6\"}]},{\"t\":\"Header\",\"c\":[2,[\"h7\",[],[]],[{\"t\":\"Str\",\"c\":\"H7\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p7\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h0\",[],[]],[{\"t\":\"Str\",\"c\":\"H0\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p0\"}]},{\"t\":\"Header\",\"c\":[2,[\"h1\",[],[]],[{\"t\":\"Str\",\"c\":\"H1\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p1\"}]},{\"t\":\"Header\",\"c\":[3,[\"h2\",[],[]],[{\"t\":\"Str\",\"c\":\"H2\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p2\"}]},{\"t\":\"Header\",\"c\":[1,[\"h3\",[],[]],[{\"t\":\"Str\",\"c\":\"H3\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p3\"}]},{\"t\":\"Header\",\"c\":[2,[\"h4\",[],[]],[{\"t\":\"Str\",\"c\":\"H4\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p4\"}]},{\"t\":\"Header\",\"c\":[3,[\"h5\",[],[]],[{\"t\":\"Str\",\"c\":\"H5\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p5\"}]},{\"t\":\"Header\",\"c\":[1,[\"h6\",[],[]],[{\"t\":\"Str\",\"c\":\"H6\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p6\"}]},{\"t\":\"Header\",\"c\":[2,[\"h7\",[],[]],[{\"t\":\"Str\",\"c\":\"H7\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p7\"}]}]}\n",
       "stderr": ""
     },
     "headings-many#write:html": {
-      "key": "dacce449de22af5e",
+      "key": "8816097c6818c666",
       "exit": 0,
       "stdout": "<h1 id=\"h0\">H0</h1>\n<p>p0</p>\n<h2 id=\"h1\">H1</h2>\n<p>p1</p>\n<h3 id=\"h2\">H2</h3>\n<p>p2</p>\n<h1 id=\"h3\">H3</h1>\n<p>p3</p>\n<h2 id=\"h4\">H4</h2>\n<p>p4</p>\n<h3 id=\"h5\">H5</h3>\n<p>p5</p>\n<h1 id=\"h6\">H6</h1>\n<p>p6</p>\n<h2 id=\"h7\">H7</h2>\n<p>p7</p>\n",
       "stderr": ""
     },
     "headings-many#write:html4": {
-      "key": "068f7781a07b469b",
+      "key": "7440feba63420bcb",
       "exit": 0,
       "stdout": "<h1 id=\"h0\">H0</h1>\n<p>p0</p>\n<h2 id=\"h1\">H1</h2>\n<p>p1</p>\n<h3 id=\"h2\">H2</h3>\n<p>p2</p>\n<h1 id=\"h3\">H3</h1>\n<p>p3</p>\n<h2 id=\"h4\">H4</h2>\n<p>p4</p>\n<h3 id=\"h5\">H5</h3>\n<p>p5</p>\n<h1 id=\"h6\">H6</h1>\n<p>p6</p>\n<h2 id=\"h7\">H7</h2>\n<p>p7</p>\n",
       "stderr": ""
@@ -1096,17 +1096,17 @@
     "setext#read": {
       "key": "f7f31ece6cb406ed",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"title\",[],[]],[{\"t\":\"Str\",\"c\":\"Title\"}]]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"Sub\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"title\",[],[]],[{\"t\":\"Str\",\"c\":\"Title\"}]]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"Sub\"}]]}]}\n",
       "stderr": ""
     },
     "setext#write:html": {
-      "key": "3d8d917d2f48c59f",
+      "key": "eecd420b8d4e73cf",
       "exit": 0,
       "stdout": "<h1 id=\"title\">Title</h1>\n<h2 id=\"sub\">Sub</h2>\n",
       "stderr": ""
     },
     "setext#write:html4": {
-      "key": "4d11dd9d5fa40556",
+      "key": "ca3b9cb86a01f7a6",
       "exit": 0,
       "stdout": "<h1 id=\"title\">Title</h1>\n<h2 id=\"sub\">Sub</h2>\n",
       "stderr": ""

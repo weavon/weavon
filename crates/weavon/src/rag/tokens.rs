@@ -1,5 +1,7 @@
 //! Estimates the token count of a text from its grapheme clusters.
 
+use std::convert::Infallible;
+
 /// Returns `true` if `ch` extends the preceding grapheme cluster (UAX #29
 /// `Extend` / `SpacingMark`), including combining marks for Latin, Cyrillic,
 /// Hebrew, Arabic, Indic scripts, Thai, Lao, Tibetan, Myanmar, Khmer, Kana,
@@ -482,6 +484,41 @@ impl TokenCounter {
     }
 }
 
+/// Returns the largest of three token counts of a text: [`estimate_tokens`],
+/// a quarter of its UTF-8 bytes, and a count of 1 for each ASCII word and
+/// each other ASCII character that is not whitespace, plus the bytes after
+/// the first byte of each non-ASCII character that is not whitespace.
+pub fn upper_token_estimate(text: &str) -> usize {
+    let Ok(tokens) = upper_token_estimate_with_check(text, &mut || Ok::<_, Infallible>(()));
+    tokens
+}
+
+pub(crate) fn upper_token_estimate_with_check<E>(
+    text: &str,
+    check: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<usize, E> {
+    let mut words_and_marks = 0;
+    let mut in_word = false;
+    for (index, c) in text.chars().enumerate() {
+        if index.is_multiple_of(CHECK_INTERVAL) {
+            check()?;
+        }
+        let word = c.is_ascii_alphanumeric();
+        words_and_marks += match c {
+            _ if word => usize::from(!in_word),
+            _ if c.is_whitespace() => 0,
+            _ if c.is_ascii() => 1,
+            _ => c.len_utf8() - 1,
+        };
+        in_word = word;
+    }
+    Ok(text
+        .len()
+        .div_ceil(4)
+        .max(words_and_marks)
+        .max(estimate_tokens_with_check(text, check)?))
+}
+
 /// Returns a deterministic token estimate for a text.
 ///
 /// For Latin and other space-delimited scripts, the estimate is the mean of
@@ -491,9 +528,22 @@ impl TokenCounter {
 /// are counted per grapheme cluster at ~1.25 tokens per unit so chunk budgets
 /// match real tokenizers. An empty text gives 0.
 pub fn estimate_tokens(text: &str) -> usize {
+    let Ok(tokens) = estimate_tokens_with_check(text, &mut || Ok::<_, Infallible>(()));
+    tokens
+}
+
+const CHECK_INTERVAL: usize = 1 << 16;
+
+fn estimate_tokens_with_check<E>(
+    text: &str,
+    check: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<usize, E> {
     let mut counter = TokenCounter::default();
-    for cluster in grapheme_clusters(text) {
+    for (index, cluster) in grapheme_clusters(text).enumerate() {
+        if index.is_multiple_of(CHECK_INTERVAL) {
+            check()?;
+        }
         counter.push(cluster);
     }
-    counter.tokens()
+    Ok(counter.tokens())
 }

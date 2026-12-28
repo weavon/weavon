@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Root DataInterchangeType="Update" Description="Matter 12" MajorVersion="1" MinorVersion="2">
+  <Fields>
+    <Field Key="Custodian" Name="Custodian" DataType="Text"/>
+  </Fields>
+  <Batch Name="B1">
+    <Documents>
+      <Document DocID="WVN0000001" DocType="Message" MimeType="message/rfc822">
+        <Tags>
+          <Tag TagName="#From" TagDataType="Text" TagValue="ada@example.org"/>
+          <Tag TagName="#Subject" TagDataType="Text" TagValue="Loan terms"/>
+          <Tag TagName="Privilege" TagDataType="Text" TagValue="Attorney-client"/>
+        </Tags>
+        <Files>
+          <File FileType="Native">
+            <ExternalFile FilePath="NATIVES\001" FileName="WVN0000001.eml" FileSize="2048" Hash="900150983cd24fb0d6963f7d28e17f72"/>
+          </File>
+          <File FileType="Text">
+            <ExternalFile FilePath="TEXT\001" FileName="WVN0000001.txt" FileSize="512" Hash="a9993e364706816aba3e25717850c26c9cd0d89d"/>
+          </File>
+        </Files>
+        <Locations>
+          <Location>
+            <Custodian>Ada Byron</Custodian>
+            <LocationURI>mail/ada/inbox</LocationURI>
+          </Location>
+        </Locations>
+      </Document>
+      <Document DocID="WVN0000004" DocType="File" MimeType="application/pdf">
+        <Files>
+          <File FileType="Native">
+            <ExternalFile FilePath="NATIVES\001" FileName="WVN0000004.pdf" FileSize="4096" Hash="zz"/>
+          </File>
+        </Files>
+        <Locations>
+          <Location>
+            <Custodian>Ada Byron</Custodian>
+          </Location>
+        </Locations>
+      </Document>
+    </Documents>
+    <Relationships>
+      <Relationship Type="Attachment" ParentDocID="WVN0000001" ChildDocID="WVN0000004"/>
+      <Relationship Type="Attachment" ParentDocID="WVN0000001" ChildDocID="WVN0000099"/>
+    </Relationships>
+    <Folders>
+      <Folder FolderName="Mail">
+        <Document DocID="WVN0000001"/>
+        <Folder FolderName="Attachments">
+          <Document DocID="WVN0000004"/>
+        </Folder>
+      </Folder>
+    </Folders>
+  </Batch>
+</Root>

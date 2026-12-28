@@ -20,6 +20,7 @@
 use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 use weavon_ast::{Block, Inline, MathType};
 use weavon_core::FormatId;
+use weavon_core::shared::is_haskell_alphanum;
 
 /// The place of a format kind in the order of the quote substitutions.
 pub(super) const STRONG: u8 = 0;
@@ -256,7 +257,7 @@ pub(super) fn after_bracket(around: Around) -> bool {
 /// `\p{Word}` of Ruby, or a wider set: a wider set only selects the
 /// unconstrained form more often.
 fn is_word(ch: char) -> bool {
-    ch.is_alphanumeric()
+    is_haskell_alphanum(ch)
         || matches!(ch, '\u{200c}' | '\u{200d}')
         || matches!(
             general_category_15_1(ch),

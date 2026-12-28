@@ -6,14 +6,20 @@
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
+use weavon_core::shared::text_from;
 use weavon_core::{
     Context, Error, FormatId, Reader, ReaderOptions, Result, Sources, TemplateWriter, Writer,
     WriterOptions,
 };
 
+mod calendar;
+mod contacts;
+mod cues;
 mod inline;
+mod lines;
 mod opml;
 mod read;
+mod records;
 mod write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,22 +46,114 @@ impl Format {
     }
 }
 
+#[derive(Clone, Copy)]
+enum NativeFormat {
+    Calendar,
+    Contacts,
+    Cues(cues::Syntax),
+}
+
+impl NativeFormat {
+    fn get(name: &str) -> Option<Self> {
+        Some(match name {
+            "ics" | "icalendar" => Self::Calendar,
+            "vcf" | "vcard" => Self::Contacts,
+            "vtt" | "webvtt" => Self::Cues(cues::Syntax::WebVtt),
+            "srt" => Self::Cues(cues::Syntax::SubRip),
+            _ => return None,
+        })
+    }
+
+    fn read(self, sources: &Sources, context: &mut Context) -> Result<Pandoc> {
+        check_input_size(sources, context)?;
+        match self {
+            Self::Calendar => calendar::read(sources, context),
+            Self::Contacts => contacts::read(sources, context),
+            Self::Cues(syntax) => cues::read(syntax, sources, context),
+        }
+    }
+}
+
+fn native_reader(name: &str) -> Option<Reader> {
+    let format = NativeFormat::get(name)?;
+    let name = text_from(name);
+    Some(Reader::Text(Arc::new(
+        move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
+            if context.compat_mode().is_compat() {
+                return Err(Error::UnknownReader(name.clone()));
+            }
+            format.read(sources, context)
+        },
+    )))
+}
+
+fn native_writer(name: &str) -> Option<Writer> {
+    let NativeFormat::Cues(syntax) = NativeFormat::get(name)? else {
+        return None;
+    };
+    let name = text_from(name);
+    Some(Writer::Text(Arc::new(
+        move |doc: &Pandoc, _: &WriterOptions, context: &mut Context| {
+            if context.compat_mode().is_compat() {
+                return Err(Error::UnknownWriter(name.clone()));
+            }
+            cues::write(syntax, doc, context)
+        },
+    )))
+}
+
+fn check_input_size(sources: &Sources, context: &Context) -> Result<()> {
+    let size = sources
+        .0
+        .iter()
+        .map(|source| source.text.len() as u64)
+        .fold(0, u64::saturating_add);
+    if size > context.limits.max_input_size {
+        return Err(crate::app_err("The input is too large."));
+    }
+    Ok(())
+}
+
+/// A set of bytes for each format. Each byte has one bit for each format.
+struct ByteSets([u8; 256]);
+
+impl ByteSets {
+    const fn new(sets: &[(Format, &[u8])]) -> Self {
+        let mut table = [0; 256];
+        let mut set = 0;
+        while set < sets.len() {
+            let (format, bytes) = sets[set];
+            let mut index = 0;
+            while index < bytes.len() {
+                table[bytes[index] as usize] |= 1 << format as u8;
+                index += 1;
+            }
+            set += 1;
+        }
+        Self(table)
+    }
+
+    fn has(&self, format: Format, byte: u8) -> bool {
+        self.0
+            .get(usize::from(byte))
+            .is_some_and(|bits| bits & (1 << format as u8) != 0)
+    }
+}
+
 /// Returns the reader for a supported input format.
+///
+/// The readers for iCalendar (`ics`, `icalendar`), vCard (`vcf`, `vcard`),
+/// WebVTT (`vtt`, `webvtt`) and SubRip (`srt`) read in native mode only.
 pub fn reader(name: &str) -> Option<Reader> {
-    let format = Format::get(name)?;
+    let Some(format) = Format::get(name) else {
+        return native_reader(name);
+    };
     if format == Format::Vimdoc {
         return None;
     }
     Some(Reader::Text(Arc::new(
         move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-            let size = sources
-                .0
-                .iter()
-                .map(|source| source.text.len() as u64)
-                .fold(0, u64::saturating_add);
-            if size > context.limits.max_input_size {
-                return Err(crate::app_err("The input is too large."));
-            }
+            check_input_size(sources, context)?;
             let input = sources.concat();
             if format == Format::Opml {
                 (opml::read(&input, options, context)).map_err(Into::into)
@@ -73,11 +171,8 @@ pub fn reader(name: &str) -> Option<Reader> {
                         .as_deref()
                         .unwrap_or_default()
                         .to_owned();
+                    let seconds = weavon_core::shared::archive_timestamp(context);
                     let clock = context.host();
-                    let seconds = clock
-                        .environment_variable("SOURCE_DATE_EPOCH")
-                        .and_then(|value| weavon_data::parse_i64(value.trim()))
-                        .unwrap_or_else(|| clock.current_time().unix_seconds);
                     let mtime = if input == "-" {
                         String::new()
                     } else {
@@ -113,8 +208,13 @@ pub fn reader(name: &str) -> Option<Reader> {
 }
 
 /// Returns the writer for a supported output format.
+///
+/// The writers for WebVTT (`vtt`, `webvtt`) and SubRip (`srt`) write in
+/// native mode only.
 pub fn writer(name: &str) -> Option<Writer> {
-    let format = Format::get(name)?;
+    let Some(format) = Format::get(name) else {
+        return native_writer(name);
+    };
     Some(Writer::Text(Arc::new(TemplateWriter(
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
             if format == Format::Opml {

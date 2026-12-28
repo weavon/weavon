@@ -1,7 +1,7 @@
 //! The Pandoc document model for Weavon.
 //!
 //! This crate defines the same abstract syntax tree (AST) as the Haskell
-//! package `pandoc-types` 1.23.1.2, which <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses. The JSON form of
+//! package `pandoc-types` at API version 1.24, which <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses. The JSON form of
 //! the tree is the same as the output of `pandoc -t json`.
 //!
 //! ```
@@ -40,14 +40,21 @@
 //! do the work on a thread with a larger stack, or free it with
 //! [`drop_deep`]. The `weavon` program uses a thread with a 1 GiB stack and
 //! permits 16384 levels.
+//!
+//! The hidden modules `display` and `slicing` support Weavon's own crates.
+//! They can change in a patch release.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub mod align;
 pub mod callout;
 pub mod diff;
+#[doc(hidden)]
+pub mod display;
 mod drop;
 pub mod json;
+#[doc(hidden)]
+pub mod slicing;
 pub mod sort;
 pub mod source;
 #[cfg(test)]

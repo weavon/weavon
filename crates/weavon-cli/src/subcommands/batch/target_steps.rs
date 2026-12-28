@@ -3,9 +3,11 @@
 //! filters.
 
 use super::*;
+use crate::Result;
 use crate::convert::SandboxHost;
 use crate::native::trust::TrustedScripts;
 use crate::settings::Filter;
+use weavon::shared::IntoText;
 
 pub(super) struct BookFilters {
     settings: Settings,
@@ -23,39 +25,32 @@ impl BookFilters {
         scripts: Option<Arc<TrustedScripts>>,
         chapters: &[String],
     ) -> Self {
-        let settings = Settings {
-            sandbox: cli.sandbox,
-            filters: config
-                .filters
-                .iter()
-                .cloned()
-                .map(Filter::Json)
-                .chain(config.lua_filters.iter().cloned().map(Filter::Lua))
-                .chain(cli.filters.iter().cloned())
-                .collect(),
-            native: crate::native::NativeSettings {
-                mode: CompatMode::Native,
-                offline: cli.offline || crate::native::offline_from_env(),
-                trusted: scripts,
-                filter_api: cli.filter_api.or_else(|| {
-                    config
-                        .filter_api
-                        .as_deref()
-                        .and_then(crate::native::FilterApiVersion::parse)
-                }),
-                ..Default::default()
-            },
-            ..Settings::default()
-        };
         let from = config.from.as_deref().unwrap_or("markdown");
-        BookFilters {
-            settings,
+        let mut filters = BookFilters {
+            settings: Settings::default(),
             chapters: chapters.to_vec(),
             citeproc_from: formats::format_spec_with_mode(from, CompatMode::Native).name,
             toc: config.toc,
             number_sections: config.number_sections,
             data_dir: crate::default_user_data_dir(),
-        }
+        };
+        let settings = &mut filters.settings;
+        settings.sandbox = cli.sandbox;
+        let json = config.filters.iter().cloned().map(Filter::Json);
+        let lua = config.lua_filters.iter().cloned().map(Filter::Lua);
+        settings.filters = json
+            .chain(lua)
+            .chain(cli.filters.iter().cloned())
+            .collect_vec();
+        let native = &mut settings.native;
+        native.mode = CompatMode::Native;
+        native.offline = cli.offline || crate::native::offline_from_env();
+        native.trusted = scripts;
+        native.filter_api = cli.filter_api.or_else(|| {
+            let version = config.filter_api.as_deref();
+            version.and_then(crate::native::FilterApiVersion::parse)
+        });
+        filters
     }
 
     pub(super) fn run(
@@ -106,8 +101,8 @@ impl BookFilters {
             &mut context.state.input_files,
             self.chapters
                 .iter()
-                .map(|path| path.as_str().into())
-                .collect(),
+                .map(|path| path.as_str().into_text())
+                .collect_vec(),
         );
         let output_file = std::mem::replace(
             &mut context.state.output_file,
@@ -118,12 +113,12 @@ impl BookFilters {
             crate::pandoc_data_dirs()
                 .into_iter()
                 .map(Into::into)
-                .collect(),
+                .collect_vec(),
         );
         let filtered = crate::convert::apply_filters(
             &settings,
             &self.data_dir,
-            &format.into(),
+            &format.into_text(),
             &self.citeproc_from,
             doc,
             &reader_options,
@@ -177,6 +172,61 @@ pub(super) fn expand_target_figures(
         expand_charts(doc, &chart_opts, ctx)?;
     }
     Ok(())
+}
+
+pub(super) fn render_epub(
+    doc: &Pandoc,
+    target: &TargetConfig,
+    extended: &ExtendedConfig,
+    syntax_definitions: Vec<weavon::LoadedFile>,
+    cache: &Arc<BatchCache>,
+    ctx: &mut Context,
+) -> Result<Vec<u8>> {
+    let config = &extended.base;
+    let format = target.format.as_str();
+    if let Some(css) = css_items(target, config)
+        .iter()
+        .find(|css| weavon::config::is_inline_css(css))
+    {
+        return Err(opt_err!(
+            "The {} target needs a .css file in css, and '{}' is not one.",
+            format,
+            css
+        ));
+    }
+    let epub2 = format == FormatId::Epub2;
+    let epub_fmt = if epub2 { "epub2" } else { "epub3" };
+    let writer = formats::writer_with_mode(epub_fmt, CompatMode::Native)
+        .ok_or_else(|| crate::unknown_writer_err(epub_fmt))?;
+    let mut opts = WriterOptions::default();
+    opts.native_features = true;
+    opts.extensions = default_extensions(epub_fmt);
+    if let Some(cover) = &extended.epub_cover_image {
+        opts.variables.insert(
+            "epub-cover-image",
+            weavon_templates::Val::text(cover.as_str()),
+        );
+    }
+    opts.epub_fonts = extended
+        .epub_fonts
+        .iter()
+        .map(|font| font.as_str().into())
+        .collect_vec();
+    opts.syntax_definitions = syntax_definitions;
+    opts.table_of_contents = target.toc.or(config.toc).unwrap_or(true);
+    opts.number_sections = target
+        .number_sections
+        .or(config.number_sections)
+        .unwrap_or(false);
+    let tpl_path = target.template.as_deref().or(config.template.as_deref());
+    opts.template = Some(load_cached_template(
+        tpl_path,
+        epub_fmt,
+        cache,
+        ctx.limits.max_nesting_depth,
+    )?);
+    apply_writer_css(&mut opts, target, config);
+    Ok(writer.write(doc, &opts, ctx)?.into_bytes())
 }
 
 #[cfg(test)]

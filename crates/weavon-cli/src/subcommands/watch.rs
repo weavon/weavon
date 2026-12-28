@@ -12,12 +12,15 @@
 //! A run with `--sandbox` tracks the input files and `weavon.yaml` only,
 //! because the sandbox host reads the other files.
 
+use crate::BoxError;
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use weavon::ast::SortCold as _;
-use weavon::{Error, GuardedNativeHost, RecordingHost, Result};
+use weavon::{GuardedNativeHost, RecordingHost};
 
 use super::document::note;
 use crate::NativeRun;
@@ -74,42 +77,35 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
             inline
                 .clone()
                 .or_else(|| iter.next().cloned())
-                .ok_or_else(|| option_error(&weavon_data::concat2(&*name, " needs a value.")))
+                .ok_or_else(|| option_error(&say!("{} needs a value.", &*name)))
         };
-        match name {
+        weavon::ast::match_name! { name,
             "--once" => options.once = true,
             "--interval" => {
                 let text = value(name)?;
                 let millis: u64 = text.parse().map_err(|_| {
-                    option_error(&weavon_data::concat3(
-                        "--interval needs milliseconds, not '",
-                        &text,
-                        "'.",
-                    ))
+                    option_error(&say!("--interval needs milliseconds, not '{}'.", text))
                 })?;
                 options.interval = Duration::from_millis(millis).max(MIN_INTERVAL);
-            }
+            },
             "--max-rebuilds" => {
                 let text = value(name)?;
                 let count = text.parse().map_err(|_| {
-                    option_error(&weavon_data::concat3(
-                        "--max-rebuilds needs a number, not '",
-                        &text,
-                        "'.",
-                    ))
+                    option_error(&say!("--max-rebuilds needs a number, not '{}'.", text))
                 })?;
                 options.max_rebuilds = Some(count);
-            }
+            },
             _ => options.rest.push(arg.clone()),
         }
     }
     Ok(options)
 }
 
-fn option_error(message: &str) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "weavon watch: {message}\nTry weavon watch --help for more information."
-    ))
+fn option_error(message: &str) -> BoxError {
+    opt_err!(
+        "weavon watch: {}\nTry weavon watch --help for more information.",
+        message
+    )
 }
 
 /// The state of one tracked file or folder.
@@ -181,7 +177,7 @@ fn snapshot<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Snapshot {
     paths
         .into_iter()
         .map(|path| (path.clone(), path_state(path)))
-        .collect()
+        .collect_vec()
 }
 
 /// Returns `true` when `path` changed after `state`.
@@ -228,7 +224,7 @@ struct Pass {
     /// end of the conversion, before the output write.
     snapshot: Snapshot,
     /// The error of the pass.
-    error: Option<Error>,
+    error: Option<BoxError>,
 }
 
 /// The result of [`build`].
@@ -286,8 +282,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         Event::Success
                     });
                     progress.update(|status| {
-                        status.label =
-                            format!("Watching {}", crate::terminal::count_of(files, "file"));
+                        status.label = weavon::ast::join_text!(
+                            "Watching ",
+                            crate::terminal::count_of(files, "file")
+                        );
                         status.waiting = true;
                     });
                 }
@@ -301,22 +299,25 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 }
 
-fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&Error>) {
+fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&BoxError>) {
     match error {
-        None => note(&format!(
-            "{} {output} in {} ms ({tracked} tracked {})",
-            if first { "Built" } else { "Rebuilt" },
+        None => note(&say!(
+            "{} {} in {} ms ({} tracked {})",
+            display: if first { "Built" } else { "Rebuilt" },
+            output,
             started.elapsed().as_millis(),
-            if tracked == 1 { "file" } else { "files" },
+            tracked,
+            if tracked == 1 { "file" } else { "files" }
         )),
         Some(error) => {
             let kept = if !output.is_empty() && Path::new(output).exists() {
-                weavon_data::concat2("kept previous ", output)
+                say!("kept previous {}", output)
             } else {
                 "no output written".to_owned()
             };
-            note(&format!(
-                "Watch error ({kept}): {}",
+            note(&say!(
+                "Watch error ({}): {}",
+                kept,
                 error.to_string().trim_end()
             ));
         }
@@ -361,9 +362,9 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
             .chain(inputs)
             .map(|path| absolute(Path::new(path)))
             .filter(|path| !skip.contains(path))
-            .collect();
+            .collect_vec();
         if failed {
-            paths.extend(previous.iter().map(|(path, _)| path.clone()));
+            paths.push_all(previous.iter().map(|(path, _)| path.clone()));
         }
         paths.sort_cold();
         paths.dedup();
@@ -391,14 +392,15 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
     } else if let Some(progress) = progress.as_ref() {
         progress.react(Event::Poke);
         progress.begin(|status| {
-            status.label = format!("Rebuilding {}", crate::terminal::file_name(&output));
+            status.label =
+                weavon::ast::join_text!("Rebuilding ", crate::terminal::file_name(&output));
             status.waiting = false;
         });
     } else {
         *progress = Progress::start(
             Kind::Watch,
             Status {
-                label: format!("Building {}", crate::terminal::file_name(&output)),
+                label: weavon::ast::join_text!("Building ", crate::terminal::file_name(&output)),
                 ..Status::default()
             },
         );
@@ -419,7 +421,7 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
     if error.is_none()
         && let Some(bytes) = bytes
     {
-        error = crate::convert::replace_atomically(&output, &bytes).err();
+        error = crate::convert::replace_atomically(Path::new(&output), &bytes).err();
     }
     Step::Pass(Pass {
         output: Some(output),
@@ -441,25 +443,24 @@ fn prepare(
         host,
     )? {
         NativeRun::Exit(code) => return Ok(Err(code)),
-        NativeRun::Convert(settings, positional) => (*settings, positional),
+        NativeRun::Convert(settings, positional, _) => (*settings, positional),
     };
     if settings.native.output_dir.is_some() {
-        return Err(option_error(
-            "--output-dir starts a batch. Use weavon build for a batch.",
-        ));
+        return Err(option_error(cold!(
+            "--output-dir starts a batch. Use weavon build for a batch."
+        )));
     }
     if !settings.native.outputs.is_empty() {
-        return Err(option_error("give one output file with -o OUTPUT."));
+        return Err(option_error(cold!("give one output file with -o OUTPUT.")));
     }
     let Some(output) = settings.output_file.clone().filter(|path| path != "-") else {
-        return Err(option_error("give the output file with -o OUTPUT."));
+        return Err(option_error(cold!("give the output file with -o OUTPUT.")));
     };
-    let mut inputs = settings.input_files.clone().unwrap_or_default();
-    inputs.extend(positional.iter().cloned());
+    let inputs = crate::convert::input_files(&settings, positional.clone());
     if inputs.is_empty() || inputs.iter().any(|input| input == "-") {
-        return Err(option_error(
-            "give an input file. Standard input cannot be watched.",
-        ));
+        return Err(option_error(cold!(
+            "give an input file. Standard input cannot be watched."
+        )));
     }
     Ok(Ok(Prepared {
         settings,

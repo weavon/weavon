@@ -317,12 +317,12 @@ enum Instruction {
 
 #[derive(Clone, Copy)]
 enum Operator {
-    Unary(fn(f64) -> f64),
-    Binary(fn(f64, f64) -> f64),
-    Compare(fn(f64, f64) -> bool),
+    Unary(Unary),
+    Binary(Binary),
+    Compare(Compare),
     Equal,
     NotEqual,
-    Logic(fn(bool, bool) -> bool, fn(i64, i64) -> i64),
+    Logic(Logic),
     Not,
     Dup,
     Exch,
@@ -332,52 +332,102 @@ enum Operator {
     Roll,
 }
 
-const OPERATORS: &[(&str, Operator)] = &[
-    ("abs", Operator::Unary(f64::abs)),
-    ("ceiling", Operator::Unary(f64::ceil)),
-    ("cos", Operator::Unary(|x| x.to_radians().cos())),
-    ("cvi", Operator::Unary(f64::trunc)),
-    ("cvr", Operator::Unary(|x| x)),
-    ("floor", Operator::Unary(f64::floor)),
-    ("ln", Operator::Unary(f64::ln)),
-    ("log", Operator::Unary(f64::log10)),
-    ("neg", Operator::Unary(|x| -x)),
-    ("round", Operator::Unary(|x| (x + 0.5).floor())),
-    ("sin", Operator::Unary(|x| x.to_radians().sin())),
-    ("sqrt", Operator::Unary(f64::sqrt)),
-    ("truncate", Operator::Unary(f64::trunc)),
-    ("add", Operator::Binary(|a, b| a + b)),
-    (
-        "atan",
-        Operator::Binary(|a, b| a.atan2(b).to_degrees().rem_euclid(360.0)),
-    ),
-    ("bitshift", Operator::Binary(shift)),
-    ("div", Operator::Binary(|a, b| a / b)),
-    ("exp", Operator::Binary(f64::powf)),
-    (
-        "idiv",
-        Operator::Binary(|a, b| (a.trunc() / b.trunc()).trunc()),
-    ),
-    ("mod", Operator::Binary(|a, b| a.trunc() % b.trunc())),
-    ("mul", Operator::Binary(|a, b| a * b)),
-    ("sub", Operator::Binary(|a, b| a - b)),
-    ("ge", Operator::Compare(|a, b| a >= b)),
-    ("gt", Operator::Compare(|a, b| a > b)),
-    ("le", Operator::Compare(|a, b| a <= b)),
-    ("lt", Operator::Compare(|a, b| a < b)),
-    ("eq", Operator::Equal),
-    ("ne", Operator::NotEqual),
-    ("and", Operator::Logic(|a, b| a & b, |a, b| a & b)),
-    ("or", Operator::Logic(|a, b| a | b, |a, b| a | b)),
-    ("xor", Operator::Logic(|a, b| a ^ b, |a, b| a ^ b)),
-    ("not", Operator::Not),
-    ("dup", Operator::Dup),
-    ("exch", Operator::Exch),
-    ("pop", Operator::Pop),
-    ("copy", Operator::Copy),
-    ("index", Operator::Index),
-    ("roll", Operator::Roll),
-];
+#[derive(Clone, Copy)]
+enum Unary {
+    Abs,
+    Ceiling,
+    Cos,
+    Cvr,
+    Floor,
+    Ln,
+    Log,
+    Neg,
+    Round,
+    Sin,
+    Sqrt,
+    Truncate,
+}
+
+#[derive(Clone, Copy)]
+enum Binary {
+    Add,
+    Atan,
+    Bitshift,
+    Div,
+    Exp,
+    Idiv,
+    Mod,
+    Mul,
+    Sub,
+}
+
+#[derive(Clone, Copy)]
+enum Compare {
+    Ge,
+    Gt,
+    Le,
+    Lt,
+}
+
+#[derive(Clone, Copy)]
+enum Logic {
+    And,
+    Or,
+    Xor,
+}
+
+impl Logic {
+    fn bits(self, a: i64, b: i64) -> i64 {
+        match self {
+            Self::And => a & b,
+            Self::Or => a | b,
+            Self::Xor => a ^ b,
+        }
+    }
+}
+
+fn operator(word: &str) -> Option<Operator> {
+    Some(weavon_ast::match_name! { word,
+        "abs" => Operator::Unary(Unary::Abs),
+        "ceiling" => Operator::Unary(Unary::Ceiling),
+        "cos" => Operator::Unary(Unary::Cos),
+        "cvr" => Operator::Unary(Unary::Cvr),
+        "floor" => Operator::Unary(Unary::Floor),
+        "ln" => Operator::Unary(Unary::Ln),
+        "log" => Operator::Unary(Unary::Log),
+        "neg" => Operator::Unary(Unary::Neg),
+        "round" => Operator::Unary(Unary::Round),
+        "sin" => Operator::Unary(Unary::Sin),
+        "sqrt" => Operator::Unary(Unary::Sqrt),
+        "cvi" | "truncate" => Operator::Unary(Unary::Truncate),
+        "add" => Operator::Binary(Binary::Add),
+        "atan" => Operator::Binary(Binary::Atan),
+        "bitshift" => Operator::Binary(Binary::Bitshift),
+        "div" => Operator::Binary(Binary::Div),
+        "exp" => Operator::Binary(Binary::Exp),
+        "idiv" => Operator::Binary(Binary::Idiv),
+        "mod" => Operator::Binary(Binary::Mod),
+        "mul" => Operator::Binary(Binary::Mul),
+        "sub" => Operator::Binary(Binary::Sub),
+        "ge" => Operator::Compare(Compare::Ge),
+        "gt" => Operator::Compare(Compare::Gt),
+        "le" => Operator::Compare(Compare::Le),
+        "lt" => Operator::Compare(Compare::Lt),
+        "eq" => Operator::Equal,
+        "ne" => Operator::NotEqual,
+        "and" => Operator::Logic(Logic::And),
+        "or" => Operator::Logic(Logic::Or),
+        "xor" => Operator::Logic(Logic::Xor),
+        "not" => Operator::Not,
+        "dup" => Operator::Dup,
+        "exch" => Operator::Exch,
+        "pop" => Operator::Pop,
+        "copy" => Operator::Copy,
+        "index" => Operator::Index,
+        "roll" => Operator::Roll,
+        _ => return None,
+    })
+}
 
 fn shift(a: f64, b: f64) -> f64 {
     let (a, bits) = (a as i64, (b as i64).unsigned_abs().min(63) as u32);
@@ -433,8 +483,8 @@ fn procedure<'a>(
                 out.push(match word {
                     "true" => Instruction::Push(Value::Bool(true)),
                     "false" => Instruction::Push(Value::Bool(false)),
-                    _ => match OPERATORS.iter().find(|(name, _)| *name == word) {
-                        Some(&(_, operator)) => Instruction::Apply(operator),
+                    _ => match operator(word) {
+                        Some(operator) => Instruction::Apply(operator),
                         None => {
                             let number = word.parse::<f64>().ok().filter(|n| n.is_finite())?;
                             Instruction::Push(Value::Number(number))
@@ -489,21 +539,56 @@ fn apply(operator: Operator, stack: &mut Vec<Value>, steps_left: &mut usize) -> 
             .map(|n| n as usize)
     };
     let value = match operator {
-        Operator::Unary(f) => Value::Number(f(number(stack.pop()?)?)),
-        Operator::Binary(f) => {
-            let b = number(stack.pop()?)?;
-            Value::Number(f(number(stack.pop()?)?, b))
+        Operator::Unary(op) => {
+            let x = number(stack.pop()?)?;
+            Value::Number(match op {
+                Unary::Abs => f64::abs(x),
+                Unary::Ceiling => f64::ceil(x),
+                Unary::Cos => x.to_radians().cos(),
+                Unary::Cvr => x,
+                Unary::Floor => f64::floor(x),
+                Unary::Ln => f64::ln(x),
+                Unary::Log => f64::log10(x),
+                Unary::Neg => -x,
+                Unary::Round => (x + 0.5).floor(),
+                Unary::Sin => x.to_radians().sin(),
+                Unary::Sqrt => f64::sqrt(x),
+                Unary::Truncate => f64::trunc(x),
+            })
         }
-        Operator::Compare(f) => {
+        Operator::Binary(op) => {
             let b = number(stack.pop()?)?;
-            Value::Bool(f(number(stack.pop()?)?, b))
+            let a = number(stack.pop()?)?;
+            Value::Number(match op {
+                Binary::Add => a + b,
+                Binary::Atan => a.atan2(b).to_degrees().rem_euclid(360.0),
+                Binary::Bitshift => shift(a, b),
+                Binary::Div => a / b,
+                Binary::Exp => f64::powf(a, b),
+                Binary::Idiv => (a.trunc() / b.trunc()).trunc(),
+                Binary::Mod => a.trunc() % b.trunc(),
+                Binary::Mul => a * b,
+                Binary::Sub => a - b,
+            })
+        }
+        Operator::Compare(op) => {
+            let b = number(stack.pop()?)?;
+            let a = number(stack.pop()?)?;
+            Value::Bool(match op {
+                Compare::Ge => a >= b,
+                Compare::Gt => a > b,
+                Compare::Le => a <= b,
+                Compare::Lt => a < b,
+            })
         }
         Operator::Equal => Value::Bool(stack.pop()? == stack.pop()?),
         Operator::NotEqual => Value::Bool(stack.pop()? != stack.pop()?),
-        Operator::Logic(on_bools, on_bits) => match (stack.pop()?, stack.pop()?) {
-            (Value::Bool(b), Value::Bool(a)) => Value::Bool(on_bools(a, b)),
+        Operator::Logic(op) => match (stack.pop()?, stack.pop()?) {
+            (Value::Bool(b), Value::Bool(a)) => {
+                Value::Bool(op.bits(i64::from(a), i64::from(b)) != 0)
+            }
             (Value::Number(b), Value::Number(a)) => {
-                Value::Number(on_bits(a as i64, b as i64) as f64)
+                Value::Number(op.bits(a as i64, b as i64) as f64)
             }
             _ => return None,
         },

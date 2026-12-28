@@ -13,11 +13,13 @@ use std::ptr;
 
 use weavon_c::{
     WEAVON_ERR_CANCELLED, WEAVON_ERR_CONVERT, WEAVON_ERR_INVALID_ARG, WEAVON_ERR_TIMEOUT,
-    WEAVON_ERR_UTF8, WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
+    WEAVON_ERR_UTF8, WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_COMPAT_PANDOC_3_14,
+    WEAVON_MODE_COMPAT_PANDOC_3_15, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
     weavon_cancel_token_cancel, weavon_cancel_token_free, weavon_cancel_token_is_cancelled,
     weavon_cancel_token_new, weavon_chunk, weavon_convert, weavon_convert_ex,
-    weavon_convert_options_default, weavon_convert_with_options, weavon_diff, weavon_lint,
-    weavon_list_input_formats, weavon_list_output_formats, weavon_result_free, weavon_version,
+    weavon_convert_options_default, weavon_convert_with_options, weavon_convert_with_reference_doc,
+    weavon_diff, weavon_lint, weavon_list_input_formats, weavon_list_output_formats,
+    weavon_result_free, weavon_version,
 };
 
 /// The parts of a result, copied before the result is released.
@@ -106,15 +108,15 @@ fn callouts_are_asides_in_native_mode_and_divs_in_compat_mode() {
     let input = b"::: {.callout kind=warning}\nCareful.\n:::\n";
     let native = convert(input, Some("markdown"), "html", WEAVON_MODE_NATIVE).text();
     assert!(native.contains("<aside"), "{native}");
-    let compat = convert(
-        input,
-        Some("markdown"),
-        "html",
+    for mode in [
+        WEAVON_MODE_COMPAT_PANDOC_3_15,
+        WEAVON_MODE_COMPAT_PANDOC_3_14,
         WEAVON_MODE_COMPAT_PANDOC_3_13,
-    )
-    .text();
-    assert!(compat.contains("<div class=\"callout\""), "{compat}");
-    assert!(!compat.contains("<aside"), "{compat}");
+    ] {
+        let compat = convert(input, Some("markdown"), "html", mode).text();
+        assert!(compat.contains("<div class=\"callout\""), "{compat}");
+        assert!(!compat.contains("<aside"), "{compat}");
+    }
 }
 
 #[test]
@@ -589,7 +591,7 @@ fn list_input_formats_matches_registry_per_mode() {
     assert!(!compat.contains(&"pdf"));
     for name in &compat {
         assert!(
-            weavon::formats::reader_with_mode(name, weavon::CompatMode::Pandoc3_14).is_some(),
+            weavon::formats::reader_with_mode(name, weavon::CompatMode::Pandoc).is_some(),
             "missing compat reader for {name}"
         );
     }
@@ -621,7 +623,7 @@ fn list_output_formats_matches_registry_per_mode() {
     let compat_text = take(weavon_list_output_formats(WEAVON_MODE_COMPAT_PANDOC_3_13)).text();
     assert!(compat_text.ends_with('\n'));
     let compat: Vec<&str> = compat_text.lines().collect();
-    // 77 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> CLI output formats minus "pdf" (C ABI sandbox has no external PDF engine).
+    // 77 <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> CLI output formats minus "pdf" (C ABI sandbox has no external PDF engine).
     assert_eq!(compat.len(), 76, "{compat:?}");
     assert!(compat.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(compat.contains(&"html"));
@@ -631,7 +633,7 @@ fn list_output_formats_matches_registry_per_mode() {
     assert!(!compat.contains(&"llm-markdown"));
     for name in &compat {
         assert!(
-            weavon::formats::writer_with_mode(name, weavon::CompatMode::Pandoc3_14).is_some(),
+            weavon::formats::writer_with_mode(name, weavon::CompatMode::Pandoc).is_some(),
             "missing compat writer for {name}"
         );
     }
@@ -898,6 +900,52 @@ fn convert_ex_validates_struct_size_bounds() {
     }
 }
 
+#[test]
+#[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
+fn convert_options_with_a_non_zero_reserved_byte_are_an_invalid_argument() {
+    let input = b"# Title\n";
+    let (from, to) = (c("markdown"), c("html"));
+    for index in 0..6 {
+        let mut opts = weavon_convert_options_default();
+        opts._reserved[index] = 1;
+        // SAFETY: the input and the strings stay alive for each call, and
+        // `opts` is a full `WeavonConvertOptions`.
+        let calls = unsafe {
+            [
+                weavon_convert_ex(
+                    input.as_ptr(),
+                    input.len(),
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    &opts,
+                ),
+                weavon_convert_with_reference_doc(
+                    input.as_ptr(),
+                    input.len(),
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    &opts,
+                    ptr::null(),
+                    0,
+                ),
+            ]
+        };
+        for taken in calls.map(take) {
+            assert_eq!(
+                taken.status, WEAVON_ERR_INVALID_ARG,
+                "_reserved[{index}] = 1: {taken:?}"
+            );
+            assert!(
+                taken
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("_reserved")),
+                "{taken:?}"
+            );
+        }
+    }
+}
+
 /// Returns the folder of the build output, for example `target/debug`.
 fn build_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -922,6 +970,7 @@ int main(void) {
     WeavonResult result;
     WeavonCancelToken *token;
     WeavonConvertOptions opts;
+    WeavonDocumentOptions doc;
     memset(&zeroed, 0, sizeof zeroed);
     weavon_result_free(&zeroed);
     weavon_result_free(NULL);
@@ -972,6 +1021,22 @@ int main(void) {
         return 10;
     }
     weavon_result_free(&result);
+    opts = weavon_convert_options_default();
+    opts._reserved[0] = 1;
+    result = weavon_convert_ex((const uint8_t *)input, sizeof input - 1,
+                               "markdown", "html", &opts);
+    if (result.status != WEAVON_ERR_INVALID_ARG || result.data != NULL || result.error == NULL) {
+        return 13;
+    }
+    weavon_result_free(&result);
+    result = weavon_convert((const uint8_t *)input, sizeof input - 1, "markdown", "html",
+                            WEAVON_MODE_COMPAT_PANDOC_3_15);
+    if (result.status != WEAVON_OK || result.error != NULL ||
+        strstr((const char *)result.data, "<h1") == NULL) {
+        weavon_result_free(&result);
+        return 14;
+    }
+    weavon_result_free(&result);
     result = weavon_convert((const uint8_t *)input, sizeof input - 1, "markdown", "html",
                             WEAVON_MODE_NATIVE);
     if (result.status != WEAVON_OK || result.error != NULL ||
@@ -988,6 +1053,21 @@ int main(void) {
     result = weavon_convert(NULL, 3, NULL, "html", WEAVON_MODE_NATIVE);
     if (result.status != WEAVON_ERR_INVALID_ARG || result.data != NULL || result.error == NULL) {
         return 3;
+    }
+    weavon_result_free(&result);
+    doc = weavon_document_options_default();
+    doc.from = "markdown";
+    doc.source = "a.md";
+    result = weavon_inspect((const uint8_t *)input, sizeof input - 1, &doc);
+    if (result.status != WEAVON_OK ||
+        strstr((const char *)result.data, "\"address\":\"a.md#b1\"") == NULL) {
+        return 11;
+    }
+    weavon_result_free(&result);
+    result = weavon_extract((const uint8_t *)input, sizeof input - 1, "b1", 4000, 0, &doc);
+    if (result.status != WEAVON_OK ||
+        strstr((const char *)result.data, "\"address\":\"a.md#b1\"") == NULL) {
+        return 12;
     }
     weavon_result_free(&result);
     printf("ok %s\n", weavon_version());

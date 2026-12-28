@@ -16,6 +16,8 @@ pub struct FaceData {
     idx: FaceIndex,
     family_name: Option<String>,
     postscript_name: Option<String>,
+    #[cfg(feature = "shaper-harfrust")]
+    shaper: OnceLock<Option<harfrust::Font>>,
 }
 
 enum FontBytes {
@@ -108,6 +110,8 @@ impl FaceData {
             idx,
             family_name,
             postscript_name,
+            #[cfg(feature = "shaper-harfrust")]
+            shaper: OnceLock::new(),
         })
     }
 
@@ -117,6 +121,24 @@ impl FaceData {
             data: self.bytes(),
             idx: self.idx,
         }
+    }
+
+    #[cfg(feature = "shaper-harfrust")]
+    pub(crate) fn shaper(&self) -> Result<&harfrust::Font, FontError> {
+        if self.shaper.get().is_none() {
+            crate::shape_harfrust::check_subtables(&self.face())?;
+        }
+        let index = u32::try_from(self.idx.face_index).unwrap_or(u32::MAX);
+        self.shaper
+            .get_or_init(|| {
+                let bytes: Arc<Vec<u8>> = Arc::clone(self.shared_bytes());
+                harfrust::Font::new(bytes as Arc<dyn AsRef<[u8]> + Send + Sync>, index)
+            })
+            .as_ref()
+            .ok_or(FontError::BadTable {
+                tag: crate::face::tag::SFNT,
+                reason: "the shaper cannot read the table directory",
+            })
     }
 
     /// Returns the bytes of the font file. For a face of a collection, these

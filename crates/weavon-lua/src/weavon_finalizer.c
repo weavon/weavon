@@ -18,6 +18,13 @@ int weavon_refuse_finalizers (lua_State *L) {
 }
 
 
+int weavon_is_full_mode (lua_State *L) {
+  int type = lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_finalizer_key);
+  lua_pop(L, 1);
+  return type != LUA_TTABLE;
+}
+
+
 static int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt) {
   TValue key;
   const TValue *rule;
@@ -35,7 +42,7 @@ static int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt) {
 }
 
 
-static int weavon_finalizer_message (lua_State *L, int mt) {
+int weavon_finalizer_message (lua_State *L, int mt) {
   int refused;
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_finalizer_key) != LUA_TTABLE) {
     lua_pop(L, 1);
@@ -85,8 +92,8 @@ int weavon_call_without_gc (lua_State *L, void (*f) (lua_State *L, void *ud),
 
 /*
 ** Runs the first steps of 'luaC_freeallobjects' in lgc.c, but only for
-** tables. In mlua, the '__gc' of a userdata drops its Rust value, and a
-** clone of 'mlua::Lua' keeps the state open after this call. So userdata
+** tables. The '__gc' of a userdata drops its Rust value, and a clone of
+** 'mlua::Lua' keeps the state open after this call. So userdata
 ** wait for 'lua_close'. With GCSTPCLS set, Lua gives no object a new
 ** finalizer. The collector first ends its cycle, because a sweep pointer
 ** can point into 'finobj'.
@@ -115,4 +122,39 @@ void weavon_close_finalizers (lua_State *L) {
   callallpendingfinalizers(L);
   g->gcstp = gcstp;
   luaC_changemode(L, kind);
+}
+
+
+static GCObject *weavon_find_clibs (global_State *g) {
+  static const char key[] = "_CLIBS";
+  size_t len = sizeof(key) - 1;
+  stringtable *tb = &g->strt;
+  unsigned int h;
+  TString *ts;
+  if (!ttistable(&g->l_registry) || tb->size <= 0)
+    return NULL;
+  h = luaS_hash(key, len, g->seed);
+  for (ts = tb->hash[lmod(h, tb->size)]; ts != NULL; ts = ts->u.hnext) {
+    if (ts->shrlen == len && memcmp(getshrstr(ts), key, len) == 0) {
+      const TValue *v = luaH_getshortstr(hvalue(&g->l_registry), ts);
+      return ttistable(v) ? gcvalue(v) : NULL;
+    }
+  }
+  return NULL;
+}
+
+
+int weavon_has_table_finalizers (lua_State *L) {
+  global_State *g = G(L);
+  GCObject *clibs = weavon_find_clibs(g);
+  GCObject *o;
+  for (o = g->finobj; o != NULL; o = o->next) {
+    if (o->tt == LUA_VTABLE && o != clibs)
+      return 1;
+  }
+  for (o = g->tobefnz; o != NULL; o = o->next) {
+    if (o->tt == LUA_VTABLE && o != clibs)
+      return 1;
+  }
+  return 0;
 }

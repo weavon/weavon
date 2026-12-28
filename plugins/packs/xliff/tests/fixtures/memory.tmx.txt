@@ -1,0 +1,17 @@
+term: Source language
+: plain: en
+term: Tool
+: plain: Editor 3
+term: Data type
+: plain: html
+term: Segment type
+: plain: sentence
+term: Date
+: plain: 20260504T100000Z
+term: Units
+: plain: 2
+term: Notes
+: plain: The memory of the shop.<br>[b:project] Shop
+th: ID | en | de | fr | Notes
+td: `1` | Welcome to the `<b>`shop`</b>`. | Willkommen im `<b>`Laden`</b>`. |  | Seen on the first page.<br>[b:domain] sales
+td:  | Two items`{2}` | Zwei Artikel | Deux articles | [b:state] draft

@@ -5,10 +5,12 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
+use crate::channel::{self, Receiver, RecvTimeoutError};
 use weavon::memory::{ALLOCATION_FAILURE, MEMORY_EXIT_CODE, MemoryLimit, STOP_MARK};
 
 /// The first argument of a child process.
@@ -67,10 +69,23 @@ const REPLY_HEAD: usize = 3 * size_of::<u64>();
 /// An unknown kind, no channel, a bad frame, or a read or write error of the
 /// channel.
 pub fn serve_child(kind: &str, guard: &dyn Guard) -> io::Result<()> {
+    serve_child_with_scan(kind, guard, crate::mcp::scan_injection)
+}
+
+/// Runs a child as in [`serve_child`]. An MCP child uses `scan` to check for prompt injection.
+///
+/// # Errors
+///
+/// The same errors as [`serve_child`].
+pub fn serve_child_with_scan(
+    kind: &str,
+    guard: &dyn Guard,
+    scan: crate::mcp::InjectionScan,
+) -> io::Result<()> {
     serve(
         &mut |settings| -> io::Result<Box<dyn Job>> {
             match kind {
-                "mcp" => Ok(Box::new(crate::mcp::ChildJob::new(settings)?)),
+                "mcp" => Ok(Box::new(crate::mcp::ChildJob::new(settings, scan)?)),
                 "http" => Ok(Box::new(crate::pool::HttpJob::new(settings)?)),
                 _ => Err(invalid("unknown worker kind")),
             }
@@ -136,7 +151,10 @@ fn connect() -> io::Result<TcpStream> {
 
 fn new_key() -> String {
     let state = RandomState::new();
-    format!("{:016x}{:016x}", state.hash_one(1_u8), state.hash_one(2_u8))
+    let mut out = String::with_capacity(32);
+    weavon_data::push_hex(&mut out, state.hash_one(1_u8), 16, false);
+    weavon_data::push_hex(&mut out, state.hash_one(2_u8), 16, false);
+    out
 }
 
 fn accept(
@@ -156,10 +174,11 @@ fn accept(
                 if channel.read_exact(&mut sent).is_ok() && sent == key.as_bytes() {
                     let version = read_version(&mut channel)?;
                     if version != VERSION.as_bytes() {
-                        return Err(io::Error::other(format!(
-                            "{} is {}, not {VERSION}",
-                            program.display(),
-                            String::from_utf8_lossy(&version)
+                        return Err(io::Error::other(say!(
+                            "{} is {}, not {}",
+                            &program.display().to_string(),
+                            &String::from_utf8_lossy(&version),
+                            VERSION,
                         )));
                     }
                     channel.set_read_timeout(None)?;
@@ -169,8 +188,9 @@ fn accept(
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if let Some(status) = process.try_wait()? {
-                    return Err(io::Error::other(format!(
-                        "the conversion process ended before it connected: {status}"
+                    return Err(io::Error::other(weavon_ast::join_text!(
+                        "the conversion process ended before it connected: ",
+                        status
                     )));
                 }
                 if Instant::now() >= deadline {
@@ -189,7 +209,7 @@ fn read_version(channel: &mut TcpStream) -> io::Result<Vec<u8>> {
     let length = usize::try_from(u64::from_le_bytes(length))
         .ok()
         .filter(|length| *length <= MAX_VERSION)
-        .ok_or_else(|| invalid("the version of the conversion process is too long"))?;
+        .ok_or_else(|| invalid(cold!("the version of the conversion process is too long")))?;
     let mut version = vec![0_u8; length];
     channel.read_exact(&mut version)?;
     Ok(version)
@@ -231,11 +251,13 @@ const STOP_POLL: Duration = Duration::from_millis(50);
 const EXIT_TIME: Duration = Duration::from_secs(1);
 const EXIT_POLL: Duration = Duration::from_millis(5);
 
+type TailTask = (JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
+
 pub(crate) struct Child {
     process: process::Child,
     channel: Option<BufWriter<TcpStream>>,
     replies: Option<Receiver<io::Result<Option<Vec<u8>>>>>,
-    tail: Option<JoinHandle<Vec<u8>>>,
+    tail: Option<TailTask>,
     job: u64,
 }
 
@@ -252,7 +274,7 @@ impl Child {
         let port = listener.local_addr()?.port();
         let mut process = Command::new(program)
             .args([WORKER_ARGUMENT, kind, &limit.bytes().to_string()])
-            .env(CHANNEL_VARIABLE, format!("{port} {key}"))
+            .env(CHANNEL_VARIABLE, weavon_ast::join_text!(port, " ", key))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -266,22 +288,27 @@ impl Child {
             job: 0,
         };
         let stderr =
-            stderr.ok_or_else(|| io::Error::other("the conversion process has no pipe"))?;
-        child.tail = Some(
-            thread::Builder::new()
-                .name("weavon-child-stderr".into())
-                .stack_size(64 << 10)
-                .spawn(move || read_tail(stderr))?,
-        );
+            stderr.ok_or_else(|| io::Error::other(cold!("the conversion process has no pipe")))?;
+        let tail_buf = Arc::new(Mutex::new(Vec::new()));
+        let tail_out = Arc::clone(&tail_buf);
+        let tail_handle = crate::spawn_boxed(
+            Some("weavon-child-stderr".into()),
+            Some(64 << 10),
+            Box::new(move || {
+                let bytes = read_tail(stderr);
+                *tail_out.lock().unwrap_or_else(|e| e.into_inner()) = bytes;
+            }),
+        )?;
+        child.tail = Some((tail_handle, tail_buf));
         let channel = accept(&listener, &key, program, &mut child.process)?;
         drop(listener);
         let mut reader = BufReader::new(channel.try_clone()?);
         let max_frame = max_payload.saturating_add(REPLY_HEAD as u64);
-        let (sender, replies) = mpsc::channel();
-        thread::Builder::new()
-            .name("weavon-child-reply".into())
-            .stack_size(64 << 10)
-            .spawn(move || {
+        let (sender, replies) = channel::bounded(2);
+        crate::spawn_boxed(
+            Some("weavon-child-reply".into()),
+            Some(64 << 10),
+            Box::new(move || {
                 loop {
                     let frame = read_frame(&mut reader, max_frame);
                     let end = !matches!(frame, Ok(Some(_)));
@@ -289,7 +316,8 @@ impl Child {
                         break;
                     }
                 }
-            })?;
+            }),
+        )?;
         child.replies = Some(replies);
         child.channel = Some(BufWriter::new(channel));
         child.write(&[settings])?;
@@ -332,8 +360,9 @@ impl Child {
             match replies.recv_timeout(wait) {
                 Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidData => {
                     let _ = self.end(Duration::ZERO);
-                    return Outcome::Failed(format!(
-                        "the conversion process sent a bad reply: {error}"
+                    return Outcome::Failed(weavon_ast::join_text!(
+                        "the conversion process sent a bad reply: ",
+                        error
                     ));
                 }
                 Ok(frame) => break frame.ok().flatten(),
@@ -380,7 +409,10 @@ impl Child {
         let stderr = self
             .tail
             .take()
-            .and_then(|tail| tail.join().ok())
+            .map(|(handle, buf)| {
+                let _ = handle.join();
+                std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()))
+            })
             .unwrap_or_default();
         (status, stderr)
     }
@@ -409,7 +441,10 @@ pub(crate) fn run_once(
     }
     match Child::start(program, limit, kind, settings, max_payload) {
         Ok(mut child) => child.run(job, deadline, &|| false),
-        Err(error) => Outcome::Failed(format!("the conversion process did not start: {error}")),
+        Err(error) => Outcome::Failed(weavon_ast::join_text!(
+            "the conversion process did not start: ",
+            error
+        )),
     }
 }
 
@@ -457,12 +492,12 @@ fn failure(status: io::Result<ExitStatus>, stderr: &[u8]) -> String {
     let end = match status {
         Ok(status) => status.code().map_or_else(
             || "the conversion process stopped".to_owned(),
-            |code| format!("the conversion process ended with code {code}"),
+            |code| weavon_ast::join_text!("the conversion process ended with code ", code),
         ),
-        Err(error) => format!("the conversion process did not end: {error}"),
+        Err(error) => weavon_ast::join_text!("the conversion process did not end: ", error),
     };
     match last_line {
-        Some(line) => format!("{end}: {line}"),
+        Some(line) => weavon_ast::join_text!(end, ": ", line),
         None => end,
     }
 }
@@ -474,7 +509,7 @@ fn read_tail(mut stream: impl Read) -> Vec<u8> {
         if read == 0 {
             break;
         }
-        tail.extend_from_slice(&buffer[..read]);
+        tail.extend_from_slice(buffer.at(..read));
         if tail.len() > 2 * STDERR_TAIL {
             tail.drain(..tail.len() - STDERR_TAIL);
         }

@@ -78,8 +78,12 @@ fn secret_pdf() -> Vec<u8> {
 }
 
 pub(crate) fn secret_target() -> RedactTarget {
+    text_target(SECRET)
+}
+
+pub(crate) fn text_target(text: &str) -> RedactTarget {
     RedactTarget::Text {
-        text: SECRET.to_owned(),
+        text: text.to_owned(),
         ignore_case: true,
     }
 }
@@ -103,8 +107,9 @@ pub(crate) fn redacted(
     (out, stats)
 }
 
-pub(crate) fn report(bytes: &[u8], patterns: &[&str]) -> RedactionReport {
-    verify_redaction(&SliceSource(bytes), patterns, no_repair()).unwrap()
+pub(crate) fn report(bytes: &[u8], texts: &[&str]) -> RedactionReport {
+    let targets: Vec<RedactTarget> = texts.iter().map(|text| text_target(text)).collect();
+    verify_redaction(&SliceSource(bytes), &targets, no_repair()).unwrap()
 }
 
 pub(crate) fn places(report: &RedactionReport) -> Vec<LeakPlace> {
@@ -603,7 +608,12 @@ fn a_redaction_refuses_a_target_that_is_not_valid() {
         );
         assert!(out.is_empty());
     }
-    let error = verify_redaction(&SliceSource(base.as_slice()), &[" "], no_repair()).unwrap_err();
+    let error = verify_redaction(
+        &SliceSource(base.as_slice()),
+        &[text_target(" ")],
+        no_repair(),
+    )
+    .unwrap_err();
     assert!(matches!(error, CosError::Invalid(_)), "{error:?}");
 }
 
@@ -628,7 +638,7 @@ fn a_cancel_stops_a_redaction_and_a_check() {
     .unwrap_err();
     assert!(matches!(error, CosError::Cancelled), "{error:?}");
     assert!(out.is_empty());
-    let error = verify_redaction(&source, &[SECRET], limits).unwrap_err();
+    let error = verify_redaction(&source, &[secret_target()], limits).unwrap_err();
     assert!(matches!(error, CosError::Cancelled), "{error:?}");
 }
 
@@ -704,4 +714,106 @@ fn replacement_text_of_marked_content_fails_the_check_and_leaves_with_its_glyphs
         "{}",
         String::from_utf8_lossy(&content)
     );
+}
+
+#[test]
+fn removed_glyphs_leave_one_total_advance_and_no_width_of_each_glyph() {
+    let base =
+        one_page(b"BT /F1 12 Tf 72 700 Td [(Patient: Jo) 20 (hn Sm) -5 (ith, born 1970)] TJ ET");
+    let (out, _) = redacted(&base, &[secret_target()], &RedactOptions::default());
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let content = page_content(&doc);
+    // Helvetica widths of "John Smith" sum to 5002. The kerning 20 and -5 adds 15.
+    assert!(
+        contains(&content, b"[(Patient: ) -4987 (, born 1970)] TJ"),
+        "{}",
+        String::from_utf8_lossy(&content)
+    );
+}
+
+#[test]
+fn a_font_program_that_holds_the_term_stays_unchanged_and_fails_the_check() {
+    let term = "\u{65E5}\u{672C}\u{8A9E}";
+    let wide: Vec<u8> = term.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let mut glyphs = b"\x00\x01\x00\x00 glyph data ".to_vec();
+    glyphs.extend(&wide);
+    let mut notes = b"notes ".to_vec();
+    notes.extend(&wide);
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Notes 9 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td <0102> Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Kanji /FirstChar 1 \
+             /LastChar 2 /Widths [1000 1000] /FontDescriptor 6 0 R>>",
+        )
+        .object(
+            6,
+            "<</Type /FontDescriptor /FontName /ABCDEF+Kanji /Flags 4 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 /FontFile2 7 0 R>>",
+        )
+        .stream(
+            7,
+            &format!("/Filter /FlateDecode /Length1 {}", glyphs.len()),
+            &zlib(&glyphs),
+        )
+        .stream(9, "/Filter /FlateDecode", &zlib(&notes));
+    pdf.xref_table("/Root 1 0 R");
+    let base = pdf.bytes;
+
+    let (out, stats) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+    assert_eq!((stats.streams, stats.unchecked), (1, 1), "{stats:?}");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let follow = |dict: &weavon_cos::Dict, key: &[u8]| doc.resolve(dict.get(key).unwrap()).unwrap();
+    let decoded = |dict: &weavon_cos::Dict, key: &[u8]| {
+        doc.decode_stream(follow(dict, key).as_stream().unwrap())
+            .unwrap()
+    };
+    let page = &doc.pages().unwrap()[0];
+    let fonts = follow(&page.dict, b"Resources").dict().unwrap().clone();
+    let fonts = follow(&fonts, b"Font").dict().unwrap().clone();
+    let font = follow(&fonts, b"F1").dict().unwrap().clone();
+    let descriptor = follow(&font, b"FontDescriptor").dict().unwrap().clone();
+    assert_eq!(
+        decoded(&descriptor, b"FontFile2"),
+        glyphs,
+        "the font program changed"
+    );
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    assert!(decoded(catalog.dict().unwrap(), b"Notes").is_empty());
+    let found = report(&out, &[term]);
+    assert!(!found.clean, "{found:?}");
+    let leaks: Vec<LeakPlace> = places(&found)
+        .into_iter()
+        .filter(|place| !matches!(place, LeakPlace::Bytes { .. }))
+        .collect();
+    let r = descriptor
+        .get(b"FontFile2")
+        .and_then(Object::as_reference)
+        .unwrap();
+    assert_eq!(leaks, [LeakPlace::Stream(r)], "{found:?}");
+}
+
+pub(crate) fn page_content(doc: &CosDoc<'_>) -> Vec<u8> {
+    let page = &doc.pages().unwrap()[0];
+    let Some(Object::Array(parts)) = page.dict.get(b"Contents") else {
+        return crate::common::contents(doc, page);
+    };
+    let mut content = Vec::new();
+    for part in parts {
+        let found = doc.resolve(part).unwrap();
+        content.extend(doc.decode_stream(found.as_stream().unwrap()).unwrap());
+        content.push(b'\n');
+    }
+    content
 }

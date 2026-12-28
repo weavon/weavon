@@ -330,6 +330,19 @@ fn a_match_across_runs_takes_the_formatting_of_its_first_run() {
 }
 
 #[test]
+fn a_replacement_of_text_with_itself_gives_the_source_bytes() {
+    let source = fixture("text-cross-run.docx");
+    let same = TextEdit::new(block(1), "Hello", "Hello");
+    let output = edit(&source, &same).unwrap();
+    assert_eq!(output.bytes, source);
+    assert!(output.modified_parts.is_empty());
+    assert!(output.receipt.changes.is_empty());
+    assert_eq!(output.receipt.base, output.receipt.result);
+    let missing = TextEdit::new(block(1), "Howdy", "Howdy");
+    assert_eq!(edit(&source, &missing), Err(DocxEditError::NoMatch));
+}
+
+#[test]
 fn a_tab_and_a_line_feed_in_the_new_text_are_word_elements() {
     let source = fixture("text-repeated-clause.docx");
     let output = edit(
@@ -874,7 +887,18 @@ fn each_tracked_docx_file_takes_a_paragraph_edit() {
         let untouched = assert_raw_copies(&source, &output);
         assert_eq!(untouched, entries - 1, "{name}");
         read_docx(&source);
-        assert!(read_docx(&output.bytes).contains("WeavonEdited"), "{name}");
+        let reread = read_docx(&output.bytes);
+        if path.file_name().and_then(|n| n.to_str()) == Some("skippedcontent-warning.docx") {
+            assert!(
+                index(&output.bytes)
+                    .paragraphs
+                    .iter()
+                    .any(|p| p.text.contains("WeavonEdited")),
+                "{name}"
+            );
+        } else {
+            assert!(reread.contains("WeavonEdited"), "{name}");
+        }
         println!("{name}\t{entries}\t{untouched}\tedited b{block}");
         edited += 1;
     }

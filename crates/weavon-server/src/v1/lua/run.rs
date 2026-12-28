@@ -4,6 +4,7 @@ use weavon::formats::{self, writer_with_mode};
 use weavon::include::{IncludeOptions, expand_includes};
 use weavon::pipeline::PipelineOptions;
 use weavon_ast::{Pandoc, drop_deep};
+use weavon_core::shared::IntoText as _;
 use weavon_core::{
     CompatMode, Context, Error, Extension, FormatId, Output, Reader, Source, Sources, sniff_format,
 };
@@ -38,21 +39,21 @@ pub(in crate::v1) fn apply(
     result.map_err(|error| {
         let message = match error {
             Error::Filter { message, .. } if message.contains(INSTRUCTION_LIMIT_MESSAGE) => {
-                "The Lua filter reached the instruction limit."
+                cold!("The Lua filter reached the instruction limit.")
             }
             Error::Filter { message, .. } if message.contains("not enough memory") => {
-                "The Lua filter reached the memory limit."
+                cold!("The Lua filter reached the memory limit.")
             }
             Error::Filter { message, .. }
                 if message.contains(AST_NODE_LIMIT_MESSAGE)
                     || message.contains(AST_BYTE_LIMIT_MESSAGE) =>
             {
-                "The Lua filter exceeded the document tree limit."
+                cold!("The Lua filter exceeded the document tree limit.")
             }
             Error::Filter { message, .. } if message.contains(PATTERN_LIMIT_MESSAGE) => {
-                "The Lua filter exceeded the string pattern limit."
+                cold!("The Lua filter exceeded the string pattern limit.")
             }
-            _ => "The Lua filter failed.",
+            _ => cold!("The Lua filter failed."),
         };
         Failure::bad(message)
     })
@@ -115,7 +116,7 @@ pub(in crate::v1) fn convert(
     {
         drop_deep(document);
         let sources = Sources(vec![Source {
-            name: "input".into(),
+            name: "input".into_text(),
             text: text.into(),
         }]);
         document = reader

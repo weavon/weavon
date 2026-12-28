@@ -161,7 +161,7 @@ fn windows_line_ends_become_unix_line_ends() {
 }
 
 /// Regression: these valid inputs failed with `E_FMT_AST_MISMATCH`, because
-/// the Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read back to the same tree.
+/// the Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not read back to the same tree.
 #[test]
 fn common_inputs_that_the_pandoc_writer_cannot_round_trip() {
     for (source, expected) in [
@@ -350,8 +350,10 @@ fn format_markdown_propagates_cancel_token_and_deadline() {
     assert_eq!(err, Error::Cancelled);
 
     let mut expired = native();
+    let now = std::time::Instant::now();
     expired.set_deadline(Some(
-        std::time::Instant::now() - std::time::Duration::from_secs(1),
+        now.checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or(now),
     ));
     let err = format_markdown(
         "# Title\n\nSome text.\n",

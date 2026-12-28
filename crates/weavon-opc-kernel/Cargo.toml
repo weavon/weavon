@@ -1,0 +1,21 @@
+[package]
+name = "weavon-opc-kernel"
+description = "Streaming ZIP and Office packages, exact XML edits and document identities for the Weavon crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+exclude = ["tests/", "tools/", "examples/"]
+
+[dependencies]
+weavon-base.workspace = true
+
+[dev-dependencies]
+# The tests compress with the codec of `weavon-base`. `weavon-archive` gives the kernel `flate2`.
+weavon-base = { workspace = true, features = ["deflate"] }
+
+[lints]
+workspace = true

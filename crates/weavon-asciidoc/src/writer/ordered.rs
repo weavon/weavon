@@ -1,7 +1,7 @@
 //! The test that puts `{empty}` before a paragraph whose text starts like an
 //! ordered list item.
 //!
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> tests the first ten
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> tests the first ten
 //! characters of the paragraph text, unwrapped. A marker is a number, one
 //! letter or a roman numeral, with `.` or `)` after it and an optional `(`
 //! before it. A blank (a space or a tab) follows the marker. An upper-case
@@ -16,27 +16,11 @@
 //! already escapes a `*` bullet as `++*++`.
 
 use weavon_ast::Inline;
-
-/// The parts of a roman numeral in the order that they may appear. A part
-/// with `true` may repeat.
-const ROMAN: [(&str, u32, bool); 13] = [
-    ("m", 1000, true),
-    ("cm", 900, false),
-    ("d", 500, false),
-    ("cd", 400, false),
-    ("c", 100, true),
-    ("xc", 90, false),
-    ("l", 50, false),
-    ("xl", 40, false),
-    ("x", 10, true),
-    ("ix", 9, false),
-    ("v", 5, false),
-    ("iv", 4, false),
-    ("i", 1, true),
-];
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::parse_roman_numeral;
 
 /// The values that one roman letter has.
-const LETTER_VALUES: [u32; 7] = [1, 5, 10, 50, 100, 500, 1000];
+const LETTER_VALUES: [u64; 7] = [1, 5, 10, 50, 100, 500, 1000];
 
 /// Whether a paragraph with these inlines can start with a marker. It saves
 /// rendering the paragraph twice. A paragraph that starts with a `Str` whose
@@ -49,7 +33,7 @@ pub(super) fn may_start_ordered(inlines: &[Inline]) -> bool {
     };
     let run = text
         .find(|ch: char| !ch.is_ascii_alphanumeric())
-        .map_or(text.as_str(), |end| &text[..end]);
+        .map_or(text.as_str(), |end| text.at(..end));
     let bytes = run.as_bytes();
     let has = |test: fn(&u8) -> bool| bytes.iter().any(test);
     let asciidoctor_roman = bytes.iter().all(|ch| b"IVXivx".contains(ch));
@@ -70,7 +54,7 @@ pub(super) fn starts_ordered(text: &str) -> bool {
     let head = text
         .char_indices()
         .nth(10)
-        .map_or(text, |(end, _)| &text[..end]);
+        .map_or(text, |(end, _)| text.at(..end));
     let rest = head.strip_prefix('(').unwrap_or(head);
     let length = rest
         .find(|ch: char| !ch.is_ascii_alphanumeric())
@@ -112,7 +96,7 @@ pub(super) fn asciidoctor_list(text: &str) -> bool {
             .iter()
             .take_while(|ch| ch.is_ascii_alphanumeric())
             .count();
-        let (word, delimiter) = (&bytes[..run], bytes.get(run));
+        let (word, delimiter) = (bytes.at(..run), bytes.get(run));
         let digits = run > 0 && word.iter().all(u8::is_ascii_digit);
         let roman = run > 0 && word.iter().all(|ch| b"IVXivx".contains(ch));
         match delimiter {
@@ -139,30 +123,13 @@ fn letter_like(number: &str) -> Option<bool> {
     if bytes.len() == 1 {
         return Some(upper);
     }
-    let value = roman(&number.to_ascii_lowercase())?;
+    let value = parse_roman_numeral(number)?;
     Some(upper && LETTER_VALUES.contains(&value))
-}
-
-/// The value of a lower-case roman numeral, or `None` when `text` is empty or
-/// is no numeral.
-fn roman(text: &str) -> Option<u32> {
-    let mut rest = text;
-    let mut value = 0;
-    for (part, worth, repeats) in ROMAN {
-        while let Some(after) = rest.strip_prefix(part) {
-            rest = after;
-            value += worth;
-            if !repeats {
-                break;
-            }
-        }
-    }
-    (rest.is_empty() && !text.is_empty()).then_some(value)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{asciidoctor_list, may_start_ordered, roman, starts_ordered};
+    use super::{asciidoctor_list, may_start_ordered, starts_ordered};
     use weavon_ast::Inline;
 
     #[test]
@@ -186,16 +153,6 @@ mod tests {
             assert!(starts(text), "{text:?}");
         }
         assert!(may_start_ordered(&[Inline::Space]));
-    }
-
-    #[test]
-    fn roman_numerals_follow_the_part_order() {
-        assert_eq!(roman("mcmxcix"), Some(1999));
-        assert_eq!(roman("cmd"), Some(1400));
-        assert_eq!(roman("lxlxvi"), Some(106));
-        assert_eq!(roman("ivx"), None);
-        assert_eq!(roman("iiv"), None);
-        assert_eq!(roman(""), None);
     }
 
     #[test]

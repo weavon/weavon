@@ -6,24 +6,13 @@ impl Parser {
     /// citations, `[*@x*]` and `[a@b.com]` are not). The check changes no
     /// state.
     pub fn is_citation_label(&mut self, label: &str) -> bool {
-        if !label.contains('@') {
-            return false;
-        }
         let depth = self.depth;
+        let text = weavon_ast::join_text!("[", label, "]");
         self.count_only(|p| {
-            let empty = Slice::full("");
-            let mut inl = Inl::new(p, empty, Index::default(), false, depth);
-            let single = [label];
-            let owned;
-            let parts: &[&str] = if label.contains(';') {
-                owned = split_citations(label);
-                &owned
-            } else {
-                &single
-            };
-            let ok = inl.citations(parts).is_some();
+            let mut inl = Inl::new(p, Slice::full(&text), Index::default(), false, depth);
+            let found = inl.cite_group(0, label.len() + 1, false).is_some();
             inl.recycle_buffers();
-            ok
+            found
         })
     }
 
@@ -90,22 +79,36 @@ impl Parser {
         // Single-pass validation with direct disjoint borrow of `self.plain_spans`
         // (zero allocation on bail, exact `Vec` capacity on hit, single-word fast path).
         let spans = &mut self.plain_spans;
+        spans.clear();
         let plain_table = &self.plain_table;
         let abbrev_ends = &self.abbreviation_ends;
         let mut i = 0usize;
         let mut inline_count = 0usize;
-        let mut spans_ready = false;
         while i < len {
             let word_start = i;
+            let mut cls;
             loop {
-                while i < len && plain_table[usize::from(bytes[i])] == 0 {
+                while i + 4 <= len
+                    && (plain_table[usize::from(bytes[i])]
+                        | plain_table[usize::from(bytes[i + 1])]
+                        | plain_table[usize::from(bytes[i + 2])]
+                        | plain_table[usize::from(bytes[i + 3])])
+                        == 0
+                {
+                    i += 4;
+                }
+                loop {
+                    if i >= len {
+                        cls = 0;
+                        break;
+                    }
+                    cls = plain_table[usize::from(bytes[i])];
+                    if cls != 0 {
+                        break;
+                    }
                     i += 1;
                 }
-                if i >= len {
-                    break;
-                }
-                let cls = plain_table[usize::from(bytes[i])];
-                if cls <= 2 {
+                if i >= len || cls <= 2 {
                     break;
                 }
                 if cls == 3 {
@@ -128,7 +131,7 @@ impl Parser {
             }
             let word_end = i;
             if i == len {
-                if !spans_ready {
+                if word_start == 0 {
                     crate::step(raw_len);
                     return Some(vec![Inline::Str(Text::new(trimmed))]);
                 }
@@ -137,7 +140,7 @@ impl Parser {
                 break;
             }
             let mut has_newline = false;
-            if bytes[i] == b' ' && i + 1 < len && bytes[i + 1] > b' ' {
+            if cls == 1 && i + 1 < len && bytes[i + 1] > b' ' {
                 i += 1;
             } else {
                 let mut spaces_before_nl = 0usize;
@@ -180,14 +183,10 @@ impl Parser {
                             break;
                         }
                     }
-                    if abbrev_ends.contains(&trimmed[tail_start..word_end]) {
+                    if abbrev_ends.contains(trimmed.get(tail_start..word_end).unwrap_or("")) {
                         return None;
                     }
                 }
-            }
-            if !spans_ready {
-                spans.clear();
-                spans_ready = true;
             }
             spans.push((
                 word_start as u32,
@@ -198,12 +197,14 @@ impl Parser {
 
         crate::step(raw_len);
         let mut out = Vec::with_capacity(inline_count);
-        let word_count = spans.len();
+        let last = spans.len().saturating_sub(1);
         for (idx, &(ws, we_nl)) in spans.iter().enumerate() {
             let start = ws as usize;
             let end = (we_nl >> 1) as usize;
-            out.push(Inline::Str(Text::new(&trimmed[start..end])));
-            if idx + 1 < word_count {
+            out.push(Inline::Str(Text::new(
+                trimmed.get(start..end).unwrap_or(""),
+            )));
+            if idx < last {
                 out.push(if (we_nl & 1) != 0 {
                     Inline::SoftBreak
                 } else {
@@ -289,11 +290,23 @@ impl Parser {
         let cap = ((len * 2) / 5 + 4).max(4);
         let mut inl = Inl::new(self, slice, ix, in_link, depth);
         inl.window = kind;
-        let (mut out, needs_join, maybe_abbrev) = inl.seq_into_tracked(Vec::with_capacity(cap));
+        let (out, needs_join, maybe_abbrev) = inl.seq_into_tracked(Vec::with_capacity(cap));
         inl.recycle_buffers();
-        if needs_join {
-            join_in_place(&mut out);
-        }
+        self.finish_inlines(out, kind, needs_join, maybe_abbrev)
+    }
+
+    pub(super) fn finish_inlines(
+        &mut self,
+        mut out: Vec<Inline>,
+        kind: Window,
+        needs_join: bool,
+        maybe_abbrev: bool,
+    ) -> Vec<Inline> {
+        let joined_str_abbrev = if needs_join {
+            join_in_place(&mut out, Some(&self.abbreviation_ends))
+        } else {
+            false
+        };
         if matches!(kind, Window::Text | Window::Label) {
             while matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
                 out.pop();
@@ -310,13 +323,9 @@ impl Parser {
             out.retain(|x| !matches!(x, Inline::RawInline(b) if b.0.as_str() == NOTHING));
         }
         if self.ext(Extension::Smart)
-            && (maybe_abbrev || needs_join || self.abbreviation_ends.has_empty())
+            && (maybe_abbrev || joined_str_abbrev || self.abbreviation_ends.has_empty())
         {
-            return (self.cold.join_abbreviations)(
-                out,
-                &self.abbreviations,
-                &self.abbreviation_ends,
-            );
+            return (self.cold.join_abbreviations)(out, &self.abbreviation_ends);
         }
         out
     }

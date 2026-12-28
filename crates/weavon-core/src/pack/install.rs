@@ -2,7 +2,7 @@ use std::fmt;
 use std::io::{self, Read};
 
 use super::index::PackIndex;
-use super::wvpk::{FRAME_LEN, VerifiedPack, verify_pack};
+use super::wvpk::{FRAME_LEN, UnverifiedPack, VerifiedPack};
 use super::{PackError, PackLimits, PackName};
 use crate::byte_source::ByteSource;
 
@@ -111,13 +111,13 @@ impl InstallOutcome {
 /// 1. The index must list `name` and must not revoke its SHA-256. Before a
 ///    read of `download`, the size of the index must hold the header and
 ///    the signature, and must be in `limits`.
-/// 2. When `NAME.wvpk` passes [`verify_pack`] with the size and the SHA-256
+/// 2. When `NAME.wvpk` passes [`UnverifiedPack::verify`] with the size and the SHA-256
 ///    of the index, the install deletes the temporary files of `name` and
 ///    does nothing more.
 /// 3. Otherwise it deletes the temporary files of `name` from an earlier
 ///    run, writes at most one byte more than the size of the index from
 ///    `download` to a new temporary file, and checks the file by
-///    [`verify_pack`].
+///    [`UnverifiedPack::verify`].
 /// 4. When the check passes, it renames the temporary file to `NAME.wvpk`.
 ///    When it fails, it deletes the temporary file, and an earlier
 ///    `NAME.wvpk` stays as it was.
@@ -129,7 +129,7 @@ impl InstallOutcome {
 /// [`PackError::UnknownPack`], [`PackError::Truncated`] for a size of the
 /// index that cannot hold the header and the signature,
 /// [`PackError::TooLarge`] for a size of the index above `limits`, the
-/// error of [`verify_pack`] for the download, or an error of `store`.
+/// error of [`UnverifiedPack::verify`] for the download, or an error of `store`.
 pub fn install_pack(
     store: &dyn PackStore,
     index: &PackIndex,
@@ -137,6 +137,50 @@ pub fn install_pack(
     download: &mut dyn Read,
     limits: &PackLimits,
 ) -> Result<InstallOutcome, PackError> {
+    match stage_pack(store, index, name, download, limits, &mut |_, _| Ok(()))? {
+        StageOutcome::Staged(pack, staged) => {
+            store.commit_tmp(name, staged)?;
+            Ok(InstallOutcome::Installed(pack))
+        }
+        StageOutcome::AlreadyInstalled(pack) => Ok(InstallOutcome::AlreadyInstalled(pack)),
+    }
+}
+
+/// The result of [`stage_pack`].
+#[derive(Debug)]
+pub enum StageOutcome {
+    /// The download passed each check and is in a temporary file. Give the
+    /// file to [`PackStore::commit_tmp`] or to [`PackStore::remove_tmp`].
+    Staged(VerifiedPack, StagedPack),
+    /// The store already holds a valid `NAME.wvpk` with the SHA-256 of the
+    /// index, and needs no commit.
+    AlreadyInstalled(VerifiedPack),
+}
+
+/// Does steps 1 to 3 of [`install_pack`], and gives the checked download
+/// without the rename. So a caller can check more than one pack before the
+/// first one gets its name.
+///
+/// After [`UnverifiedPack::verify`], the call gives the pack and its source to `accept`.
+/// An installed pack gets the same check before its reuse. An error of
+/// `accept` is a failed check, for example for a plugin with no valid
+/// `plugin.json`.
+///
+/// # Errors
+///
+/// The errors of [`install_pack`], and the error of `accept`.
+pub fn stage_pack(
+    store: &dyn PackStore,
+    index: &PackIndex,
+    name: &PackName,
+    download: &mut dyn Read,
+    limits: &PackLimits,
+    accept: &mut dyn FnMut(&VerifiedPack, &dyn ByteSource) -> Result<(), PackError>,
+) -> Result<StageOutcome, PackError> {
+    let mut check = |source: &dyn ByteSource, entry: &super::IndexPackEntry| {
+        let pack = UnverifiedPack::new(source).verify(index, Some(entry), limits)?;
+        accept(&pack, source).map(|()| pack)
+    };
     let entry = index
         .pack(name)
         .ok_or_else(|| PackError::UnknownPack(name.to_string()))?;
@@ -156,18 +200,15 @@ pub fn install_pack(
             limit: largest,
         })?;
     if let Some(installed) = store.open_installed(name)?
-        && let Ok(pack) = verify_pack(&*installed, index, Some(entry), limits)
+        && let Ok(pack) = check(&*installed, entry)
     {
         store.remove_stale_tmp(name)?;
-        return Ok(InstallOutcome::AlreadyInstalled(pack));
+        return Ok(StageOutcome::AlreadyInstalled(pack));
     }
     store.remove_stale_tmp(name)?;
     let staged = store.write_tmp(name, &mut download.take(read_limit))?;
-    match verify_pack(&*staged.source, index, Some(entry), limits) {
-        Ok(pack) => {
-            store.commit_tmp(name, staged)?;
-            Ok(InstallOutcome::Installed(pack))
-        }
+    match check(&*staged.source, entry) {
+        Ok(pack) => Ok(StageOutcome::Staged(pack, staged)),
         Err(error) => {
             let _ = store.remove_tmp(staged);
             Err(error)

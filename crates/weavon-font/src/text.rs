@@ -4,6 +4,11 @@ use std::ops::Range;
 
 use unicode_bidi::{BidiInfo, Level};
 
+use crate::bidi::Data;
+use crate::fallback::ScriptId;
+use crate::line_break::line_breaks;
+use crate::properties::{self, flags};
+
 /// The direction of a run of text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Direction {
@@ -35,7 +40,7 @@ pub fn reorder_bidi(paragraph: &str, base_dir: Option<Direction>) -> Vec<BidiRun
         Direction::Ltr => Level::ltr(),
         Direction::Rtl => Level::rtl(),
     });
-    let info = BidiInfo::new(paragraph, level);
+    let info = BidiInfo::new_with_data_source(&Data, paragraph, level);
     let mut out = Vec::new();
     for para in &info.paragraphs {
         let (levels, runs) = info.visual_runs(para, para.range.clone());
@@ -59,7 +64,7 @@ pub fn reorder_bidi(paragraph: &str, base_dir: Option<Direction>) -> Vec<BidiRun
 /// directional character (UAX #9 rules P2 and P3), defaulting to
 /// [`Direction::Ltr`].
 pub fn paragraph_direction(paragraph: &str) -> Direction {
-    let info = BidiInfo::new(paragraph, None);
+    let info = BidiInfo::new_with_data_source(&Data, paragraph, None);
     info.paragraphs.first().map_or(Direction::Ltr, |para| {
         if para.level.is_rtl() {
             Direction::Rtl
@@ -175,52 +180,14 @@ fn is_dividing_mark(c: char) -> bool {
 /// syllable/jamo character treated as an unbroken word unit under
 /// [`WordBreak::KeepAll`].
 fn is_keep_all_word_char(c: char) -> bool {
-    let cp = u32::from(c);
-    matches!(
-        cp,
-        0x1100..=0x11FF
-            | 0x2E80..=0x2FDF
-            | 0x3005..=0x3007
-            | 0x3041..=0x309F
-            | 0x30A1..=0x30FF
-            | 0x3105..=0x312F
-            | 0x3131..=0x318E
-            | 0x31A0..=0x31BF
-            | 0x31F0..=0x31FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xA960..=0xA97F
-            | 0xAC00..=0xD7AF
-            | 0xD7B0..=0xD7FF
-            | 0xF900..=0xFAFF
-            | 0xFF66..=0xFF9F
-            | 0x20000..=0x323AF
-    ) || c.is_alphanumeric()
+    properties::flags(c) & flags::KEEP_ALL != 0 || c.is_alphanumeric()
 }
 
 /// Returns `true` when `c` belongs to a CJK script or fullwidth CJK
 /// punctuation block, used to scope ambiguous Western/CJK quote rules so
 /// Latin-only text stays untouched.
 fn is_cjk_or_fullwidth(c: char) -> bool {
-    let cp = u32::from(c);
-    matches!(
-        cp,
-        0x1100..=0x11FF
-            | 0x2E80..=0x2FDF
-            | 0x3000..=0x30FF
-            | 0x3105..=0x312F
-            | 0x3131..=0x318E
-            | 0x31A0..=0x31FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xA960..=0xA97F
-            | 0xAC00..=0xD7FF
-            | 0xF900..=0xFAFF
-            | 0xFE10..=0xFE19
-            | 0xFE30..=0xFE6F
-            | 0xFF00..=0xFFEF
-            | 0x20000..=0x323AF
-    )
+    properties::flags(c) & flags::CJK != 0
 }
 
 /// Returns the line break opportunities of `text` from the Unicode Line
@@ -240,9 +207,8 @@ pub fn line_break_opportunities_with(
     strictness: LineBreakStrictness,
     word_break: WordBreak,
 ) -> Vec<BreakOpportunity> {
-    let mut out: Vec<BreakOpportunity> = unicode_linebreak::linebreaks(text)
-        .filter_map(|(offset, kind)| {
-            let mandatory = kind == unicode_linebreak::BreakOpportunity::Mandatory;
+    let mut out: Vec<BreakOpportunity> = line_breaks(text)
+        .filter_map(|BreakOpportunity { offset, mandatory }| {
             if !mandatory {
                 let next = text.get(offset..).and_then(|s| s.chars().next());
                 let prev = text.get(..offset).and_then(|s| s.chars().next_back());
@@ -311,67 +277,40 @@ pub fn line_break_opportunities_with(
         }
         if !extras.is_empty() {
             let mut merged = Vec::with_capacity(out.len() + extras.len());
-            let mut oi = 0usize;
-            let mut ei = 0usize;
-            while oi < out.len() && ei < extras.len() {
-                if out[oi].offset < extras[ei] {
-                    merged.push(out[oi]);
-                    oi += 1;
-                } else if extras[ei] < out[oi].offset {
-                    merged.push(BreakOpportunity {
-                        offset: extras[ei],
-                        mandatory: false,
-                    });
-                    ei += 1;
-                } else {
-                    merged.push(out[oi]);
-                    oi += 1;
-                    ei += 1;
+            let extra = |offset| BreakOpportunity {
+                offset,
+                mandatory: false,
+            };
+            let mut extras = extras.into_iter().peekable();
+            for opportunity in out {
+                while let Some(offset) = extras.next_if(|&offset| offset < opportunity.offset) {
+                    merged.push(extra(offset));
                 }
+                extras.next_if_eq(&opportunity.offset);
+                merged.push(opportunity);
             }
-            merged.extend_from_slice(&out[oi..]);
-            for &offset in &extras[ei..] {
-                merged.push(BreakOpportunity {
-                    offset,
-                    mandatory: false,
-                });
-            }
+            merged.extend(extras.map(extra));
             out = merged;
         }
     }
     out
 }
 
-/// The scripts that need a complex shaper (reordering, conjuncts or mark
-/// positioning) that this crate does not have.
-const COMPLEX: &[(u32, u32, &str)] = &[
-    (0x0900, 0x097F, "Devanagari"),
-    (0x0980, 0x09FF, "Bengali"),
-    (0x0A00, 0x0A7F, "Gurmukhi"),
-    (0x0A80, 0x0AFF, "Gujarati"),
-    (0x0B00, 0x0B7F, "Oriya"),
-    (0x0B80, 0x0BFF, "Tamil"),
-    (0x0C00, 0x0C7F, "Telugu"),
-    (0x0C80, 0x0CFF, "Kannada"),
-    (0x0D00, 0x0D7F, "Malayalam"),
-    (0x0D80, 0x0DFF, "Sinhala"),
-    (0x0E00, 0x0E7F, "Thai"),
-    (0x0E80, 0x0EFF, "Lao"),
-    (0x0F00, 0x0FFF, "Tibetan"),
-    (0x1000, 0x109F, "Myanmar"),
-    (0x1780, 0x17FF, "Khmer"),
-    (0x19E0, 0x19FF, "Khmer"),
-    (0xA8E0, 0xA8FF, "Devanagari"),
-    (0xA9E0, 0xA9FF, "Myanmar"),
-    (0xAA60, 0xAA7F, "Myanmar"),
-];
-
 /// Returns the name of the script of `c` if that script needs a complex
-/// shaper (Indic and Southeast Asian scripts), else `None`.
+/// shaper, else `None`.
 pub fn needs_complex_shaper(c: char) -> Option<&'static str> {
-    let cp = u32::from(c);
-    COMPLEX
-        .iter()
-        .find(|(lo, hi, _)| (*lo..=*hi).contains(&cp))
-        .map(|(_, _, name)| *name)
+    let script = ScriptId::of(c);
+    if (ScriptId::Devanagari..=ScriptId::Khmer).contains(&script) {
+        return Some(script.name());
+    }
+    match u32::from(c) {
+        0x0700..=0x074F | 0x0860..=0x086F => Some("Syriac"),
+        0x07C0..=0x07FF => Some("N'Ko"),
+        0x1800..=0x18AF | 0x11660..=0x1167F => Some("Mongolian"),
+        0x1B00..=0x1B7F => Some("Balinese"),
+        0xA980..=0xA9DF => Some("Javanese"),
+        0x11100..=0x1114F => Some("Chakma"),
+        0x1E900..=0x1E95F => Some("Adlam"),
+        _ => None,
+    }
 }

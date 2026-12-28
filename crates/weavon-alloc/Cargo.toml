@@ -9,10 +9,16 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[dev-dependencies]
+# The allocation tests replace the global allocator, which needs `unsafe`. `weavon-base` and `weavon-opc-kernel` forbid `unsafe`.
+weavon-base = { workspace = true, features = ["deflate"] }
+weavon-opc-kernel = { workspace = true }
+
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(weavon_lazy_imports)"] }
 
 [lints.clippy]
 allow_attributes_without_reason = "deny"
@@ -22,3 +28,4 @@ todo = "warn"
 unimplemented = "warn"
 panic = "warn"
 dbg_macro = "warn"
+disallowed_methods = "allow"

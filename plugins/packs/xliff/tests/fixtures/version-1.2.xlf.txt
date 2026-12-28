@@ -1,0 +1,33 @@
+h1: `settings.html`
+term: Source language
+: plain: en
+term: Target language
+: plain: de
+term: Data type
+: plain: html
+term: Product
+: plain: Shop
+term: Date
+: plain: 2026-05-04T10:00:00Z
+term: Segments
+: plain: 6
+term: Segments with a target
+: plain: 4
+term: Notes
+: plain: [b:Manager] Use the informal form.
+th: ID | Group | Source | Target | State | Notes
+td: `title` |  | Settings | Einstellungen | final, approved | Name `settings.title`<br>The title of the page.
+td: `save` | Buttons | Save [b:all changes] now<br>or `<a href="#">`later`</a>` | Alle [b:Änderungen] speichern | needs-review-translation, fuzzy-match | [b:Developer] Keep it short.<br>[b:Translator] Two buttons?
+td: `delete` | Buttons / Danger | Delete `{name}` of `{4}`the account`{/4}`? |  |  | [b:account] A shop account.
+td: `intro/0` |  | Welcome. | Willkommen. |  |
+td: `intro/1` |  | Choose a name. | Wähle einen Namen. |  |
+td: `brand` |  | Weavon |  | do not translate |
+h1: `empty.txt`
+term: Source language
+: plain: en
+term: Data type
+: plain: plaintext
+term: Segments
+: plain: 0
+term: Segments with a target
+: plain: 0

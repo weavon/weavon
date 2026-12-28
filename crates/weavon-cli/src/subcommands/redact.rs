@@ -2,228 +2,287 @@
 
 #![forbid(unsafe_code)]
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::CollectVec as _;
+use weavon::shared::IntoText;
 mod docx;
 mod markup;
 mod verify;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
+use weavon::cache::BatchCache;
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
     image_metadata_leaks, redact_document_with_tokens, scrub_image_metadata,
 };
 use weavon::{
-    CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId, FormatSpec, MediaItem,
-    NetworkPolicy, ReaderOptions, Result, Writer, WriterOptions, formats,
+    CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
+    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, ScopedNativeHost, Writer, WriterOptions,
+    formats,
 };
 use weavon_archive::media::{
-    base64_encode, decode_data_uri, decode_percent_bytes, mime_from_extension,
+    base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
+    image_size_and_mime, mime_from_extension,
 };
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, load_bytes, note, note_diagnostics, read_bytes, write_output};
+use super::document::{
+    LoadOptions, check_output_file, load_bytes, note, note_diagnostics, note_diagnostics_from,
+    read_bytes, refuse_output_over_input, write_regular_output,
+};
+use super::docx_parts::{decode_xml_bytes, is_wml_element};
 pub use docx::deep_scrub_docx;
 use docx::{
-    CP_NS, DC_NS, EP_NS, EP_STRICT_NS, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    decode_xml_bytes, harvest_input_sensitive_artifacts, is_ns_element, is_wml_element,
+    DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
+    harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature, is_app_metadata,
+    is_core_metadata, is_ns_element, open_package, part_names, read_part,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
-const OPTIONS: &str = "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify";
+const OPTIONS: MessageId = text_id!(
+    "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify"
+);
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut args = Args::new("redact", OPTIONS, arguments);
     let mut rule = RedactOptions::default();
     let mut read = LoadOptions::default();
     let (mut input, mut output, mut to) = (None, None, None);
-    let mut report_format = None;
+    let mut report_format = (json == crate::JsonMode::Output).then_some(true);
     let mut dry_run = false;
     let mut verify = false;
-    let mut context = Context::new(Box::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled)));
+    let mut context = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
-                "-f" | "--from" => read.from = Some(args.value(&name, value)?),
-                "-t" | "--to" => to = Some(args.value(&name, value)?),
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
+            Arg::Positional(path) => return Err(args.extra(path)),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => read.from = Some(args.text(name, value)?),
+                "-t" | "--to" => to = Some(args.text(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 "--profile" => {
-                    rule.profile = match args.value(&name, value)?.as_str() {
+                    rule.profile = weavon::ast::match_name! { args.text(name, value)?,
                         "pii" => RedactProfile::Pii,
                         "secrets" => RedactProfile::Secrets,
                         "metadata" => RedactProfile::Metadata,
                         "all" | "full" => RedactProfile::All,
                         _ => {
-                            return Err(crate::opt_err(
-                                "Use pii, secrets, metadata or all with --profile.",
-                            ));
+                            return Err(opt_err!("Use pii, secrets, metadata or all with --profile."));
                         }
                     };
-                }
-                "--term" => rule.terms.push(args.value(&name, value)?),
-                "--terms-file" => {
-                    let path = args.value(&name, value)?;
-                    if path == "-" {
-                        return Err(crate::opt_err("Specify a file path for --terms-file."));
+                },
+                "--term" => match args.text(name, value)? {
+                    term if term.trim().is_empty() => {
+                        return Err(opt_err!("--term needs a value."));
                     }
-                    let bytes = read_bytes(Some(&path), &mut context)?;
-                    let terms = std::str::from_utf8(&bytes)
-                        .map_err(|_| crate::opt_err("The terms file must use UTF-8."))?;
-                    rule.terms.extend(
-                        terms
-                            .trim_start_matches('\u{feff}')
-                            .lines()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned),
-                    );
-                }
-                "--pattern" => rule.patterns.push(args.value(&name, value)?),
-                "--replacement" => rule.replacement = Some(args.value(&name, value)?),
+                    term => rule.terms.push(term.to_owned()),
+                },
+                "--terms-file" => {
+                    let mut terms = terms_of_file(args.text(name, value)?, &mut context)?;
+                    rule.terms.append(&mut terms);
+                },
+                "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
+                "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),
                 "--report" => {
-                    report_format = Some(match args.value(&name, value)?.as_str() {
+                    report_format = Some(match args.text(name, value)? {
                         "text" => false,
                         "json" => true,
-                        _ => return Err(crate::opt_err("Use text or json with --report.")),
+                        _ => return Err(opt_err!("Use text or json with --report.")),
                     });
-                }
+                },
                 "--ignore-case"
                 | "--case-insensitive"
                 | "--typed-placeholders"
                 | "--dry-run"
                 | "--scrub-metadata"
                 | "--verify" => {
-                    args.flag(&name, value)?;
-                    match name.as_str() {
+                    args.flag(name, value)?;
+                    weavon::ast::match_name! { name,
                         "--ignore-case" | "--case-insensitive" => rule.case_insensitive = true,
                         "--typed-placeholders" => rule.typed_placeholders = true,
                         "--scrub-metadata" => rule.scrub_metadata = true,
                         "--verify" => verify = true,
                         _ => dry_run = true,
                     }
-                }
-                _ => return Err(args.unknown(&name)),
+                },
+                _ => return Err(args.unknown(name)),
             },
         }
     }
     if dry_run && verify {
-        return Err(crate::opt_err(
-            "--verify cannot be combined with --dry-run because no output is written.",
+        return Err(opt_err!(
+            "--verify cannot be combined with --dry-run because no output is written."
         ));
     }
-    let input = input.ok_or_else(|| crate::opt_err("Specify an input for redact."))?;
-    let input_bytes = read_bytes(Some(&input), &mut context)?;
-    let input_name = if input == "-" { "" } else { input.as_str() };
+    let input = input.ok_or_else(|| opt_err!("Specify an input for redact."))?;
+    refuse_output_over_input(input, output)?;
+    let input_bytes = read_bytes(Some(input), &mut context)?;
+    let input_name = if input == "-" { "" } else { input };
     let (extra_tokens, extra_metadata) = if verify {
         harvest_input_sensitive_artifacts(&input_bytes)
     } else {
         (Vec::new(), Vec::new())
     };
-    let mut doc = load_bytes(&input_bytes, input_name, &read, &mut context)?.doc;
+    let loaded = load_bytes(&input_bytes, input_name, &read, &mut context)?;
+    let scrubs_metadata =
+        rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
+    let omitted = (loaded.format == FormatId::Docx.as_str())
+        .then(|| OmittedParts::of(&input_bytes, &context, scrubs_metadata))
+        .transpose()?;
+    let mut doc = loaded.doc;
     let json_on_stderr =
-        report_format == Some(true) && !dry_run && output.as_deref().is_none_or(|path| path == "-");
+        report_format == Some(true) && !dry_run && output.is_none_or(|path| path == "-");
     if !json_on_stderr {
         note_diagnostics(&context);
     }
-    load_images(&mut doc, &input, &mut context);
+    load_images(&mut doc, input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
+    let from_name = output.and_then(crate::convert::format_from_extension);
+    let spec = FormatSpec::parse(to.or(from_name).unwrap_or("markdown"));
+    let is_pdf_edit =
+        spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
+    #[cfg(feature = "pdf-edit")]
+    if is_pdf_edit {
+        super::pdf::redact::add_hidden_matches(&input_bytes, &rule, &mut outcome)?;
+    }
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
-    let report = &outcome.report;
-    if report.skipped_images != 0 && report_format != Some(true) {
-        note(&format!(
-            "Warning: Omitted {} malformed images during redaction.",
-            report.skipped_images
-        ));
+    if let Some(parts) = &omitted {
+        outcome.report.comments += parts
+            .kinds
+            .iter()
+            .find(|part| part.key == "comments")
+            .map_or(0, |part| part.count);
+        if report_format != Some(true) {
+            parts.warn();
+        }
     }
+    let report = &outcome.report;
+    let unchecked_images = unchecked_images(&context.media);
+    if report_format != Some(true) {
+        warn_about_images(unchecked_images, report.skipped_images);
+    }
+    let text_of = |verification, json| {
+        report_text(
+            report,
+            unchecked_images,
+            omitted.as_ref(),
+            verification,
+            json,
+        )
+    };
     if dry_run {
-        write_output(
-            None,
-            report_text(report, None, report_format.unwrap_or(false)).as_bytes(),
-        )?;
+        let text = text_of(None, report_format == Some(true));
+        crate::write_stdout(text.as_bytes())?;
         return Ok(0);
     }
-    let format = to
-        .as_deref()
-        .or_else(|| {
-            output
-                .as_deref()
-                .and_then(crate::convert::format_from_extension)
-        })
-        .unwrap_or("markdown");
-    let spec = FormatSpec::parse(format);
-    let scrubs_metadata =
-        rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
-    let bytes = redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?;
-    let verification = if verify {
-        let output_file = output.as_deref().filter(|path| *path != "-");
-        if let Some(path) = output_file {
-            let mut staged = write_staged_temp_file(path, &bytes)?;
-            let staged_bytes = std::fs::read(staged.path())
-                .map_err(|e| weavon::error::io_error(path, "withBinaryFile", &e))?;
-            let ver = verify_redacted_output(
-                &staged_bytes,
-                &spec.name,
-                &rule,
-                &outcome.redacted_tokens,
-                &outcome.removed_metadata_values,
-            )?;
-            if ver.passed {
-                staged.publish(path)?;
-            }
-            Some(ver)
-        } else {
-            let ver = verify_redacted_output(
+    let mut reads = CapabilityPolicy::deny_all();
+    if let Some(folder) = input_folder(input) {
+        reads = reads.allow_read_root(folder.to_string_lossy());
+    }
+    let inner = Box::new(ScopedNativeHost::new());
+    context.replace_host(crate::cached_host(inner, BatchCache::new(), Some(reads)));
+    let noted = context.diagnostics().len();
+    let bytes = if is_pdf_edit {
+        let tokens = &outcome.redacted_tokens;
+        let (bytes, messages) = pdf_in_place(input_bytes, &rule, tokens, scrubs_metadata)?;
+        if let Some(messages) = messages.filter(|_| !json_on_stderr) {
+            note(&messages);
+        }
+        bytes
+    } else {
+        redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
+    };
+    if !json_on_stderr {
+        note_diagnostics_from(&context, noted);
+    }
+    let output_file = output.filter(|path| *path != "-");
+    if verify && let Some(path) = output_file {
+        check_output_file(path, "-o takes")?;
+    }
+    let verification = verify
+        .then(|| {
+            verify_redacted_output(
                 &bytes,
                 &spec.name,
                 &rule,
                 &outcome.redacted_tokens,
                 &outcome.removed_metadata_values,
-            )?;
-            if ver.passed {
-                write_output(None, &bytes)?;
-            }
-            Some(ver)
-        }
-    } else {
-        write_output(output.as_deref(), &bytes)?;
-        None
+            )
+        })
+        .transpose()?;
+    let passed = verification.as_ref().is_none_or(|ver| ver.passed);
+    if passed {
+        write_regular_output(output, &bytes, "-o takes")?;
+    }
+    let text = match (report_format, &verification) {
+        (Some(json), ver) => Some(text_of(ver.as_ref(), json)),
+        (None, Some(ver)) => Some(ver.format_human()),
+        (None, None) => None,
     };
-
-    if let Some(json) = report_format {
-        let text = report_text(report, verification.as_ref(), json);
-        if output.as_deref().is_some_and(|path| path != "-") {
-            write_output(None, text.as_bytes())?;
+    if let Some(text) = text {
+        if output_file.is_some() && (passed || report_format.is_some()) {
+            crate::write_stdout(text.as_bytes())?;
         } else {
-            crate::stderr::text(&text)
-                .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
-        }
-    } else if let Some(ver) = &verification {
-        let text = ver.format_human();
-        if output.as_deref().is_some_and(|path| path != "-") && ver.passed {
-            write_output(None, text.as_bytes())?;
-        } else {
-            crate::stderr::text(&text)
-                .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
+            crate::stderr::text(&text).map_err(|e| crate::io_error("<stderr>", "hPutStr", &e))?;
         }
     }
 
-    if verification.as_ref().is_some_and(|ver| !ver.passed) {
-        return Ok(1);
+    Ok(i32::from(!passed))
+}
+
+fn terms_of_file(path: &str, context: &mut Context) -> Result<Vec<String>> {
+    if path == "-" {
+        return Err(opt_err!("Specify a file path for --terms-file."));
     }
-    Ok(0)
+    let bytes = read_bytes(Some(path), context)?;
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| opt_err!("The terms file must use UTF-8."))?;
+    let lines = text.trim_start_matches('\u{feff}').lines();
+    let terms: Vec<String> = lines
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect_vec();
+    if terms.is_empty() {
+        return Err(opt_err!("The terms file has no terms."));
+    }
+    Ok(terms)
+}
+
+/// Removes the matches from a PDF in its pages, so the layout, the images and
+/// the form fields stay. A placeholder text would change the layout.
+fn pdf_in_place(
+    input: Vec<u8>,
+    rule: &RedactOptions,
+    tokens: &[String],
+    scrubs_metadata: bool,
+) -> Result<(Vec<u8>, Option<String>)> {
+    #[cfg(feature = "pdf-edit")]
+    if rule.replacement.is_none() && !rule.typed_placeholders {
+        return super::pdf::redact::redact_in_place(
+            input,
+            tokens,
+            rule.case_insensitive,
+            scrubs_metadata,
+        );
+    }
+    #[cfg(not(feature = "pdf-edit"))]
+    let _ = (input, rule, tokens, scrubs_metadata);
+    Err(opt_err!(
+        "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o."
+    ))
 }
 
 /// Writes the redacted document in the output format. A DOCX output gets a
@@ -236,25 +295,18 @@ fn redacted_bytes(
 ) -> Result<Vec<u8>> {
     let mode = CompatMode::Native;
     Ok(if spec.name == FormatId::Pdf {
+        let mut options = WriterOptions::default();
         if scrubs_metadata {
             // PDF/UA-1 and PDF/A-2u fallback title synthesis can copy the first
             // heading into Info /Title and XMP dc:title. Claim only PDF/A-2u
             // and suppress fallback title synthesis so scrubbed metadata stays empty.
-            let mut options = WriterOptions::default();
-            options
-                .variables
-                .insert("pdf-standard", weavon_templates::Val::text("a-2u"));
-            options
-                .variables
-                .insert("weavon-suppress-title", weavon_templates::Val::text("true"));
-            weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)?
-        } else {
-            weavon_pdf::write_embedded_pdf(
-                doc,
-                &weavon_pdf::EmbeddedPdfOptions::default(),
-                context,
-            )?
+            for (name, value) in [("pdf-standard", "a-2u"), ("weavon-suppress-title", "true")] {
+                options
+                    .variables
+                    .insert(name, weavon_templates::Val::text(value));
+            }
         }
+        weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)?
     } else {
         if matches!(
             FormatId::from_name(spec.name.as_str()),
@@ -269,8 +321,13 @@ fn redacted_bytes(
         ) {
             embed_images(doc, context);
         }
-        let writer = formats::writer_with_mode(&spec.name, mode)
-            .ok_or_else(|| Error::UnknownWriter(spec.name.clone()))?;
+        let writer = formats::writer_with_mode(&spec.name, mode).ok_or_else(|| {
+            if FormatId::from_name(&spec.name).is_none() {
+                return Error::UnknownWriter(spec.name.clone());
+            }
+            opt_err!("weavon redact cannot write {}. Use -o or -t with a format such as docx, pdf, html or markdown.", spec.name)
+            .into()
+        })?;
         let mut options = WriterOptions::default();
         options.extensions = spec.extensions_with_mode(mode)?;
         options.wrap_text = weavon::WrapOption::WrapNone;
@@ -310,78 +367,6 @@ fn redacted_bytes(
             body
         }
     })
-}
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Private staged temporary file next to the target output path.
-/// Automatically deleted on drop unless explicitly published via [`Self::publish`].
-struct StagedOutput {
-    path: Option<PathBuf>,
-}
-
-impl StagedOutput {
-    fn path(&self) -> &Path {
-        self.path.as_deref().unwrap_or_else(|| Path::new(""))
-    }
-
-    fn publish(&mut self, dest: &str) -> Result<()> {
-        let Some(temp) = self.path.as_ref() else {
-            return Ok(());
-        };
-        std::fs::rename(temp, dest).map_err(|e| weavon::error::io_error(dest, "renameFile", &e))?;
-        self.path = None;
-        Ok(())
-    }
-}
-
-impl Drop for StagedOutput {
-    fn drop(&mut self) {
-        if let Some(temp) = self.path.take() {
-            let _ = std::fs::remove_file(temp);
-        }
-    }
-}
-
-fn write_staged_temp_file(dest: &str, bytes: &[u8]) -> Result<StagedOutput> {
-    let dest_path = Path::new(dest);
-    let parent = dest_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if parent != Path::new(".") {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &e)
-        })?;
-    }
-    let pid = std::process::id();
-    for _ in 0..128 {
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".weavon-redact-verify-{pid}-{seq}.tmp"));
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(0o600);
-        }
-        match opts.open(&candidate) {
-            Ok(mut file) => {
-                let staged = StagedOutput {
-                    path: Some(candidate),
-                };
-                file.write_all(bytes)
-                    .and_then(|()| file.flush())
-                    .map_err(|e| weavon::error::io_error(dest, "withFile", &e))?;
-                return Ok(staged);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(weavon::error::io_error(dest, "withFile", &err)),
-        }
-    }
-    Err(crate::app_err(
-        "Could not create a unique temporary staging file for redact --verify.",
-    ))
 }
 
 fn write_metadata(
@@ -429,7 +414,7 @@ fn write_metadata(
     };
     let bytes = writer.write(&doc, options, context)?.into_bytes();
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| crate::app_err("The Markdown writer returned invalid UTF-8."))?;
+        .map_err(|_| app_err!("The Markdown writer returned invalid UTF-8."))?;
     out.str(if matches!(value, MetaValue::MetaInlines(_)) {
         text.trim_end_matches('\n')
     } else {
@@ -438,13 +423,18 @@ fn write_metadata(
     Ok(())
 }
 
-fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
-    let base = Path::new(input)
-        .parent()
+fn input_folder(input: &str) -> Option<&Path> {
+    if input == "-" {
+        return None;
+    }
+    let folder = Path::new(input).parent();
+    folder
         .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .canonicalize()
-        .ok();
+        .or(Some(Path::new(".")))
+}
+
+fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
+    let base = input_folder(input).and_then(|folder| folder.canonicalize().ok());
     let mut total: u64 = context
         .media
         .iter()
@@ -465,7 +455,7 @@ fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
         if let Some(path) = url.strip_prefix("./")
             && context.media.get(path).is_some()
         {
-            *url = path.into();
+            *url = path.into_text();
             return;
         }
         if crate::convert::is_http_url(url) {
@@ -487,15 +477,15 @@ fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
             total += contents.len() as u64;
             let key: weavon::Text = loop {
                 index += 1;
-                let name = format!("media/redacted-{index}.{ext}");
+                let name = weavon::ast::join_text!("media/redacted-", index, ".", ext);
                 if context.media.get(&name).is_none() {
-                    break name.into();
+                    break name.into_text();
                 }
             };
             context.media.insert(
                 key.clone(),
                 MediaItem {
-                    mime_type: mime.into(),
+                    mime_type: mime.into_text(),
                     contents,
                 },
             );
@@ -509,7 +499,7 @@ fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
 }
 
 fn image_extension(mime: &str) -> Option<&'static str> {
-    match mime {
+    weavon::ast::match_name! { mime,
         "image/jpeg" => Some("jpg"),
         "image/png" => Some("png"),
         "image/gif" => Some("gif"),
@@ -552,18 +542,54 @@ fn embed_images(doc: &mut Pandoc, context: &Context) {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"/+.-".contains(&b))
         {
-            image.2.url = format!(
-                "data:{};base64,{}",
+            image.2.url = weavon::ast::join_text!(
+                "data:",
                 item.mime_type,
+                ";base64,",
                 base64_encode(&item.contents)
             )
-            .into();
+            .into_text();
         }
     });
 }
 
+fn unchecked_images(media: &weavon::MediaBag) -> usize {
+    let unchecked = |item: &weavon::MediaItem| {
+        if item.mime_type == "image/svg+xml" {
+            verify::has_unchecked_data_image(&item.contents)
+        } else {
+            scrub_image_metadata(&item.contents).is_none()
+        }
+    };
+    media.iter().filter(|(_, item)| unchecked(item)).count()
+}
+
+fn warn_about_images(unchecked: usize, skipped: usize) {
+    if unchecked != 0 {
+        note(&weavon_data::concat2(
+            "Warning: ",
+            &unchecked_warning(unchecked),
+        ));
+    }
+    if skipped != 0 {
+        note(&say!(
+            "Warning: Omitted {} malformed images during redaction.",
+            skipped.to_string()
+        ));
+    }
+}
+
+fn unchecked_warning(count: usize) -> String {
+    say!(
+        "redact cannot check {} image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+        count.to_string()
+    )
+}
+
 fn report_text(
     report: &RedactReport,
+    unchecked_images: usize,
+    omitted: Option<&OmittedParts>,
     verification: Option<&VerificationReport>,
     json: bool,
 ) -> String {
@@ -587,10 +613,34 @@ fn report_text(
             w.field_usize("exif_images", report.exif_images);
             w.field_usize("other_scrubbed_images", report.other_scrubbed_images);
             w.field_usize("skipped_images", report.skipped_images);
+            let mut warning = String::new();
             if report.skipped_images != 0 {
-                w.field_str("warning", "Omitted malformed images during redaction.");
+                warning.push_str(cold!("Omitted malformed images during redaction. "));
             }
+            if unchecked_images != 0 {
+                warning.push_str(&unchecked_warning(unchecked_images));
+            }
+            if !warning.is_empty() {
+                w.field_str("warning", warning.trim_end());
+            }
+            w.field_usize("unchecked_images", unchecked_images);
             w.field_usize("comments", report.comments);
+            if let Some(parts) = omitted {
+                w.field("omitted_parts", |w| {
+                    w.object(|w| {
+                        for &OmittedKind { key, count, .. } in &parts.kinds {
+                            if count > 0
+                                || !weavon::ast::is_name!(
+                                    key,
+                                    "charts" | "smartart" | "macros" | "thumbnails"
+                                )
+                            {
+                                w.field_usize(key, count);
+                            }
+                        }
+                    });
+                });
+            }
             if let Some(ver) = verification {
                 w.field("verification", |w| {
                     w.object(|w| {
@@ -626,11 +676,21 @@ fn report_text(
         for (key, count) in &report.counts {
             let _ = writeln!(text, "{key} {count}");
         }
-        let _ = writeln!(text, "Metadata keys {}", report.metadata_keys.len());
-        let _ = writeln!(text, "JPEG images {}", report.exif_images);
-        let _ = writeln!(text, "PNG and GIF images {}", report.other_scrubbed_images);
-        let _ = writeln!(text, "Omitted malformed images {}", report.skipped_images);
-        let _ = write!(text, "Comments and change markers {}", report.comments);
+        for (name, count) in [
+            ("Metadata keys", report.metadata_keys.len()),
+            ("JPEG images", report.exif_images),
+            (cold!("PNG and GIF images"), report.other_scrubbed_images),
+            (cold!("Omitted malformed images"), report.skipped_images),
+            ("Unchecked images", unchecked_images),
+        ] {
+            let _ = writeln!(text, "{name} {count}");
+        }
+        let _ = write!(text, "Comments {}", report.comments);
+        if let Some(parts) = omitted {
+            for OmittedKind { name, count, .. } in &parts.kinds {
+                let _ = write!(text, "\nOmitted {name}s {count}");
+            }
+        }
         if let Some(ver) = verification {
             text.push('\n');
             text.push_str(ver.format_human().trim_end_matches('\n'));

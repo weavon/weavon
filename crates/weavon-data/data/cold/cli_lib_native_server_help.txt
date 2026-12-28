@@ -4,11 +4,13 @@ Runs the HTTP conversion server. Native mode listens on 127.0.0.1 and serves
 both the Pandoc server endpoints and the Weavon /v1 API routes.
 
 Options:
-      --host ADDR          Listen address (default: 127.0.0.1; alias --bind; use 0.0.0.0 in containers).
+      --host ADDR          Listen address (default: 127.0.0.1; use 0.0.0.0 in containers).
+      --bind ADDR          Alias for --host.
   -p, --port NUMBER        Port number (default: 3030).
   -t, --timeout NUMBER     Request timeout in seconds (default: 2).
       --max-memory MIB     Memory limit of one conversion in MiB (default: 512).
                            Each conversion runs in a worker process.
+      --ui DIR             Serve the web interface at / and its files under /ui/.
       --cors-allow-origin ORIGIN
                            Allow cross-origin browser requests from ORIGIN
                            (repeatable, or *; off by default).

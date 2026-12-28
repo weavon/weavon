@@ -1,8 +1,8 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, PdfString, Version, XrefEntry,
-    XrefKind,
+    CosDoc, CosError, CosLimits, Indirect, Lexer, Limit, ObjRef, Object, ParsePolicy, PdfString,
+    StreamRow, TableRow, Token, Version, XrefEntry, XrefKind, stream_rows,
 };
 
 use crate::common::{CATALOG, Counting, PAGES, Pdf, no_repair, position, zlib};
@@ -180,6 +180,20 @@ fn an_encrypted_file_is_refused() {
     let mut pdf = Pdf::with_catalog();
     pdf.object(9, "<</Filter /Standard /V 2>>");
     pdf.xref_table("/Root 1 0 R /Encrypt 9 0 R");
+    let source = SliceSource(pdf.bytes);
+    assert!(matches!(
+        CosDoc::open(&source, CosLimits::default()),
+        Err(CosError::Encrypted)
+    ));
+}
+
+#[test]
+fn an_update_cannot_drop_the_encryption_of_an_older_revision() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(9, "<</Filter /Standard /V 2>>");
+    pdf.xref_table("/Root 1 0 R /Encrypt 9 0 R");
+    pdf.object(3, "(plain)");
+    pdf.xref_table("/Root 1 0 R");
     let source = SliceSource(pdf.bytes);
     assert!(matches!(
         CosDoc::open(&source, CosLimits::default()),
@@ -435,4 +449,237 @@ fn the_endstream_scan_reads_each_byte_of_the_stream_about_once() {
         "read {} bytes of {len}",
         source.bytes_read()
     );
+}
+
+fn replaced(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let at = position(bytes, from.as_bytes()) as usize;
+    let mut bytes = bytes.to_vec();
+    bytes.splice(at..at + from.len(), to.bytes());
+    bytes
+}
+
+#[test]
+fn only_the_repair_policy_reads_damaged_cross_reference_data() {
+    let mut pdf = Pdf::with_catalog();
+    let xref = pdf.xref_table("/Root 1 0 R");
+    let good = pdf.bytes;
+    let catalog = position(&good, b"1 0 obj");
+    let overlap = format!("1 1\n{catalog:010} 00000 n\r\ntrailer");
+    let cases = [
+        ("no version", replaced(&good, "%PDF-1.7", "%PDF-1,7")),
+        ("shared number", replaced(&good, "trailer", &overlap)),
+        ("wide generation", replaced(&good, "00000 n", "99999 n")),
+        (
+            "cycle",
+            replaced(&good, "/Size", &format!("/Prev {xref} /Size")),
+        ),
+        (
+            "one closing bracket",
+            replaced(&good, "R>>\nstartxref", "R>\nstartxref"),
+        ),
+        (
+            "rows past /Size",
+            xref_stream_file("/Size 1 /Index [0 2]", &[(0, 0), (1, 1)]),
+        ),
+        ("damaged catalog", replaced(&good, "1 0 obj", "7 0 obj")),
+    ];
+    for (case, bytes) in cases {
+        let source = SliceSource(bytes);
+        let error = CosDoc::open(&source, no_repair()).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "{case} gave {error:?}"
+        );
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        let doc = CosDoc::open(&source, repair).unwrap();
+        assert_eq!(doc.version(), Version { major: 1, minor: 7 }, "{case}");
+        assert_eq!(doc.root(), Some(ObjRef::new(1, 0)), "{case}");
+        assert!(
+            matches!(doc.xref_entry(1), Some(XrefEntry::InUse { offset, .. }) if offset == catalog),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_policy_chooses_between_the_two_entries_of_a_hybrid_section() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(table)");
+    let stream = pdf.len();
+    let mut rows = row(1, stream as u32, 0);
+    rows.extend(row(2, 8, 0));
+    pdf.object_bytes(
+        9,
+        0,
+        &[
+            b"<</Type /XRef /Size 10 /W [1 4 2] /Index [9 1 3 1] /Length 14>>\nstream\n",
+            rows.as_slice(),
+            b"\nendstream",
+        ]
+        .concat(),
+    );
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream}"));
+    let source = SliceSource(pdf.bytes);
+    let entry = |policy| {
+        let limits = CosLimits {
+            policy,
+            ..no_repair()
+        };
+        CosDoc::open(&source, limits)
+            .unwrap()
+            .xref_entry(3)
+            .unwrap()
+    };
+    assert!(matches!(
+        entry(ParsePolicy::Strict),
+        XrefEntry::InUse { .. }
+    ));
+    assert_eq!(
+        entry(ParsePolicy::Repair),
+        XrefEntry::Compressed {
+            stream: 8,
+            index: 0
+        }
+    );
+}
+
+#[test]
+fn a_prev_that_names_the_stream_of_a_hybrid_section_comes_back() {
+    let mut pdf = Pdf::with_catalog();
+    let stream = pdf.len();
+    pdf.object_bytes(
+        9,
+        0,
+        &[
+            b"<</Type /XRef /Size 10 /W [1 4 2] /Index [9 1] /Length 7>>\nstream\n",
+            row(1, stream as u32, 0).as_slice(),
+            b"\nendstream",
+        ]
+        .concat(),
+    );
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream} /Prev {stream}"));
+    let source = SliceSource(pdf.bytes);
+    let strict = CosDoc::open(&source, no_repair());
+    assert!(
+        matches!(strict, Err(CosError::Malformed { .. })),
+        "{strict:?}"
+    );
+    let repair = CosLimits {
+        policy: ParsePolicy::Repair,
+        ..no_repair()
+    };
+    let doc = CosDoc::open(&source, repair).unwrap();
+    assert_eq!(doc.revisions().len(), 1);
+    assert_eq!(doc.decoded_len(), 7);
+}
+
+#[test]
+fn a_damaged_table_gives_the_rows_before_the_damage() {
+    let read = |text: &'static [u8], max_rows, stop_at: Option<u32>| {
+        let mut lexer = Lexer::new(text, 0, ParsePolicy::Repair);
+        let mut rows = Vec::new();
+        let result = lexer.table_rows(&mut |rows| rows <= max_rows, &mut |row| {
+            rows.push((row.num, row.field));
+            (Some(row.num) != stop_at).then_some(())
+        });
+        (result, rows, lexer.next_token().ok().flatten())
+    };
+    let text = b"3 2\n10 0 n\n0 1 f\n9 3\n20 0 n\n21 0 n\n22 0 n\ntrailer << >>";
+    let (result, rows, next) = read(text, 3, None);
+    result.unwrap();
+    assert_eq!(rows, [(3, 10), (4, 0), (9, 20), (10, 21), (11, 22)]);
+    assert_eq!(next, Some(Token::DictOpen));
+
+    let (result, rows, _) = read(text, 2, None);
+    assert!(matches!(result, Err(CosError::Limit(Limit::Objects))));
+    assert_eq!(rows, [(3, 10), (4, 0)]);
+
+    let (result, rows, _) = read(text, 3, Some(4));
+    assert!(matches!(result, Err(CosError::Malformed { .. })));
+    assert_eq!(rows, [(3, 10), (4, 0)]);
+
+    for damaged in [&b"3 2 10 0 n 0 /N f"[..], b"3 2 10 0 n", b"3 1 10 0 n (a"] {
+        let (result, rows, _) = read(damaged, 9, None);
+        assert!(matches!(result, Err(CosError::Malformed { .. })));
+        assert_eq!(rows, [(3, 10)], "{damaged:?}");
+    }
+
+    for damaged in [
+        &b"3 2 10 0 n 11 0 nn trailer"[..],
+        b"3 2 10 0 n 11 0 x trailer",
+        b"3 2 10 0 n + 0 n trailer",
+        b"3 2 10 0 n - 0 n trailer",
+        b"3 2 10 0 n 11 + n trailer",
+        b"3 1 10 0 n + 1 11 0 n trailer",
+        b"3 1 10 0 n 4 %7\n+ trailer",
+    ] {
+        let (result, rows, _) = read(damaged, 9, None);
+        assert!(
+            matches!(result, Err(CosError::Malformed { .. })),
+            "{result:?} {rows:?}"
+        );
+        assert_eq!(rows, [(3, 10)]);
+    }
+    let (result, rows, _) = read(b"+3 1 +10 -0 n trailer", 9, None);
+    result.unwrap();
+    assert_eq!(rows, [(3, 10)]);
+
+    let mut kinds = Vec::new();
+    Lexer::new(b"0 1 7 65535 f trailer", 0, ParsePolicy::Strict)
+        .table_rows(&mut |rows| rows == 1, &mut |row| {
+            kinds.push(row);
+            Some(())
+        })
+        .unwrap();
+    let free = TableRow {
+        num: 0,
+        field: 7,
+        generation: 65535,
+        kind: b"f",
+    };
+    assert_eq!(kinds, [free]);
+}
+
+#[test]
+fn a_short_cross_reference_stream_gives_the_rows_before_its_end() {
+    let read = |widths, subsections: &[(u32, u32)], data: &[u8]| {
+        let mut rows = Vec::new();
+        let result = stream_rows(widths, subsections, data, &mut |row| {
+            rows.push(row);
+            Some(())
+        });
+        (result, rows)
+    };
+    let row = |num, kind, second, third| StreamRow {
+        num,
+        kind,
+        second,
+        third,
+    };
+    let data = [1, 0, 9, 0, 2, 1, 0, 4];
+    let rows = [row(5, 1, 9, 0), row(8, 2, 256, 4)];
+    assert_eq!(
+        read([1, 2, 1], &[(5, 1), (8, 1)], &data),
+        (Some(()), rows.to_vec())
+    );
+    assert_eq!(
+        read([1, 2, 1], &[(5, 1), (8, 2)], &data),
+        (None, rows.to_vec())
+    );
+    assert_eq!(
+        read([0, 1, 0], &[(0, 1)], &[7]),
+        (Some(()), vec![row(0, 1, 7, 0)]),
+        "a type field with no width is 1"
+    );
+    assert_eq!(
+        read([0, 1, 0], &[(u32::MAX, 4), (3, 1)], &[7, 8]),
+        (Some(()), vec![row(u32::MAX, 1, 7, 0), row(3, 1, 8, 0)]),
+        "a subsection ends at the last object number and takes no more data"
+    );
+    for widths in [[0; 3], [9, 1, 1], [1, usize::MAX, 1]] {
+        assert_eq!(read(widths, &[(0, 1)], &data), (None, Vec::new()));
+    }
 }

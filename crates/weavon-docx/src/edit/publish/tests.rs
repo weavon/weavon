@@ -15,9 +15,34 @@ fn zip(entries: &[(&str, &[u8], i64)]) -> Vec<u8> {
 }
 
 fn copies(source: &[u8], written: &[u8], changed: &[&str]) -> Result<usize, DocxEditError> {
+    copies_and_added(source, written, changed, &[])
+}
+
+fn copies_and_added(
+    source: &[u8],
+    written: &[u8],
+    changed: &[&str],
+    added: &[&str],
+) -> Result<usize, DocxEditError> {
     let limits = ArchiveLimits::default();
     let written = Archive::open(written, limits).unwrap();
-    check_copies(source, &written, &changed.iter().copied().collect(), limits)
+    let added: Vec<String> = added.iter().map(|name| (*name).to_owned()).collect();
+    check_copies(source, &written, changed, &added, limits).map_err(|err| *err)
+}
+
+#[test]
+fn an_added_entry_after_the_source_entries_passes() {
+    let source = zip(&[("a.xml", b"<a/>", TIME)]);
+    let written = zip(&[("a.xml", b"<a/>", TIME), ("n.xml", b"<n/>", TIME)]);
+    assert_eq!(copies_and_added(&source, &written, &[], &["n.xml"]), Ok(1));
+    assert_eq!(
+        copies_and_added(&source, &written, &[], &["m.xml"]),
+        Err(DocxEditError::verify(
+            Some("m.xml"),
+            "an added part is not after the source entries"
+        ))
+    );
+    assert!(copies(&source, &written, &[]).is_err());
 }
 
 #[test]
@@ -160,7 +185,7 @@ fn each_paragraph_must_have_the_text_of_its_origin() {
         let edit = PartEdit {
             path: PART.to_owned(),
             kind: PartKind::Document,
-            base_bytes: &before,
+            source_bytes: Some(&before),
             base: &base,
             bytes: document(after),
             origins,
@@ -176,11 +201,11 @@ fn each_paragraph_must_have_the_text_of_its_origin() {
         )
     };
     assert_eq!(
-        publish_with(&["Uno", "Dos"], ["Uno", "Two"]).unwrap_err(),
+        *publish_with(&["Uno", "Dos"], ["Uno", "Two"]).unwrap_err(),
         block(2)
     );
     assert_eq!(
-        publish_with(&["", "Two"], ["Uno", "Two"]).unwrap_err(),
+        *publish_with(&["", "Two"], ["Uno", "Two"]).unwrap_err(),
         block(1)
     );
 }

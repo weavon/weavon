@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn single_spaces_break_and_space_runs_stay() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with --columns=5: "aaa   bbbZ" does not break; " lead" and "trail " break.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with --columns=5: "aaa   bbbZ" does not break; " lead" and "trail " break.
         assert_eq!(words("aaa   bbb").render(Some(5)), "aaa   bbb");
         assert_eq!(words("trail x").render(Some(5)), "trail\nx");
         assert_eq!(words("a\nb").render(None), "a\nb");

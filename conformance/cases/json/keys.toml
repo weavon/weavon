@@ -13,20 +13,20 @@ input = "{\"pandoc-api-version\":[1,23],\"meta\":{},\"blocks\":[],\"blocks\":[{\
 
 [[case]]
 id = "dup-blocks-bad-second"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[],\"blocks\":5}"
 
 [[case]]
 id = "dup-blocks-bad-first"
-reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":5,\"blocks\":[]}"
 
 [[case]]
 id = "dup-version"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"pandoc-api-version\":[1,22],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "dup-version-old-first"
-reader_error = true
 input = "{\"pandoc-api-version\":[1,22],\"pandoc-api-version\":[1,23],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
@@ -63,6 +63,7 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"m\":{\"t\":\"MetaMap\",\
 
 [[case]]
 id = "dup-meta-key-bad-second"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true},\"a\":5},\"blocks\":[]}"
 
 [[case]]

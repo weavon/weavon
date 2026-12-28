@@ -6,6 +6,9 @@
 //! page, the kind and the display-space box of its source. The analysis
 //! uses only the geometry and the fonts of the page:
 //!
+//! - It reads a page in its [`weavon_pages::ReadingFrame`], so a `/Rotate`
+//!   entry does not hide the text. The boxes are always those of the shown
+//!   page.
 //! - It takes running headers, running footers and page numbers out of the
 //!   margin bands.
 //! - It finds ruled tables from the vector rules of the page, and
@@ -15,8 +18,8 @@
 //! - It puts the page in reading order with a recursive XY cut, so a page
 //!   with one, two or three columns and full-width elements above or below
 //!   them reads column by column.
-//! - It groups lines into paragraphs, headings, nested lists and code
-//!   blocks, rejoins words that a line end hyphenates, and pairs each
+//! - It groups lines into paragraphs, equations, headings, nested lists
+//!   and code blocks, rejoins words that a line end hyphenates, and pairs each
 //!   figure and table with its caption.
 //!
 //! # Document facts
@@ -62,6 +65,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod equations;
 mod figures;
 mod flow;
 mod inlines;
@@ -69,6 +73,7 @@ mod layout;
 mod lists;
 mod margins;
 mod ndjson;
+mod overlay;
 mod runs;
 mod segments;
 mod sums;
@@ -77,8 +82,8 @@ mod tables;
 mod tests;
 
 use weavon_ast::{Attr, Block, Pandoc};
+use weavon_core::Context;
 use weavon_core::revision::{AnalysisId, Sha256Digest};
-use weavon_core::{Context, Result};
 use weavon_pages::{DocumentSummary, Page, PageNumber, Rect, SummaryLimits, WritingDirection};
 
 use crate::flow::{Draft, PageFacts};
@@ -91,8 +96,10 @@ use crate::tables::CellBudget;
 pub use crate::ndjson::NdjsonWriter;
 pub use crate::sums::{Amount, SumAxis, SumCheck};
 
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
+
 const FALLBACK_BODY_SIZE: f32 = 10.0;
-const SEGMENTATION_VERSION: &str = "understand-1";
+const SEGMENTATION_VERSION: &str = "understand-3";
 const MAX_LIST_DEPTH: usize = 16;
 
 /// The settings of an analysis.
@@ -167,6 +174,9 @@ pub enum BlockKind {
     },
     /// A [`Block::Para`].
     Paragraph,
+    /// A [`Block::Para`] that holds only mathematics. It has the characters
+    /// of the equation with their superscripts and subscripts.
+    Equation,
     /// A [`Block::BulletList`].
     BulletList,
     /// A [`Block::OrderedList`].
@@ -214,7 +224,8 @@ pub struct PositionedBlock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TableReport {
     /// The box of each column from left to right, in display space. Each
-    /// box goes from the top to the bottom of the table rows.
+    /// box goes from the top to the bottom of the table rows. On a page
+    /// whose rotation turns the table, left and top are those of the table.
     pub columns: Vec<Rect>,
     /// The number of rows, header rows included.
     pub rows: usize,
@@ -303,9 +314,9 @@ pub fn understand_page(
     summary: Option<&DocumentSummary>,
     options: &UnderstandOptions,
     context: &Context,
-) -> Result<PageUnderstanding> {
+) -> weavon_core::Result<PageUnderstanding> {
     let mut budget = CellBudget::new(context.limits.max_table_cells);
-    analyse_page(page, summary, options, context, &mut budget)
+    Ok(analyse_page(page, summary, options, context, &mut budget)?)
 }
 
 fn analyse_page(
@@ -317,26 +328,38 @@ fn analyse_page(
 ) -> Result<PageUnderstanding> {
     context.check_deadline()?;
     let display_size = page.boxes.display_size();
-    let (_, height) = display_size;
-    let split = margins::split(runs::text_runs(page), height, summary, options, context)?;
-    let upright: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
+    let frame = page.reading_frame();
+    let (_, height) = frame.size();
+    let runs = runs::text_runs(page, &frame);
+    let split = margins::split(runs, height, summary, options, context)?;
+    let mut upright = split.body;
+    upright.retain(|run| run.upright);
     let body_font_size = summary
         .and_then(DocumentSummary::dominant_body_font_size)
         .or_else(|| runs::modal_size(&upright));
     let em = body_font_size.unwrap_or(FALLBACK_BODY_SIZE);
     let lexicon = Lexicon::new(&upright);
-    let (vertical, body): (Vec<_>, Vec<_>) = upright.into_iter().partition(TextRun::is_vertical);
-    let (grid_tables, free) = tables::ruled(page, body, budget, context)?;
+    let (mut vertical, mut body) = (Vec::new(), Vec::new());
+    for run in upright {
+        if run.is_vertical() {
+            vertical.push(run);
+        } else {
+            body.push(run);
+        }
+    }
+    let (grid_tables, free) = tables::ruled(page, &frame, body, budget, context)?;
     context.check_deadline()?;
-    let elements = segments::segments(free)?
-        .into_iter()
-        .map(Element::Text)
-        .chain(page.items.iter().filter_map(|item| match item {
-            weavon_pages::PageItem::Image(image) => Some(Element::Image(image)),
-            _ => None,
-        }))
-        .chain(grid_tables.into_iter().map(Element::Table))
-        .collect();
+    let mut elements = text_elements(free)?;
+    for item in &page.items {
+        if let weavon_pages::PageItem::Image(image) = item
+            && let Some(bbox) = frame.from_display().transform_rect(image.bbox)
+        {
+            elements.push(Element::Image { image, bbox });
+        }
+    }
+    for table in grid_tables {
+        elements.push(Element::Table(table));
+    }
     let facts = PageFacts {
         body: em,
         summary,
@@ -350,31 +373,39 @@ fn analyse_page(
     let mut drafts = flow_drafts(elements, &facts, budget)?;
     for direction in [WritingDirection::VerticalRl, WritingDirection::VerticalLr] {
         let lines = vertical_drafts(&vertical, direction, &facts, budget)?;
-        let top = lines
-            .iter()
-            .map(|draft| draft.bbox.y0())
-            .fold(f32::INFINITY, f32::min);
+        let mut top = f32::INFINITY;
+        for draft in &lines {
+            top = top.min(draft.bbox.y0());
+        }
         let at = drafts
             .iter()
             .position(|draft| draft.bbox.y0() >= top)
             .unwrap_or(drafts.len());
-        drafts.splice(at..at, lines);
+        let below = drafts.split_off(at);
+        drafts.extend(lines);
+        drafts.extend(below);
     }
-    let drafts = figures::attach_captions(drafts, em)?;
-    let (headers, footers): (Vec<_>, Vec<_>) = if options.keep_headers_footers {
-        split
-            .running
-            .into_iter()
-            .map(|line| running_draft(line, &lexicon))
-            .partition(|draft| draft.kind == BlockKind::RunningHeader)
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let blocks = headers
-        .into_iter()
-        .chain(drafts)
-        .chain(footers)
-        .map(|draft| PositionedBlock {
+    let drafts = figures::attach_captions(equations::join_parts(drafts, em)?, em)?;
+    let (mut ordered, mut footers) = (Vec::new(), Vec::new());
+    if options.keep_headers_footers {
+        for line in split.running {
+            let draft = running_draft(line, &lexicon);
+            if draft.kind == BlockKind::RunningHeader {
+                ordered.push(draft);
+            } else {
+                footers.push(draft);
+            }
+        }
+    }
+    ordered.extend(drafts);
+    ordered.extend(footers);
+    let mut blocks = Vec::with_capacity(ordered.len());
+    for mut draft in ordered {
+        draft.map_boxes(&|bbox| {
+            let shown = frame.to_display().transform_rect(bbox);
+            shown.ok_or_else(runs::too_large)
+        })?;
+        blocks.push(PositionedBlock {
             block: draft.block,
             source: BlockSource {
                 page: page.number,
@@ -382,8 +413,8 @@ fn analyse_page(
                 bbox: draft.bbox,
             },
             table: draft.table,
-        })
-        .collect();
+        });
+    }
     context.check_deadline()?;
     Ok(PageUnderstanding {
         page: page.number,
@@ -434,27 +465,30 @@ fn flow_drafts(
     Ok(drafts)
 }
 
+fn text_elements(runs: Vec<TextRun<'_>>) -> Result<Vec<Element<'_>>> {
+    let mut elements = Vec::new();
+    for line in segments::segments(runs)? {
+        elements.push(Element::Text(line));
+    }
+    Ok(elements)
+}
+
 fn vertical_drafts(
     vertical: &[TextRun<'_>],
     direction: WritingDirection,
     facts: &PageFacts<'_>,
     budget: &mut CellBudget,
 ) -> Result<Vec<Draft>> {
-    let turned = vertical
-        .iter()
-        .filter(|run| run.direction == direction)
-        .map(|run| run.into_line_frame())
-        .collect::<Result<Vec<_>>>()?;
-    let elements = segments::segments(turned)?
-        .into_iter()
-        .map(Element::Text)
-        .collect();
+    let mut turned = Vec::new();
+    for run in vertical {
+        if run.direction == direction {
+            turned.push(run.into_line_frame()?);
+        }
+    }
+    let elements = text_elements(turned)?;
     let mut drafts = flow_drafts(elements, facts, budget)?;
     for draft in &mut drafts {
-        draft.bbox = runs::from_line_frame(direction, draft.bbox)?;
-        for column in draft.table.iter_mut().flat_map(|table| &mut table.columns) {
-            *column = runs::from_line_frame(direction, *column)?;
-        }
+        draft.map_boxes(&|bbox| runs::from_line_frame(direction, bbox))?;
     }
     Ok(drafts)
 }
@@ -492,7 +526,7 @@ pub fn understand_pages<'a>(
     summary: Option<&DocumentSummary>,
     options: &UnderstandOptions,
     context: &Context,
-) -> Result<DocumentUnderstanding> {
+) -> weavon_core::Result<DocumentUnderstanding> {
     let mut document = Pandoc::default();
     let mut sources = Vec::new();
     let mut budget = CellBudget::new(context.limits.max_table_cells);

@@ -1,4 +1,6 @@
 use std::sync::{Arc, OnceLock};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon::formats;
 use weavon::templates::{CompileError, Template, Val};
@@ -11,10 +13,14 @@ use weavon_core::{
 };
 
 use crate::http::Deadline;
-use crate::params::Params;
+use crate::params::{Params, sorted_entries};
 
 const MAX_FILE_BYTES: usize = 16 << 20;
-const PDF_HINT: &str = "To create a pdf using pandoc, use -t latex|beamer|context|ms|html5|typst\nand specify an output file with .pdf extension (-o filename.pdf).";
+fn pdf_hint() -> &'static str {
+    cold!(
+        "To create a pdf using pandoc, use -t latex|beamer|context|ms|html5|typst\nand specify an output file with .pdf extension (-o filename.pdf)."
+    )
+}
 
 pub(crate) struct Message {
     verbosity: &'static str,
@@ -56,7 +62,7 @@ pub(crate) fn prepare() -> Result<()> {
             // The DOCX writer initializes the shared highlighting registry.
             // Do this before a request starts its conversion deadline.
             let writer =
-                formats::writer("docx").ok_or_else(|| Error::UnknownWriter("docx".into()))?;
+                formats::writer("docx").ok_or_else(|| Error::UnknownWriter("docx".into_text()))?;
             let mut context = Context::pure();
             context.set_conversion_limits(ConversionLimits::restricted());
             writer.write(&Pandoc::default(), &Default::default(), &mut context)?;
@@ -79,7 +85,10 @@ pub(crate) fn convert(
         formats::reader(&from.name).ok_or_else(|| Error::UnknownReader(from.name.clone()))?;
     let writer = formats::writer(&to.name).ok_or_else(|| {
         if to.name == FormatId::Pdf {
-            crate::app_err_fmt(format_args!("Unknown output format 'pdf'{PDF_HINT}"))
+            crate::app_err(&weavon_data::concat2(
+                "Unknown output format 'pdf'",
+                pdf_hint(),
+            ))
         } else {
             Error::UnknownWriter(to.name.clone())
         }
@@ -95,12 +104,12 @@ pub(crate) fn convert(
     for (name, encoded) in params.files {
         let bytes = decode_base64(encoded, *file_budget)?;
         *file_budget -= bytes.len();
-        host.files.insert(name.into(), bytes);
+        host.files.insert(name.into_text(), bytes);
     }
     if params.citeproc {
         crate::citations::seed(&mut host);
     }
-    let mut context = Context::new(Box::new(host));
+    let mut context = Context::new(host.boxed());
     context.set_conversion_limits(conversion_limits(max_body, max_output));
     context.set_deadline(deadline.instant());
     context.set_cancel_token(cancel.cloned());
@@ -111,7 +120,7 @@ pub(crate) fn convert(
 
     if let Some(path) = params.abbreviations {
         let path = find_resource(&mut context, path)
-            .ok_or_else(|| Error::ResourceNotFound(path.into()))?;
+            .ok_or_else(|| Error::ResourceNotFound(path.into_text()))?;
         let bytes = context.read_file_limited(&path, MAX_FILE_BYTES)?;
         let text = utf8(bytes)?;
         params.reader.abbreviations = text.lines().map(Into::into).collect();
@@ -124,7 +133,7 @@ pub(crate) fn convert(
         params.writer.template = Some(Template::default());
     }
     if let Some(variables) = params.variables {
-        for (key, value) in variables.entries() {
+        for (key, value) in sorted_entries(variables) {
             params.writer.variables.insert(key, template_value(value));
         }
     }
@@ -137,7 +146,7 @@ pub(crate) fn convert(
     }
     let mut doc = match reader {
         Reader::Text(_) if from.name == FormatId::Csljson => {
-            weavon::citeproc::csljson::read_document_unpadded(
+            weavon_citeproc::csljson::read_document_unpadded(
                 params.text,
                 context.limits.max_nesting_depth,
             )?
@@ -168,7 +177,7 @@ pub(crate) fn convert(
     if markdown_reader(&from.name) {
         image_extension(&mut doc, &params.reader.default_image_extension);
     }
-    doc.meta.0.extend(params.metadata);
+    doc.meta.0.extend(params.metadata.0);
     if params.citeproc {
         crate::citations::apply(&mut doc, &params.reader, &mut context)?;
     }
@@ -238,7 +247,7 @@ fn message(message: &LogMessage) -> Message {
         verbosity: message.level().label(),
         message: match message {
             LogMessage::CouldNotFetchResource(path, _) => {
-                format!("Could not fetch resource {path}")
+                weavon_ast::join_text!("Could not fetch resource ", path)
             }
             other => other.text().into_string(),
         },
@@ -253,7 +262,7 @@ fn template_value(value: JsonValue<'_>) -> Val {
         JsonKind::Array => Val::List(value.items().map(template_value).collect()),
         JsonKind::Object => {
             let mut out = weavon::templates::Context::new();
-            for (key, value) in value.entries() {
+            for (key, value) in sorted_entries(value) {
                 out.0.insert(key.to_owned(), template_value(value));
             }
             Val::Map(out)
@@ -302,9 +311,10 @@ fn compile_template_with_mode(
         ) {
         rewritten = raw.replacen(
             "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
+            &weavon_ast::join_text!(
+                "<meta name=\"generator\" content=\"weavon ",
+                weavon::WEAVON_VERSION,
+                "\" />"
             ),
             1,
         );
@@ -313,9 +323,9 @@ fn compile_template_with_mode(
         raw
     };
     let name = if custom.is_some() {
-        format!("custom.{format}")
+        weavon_ast::join_text!("custom.", format)
     } else {
-        format!("templates/default.{format}")
+        weavon_ast::join_text!("templates/default.", format)
     };
     let max_depth = context.limits.max_nesting_depth;
     let mut load = |path: &str| -> Result<String> {
@@ -325,9 +335,9 @@ fn compile_template_with_mode(
             context.read_file_limited(&path, *budget)?
         } else {
             let name = path.rsplit('/').next().unwrap_or(path);
-            weavon_data::data_file(&format!("templates/{name}"))
+            weavon_data::data_file(&weavon_ast::join_text!("templates/", name))
                 .filter(|bytes| bytes.len() <= *budget)
-                .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))?
+                .ok_or_else(|| Error::CouldNotFindDataFile(path.into_text()))?
                 .to_vec()
         };
         *budget -= bytes.len();
@@ -337,7 +347,7 @@ fn compile_template_with_mode(
         .map(Some)
         .map_err(|error| match error {
             CompileError::Partial(error) => error,
-            other => Error::Template(format!("'{}'", other).into()),
+            other => Error::Template(weavon_ast::join_text!("'", other, "'").into()),
         })
 }
 
@@ -350,29 +360,34 @@ pub(crate) fn fill_empty_html_title(html: String) -> String {
     }
     let body = html
         .find("<body")
-        .map_or(html.as_str(), |offset| &html[offset..]);
+        .map_or(html.as_str(), |offset| html.at(offset..));
     let title = first_html_heading_text(body)
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "Document".to_owned());
-    html.replacen(EMPTY, &format!("<title>{title}</title>"), 1)
+    html.replacen(
+        EMPTY,
+        &weavon_ast::join_text!("<title>", title, "</title>"),
+        1,
+    )
 }
 
 fn first_html_heading_text(html: &str) -> Option<String> {
     let bytes = html.as_bytes();
     let mut i = 0;
     while i + 3 < bytes.len() {
-        if bytes[i] == b'<'
+        if bytes.copy_at(i) == b'<'
             && matches!(bytes[i + 1], b'h' | b'H')
             && matches!(bytes[i + 2], b'1'..=b'6')
             && matches!(bytes[i + 3], b'>' | b' ' | b'\t' | b'\n' | b'\r')
         {
             let level = bytes[i + 2];
-            let open_end = html[i..].find('>')? + i + 1;
-            let close_tag = format!("</h{}>", level as char);
-            let close_end = html[open_end..]
+            let open_end = html.at(i..).find('>')? + i + 1;
+            let close_tag = weavon_ast::join_text!("</h", level as char, ">");
+            let close_end = html
+                .at(open_end..)
                 .find(&close_tag)
-                .or_else(|| html[open_end..].find(&close_tag.to_ascii_uppercase()))?;
-            let inner = &html[open_end..open_end + close_end];
+                .or_else(|| html.at(open_end..).find(&close_tag.to_ascii_uppercase()))?;
+            let inner = html.at(open_end..open_end + close_end);
             let stripped = strip_html_tags(inner);
             let trimmed = stripped.trim();
             if !trimmed.is_empty() {
@@ -401,7 +416,8 @@ fn strip_html_tags(input: &str) -> String {
 }
 
 fn utf8(bytes: Vec<u8>) -> Result<String> {
-    String::from_utf8(bytes).map_err(|_| Error::App("A virtual file is not valid UTF-8.".into()))
+    String::from_utf8(bytes)
+        .map_err(|_| Error::App("A virtual file is not valid UTF-8.".into_text()))
 }
 
 /// Finds a virtual file on the resource path. The names are POSIX paths on
@@ -424,7 +440,7 @@ pub(crate) fn find_resource(context: &mut Context, name: &str) -> Option<String>
 }
 
 fn set_language(language: Option<&MetaValue>, context: &mut Context) {
-    use weavon::citeproc::lang::{parse_lang, render_lang};
+    use weavon_citeproc::lang::{parse_lang, render_lang};
 
     let text = language.map(weavon_core::shared::stringify_meta);
     let table = text
@@ -438,7 +454,7 @@ fn set_language(language: Option<&MetaValue>, context: &mut Context) {
                 .script
                 .as_ref()
                 .filter(|_| lang.region.is_some())
-                .map(|script| format!("{base}-{script}"));
+                .map(|script| weavon_ast::join_text!(base, "-", script));
             [Some(full.as_str()), script.as_deref(), Some(base)]
                 .into_iter()
                 .flatten()
@@ -447,7 +463,7 @@ fn set_language(language: Option<&MetaValue>, context: &mut Context) {
     context.set_translations(table.map(|table| {
         let mut map = std::collections::BTreeMap::new();
         for &(term, value) in table {
-            map.insert(term.into(), value.into());
+            map.insert(term.into_text(), value.into_text());
         }
         map
     }));
@@ -460,7 +476,7 @@ fn configure_highlighting(
     let Some(style) = options.highlight_style.as_deref() else {
         return Ok(());
     };
-    if matches!(
+    if weavon_ast::is_name!(
         style,
         "pygments"
             | "tango"
@@ -477,13 +493,13 @@ fn configure_highlighting(
         && let Some(path) = find_resource(context, style)
     {
         options.highlight_theme = Some(LoadedFile {
-            path: style.into(),
+            path: style.into_text(),
             bytes: Arc::from(context.read_file_limited(&path, MAX_FILE_BYTES)?),
         });
         return Ok(());
     }
     Err(Error::Option(
-        format!("Unknown highlight-style {style}").into(),
+        weavon_ast::join_text!("Unknown highlight-style ", style).into(),
     ))
 }
 
@@ -573,13 +589,17 @@ fn prepare_text(
         if c == '\t' {
             let spaces = tab_stop - column % tab_stop;
             if spaces > max_bytes.saturating_sub(output.len()) {
-                return Err(Error::App("Tab expansion exceeds the input limit.".into()));
+                return Err(Error::App(
+                    "Tab expansion exceeds the input limit.".into_text(),
+                ));
             }
             output.extend(std::iter::repeat_n(' ', spaces));
             column += spaces;
         } else {
             if c.len_utf8() > max_bytes.saturating_sub(output.len()) {
-                return Err(Error::App("Tab expansion exceeds the input limit.".into()));
+                return Err(Error::App(
+                    "Tab expansion exceeds the input limit.".into_text(),
+                ));
             }
             output.push(c);
             column = if c == '\n' { 0 } else { column + 1 };
@@ -607,7 +627,7 @@ fn markdown_indentation(text: &str, tab_stop: i64, limit: usize) -> Result<Strin
         let in_fence = fence.is_some();
         if let Some((byte, count)) = fence {
             if marker.is_some_and(|(first, length)| {
-                byte == first && length >= count && bare[length..].trim().is_empty()
+                byte == first && length >= count && bare.at(length..).trim().is_empty()
             }) {
                 fence = None;
             }
@@ -619,7 +639,7 @@ fn markdown_indentation(text: &str, tab_stop: i64, limit: usize) -> Result<Strin
             result.push_str(line);
         } else if spaces >= tab_stop {
             result.extend(std::iter::repeat_n(' ', 4));
-            result.push_str(&line[tab_stop..]);
+            result.push_str(line.at(tab_stop..));
         } else {
             let indent = spaces.min(3);
             result.extend(std::iter::repeat_n(' ', indent));
@@ -627,7 +647,7 @@ fn markdown_indentation(text: &str, tab_stop: i64, limit: usize) -> Result<Strin
         }
         if result.len() > limit {
             return Err(Error::App(
-                "Markdown indentation exceeds the input limit.".into(),
+                "Markdown indentation exceeds the input limit.".into_text(),
             ));
         }
     }
@@ -652,7 +672,9 @@ pub(crate) fn decode_base64(input: &str, limit: usize) -> Result<Vec<u8>> {
         started = true;
         if bits >= 2 {
             if output.len() == limit {
-                return Err(Error::App("Decoded Base64 exceeds the byte limit.".into()));
+                return Err(Error::App(
+                    "Decoded Base64 exceeds the byte limit.".into_text(),
+                ));
             }
             output.push((accumulator << (8 - bits)) | (value >> (bits - 2)));
             bits -= 2;
@@ -762,7 +784,7 @@ mod tests {
         )?))
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` ends a Markdown fragment with a line end
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` ends a Markdown fragment with a line end
     /// after an empty note.
     #[test]
     fn an_empty_note_ends_with_a_line_end() -> Result<()> {
@@ -786,7 +808,7 @@ mod tests {
         Ok(())
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` returns the raw CommonMark writer output,
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` returns the raw CommonMark writer output,
     /// which has no final line end when a reference list ends the document.
     #[test]
     fn a_commonmark_fragment_keeps_the_writer_end() -> Result<()> {
@@ -810,7 +832,7 @@ mod tests {
         Ok(())
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` gives no line end after the `@end float`
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` gives no line end after the `@end float`
     /// of a captioned table, also in a figure, and one line end after a
     /// table with no caption.
     #[test]
@@ -836,7 +858,7 @@ mod tests {
         Ok(())
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` reads Markdown with the same result with
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` reads Markdown with the same result with
     /// and without `preserve-tabs`. The flag changes only the other readers.
     #[test]
     fn preserve_tabs_does_not_change_markdown() -> Result<()> {

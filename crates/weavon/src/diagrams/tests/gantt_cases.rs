@@ -368,13 +368,27 @@ fn gantt_axis_formatter_writes_a_percent_for_a_double_percent() {
 #[test]
 fn gantt_axis_formatter_writes_each_specifier_at_midnight() {
     let monday_2024_01_01 = 19_723;
-    let format =
-        "%a|%A|%b|%B|%c|%d|%e|%f|%H|%I|%j|%k|%l|%L|%m|%M|%p|%q|%Q|%s|%S|%u|%U|%w|%W|%x|%X|%y|%Y|%Z";
+    let format = "%a|%A|%b|%B|%c|%d|%e|%f|%H|%I|%j|%k|%l|%L|%m|%M|%p|%q|%Q|%s|%S|%u|%U|%w|%W|%x|%X|%y|%Y|%G|%g|%V|%Z";
     assert_eq!(
         gantt::format_axis_day(format, monday_2024_01_01),
         "Mon|Monday|Jan|January|1/1/2024, 12:00:00 AM|01| 1|000000|00|12|001| 0|12|000|01|00|AM|1|\
-         1704067200000|1704067200|00|1|00|1|01|1/1/2024|12:00:00 AM|24|2024|%Z"
+         1704067200000|1704067200|00|1|00|1|01|1/1/2024|12:00:00 AM|24|2024|2024|24|01|%Z"
     );
+}
+
+#[test]
+fn gantt_axis_iso_week_crosses_the_year() {
+    // The week belongs to the year of its Thursday, as ISO 8601 says.
+    for (days, date, week) in [
+        (20_087, "2024-12-30", "2025-W01"),
+        (18_628, "2021-01-01", "2020-W53"),
+        (18_631, "2021-01-04", "2021-W01"),
+        (20_454, "2026-01-01", "2026-W01"),
+    ] {
+        assert_eq!(gantt::format_axis_day("%Y-%m-%d", days), date);
+        assert_eq!(gantt::format_axis_day("%G-W%V", days), week);
+        assert_eq!(gantt::format_axis_day("%g", days), &week[2..4]);
+    }
 }
 
 #[test]
@@ -403,11 +417,11 @@ gantt
 ";
     let svg = render("mermaid", source);
     assert_svg(&svg);
-    assert!(svg.contains(">Dec 01<"), "{svg}");
+    assert!(svg.contains(">2026-12-01<"), "{svg}");
     let label_tag = svg
         .split('<')
-        .find(|tag| tag.contains(">Dec 01"))
-        .expect("Dec 01 label element");
+        .find(|tag| tag.contains(">2026-12-01"))
+        .expect("2026-12-01 label element");
     assert!(
         label_tag.contains("text-anchor=\"start\""),
         "first date label should be start-aligned clear of column border: {label_tag}"
@@ -418,14 +432,72 @@ const PLAIN_GANTT: &str = "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-03, 10d
 
 #[test]
 fn gantt_day_tick_interval_ticks_each_day() {
-    let plain = render("mermaid", PLAIN_GANTT);
+    let plain = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-03, 20d\n",
+    );
     let daily = render(
         "mermaid",
-        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1day\n  A : 2024-01-03, 10d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1day\n  axisFormat %d\n  A : 2024-01-03, 20d\n",
     );
     assert_svg(&daily);
-    assert!(!plain.contains("Jan 03"), "{plain}");
-    assert!(daily.contains("Jan 03"), "{daily}");
+    assert!(plain.contains(">2024-01-03<"), "{plain}");
+    assert!(!plain.contains(">2024-01-06<"), "{plain}");
+    assert!(daily.contains(">06<"), "{daily}");
+}
+
+#[test]
+fn gantt_default_ticks_match_d3_time_intervals() {
+    // A short axis format leaves room for the label of each tick.
+    let tick_labels = |days: &str| -> Vec<String> {
+        let source = format!(
+            "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat %y%j\n  A : 2024-01-01, {days}d\n"
+        );
+        let svg = render("mermaid", &source);
+        assert_svg(&svg);
+        svg.split("<text ")
+            .skip(1)
+            .filter_map(|part| {
+                let text = part.split_once('>')?.1.split_once("</text>")?.0;
+                (text.len() == 5 && text.starts_with('2')).then(|| text.to_owned())
+            })
+            .collect()
+    };
+    let daily = tick_labels("14");
+    assert!(daily.contains(&"24015".to_owned()), "{daily:?}");
+    let two_days = tick_labels("15");
+    assert_eq!(two_days.first().map(String::as_str), Some("24001"));
+    assert_eq!(two_days.last().map(String::as_str), Some("24015"));
+    assert_eq!(two_days.len(), 8);
+    let weekly = tick_labels("38");
+    assert_eq!(weekly, ["24007", "24014", "24021", "24028", "24035"]);
+    let monthly = tick_labels("148");
+    assert_eq!(monthly.first().map(String::as_str), Some("24001"));
+    assert_eq!(monthly.last().map(String::as_str), Some("24122"));
+    let quarterly = tick_labels("600");
+    assert_eq!(quarterly.first().map(String::as_str), Some("24001"));
+    assert!(quarterly.contains(&"24092".to_owned()), "{quarterly:?}");
+    let yearly = tick_labels("2200");
+    assert_eq!(yearly.first().map(String::as_str), Some("24001"));
+    assert_eq!(yearly[1], "25001");
+}
+
+#[test]
+fn gantt_tick_labels_do_not_overlap() {
+    let svg = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-05, 27d\n",
+    );
+    let mut places: Vec<f64> = svg
+        .split("<text")
+        .filter(|tag| tag.contains(">2024-"))
+        .map(|tag| number_attr(tag, "x").unwrap())
+        .collect();
+    assert!(places.len() > 3, "{svg}");
+    places.remove(0);
+    for pair in places.windows(2) {
+        assert!(pair[1] - pair[0] > 60.0, "{places:?}");
+    }
 }
 
 #[test]
@@ -434,17 +506,20 @@ fn gantt_week_ticks_start_on_sunday_or_on_the_weekday() {
         "mermaid",
         "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1week\n  A : 2024-01-03, 20d\n",
     );
-    assert!(week.contains("Jan 07") && week.contains("Jan 14"), "{week}");
-    assert!(!week.contains("Jan 08"), "{week}");
+    assert!(
+        week.contains("2024-01-07") && week.contains("2024-01-14"),
+        "{week}"
+    );
+    assert!(!week.contains("2024-01-08"), "{week}");
     let monday = render(
         "mermaid",
         "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1week\n  weekday monday\n  A : 2024-01-03, 20d\n",
     );
     assert!(
-        monday.contains("Jan 08") && monday.contains("Jan 15"),
+        monday.contains("2024-01-08") && monday.contains("2024-01-15"),
         "{monday}"
     );
-    assert!(!monday.contains("Jan 07"), "{monday}");
+    assert!(!monday.contains("2024-01-07"), "{monday}");
 }
 
 #[test]
@@ -454,7 +529,7 @@ fn gantt_month_ticks_start_on_the_first_day_of_a_month() {
         "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1month\n  A : 2024-01-03, 80d\n",
     );
     assert!(
-        month.contains("Feb 01") && month.contains("Mar 01"),
+        month.contains("2024-02-01") && month.contains("2024-03-01"),
         "{month}"
     );
 }

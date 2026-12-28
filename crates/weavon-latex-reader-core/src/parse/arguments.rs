@@ -1,4 +1,13 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    /// In tests: the bytes of the source lines that error messages copied.
+    pub static COPIED_LINE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl<'a, 'c> Parser<'a, 'c> {
     /// True when the group that the next token opens holds one group and
@@ -44,8 +53,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
             }
             self.scanned.set(self.scanned.get() + at - base);
-            let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
-            let Some(&end) = ends.get(&at) else {
+            let ends = self.group_ends();
+            let Some(end) = ends.of(at) else {
                 return false;
             };
             return self
@@ -54,10 +63,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 .is_some_and(|tok| tok.tag() == KindTag::Close);
         }
         let mut tokens = self
-            .scan()
-            .skip(skip)
-            .skip_while(|tok| matches!(tok.kind(), Kind::Space | Kind::Newline));
-        if tokens.next().is_none_or(|tok| tok.kind() != Kind::Open) {
+            .ahead_from(skip)
+            .skip_while(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline));
+        if tokens.next().is_none_or(|tok| tok.tag() != KindTag::Open) {
             return false;
         }
         let mut nesting = 1usize;
@@ -73,7 +81,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 _ => {}
             }
         }
-        nesting == 0 && tokens.next().is_some_and(|tok| tok.kind() == Kind::Close)
+        nesting == 0 && tokens.next().is_some_and(|tok| tok.tag() == KindTag::Close)
     }
 
     /// True when the next token is a group word such as `\begingroup` and
@@ -83,14 +91,25 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// True when the next token is a group word and no token of the input
-    /// or of a pending expansion closes its group.
+    /// or of a pending expansion closes its group cleanly before an unmatched `\end`.
     pub fn group_word_unclosed_in_input(&self) -> bool {
         if !self.peek_raw().is_some_and(Tok::is_group_word) {
             return false;
         }
-        if self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
-            let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
-            return !ends.contains_key(&self.raw_position());
+        if self.skips.is_empty() && !plain_scans() {
+            if self.pending.is_empty() {
+                return !self.group_ends().closes_cleanly(self.raw_position());
+            }
+            if self.pending.len() == 1
+                && self.pending[0].is_group_word()
+                && self.position > 0
+                && self
+                    .tokens
+                    .get(self.position - 1)
+                    .is_some_and(|tok| self.is_word(tok, "bgroup"))
+            {
+                return !self.group_ends().closes_cleanly(self.position - 1);
+            }
         }
         let indexed = !plain_scans();
         let scanned = if indexed {
@@ -99,19 +118,53 @@ impl<'a, 'c> Parser<'a, 'c> {
             usize::MAX
         };
         let mut nesting = 0usize;
-        for tok in self.scan().take(scanned) {
+        let mut env_depth = 0usize;
+        for tok in self.ahead().take(scanned) {
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close if nesting == 1 => return false,
                 Kind::Close => nesting = nesting.saturating_sub(1),
+                Kind::Word if !self.native_features && nesting > 0 => match self.tok_word(tok) {
+                    Some("begin") => env_depth += 1,
+                    Some("end") if env_depth == 0 => return true,
+                    Some("end") => env_depth -= 1,
+                    _ => {}
+                },
                 _ => {}
             }
         }
-        !indexed
-            || !self
-                .group_depths
-                .get_or_init(|| GroupDepths::new(&self.tokens, |tok| self.group_kind(tok)))
-                .closes(self.raw_position(), nesting)
+        if !indexed {
+            return true;
+        }
+        let depths = self.group_depths.get_or_init(|| {
+            GroupDepths::new_with_ends(self.scan_tokens().map(|(_, tok)| {
+                (
+                    self.group_kind(tok),
+                    tok.tag() == KindTag::Word && self.is_word(tok, "end"),
+                )
+            }))
+        });
+        if !depths.closes(self.raw_position(), nesting) {
+            return true;
+        }
+        if !self.native_features && depths.has_end_from(self.raw_position()) {
+            for tok in self.ahead().skip(scanned) {
+                match self.group_kind(tok) {
+                    Kind::Open => nesting += 1,
+                    Kind::Close if nesting == 1 => return false,
+                    Kind::Close => nesting = nesting.saturating_sub(1),
+                    Kind::Word if nesting > 0 => match self.tok_word(tok) {
+                        Some("begin") => env_depth += 1,
+                        Some("end") if env_depth == 0 => return true,
+                        Some("end") => env_depth -= 1,
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            return true;
+        }
+        false
     }
 
     #[inline]
@@ -120,11 +173,18 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(self.peek_raw().map(|tok| tok.kind()))
     }
 
+    /// The tag of the token that [`Parser::peek_kind`] gives.
+    #[inline]
+    pub fn peek_tag(&mut self) -> R<Option<KindTag>> {
+        self.expand()?;
+        Ok(self.peek_raw().map(Tok::tag))
+    }
+
     #[inline]
     pub fn skip_spaces(&mut self) {
         while matches!(
-            self.peek_raw().map(|tok| tok.kind()),
-            Some(Kind::Space | Kind::Newline | Kind::Comment)
+            self.peek_raw().map(Tok::tag),
+            Some(KindTag::Space | KindTag::Newline | KindTag::Comment)
         ) {
             self.bump();
         }
@@ -133,8 +193,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[inline]
     pub fn skip_blank(&mut self) {
         while matches!(
-            self.peek_raw().map(|tok| tok.kind()),
-            Some(Kind::Space | Kind::Newline | Kind::Comment | Kind::Par)
+            self.peek_raw().map(Tok::tag),
+            Some(KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par)
         ) {
             self.bump();
         }
@@ -146,7 +206,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.bumps == self.overlay_end {
             return;
         }
-        while matches!(self.peek_raw().map(|tok| tok.kind()), Some(Kind::Space)) {
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Space)
+        {
             self.bump();
         }
     }
@@ -154,15 +217,17 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Pandoc keeps a starred `\label` as a label span in the text, also in
     /// a float.
     pub fn starred_label_at(&self, skip: usize) -> bool {
-        self.scan()
-            .skip(skip)
-            .find(|tok| tok.kind() != Kind::Space)
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'))
+        self.ahead_from(skip)
+            .find(|tok| tok.tag() != KindTag::Space)
+            .is_some_and(|tok| tok.is_other('*'))
     }
 
     pub fn label_star(&mut self) {
         if self.starred_label_at(0) {
-            while self.peek_raw().is_some_and(|tok| tok.kind() == Kind::Space) {
+            while self
+                .peek_raw()
+                .is_some_and(|tok| tok.tag() == KindTag::Space)
+            {
                 self.bump();
             }
             self.bump();
@@ -171,10 +236,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn star(&mut self) -> bool {
-        if matches!(
-            self.peek_raw().map(|tok| tok.kind()),
-            Some(Kind::Other('*'))
-        ) {
+        if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.bump();
             true
         } else {
@@ -196,6 +258,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             Kind::Close | Kind::Par => None,
             Kind::Letters if self.tok_text(&next).chars().nth(1).is_some() => {
+                let recorded = self.recorders.mark();
                 let tok = self.bump()?;
                 let text = self.tok_text(&tok);
                 let mut letters: Vec<Tok> = text
@@ -209,7 +272,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                         )
                     })
                     .collect();
-                let first = letters.remove(0);
+                let first = letters.remove_at(0);
+                self.recorders.truncate(recorded);
+                self.recorders
+                    .push_token(first.text(self.input, &self.pool));
                 self.pending.extend(letters.into_iter().rev());
                 Some(vec![first])
             }
@@ -217,30 +283,77 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The tokens of an argument of a definition. Pandoc reads the argument
-    /// after blank lines, and stops when the input ends before the argument
-    /// or inside its braces.
+    /// The tokens of an argument of a definition. Pandoc stops at a blank line
+    /// or when the input ends before the argument or inside its braces.
     pub fn definition_argument(&mut self) -> R<Vec<Tok>> {
-        self.require_text_argument()?;
+        if self.native_features {
+            self.require_text_argument()?;
+            return self.closed_argument();
+        }
+        self.skip_spaces();
+        if let Some(tok) = self.peek_raw()
+            && tok.tag() == KindTag::Par
+        {
+            if let Some(end) = &self.package_end {
+                let nls = self.tok_text(tok).bytes().filter(|&b| b == b'\n').count();
+                let (line, col) = if nls > 2 {
+                    (self.tok_position(tok).0 + 2, 1)
+                } else {
+                    (end.line, end.column)
+                };
+                return Err(Stop::Unexpected(
+                    format!(
+                        "Error at \"{}\" (line {}, column {}):\nunexpected ()",
+                        end.source, line, col
+                    )
+                    .into(),
+                ));
+            }
+            if !self.tok_text(tok).contains("\n\n") && self.ahead().nth(1).is_none() {
+                self.ends_inside("unexpected ()")?;
+            } else {
+                let (line, _) = self.tok_position(tok);
+                self.stop_at(line + 2, 1, "unexpected ()")?;
+            }
+        } else if self.peek_raw().is_none() {
+            let msg = if self.package_end.is_some() {
+                "unexpected end of input"
+            } else {
+                "unexpected ()"
+            };
+            self.ends_inside(msg)?;
+        }
         self.closed_argument()
     }
 
     /// The tokens of an argument, or none at the end of the input. Pandoc
     /// stops when the input ends inside the braces of the argument.
     pub fn closed_argument(&mut self) -> R<Vec<Tok>> {
+        self.argument_closed_or("unexpected end of input")
+    }
+
+    /// [`Self::closed_argument`], with the MESSAGE of the error at the end of
+    /// the input.
+    pub fn argument_closed_or(&mut self, message: &str) -> R<Vec<Tok>> {
+        let (tokens, closed) = self.argument_and_end()?;
+        if !closed {
+            self.ends_inside(message)?;
+        }
+        Ok(tokens)
+    }
+
+    /// The tokens of an argument, and false when the input ends inside its
+    /// braces.
+    pub fn argument_and_end(&mut self) -> R<(Vec<Tok>, bool)> {
         self.skip_spaces();
         if !self
             .peek_raw()
-            .is_some_and(|tok| tok.literal_kind() == Kind::Open)
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
-            return Ok(self.argument_tokens().unwrap_or_default());
+            return Ok((self.argument_tokens().unwrap_or_default(), true));
         }
         self.bump();
-        let (tokens, closed) = self.tokens_until_close_or_end();
-        if !closed {
-            self.ends_inside("unexpected end of input")?;
-        }
-        Ok(tokens)
+        self.tokens_until_close_or_end_checked()
     }
 
     /// The tokens up to the `}` that closes the current group, which it consumes.
@@ -250,30 +363,50 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// `tokens_until_close`, and false when the input ends before the `}`.
     pub fn tokens_until_close_or_end(&mut self) -> (Vec<Tok>, bool) {
-        let mut nesting = 0usize;
         let mut out = Vec::new();
-        while let Some(tok) = self.bump() {
-            match tok.literal_kind() {
-                Kind::Open => nesting += 1,
-                Kind::Close if nesting == 0 => return (out, true),
-                Kind::Close => nesting -= 1,
-                _ => {}
-            }
-            out.push(tok);
+        let closed = self.drain_until_close(Some(&mut out));
+        (out, closed)
+    }
+
+    pub fn tokens_until_close_or_end_checked(&mut self) -> R<(Vec<Tok>, bool)> {
+        let result = self.tokens_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
         }
-        (out, false)
+        Ok(result)
     }
 
     /// Consumes tokens up to and including the matching `}`, without
     /// allocating a `Vec<Tok>`. Returns false if input ends before `}`.
     pub fn skip_until_close_or_end(&mut self) -> bool {
+        self.drain_until_close(None)
+    }
+
+    pub fn skip_until_close_or_end_checked(&mut self) -> R<bool> {
+        let closed = self.skip_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(closed)
+    }
+
+    #[inline(never)]
+    fn drain_until_close(&mut self, mut out: Option<&mut Vec<Tok>>) -> bool {
         let mut nesting = 0usize;
+        let mut steps = 0usize;
         while let Some(tok) = self.bump() {
-            match tok.literal_kind() {
-                Kind::Open => nesting += 1,
-                Kind::Close if nesting == 0 => return true,
-                Kind::Close => nesting -= 1,
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return false;
+            }
+            match tok.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => return true,
+                KindTag::Close => nesting -= 1,
                 _ => {}
+            }
+            if let Some(buf) = out.as_deref_mut() {
+                buf.push(tok);
             }
         }
         false
@@ -294,11 +427,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self.skips.is_empty()
             && self.recorders.is_empty()
             && let Some([open, inner, close]) = self.tokens.get(self.position..self.position + 3)
-            && open.literal_kind() == Kind::Open
-            && !matches!(inner.literal_kind(), Kind::Open | Kind::Close)
-            && close.literal_kind() == Kind::Close
+            && open.literal_tag() == KindTag::Open
+            && !matches!(inner.literal_tag(), KindTag::Open | KindTag::Close)
+            && close.literal_tag() == KindTag::Close
         {
             let inner_bumps = inner.bump_count();
+            let close = *close;
+            self.record_source_end(close);
             self.position += 3;
             self.bumps += 2 + inner_bumps;
             self.expansion_call = None;
@@ -315,8 +450,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             Kind::Close | Kind::Par => {}
             Kind::Letters if self.tok_text(&next).chars().nth(1).is_some() => {
+                let recorded = self.recorders.mark();
                 let Some(tok) = self.bump() else { return };
-                let text = self.tok_text(&tok);
+                let text = tok.text(self.input, &self.pool);
                 let mut chars = text.chars();
                 if let Some(first_ch) = chars.next() {
                     let first_len = first_ch.len_utf8();
@@ -327,6 +463,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                             tok.depth,
                             tok.frozen,
                         );
+                        self.recorders.truncate(recorded);
+                        self.recorders
+                            .push_token(text.get(..first_len).unwrap_or_default());
                         self.pending.push(rest);
                     }
                 }
@@ -348,7 +487,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self
                 .tokens
                 .get(self.position)
-                .is_some_and(|tok| tok.kind() == Kind::Open && tok.span.is_source())
+                .is_some_and(|tok| tok.tag() == KindTag::Open && tok.span.is_source())
         {
             // Fast path: scan contiguous source tokens until matching `}` when
             // no macro-expandable token (`Word`, or `Symbol` with macros) appears.
@@ -361,7 +500,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let mut expected_byte = start_byte;
             let mut fast_end = None;
             let mut extra_bumps = 0usize;
-            while let Some(tok) = self.tokens.get(idx) {
+            while let Some(tok) = self.scan_token(idx) {
                 if !tok.span.is_source() || tok.span.byte_start() != expected_byte {
                     break;
                 }
@@ -384,25 +523,23 @@ impl<'a, 'c> Parser<'a, 'c> {
                 idx += 1;
             }
             if let Some((close_idx, end_byte)) = fast_end {
+                let close = self.tokens[close_idx];
+                self.record_source_end(close);
                 let consumed = close_idx + 1 - self.position + extra_bumps;
                 self.position = close_idx + 1;
                 self.bumps += consumed;
                 self.expansion_call = None;
-                return Ok(weavon_ast::Text::new(&self.input[start_byte..end_byte]));
+                return Ok(text_from(self.input.at(start_byte..end_byte)));
             }
         }
-        self.argument_text_with(false, |_| true)
+        self.argument_text_with(|_| true)
     }
 
-    pub fn argument_text_with(
-        &mut self,
-        required_end: bool,
-        mut keep: impl FnMut(&Tok) -> bool,
-    ) -> R<Text> {
+    pub fn argument_text_with(&mut self, mut keep: impl FnMut(&Tok) -> bool) -> R<Text> {
         self.skip_spaces();
         if !self
             .peek_raw()
-            .is_some_and(|tok| tok.literal_kind() == Kind::Open)
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
             return Ok(self.argument_source_text());
         }
@@ -425,18 +562,20 @@ impl<'a, 'c> Parser<'a, 'c> {
                 text.push_str(self.tok_text(&tok));
             }
         }
-        if required_end {
-            self.ends_inside("unexpected ()")?;
-        }
+        self.ends_inside("unexpected end of input")?;
         Ok(text)
     }
 
     pub fn inlines_of(&mut self, tokens: Vec<Tok>) -> R<Vec<Inline>> {
-        self.scope(|parser| {
-            parser.with_tokens(tokens, |parser| {
-                let inlines = parser.inlines(Until::Close)?;
-                Ok(parser.finish_inlines_trimmed(inlines))
-            })
+        self.scope(|parser| parser.option_inlines_of(tokens))
+    }
+
+    /// The inlines of the tokens of an option. An option is not a group, so
+    /// a definition in it stays after it.
+    pub fn option_inlines_of(&mut self, tokens: Vec<Tok>) -> R<Vec<Inline>> {
+        self.with_tokens(tokens, |parser| {
+            let inlines = parser.inlines(Until::Close)?;
+            Ok(parser.finish_inlines_trimmed(inlines))
         })
     }
 
@@ -459,7 +598,10 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn argument_inlines_buf(&mut self) -> R<Inlines> {
         self.skip_spaces();
         self.expand()?;
-        if self.peek_raw().is_some_and(|tok| tok.kind() == Kind::Open) {
+        if self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
             self.bump();
             self.skip_stream_noops();
             let inlines = if self.whole_group_after(0) {
@@ -484,8 +626,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Ok(out);
         }
-        let tokens = self.argument_tokens().unwrap_or_default();
-        if tokens.first().is_some_and(|tok| tok.kind() == Kind::Word) {
+        let tokens = self
+            .unrecorded(|parser| parser.argument_tokens())
+            .unwrap_or_default();
+        if tokens.first().is_some_and(|tok| tok.tag() == KindTag::Word) {
             self.skip_word_spaces();
         }
         Ok(Inlines(self.inlines_of(tokens)?))
@@ -514,7 +658,10 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// `\noindent` and `\maketitle`.
     pub fn skip_group(&mut self) {
         self.skip_spaces();
-        if self.peek_raw().is_some_and(|tok| tok.kind() == Kind::Open) {
+        if self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
             self.bump();
             self.skip_until_close_or_end();
         }
@@ -524,7 +671,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// the group.
     pub fn close_group(&mut self) -> R<()> {
         match self.peek_raw() {
-            Some(tok) if tok.kind() == Kind::Close => {
+            Some(tok) if tok.tag() == KindTag::Close => {
                 self.bump();
                 Ok(())
             }
@@ -582,7 +729,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn require_link_text(&mut self) -> R<()> {
         self.skip_spaces();
         let paragraph_gap = self.peek_raw().is_some_and(|tok| {
-            tok.kind() == Kind::Par
+            tok.tag() == KindTag::Par
                 && self.tok_text(tok).bytes().filter(|&b| b == b'\n').count() > 1
         });
         self.skip_blank();
@@ -597,6 +744,31 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn end_environment(&mut self) {
+        if !self.finished
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && self.spans.is_none()
+            && let Some([word, open, inner, close]) =
+                self.tokens.get(self.position..self.position + 4)
+            && word.tag() == KindTag::Word
+            && word.span.is_source()
+            && word.span.len() == 4
+            && self
+                .input
+                .as_bytes()
+                .get(word.span.byte_start()..word.span.byte_start() + 4)
+                == Some(b"\\end")
+            && open.literal_tag() == KindTag::Open
+            && !matches!(inner.literal_tag(), KindTag::Open | KindTag::Close)
+            && close.literal_tag() == KindTag::Close
+        {
+            let inner_bumps = inner.bump_count();
+            self.position += 4;
+            self.bumps += 3 + inner_bumps;
+            self.expansion_call = None;
+            return;
+        }
         if self.peek_raw().is_some_and(|tok| self.is_word(tok, "end")) {
             self.bump();
             self.skip_argument_tokens();
@@ -612,15 +784,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Stop::Unexpected(Text::default());
         };
         let shown = if let Some(name) = self.tok_word(tok) {
-            let spelling = self.diagnostic_spelling(tok, self.scan().nth(1));
+            let spelling = self.diagnostic_spelling(tok, self.ahead().nth(1));
             format!(
                 "(CtrlSeq \"{name}\") {}",
                 weavon_ast::json::show_string(&spelling)
             )
         } else if let Kind::Param(n @ 1..) = tok.kind() {
-            format!("(Arg {n}) \"#{n}\"")
+            weavon_ast::join_text!("(Arg ", n, ") \"#", n, "\"")
         } else {
-            format!("Symbol \"{}\"", self.tok_first_text(tok))
+            weavon_ast::join_text!("Symbol \"", self.tok_first_text(tok), "\"")
         };
         let SourcePos {
             source,
@@ -630,7 +802,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let source = if source.is_empty() {
             String::new()
         } else {
-            format!("\"{source}\" ")
+            weavon_ast::join_text!("\"", source, "\" ")
         };
         let message = format!(
             "unexpected Tok {source}(line {line}, column {column}) {shown}\nexpecting end of input"
@@ -639,7 +811,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         // first token of the input.
         if (line, column) == (1, 1) && self.pending.is_empty() {
             return Stop::Unexpected(
-                format!("Error at \"source\" (line 1, column 1):\n{message}").into(),
+                weavon_ast::join_text!("Error at \"source\" (line 1, column 1):\n", message).into(),
             );
         }
         self.error_at(tok, &message)
@@ -649,6 +821,40 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// prints it. An error in an included file has no source line.
     pub fn error_at(&self, tok: &Tok, message: &str) -> Stop {
         self.error_at_origin(self.tok_origin(tok), message)
+    }
+
+    /// Formats Pandoc's `Error at (line L, column C):unknown parse error`
+    /// diagnostic (no newline after the colon) right after `tok`.
+    pub fn unknown_parse_error_after(&self, tok: &Tok) -> Stop {
+        let origin = self.tok_origin(tok);
+        let (line, col) = self.resolve_origin(origin);
+        let column = col.saturating_add(1);
+        if let Origin::Token(included) = origin
+            && let Some((name, ..)) = self.pool.included_position(included.span)
+        {
+            return Stop::Unexpected(
+                format!("Error at \"{name}\" (line {line}, column {column}):unknown parse error")
+                    .into(),
+            );
+        }
+        let offsets = self.line_offsets();
+        let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
+        let source_line = offsets.get(index).map_or("", |&start| {
+            let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
+            self.input.at(start..end).trim_end_matches(['\r', '\n'])
+        });
+        let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
+        let source = if self.source_name.is_empty() {
+            String::new()
+        } else {
+            format!("\"{}\" ", self.source_name)
+        };
+        Stop::Unexpected(
+            format!(
+                "Error at {source}(line {line}, column {column}):unknown parse error\n{source_line}\n{caret}^"
+            )
+            .into(),
+        )
     }
 
     /// `error_at` for the token of `origin`.
@@ -665,17 +871,22 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn error_at_position(&self, line: u32, column: u32, message: &str) -> Stop {
+        if self.div_rule.drops_error_text {
+            return Stop::Unexpected(message.into());
+        }
         let offsets = self.line_offsets();
         let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
         let source_line = offsets.get(index).map_or("", |&start| {
             let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
-            self.input[start..end].trim_end_matches(['\r', '\n'])
+            self.input.at(start..end).trim_end_matches(['\r', '\n'])
         });
+        #[cfg(any(test, feature = "test-hooks"))]
+        COPIED_LINE_BYTES.set(COPIED_LINE_BYTES.get() + source_line.len());
         let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
         let source = if self.source_name.is_empty() {
             String::new()
         } else {
-            format!("\"{}\" ", self.source_name)
+            weavon_ast::join_text!("\"", self.source_name, "\" ")
         };
         Stop::Unexpected(
             format!(
@@ -709,25 +920,27 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// An argument that a macro or a conditional can give is not checked.
     /// The end of the input, or a paragraph break, is `unexpected ()`.
     pub fn check_argument(&self, name: &str, skip: usize) -> R<()> {
-        let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
-        if matches!(
-            name,
-            "item"
-                | "end"
-                | "textbar"
-                | "textless"
-                | "textgreater"
-                | "textbackslash"
-                | "textasciitilde"
-                | "textquotesingle"
-                | "textasciigrave"
-                | "tightlist"
-                | "protect"
-                | "phantomsection"
-        ) || !known_words::is_maybe_known_word_for(name.as_bytes(), self.native_features)
+        if self.native_features || !known_words::is_maybe_known_word_for(name.as_bytes(), false) {
+            return Ok(());
+        }
+        let b0 = name.as_bytes().first().copied().unwrap_or(0);
+        if matches!(name, "item" | "end" | "tightlist")
+            || (matches!(b0, b'p' | b't')
+                && weavon_ast::is_name!(
+                    name,
+                    "protect"
+                        | "phantomsection"
+                        | "textbar"
+                        | "textless"
+                        | "textgreater"
+                        | "textbackslash"
+                        | "textasciitilde"
+                        | "textquotesingle"
+                ))
         {
             return Ok(());
         }
+        let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
         if !self.finished
             && self.pending.is_empty()
             && self.skips.is_empty()
@@ -736,11 +949,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             match next.literal_tag() {
                 KindTag::Open => {
-                    let b0 = name.as_bytes().first().copied().unwrap_or(0);
                     if !matches!(
                         b0,
                         b'd' | b'g' | b'e' | b'x' | b'l' | b'n' | b'r' | b'p' | b'D' | b'i'
-                    ) || !matches!(
+                    ) || !weavon_ast::is_name!(
                         name,
                         "includegraphics"
                             | "def"
@@ -757,7 +969,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
                 KindTag::Word | KindTag::Symbol
-                    if matches!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
+                    if matches!(b0, b'd' | b'g' | b'e' | b'x' | b'l')
+                        && weavon_ast::is_name!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
                 {
                     return Ok(());
                 }
@@ -768,92 +981,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
-pub fn name_in_cow<'a, 't>(
-    mut tokens: impl Iterator<Item = &'t Tok>,
-    input: &'a str,
-    pool: &TextPool,
-) -> Option<std::borrow::Cow<'a, str>> {
-    let mut first = tokens.next()?;
-    while first.kind() == Kind::Space {
-        first = tokens.next()?;
-    }
-    if first.kind() != Kind::Open {
-        return None;
-    }
-    let second = tokens.next()?;
-    if second.kind() == Kind::Close {
-        return Some(std::borrow::Cow::Borrowed(""));
-    }
-    let third = tokens.next()?;
-    if third.kind() == Kind::Close {
-        if second.span.is_source() {
-            let start = second.span.byte_start();
-            return Some(std::borrow::Cow::Borrowed(
-                &input[start..start + second.span.len()],
-            ));
-        }
-        return Some(std::borrow::Cow::Owned(second.text(input, pool).to_owned()));
-    }
-    let mut name = String::new();
-    name.push_str(second.text(input, pool));
-    name.push_str(third.text(input, pool));
-    for tok in tokens {
-        if tok.kind() == Kind::Close {
-            return Some(std::borrow::Cow::Owned(name));
-        }
-        name.push_str(tok.text(input, pool));
-    }
-    None
-}
-
-pub fn name_in<'a>(
-    tokens: impl Iterator<Item = &'a Tok>,
-    input: &str,
-    pool: &TextPool,
-) -> Option<Text> {
-    name_in_cow(tokens, input, pool).map(|name| Text::new(&name))
-}
-
-pub fn without_comments() -> impl FnMut(&Tok) -> bool {
-    let mut comment = false;
-    move |tok| {
-        let keep = tok.kind() != Kind::Comment && !(comment && tok.kind() == Kind::Newline);
-        comment = tok.kind() == Kind::Comment;
-        keep
-    }
-}
-
-pub fn tokens_text_in(tokens: &[Tok], input: &str, pool: &TextPool) -> Text {
-    let cap: usize = tokens.iter().map(|tok| tok.span.len()).sum();
-    let mut out = Text::with_capacity(cap);
-    for tok in tokens {
-        out.push_str(tok.text(input, pool));
-    }
-    out
-}
-
-pub fn skip_option_gap<'t>(
-    tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Tok>>,
-    line_ends: usize,
-) -> (usize, bool) {
-    let mut seen = 0;
-    let mut skip = 0;
-    while let Some(tok) = tokens.next_if(|tok| match tok.kind() {
-        Kind::Space | Kind::Comment => true,
-        Kind::Newline => seen < line_ends,
-        _ => false,
-    }) {
-        seen += usize::from(tok.kind() == Kind::Newline);
-        skip += 1;
-    }
-    (skip, seen > 0)
-}
-
-/// The number of `[n]`. A number too large for `usize` is `usize::MAX`:
-/// no input has so many arguments.
-pub fn parameter_count(text: &str) -> Option<usize> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some(text.parse().unwrap_or(usize::MAX))
-}
+pub use super::token_text::{
+    name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, tokens_text_in_checked,
+    without_comments,
+};

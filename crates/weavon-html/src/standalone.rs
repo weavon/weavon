@@ -4,16 +4,23 @@
 //! The context holds the metadata, the variables of the writer options and
 //! `meta-json` (`weavon_core::shared::meta_context`). The writer then sets
 //! each field below only when the context has no value of that name. The
-//! command line owns the fields that depend on it (`pagetitle` when the
-//! document has no title, `css`, the include options and `-V`).
+//! command line owns the fields that depend on it (`css`, the include
+//! options and `-V`).
 
+mod page_title;
+
+use crate::Result;
 use std::cell::RefCell;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::IntoText as _;
 
-use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Target};
+use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::shared::meta_context::{meta_to_context, normalize_date};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
-use weavon_core::{CaptionPosition, Context, Error, HighlightMethod, HtmlMathMethod, Result, Term};
+use weavon_core::{
+    CaptionPosition, Context, Error, HighlightMethod, HtmlMathMethod, LogMessage, Term,
+};
 use weavon_layout::Doc;
 use weavon_templates::{Context as TemplateContext, Val};
 
@@ -37,19 +44,47 @@ pub(crate) struct TocEntry {
 }
 
 impl Html<'_> {
+    /// Records metadata blocks or inlines as a document for a template.
+    /// Pandoc keeps a trailing line break in HTML metadata values after
+    /// template interpolation removes one final newline.
+    fn record_meta_doc(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
+        let mut tape = self.record(write)?;
+        let mut ends_with_break = false;
+        tape.for_each_event(|ev| {
+            ends_with_break = matches!(
+                ev,
+                weavon_layout::sink::TapeEvent::Cr | weavon_layout::sink::TapeEvent::NewLine
+            );
+        });
+        if ends_with_break {
+            tape.cr();
+        }
+        let doc = weavon_layout::tape_to_doc(&tape);
+        self.out.recycle(tape);
+        Ok(doc)
+    }
+
     /// Converts the metadata with this writer, before the body, as Pandoc does.
     pub(crate) fn meta_context(&mut self, meta: &Meta) -> Result<TemplateContext> {
         let max_depth = self.max_depth;
         let variables = &self.options.variables;
         check_variable_depth(variables, max_depth)?;
         let writer = RefCell::new(&mut *self);
-        meta_to_context(
+        Ok(meta_to_context(
             meta,
             variables,
             max_depth,
-            &mut |blocks| writer.borrow_mut().record_doc(|w| w.blocks(blocks, 0)),
-            &mut |inlines| writer.borrow_mut().record_doc(|w| w.inlines(inlines, 0)),
-        )
+            &mut |blocks| {
+                Ok(writer
+                    .write_ref()
+                    .record_meta_doc(|w| w.blocks(blocks, 0))?)
+            },
+            &mut |inlines| {
+                Ok(writer
+                    .write_ref()
+                    .record_meta_doc(|w| w.inlines(inlines, 0))?)
+            },
+        )?)
     }
 
     /// Adds the fields of the writer to a context from `meta_context`.
@@ -57,26 +92,28 @@ impl Html<'_> {
     pub(crate) fn add_writer_fields(
         &mut self,
         context: &mut TemplateContext,
-        meta: &Meta,
+        doc: &Pandoc,
         core: &mut Context,
     ) -> Result<()> {
-        let mut fields: Vec<(&str, Val)> = Vec::new();
+        let meta = &doc.meta;
+        let kept_title = context.get("pagetitle").map(page_title::is_kept);
         if self.options.table_of_contents
             && !self
                 .slides
                 .is_some_and(|slide| slide.format == SlideFormat::S5)
             && let Some(toc) = self.table_of_contents()?
         {
-            fields.push(("toc", Val::Simple(toc.clone())));
-            fields.push(("table-of-contents", Val::Simple(toc)));
+            set_default(context, "toc", Val::from(toc.clone()));
+            set_default(context, "table-of-contents", Val::from(toc));
         }
         let text = |value: String| Val::text(escape_attribute(&value, false));
-        if let Some(title) = meta
+        let title = meta
             .get("title")
             .and_then(inline_text)
-            .filter(|t| !t.is_empty())
-        {
-            fields.push(("pagetitle", text(title)));
+            .filter(|t| !t.is_empty());
+        let kept_title = kept_title.unwrap_or(title.is_some());
+        if let Some(title) = title {
+            set_default(context, "pagetitle", text(title));
         }
         // A list gives each item with inline text, in the order of the
         // oracle matrix `src/meta_fields.jsonl`: first the inlines, then the
@@ -94,58 +131,73 @@ impl Html<'_> {
             _ => Vec::new(),
         };
         if !names.is_empty() {
-            fields.push(("author-meta", Val::List(names)));
+            set_default(context, "author-meta", Val::List(names));
         }
         if let Some(date) = meta
             .get("date")
             .and_then(inline_text)
             .and_then(|d| normalize_date(&d))
         {
-            fields.push(("date-meta", Val::text(date)));
+            set_default(context, "date-meta", Val::text(date));
         }
         if let Some(description) = meta.get("description").and_then(description_text) {
-            fields.push(("description-meta", text(description)));
+            set_default(context, "description-meta", text(description));
         }
         // Pandoc looks up the term also when a variable replaces it, so the
         // warnings of a missing translation are the same.
-        fields.push(("abstract-title", Val::text(core.term(Term::Abstract))));
-        fields.push((
-            "document-css",
-            Val::Bool(self.slides.is_none() && context.get("css").is_none()),
-        ));
-        fields.push(("quotes", Val::Bool(self.wrote_q_tags)));
+        set_default(
+            context,
+            "abstract-title",
+            Val::text(core.term(Term::Abstract)),
+        );
+        let has_css = self.slides.is_none() && context.get("css").is_none();
+        set_default(context, "document-css", Val::Bool(has_css));
+        set_default(context, "quotes", Val::Bool(self.wrote_q_tags));
         if self.wrote_bibliography {
-            fields.push(("csl-css", Val::Bool(true)));
+            set_default(context, "csl-css", Val::Bool(true));
         }
         if let Some(math) = self.math_variable()? {
-            fields.push(("math", Val::Simple(math)));
+            set_default(context, "math", Val::from(math));
         }
         if matches!(
             self.options.html_math_method,
             HtmlMathMethod::PlainMath | HtmlMathMethod::WebTex(_) | HtmlMathMethod::MathSvg
         ) {
-            fields.push(("displaymath-css", Val::Bool(true)));
+            set_default(context, "displaymath-css", Val::Bool(true));
         }
-        fields.push((
+        set_default(
+            context,
             "mathjax",
             Val::Bool(matches!(
                 self.options.html_math_method,
                 HtmlMathMethod::MathJax(_)
             )),
-        ));
-        fields.push(("html5", Val::Bool(self.html5())));
-        fields.push((
+        );
+        set_default(context, "html5", Val::Bool(self.html5()));
+        set_default(
+            context,
             "table-caption-below",
             Val::Bool(self.options.table_caption_position == CaptionPosition::CaptionBelow),
-        ));
+        );
         if !self.options.identifier_prefix.is_empty() {
-            fields.push((
+            set_default(
+                context,
                 "idprefix",
                 Val::text(self.options.identifier_prefix.clone()),
-            ));
+            );
         }
-        for (name, value) in fields {
-            context.0.entry(name.to_owned()).or_insert(value);
+        if let Some(template) = &self.options.template
+            && !kept_title
+            && let Some(title) = page_title::fallback(template.source(), &self.options.variables)
+        {
+            if self.native && self.slides.is_none() {
+                context.insert("pagetitle", text(page_title::native(&doc.blocks)));
+            } else {
+                self.warnings
+                    .borrow_mut()
+                    .push(LogMessage::NoTitleElement(title.as_str().into()));
+                context.insert("pagetitle", Val::text(title));
+            }
         }
         Ok(())
     }
@@ -161,7 +213,7 @@ impl Html<'_> {
             ("slideous-url", "slideous"),
             ("s5-url", "s5/default"),
         ] {
-            fields.0.entry(key.into()).or_insert_with(|| Val::text(url));
+            set_default(fields, key, Val::text(url));
         }
         match self.slides.map(|slides| slides.format) {
             Some(SlideFormat::DzSlides) if fields.get("dzslides-core").is_none() => {
@@ -169,36 +221,25 @@ impl Html<'_> {
             }
             Some(SlideFormat::RevealJs) => {
                 if let HtmlMathMethod::MathJax(url) = &self.options.html_math_method {
-                    fields
-                        .0
-                        .entry("mathjaxurl".into())
-                        .or_insert_with(|| Val::text(url.as_str()));
+                    set_default(fields, "mathjaxurl", Val::text(url.as_str()));
                 }
                 if self.options.highlight_method == HighlightMethod::Idiomatic {
-                    fields
-                        .0
-                        .entry("highlight-js".into())
-                        .or_insert(Val::Bool(true));
+                    set_default(fields, "highlight-js", Val::Bool(true));
                 }
-                for (key, value) in REVEAL_DEFAULTS {
-                    fields
-                        .0
-                        .entry((*key).into())
-                        .or_insert_with(|| match *value {
-                            "true" => Val::Bool(true),
-                            "false" => Val::Bool(false),
-                            _ => Val::text(*value),
-                        });
+                for (key, value) in reveal_defaults() {
+                    let value = match value {
+                        "true" => Val::Bool(true),
+                        "false" => Val::Bool(false),
+                        _ => Val::text(value),
+                    };
+                    set_default(fields, key, value);
                 }
                 let auto = match fields.get("scrollProgress") {
                     None | Some(Val::Null) => true,
                     Some(Val::Simple(doc)) => doc.render(None) == "auto",
                     _ => false,
                 };
-                fields
-                    .0
-                    .entry("scrollProgressAuto".into())
-                    .or_insert(Val::Bool(auto));
+                set_default(fields, "scrollProgressAuto", Val::Bool(auto));
                 if matches!(fields.get("scrollSnap"), Some(Val::Simple(doc)) if doc.render(None) == "false")
                 {
                     fields.insert("scrollSnap", Val::Bool(false));
@@ -242,7 +283,13 @@ impl Html<'_> {
             }
             HtmlMathMethod::KaTex(url) => self
                 .record_doc(|w| {
-                    w.script(&[("defer", ""), ("src", &format!("{url}katex.min.js"))], "");
+                    w.script(
+                        &[
+                            ("defer", ""),
+                            ("src", &weavon_ast::join_text!(url, "katex.min.js")),
+                        ],
+                        "",
+                    );
                     w.out.newline();
                     w.open("script", &[]);
                     w.out.open_flush();
@@ -251,7 +298,7 @@ impl Html<'_> {
                     w.out.newline();
                     w.close("script");
                     w.out.newline();
-                    let href = format!("{url}katex.min.css");
+                    let href = weavon_ast::join_text!(url, "katex.min.css");
                     w.void(
                         "link",
                         &[
@@ -338,7 +385,7 @@ impl Html<'_> {
         let mut text = Vec::new();
         if let Some(number) = entry.number.as_ref().filter(|n| !n.is_empty()) {
             text.push(Inline::span(
-                Attr::new("", vec!["toc-section-number".into()], Vec::new()),
+                Attr::new("", vec!["toc-section-number".into_text()], Vec::new()),
                 vec![Inline::Str(number.clone().into())],
             ));
             text.push(Inline::Space);
@@ -358,57 +405,22 @@ impl Html<'_> {
     }
 }
 
-/// Default values of the Reveal.js configuration fields in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
-const REVEAL_DEFAULTS: &[(&str, &str)] = &[
-    ("autoPlayMedia", "null"),
-    ("autoSlide", "0"),
-    ("autoSlideMethod", "null"),
-    ("autoSlideStoppable", "true"),
-    ("backgroundTransition", "fade"),
-    ("center", "true"),
-    ("controls", "true"),
-    ("controlsBackArrows", "faded"),
-    ("controlsLayout", "bottom-right"),
-    ("controlsTutorial", "true"),
-    ("defaultTiming", "null"),
-    ("disableLayout", "false"),
-    ("display", "block"),
-    ("embedded", "false"),
-    ("fragmentInURL", "true"),
-    ("fragments", "true"),
-    ("hash", "true"),
-    ("hashOneBasedIndex", "false"),
-    ("help", "true"),
-    ("hideCursorTime", "5000"),
-    ("hideInactiveCursor", "true"),
-    ("history", "false"),
-    ("keyboard", "true"),
-    ("loop", "false"),
-    ("mobileViewDistance", "2"),
-    ("mouseWheel", "false"),
-    ("navigationMode", "default"),
-    ("overview", "true"),
-    ("pause", "true"),
-    ("preloadIframes", "null"),
-    ("previewLinks", "false"),
-    ("progress", "true"),
-    ("respondToHashChanges", "true"),
-    ("rtl", "false"),
-    ("scrollActivationWidth", "0"),
-    ("scrollLayout", "full"),
-    ("scrollSnap", "mandatory"),
-    ("showNotes", "false"),
-    ("showSlideNumber", "all"),
-    ("shuffle", "false"),
-    ("slideNumber", "false"),
-    ("touch", "true"),
-    ("transition", "slide"),
-    ("transitionSpeed", "default"),
-    ("viewDistance", "3"),
-];
+/// Sets a field that the metadata and the variables do not set.
+#[inline(never)]
+pub(crate) fn set_default(fields: &mut TemplateContext, name: &str, value: Val) {
+    fields.0.entry(name.to_owned()).or_insert(value);
+}
+
+/// Default values of the Reveal.js configuration fields in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+fn reveal_defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
+    use weavon_data::cold;
+    cold::get(cold::REVEAL_DEFAULTS)
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+}
 
 /// The body of the KaTeX loader script element for `--katex`, observed in
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output. Written inside a flush region so template indentation
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output. Written inside a flush region so template indentation
 /// applies to the `<script>` and `</script>` tags without indenting inner
 /// script lines (I-CLI-51). Fixed output script literals are permitted by
 /// ADR 37 (`docs/ADR.md`, decision D7; `docs/ISSUES.md`, I-HTML-36).
@@ -488,8 +500,9 @@ pub(crate) fn without_links_and_notes(inlines: &[Inline], max_depth: usize) -> R
 fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Result<()> {
     let Some(depth) = depth.checked_sub(1) else {
         return Err(Error::App(
-            "The document is nested too deeply for the HTML writer.".into(),
-        ));
+            "The document is nested too deeply for the HTML writer.".into_text(),
+        )
+        .into());
     };
     let inner = |content: &[Inline]| -> Result<Vec<Inline>> {
         let mut inner = Vec::with_capacity(content.len());
@@ -568,9 +581,7 @@ mod tests {
         Template::compile(&path, &source, 64, &mut load).unwrap()
     }
 
-    /// The options of `tools/standalone.lua`, with the same fixed `pagetitle`
-    /// for a document without a title.
-    fn options(opts: &serde_json::Value, doc: &weavon_ast::Pandoc) -> WriterOptions {
+    fn standalone_lua_options(opts: &serde_json::Value) -> WriterOptions {
         let flag = |key: &str| opts[key].as_bool().unwrap_or(false);
         let mut options = WriterOptions::default();
         options.table_of_contents = flag("toc");
@@ -604,14 +615,6 @@ mod tests {
                 .variables
                 .insert(key.clone(), value.as_str().unwrap_or_default());
         }
-        let titled = doc
-            .meta
-            .get("title")
-            .and_then(super::inline_text)
-            .is_some_and(|t| !t.is_empty());
-        if !titled && options.variables.get("pagetitle").is_none() {
-            options.variables.insert("pagetitle", Val::text("Fixed"));
-        }
         options
     }
 
@@ -631,7 +634,7 @@ mod tests {
             };
             let format = format.as_str().unwrap();
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
-            let mut options = options(opts, &doc);
+            let mut options = standalone_lua_options(opts);
             options.template = Some(compile("probe", format, "$toc$|$body$"));
             let version = if format == "html4" {
                 Version::Html4
@@ -755,9 +758,7 @@ mod tests {
 
     /// Replays `src/meta_fields.jsonl` (`tools/meta_fields.py`): the fields
     /// `pagetitle`, `author-meta`, `date-meta` and `description-meta` for
-    /// each metadata value kind. `pandoc.write` gives `Untitled` for a
-    /// document without a title text; Weavon leaves that to the command line
-    /// (I-HTML-35), so the test sets the same variable.
+    /// each metadata value kind.
     #[test]
     fn the_meta_field_matrix_has_no_difference() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meta_fields.jsonl");
@@ -774,14 +775,6 @@ mod tests {
             };
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
             let mut options = WriterOptions::default();
-            let titled = doc
-                .meta
-                .get("title")
-                .and_then(super::inline_text)
-                .is_some_and(|t| !t.is_empty());
-            if !titled {
-                options.variables.insert("pagetitle", Val::text("Untitled"));
-            }
             let format = format.as_str().unwrap();
             options.template = Some(compile("probe", format, probe));
             let version = if format == "html4" {
@@ -803,7 +796,7 @@ mod tests {
         );
     }
 
-    /// Replays `src/standalone.jsonl` (`tools/standalone.py`): <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// Replays `src/standalone.jsonl` (`tools/standalone.py`): <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// `pandoc.write` with a template, for metadata forms, bodies, options and
     /// both formats.
     #[test]
@@ -823,7 +816,7 @@ mod tests {
             };
             let format = format.as_str().unwrap();
             let doc = weavon_ast::json::from_json(doc.as_str().unwrap()).unwrap();
-            let mut options = options(opts, &doc);
+            let mut options = standalone_lua_options(opts);
             options.template = Some(compile(template.as_str().unwrap(), format, probe));
             options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
             let version = if format == "html4" {
@@ -855,6 +848,55 @@ mod tests {
             failures.is_empty(),
             "{} differences: {failures:#?}",
             failures.len()
+        );
+    }
+
+    #[test]
+    fn standalone_html_metadata_keeps_trailing_line_break() {
+        use weavon_ast::{Format, Meta, MetaValue, Pandoc};
+
+        let template = compile(
+            "probe",
+            "html",
+            "RAW=[$title$]|CHOMP=[$title/chomp$]|JSON=$meta-json$\n",
+        );
+        let render = |value: MetaValue| {
+            let mut meta = Meta::default();
+            meta.0.insert("title".into(), value);
+            let doc = Pandoc {
+                meta,
+                blocks: Vec::new(),
+            };
+            let mut options = WriterOptions::default();
+            options.template = Some(template.clone());
+            write(&doc, &options, &mut Context::pure(), Version::Html5).unwrap()
+        };
+        assert_eq!(
+            render(MetaValue::MetaInlines(vec![Inline::LineBreak])).as_str(),
+            "RAW=[<br />\n]|CHOMP=[<br />]|JSON={\"title\":\"<br />\\n\"}\n"
+        );
+        assert_eq!(
+            render(MetaValue::MetaInlines(vec![
+                Inline::Str("a".into()),
+                Inline::LineBreak,
+            ]))
+            .as_str(),
+            "RAW=[a<br />\n]|CHOMP=[a<br />]|JSON={\"title\":\"a<br />\\n\"}\n"
+        );
+        assert_eq!(
+            render(MetaValue::MetaInlines(vec![Inline::RawInline(Box::new((
+                Format::new("html"),
+                "x\n\n".into(),
+            )))]))
+            .as_str(),
+            "RAW=[x\n\n]|CHOMP=[x]|JSON={\"title\":\"x\\n\"}\n"
+        );
+        assert_eq!(
+            render(MetaValue::MetaBlocks(vec![Block::Para(vec![Inline::Str(
+                "a".into()
+            )])]))
+            .as_str(),
+            "RAW=[<p>a</p>]|CHOMP=[<p>a</p>]|JSON={\"title\":\"<p>a</p>\"}\n"
         );
     }
 }

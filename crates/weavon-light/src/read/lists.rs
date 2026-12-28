@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 
 use super::{
@@ -62,13 +63,13 @@ impl State<'_> {
                 }
                 i += 1;
             }
-            let text = lines
-                .get(begin..i)
-                .unwrap_or_default()
-                .iter()
-                .map(|s| s.trim())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut text = String::new();
+            for (index, line) in lines.get(begin..i).unwrap_or_default().iter().enumerate() {
+                if index > 0 {
+                    text.push('\n');
+                }
+                text.push_str(line.trim());
+            }
             if let Some(frame) = frames.last_mut() {
                 frame.push(Block::Para(self.inline.parse(&text, depth + tabs)?));
             }
@@ -114,13 +115,18 @@ impl State<'_> {
                 }
             }
             let mut text = if format == Format::T2t {
-                lines
-                    .get(begin..i)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|line| line.get(margin..))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let mut out = String::new();
+                let mut first = true;
+                for line in lines.get(begin..i).unwrap_or_default() {
+                    if let Some(rest) = line.get(margin..) {
+                        if !first {
+                            out.push('\n');
+                        }
+                        first = false;
+                        out.push_str(rest);
+                    }
+                }
+                out
             } else {
                 joined(
                     trim_line(format, definition),
@@ -128,7 +134,7 @@ impl State<'_> {
                 )
             };
             if definition.trim().is_empty() && format == Format::Textile && text.ends_with("=:") {
-                text.truncate(text.len() - 2);
+                text.truncate_at(text.len() - 2);
             }
             let blocks = match format {
                 Format::Textile if !definition.trim().is_empty() => {
@@ -283,7 +289,7 @@ impl State<'_> {
                 {
                     frame.loose = true;
                 }
-            } else if format == Format::T2t && matches!(line.trim(), "-" | "+" | ":") {
+            } else if format == Format::T2t && weavon_ast::is_name!(line.trim(), "-" | "+" | ":") {
                 let indent = line.len() - line.trim_start_matches(' ').len();
                 if frames.len() == 1 && frames.last().is_some_and(|frame| frame.indent == indent) {
                     break;

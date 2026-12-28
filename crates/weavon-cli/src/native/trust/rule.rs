@@ -4,9 +4,13 @@
 //! an entry of its path. A program that a bare name finds on the `PATH` has
 //! no hash, and the rule does not apply to it.
 
+use crate::lists::CollectVec as _;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
+use weavon::ast::slicing::EditExt as _;
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 
 use weavon::{
     Accounts, EntryAccess, Host, PathKind, Principal, UnixAccounts, UnixEntry, WindowsAccount,
@@ -56,17 +60,28 @@ impl Refusal {
     pub(super) fn fact(&self) -> String {
         let entry = &self.entry;
         match &self.cause {
-            Cause::Owner(owner) => format!("{entry} is owned by {owner}"),
-            Cause::OtherUsers => format!("{entry} is writable by all users"),
-            Cause::Group(group) => format!("{entry} is writable by group {group}"),
+            Cause::Owner(owner) => say!("{} is owned by {}", entry, owner),
+            Cause::OtherUsers => say!("{} is writable by all users", entry),
+            Cause::Group(group) => say!("{} is writable by group {}", entry, group),
             Cause::Acl(account) => {
-                format!("{entry} is writable by {account} through its access control list")
+                say!(
+                    "{} is writable by {} through its access control list",
+                    entry,
+                    account
+                )
             }
-            Cause::IgnoredOwners => format!(
-                "{entry} is on a volume that ignores the owners of files, and this computer has another login account or a directory binding"
+            Cause::IgnoredOwners => say!(
+                "{} is on a volume that ignores the owners of files, and this computer has another login account or a directory binding",
+                entry
             ),
-            Cause::Unknown(error) => format!("Weavon cannot check who can change {entry}: {error}"),
-            Cause::Links => format!("{entry} has more than {MAX_LINKS} symbolic links in its path"),
+            Cause::Unknown(error) => {
+                say!("Weavon cannot check who can change {}: {}", entry, error)
+            }
+            Cause::Links => say!(
+                "{} has more than {} symbolic links in its path",
+                display: entry,
+                MAX_LINKS
+            ),
         }
     }
 }
@@ -75,16 +90,18 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let fix = match &self.cause {
             Cause::Owner(_) => {
-                " Move the program to a folder that only you or an administrator can change."
+                cold!(" Move the program to a folder that only you or an administrator can change.")
             }
             Cause::OtherUsers => {
-                " Remove that permission, for example with 'chmod o-w', or move the program."
+                cold!(" Remove that permission, for example with 'chmod o-w', or move the program.")
             }
             Cause::Group(_) => {
-                " Remove the write permission of the group, for example with 'chmod g-w', or move the program."
+                cold!(
+                    " Remove the write permission of the group, for example with 'chmod g-w', or move the program."
+                )
             }
-            Cause::Acl(_) => " Remove that entry of the list, or move the program.",
-            Cause::IgnoredOwners => " Move the program to a volume with owners.",
+            Cause::Acl(_) => cold!(" Remove that entry of the list, or move the program."),
+            Cause::IgnoredOwners => cold!(" Move the program to a volume with owners."),
             Cause::Unknown(_) => return f.write_str(&self.fact()),
             Cause::Links => "",
         };
@@ -166,8 +183,8 @@ fn acl(entry: &UnixEntry, accounts: &UnixAccounts) -> Option<Cause> {
         .find(|principal| !trusted(principal))
         .map(|principal| {
             Cause::Acl(match principal {
-                Principal::User(name) => format!("user {name}"),
-                Principal::Group(name) => format!("group {name}"),
+                Principal::User(name) => weavon::ast::join_text!("user ", name),
+                Principal::Group(name) => weavon::ast::join_text!("group ", name),
                 _ => "an account".to_owned(),
             })
         })
@@ -278,7 +295,7 @@ pub(super) fn check(file: &str, host: &mut dyn Host) -> Result<(), Refusal> {
 fn user_and_root(uid: u32) -> UnixAccounts {
     UnixAccounts {
         uid,
-        name: uid.to_string().into(),
+        name: uid.to_string().into_text(),
         admin_groups: Vec::new(),
         admins: vec![0],
         private_group: None,
@@ -294,7 +311,7 @@ fn unknown(entry: &str, error: &io::Error) -> Refusal {
 }
 
 fn no_facts() -> io::Error {
-    io::Error::other("the system gave no facts of the entry")
+    io::Error::other(cold!("the system gave no facts of the entry"))
 }
 
 /// Checks each entry that the system visits to open `path`: each folder
@@ -320,13 +337,13 @@ fn check_unix(path: &str, accounts: &UnixAccounts, host: &mut dyn Host) -> Resul
     while let Some(part) = todo.pop_front() {
         if part == ".." {
             let end = current.rfind('/').unwrap_or(0);
-            current.truncate(end.max(1));
+            current.truncate_at(end.max(1));
             continue;
         }
         let next = if current == "/" {
-            format!("/{part}")
+            weavon::ast::join_text!("/", part)
         } else {
-            format!("{current}/{part}")
+            weavon::ast::join_text!(current, "/", part)
         };
         if unix_entry(&next, accounts, host)? != PathKind::SymbolicLink {
             current = next;
@@ -388,7 +405,7 @@ fn check_windows(
     let mut links = 0;
     'path: loop {
         let entries = windows_entries(&path);
-        let paths: Vec<&str> = entries.iter().map(String::as_str).collect();
+        let paths: Vec<&str> = entries.iter().map(String::as_str).collect_vec();
         let facts = host
             .entry_access(&paths)
             .map_err(|error| unknown(&path, &error))?;
@@ -422,7 +439,7 @@ fn check_windows(
             let target = host
                 .read_link(entry_path)
                 .map_err(|error| unknown(entry_path, &error))?;
-            let folder = entries[index.saturating_sub(1)].as_str();
+            let folder = entries.at(index.saturating_sub(1)).as_str();
             let rest = entries
                 .last()
                 .and_then(|last| last.strip_prefix(entry_path.as_str()))
@@ -441,7 +458,7 @@ fn windows_entries(path: &str) -> Vec<String> {
     let Root::Absolute(root) = root else {
         return Vec::new();
     };
-    let mut current = format!("{root}\\");
+    let mut current = weavon::ast::join_text!(root, "\\");
     let mut entries = vec![current.clone()];
     for part in parts {
         if !current.ends_with('\\') {

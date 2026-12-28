@@ -1,30 +1,49 @@
 //! The output paths of a book target and the copies of its assets.
 
 use super::*;
+use crate::Result;
 use crate::subcommands::output_record::Journal;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
+struct FileKey {
+    path: String,
     #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
-    #[cfg(not(unix))]
-    _never: std::convert::Infallible,
+    identity: Option<(u64, u64)>,
 }
 
-#[cfg(unix)]
-fn file_identity(path: &Path) -> Option<FileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| FileIdentity {
-        dev: m.dev(),
-        ino: m.ino(),
-    })
+impl FileKey {
+    fn resolved(path: &Path) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+
+        Self {
+            path: path_key(path),
+            #[cfg(unix)]
+            identity: std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino())),
+        }
+    }
 }
 
-#[cfg(not(unix))]
-fn file_identity(_path: &Path) -> Option<FileIdentity> {
-    None
+pub(super) fn path_key(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        windows_key(&path.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    weavon::os_path::encode(path.as_os_str()).to_lowercase()
+}
+
+#[cfg(any(windows, test))]
+fn windows_key(path: &str) -> String {
+    let path = path.replace('/', r"\").to_lowercase();
+    if let Some(unc) = path.strip_prefix(r"\\?\unc\") {
+        return format!(r"\\{unc}");
+    }
+    if let Some(drive) = path.strip_prefix(r"\\?\")
+        && matches!(drive.as_bytes(), [b'a'..=b'z', b':', b'\\', ..])
+    {
+        return drive.to_owned();
+    }
+    path
 }
 
 /// Completion state of a shared asset copy.
@@ -104,8 +123,9 @@ impl AssetCopyGuard {
 impl Drop for AssetCopyGuard {
     fn drop(&mut self) {
         if !self.completed {
-            self.tracker
-                .finish(Err("asset copy interrupted before completion".to_owned()));
+            self.tracker.finish(Err(
+                cold!("asset copy interrupted before completion").to_owned()
+            ));
         }
     }
 }
@@ -118,17 +138,58 @@ pub(super) enum AssetReservation {
     Wait(Arc<AssetCopyTracker>),
 }
 
+#[derive(Default)]
+struct FileIndex {
+    paths: HashMap<String, usize>,
+    #[cfg(unix)]
+    ids: HashMap<(u64, u64), usize>,
+}
+
+impl FileIndex {
+    fn get(&self, key: &FileKey) -> Option<usize> {
+        if let Some(&index) = self.paths.get(&key.path) {
+            return Some(index);
+        }
+        #[cfg(unix)]
+        if let Some(id) = key.identity {
+            return self.ids.get(&id).copied();
+        }
+        None
+    }
+
+    fn insert(&mut self, key: FileKey, index: usize) {
+        self.paths.entry(key.path).or_insert(index);
+        #[cfg(unix)]
+        if let Some(id) = key.identity {
+            self.ids.entry(id).or_insert(index);
+        }
+    }
+}
+
+enum Destination {
+    Document(String),
+    Asset(PathBuf, Arc<AssetCopyTracker>),
+}
+
+impl std::fmt::Display for Destination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Document(role) => f.write_str(role),
+            Self::Asset(path, _) => write!(f, "copied asset '{}'", path.display()),
+        }
+    }
+}
+
 /// Shared build output planner that reserves all inputs, document outputs,
 /// generated index files (`search.json`, `llms.txt`, `llms-full.txt`), and
 /// copied local assets so parallel workers never overwrite one another.
 #[derive(Default)]
 pub(super) struct OutputPlanner {
     book_mode: bool,
-    inputs_by_path: Vec<(String, String, PathBuf)>,
-    inputs_by_id: Vec<(FileIdentity, String, PathBuf)>,
-    outputs_by_path: Vec<(String, String)>,
-    outputs_by_id: Vec<(FileIdentity, String)>,
-    assets_by_path: Vec<(String, PathBuf, Arc<AssetCopyTracker>)>,
+    input_index: FileIndex,
+    inputs: Vec<(String, PathBuf)>,
+    output_index: FileIndex,
+    outputs: Vec<Destination>,
 }
 
 impl OutputPlanner {
@@ -141,16 +202,9 @@ impl OutputPlanner {
 
     pub(super) fn register_input(&mut self, role: String, path: &Path) {
         let resolved = resolve_real_path(path).unwrap_or_else(|_| path.to_path_buf());
-        let key = resolved.to_string_lossy().to_lowercase();
-        if !self.inputs_by_path.iter().any(|(k, _, _)| *k == key) {
-            self.inputs_by_path
-                .push((key, role.clone(), resolved.clone()));
-        }
-        if let Some(id) = file_identity(&resolved).or_else(|| file_identity(path))
-            && !self.inputs_by_id.iter().any(|(fid, _, _)| *fid == id)
-        {
-            self.inputs_by_id.push((id, role, resolved));
-        }
+        let key = FileKey::resolved(&resolved);
+        self.input_index.insert(key, self.inputs.len());
+        self.inputs.push((role, resolved));
     }
 
     pub(super) fn register_output(
@@ -162,69 +216,42 @@ impl OutputPlanner {
     ) -> Result<PathBuf> {
         let resolved = ensure_within_root(approved_root, path, label, &path.to_string_lossy())?;
         if resolved == approved_root {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: {role} '{}' cannot overwrite output-dir itself",
+            return Err(opt_err!(
+                "weavon build: {} '{}' cannot overwrite output-dir itself",
+                display: role,
                 path.display()
-            )));
+            ));
         }
-        let key = resolved.to_string_lossy().to_lowercase();
-        let id = file_identity(&resolved).or_else(|| file_identity(path));
-        if let Some((in_role, in_path)) = self
-            .inputs_by_path
-            .iter()
-            .find(|(k, _, _)| *k == key)
-            .map(|(_, r, p)| (r, p))
-            .or_else(|| {
-                id.and_then(|fid| {
-                    self.inputs_by_id
-                        .iter()
-                        .find(|(i, _, _)| *i == fid)
-                        .map(|(_, r, p)| (r, p))
-                })
-            })
-        {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: {role} '{}' would overwrite {in_role} '{}'",
+        let key = FileKey::resolved(&resolved);
+        if let Some(index) = self.input_index.get(&key) {
+            let (in_role, in_path) = self.inputs.at(index);
+            return Err(opt_err!(
+                "weavon build: {} '{}' would overwrite {} '{}'",
+                display: role,
                 resolved.display(),
+                in_role,
                 in_path.display()
-            )));
+            ));
         }
-        if let Some(prev) = self
-            .outputs_by_path
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, r)| r)
-            .or_else(|| {
-                id.and_then(|fid| {
-                    self.outputs_by_id
-                        .iter()
-                        .find(|(i, _)| *i == fid)
-                        .map(|(_, r)| r)
-                })
-            })
-        {
+        if let Some(index) = self.output_index.get(&key) {
+            let prev = self.outputs.at(index);
             let guidance = if self.book_mode {
-                "Rename a target or set distinct `output-file` values in weavon.yaml."
+                cold!("Rename a target or set distinct `output-file` values in weavon.yaml.")
             } else {
-                "Rename an input file, or pass explicit input paths or a glob (for example: weavon build '*.md')."
+                cold!(
+                    "Rename an input file, or pass explicit input paths or a glob (for example: weavon build '*.md')."
+                )
             };
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: colliding outputs — {prev} and {role} both write to '{}'. {guidance}",
-                resolved.display()
-            )));
+            return Err(opt_err!(
+                "weavon build: colliding outputs — {} and {} both write to '{}'. {}",
+                display: prev,
+                role,
+                resolved.display(),
+                guidance
+            ));
         }
-        if let Some((_, existing)) = self.outputs_by_path.iter_mut().find(|(k, _)| *k == key) {
-            *existing = role.clone();
-        } else {
-            self.outputs_by_path.push((key, role.clone()));
-        }
-        if let Some(fid) = id {
-            if let Some((_, existing)) = self.outputs_by_id.iter_mut().find(|(i, _)| *i == fid) {
-                *existing = role;
-            } else {
-                self.outputs_by_id.push((fid, role));
-            }
-        }
+        self.output_index.insert(key, self.outputs.len());
+        self.outputs.push(Destination::Document(role));
         Ok(resolved)
     }
 
@@ -237,61 +264,46 @@ impl OutputPlanner {
         let resolved =
             ensure_within_root(approved_root, dest, "copied asset", &dest.to_string_lossy())?;
         if resolved == approved_root {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: copied asset '{}' cannot overwrite output-dir itself",
-                dest.display()
-            )));
+                display: dest.display()
+            ));
         }
-        let key = resolved.to_string_lossy().to_lowercase();
-        let id = file_identity(&resolved).or_else(|| file_identity(dest));
-        if let Some((in_role, in_path)) = self
-            .inputs_by_path
-            .iter()
-            .find(|(k, _, _)| *k == key)
-            .map(|(_, r, p)| (r, p))
-            .or_else(|| {
-                id.and_then(|fid| {
-                    self.inputs_by_id
-                        .iter()
-                        .find(|(i, _, _)| *i == fid)
-                        .map(|(_, r, p)| (r, p))
-                })
-            })
-        {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: copied asset '{}' would overwrite {in_role} '{}'",
-                resolved.display(),
+        let key = FileKey::resolved(&resolved);
+        if let Some(index) = self.input_index.get(&key) {
+            let (in_role, in_path) = self.inputs.at(index);
+            return Err(opt_err!(
+                "weavon build: copied asset '{}' would overwrite {} '{}'",
+                display: resolved.display(),
+                in_role,
                 in_path.display()
-            )));
+            ));
         }
-        if let Some((_, prev_src, tracker)) = self.assets_by_path.iter().find(|(k, _, _)| *k == key)
-        {
+        if let Some(index) = self.output_index.paths.get(&key.path).copied() {
+            let prev = self.outputs.at(index);
+            let Destination::Asset(prev_src, tracker) = prev else {
+                return Err(opt_err!(
+                    "weavon build: copied asset '{}' collides with {}.",
+                    display: resolved.display(),
+                    prev
+                ));
+            };
             if prev_src == real_src {
                 return Ok(AssetReservation::Wait(Arc::clone(tracker)));
             }
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon build: colliding assets, '{}' and '{}' both copy to '{}'.",
-                prev_src.display(),
+                display: prev_src.display(),
                 real_src.display(),
                 resolved.display()
-            )));
+            ));
         }
-        if let Some(prev) = self
-            .outputs_by_path
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, r)| r)
-        {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon build: copied asset '{}' collides with {prev}.",
-                resolved.display()
-            )));
-        }
-        let role = format!("copied asset '{}'", real_src.display());
         let tracker = Arc::new(AssetCopyTracker::new());
-        self.outputs_by_path.push((key.clone(), role));
-        self.assets_by_path
-            .push((key, real_src.to_path_buf(), Arc::clone(&tracker)));
+        self.output_index.paths.insert(key.path, self.outputs.len());
+        self.outputs.push(Destination::Asset(
+            real_src.to_path_buf(),
+            Arc::clone(&tracker),
+        ));
         Ok(AssetReservation::Write(tracker))
     }
 }
@@ -323,6 +335,7 @@ pub(super) fn plan_target_outputs(
         planner.register_input("an input file".to_owned(), path);
     }
 
+    let folder = weavon::os_path::decode(output_dir);
     for target in targets {
         let dest = if let Some(custom) = &target.output_file {
             if custom.is_empty()
@@ -330,21 +343,23 @@ pub(super) fn plan_target_outputs(
                 || custom.starts_with('/')
                 || custom.starts_with('\\')
             {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "weavon build: target '{}' output-file '{custom}' must be a relative path inside output-dir",
-                    target.format
-                )));
+                return Err(opt_err!(
+                    "weavon build: target '{}' output-file '{}' must be a relative path inside output-dir",
+                    target.format,
+                    custom
+                ));
             }
-            Path::new(output_dir).join(custom)
+            folder.join(custom)
         } else {
-            PathBuf::from(target_output_path(output_dir, config, target, chapters))
+            weavon::os_path::decode(&target_output_path(output_dir, config, target, chapters))
+                .into_owned()
         };
 
         let resolved_out = planner.register_output(
-            weavon_data::concat3("target '", &(target.format), "' output"),
+            weavon_data::concat3("target '", &target.format, "' output"),
             &dest,
             approved_output_root,
-            &weavon_data::concat3("target '", &(target.format), "' output-file"),
+            &weavon_data::concat3("target '", &target.format, "' output-file"),
         )?;
         named_outputs.push(dest.clone());
 
@@ -364,13 +379,13 @@ pub(super) fn plan_target_outputs(
             let search_dest = dest
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new(output_dir))
+                .unwrap_or(&folder)
                 .join(&fetch_name);
             let resolved_search = planner.register_output(
-                weavon_data::concat3("target '", &(target.format), "' search index"),
+                say!("target '{}' search index", (target.format)),
                 &search_dest,
                 approved_output_root,
-                &weavon_data::concat3("target '", &(target.format), "' search index"),
+                &say!("target '{}' search index", (target.format)),
             )?;
             named_outputs.push(search_dest);
             (Some(resolved_search), Some(fetch_name))
@@ -393,13 +408,10 @@ pub(super) fn plan_target_outputs(
 /// Only removes planned target output files and search indexes (never wiping
 /// unrelated user files, symlinks, or source images that live in `output-dir`).
 pub(super) fn clean_book_outputs(input_paths: &[PathBuf], plans: &[TargetPlan]) -> Result<()> {
-    let input_set: HashSet<String> = input_paths
-        .iter()
-        .map(|p| p.to_string_lossy().to_lowercase())
-        .collect();
+    let input_set: HashSet<String> = input_paths.iter().map(|p| path_key(p)).collect();
     for plan in plans {
         for path in std::iter::once(&plan.output_path).chain(plan.search_path.iter()) {
-            if input_set.contains(&path.to_string_lossy().to_lowercase()) {
+            if input_set.contains(&path_key(path)) {
                 continue;
             }
             match std::fs::symlink_metadata(path) {
@@ -407,7 +419,7 @@ pub(super) fn clean_book_outputs(input_paths: &[PathBuf], plans: &[TargetPlan]) 
                     if let Err(error) = std::fs::remove_file(path)
                         && error.kind() != std::io::ErrorKind::NotFound
                     {
-                        return Err(weavon::error::io_error(
+                        return Err(crate::io_error(
                             &path.to_string_lossy(),
                             "removeFile",
                             &error,
@@ -459,15 +471,14 @@ pub(super) fn begin_book_record(
     let planned_book_outputs: Vec<PathBuf> = plans
         .iter()
         .flat_map(|p| std::iter::once(p.output_path.clone()).chain(p.search_path.clone()))
-        .collect();
-    recover_interrupted_build(approved_output_root);
+        .collect_vec();
     let mut record = OutputRecord::load(approved_output_root);
     record.check_planned(named_book_outputs, input_paths, cli.force)?;
 
     if cli.clean {
-        note(
-            "[WARNING] weavon build: '--clean' is deprecated; use '--clean-output' to delete build outputs or '--clean-markup' to clean markup.",
-        );
+        note(cold!(
+            "[WARNING] weavon build: '--clean' is deprecated; use '--clean-output' to delete build outputs or '--clean-markup' to clean markup."
+        ));
     }
     let clean_output = cli.clean || cli.clean_output;
     record.prune(&planned_book_outputs, prune_rule(clean_output))?;
@@ -476,4 +487,111 @@ pub(super) fn begin_book_record(
     }
     let journal = record.begin(&planned_book_outputs)?;
     Ok((record, journal))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_drive_and_network_aliases_share_a_key() {
+        assert_eq!(
+            windows_key(r"\\?\C:\Book\A.HTML"),
+            windows_key("c:/book/a.html")
+        );
+        assert_eq!(
+            windows_key(r"\\?\UNC\Host\Share\Book\A.HTML"),
+            windows_key("//host/share/book/a.html")
+        );
+        assert_ne!(
+            windows_key(r"\\host\share\a"),
+            windows_key(r"C:\host\share\a")
+        );
+    }
+
+    #[test]
+    fn a_large_plan_keeps_target_order_and_reports_the_first_collision() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join("weavon-planned-paths");
+        let inputs: Vec<_> = (0..1024).map(|n| root.join(format!("{n}.md"))).collect();
+        let targets: Vec<_> = (0..1024)
+            .rev()
+            .map(|n| TargetConfig {
+                format: "html".into(),
+                output_file: Some(format!("{n}.html")),
+                ..Default::default()
+            })
+            .collect();
+        let (plans, mut planner, names) = plan_target_outputs(
+            root.to_str().unwrap(),
+            &root,
+            &ResolvedConfig::default(),
+            &targets,
+            &[],
+            &inputs,
+        )
+        .unwrap();
+        let expected: Vec<_> = (0..1024)
+            .rev()
+            .map(|n| root.join(format!("{n}.html")))
+            .collect();
+        assert_eq!(names, expected);
+        assert!(plans.iter().map(|plan| &plan.output_path).eq(&expected));
+        let path = root.join("0.HTML");
+        let error = planner
+            .register_output("last".into(), &path, &root, "output")
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "weavon build: colliding outputs — target 'html' output and last both write to '{}'. Rename a target or set distinct `output-file` values in weavon.yaml.",
+                path.display()
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_keep_the_first_input_and_output_roles() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("weavon-links-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let original = root.join("one");
+        let alias = root.join("two");
+        std::fs::write(&original, b"data").unwrap();
+        std::fs::hard_link(&original, &alias).unwrap();
+        let mut inputs = OutputPlanner::default();
+        inputs.register_input("first".into(), &original);
+        inputs.register_input("second".into(), &original);
+        let error = inputs
+            .register_output("out".into(), &alias, &root, "output")
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "weavon build: out '{}' would overwrite first '{}'",
+                alias.display(),
+                original.display()
+            )
+        );
+        let mut outputs = OutputPlanner::for_book();
+        outputs
+            .register_output("first".into(), &original, &root, "output")
+            .unwrap();
+        let error = outputs
+            .register_output("other".into(), &alias, &root, "output")
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "weavon build: colliding outputs — first and other both write to '{}'. Rename a target or set distinct `output-file` values in weavon.yaml.",
+                alias.display()
+            )
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -1,13 +1,14 @@
 //! The operations of `AttributeList` objects.
 
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let operation = name_argument(arguments, 0)?;
     let object = argument(arguments, 1);
-    let Some(pairs) = attribute_list_pairs(&object) else {
-        return Err(mismatch("AttributeList", &object).thrown());
+    let Some(pairs) = attribute_list_pairs(lua, &object) else {
+        return Err(mismatch(cx.lua, "AttributeList", &object).thrown());
     };
     let key = argument(arguments, 2);
     let pair_value = |pair: &(Text, Text)| -> Peek<Value> {
@@ -15,20 +16,20 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         Ok(Value::Table(push::seq(lua, items)?))
     };
     match operation.as_str() {
-        "len" => Ok(vec![Value::Integer(pairs.len() as i64)]),
+        "len" => push::one(Value::Integer(pairs.len() as i64)),
         "pairs" => {
             let mut items = Vec::with_capacity(pairs.len());
             for pair in &pairs {
                 items.push(pair_value(pair)?);
             }
-            Ok(vec![Value::Table(push::seq(lua, items)?)])
+            push::one(Value::Table(push::seq(lua, items)?))
         }
         "index" => match &key {
             Value::String(name) => {
                 let name = name.text();
                 match pairs.iter().find(|(k, _)| *k == name) {
-                    Some((_, value)) => Ok(vec![push::text(lua, value)?]),
-                    None => Ok(vec![Value::Nil]),
+                    Some((_, value)) => push::one(push::text(lua, value)?),
+                    None => push::one(Value::Nil),
                 }
             }
             Value::Integer(_) | Value::Number(_) => {
@@ -37,20 +38,21 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                     .ok()
                     .and_then(|index| pairs.get(index));
                 match item {
-                    Some(pair) => Ok(vec![pair_value(pair)?]),
-                    None => Ok(vec![Value::Nil]),
+                    Some(pair) => push::one(pair_value(pair)?),
+                    None => push::one(Value::Nil),
                 }
             }
-            _ => Ok(vec![Value::Nil]),
+            _ => push::one(Value::Nil),
         },
         "newindex" => {
             let value = argument(arguments, 3);
             let updated = set_attribute(cx, pairs, &key, &value)?;
-            set_attribute_list(&object, SAttributeList::new(cx, updated)?);
+            let node = Node::AttributeList(SAttributeList::new(cx, updated)?);
+            replace_node(lua, &object, node);
             Ok(Vec::new())
         }
-        other => Err(PeekError::throw(format!(
-            "internal error: unknown operation {}",
+        other => Err(PeekError::throw(weavon_ast::join_text!(
+            "internal error: unknown operation ",
             other
         ))),
     }
@@ -80,7 +82,7 @@ fn set_attribute(
         Err(err) if err.is_failure() => {
             let table = match v {
                 Value::Table(table) => table,
-                other => return Err(mismatch("table", other).thrown()),
+                other => return Err(mismatch(cx.lua, "table", other).thrown()),
             };
             let key = cx.text(&push::raw_get_index(table, 1)?)?;
             let item = cx.text(&push::raw_get_index(table, 2)?)?;
@@ -95,7 +97,7 @@ fn set_attribute(
             let position = pairs.iter().position(|(k, _)| *k == name);
             match (position, new) {
                 (Some(index), None) => {
-                    pairs.remove(index);
+                    pairs.remove_at(index);
                 }
                 (Some(index), Some(Attribute::Value(text))) => {
                     if let Some(pair) = pairs.get_mut(index) {
@@ -117,7 +119,7 @@ fn set_attribute(
             if let Some(index) = position {
                 match new {
                     None => {
-                        pairs.remove(index);
+                        pairs.remove_at(index);
                     }
                     Some(Attribute::Pair(k, v)) => {
                         if let Some(pair) = pairs.get_mut(index) {

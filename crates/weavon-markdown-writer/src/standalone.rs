@@ -7,12 +7,15 @@
 //! from the converted values, and sets `body` and `titleblock` only where a
 //! variable does not already give them.
 
-use weavon_ast::sort::SortCold;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Text};
-use weavon_core::{Context, Extension, ReferenceLocation, Result};
+use weavon_core::{Context, Extension, ReferenceLocation};
 use weavon_layout::{
-    Doc, blankline, chomp, cr, double_quotes, empty, hang, literal, nest, nowrap, space, vcat,
+    Doc, chomp, cr, doc_to_tape, double_quotes, empty, hang, literal, nest, nowrap, space,
+    tape_to_doc, vcat,
 };
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
@@ -26,12 +29,12 @@ impl W<'_> {
         blocks: &[Block],
         template: &Template,
         conversion: &Context,
-    ) -> Result<Text> {
+    ) -> weavon_core::Result<Text> {
         let mut context = self.meta_context(&doc.meta)?;
         let json = context.0.remove("meta-json");
         if let Some(meta_json_value) = doc.meta.0.get("meta-json") {
             let mut single = weavon_ast::Meta::default();
-            single.0.insert("k".into(), meta_json_value.clone());
+            single.0.insert("k".into_text(), meta_json_value.clone());
             let note_count = self.note_count;
             let notes_len = self.notes.len();
             let refs_len = self.refs.len();
@@ -73,26 +76,36 @@ impl W<'_> {
             fields.push(("table-of-contents", toc));
         }
         for (name, value) in fields {
-            context
-                .0
-                .entry(name.to_owned())
-                .or_insert(Val::Simple(value));
+            context.0.entry(name.to_owned()).or_insert(Val::from(value));
         }
         let width = crate::line_width_for(self.opts, self.variant);
-        let body = match conversion.template_body(template, &mut context, width) {
-            Some(mut out) => {
-                self.document(blocks, &mut out)?;
-                if let Some(text) = conversion.finish_template_body(out)? {
-                    return Ok(text.into());
+        let stop = || conversion.check_deadline().is_err();
+        let around = template
+            .render_around_until(&mut context, "body", self.out.work_limit(), stop)
+            .and_then(|(before, after)| {
+                Some((
+                    doc_to_tape(before.as_layout())?,
+                    doc_to_tape(after.as_layout())?,
+                ))
+            });
+        let body = match around {
+            Some((before, after)) => {
+                self.out.append_layout(&before);
+                let start = self.out.mark();
+                self.document(blocks)?;
+                if self.out.wrote_since(start) {
+                    self.out.remove_final_newline();
+                    self.out.append_layout(&after);
+                    return Ok(self.finish()?);
                 }
                 Doc::default()
             }
-            None => self.document_doc(blocks)?,
+            None => tape_to_doc(&self.tape(&mut |w| w.document(blocks))?),
         };
         context
             .0
             .entry("body".to_owned())
-            .or_insert(Val::Simple(body));
+            .or_insert(Val::from(body));
         conversion
             .render_template_owned(template, context, width)
             .map(Text::from)
@@ -117,22 +130,17 @@ impl W<'_> {
     /// with `; `; other kinds of values give no line.
     fn mmd_title_block(&self, meta: &TemplateContext) -> Doc {
         let mut lines = Vec::new();
-        let mut entries: Vec<_> = meta
-            .0
-            .iter()
-            .map(|(key, value)| (key.to_lowercase(), key, value))
-            .collect();
-        entries.sort_cold_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        for (_, key, value) in entries {
+        for (key, value) in &meta.0 {
             let doc = match value {
                 Val::List(items) if !items.is_empty() => {
-                    literal(format!("{key}:")) + space() + joined(items, "; ")
+                    literal(weavon_ast::join_text!(key, ":")) + space() + joined(items, "; ")
                 }
                 Val::Simple(doc) if !doc.is_empty() => {
                     // A blank line would end the title block.
                     let dot = cr() + literal(".") + cr();
-                    let body = weavon_layout::replace_top_blanklines(chomp(doc.clone()), &dot);
-                    literal(format!("{key}:")) + space() + nest(2, body)
+                    let body =
+                        weavon_layout::replace_top_blanklines(chomp(doc.as_layout().clone()), &dot);
+                    literal(weavon_ast::join_text!(key, ":")) + space() + nest(2, body)
                 }
                 _ => continue,
             };
@@ -219,119 +227,6 @@ fn div_section(mut blocks: &[Block]) -> Option<i64> {
     }
 }
 
-/// Returns the lowest heading level anywhere in `blocks`, including inside
-/// containers and footnotes, matching Pandoc's `query` over headings for TOC
-/// section numbering.
-fn lowest_level(blocks: &[Block]) -> Option<i64> {
-    enum Work<'a> {
-        Blocks(&'a [Block]),
-        Inlines(&'a [Inline]),
-    }
-    let mut lowest: Option<i64> = None;
-    let mut stack = vec![Work::Blocks(blocks)];
-    while let Some(item) = stack.pop() {
-        match item {
-            Work::Blocks(list) => {
-                for block in list {
-                    match block {
-                        Block::Header(b) => {
-                            let (level, _, inlines) = &**b;
-                            lowest = Some(lowest.map_or(*level, |l| l.min(*level)));
-                            stack.push(Work::Inlines(inlines));
-                        }
-                        Block::Plain(inlines) | Block::Para(inlines) => {
-                            stack.push(Work::Inlines(inlines));
-                        }
-                        Block::LineBlock(lines) => {
-                            for line in lines {
-                                stack.push(Work::Inlines(line));
-                            }
-                        }
-                        Block::BlockQuote(inner) => stack.push(Work::Blocks(inner)),
-                        Block::Div(b) => stack.push(Work::Blocks(&b.1)),
-                        Block::BulletList(items) => {
-                            for item in items {
-                                stack.push(Work::Blocks(item));
-                            }
-                        }
-                        Block::OrderedList(b) => {
-                            for item in &b.1 {
-                                stack.push(Work::Blocks(item));
-                            }
-                        }
-                        Block::DefinitionList(items) => {
-                            for (term, defs) in items {
-                                stack.push(Work::Inlines(term));
-                                for def in defs {
-                                    stack.push(Work::Blocks(def));
-                                }
-                            }
-                        }
-                        Block::Figure(b) => {
-                            let (_, caption, inner) = &**b;
-                            if let Some(short) = &caption.short {
-                                stack.push(Work::Inlines(short));
-                            }
-                            stack.push(Work::Blocks(&caption.long));
-                            stack.push(Work::Blocks(inner));
-                        }
-                        Block::Table(table) => {
-                            if let Some(short) = &table.caption.short {
-                                stack.push(Work::Inlines(short));
-                            }
-                            stack.push(Work::Blocks(&table.caption.long));
-                            for row in &table.head.rows {
-                                for cell in &row.cells {
-                                    stack.push(Work::Blocks(&cell.content));
-                                }
-                            }
-                            for body in &table.bodies {
-                                for row in body.head.iter().chain(body.body.iter()) {
-                                    for cell in &row.cells {
-                                        stack.push(Work::Blocks(&cell.content));
-                                    }
-                                }
-                            }
-                            for row in &table.foot.rows {
-                                for cell in &row.cells {
-                                    stack.push(Work::Blocks(&cell.content));
-                                }
-                            }
-                        }
-                        Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-                    }
-                }
-            }
-            Work::Inlines(list) => {
-                for inline in list {
-                    match inline {
-                        Inline::Note(inner) => stack.push(Work::Blocks(inner)),
-                        Inline::Emph(c)
-                        | Inline::Underline(c)
-                        | Inline::Strong(c)
-                        | Inline::Strikeout(c)
-                        | Inline::Superscript(c)
-                        | Inline::Subscript(c)
-                        | Inline::SmallCaps(c)
-                        | Inline::Quoted(_, c) => stack.push(Work::Inlines(c)),
-                        Inline::Link(b) | Inline::Image(b) => stack.push(Work::Inlines(&b.1)),
-                        Inline::Span(b) => stack.push(Work::Inlines(&b.1)),
-                        Inline::Cite(b) => {
-                            for cit in &b.0 {
-                                stack.push(Work::Inlines(&cit.prefix));
-                                stack.push(Work::Inlines(&cit.suffix));
-                            }
-                            stack.push(Work::Inlines(&b.1));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    lowest
-}
-
 impl<'d> TocScan<'d> {
     /// Counts a numbered heading.
     fn advance(&mut self, level: i64) {
@@ -364,7 +259,7 @@ impl<'d> TocScan<'d> {
             parts.push(count.to_string());
             current += 1;
         }
-        parts.join(".").into()
+        parts.join(".").into_text()
     }
 }
 
@@ -377,19 +272,28 @@ impl W<'_> {
             open: Vec::new(),
             entries: Vec::new(),
             counters: Vec::new(),
-            base: lowest_level(blocks).unwrap_or(1),
+            // The oracle also counts the headings in the notes.
+            base: crate::headings_and_breaks(blocks).0.unwrap_or(1),
             section_id: None,
         };
         self.toc_scan(blocks, &mut scan)?;
         let mut index = 0;
-        let mut out = self.toc_items(&scan.entries, &mut index, 0)?;
-        if self.opts.reference_location == ReferenceLocation::EndOfBlock {
-            let pending = self.pending_notes_and_refs()?;
-            if !pending.is_empty() {
-                out = out.above_blank(chomp(pending)) + blankline();
+        let toc = self.tape(&mut |w| {
+            let start = w.out.mark();
+            w.toc_items(&scan.entries, &mut index, 0)?;
+            if w.opts.reference_location == ReferenceLocation::EndOfBlock
+                && w.below(start, true, &mut |w| {
+                    let start = w.out.mark();
+                    w.write_pending(&[])?;
+                    w.out.chomp(start);
+                    Ok(())
+                })?
+            {
+                w.out.blankline();
             }
-        }
-        Ok(out)
+            Ok(())
+        })?;
+        Ok(tape_to_doc(&toc))
     }
 
     /// Finds the entries of the table of contents in the blocks of a
@@ -475,7 +379,7 @@ impl W<'_> {
         scan.open.push((level, hidden));
         // Each open section is one level of the list.
         if scan.open.len() > self.max_depth.saturating_sub(self.depth) {
-            return Err(depth_error());
+            return Err(depth_error().into());
         }
         let id = scan.section_id.take().unwrap_or(&attr.id);
         if !hidden {
@@ -489,92 +393,75 @@ impl W<'_> {
         Ok(())
     }
 
-    /// Renders the entries at one depth of the list, from `index`, with
-    /// the entries below each one.
+    /// Writes the entries at one depth of the list, from `index`, with the
+    /// entries below each one.
     fn toc_items(
         &mut self,
         entries: &[TocEntry<'_>],
         index: &mut usize,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         self.enter()?;
-        self.list_level += 1;
-        let result = self.toc_items_at(entries, index, depth);
-        self.list_level -= 1;
-        self.leave();
-        result
-    }
-
-    fn toc_items_at(
-        &mut self,
-        entries: &[TocEntry<'_>],
-        index: &mut usize,
-        depth: usize,
-    ) -> Result<Doc> {
-        let mut items = Vec::new();
+        self.out.list_level += 1;
+        let bullet = self.bullet();
         while let Some(entry) = entries.get(*index) {
             if entry.depth < depth {
                 break;
             }
             *index += 1;
-            let mut body = self.toc_entry(entry)? + cr();
+            self.out.text(&bullet);
+            self.out.open_nest(bullet.len());
+            self.toc_entry(entry)?;
+            self.out.cr();
             if entries.get(*index).is_some_and(|next| next.depth > depth) {
-                body += self.toc_items(entries, index, depth + 1)?;
+                self.toc_items(entries, index, depth + 1)?;
             }
-            let width = if self.variant != Variant::Markua && self.has(Extension::FourSpaceRule) {
-                crate::run_length(self.opts.tab_stop).max(2)
-            } else {
-                2
-            };
-            let mark = if self.variant == Variant::Markua {
-                '*'
-            } else {
-                '-'
-            };
-            let bullet = format!("{mark}{}", " ".repeat(width - 1));
-            items.push(hang(width, literal(bullet), body));
+            self.out.close();
+            self.out.cr();
         }
         // A table of contents without entries is a blank line, as an
         // empty list in Pandoc.
-        Ok(vcat(items) + blankline())
+        self.out.blankline();
+        self.out.list_level -= 1;
+        self.leave();
+        Ok(())
     }
 
-    /// Renders the text of one entry: the section number and the content of
+    /// Writes the text of one entry: the section number and the content of
     /// the heading without its notes and links, as a link to the heading.
-    fn toc_entry(&mut self, entry: &TocEntry<'_>) -> Result<Doc> {
+    fn toc_entry(&mut self, entry: &TocEntry<'_>) -> Result<()> {
         let outer = std::mem::replace(&mut self.in_toc, true);
         let images = self.images;
-        let result = self.toc_entry_text(entry);
+        let inner = self.tape(&mut |w| w.toc_entry_text(entry));
         self.in_toc = outer;
-        let inner = result?;
+        let inner = inner?;
         let has_image = self.images != images;
         if entry.id.is_empty() {
-            return Ok(inner);
+            self.out.append(&inner);
+            return Ok(());
         }
         // A format without link attributes drops the identifier of the entry.
         let id = if self.link_attributes() {
-            format!("toc-{}", entry.id)
+            weavon_ast::join_text!("toc-", entry.id)
         } else {
             String::new()
         };
         let attr = Attr::new(id, Vec::new(), Vec::new());
-        let target = weavon_ast::Target::new(format!("#{}", entry.id), "");
+        let target = weavon_ast::Target::new(weavon_ast::join_text!("#", entry.id), "");
         // The link takes the identifier prefix of the options.
         let collapsed = !self.shortcut_references();
-        Ok(self.link_with_inner(&attr, inner, has_image, &target, collapsed))
+        self.link_with_inner(&attr, &inner, has_image, &target, collapsed);
+        Ok(())
     }
 
-    fn toc_entry_text(&mut self, entry: &TocEntry<'_>) -> Result<Doc> {
-        let content =
-            self.inline_list(entry.inlines, entry.id.is_empty() && entry.number.is_none())?;
-        Ok(match &entry.number {
-            Some(number) => {
-                let attr = Attr::new("", vec![Text::from("toc-section-number")], Vec::new());
-                let number = self.span(&attr, &[Inline::Str(number.clone())])?;
-                number + space() + content
-            }
-            None => content,
-        })
+    fn toc_entry_text(&mut self, entry: &TocEntry<'_>) -> Result<()> {
+        if let Some(number) = &entry.number {
+            let attr = Attr::new("", vec![text_from("toc-section-number")], Vec::new());
+            self.span(&attr, &[Inline::Str(number.clone())])?;
+            self.out.space();
+        }
+        let line_start = entry.id.is_empty() && entry.number.is_none();
+        self.write_inlines(entry.inlines, line_start)
     }
 }
 
@@ -582,11 +469,11 @@ impl W<'_> {
 /// simple values (otherwise empty, matching Pandoc's `getFieldList`).
 fn texts(value: Option<&Val>) -> Vec<&Doc> {
     match value {
-        Some(Val::Simple(doc)) => vec![doc],
+        Some(Val::Simple(doc)) => vec![doc.as_layout()],
         Some(Val::List(items)) => items
             .iter()
             .map(|item| match item {
-                Val::Simple(doc) => Some(doc),
+                Val::Simple(doc) => Some(doc.as_layout()),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()
@@ -599,7 +486,7 @@ fn texts(value: Option<&Val>) -> Vec<&Doc> {
 fn joined(items: &[Val], separator: &str) -> Doc {
     let mut out = empty();
     let docs = items.iter().filter_map(|item| match item {
-        Val::Simple(doc) => Some(doc),
+        Val::Simple(doc) => Some(doc.as_layout()),
         _ => None,
     });
     for (index, doc) in docs.enumerate() {
@@ -614,7 +501,7 @@ fn joined(items: &[Val], separator: &str) -> Doc {
 /// The text of a single value; lists and maps give empty text.
 fn simple(value: Option<&Val>) -> Doc {
     match value {
-        Some(Val::Simple(doc)) => doc.clone(),
+        Some(Val::Simple(doc)) => doc.as_layout().clone(),
         _ => empty(),
     }
 }
@@ -652,24 +539,24 @@ fn pandoc_title_block(meta: &TemplateContext) -> Doc {
 /// `key: {}`; other empty values give no line.
 fn yaml_map(map: &TemplateContext) -> Doc {
     let mut lines = Vec::new();
-    let mut entries: Vec<_> = map
-        .0
-        .iter()
-        .map(|(key, value)| (key.to_lowercase(), key, value))
-        .collect();
-    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
-    for (_, key, value) in entries {
+    for (key, value) in &map.0 {
         lines.push(match value {
             Val::List(items) if items.is_empty() => continue,
-            Val::List(items) => literal(format!("{key}:")) + cr() + yaml_list(items),
+            Val::List(items) => literal(weavon_ast::join_text!(key, ":")) + cr() + yaml_list(items),
             Val::Map(inner) if inner.0.is_empty() => literal(format!("{key}: {{}}")),
-            Val::Map(inner) => literal(format!("{key}:")) + cr() + nest(2, yaml_map(inner)),
+            Val::Map(inner) => {
+                literal(weavon_ast::join_text!(key, ":")) + cr() + nest(2, yaml_map(inner))
+            }
             Val::Simple(doc) if doc.is_empty() => continue,
             Val::Null => continue,
-            Val::Simple(doc) if is_yaml_block_scalar(doc) => {
-                yaml_block_scalar(&format!("{key}: |"), doc)
+            Val::Simple(doc) if is_yaml_block_scalar(doc.as_layout()) => {
+                yaml_block_scalar(&weavon_ast::join_text!(key, ": |"), doc.as_layout())
             }
-            scalar => hang(2, literal(format!("{key}: ")), yaml_scalar(scalar)),
+            scalar => hang(
+                2,
+                literal(weavon_ast::join_text!(key, ": ")),
+                yaml_scalar(scalar),
+            ),
         });
     }
     vcat(lines)
@@ -683,7 +570,9 @@ fn yaml_list(items: &[Val]) -> Doc {
         Val::Map(inner) => hang(2, literal("- "), yaml_map(inner)),
         Val::Simple(doc) if doc.is_empty() => hang(2, literal("- "), empty()),
         Val::Null => hang(2, literal("- "), empty()),
-        Val::Simple(doc) if is_yaml_block_scalar(doc) => yaml_block_scalar("- |", doc),
+        Val::Simple(doc) if is_yaml_block_scalar(doc.as_layout()) => {
+            yaml_block_scalar("- |", doc.as_layout())
+        }
         scalar => hang(2, literal("- "), yaml_scalar(scalar)),
     });
     vcat(lines)
@@ -718,6 +607,7 @@ fn yaml_scalar(value: &Val) -> Doc {
     match value {
         Val::Bool(b) => literal(b.to_string()),
         Val::Simple(doc) => {
+            let doc = doc.as_layout();
             let text = doc.render(None);
             if needs_quotes_doc(doc, &text) {
                 double_quotes(doc.map_text(&|part| part.replace('\\', "\\\\").replace('"', "\\\"")))
@@ -790,7 +680,7 @@ fn needs_quotes(text: &str) -> bool {
 fn changes_as_number(text: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let (mantissa, exponent) = match text.find(['e', 'E']) {
-        Some(i) => (&text[..i], Some(&text[i + 1..])),
+        Some(i) => (text.at(..i), Some(text.at(i + 1..))),
         None => (text, None),
     };
     let (whole, fraction) = match mantissa.split_once('.') {
@@ -911,12 +801,12 @@ mod template_tests {
     }
 
     #[test]
-    fn yaml_metadata_sorts_keys_without_case() {
-        let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"DOI":{"t":"MetaString","c":"d"},"URL":{"t":"MetaString","c":"u"},"abc":{"t":"MetaString","c":"a"},"author":{"t":"MetaString","c":"b"}},"blocks":[]}"#;
+    fn yaml_metadata_keeps_the_order_of_the_document() {
+        let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"URL":{"t":"MetaString","c":"u"},"abc":{"t":"MetaString","c":"a"},"DOI":{"t":"MetaMap","c":{"z":{"t":"MetaString","c":"1"},"b":{"t":"MetaString","c":"2"}}}},"blocks":[]}"#;
         let result = write("markdown", json, compile("$titleblock$"), &[]);
         assert_eq!(
             result.trim_end(),
-            "---\nabc: a\nauthor: b\nDOI: d\nURL: u\n---"
+            "---\nURL: u\nabc: a\nDOI:\n  z: 1\n  b: 2\n---"
         );
     }
 
@@ -956,7 +846,7 @@ mod template_tests {
     fn the_default_templates_give_the_title_blocks_of_pandoc() {
         // `pandoc -f json -t FORMAT -s` for a title, two authors and a date.
         let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"title":{"t":"MetaInlines","c":[{"t":"Str","c":"Field"},{"t":"Space"},{"t":"Str","c":"Notes"}]},"author":{"t":"MetaList","c":[{"t":"MetaInlines","c":[{"t":"Str","c":"Ann"},{"t":"Space"},{"t":"Str","c":"Lee"}]},{"t":"MetaInlines","c":[{"t":"Str","c":"Bo"}]}]},"date":{"t":"MetaInlines","c":[{"t":"Str","c":"2020-01-02"}]}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"Body"},{"t":"Space"},{"t":"Str","c":"text."}]}]}"#;
-        let yaml = "---\nauthor:\n- Ann Lee\n- Bo\ndate: 2020-01-02\ntitle: Field Notes\n---\n\nBody text.\n";
+        let yaml = "---\ntitle: Field Notes\nauthor:\n- Ann Lee\n- Bo\ndate: 2020-01-02\n---\n\nBody text.\n";
         let cases = [
             ("markdown", "markdown", yaml),
             ("gfm", "commonmark", yaml),
@@ -969,7 +859,7 @@ mod template_tests {
             (
                 "markdown_mmd",
                 "markdown",
-                "author: Ann Lee; Bo\ndate: 2020-01-02\ntitle: Field Notes\n\nBody text.\n",
+                "title: Field Notes\nauthor: Ann Lee; Bo\ndate: 2020-01-02\n\nBody text.\n",
             ),
             ("markdown_strict", "markdown", "Body text.\n"),
             (

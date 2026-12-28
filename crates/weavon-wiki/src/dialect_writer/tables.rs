@@ -1,8 +1,9 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Row, Table};
-use weavon_layout::literal;
+use weavon_layout::real_length;
 
-use super::{Dialect, Piece, Renderer};
+use super::{Dialect, Renderer};
 use crate::cell_error;
 
 impl Renderer<'_> {
@@ -10,27 +11,26 @@ impl Renderer<'_> {
         &mut self,
         table: &Table,
         source: Vec<(&Row, usize)>,
-        values: Vec<Piece>,
+        values: &mut dyn Iterator<Item = (String, usize)>,
         caption: String,
-    ) -> Result<Piece> {
+    ) -> Result<String> {
         let x = self.dialect == Dialect::XWiki;
         let width = table.col_specs.len();
         if width == 0 {
-            return Ok(Piece::block(caption, 2));
+            return Ok(caption);
         }
         let caption = if x { String::new() } else { caption };
-        let mut values = values.into_iter();
         let mut rows = Vec::new();
         let mut widths = vec![1; width];
         let mut occupied_until = vec![0; width];
         for (r, (source_row, group_end)) in source.into_iter().enumerate() {
             let mut row = Vec::new();
-            for (cell, piece) in source_row
+            for (cell, (mut text, after)) in source_row
                 .cells
                 .iter()
-                .zip(values.by_ref().take(source_row.cells.len()))
+                .zip((&mut *values).take(source_row.cells.len()))
             {
-                while row.len() < width && occupied_until[row.len()] > r {
+                while row.len() < width && occupied_until.copy_at(row.len()) > r {
                     self.pad_row(&mut row, 1)?;
                 }
                 let column = row.len();
@@ -48,30 +48,23 @@ impl Renderer<'_> {
                     .get_mut(column..column + span)
                     .unwrap_or_default()
                     .fill(r + span_length(cell.row_span, group_end - r));
-                let text = if x
-                    && (cell.content.len() > 1 || piece.text.contains('\n') || piece.after > 1)
-                {
-                    weavon_data::concat3("(((", &piece.text, "\n)))")
-                } else if x {
-                    piece.text
+                if x {
+                    if cell.content.len() > 1 || text.contains('\n') || after > 1 {
+                        text = weavon_data::concat3("(((", &text, "\n)))");
+                    }
                 } else if r < table.head.rows.len() {
-                    piece.text.replace('\n', " ")
-                } else if cell.content.len() > 1 {
-                    let mut text = piece.text;
-                    if piece.after > 1 {
-                        text.push('\n');
-                    }
-                    text
+                    text = text.replace('\n', " ");
                 } else {
-                    let mut text = piece.text.replace('\n', "\\n");
-                    if piece.after > 1 {
+                    if cell.content.len() <= 1 {
+                        text = text.replace('\n', "\\n");
+                    }
+                    if after > 1 {
                         text.push('\n');
                     }
-                    text
-                };
-                let length = literal(text.replace('\n', " ")).offset();
+                }
+                let length = real_length(&text.replace('\n', " "));
                 let padding = if r >= table.head.rows.len() {
-                    match table.col_specs[column].align {
+                    match table.col_specs.at(column).align {
                         Alignment::AlignLeft | Alignment::AlignRight => 2,
                         Alignment::AlignCenter => 4,
                         Alignment::AlignDefault => 0,
@@ -120,8 +113,8 @@ impl Renderer<'_> {
             } else {
                 out.push('|');
                 for (column, (cell, length)) in row.into_iter().enumerate() {
-                    let align = table.col_specs[column].align;
-                    let gap = widths[column] - length;
+                    let align = table.col_specs.at(column).align;
+                    let gap = widths.copy_at(column) - length;
                     let left = match align {
                         Alignment::AlignRight => gap,
                         Alignment::AlignCenter => gap / 2,
@@ -136,7 +129,7 @@ impl Renderer<'_> {
                 if r == 0 {
                     out.push_str("\n|");
                     for (column, &width) in widths.iter().enumerate() {
-                        let align = table.col_specs[column].align;
+                        let align = table.col_specs.at(column).align;
                         let left = matches!(align, Alignment::AlignLeft | Alignment::AlignCenter);
                         let right = matches!(align, Alignment::AlignRight | Alignment::AlignCenter);
                         self.output_size(out.len().saturating_add(width + 1))?;
@@ -154,7 +147,7 @@ impl Renderer<'_> {
             }
         }
         self.output_size(out.len())?;
-        Ok(Piece::block(out, 2))
+        Ok(out)
     }
 
     fn pad_row(&mut self, row: &mut Vec<(String, usize)>, missing: usize) -> Result<()> {
@@ -164,21 +157,19 @@ impl Renderer<'_> {
     }
 }
 
-pub(super) fn table_rows(table: &Table) -> Vec<(&Row, usize)> {
+pub(super) fn table_rows<'t>(table: &'t Table) -> Vec<(&'t Row, usize)> {
     let mut rows = Vec::new();
     // Row spans stop at the end of their row group.
-    for group in std::iter::once(table.head.rows.as_slice())
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| [body.head.as_slice(), body.body.as_slice()]),
-        )
-        .chain(std::iter::once(table.foot.rows.as_slice()))
-    {
+    let mut add = |group: &'t [Row]| {
         let end = rows.len() + group.len();
         rows.extend(group.iter().map(|row| (row, end)));
+    };
+    add(&table.head.rows);
+    for body in &table.bodies {
+        add(&body.head);
+        add(&body.body);
     }
+    add(&table.foot.rows);
     rows
 }
 

@@ -21,6 +21,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import check_notices  # noqa: E402
 import hygiene_anchors  # noqa: E402
+import hygiene_claims  # noqa: E402
 import hygiene_docs  # noqa: E402
 import hygiene_paths  # noqa: E402
 import hygiene_weakened  # noqa: E402
@@ -100,7 +101,7 @@ OLD_NAME_CHECKER_FILES = SELF_CHECK_FILES | {
 PANDOC_313_RE = re.compile(r"\b3\.13\b")
 PANDOC_313_IDENT_RE = re.compile(r"\w*pandoc_?3_?13(?![0-9])\w*", re.IGNORECASE)
 PANDOC_313_ALIAS_IDENTS = {
-    # The C ABI keeps the old name of the compat mode as a public alias of the 3.14 mode.
+    # The C ABI keeps the old name of the compat mode as a public alias of the current mode.
     "WEAVON_MODE_COMPAT_PANDOC_3_13",
 }
 RUST_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -313,7 +314,7 @@ def check_pandoc_version(root: Path) -> list[str]:
             if HISTORY_MARKER in line:
                 continue
 
-            # Permit explicit documentation of `--compat=pandoc-3.13` as an alias of 3.14.
+            # Permit explicit documentation of `--compat=pandoc-3.13` as a compatibility alias.
             window = "\n".join(lines[max(0, idx - 1) : min(len(lines), idx + 2)])
             if "pandoc-3.13" in line and "alias" in window.lower():
                 continue
@@ -722,6 +723,8 @@ CHECKS = {
     "tool-anchors": lambda root: hygiene_anchors.check_tool_anchors(root, list_tracked_files(root)),
     "repo-map": lambda root: hygiene_docs.check_repo_map(root, list_tracked_files(root)),
     "doc-anchors": lambda root: hygiene_docs.check_doc_anchors(root, list_tracked_files(root)),
+    "default-features": lambda root: hygiene_claims.check_default_features(root, list_tracked_files(root)),
+    "inventory-claims": hygiene_claims.check_inventory_claims,
 }
 
 

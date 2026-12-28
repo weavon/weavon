@@ -20,7 +20,8 @@ Weavon serves a local HTTP conversion API (`weavon server`) for raw-byte convers
 
 Preconditions:
 
-- `WEAVON_BIN` points to a compiled `weavon` binary built with `+server` (confirmed by `doctor`).
+- `.claude/skills/verify/scripts/verify-weavon doctor` reports the path and version of the `weavon` program that you built.
+- `doctor` reports `"server": true`.
 - No prior `drive-server` or `drive-preview-*` process is active in `--work-dir`.
 
 - **Run HTTP server suite.** Execute `.claude/skills/verify/scripts/verify-weavon drive server`. The driver launches `weavon server` on a free loopback port, verifies `/healthz`, `/metrics`, `/v1/convert` (HTML and PDF), `/v1/diff`, `/v1/chunk`, `/v1/lint`, `POST /`, and `POST /v1/nonexistent` (404), then terminates the PID it started. All 10 checks report `PASS`.
@@ -30,5 +31,5 @@ Preconditions:
 ## Gotchas
 
 - In `--format pdf` mode, `weavon preview` serves the PDF at `GET /document.pdf`. `GET /content` returns HTTP 200 with an empty `text/html` body in PDF mode, so checking `/content` gives a false blank result.
-- `weavon preview` polls file modification times every 100 ms. Wait briefly after writing the seed file before modifying it so mtime and size changes register reliably on filesystems with coarse timestamps.
+- `weavon preview` checks file modification times at a short interval. Wait briefly after writing the seed file before modifying it so mtime and size changes register reliably on filesystems with coarse timestamps.
 - Always stop server and preview instances using the recorded PID via `cleanup`. Never run `pkill weavon`, which can kill another session's server.

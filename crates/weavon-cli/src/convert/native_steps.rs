@@ -2,9 +2,12 @@
 //! cross-references, citation lockfiles, the clean tree for a language
 //! model and the structured diagnostics. Compat mode does not call them.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::HashSet;
 use std::path::{Path, is_separator};
 use std::sync::{Mutex, PoisonError};
+use weavon::shared::IntoText;
 
 use weavon::ast::Pandoc;
 use weavon::cache::{DepDigest, PersistentCache};
@@ -18,10 +21,10 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
 use weavon::{
     Context, Diagnostic, DiagnosticFormat, Error, Extension, FormatId, LogMessage, ReaderOptions,
-    Result, Severity, SourceMap, Verbosity, WEAVON_VERSION, render_json, render_sarif,
-    render_terminal,
+    Severity, SourceMap, Verbosity, WEAVON_VERSION, render_json, render_sarif, render_terminal,
 };
 
+use crate::envelope::{Facts, scan_reads};
 use crate::native::NativeSettings;
 use crate::settings::Settings;
 
@@ -47,6 +50,56 @@ pub(super) fn include(
     Ok(())
 }
 
+fn diagram_output_for_writer(writer: &str) -> Option<DiagramOutput> {
+    if matches!(
+        FormatId::from_name(writer),
+        Some(FormatId::Latex | FormatId::Beamer)
+    ) {
+        Some(DiagramOutput::MediaBagSvg)
+    } else {
+        DiagramOutput::for_writer(writer)
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn expand_charts_for_source(
+    doc: &mut Pandoc,
+    source_file: Option<String>,
+    writer: &str,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if let Some(output) = diagram_output_for_writer(writer) {
+        let charts = ChartOptions {
+            output,
+            source_file,
+            root: settings.native.include_root.clone(),
+            allow_outside_root: settings.native.allow_include_outside,
+            ..ChartOptions::default()
+        };
+        expand_charts(doc, &charts, context)?;
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn charts(
+    doc: &mut Pandoc,
+    inputs: &[String],
+    reader_options: &ReaderOptions,
+    writer: &str,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if reader_options.extensions.contains(Extension::XCharts) {
+        let source_file = inputs.first().filter(|input| *input != "-").cloned();
+        expand_charts_for_source(doc, source_file, writer, settings, context)?;
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "native expansion takes document, inputs, options, settings, optional persistent cache state, and context"
@@ -62,17 +115,11 @@ pub(super) fn expand(
     persistent_cache: Option<&PersistentCache>,
     build_dep_hash: Option<&str>,
     include_deps: &[DepDigest],
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let extensions = reader_options.extensions;
-    let diagram_output = if matches!(
-        FormatId::from_name(writer),
-        Some(FormatId::Latex | FormatId::Beamer)
-    ) {
-        Some(DiagramOutput::MediaBagSvg)
-    } else {
-        DiagramOutput::for_writer(writer)
-    };
+    let diagram_output = diagram_output_for_writer(writer);
     if extensions.contains(Extension::XDiagrams)
         && let Some(output) = diagram_output
     {
@@ -83,17 +130,13 @@ pub(super) fn expand(
         };
         expand_diagrams_with_cache(doc, &diagrams, persistent_cache, context)?;
     }
-    if extensions.contains(Extension::XCharts)
-        && let Some(output) = diagram_output
+    if settings.native.join.is_none()
+        && extensions.contains(Extension::XCharts)
+        && diagram_output.is_some()
     {
-        let charts = ChartOptions {
-            output,
-            source_file: inputs.first().filter(|input| *input != "-").cloned(),
-            root: settings.native.include_root.clone(),
-            allow_outside_root: settings.native.allow_include_outside,
-            ..ChartOptions::default()
-        };
-        expand_charts(doc, &charts, context)?;
+        scan_reads(facts, context, &mut |context| {
+            charts(doc, inputs, reader_options, writer, settings, context)
+        })?;
     }
     if extensions.contains(Extension::XCrossref) {
         let crossref = CrossrefOptions {
@@ -155,7 +198,7 @@ pub(super) fn alias_extracted_latex_svgs(dir: &str, context: &mut Context) {
                 },
             )
         })
-        .collect();
+        .collect_vec();
     for (aliased, item) in aliases {
         if context.media.get(&aliased).is_none() {
             context.media.insert(aliased, item);
@@ -188,7 +231,7 @@ pub(super) fn write_latex_media_pngs(
                     || key.to_ascii_lowercase().ends_with(".png"))
         })
         .map(|(key, item)| (key.to_string(), item.contents.clone()))
-        .collect();
+        .collect_vec();
     if pngs.is_empty() {
         return Ok(());
     }
@@ -240,31 +283,31 @@ pub(super) fn apply_native_metadata(doc: &mut Pandoc, native: &NativeSettings) {
     if let Some(preset) = &native.pdf_preset {
         doc.meta.insert(
             "pdf-preset",
-            weavon::ast::MetaValue::MetaString(preset.as_str().into()),
+            weavon::ast::MetaValue::MetaString(preset.as_str().into_text()),
         );
     }
     if let Some(standard) = &native.pdf_standard {
         doc.meta.insert(
             "pdf-standard",
-            weavon::ast::MetaValue::MetaString(standard.as_str().into()),
+            weavon::ast::MetaValue::MetaString(standard.as_str().into_text()),
         );
     }
     if let Some(fallback) = &native.pdf_fallback {
         doc.meta.insert(
             "pdf-fallback",
-            weavon::ast::MetaValue::MetaString(fallback.as_str().into()),
+            weavon::ast::MetaValue::MetaString(fallback.as_str().into_text()),
         );
     }
     if let Some(watermark) = &native.pdf_watermark {
         doc.meta.insert(
             "pdf-watermark",
-            weavon::ast::MetaValue::MetaString(watermark.as_str().into()),
+            weavon::ast::MetaValue::MetaString(watermark.as_str().into_text()),
         );
     }
     if let Some(bates) = &native.pdf_bates {
         doc.meta.insert(
             "pdf-bates",
-            weavon::ast::MetaValue::MetaString(bates.as_str().into()),
+            weavon::ast::MetaValue::MetaString(bates.as_str().into_text()),
         );
     }
 }
@@ -365,7 +408,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
             diagnostic.severity == Severity::Error || context.state.verbosity >= Verbosity::Warning
         })
         .cloned()
-        .collect();
+        .collect_vec();
     if format == DiagnosticFormat::Human {
         if let Some(error) = error
             && diagnostics
@@ -392,7 +435,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
                 && !matches!(message, LogMessage::NotUtf8Encoded(_))
         })
         .map(log_diagnostic)
-        .collect();
+        .collect_vec();
     all.extend(diagnostics.iter().cloned());
     if let Some(error) = error {
         if !diagnostics
@@ -547,7 +590,7 @@ fn shown_diagnostics(diagnostics: &[Diagnostic], verbosity: Verbosity) -> Vec<Di
             Severity::Info | Severity::Hint => false,
         })
         .cloned()
-        .collect()
+        .collect_vec()
 }
 
 #[cfg(test)]

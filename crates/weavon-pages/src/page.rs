@@ -441,7 +441,8 @@ impl PageItem {
         }
     }
 
-    fn is_ink(&self) -> bool {
+    /// Whether this item has visible paint.
+    pub fn is_ink(&self) -> bool {
         match self {
             Self::GlyphRun(run) => !run.is_invisible(),
             Self::Path(path) => {

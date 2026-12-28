@@ -1,0 +1,83 @@
+{
+  "oracle": "pandoc 3.15",
+  "units": {
+    "docx-first-row-has-fewer-columns#cmd": {
+      "key": "e17b6f52aa9a5000",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignDefault , ColWidth 0.10706638115631692 )\n    , ( AlignDefault , ColWidth 0.10706638115631692 )\n    , ( AlignDefault , ColWidth 0.10706638115631692 )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            , Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"d\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "docx-skipped-content-warning#cmd": {
+      "key": "e7429c8276600e22",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"kept\" ] ]\n",
+      "stderr": "[INFO] Skipped '<w:foo> containing \"lost\"' at word/document.xml line 1 column 1\n"
+    },
+    "docx-unclosed-comment#cmd": {
+      "key": "671f9c256035c592",
+      "exit": 0,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "[WARNING] comment-start with id '1' has no corresponding comment-end.\n",
+      "file_changes": {
+        "result.docx": {
+          "kind": "zip",
+          "sha256": "a17e0293e04948361875b4ad0eed92c084dcdd9f3564b6bfdcbb739d0ee926ee",
+          "first_stored_mimetype": false
+        }
+      }
+    },
+    "docx-w-dir-and-w-bdo#cmd": {
+      "key": "90cc3d86978f58f0",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Span ( \"\" , [] , [ ( \"dir\" , \"rtl\" ) ] ) [ Str \"abc\" ]\n    , Span ( \"\" , [] , [ ( \"dir\" , \"ltr\" ) ] ) [ Str \"def\" ]\n    ]\n]\n",
+      "stderr": ""
+    },
+    "docx-w-ruby#cmd": {
+      "key": "efa1af655a7e8ac2",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"K(kan)\" ] ]\n",
+      "stderr": ""
+    },
+    "odt-spaces-in-inline-code-and-code-blocks#cmd": {
+      "key": "e08312700f9cd443",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"a\" , Space , Code ( \"\" , [] , [] ) \"b   c d\" ]\n, CodeBlock ( \"\" , [] , [] ) \"if    x\\ty\\n  z\"\n]\n",
+      "stderr": ""
+    },
+    "pptx-hidden-heading-class#cmd": {
+      "key": "5654c4e438dbc1b7",
+      "exit": 0,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "",
+      "file_changes": {
+        "result.pptx": {
+          "kind": "zip",
+          "sha256": "c435de800074d306bac2e29749ea6e201be3e86f27572e233bd35ffd88bc3fa0",
+          "first_stored_mimetype": false
+        }
+      }
+    },
+    "pptx-marker-before-code#cmd": {
+      "key": "e28fdcc5c4d8942d",
+      "exit": 0,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "",
+      "file_changes": {
+        "result.pptx": {
+          "kind": "zip",
+          "sha256": "40af3e0e09393e8931ca7a840fcea149fc47d115815859f8351626ec887d116f",
+          "first_stored_mimetype": false
+        }
+      }
+    }
+  }
+}

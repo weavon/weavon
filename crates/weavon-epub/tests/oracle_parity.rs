@@ -1,4 +1,4 @@
-//! Runs EPUB comparisons against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> executable.
+//! Runs EPUB comparisons against the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> executable.
 
 #![allow(
     clippy::unwrap_used,

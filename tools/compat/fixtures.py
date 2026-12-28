@@ -123,7 +123,7 @@ def rtf(paragraphs: tuple[str, ...] = (PARAGRAPH,)) -> bytes:
 def pdf(lines: tuple[str, ...] = (HEADING, PARAGRAPH)) -> bytes:
     def literal(value: str) -> str:
         return value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    shown = " 0 -20 Td ".join(f"({literal(line)}) Tj" for line in lines)
+    shown = " 0 -36 Td ".join(f"({literal(line)}) Tj" for line in lines)
     stream = f"BT /F1 12 Tf 72 720 Td {shown} ET".encode("latin-1")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",

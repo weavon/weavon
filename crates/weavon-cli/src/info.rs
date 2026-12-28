@@ -1,8 +1,9 @@
 //! The information commands: `--help`, `--version`, the lists and the
 //! printing of the default files.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::SortCold as _;
-use weavon::{CompatMode, FormatId, Result, format_extensions};
+use weavon::{CompatMode, FormatId, format_extensions};
 
 use crate::cli::{HIGHLIGHT_STYLES, InfoCommand, Shell};
 use crate::subsystem;
@@ -11,14 +12,14 @@ fn highlight_languages_text() -> &'static str {
     crate::cold_text::get(crate::cold_text::INFO_HIGHLIGHT_LANGUAGES)
 }
 
-/// Returns the input format names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns the input format names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn input_formats() -> std::iter::Rev<std::str::Lines<'static>> {
     crate::cold_text::get(crate::cold_text::INFO_INPUT_FORMATS)
         .lines()
         .rev()
 }
 
-/// Returns the output format names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns the output format names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn output_formats() -> std::iter::Rev<std::str::Lines<'static>> {
     crate::cold_text::get(crate::cold_text::INFO_OUTPUT_FORMATS)
         .lines()
@@ -77,6 +78,11 @@ pub fn version_text_with_data_dirs(
     text.push_str(SERVER_FEATURE);
     text.push(' ');
     text.push_str(LUA_FEATURE);
+    if program != "pandoc" {
+        for name in COMMAND_FEATURES {
+            weavon_data::push2(&mut text, " +", name);
+        }
+    }
     text.push_str("\nUser data directory: ");
     text.push_str(user_data_dir);
     text.push('\n');
@@ -88,6 +94,15 @@ pub fn version_text_with_data_dirs(
     text.push_str(COPYRIGHT);
     text
 }
+
+pub(crate) const COMMAND_FEATURES: &[&str] = &[
+    #[cfg(feature = "pdf-edit")]
+    "pdf-edit",
+    #[cfg(feature = "office-edit")]
+    "office-edit",
+    #[cfg(feature = "index")]
+    "index",
+];
 
 const SERVER_FEATURE: &str = if cfg!(feature = "server") {
     "+server"
@@ -152,7 +167,7 @@ fn sorted_lines<'a>(first: impl IntoIterator<Item = &'a str>, second: &[&'a str]
 
 #[inline(never)]
 fn sorted_lines_dyn<'a>(first: &mut dyn Iterator<Item = &'a str>, second: &[&'a str]) -> String {
-    let mut names: Vec<&str> = first.chain(second.iter().copied()).collect();
+    let mut names: Vec<&str> = first.chain(second.iter().copied()).collect_vec();
     names.sort_cold();
     names.dedup();
     lines(names)
@@ -179,16 +194,12 @@ pub fn sort_extensions(names: &mut [&str]) {
 }
 
 /// Returns the output of `--list-extensions` for a format.
-pub fn list_extensions(format: &str) -> Result<String> {
+pub fn list_extensions(format: &str) -> weavon::Result<String> {
     // PDF output goes through another writer, so Pandoc has no extensions for `pdf`.
     let (default, supported) = (format != FormatId::Pdf)
         .then(|| format_extensions(format))
         .flatten()
-        .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "{format} is not a recognized reader or writer format"
-            ))
-        })?;
+        .ok_or_else(|| opt_err!("{} is not a recognized reader or writer format", format))?;
     let mut text = String::new();
     for name in crate::cold_text::get(crate::cold_text::INFO_EXTENSION_ORDER).lines() {
         if let Some(ext) = weavon::Extension::from_name(name)
@@ -293,18 +304,38 @@ fn push_cmd_line(text: &mut String, name: &str, summary: &str) {
 }
 
 fn push_grouped_commands(text: &mut String) {
+    commands(&mut |heading, name, summary| {
+        text.push_str(heading);
+        push_cmd_line(text, name, summary);
+    });
+}
+
+pub(crate) fn commands(visit: &mut dyn FnMut(&str, &str, &str)) {
     use crate::subcommands::Subcommand as S;
-    text.push_str("  Convert:\n");
-    push_cmd_line(
-        text,
+    visit(
+        "  Convert:\n",
         "convert",
         "Convert files or stdin (explicit alias for default action)",
     );
+    let search: &[S] = if cfg!(feature = "index") {
+        &[S::Index, S::Grep, S::Read]
+    } else {
+        &[]
+    };
     let groups: &[(&str, &[S])] = &[
         ("", &[S::Build, S::Watch, S::Preview, S::Merge]),
         (
             "  Check and compare:\n",
-            &[S::Lint, S::Fmt, S::Diff, S::Audit, S::Inspect, S::Pdf],
+            &[
+                S::Check,
+                S::Lint,
+                S::Fmt,
+                S::Diff,
+                S::Audit,
+                S::Inspect,
+                S::Pdf,
+                S::Edit,
+            ],
         ),
         (
             "  AI and retrieval:\n",
@@ -321,17 +352,19 @@ fn push_grouped_commands(text: &mut String) {
                 S::GitSetup,
             ],
         ),
+        ("  Search:\n", search),
         ("  Servers:\n", &[S::Lsp]),
     ];
     for &(heading, items) in groups {
-        text.push_str(heading);
-        for &command in items {
-            push_cmd_line(text, command.name(), command.summary());
+        let mut title = heading;
+        for &command in items.iter().filter(|command| !command.hidden()) {
+            visit(title, command.name(), command.summary());
+            title = "";
         }
     }
     if cfg!(feature = "server") {
         let (name, summary) = crate::subcommands::SERVER;
-        push_cmd_line(text, name, summary);
+        visit("", name, summary);
     }
 }
 
@@ -361,9 +394,15 @@ pub(crate) fn native_help_all() -> String {
     text
 }
 
+pub(crate) fn with_names(text: &[u8], names: &[String]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(text);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect_vec();
+    sorted_lines(text.lines(), &names).into_bytes()
+}
+
 /// Runs an information command and returns the bytes for standard output.
 ///
-/// Compat mode gives the text of Pandoc 3.14 byte for byte. Native mode
+/// Compat mode gives the text of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> byte for byte. Native mode
 /// adds the subcommands and the native options to `--help`, the native
 /// formats to the format lists, and the native extensions to
 /// `--list-extensions`.
@@ -372,7 +411,7 @@ pub fn run(
     program: &str,
     user_data_dir: &str,
     mode: CompatMode,
-) -> Result<Vec<u8>> {
+) -> weavon::Result<Vec<u8>> {
     let native = mode.is_native();
     let text = match command {
         InfoCommand::Help if native => native_help(),
@@ -419,7 +458,7 @@ pub fn run(
 }
 
 /// Converts LF newlines to CRLF when `windows` is true, leaving existing CRLF
-/// sequences intact. Matches Pandoc 3.14 Windows stdout behavior for text info
+/// sequences intact. Matches Pandoc Windows stdout behavior for text info
 /// commands (`--version`, `--help`, `-D`, `--list-*`, and text default data
 /// files), which emit CRLF on Windows regardless of `--eol`.
 pub(crate) fn apply_native_eol(bytes: Vec<u8>, windows: bool) -> Vec<u8> {
@@ -441,9 +480,9 @@ pub(crate) fn apply_native_eol(bytes: Vec<u8>, windows: bool) -> Vec<u8> {
 
 /// Returns whether an info command uses OS-native line endings on stdout.
 ///
-/// Probed against Pandoc 3.14 on Windows: `--version`, `--help`, `-D`,
-/// `--list-*`, and text `--print-default-data-file` write CRLF on Windows
-/// (ignoring `--eol`), whereas `--print-highlight-style` writes LF bytes.
+/// On Windows, `--version`, `--help`, `-D`, `--list-*`, and text
+/// `--print-default-data-file` write CRLF regardless of `--eol`.
+/// `--print-highlight-style` writes LF bytes.
 pub(crate) fn command_uses_native_eol(command: &InfoCommand, bytes: &[u8]) -> bool {
     match command {
         InfoCommand::Help
@@ -470,7 +509,7 @@ mod tests {
     fn version_names_pandoc_first_when_the_program_name_is_pandoc() {
         let text = version_text("pandoc", "/h");
         let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("pandoc 3.14"));
+        assert_eq!(lines.next(), Some("pandoc 3.15"));
         assert!(lines.next().is_some_and(|l| l.starts_with("Weavon ")));
         assert_eq!(
             lines.next().unwrap(),
@@ -498,7 +537,7 @@ mod tests {
     #[test]
     fn commands_print_the_lists_of_pandoc() {
         let text = |c: InfoCommand| {
-            String::from_utf8(run(&c, "pandoc", "/h", CompatMode::Pandoc3_14).unwrap_or_default())
+            String::from_utf8(run(&c, "pandoc", "/h", CompatMode::Pandoc).unwrap_or_default())
                 .unwrap_or_default()
         };
         assert!(text(InfoCommand::Help).starts_with(
@@ -531,7 +570,7 @@ mod tests {
                 &InfoCommand::PrintDefaultTemplate("json".to_owned()),
                 "pandoc",
                 "/h",
-                CompatMode::Pandoc3_14
+                CompatMode::Pandoc
             )
             .is_err()
         );
@@ -541,7 +580,7 @@ mod tests {
                 &InfoCommand::PrintHighlightStyle("a.theme".to_owned()),
                 "pandoc",
                 "/h",
-                CompatMode::Pandoc3_14
+                CompatMode::Pandoc
             )
             .is_err()
         );
@@ -553,13 +592,15 @@ mod tests {
         let text = |c: InfoCommand, mode: CompatMode| {
             String::from_utf8(run(&c, "weavon", "/h", mode).unwrap_or_default()).unwrap_or_default()
         };
-        let compat = text(InfoCommand::Help, CompatMode::Pandoc3_14);
+        let compat = text(InfoCommand::Help, CompatMode::Pandoc);
         let native = text(InfoCommand::Help, CompatMode::Native);
         let native_all = text(InfoCommand::HelpAll, CompatMode::Native);
         assert_eq!(compat, crate::opts::help_text());
         assert!(native.starts_with("Weavon converts documents"), "{native}");
+        let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
         assert!(
-            native.lines().count() <= 46,
+            native.lines().count()
+                <= 46 + search_group_lines + usize::from(cfg!(feature = "office-edit")),
             "concise native --help should stay compact, got {} lines:\n{native}",
             native.lines().count()
         );
@@ -606,16 +647,16 @@ mod tests {
         let inputs = text(InfoCommand::ListInputFormats, CompatMode::Native);
         assert!(inputs.lines().any(|line| line == "obsidian"));
         assert_eq!(
-            text(InfoCommand::ListInputFormats, CompatMode::Pandoc3_14),
+            text(InfoCommand::ListInputFormats, CompatMode::Pandoc),
             lines(input_formats())
         );
         let outputs = text(InfoCommand::ListOutputFormats, CompatMode::Native);
         assert!(outputs.lines().any(|line| line == "llm-markdown"));
         assert_eq!(
-            text(InfoCommand::ListOutputFormats, CompatMode::Pandoc3_14),
+            text(InfoCommand::ListOutputFormats, CompatMode::Pandoc),
             lines(output_formats())
         );
-        let compat = text(InfoCommand::ListExtensions(None), CompatMode::Pandoc3_14);
+        let compat = text(InfoCommand::ListExtensions(None), CompatMode::Pandoc);
         let native = text(InfoCommand::ListExtensions(None), CompatMode::Native);
         assert!(native.starts_with(&compat));
         assert!(native.lines().any(|line| line == "-x_include"), "{native}");
@@ -635,14 +676,14 @@ mod tests {
     #[test]
     fn highlight_languages_and_extension_order_match_pre_pack_fingerprints() {
         let hl = highlight_languages_text();
-        assert_eq!(hl.lines().count(), 194);
+        assert_eq!(hl.lines().count(), 195);
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
         for lang in hl.lines() {
             for byte in lang.bytes().chain([0xFF]) {
                 fp = (fp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
         }
-        assert_eq!(fp, 0xc01e_7ec8_9366_7429);
+        assert_eq!(fp, 0xf86a_36cc_2e45_17e0);
         assert!(hl.ends_with('\n'));
         let mut efp: u64 = 0xcbf2_9ce4_8422_2325;
         let ext_text = crate::cold_text::get(crate::cold_text::INFO_EXTENSION_ORDER);
