@@ -942,6 +942,7 @@ dependencies = [
  "serde_json",
  "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",

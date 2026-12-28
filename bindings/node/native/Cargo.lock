@@ -798,6 +798,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-base"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-bibtex"
 version = "0.3.3"
 dependencies = [
@@ -860,6 +864,7 @@ dependencies = [
  "rustix",
  "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
@@ -949,6 +954,7 @@ name = "weavon-highlight"
 version = "0.3.3"
 dependencies = [
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",

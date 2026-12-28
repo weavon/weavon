@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::OrderedMap;
+use weavon_core::shared::sha256_hex;
 
 #[test]
 fn item1_ruby_overhangs_kana_up_to_half_ruby_size_and_not_kanji() {
