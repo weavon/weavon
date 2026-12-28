@@ -484,6 +484,6 @@ fn autolink_info(s: &str, html_tag_len: fn(&str) -> Option<usize>) -> Option<(us
     Some((end + 2, false))
 }
 
-fn autolink_len(s: &str, html_tag_len: fn(&str) -> Option<usize>) -> Option<usize> {
+pub(crate) fn autolink_len(s: &str, html_tag_len: fn(&str) -> Option<usize>) -> Option<usize> {
     autolink_info(s, html_tag_len).map(|(len, _)| len)
 }

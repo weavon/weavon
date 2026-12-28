@@ -4,7 +4,7 @@
 pub(crate) mod cold;
 mod native;
 
-pub(crate) use cold::{join_abbreviations, parse_attributes, strip_comments};
+pub(crate) use cold::{autolink_len, join_abbreviations, parse_attributes, strip_comments};
 pub(crate) use weavon_markdown_core::inline::*;
 
 use std::ops::{Deref, DerefMut};

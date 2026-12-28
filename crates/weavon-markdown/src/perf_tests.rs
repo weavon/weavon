@@ -621,6 +621,10 @@ fn nested_containers_with_unclosed_fences_grow_linearly() {
 fn raw_tex_and_extension_forms_grow_linearly() {
     const FORMS: &[(&str, &str)] = &[
         ("markdown", "x \\foo{"),
+        ("markdown", "x \\foo[{"),
+        ("markdown", "x \\foo[a\n\n"),
+        ("markdown", "x \\foo[a\n\nb ] "),
+        ("markdown", "$x \\in [0,1)$ b ]\n\n"),
         ("markdown", "x \\begin{x} "),
         ("markdown", "p \\section{a} "),
         ("markdown", "\\a b\n"),

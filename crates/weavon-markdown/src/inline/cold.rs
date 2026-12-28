@@ -24,6 +24,7 @@ mod spans;
 
 pub(crate) use abbreviations::join_abbreviations;
 pub(crate) use attributes::parse_attributes;
+pub(crate) use spans::autolink_len;
 use spans::bare_email_len;
 
 impl<'a, 's> ColdInl<'_, 'a, 's> {

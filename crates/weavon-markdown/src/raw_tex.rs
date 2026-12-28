@@ -81,18 +81,17 @@ pub(super) fn inline_command(text: &str) -> Option<RawTex> {
     let partial_overlay = short
         .rsplit_once('<')
         .is_some_and(|(_, tail)| !tail.contains(['>', '\r', '\n']));
-    // The short window can also end inside an option, which the scanner
-    // then leaves unread. The command stops before its `[`, and the
-    // closer of the option can be in the full window.
-    let partial_option = raw
+    // It can also end inside an option, or inside a brace group of one, and
+    // both change where the option ends.
+    let has_option = raw
         .as_ref()
-        .is_some_and(|r| short.at(r.len..).starts_with('['));
-    if !partial_overlay && !partial_option && raw.as_ref().is_some_and(|r| r.len < short.len()) {
+        .is_some_and(|r| r.text.contains('[') || short.at(r.len..).starts_with('['));
+    if !partial_overlay && !has_option && raw.as_ref().is_some_and(|r| r.len < short.len()) {
         return raw;
     }
     let window = prefix(text, crate::inline::RAW_TEX_WINDOW);
     if window.contains('}')
-        || partial_option
+        || has_option
         || (partial_overlay && window.at(short.len()..).contains('>'))
     {
         parse_command(window, &mut || true)
