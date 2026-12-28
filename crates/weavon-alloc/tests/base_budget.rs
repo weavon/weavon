@@ -1,8 +1,8 @@
-//! The budget of `weavon-base` against the requests that the global allocator
-//! gets.
+//! The budgets of `weavon-base` and `weavon-opc-kernel` against the requests that the
+//! global allocator gets.
 //!
 //! The probes need an `unsafe` allocator, so they are here and not in
-//! `weavon-base`, which forbids `unsafe` code. A program has one global
+//! those crates, which forbid `unsafe` code. A program has one global
 //! allocator, so they have a test program of their own.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -14,6 +14,12 @@ use weavon_base::deflate::{
 use weavon_base::json::{JsonError, JsonValue};
 use weavon_base::xml::{XmlError, XmlReader, XmlWriter};
 use weavon_base::{BoundedBuf, BudgetError, Fuel, alloc_zeroed_bounded, reserve_bounded};
+use weavon_opc_kernel::opc::Package;
+use weavon_opc_kernel::zip::{self, Index};
+use weavon_opc_kernel::{Error, ReadAt, Session, Sink};
+
+#[path = "../../weavon-opc-kernel/tests/support/mod.rs"]
+mod support;
 
 #[derive(Default, Clone, Copy, Debug)]
 struct Count {
@@ -268,4 +274,77 @@ fn a_failed_reallocation_preserves_the_original_buffer() {
         assert_eq!(&*buf, b"abcd");
     });
     assert_eq!((count.peak, count.denied), (4, 1));
+}
+
+/// Gives its bytes to a caller that must bring a buffer.
+struct Disk<'a>(&'a [u8]);
+
+impl ReadAt for Disk<'_> {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_exact_at(&self, offset: u64, dst: &mut [u8]) -> Result<(), Error> {
+        dst.copy_from_slice(&self.0[offset as usize..][..dst.len()]);
+        Ok(())
+    }
+}
+
+/// Compares the output with the expected bytes and keeps none of it.
+struct Expect<'a>(&'a [u8]);
+
+impl Sink for Expect<'_> {
+    fn write_all(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        self.0 = self.0.strip_prefix(chunk).ok_or(Error::Sink)?;
+        Ok(())
+    }
+}
+
+/// Returns the peaks of an edit that copies `media` and of a strict open, with an
+/// archive that is not in memory.
+fn package_peaks(media: &[u8]) -> Result<[usize; 2], Error> {
+    let types = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/></Types>"#;
+    let session = || support::with(Fuel::new(1 << 20, 1 << 30, 8));
+    let write = |text: &[u8]| {
+        let items = [
+            ("[Content_Types].xml", &types[..]),
+            ("a.xml", text),
+            ("media.bin", media),
+        ];
+        let mut s: Session<'_> = support::with(Fuel::new(64 << 20, 1 << 30, 8));
+        zip::write(items, &mut s)
+    };
+    let (before, after) = (write(b"<a/>")?, write(b"<b/>")?);
+    let disk = Disk(&before);
+    let mut result = Ok(());
+    let edit = measure(1 << 20, || {
+        result = Index::open(&disk as &dyn ReadAt, &mut session()).and_then(|index| {
+            let mut out = Expect(&after);
+            index.write_replacing_to(&[("a.xml", b"<b/>")], &mut session(), &mut out)?;
+            assert!(out.0.is_empty());
+            Ok(())
+        });
+    });
+    result?;
+    let open = measure(1 << 20, || {
+        result = Package::open(&disk as &dyn ReadAt, &mut session()).map(drop);
+    });
+    result.map(|()| [edit.peak, open.peak])
+}
+
+#[test]
+fn an_untouched_part_adds_nothing_to_the_peak() -> Result<(), Error> {
+    let mut state = 1u32;
+    let noise = std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as u8
+    });
+    let media: Vec<u8> = noise.take(4 << 20).collect();
+    let small = package_peaks(&media[..256 << 10])?;
+    let large = package_peaks(&media)?;
+    assert_eq!(small, large);
+    assert!(large.iter().all(|&peak| peak < 200 << 10), "{large:?}");
+    Ok(())
 }

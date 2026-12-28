@@ -776,6 +776,7 @@ name = "weavon-alloc"
 version = "0.3.3"
 dependencies = [
  "weavon-base",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
@@ -784,8 +785,10 @@ version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
@@ -1317,6 +1320,13 @@ dependencies = [
  "weavon-math",
  "weavon-scene",
  "weavon-vector",
+]
+
+[[package]]
+name = "weavon-opc-kernel"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]

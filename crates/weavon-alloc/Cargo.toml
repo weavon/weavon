@@ -10,8 +10,9 @@ homepage.workspace = true
 authors.workspace = true
 
 [dev-dependencies]
-# The allocation tests replace the global allocator, which needs `unsafe`. `weavon-base` forbids `unsafe`.
+# The allocation tests replace the global allocator, which needs `unsafe`. `weavon-base` and `weavon-opc-kernel` forbid `unsafe`.
 weavon-base = { workspace = true, features = ["deflate"] }
+weavon-opc-kernel = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"

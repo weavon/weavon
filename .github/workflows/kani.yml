@@ -7,6 +7,7 @@ on:
     paths:
       - "crates/weavon-archive/**"
       - "crates/weavon-c/**"
+      - "crates/weavon-opc-kernel/**"
       - "crates/weavon-wasm-filter/**"
       - ".github/workflows/kani.yml"
   workflow_dispatch:
@@ -31,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         # To add a crate, add it here and to `paths`.
-        crate: [weavon-archive, weavon-c, weavon-wasm-filter]
+        crate: [weavon-archive, weavon-c, weavon-opc-kernel, weavon-wasm-filter]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
