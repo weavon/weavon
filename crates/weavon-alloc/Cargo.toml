@@ -9,6 +9,10 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[dev-dependencies]
+# The allocation tests replace the global allocator, which needs `unsafe`. `weavon-base` forbids `unsafe`.
+weavon-base = { workspace = true, features = ["deflate"] }
+
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

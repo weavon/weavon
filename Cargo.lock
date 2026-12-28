@@ -774,6 +774,9 @@ dependencies = [
 [[package]]
 name = "weavon-alloc"
 version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
 
 [[package]]
 name = "weavon-archive"
@@ -812,6 +815,10 @@ version = "0.3.3"
 dependencies = [
  "compact_str",
 ]
+
+[[package]]
+name = "weavon-base"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-bibtex"

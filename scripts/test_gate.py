@@ -1771,12 +1771,24 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
         with mock.patch.object(
             gate,
             "run_cmd",
-            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + len(CLI_FEATURES) + 4)
+            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + len(CLI_FEATURES) + 5)
             + [(0, "weavon-cli v0.3.0\n└── weavon-lua v0.3.0\n")],
         ):
             reason = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
             reason = self.assertFails(reason)
             self.assertIn("weavon-lua", reason)
+
+    @planted_fault("cargo-features")
+    def test_cargo_features_fails_when_a_build_turns_on_the_second_deflate_codec(self) -> None:
+        for features, fails in (("", False), ("deflate", True)):
+            tree = f"weavon-core (/deflate/weavon-core)|\n├── weavon-base (/deflate/weavon-base)|{features}\n├── zip|deflate\n"
+            with self.subTest(features=features):
+                with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (0, tree if "{p}|{f}" in argv else "")):
+                    result = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
+                if fails:
+                    self.assertIn("the feature deflate of weavon-base", self.assertFails(result))
+                else:
+                    self.assertPasses(result)
 
     @planted_fault("cargo-features")
     def test_cargo_features_builds_each_cli_feature_alone_and_the_mcp_docx_tests(self) -> None:

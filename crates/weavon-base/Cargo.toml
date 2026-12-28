@@ -1,0 +1,26 @@
+[package]
+name = "weavon-base"
+description = "Resource limits, digests, JSON, XML and document math for the Weavon crates, with no dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+exclude = ["tests/", "tools/", "examples/"]
+
+[features]
+# The Deflate codec without `std`. The `weavon` program compresses with `flate2`, so only tests turn it on.
+deflate = []
+
+[[test]]
+name = "deflate"
+required-features = ["deflate"]
+
+[[example]]
+name = "cross_check"
+required-features = ["deflate"]
+
+[lints]
+workspace = true

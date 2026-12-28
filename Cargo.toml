@@ -3,6 +3,7 @@ resolver = "3"
 # List each member. Do not use a glob. Add one line for each new crate.
 members = [
     "crates/weavon-ast-core",
+    "crates/weavon-base",
     "crates/weavon-ast",
     "crates/weavon-layout-core",
     "crates/weavon-layout",
@@ -122,6 +123,7 @@ categories = ["command-line-utilities", "text-processing"]
 
 [workspace.dependencies]
 weavon-ast-core = { path = "crates/weavon-ast-core", version = "=0.3.3" }
+weavon-base = { path = "crates/weavon-base", version = "=0.3.3" }
 weavon-ast = { path = "crates/weavon-ast", version = "=0.3.3" }
 weavon-layout-core = { path = "crates/weavon-layout-core", version = "=0.3.3" }
 weavon-layout = { path = "crates/weavon-layout", version = "=0.3.3" }

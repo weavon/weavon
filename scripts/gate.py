@@ -1230,6 +1230,8 @@ def check_cargo_features(ctx: GateContext) -> Result:
         if feature != "default"
     ]
     combos.append(MCP_DOCX_TESTS)
+    # The workspace tests turn on the Deflate codec, so this run is the only one without it.
+    combos.append(["cargo", "test", "--locked", "-p", "weavon-base"])
     for argv in combos:
         code, _ = run_cmd(argv, ctx)
         if code != 0:
@@ -1244,6 +1246,12 @@ def check_cargo_features(ctx: GateContext) -> Result:
         return failed(f"cargo tree failed (exit {code})")
     if "weavon-lua" in out:
         return failed("weavon-cli with --no-default-features --features server must not pull in weavon-lua")
+
+    code, out = run_cmd(["cargo", "tree", "--locked", "--workspace", "-e", "no-dev", "-f", "{p}|{f}"], ctx, capture=True)
+    if code != 0:
+        return failed(f"cargo tree failed (exit {code})")
+    if any("weavon-base " in line and "deflate" in line.rpartition("|")[2] for line in out.splitlines()):
+        return failed("only a dev dependency can turn on the feature deflate of weavon-base, because the program compresses with flate2")
     return PASSED
 
 
@@ -2607,7 +2615,7 @@ CHECKS: list[Check] = [
     Check("glibc-smoke", check_glibc_smoke, ("platform",), "Run the CLI self-test and a conversion on Ubuntu 22.04", hosts=("linux",)),
     Check("trust-check-cost", check_trust_check_cost, ("platform",), "The cost of the owner check of weavon trust on Windows", hosts=("windows",), not_for=docs_only_pull_request),
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
-    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, each feature of weavon-cli alone, the DOCX tests of the MCP server, and server isolation"),
+    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, each feature of weavon-cli alone, the DOCX tests of the MCP server, server isolation, and weavon-base without its Deflate codec"),
     Check("wasm-check", cmd_check(["cargo", "test", "--locked", "-p", "weavon-wasm", "--features", "all-formats"]), ("ci",), "Host tests of weavon-wasm with all formats"),
     Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "Format, wasm32 build, clippy, rustdoc, and tests of the plugins/packs workspace"),
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),

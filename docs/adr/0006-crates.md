@@ -57,6 +57,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-alloc` | 0 |  |
 | `weavon-ast` | 0 |  |
 | `weavon-ast-core` | 0 |  |
+| `weavon-base` | 0 |  |
 | `weavon-buildutil` | 0 |  |
 | `weavon-data` | 0 |  |
 | `weavon-layout` | 0 |  |
