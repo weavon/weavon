@@ -1,22 +1,12 @@
 use super::directory::{Entry, extra_field_range};
 use super::reader::{Layout, LocalRecord, local_record};
 use super::{
-    Archive, ArchiveError, CENTRAL_LEN, FLAG_DESCRIPTOR, Fields, SENTINEL32, STORED,
-    ZIP64_EXTRA_ID, corrupt, le_u16, le_u32, put16, write_error,
+    Archive, ArchiveError, FLAG_DESCRIPTOR, Fields, SENTINEL32, STORED, ZIP64_EXTRA_ID, corrupt,
+    le_u16, le_u32, write_error,
 };
+use weavon_opc_kernel::zip::CentralHeader;
 
 const DESCRIPTOR_SIG: u32 = 0x0807_4b50;
-const VERSION_NEEDED_AT: usize = 6;
-const SIZES_AT: usize = 20;
-const EXTRA_LEN_AT: usize = 30;
-const LOCAL_HEADER_OFFSET_AT: usize = 42;
-const ZIP64_VERSION: u16 = 45;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OffsetSlot {
-    Fixed,
-    Zip64At(usize),
-}
 
 /// One archive entry as the exact bytes that the archive stores for it.
 ///
@@ -30,12 +20,11 @@ pub struct RawEntry<'a> {
     local_header: &'a [u8],
     data: &'a [u8],
     data_descriptor: Option<&'a [u8]>,
-    central_header: &'a [u8],
+    central: CentralHeader<'a>,
     local_header_offset: u64,
     flags: u16,
     method: u16,
     uncompressed: u64,
-    offset_slot: OffsetSlot,
 }
 
 impl<'a> RawEntry<'a> {
@@ -65,7 +54,7 @@ impl<'a> RawEntry<'a> {
     /// Returns the central directory header, with its name, extra field, and
     /// comment.
     pub fn central_header(&self) -> &'a [u8] {
-        self.central_header
+        self.central.bytes()
     }
 
     /// Returns the position of the local header in the archive bytes.
@@ -83,6 +72,15 @@ impl<'a> RawEntry<'a> {
         self.method
     }
 
+    /// Tells whether `copy` has all the bytes of this entry. Only the offset
+    /// of the local header can be different.
+    ///
+    /// To check a new archive, open it and compare its raw entries with those
+    /// of the source. The comparison does not use the code that writes a copy.
+    pub fn is_copied_by(&self, copy: &RawEntry<'_>) -> bool {
+        self.local_record() == copy.local_record() && self.central.is_copied_by(&copy.central)
+    }
+
     pub(super) fn input_size(&self) -> u64 {
         self.uncompressed.max(self.data.len() as u64)
     }
@@ -96,79 +94,14 @@ impl<'a> RawEntry<'a> {
     }
 
     pub(super) fn central_header_at(&self, offset: u64) -> Result<Vec<u8>, ArchiveError> {
-        let fixed = u32::try_from(offset)
-            .ok()
-            .filter(|&offset| u64::from(offset) < SENTINEL32);
-        let (at, value) = match (self.offset_slot, fixed) {
-            (OffsetSlot::Fixed, Some(offset)) => {
-                (LOCAL_HEADER_OFFSET_AT, offset.to_le_bytes().to_vec())
-            }
-            (OffsetSlot::Zip64At(at), _) => (at, offset.to_le_bytes().to_vec()),
-            (OffsetSlot::Fixed, None) => {
-                return self.with_zip64_offset(offset).ok_or_else(|| {
-                    write_error(weavon_ast::join_text!(
-                        "the central header of ZIP entry '",
-                        String::from_utf8_lossy(self.name),
-                        "' has no room for a ZIP64 offset"
-                    ))
-                });
-            }
-        };
-        let mut header = self.central_header.to_vec();
-        header
-            .get_mut(at..at + value.len())
-            .ok_or_else(|| write_error("the central header has no room for the offset"))?
-            .copy_from_slice(&value);
-        Ok(header)
-    }
-
-    /// The ZIP64 field order puts the offset after the size values and before
-    /// the disk number (APPNOTE.TXT 4.5.3).
-    fn with_zip64_offset(&self, offset: u64) -> Option<Vec<u8>> {
-        let central = self.central_header;
-        let mut fields = Fields::at(central, SIZES_AT)?;
-        let sizes = [fields.u32()?, fields.u32()?];
-        let name_len = usize::from(fields.u16()?);
-        let extra_len = usize::from(fields.u16()?);
-        let extra_start = CENTRAL_LEN.checked_add(name_len)?;
-        let extra_end = extra_start.checked_add(extra_len)?;
-        let extra = central.get(extra_start..extra_end)?;
-        let (before, values, after) = match extra_field_range(extra, ZIP64_EXTRA_ID) {
-            Some(range) => (
-                extra.get(..range.start.checked_sub(4)?)?,
-                extra.get(range.clone())?,
-                extra.get(range.end..)?,
-            ),
-            None => (extra, &[][..], &[][..]),
-        };
-        let size_values = 8 * sizes
-            .iter()
-            .filter(|&&size| u64::from(size) == SENTINEL32)
-            .count();
-        let mut zip64 = values.get(..size_values)?.to_vec();
-        zip64.extend_from_slice(&offset.to_le_bytes());
-        zip64.extend_from_slice(values.get(size_values..)?);
-        let zip64_len = u16::try_from(zip64.len()).ok()?;
-        let new_extra_len = u16::try_from(before.len() + 4 + zip64.len() + after.len()).ok()?;
-
-        let mut header = central.get(..extra_start)?.to_vec();
-        let needed = le_u16(central, VERSION_NEEDED_AT)?.max(ZIP64_VERSION);
-        header
-            .get_mut(VERSION_NEEDED_AT..VERSION_NEEDED_AT + 2)?
-            .copy_from_slice(&needed.to_le_bytes());
-        header
-            .get_mut(EXTRA_LEN_AT..EXTRA_LEN_AT + 2)?
-            .copy_from_slice(&new_extra_len.to_le_bytes());
-        header
-            .get_mut(LOCAL_HEADER_OFFSET_AT..LOCAL_HEADER_OFFSET_AT + 4)?
-            .copy_from_slice(&u32::MAX.to_le_bytes());
-        header.extend_from_slice(before);
-        put16(&mut header, ZIP64_EXTRA_ID);
-        put16(&mut header, zip64_len);
-        header.extend_from_slice(&zip64);
-        header.extend_from_slice(after);
-        header.extend_from_slice(central.get(extra_end..)?);
-        Some(header)
+        let moved = self.central.at(offset).ok_or_else(|| {
+            write_error(weavon_ast::join_text!(
+                "the central header of ZIP entry '",
+                String::from_utf8_lossy(self.name),
+                "' has no room for a ZIP64 offset"
+            ))
+        })?;
+        Ok(moved.parts().concat())
     }
 }
 
@@ -210,19 +143,18 @@ impl<'a> Archive<'a> {
             })?;
             Some(descriptor)
         };
-        let offset_slot = offset_slot(entry.central_header)
+        let central = CentralHeader::parse(entry.central_header)
             .ok_or_else(|| corrupt(name, "the central header has no valid ZIP64 offset"))?;
         Ok(RawEntry {
             name: entry.raw,
             local_header: record.header,
             data: record.data,
             data_descriptor,
-            central_header: entry.central_header,
+            central,
             local_header_offset: entry.header_start,
             flags: entry.flags,
             method: entry.method,
             uncompressed: entry.uncompressed,
-            offset_slot,
         })
     }
 
@@ -264,29 +196,5 @@ fn data_descriptor<'a>(record: &LocalRecord<'a>, entry: &Entry<'_>) -> Option<&'
     record.after_data.get(..len)
 }
 
-/// Finds where the central header `central` stores the local header offset.
-/// The values of the ZIP64 extra field come in a fixed order, and a value is
-/// there only when its fixed field holds the sentinel.
-fn offset_slot(central: &[u8]) -> Option<OffsetSlot> {
-    if u64::from(le_u32(central, LOCAL_HEADER_OFFSET_AT)?) != SENTINEL32 {
-        return Some(OffsetSlot::Fixed);
-    }
-    let mut fields = Fields::at(central, 20)?;
-    let sizes = [fields.u32()?, fields.u32()?];
-    let name_len = usize::from(fields.u16()?);
-    let extra_len = usize::from(fields.u16()?);
-    let extra_start = CENTRAL_LEN.checked_add(name_len)?;
-    let extra = central.get(extra_start..extra_start.checked_add(extra_len)?)?;
-    let zip64 = extra_field_range(extra, ZIP64_EXTRA_ID)?;
-    let before = sizes
-        .iter()
-        .filter(|&&size| u64::from(size) == SENTINEL32)
-        .count();
-    let at = extra_start + zip64.start + 8 * before;
-    (at + 8 <= extra_start + zip64.end).then_some(OffsetSlot::Zip64At(at))
-}
-
-#[cfg(kani)]
-mod proofs;
 #[cfg(test)]
 mod tests;

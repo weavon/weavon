@@ -7,8 +7,6 @@ use super::error::{DocxEditError, EditResult};
 use super::index::{DocxParagraph, PartKind, index_part, xml_limits};
 use super::output::{push_parts, push_u64};
 
-mod central;
-
 /// The result of an edit that passed the check before publish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -194,12 +192,7 @@ fn check_copies(
         if std::str::from_utf8(old.name()).is_ok_and(|name| changed.contains(&name)) {
             continue;
         }
-        let same = old.local_header() == new.local_header()
-            && old.data() == new.data()
-            && old.data_descriptor() == new.data_descriptor()
-            && central::moved(old.central_header(), new.local_header_offset()).as_deref()
-                == Some(new.central_header());
-        if !same {
+        if !old.is_copied_by(&new) {
             return Err(DocxEditError::verify_cold(
                 Some(&name),
                 crate::cold::VER_BYTE_COPY,

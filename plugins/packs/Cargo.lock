@@ -341,8 +341,10 @@ version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
@@ -426,6 +428,13 @@ dependencies = [
 [[package]]
 name = "weavon-layout-core"
 version = "0.3.3"
+
+[[package]]
+name = "weavon-opc-kernel"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
 
 [[package]]
 name = "weavon-plugin-apiref"

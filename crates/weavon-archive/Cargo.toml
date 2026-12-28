@@ -12,7 +12,9 @@ authors.workspace = true
 [dependencies]
 flate2 = { workspace = true, features = ["runtime_detection"] }
 weavon-ast = { workspace = true }
+weavon-base = { workspace = true }
 weavon-core = { workspace = true }
+weavon-opc-kernel = { workspace = true }
 
 [build-dependencies]
 weavon-buildutil.workspace = true

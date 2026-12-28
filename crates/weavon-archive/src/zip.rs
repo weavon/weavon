@@ -18,12 +18,14 @@ use weavon_core::cfb::CompoundFile;
 mod budget;
 mod deflater;
 mod directory;
+mod kernel;
 mod overlay;
 mod raw;
 mod reader;
 mod sequential;
 mod writer;
 
+pub use kernel::{FlateCodec, KernelSource};
 pub use overlay::{ArchiveOverlay, OverlayOutput};
 pub use raw::RawEntry;
 pub use reader::Archive;
