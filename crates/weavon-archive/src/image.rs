@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::fmt;
 use weavon_ast::slicing::SliceExt as _;
 
+use weavon_core::shared::png_dpi_from_ppm;
 use weavon_core::shared::xml_scan::{self, AttributeNames, Attributes, Kind, Scanner};
 
 /// An image format.
@@ -154,7 +155,7 @@ fn png_size(bytes: &[u8]) -> Option<ImageSize> {
             b"pHYs" if data.get(8) == Some(&1) => {
                 let dpi_at = |offset| -> Option<u32> {
                     let ppm = u32::from_be_bytes(take(data, offset)?);
-                    Some((f64::from(ppm) * 254.0 / 10_000.0).round_ties_even() as u32)
+                    u32::try_from(png_dpi_from_ppm(ppm)).ok()
                 };
                 dpi = Some((dpi_at(0)?, dpi_at(4)?));
             }
