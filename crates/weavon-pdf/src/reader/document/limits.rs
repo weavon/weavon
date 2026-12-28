@@ -1,5 +1,5 @@
 use super::{
-    Document, MAX_CACHED_TOKENS, MAX_DECODED, MAX_OBJECTS, MAX_STREAM, Parser, parse_error,
+    Counted, Document, MAX_CACHED_TOKENS, MAX_DECODED, MAX_OBJECTS, MAX_STREAM, parse_error,
 };
 use crate::{BoxError, PdfResult as Result};
 
@@ -68,10 +68,13 @@ impl Document<'_> {
         self.check_lexed()
     }
 
-    pub(super) fn object_parser<'d>(&self, data: &'d [u8], pos: usize) -> Parser<'d> {
-        let mut parser = Parser::new(data, pos, self.max_depth);
-        parser.lexer.max_tokens = MAX_OBJECT_TOKENS.min(self.tokens_left);
-        parser
+    pub(super) fn object_parser<'d>(&self, data: &'d [u8], pos: usize) -> Counted<'d> {
+        Counted::new(
+            data,
+            pos,
+            self.max_depth,
+            MAX_OBJECT_TOKENS.min(self.tokens_left),
+        )
     }
 
     /// Counts `count` entries of dictionaries and arrays that a walk visits.

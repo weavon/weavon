@@ -13,6 +13,7 @@ mod assemble;
 mod cancel;
 mod claims;
 mod common;
+mod counted;
 mod edit;
 mod filters;
 mod footer;

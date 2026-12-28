@@ -11,7 +11,7 @@ use crate::limits::{CosLimits, Limit};
 use crate::map::CosSet;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::raw::{RawNumber, RawObject};
-use crate::read::ImportFault;
+use crate::read::{ImportFault, ReadFault};
 use crate::revision::AnomalyKind;
 use crate::syntax::{Lexer, ParsePolicy, Token};
 
@@ -113,7 +113,7 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     let object = Parser::new(cur).object(0)?;
     let after = cur.mark();
     let after_object = cur.pos();
-    if cur.next_token()? != Some(Token::Keyword(b"stream")) {
+    if !matches!(cur.next_token()?, Some(Token::Keyword(b"stream"))) {
         cur.reset(after);
         return Ok((r, Parsed::Object(object)));
     }
@@ -168,20 +168,31 @@ fn object_ref(num: i64, generation: i64, policy: ParsePolicy) -> Option<ObjRef> 
     ))
 }
 
-pub(crate) trait Build: Sized {
+/// Constructs each value as its closing token is read, without an intermediate tree.
+pub trait Value: Sized {
+    /// The null object.
     const NULL: Self;
+    /// Constructs a boolean.
     const BOOL: fn(bool) -> Self;
+    /// Constructs a name from its decoded bytes.
     const NAME: fn(Name) -> Self;
+    /// Constructs a string from its decoded bytes and syntax.
     const STRING: fn(PdfString) -> Self;
+    /// Constructs an array in source order.
     const ARRAY: fn(Vec<Self>) -> Self;
+    /// Constructs an indirect reference.
     const REF: fn(ObjRef) -> Self;
 
-    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>>;
+    /// Receives all entries in source order, including repeated keys.
     fn dict(entries: Vec<(Name, Self)>) -> Self;
+}
+
+pub(crate) trait Build: Value {
+    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>>;
     fn number(cur: &Cursor<'_>, value: Object) -> Result<Self>;
 }
 
-impl Build for Object {
+impl Value for Object {
     const NULL: Self = Self::Null;
     const BOOL: fn(bool) -> Self = Self::Bool;
     const NAME: fn(Name) -> Self = Self::Name;
@@ -189,12 +200,14 @@ impl Build for Object {
     const ARRAY: fn(Vec<Self>) -> Self = Self::Array;
     const REF: fn(ObjRef) -> Self = Self::Ref;
 
-    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>> {
-        cur.next_token()
-    }
-
     fn dict(entries: Vec<(Name, Self)>) -> Self {
         Self::Dict(entries.into_iter().collect())
+    }
+}
+
+impl Build for Object {
+    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>> {
+        cur.next_token()
     }
 
     fn number(_: &Cursor<'_>, value: Object) -> Result<Self> {
@@ -248,12 +261,19 @@ enum Slot {
     AfterKey,
 }
 
-trait Values<'a, T: Build>: Sized {
+struct EntryStart<'a> {
+    key: Name,
+    key_start: u64,
+    after_key: u64,
+    token: Token<'a>,
+}
+
+trait Values<'a, T: Value>: Sized {
     type Error;
+    fn entry_start(&mut self) -> ReadResult<Option<EntryStart<'a>>, Self::Error>;
 
     fn next(&mut self, slot: Slot) -> ReadResult<(u64, Token<'a>), Self::Error>;
     fn scalar(&mut self, token: Token<'a>, start: u64) -> ReadResult<T, Self::Error>;
-    fn bad_key(start: u64) -> Self::Error;
     fn pos(&self) -> u64;
     fn token_start(&self, before: u64) -> u64 {
         before
@@ -280,8 +300,8 @@ trait Values<'a, T: Build>: Sized {
         Ok(match token {
             Token::Name(name) => T::NAME(name),
             Token::String(string) => T::STRING(string),
-            Token::ArrayOpen => self.array(depth + 1)?,
-            Token::DictOpen => self.dict(depth + 1)?,
+            Token::ArrayOpen => self.array(depth)?,
+            Token::DictOpen => self.dict(depth)?,
             Token::Keyword(b"true") => T::BOOL(true),
             Token::Keyword(b"false") => T::BOOL(false),
             Token::Keyword(b"null") => T::NULL,
@@ -292,13 +312,15 @@ trait Values<'a, T: Build>: Sized {
     fn array(&mut self, depth: usize) -> ReadResult<T, Self::Error> {
         self.enter(depth)?;
         let mut items = Vec::new();
-        loop {
-            let (start, token) = self.next(Slot::Array)?;
-            if token == Token::ArrayClose {
-                return Ok(T::ARRAY(items));
-            }
-            items.push(self.value(token, start, depth)?);
+        while let Some((start, token)) = self.array_item()? {
+            items.push(self.value(token, start, depth + 1)?);
         }
+        Ok(T::ARRAY(items))
+    }
+
+    fn array_item(&mut self) -> ReadResult<Option<(u64, Token<'a>)>, Self::Error> {
+        let (start, token) = self.next(Slot::Array)?;
+        Ok((!matches!(token, Token::ArrayClose)).then_some((start, token)))
     }
 
     fn dict(&mut self, depth: usize) -> ReadResult<T, Self::Error> {
@@ -316,37 +338,59 @@ trait Values<'a, T: Build>: Sized {
         Ok(T::dict(entries))
     }
 
+    fn named_entry(
+        &mut self,
+        bad_key: fn(u64) -> Self::Error,
+    ) -> ReadResult<Option<EntryStart<'a>>, Self::Error> {
+        let (start, token) = self.next(Slot::Key)?;
+        let key_start = self.token_start(start);
+        let key = match token {
+            Token::DictClose => return Ok(None),
+            Token::Keyword(b">") => {
+                self.note(AnomalyKind::Broken, key_start)?;
+                return Ok(None);
+            }
+            Token::Name(key) => key,
+            _ => return Err(bad_key(start)),
+        };
+        let (after_key, token) = self.next(Slot::AfterKey)?;
+        Ok(Some(EntryStart {
+            key,
+            key_start,
+            after_key,
+            token,
+        }))
+    }
+
     fn entries(
         &mut self,
         depth: usize,
         mut visit: impl FnMut(&mut Self, Entry<T>) -> ReadResult<(), Self::Error>,
     ) -> ReadResult<(), Self::Error> {
         self.enter(depth)?;
-        loop {
-            let (start, token) = self.next(Slot::Key)?;
-            let key_start = self.token_start(start);
-            let key = match token {
-                Token::DictClose => return Ok(()),
-                Token::Keyword(b">") => return self.note(AnomalyKind::Broken, key_start),
-                Token::Name(key) => key,
-                _ => return Err(Self::bad_key(start)),
-            };
-            let (after_key, token) = self.next(Slot::AfterKey)?;
-            let value_start = self.token_start(after_key);
-            let value = self.value(token, after_key, depth)?;
+        while let Some(first) = self.entry_start()? {
+            let value_start = self.token_start(first.after_key);
+            let value = self.value(first.token, first.after_key, depth + 1)?;
             let entry = Entry {
-                key,
+                key: first.key,
                 value,
-                key_start,
+                key_start: first.key_start,
                 span: value_start..self.pos(),
             };
             visit(self, entry)?;
         }
+        Ok(())
     }
 }
 
 impl<T: Build> Values<'static, T> for Parser<'_, '_> {
     type Error = CosError;
+
+    fn entry_start(&mut self) -> Result<Option<EntryStart<'static>>> {
+        <Self as Values<T>>::named_entry(self, |start| {
+            CosError::malformed(start, "a dictionary key is not a name")
+        })
+    }
 
     fn next(&mut self, slot: Slot) -> Result<(u64, Token<'static>)> {
         let start = self.cur.pos();
@@ -378,10 +422,6 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
         }
     }
 
-    fn bad_key(start: u64) -> CosError {
-        CosError::malformed(start, "a dictionary key is not a name")
-    }
-
     fn pos(&self) -> u64 {
         self.cur.pos()
     }
@@ -391,7 +431,7 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
     }
 
     fn enter(&self, depth: usize) -> Result<()> {
-        if depth > self.limits.max_depth {
+        if depth >= self.limits.max_depth {
             return Err(CosError::Limit(Limit::Depth));
         }
         Ok(())
@@ -435,6 +475,10 @@ pub fn import_value_at(
 impl<'a> Values<'a, RawObject> for Import<'a> {
     type Error = ImportFault;
 
+    fn entry_start(&mut self) -> ReadResult<Option<EntryStart<'a>>, ImportFault> {
+        self.named_entry(|_| ImportFault::Key)
+    }
+
     fn next(&mut self, slot: Slot) -> ReadResult<(u64, Token<'a>), ImportFault> {
         let (span, token) = self
             .lexer
@@ -471,10 +515,6 @@ impl<'a> Values<'a, RawObject> for Import<'a> {
         Ok(RawObject::Number(RawNumber(text.into())))
     }
 
-    fn bad_key(_: u64) -> ImportFault {
-        ImportFault::Key
-    }
-
     fn pos(&self) -> u64 {
         self.lexer.pos as u64
     }
@@ -501,15 +541,246 @@ pub(crate) fn entry_span(
 ) -> Result<Option<Range<u64>>> {
     let start = cur.pos();
     check_object(parse_header(cur)?, r, cur.limits().policy, start)?;
-    if cur.next_token()? != Some(Token::DictOpen) {
+    if !matches!(cur.next_token()?, Some(Token::DictOpen)) {
         return Ok(None);
     }
     let mut span = None;
-    Parser::new(cur).entries(1, |_, entry: Entry<Object>| {
+    Parser::new(cur).entries(0, |_, entry: Entry<Object>| {
         if entry.key.as_bytes() == key {
             span = Some(entry.span);
         }
         Ok(())
     })?;
     Ok(span)
+}
+/// A repair lexer with a token budget for a single input window.
+/// Seeking the lexer never refunds tokens.
+pub struct Counted<'a> {
+    source: Lexer<'a>,
+    tokens: usize,
+    max_tokens: usize,
+    max_depth: usize,
+}
+
+impl<'a> Counted<'a> {
+    /// Starts at byte `pos` with no tokens spent.
+    pub fn new(data: &'a [u8], pos: usize, max_depth: usize, max_tokens: usize) -> Self {
+        Self {
+            source: Lexer::new(data, pos, ParsePolicy::Repair),
+            tokens: 0,
+            max_tokens,
+            max_depth,
+        }
+    }
+
+    /// Accesses the lexer for uncharged work such as skipping image data.
+    pub fn lexer(&mut self) -> &mut Lexer<'a> {
+        &mut self.source
+    }
+
+    /// Returns the next byte position.
+    pub fn pos(&self) -> usize {
+        self.source.pos
+    }
+
+    /// Counts returned tokens, including speculative reads.
+    pub fn tokens(&self) -> usize {
+        self.tokens
+    }
+
+    /// Returns whether the next token read would exceed the budget.
+    pub fn at_token_limit(&self) -> bool {
+        self.tokens >= self.max_tokens
+    }
+
+    /// Changes the absolute limit without resetting the count.
+    pub fn set_token_limit(&mut self, absolute: usize) {
+        self.max_tokens = absolute;
+    }
+
+    /// Reads one token, or returns `None` at the end of the window.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadFault::Tokens`] before reading past the limit or
+    /// [`ReadFault::Lex`] for an incomplete string.
+    pub fn next_token(&mut self) -> ReadResult<Option<Token<'a>>, ReadFault<'a>> {
+        if self.at_token_limit() {
+            return Err(ReadFault::Tokens);
+        }
+        let token = self.source.next_token().map_err(|error| match error {
+            CosError::Malformed { offset, .. }
+                if self.source.data.get(offset as usize) == Some(&b'<') =>
+            {
+                ReadFault::Lex(crate::StringForm::Hex)
+            }
+            _ => ReadFault::Lex(crate::StringForm::Literal),
+        })?;
+        self.tokens += usize::from(token.is_some());
+        Ok(token)
+    }
+
+    /// Reads an array element's first token or consumes the closing bracket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadFault::EndArray`] at EOF or a token read error.
+    pub fn item(&mut self) -> ReadResult<Option<Token<'a>>, ReadFault<'a>> {
+        Ok(<Self as Values<Object>>::array_item(self)?.map(|(_, token)| token))
+    }
+
+    /// Reads a key and its value's first token, skipping stray keys.
+    /// A closing delimiter ends the dictionary even after a dangling name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadFault::EndDict`] at EOF or a token read error.
+    pub fn entry(&mut self) -> ReadResult<Option<(Name, Token<'a>)>, ReadFault<'a>> {
+        Ok(self.read_entry()?.map(|entry| (entry.key, entry.token)))
+    }
+
+    #[inline(never)]
+    fn read_entry(&mut self) -> ReadResult<Option<EntryStart<'a>>, ReadFault<'a>> {
+        loop {
+            let key_start = self.pos() as u64;
+            let key = match self.next_token()?.ok_or(ReadFault::EndDict)? {
+                Token::Name(key) => key,
+                Token::DictClose => return Ok(None),
+                _ => continue,
+            };
+            let after_key = self.pos() as u64;
+            let token = self.next_token()?.ok_or(ReadFault::EndDict)?;
+            if matches!(token, Token::DictClose) {
+                return Ok(None);
+            }
+            return Ok(Some(EntryStart {
+                key: Name::new(key.into_string_lossy()),
+                key_start,
+                after_key,
+                token,
+            }));
+        }
+    }
+
+    /// Skips the data after an inline image's ID operator. Stops just
+    /// after the first delimited EI or at the end of the window.
+    pub fn skip_inline_image_data(&mut self) {
+        let data = self.source.data;
+        self.source.pos =
+            crate::content::find_end(data, self.pos()).map_or(data.len(), |(_, end)| end);
+    }
+
+    /// Checks the zero-based depth of an opening delimiter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadFault::Depth`] at or beyond the configured limit.
+    pub fn check_depth(&self, depth: usize) -> ReadResult<(), ReadFault<'a>> {
+        if depth >= self.max_depth {
+            return Err(ReadFault::Depth(self.max_depth));
+        }
+        Ok(())
+    }
+
+    /// Reads a direct object. Dictionary keys compare as lossy UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadFault::End`] at EOF or the error of [`Self::value_from`].
+    pub fn object(&mut self) -> ReadResult<Object, ReadFault<'a>> {
+        self.object_as()
+    }
+
+    /// Reads a value whose first token has already been charged.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax, depth or token error.
+    pub fn value_from(
+        &mut self,
+        first: Token<'a>,
+        depth: usize,
+    ) -> ReadResult<Object, ReadFault<'a>> {
+        self.value_as(first, depth)
+    }
+
+    /// Reads an object directly into the caller's representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::object`].
+    pub fn object_as<T: Value + From<i64> + From<f64>>(&mut self) -> ReadResult<T, ReadFault<'a>> {
+        let first = self.next_token()?.ok_or(ReadFault::End)?;
+        self.value_as(first, 0)
+    }
+
+    /// Reads a value directly into the caller's representation after its first token.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::value_from`].
+    pub fn value_as<T: Value + From<i64> + From<f64>>(
+        &mut self,
+        first: Token<'a>,
+        depth: usize,
+    ) -> ReadResult<T, ReadFault<'a>> {
+        self.value(first, 0, depth)
+    }
+
+    fn required(&mut self, slot: Slot) -> ReadResult<(u64, Token<'a>), ReadFault<'a>> {
+        let start = self.pos() as u64;
+        let token = self.next_token()?.ok_or(match slot {
+            Slot::Object => ReadFault::End,
+            Slot::Array => ReadFault::EndArray,
+            Slot::Key | Slot::AfterKey => ReadFault::EndDict,
+        })?;
+        Ok((start, token))
+    }
+
+    fn lookahead(&mut self) -> ReadResult<Option<Token<'a>>, ReadFault<'a>> {
+        match self.next_token() {
+            Err(ReadFault::Lex(_)) => Ok(None),
+            result => result,
+        }
+    }
+}
+
+impl<'a, T: Value + From<i64> + From<f64>> Values<'a, T> for Counted<'a> {
+    type Error = ReadFault<'a>;
+
+    fn entry_start(&mut self) -> ReadResult<Option<EntryStart<'a>>, ReadFault<'a>> {
+        self.read_entry()
+    }
+
+    fn next(&mut self, slot: Slot) -> ReadResult<(u64, Token<'a>), ReadFault<'a>> {
+        self.required(slot)
+    }
+
+    fn scalar(&mut self, token: Token<'a>, _: u64) -> ReadResult<T, ReadFault<'a>> {
+        match token {
+            Token::Int(value) => {
+                let after = self.pos();
+                if let Ok(id) = u32::try_from(value)
+                    && let Some(Token::Int(generation)) = self.lookahead()?
+                    && let Ok(generation) = u16::try_from(generation)
+                    && let Some(Token::Keyword(b"R")) = self.lookahead()?
+                {
+                    return Ok(T::REF(ObjRef::new(id, generation)));
+                }
+                self.source.pos = after;
+                Ok(T::from(value))
+            }
+            Token::Real(value) => Ok(T::from(value)),
+            Token::Keyword(word) => Err(ReadFault::Keyword(&word[..word.len().min(32)])),
+            _ => Err(ReadFault::Closing),
+        }
+    }
+
+    fn pos(&self) -> u64 {
+        self.source.pos as u64
+    }
+
+    fn enter(&self, depth: usize) -> ReadResult<(), ReadFault<'a>> {
+        self.check_depth(depth)
+    }
 }

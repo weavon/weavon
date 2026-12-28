@@ -84,6 +84,12 @@ pub fn is_delimiter(byte: u8) -> bool {
     )
 }
 
+pub(crate) fn named<T: Copy>(name: &[u8], names: &[(&[u8], T)]) -> Option<T> {
+    names
+        .iter()
+        .find_map(|&(word, value)| (name == word).then_some(value))
+}
+
 pub(crate) fn is_regular(byte: u8) -> bool {
     !is_whitespace(byte) && !is_delimiter(byte)
 }

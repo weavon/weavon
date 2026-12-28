@@ -1,8 +1,9 @@
 use super::*;
+use weavon_cos::read::{MAX_CMAP_DESTINATION, MAX_CMAP_ENTRIES};
 
 /// The bytes of text that are sufficient for one destination, so the parse
 /// stops early in a CMap that has mappings.
-const FIRST_DESTINATION: usize = 2 * cmap::MAX_CMAP_DESTINATION;
+const FIRST_DESTINATION: usize = 2 * MAX_CMAP_DESTINATION;
 
 pub(super) fn has_permitted_standard_encoding(doc: &mut Document<'_>, fdict: &Dict) -> bool {
     let is_standard = |name: &str| {
@@ -33,7 +34,7 @@ pub(super) fn is_valid_tounicode_stream(
                 Ok(Err(msg)) => return Err(say!("decode failed: {}", msg)),
                 Err(err) => return Err(say!("stream error: {}", err)),
             };
-            let mut steps = doc.font_steps(cmap::MAX_CMAP_ENTRIES);
+            let mut steps = doc.font_steps(MAX_CMAP_ENTRIES);
             let parsed = cmap::parse_cmap(&decoded, &mut steps, FIRST_DESTINATION)
                 .map_err(|err| say!("CMap parse failed: {}", err))?;
             doc.spend_font_steps(&steps);

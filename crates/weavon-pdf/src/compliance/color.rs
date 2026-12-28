@@ -127,25 +127,24 @@ pub(super) fn scan_content_device_color(
     stream: &[u8],
     usage: &mut DeviceColorUsage,
 ) {
-    let mut lexer = Lexer::new(stream, 0);
-    lexer.max_tokens = MAX_CONTENT_TOKENS;
+    let mut cursor = Counted::new(stream, 0, doc.max_depth(), MAX_CONTENT_TOKENS);
     let mut in_inline_dict = false;
-    let mut prev_name: Option<String> = None;
+    let mut after_cs = false;
     loop {
-        match lexer.next() {
+        match cursor.next_token() {
             Ok(Some(Token::Name(name))) => {
-                if name == "DeviceRGB" {
+                if name.as_bytes() == b"DeviceRGB" {
                     usage.rgb = true;
-                } else if name == "DeviceCMYK" {
+                } else if name.as_bytes() == b"DeviceCMYK" {
                     usage.cmyk = true;
-                } else if in_inline_dict && prev_name.as_deref() == Some("CS") {
-                    if name == "RGB" {
+                } else if in_inline_dict && after_cs {
+                    if name.as_bytes() == b"RGB" {
                         usage.rgb = true;
-                    } else if name == "CMYK" {
+                    } else if name.as_bytes() == b"CMYK" {
                         usage.cmyk = true;
                     }
                 }
-                prev_name = Some(name);
+                after_cs = name.as_bytes() == b"CS";
             }
             Ok(Some(Token::Keyword(word))) => {
                 if !in_inline_dict {
@@ -157,14 +156,14 @@ pub(super) fn scan_content_device_color(
                     }
                 } else if word == b"ID" {
                     in_inline_dict = false;
-                    skip_inline_image_data(&mut lexer);
+                    cursor.skip_inline_image_data();
                 }
-                prev_name = None;
+                after_cs = false;
             }
-            Ok(Some(_)) => prev_name = None,
+            Ok(Some(_)) => after_cs = false,
             Ok(None) => break,
             Err(_) => {
-                doc.limited |= lexer.at_token_limit();
+                doc.limited |= cursor.at_token_limit();
                 usage.incomplete =
                     Some(say!("content stream color-space scan exceeded lexer limit"));
                 break;

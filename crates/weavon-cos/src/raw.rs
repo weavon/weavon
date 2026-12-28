@@ -1,7 +1,7 @@
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result};
 use crate::map::CosSet;
-use crate::parser::{Build, Parser, check_object, parse_header};
+use crate::parser::{Build, Parser, Value, check_object, parse_header};
 use crate::{
     CosDoc, Limit, Name, ObjRef, Object, ParsePolicy, PdfString, Revision, Token, XrefEntry,
     XrefKind, parse_raw_object,
@@ -102,7 +102,7 @@ impl RawDict {
     }
 }
 
-impl Build for RawObject {
+impl Value for RawObject {
     const NULL: Self = Self::Null;
     const BOOL: fn(bool) -> Self = Self::Bool;
     const NAME: fn(Name) -> Self = Self::Name;
@@ -110,12 +110,14 @@ impl Build for RawObject {
     const ARRAY: fn(Vec<Self>) -> Self = Self::Array;
     const REF: fn(ObjRef) -> Self = Self::Ref;
 
-    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>> {
-        cur.next_value_token::<true>()
-    }
-
     fn dict(entries: Vec<(Name, Self)>) -> Self {
         Self::Dict(RawDict(entries))
+    }
+}
+
+impl Build for RawObject {
+    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>> {
+        cur.next_value_token::<true>()
     }
 
     fn number(cur: &Cursor<'_>, _: Object) -> Result<Self> {

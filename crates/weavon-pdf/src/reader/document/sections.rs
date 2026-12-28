@@ -1,13 +1,10 @@
-use weavon_cos::ParsePolicy;
-
 use super::super::parser::{is_delimiter, is_white};
 use super::*;
 
 fn section_of(trailer: Dict) -> Section {
     let offset = |key: &str| {
         trailer
-            .get(key)
-            .and_then(Object::as_i64)
+            .get_i64(key)
             .and_then(|value| usize::try_from(value).ok())
     };
     Section {
@@ -78,8 +75,8 @@ impl<'a> Document<'a> {
         let Some(position) = rfind(tail.get(from..).unwrap_or_default(), b"startxref") else {
             return Ok(false);
         };
-        let mut parser = Parser::new(&tail, from + position + 9, 1);
-        let Ok(Some(Token::Int(start))) = parser.lexer.next() else {
+        let mut parser = Counted::new(&tail, from + position + 9, 1, usize::MAX);
+        let Some(start) = next_integer(&mut parser) else {
             return Ok(false);
         };
         let Ok(mut offset) = usize::try_from(start) else {
@@ -137,17 +134,22 @@ impl<'a> Document<'a> {
         let mut size = FIRST_WINDOW;
         loop {
             let window = self.input.window(offset, size).ok()?;
-            let mut parser = Parser::new(&window, offset.checked_sub(window.base)?, self.max_depth);
-            parser.lexer.skip_white();
-            let start = parser.lexer.pos;
+            let mut parser = Counted::new(
+                &window,
+                offset.checked_sub(window.base)?,
+                self.max_depth,
+                usize::MAX,
+            );
+            parser.lexer().skip_space();
+            let start = parser.pos();
             let table = window.get(start..)?.starts_with(b"xref");
             let section = if table {
-                parser.lexer.pos += 4;
+                parser.lexer().pos += 4;
                 self.read_table_body(&mut parser)
             } else {
                 None
             };
-            let end = parser.lexer.pos;
+            let end = parser.pos();
             if !window.reaches_end && end + WINDOW_MARGIN > window.len() {
                 size = size.saturating_mul(4);
                 continue;
@@ -161,7 +163,7 @@ impl<'a> Document<'a> {
         let Object::Stream(stream) = self.parse_indirect_at(offset, None, None).ok()? else {
             return None;
         };
-        if stream.dict.get("Type").and_then(Object::as_name) != Some("XRef") {
+        if stream.dict.get_name("Type") != Some("XRef") {
             return None;
         }
         self.read_xref_stream(&stream)?;
@@ -176,14 +178,12 @@ impl<'a> Document<'a> {
         Some(())
     }
 
-    fn read_table_body(&mut self, parser: &mut Parser<'_>) -> Option<Section> {
-        let Lexer { data, pos, .. } = parser.lexer;
-        let mut lexer = weavon_cos::Lexer::new(data, pos, ParsePolicy::Repair);
+    fn read_table_body(&mut self, parser: &mut Counted<'_>) -> Option<Section> {
         // Each entry has at least six bytes.
         let max_rows = self.input.len() / 6;
         let mut permit = |rows: u32| rows as usize <= max_rows;
         let mut read = 0usize;
-        let rows = lexer.table_rows(&mut permit, &mut |row| {
+        let rows = parser.lexer().table_rows(&mut permit, &mut |row| {
             read += 1;
             if read.is_multiple_of(4096) {
                 self.check_deadline().ok()?;
@@ -195,9 +195,8 @@ impl<'a> Document<'a> {
                 _ => Some(()),
             }
         });
-        parser.lexer.pos = lexer.pos;
         rows.ok()?;
-        let Object::Dict(trailer) = parser.object().ok()? else {
+        let Object::Dict(trailer) = parser.object_as::<Object>().ok()? else {
             return None;
         };
         Some(section_of(Rc::unwrap_or_clone(trailer)))
@@ -214,14 +213,7 @@ impl<'a> Document<'a> {
             .filter(|widths| *widths != [0; 3])?;
         let index = match integers("Index") {
             Some(index) => index.flatten().collect(),
-            None => vec![
-                0,
-                stream
-                    .dict
-                    .get("Size")
-                    .and_then(Object::as_i64)
-                    .unwrap_or(0),
-            ],
+            None => vec![0, stream.dict.get_i64("Size").unwrap_or(0)],
         };
         let subsections: Vec<(u32, u32)> = index
             .as_chunks::<2>()
@@ -286,20 +278,20 @@ impl<'a> Document<'a> {
                 self.check_deadline()?;
             }
             position = at + 7;
-            let mut parser = Parser::new(bytes, position, self.max_depth);
-            parser.lexer.skip_white();
+            let mut parser = Counted::new(bytes, position, self.max_depth, usize::MAX);
+            parser.lexer().skip_space();
             // The scan goes on after the bytes that the parser read, also
             // after white space, a comment or a dictionary that is not
             // valid. So no byte is read two times.
-            position = position.max(parser.lexer.pos);
+            position = position.max(parser.pos());
             if !bytes
-                .get(parser.lexer.pos..)
+                .get(parser.pos()..)
                 .is_some_and(|s| s.starts_with(b"<<"))
             {
                 continue;
             }
-            let result = parser.object();
-            position = position.max(parser.lexer.pos);
+            let result = parser.object_as::<Object>();
+            position = position.max(parser.pos());
             if let Ok(Object::Dict(dict)) = result {
                 trailer.extend(Rc::unwrap_or_clone(dict));
             }
@@ -316,7 +308,7 @@ impl<'a> Document<'a> {
             let Some(dict) = object.as_dict() else {
                 continue;
             };
-            match dict.get("Type").and_then(Object::as_name) {
+            match dict.get_name("Type") {
                 Some("ObjStm") => {
                     if let Ok(stream) = self.object_stream(id) {
                         for (index, &(packed, _)) in stream.objects.iter().enumerate() {

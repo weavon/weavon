@@ -1,7 +1,7 @@
 //! Built-in structural compliance validation for PDF/A-2 (ISO 19005-2) and
 //! PDF/UA-1 (ISO 14289-1), plus PDF redaction audit extraction.
 //!
-//! All parsing reuses the bounded [`crate::reader`] parser and stream decoder
+//! All parsing uses the counted COS cursor and the reader stream decoder
 //! so hostile or malformed PDFs cannot cause unbounded memory or CPU use.
 
 use std::collections::HashSet;
@@ -10,12 +10,16 @@ use std::rc::Rc;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
+use weavon_cos::{
+    Token,
+    read::{Counted, ReadFault},
+};
 
 use crate::reader::budget::Budget;
 use crate::reader::cmap;
 use crate::reader::content::{self, ResourceCache, TextRun};
 use crate::reader::document::{Document, Page};
-use crate::reader::parser::{Dict, Lexer, Object, Parser, Stream, Token, is_delimiter, is_white};
+use crate::reader::parser::{Dict, Object, Stream, read_error};
 use crate::reader::text::text_string;
 
 mod audit;
@@ -43,7 +47,6 @@ use graphics::check_graphics;
 use structure::{
     RoleMap, check_archive_content, check_archive_structure, check_balanced_marked_content,
     check_contents_lists, check_heading_hierarchy, check_struct_tree_root, page_content_bytes,
-    skip_inline_image_data,
 };
 use tables::check_table_regularity;
 use xmp::{

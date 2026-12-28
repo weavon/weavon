@@ -296,18 +296,18 @@ impl Interpreter<'_, '_> {
 
     /// Skips an inline image: the key and value pairs, `ID`, the data
     /// and `EI`.
-    pub(super) fn inline_image(&mut self, parser: &mut Parser<'_>) {
+    pub(super) fn inline_image(&mut self, parser: &mut Counted<'_>) {
         let mut key = None;
         let mut size = (0, 0);
         loop {
-            match parser.lexer.next() {
+            match parser.next_token() {
                 Ok(Some(Token::Keyword(b"ID"))) => break,
                 Ok(Some(Token::Name(name))) => key = Some(name),
                 Ok(Some(Token::Int(value))) => {
                     let value = u32::try_from(value).unwrap_or(0);
-                    match key.take().as_deref() {
-                        Some("W" | "Width") => size.0 = value,
-                        Some("H" | "Height") => size.1 = value,
+                    match key.take().as_ref().map(weavon_cos::Name::as_bytes) {
+                        Some(b"W" | b"Width") => size.0 = value,
+                        Some(b"H" | b"Height") => size.1 = value,
                         _ => {}
                     }
                 }
@@ -315,22 +315,7 @@ impl Interpreter<'_, '_> {
                 Ok(None) | Err(_) => return,
             }
         }
-        let data = parser.lexer.data;
-        let mut position = parser.lexer.pos + 1;
-        while position + 2 <= data.len() {
-            if data.get(position - 1).is_some_and(|&b| is_white(b))
-                && data.get(position..).is_some_and(|s| s.starts_with(b"EI"))
-                && data
-                    .get(position + 2)
-                    .is_none_or(|&b| is_white(b) || is_delimiter(b))
-            {
-                parser.lexer.pos = position + 2;
-                self.image("inline", size);
-                return;
-            }
-            position += 1;
-        }
-        parser.lexer.pos = data.len();
+        parser.skip_inline_image_data();
         self.image("inline", size);
     }
 }

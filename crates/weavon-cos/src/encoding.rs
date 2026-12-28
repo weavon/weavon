@@ -19,13 +19,16 @@ pub enum BaseEncoding {
 impl BaseEncoding {
     /// Returns the encoding with this PDF name.
     pub fn from_name(name: &[u8]) -> Option<Self> {
-        match name {
-            b"StandardEncoding" => Some(Self::Standard),
-            b"WinAnsiEncoding" => Some(Self::WinAnsi),
-            b"MacRomanEncoding" | b"MacExpertEncoding" => Some(Self::MacRoman),
-            b"PDFDocEncoding" => Some(Self::PdfDoc),
-            _ => None,
-        }
+        crate::syntax::named(
+            name,
+            &[
+                (b"StandardEncoding", Self::Standard),
+                (b"WinAnsiEncoding", Self::WinAnsi),
+                (b"MacRomanEncoding", Self::MacRoman),
+                (b"MacExpertEncoding", Self::MacRoman),
+                (b"PDFDocEncoding", Self::PdfDoc),
+            ],
+        )
     }
 
     /// Returns the character of `code`.
