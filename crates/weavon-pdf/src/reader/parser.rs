@@ -484,6 +484,55 @@ mod tests {
     }
 
     #[test]
+    fn repaired_keys_compare_after_lossy_decoding() {
+        let object =
+            parse(b"<< stray 3 /#FF 1 /K /old /#FE 2 /K null /#FF /#80 /dangling >>").unwrap();
+        let dict = object.as_dict().unwrap();
+        assert_eq!(dict.len(), 2);
+        assert_eq!(dict["K"], Object::Null);
+        assert_eq!(dict["\u{fffd}"].as_name(), Some("\u{fffd}"));
+    }
+
+    #[test]
+    fn failed_references_keep_the_token_charge() {
+        for (bytes, count) in [
+            (&b"1 0 Q"[..], 3),
+            (b"1 65536 R", 2),
+            (b"1 -1 R", 2),
+            (b"1 0.0 R", 2),
+            (b"1 (", 1),
+        ] {
+            let mut parser = Parser::new(bytes, 0, 1);
+            assert_eq!(parser.object().unwrap(), Object::Int(1));
+            assert_eq!((parser.lexer.pos, parser.lexer.tokens), (1, count));
+        }
+        let mut parser = Parser::new(b"1 0 Q", 0, 1);
+        parser.lexer.max_tokens = 2;
+        assert!(
+            parser
+                .object()
+                .unwrap_err()
+                .to_string()
+                .contains("more tokens")
+        );
+        assert_eq!((parser.lexer.pos, parser.lexer.tokens), (3, 2));
+    }
+
+    #[test]
+    fn only_opening_a_container_spends_depth() {
+        assert!(Parser::new(b"[true]", 0, 1).object().is_ok());
+        for input in [b"[[]]".as_slice(), b"<< /a [] >>"] {
+            assert!(
+                Parser::new(input, 0, 1)
+                    .object()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("deeper than 1")
+            );
+        }
+    }
+
+    #[test]
     fn parses_each_object_kind() {
         let object = parse(
             b"<< /A 1 /B -2.5 /C (a\\(b\\)\\101\\n) /D <48 6 > /E [true false null] /F 3 0 R /G#20H /x >>",

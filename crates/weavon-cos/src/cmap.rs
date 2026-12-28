@@ -168,6 +168,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_chars_take_precedence_and_keep_glyph_names() {
+        let data = b"beginbfchar <01> <41> <02> /A endbfchar
+            beginbfrange <01> <03> <0042> endbfrange";
+        let map = CMap::parse(data, &CosLimits::default()).unwrap();
+        assert_eq!(map.text(1).as_deref(), Some("A"));
+        assert_eq!(map.text(2).as_deref(), Some("A"));
+        assert_eq!(map.text(3).as_deref(), Some("D"));
+    }
+
+    #[test]
     fn a_to_unicode_cmap_maps_chars_and_ranges() {
         let text = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
             1 begincodespacerange <0000> <FFFF> endcodespacerange\n\

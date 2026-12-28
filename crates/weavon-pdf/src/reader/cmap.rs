@@ -891,6 +891,43 @@ mod tests {
     }
 
     #[test]
+    fn completed_sections_apply_in_source_order() {
+        let cmap = parse(
+            b"/WMode 1 def begincodespacerange <00> <FF> <0000> <FFFF> endcodespacerange
+            beginbfchar <01> <0058> <0102> <0059> endbfchar
+            beginbfrange <01> <03> <0041> <02> <03> <0044> endbfrange
+            beginbfchar <02> <005A> <04> /A endbfchar
+            beginbfchar <03> <0046> (",
+        );
+        assert!(cmap.vertical);
+        assert_eq!(cmap.decode_bytes(&[1, 2, 3]).as_deref(), Some("AZE"));
+        assert_eq!(cmap.get(4), None);
+        assert_eq!(cmap.text, 8);
+        assert!(!cmap.truncated);
+    }
+
+    #[test]
+    fn odd_destinations_and_short_arrays_keep_their_charges() {
+        let data = b"beginbfchar <01> <41> <02> <D800> <03> <> endbfchar
+            beginbfrange <04> <05> <0041FF> <06> <08> [<D83DDE00> <41>]
+            <09> <0A> <41> <0B> <0C> <FFFF> <11> <0012> <> <20> <10> <> <30> endbfrange";
+        let mut steps = Steps::new(15, None);
+        let cmap = parse_cmap(data, &mut steps, 100).unwrap();
+        assert_eq!(steps.done(), 15);
+        assert!(!cmap.truncated);
+        assert_eq!(
+            cmap.decode_bytes(&[1, 2, 3, 4, 5, 6, 7]).as_deref(),
+            Some("\u{4100}�A\u{ff00}B\u{ff00}😀\u{4100}")
+        );
+        assert_eq!(cmap.get(8), None);
+        assert_eq!(
+            cmap.decode_bytes(&[9, 10, 11, 12]).as_deref(),
+            Some("AB\u{ffff}\0")
+        );
+        assert_eq!(cmap.get(17), None);
+    }
+
+    #[test]
     fn limits_huge_ranges() {
         let cmap = parse(
             b"3 beginbfrange <00000000> <FFFFFFFF> <0041> <0000> <FFFF> <0041> <0000> <FFFF> <0041> endbfrange",

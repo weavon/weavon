@@ -124,6 +124,33 @@ mod tests {
     }
 
     #[test]
+    fn filter_aliases_charge_the_same_partial_output() {
+        for (long, short, data, output) in [
+            (
+                "ASCIIHexDecode",
+                "AHx",
+                b"4 1 2>".as_slice(),
+                b"A ".as_slice(),
+            ),
+            ("ASCII85Decode", "A85", b"<~z~>", &[0; 4]),
+            ("RunLengthDecode", "RL", &[255, 65, 128], b"AA"),
+            ("LZWDecode", "LZW", &[128, 16, 96, 32], b"A"),
+            ("FlateDecode", "Fl", &zlib(b"AB"), b"AB"),
+        ] {
+            for filter in [long, short] {
+                let mut left = 8;
+                let bytes = decode(data, &[filter.into()], &[], 8, &mut left).unwrap();
+                assert_eq!(bytes, output);
+                assert_eq!(left, 8 - output.len());
+            }
+        }
+        let mut left = 8;
+        let error = decode(b"4142Q", &["AHx".into()], &[], 8, &mut left);
+        assert!(matches!(error, Err(FilterError::Other(text)) if text.contains("ASCIIHexDecode")));
+        assert_eq!(left, 6);
+    }
+
+    #[test]
     fn flate_stops_at_the_limit() {
         let bomb = zlib(&vec![0u8; 1 << 20]);
         assert!(matches!(

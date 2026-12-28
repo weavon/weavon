@@ -706,6 +706,47 @@ mod tests {
     }
 
     #[test]
+    fn selective_read_rewinds_and_keeps_stream_parameters_after_a_large_array() {
+        let body = format!(
+            "<< /Unused [{}] \
+            /Filter [/Crypt 1 /Fl] /DP << /Predictor 99 >> \
+            /DecodeParms [null << /Predictor 12.5 >>] /Length 7 >>",
+            "null ".repeat(1 << 17)
+        );
+        let bytes = build_minimal_pdf(&["<< /Type /Catalog >>", &body], "", false);
+        let context = Context::pure();
+        let mut doc = Document::open_raw(&bytes, &context).unwrap();
+        let parts = doc.object_parts(2, 3).unwrap();
+        let dict = parts.last().unwrap().as_dict().unwrap();
+        assert!(!dict.contains_key("Unused"));
+        assert_eq!(dict["Length"], Object::Int(7));
+        let filters = doc.stream_filters(dict).unwrap();
+        assert_eq!(filters.crypt.as_deref(), Some("Identity"));
+        assert_eq!(filters.names, [Rc::<str>::from("Fl")]);
+        assert_eq!(
+            filters.parms[0].as_ref().unwrap()["Predictor"].as_i64(),
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn audit_skips_image_bytes_and_reports_the_first_broken_operand() {
+        let pdf = build_minimal_pdf(&["<< /Type /Catalog >>"], "", false);
+        let context = Context::pure();
+        let mut doc = Document::open_raw(&pdf, &context).unwrap();
+        let mut surface = PdfAuditSurface::default();
+        let text = audit::scan_audit_content_stream(
+            &mut doc,
+            b"(A) Tj BI /W 1 /H 1 ID (hidden) Tj EI [(B) -200 (C)] TJ << /Foo [",
+            "page",
+            &mut surface,
+        );
+        assert_eq!(text, "AB C");
+        assert_eq!(surface.incomplete_reasons.len(), 1);
+        assert!(surface.incomplete_reasons[0].contains("unterminated array"));
+    }
+
+    #[test]
     fn a_cancel_stops_the_pdfua_checks_of_an_open_document() {
         let pdf = write_embedded_pdf(
             &sample_doc(),
