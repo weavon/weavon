@@ -41,6 +41,7 @@ PLANNED = {"weavon-pages": "none", "weavon-typeset": "`weavon-ast`, `weavon-core
 TYPESET = ["weavon-ast", "weavon-core", "weavon-pages"]
 ALLOWLIST = [("weavon-latex-core", "weavon-layout-core")]
 DISALLOWED = [("weavon-typeset", "weavon_core::Host::fetch"), ("weavon-typeset", "weavon_core::Host::fetch_url")]
+BARRED = [("weavon-core", "weavon-html", 2, 2)]
 ROOT_CLIPPY = "allow-unwrap-in-tests = true\ntoo-many-lines-threshold = 200\n"
 TYPESET_CLIPPY = ROOT_CLIPPY + 'disallowed-methods = [\n    "weavon_core::Host::fetch",\n    { path = "weavon_core::Host::fetch_url", reason = "no network" },\n]\n'
 TYPESET_LIB = "#![cfg_attr(not(test), deny(clippy::disallowed_methods))]\n"
@@ -49,7 +50,7 @@ MODELS = {"P0": "weavon-core", "P1": "weavon-ast", "P2": "weavon-scene", "P3": "
 ARROWS = [("Typesetting", "P1, P2", "P3", "weavon-typeset")]
 
 
-def record_text(layers: dict, planned: dict, allowlist: list, disallowed: list) -> str:
+def record_text(layers: dict, planned: dict, allowlist: list, disallowed: list, barred: list) -> str:
     lines = [
         "# 0006. Crates and layers",
         "",
@@ -68,6 +69,10 @@ def record_text(layers: dict, planned: dict, allowlist: list, disallowed: list) 
         "| Crate | Disallowed method | Reason |",
         "| --- | --- | --- |",
         *(f"| `{crate}` | `{method}` | Test |" for crate, method in disallowed),
+        "",
+        "| From | Must not reach | Dependents | Dependents with dev links | Reason |",
+        "| --- | --- | --- | --- | --- |",
+        *(f"| `{source}` | `{target}` | {built} | {tested} | Reason |" for source, target, built, tested in barred),
         "",
     ]
     return "\n".join(lines)
@@ -106,7 +111,7 @@ def metadata(links: dict, dev: dict, build: dict, folder: Path) -> dict:
 
 
 class CheckCratesTest(unittest.TestCase):
-    def run_check(self, layers=None, links=None, planned=None, allowlist=None, dev=None, build=None, arrows=None, sources=None, text=None, planes=None):
+    def run_check(self, layers=None, links=None, planned=None, allowlist=None, dev=None, build=None, arrows=None, sources=None, text=None, planes=None, barred=()):
         with tempfile.TemporaryDirectory(prefix="weavon-adr-") as tmp:
             record = Path(tmp, "0006-crates.md")
             record.write_text(
@@ -117,6 +122,7 @@ class CheckCratesTest(unittest.TestCase):
                     PLANNED if planned is None else planned,
                     ALLOWLIST if allowlist is None else allowlist,
                     DISALLOWED,
+                    barred,
                 ),
                 encoding="utf-8",
             )
@@ -360,6 +366,37 @@ class CheckCratesTest(unittest.TestCase):
         result = self.run_check(arrows=[*ARROWS, ("Alignment", "P1", "P2", "weavon-align")])
         self.assertFailsWith(result, "weavon-align: owner of the arrow 'Alignment' with no row in the layer table")
 
+    def test_a_barred_path_that_no_crate_takes_passes(self) -> None:
+        result = self.run_check(barred=BARRED)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_barred_path_through_other_crates_fails(self) -> None:
+        cases = {
+            "normal": {"links": {**LINKS, "weavon-core": ["weavon-ast", "weavon-layout"], "weavon-layout-core": ["weavon-html"], "weavon-html": []}},
+            "dev": {"links": {**LINKS, "weavon-core": ["weavon-ast", "weavon-layout"]}, "dev": {"weavon-layout-core": ["weavon-html"]}},
+        }
+        for kind, case in cases.items():
+            with self.subTest(kind=kind):
+                result = self.run_check(**case, barred=BARRED)
+                self.assertFailsWith(
+                    result,
+                    "weavon-core must not reach weavon-html, but the path weavon-core -> weavon-layout -> weavon-layout-core -> weavon-html exists",
+                )
+
+    def test_a_new_dependent_of_a_barred_crate_fails(self) -> None:
+        result = self.run_check(links={**LINKS, "weavon-new": ["weavon-html"]}, layers={**LAYERS, "weavon-new": ("5", "")}, barred=BARRED)
+        for column in ("Dependents", "Dependents with dev links"):
+            self.assertFailsWith(result, f"weavon-html: the column {column!r} says 2, but the count is 3: weavon-cli, weavon-markdown, weavon-new")
+
+    def test_a_dev_link_counts_only_in_the_column_with_dev_links(self) -> None:
+        case = {"layers": {**LAYERS, "weavon-lua": ("3", "")}, "links": {**LINKS, "weavon-lua": []}, "dev": {"weavon-lua": ["weavon-html"]}}
+        result = self.run_check(**case, barred=[("weavon-core", "weavon-html", 2, 3)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_barred_path_with_no_such_crate_fails(self) -> None:
+        result = self.run_check(barred=[("weavon-core", "weavon-gone", 0, 0)])
+        self.assertFailsWith(result, "weavon-gone: barred path names no workspace crate")
+
     def run_typeset(self, clippy: str | None = TYPESET_CLIPPY, lib: str = TYPESET_LIB):
         sources = {"weavon-typeset/src/lib.rs": lib}
         if clippy is not None:
@@ -387,7 +424,7 @@ class CheckCratesTest(unittest.TestCase):
         self.assertFailsWith(result, "weavon-typeset: src/lib.rs does not deny clippy::disallowed_methods")
 
     def test_a_second_row_for_one_key_is_an_input_error(self) -> None:
-        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED)
+        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED, BARRED)
         planes = planes_text(ARROWS)
         cases = {
             "layer": ("record", "| `weavon-html` | 2a |  |", "| `weavon-html` | 2b | `weavon-latex` |"),
@@ -395,6 +432,7 @@ class CheckCratesTest(unittest.TestCase):
             "allowlist": ("record", "| `weavon-latex-core` | `weavon-layout-core` | Test |", "| `weavon-latex-core` | `weavon-layout-core` | Again |"),
             "arrow": ("planes", "| Typesetting | P1, P2 | P3 | `weavon-typeset` |", "| Typesetting | P1 | P3 | `weavon-align` |"),
             "model": ("planes", "| P1 | `weavon-ast` |", "| P2 | `weavon-ast` |"),
+            "barred": ("record", "| `weavon-core` | `weavon-html` | 2 | 2 | Reason |", "| `weavon-core` | `weavon-html` | 3 | 3 | Again |"),
             "disallowed": ("record", "| `weavon-typeset` | `weavon_core::Host::fetch` | Test |", "| `weavon-typeset` | `weavon_core::Host::fetch` | Again |"),
         }
         for table, (document, row, second) in cases.items():
@@ -411,15 +449,15 @@ class CheckCratesTest(unittest.TestCase):
         self.assertIn(message, result.stderr)
 
     def test_a_row_with_a_wrong_cell_count_is_an_input_error(self) -> None:
-        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED).replace("| `weavon-html` | 2a |  |", "| `weavon-html` | 2a |")
+        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED, BARRED).replace("| `weavon-html` | 2a |  |", "| `weavon-html` | 2a |")
         self.assertInputError(self.run_check(text=record), "has 2 cells, not 3")
 
     def test_a_cell_that_names_two_crates_is_an_input_error(self) -> None:
-        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED).replace("| `weavon-html` | 2a |  |", "| `weavon-html` `weavon-latex` | 2a |  |")
+        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED, BARRED).replace("| `weavon-html` | 2a |  |", "| `weavon-html` `weavon-latex` | 2a |  |")
         self.assertInputError(self.run_check(text=record), "must name one crate")
 
     def test_an_unknown_layer_is_an_input_error(self) -> None:
-        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED).replace("| `weavon-html` | 2a |  |", "| `weavon-html` | 9 |  |")
+        record = record_text(LAYERS, PLANNED, ALLOWLIST, DISALLOWED, BARRED).replace("| `weavon-html` | 2a |  |", "| `weavon-html` | 9 |  |")
         self.assertInputError(self.run_check(text=record), "weavon-html: unknown layer '9'")
 
     def test_a_model_row_with_no_plane_is_an_input_error(self) -> None:

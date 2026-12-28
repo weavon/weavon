@@ -48,6 +48,7 @@ These rules also apply.
 6. A link is a normal dependency, a build dependency or a dev dependency. A test that builds a higher crate makes the lower crate pull in that crate too.
 7. Each planned crate has a row in the table below before its folder exists.
 8. Each entry of the allowlist below is an exception to rules 1, 2, 3 and 5, to the direction rule and to the plane rule of [0005](0005-four-planes.md). The check fails on an entry whose dependency no longer exists, so a temporary entry goes away with its last use.
+9. The table of barred paths below names pairs of crates where the first crate must never reach the second one. A path through other crates counts, and so does a dev dependency.
 
 This table has one row for each crate, and the check reads it. In each table that the check reads, a second row for the same key is an input error.
 
@@ -134,7 +135,17 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-docx` | `weavon-markdown` | Temporary. A dev dependency only. It goes away when the style hierarchy test and the CriticMarkup round trip move to the tests of `weavon`. |
 | `weavon-docx` | `weavon-markdown-writer` | Temporary. A dev dependency only. It goes away with the entry above. |
 | `weavon-pdf` | `weavon-ast` | Temporary. The present PDF writer reads the tree. The entry goes away when the writer reads positioned pages from `weavon-typeset`. |
-| `weavon-pdf` | `weavon-scene` | Temporary. A dev dependency only. It goes away when the tests that make a `SceneDoc` move to `weavon-typeset` and compare its display lists. |
+| `weavon-pdf` | `weavon-scene` | Temporary. The PDF writer takes the `SceneDoc` of the source from the context and gives it to `weavon-typeset`, and its tests make a `SceneDoc`. The entry goes away when `weavon-typeset` reads the `SceneDoc` from the context for each page format and the tests move there. |
+
+### Barred paths
+
+`Context` of `weavon-core` stores the layout model of the source without its type. `weavon-scene` depends on `weavon-core` and gives the typed access with the trait `SceneContext`. A crate that uses only `Context` does not build the layout model.
+
+The two columns with numbers count the crates that reach the second crate. The column "Dependents" leaves out dev dependencies. The check fails when a number is wrong, so a new dependent needs a change of this table.
+
+| From | Must not reach | Dependents | Dependents with dev links | Reason |
+| --- | --- | --- | --- | --- |
+| `weavon-core` | `weavon-scene` | 10 | 11 | Nearly every crate uses `weavon-core`, so with this path a change of the layout model would rebuild all of them. `weavon-lua` is the one dependent that needs a dev link, through its allowlist entry for `weavon`. |
 
 ### Disallowed methods
 
