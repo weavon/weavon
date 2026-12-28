@@ -14,6 +14,8 @@ const NATIVE: &[&str] = &[
     "E_BUSY",
     "E_CANCELLED",
     "E_CHECK",
+    "E_CONFLICT",
+    "E_EXISTS",
     "E_INPUT",
     "E_INTERNAL",
     "E_LIMIT",

@@ -111,6 +111,7 @@ citeproc = ["dep:weavon-citeproc", "dep:weavon-bibtex"]
 # The opt-in reader for born-digital PDF (ADR 34 item 6). It is not part of
 # `all-formats`, so a small build does not contain `weavon-pdf`.
 reader-pdf = ["dep:weavon-pdf"]
+pdf-edit = ["reader-pdf", "weavon-cos/document"]
 # The code of the next release.
 next = []
 

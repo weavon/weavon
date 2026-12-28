@@ -23,7 +23,11 @@ impl<'a> ErrorRecord<'a> {
             code,
             message,
             address,
-            fix: cold::lookup(cold::ERROR_FIXES, code),
+            fix: match code {
+                "E_CONFLICT" => Some("Read the current file and use a new request ID."),
+                "E_EXISTS" => Some("Use -o with a new file name."),
+                _ => cold::lookup(cold::ERROR_FIXES, code),
+            },
         }
     }
 
@@ -53,6 +57,34 @@ pub(super) struct Details<'a> {
     fix: Option<&'a str>,
 }
 
+/// An edit request or its result no longer matches the saved state.
+pub fn conflict() -> Error {
+    Error::App("\0conflict\0\0\0The request conflicts with a previous edit.".into())
+}
+
+/// A different file already occupies the destination.
+pub fn exists(path: &str) -> Error {
+    Error::App(format!("\0exists\0\0\0{path} exists. Use -o with a new file name.").into())
+}
+
+/// At least one required term did not match.
+pub fn no_match() -> Error {
+    Error::App("\0no-match\0\0\0A required term did not match. Nothing was written.".into())
+}
+
+/// The document or its layout changed after the selection.
+pub fn stale_address() -> Error {
+    Error::App("\0stale\0\0\0The selection changed. Read the document again.".into())
+}
+
+/// The address failed to resolve. No alternative is safe to apply.
+pub fn unresolved(address: &str, reason: &str) -> Error {
+    Error::Option(
+        format!("\0address\0{address}\0\0{reason} Run weavon inspect to list nearby addresses.")
+            .into(),
+    )
+}
+
 impl Error {
     pub(super) fn details(&self) -> Option<Details<'_>> {
         let text = match self {
@@ -65,6 +97,10 @@ impl Error {
             (Self::Io(_), "output") => "E_OUTPUT",
             (Self::Io(_), "permission") => "E_PERMISSION",
             (Self::Option(_), "address") => "E_ADDRESS",
+            (Self::App(_), "conflict") => "E_CONFLICT",
+            (Self::App(_), "exists") => "E_EXISTS",
+            (Self::App(_), "no-match") => "E_NO_MATCH",
+            (Self::App(_), "stale") => "E_ADDRESS_STALE",
             (Self::App(_), "ocr") => "E_OCR_PACK_MISSING",
             (Self::App(_), "ocr-refused") => "E_OCR_PACK_REFUSED",
             (Self::App(_), "ocr-failed") => "E_OCR_FAILED",
@@ -182,7 +218,11 @@ impl Error {
                 address.or(details.address)
             };
             let mut record = ErrorRecord::new(details.code, message, address);
-            record.fix = details.fix.or(record.fix);
+            record.fix = if details.code == "E_ADDRESS" {
+                details.fix
+            } else {
+                details.fix.or(record.fix)
+            };
             return record;
         }
         let mut record = ErrorRecord::new(self.native_code(), message, address);

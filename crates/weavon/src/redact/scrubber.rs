@@ -277,6 +277,7 @@ impl Scrubber {
             if all {
                 self.report.metadata_keys.push(known.unwrap_or("[custom]"));
                 let text = crate::shared::stringify_meta(&value);
+                self.terms.matches(&text, &mut Vec::new());
                 let trimmed = text.trim();
                 if super::RedactionVerifier::keeps_token(trimmed) {
                     self.removed_metadata_values.insert(trimmed.to_owned());

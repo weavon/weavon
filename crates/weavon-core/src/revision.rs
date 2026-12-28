@@ -299,6 +299,11 @@ impl Receipt {
         }
     }
 
+    /// Returns the changes as a JSON array in application order.
+    pub fn changes_json(&self) -> String {
+        Json::Array(self.changes.iter().map(EditChange::json).collect()).render_line()
+    }
+
     /// Writes the receipt as one JSON object on one line, with a final
     /// newline.
     ///

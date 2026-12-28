@@ -49,6 +49,32 @@ impl PlainPath {
     }
 }
 
+/// Splits an encoded locator once or combines a literal path with a selector.
+///
+/// # Errors
+///
+/// A locator and a separate selector cannot name the same input.
+pub fn parse_locator(path: &str, at: Option<&str>) -> Result<(String, Option<Part>), LocatorError> {
+    if path.contains('#') {
+        if at.is_some() {
+            return Err(LocatorError::HashCount { count: 2 });
+        }
+        let Locator { path, part } = path.parse()?;
+        return Ok((path, Some(part)));
+    }
+    let Some(at) = at else {
+        return Ok((path.to_owned(), None));
+    };
+    if at.contains('#') {
+        return Err(LocatorError::HashCount { count: 2 });
+    }
+    if at.chars().any(is_locator_control) {
+        return Err(LocatorError::ControlCharacter);
+    }
+    let Locator { path, part } = Locator::new(path, parse_part(at)?)?;
+    Ok((path, Some(part)))
+}
+
 impl FromStr for Loc {
     type Err = LocatorError;
 

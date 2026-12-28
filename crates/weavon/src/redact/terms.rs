@@ -24,6 +24,8 @@ pub(super) struct Terms {
     nodes: Vec<State>,
     max_bytes: usize,
     insensitive: bool,
+    required: Vec<(usize, usize)>,
+    visited: Vec<std::sync::atomic::AtomicBool>,
 }
 
 impl Terms {
@@ -37,15 +39,21 @@ impl Terms {
                     "A redaction term needs a visible character.".into_text(),
                 ));
             }
-            trie.insert(term);
+            let original = trie.insert(term);
             let typeset = term
                 .replace("---", "\u{2014}")
                 .replace("--", "\u{2013}")
                 .replace("...", "\u{2026}");
-            if typeset != *term && term.contains(char::is_alphanumeric) {
-                trie.insert(&typeset);
-            }
+            let other = if typeset != *term && term.contains(char::is_alphanumeric) {
+                trie.insert(&typeset)
+            } else {
+                original
+            };
+            trie.required.push((original, other));
         }
+        trie.visited = (0..trie.nodes.len())
+            .map(|_| std::sync::atomic::AtomicBool::new(false))
+            .collect();
         Ok(trie.compile())
     }
 
@@ -54,6 +62,8 @@ impl Terms {
             nodes: vec![State::default()],
             max_bytes: 0,
             insensitive,
+            required: Vec::new(),
+            visited: Vec::new(),
         }
     }
 
@@ -65,7 +75,7 @@ impl Terms {
         trie.compile()
     }
 
-    fn insert(&mut self, term: &str) {
+    fn insert(&mut self, term: &str) -> usize {
         let term: String = nfc(&plain_text(term))
             .chars()
             .map(|ch| fold(ch, self.insensitive))
@@ -97,6 +107,29 @@ impl Terms {
         if let Some(st) = self.nodes.get_mut(node) {
             st.longest = term.len();
         }
+        node
+    }
+
+    fn matched(&self, mut state: usize) -> usize {
+        let longest = self.nodes.get(state).map_or(0, |node| node.longest);
+        if longest > 0 {
+            while let Some(seen) = self.visited.get(state) {
+                if seen.swap(true, std::sync::atomic::Ordering::Relaxed) || state == 0 {
+                    break;
+                }
+                state = self.nodes[state].failure;
+            }
+        }
+        longest
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        let matched = |at: usize| {
+            self.visited
+                .get(at)
+                .is_some_and(|seen| seen.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        self.required.iter().all(|&(a, b)| matched(a) || matched(b))
     }
 
     fn compile(mut self) -> Self {
@@ -174,7 +207,7 @@ impl Terms {
         if !self.insensitive && text.is_ascii() {
             for (start, byte) in text.bytes().enumerate().rev() {
                 state = self.advance(state, byte);
-                let len = self.nodes.get(state).map_or(0, |n| n.longest);
+                let len = self.matched(state);
                 record(longest, text.len(), start, start + len, false);
             }
             return;
@@ -190,7 +223,7 @@ impl Terms {
                 }
                 ends.push_back(start + ch.len_utf8());
             }
-            let len = self.nodes.get(state).map_or(0, |n| n.longest);
+            let len = self.matched(state);
             if len != 0
                 && let Some(&end) = ends.get(ends.len().wrapping_sub(len))
             {

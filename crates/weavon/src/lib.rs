@@ -112,6 +112,8 @@ pub mod config;
 pub mod crossref;
 pub mod diagrams;
 pub mod document_tools;
+#[cfg(feature = "format-office")]
+pub mod edit;
 #[cfg(feature = "format-markdown")]
 pub mod fmt;
 pub mod formats;
@@ -123,6 +125,8 @@ pub mod lint;
 pub mod log_json;
 #[doc(hidden)]
 pub mod parts;
+#[cfg(feature = "reader-pdf")]
+pub mod pdf_tools;
 pub mod pipeline;
 pub mod rag;
 pub mod redact;

@@ -330,7 +330,7 @@ error_codes! {
 }
 
 mod record;
-pub use record::ErrorRecord;
+pub use record::{ErrorRecord, conflict, exists, no_match, stale_address, unresolved};
 
 struct HexByte2(u8);
 
