@@ -673,6 +673,7 @@ dependencies = [
  "weavon-ast",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
@@ -1094,6 +1095,13 @@ dependencies = [
  "weavon-math",
  "weavon-scene",
  "weavon-vector",
+]
+
+[[package]]
+name = "weavon-opc-kernel"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]

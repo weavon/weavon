@@ -3,10 +3,14 @@ use weavon_core::CompatMode;
 use super::super::deflater::Deflater;
 use super::super::directory::{EndRecord, parse_directory};
 use super::super::{
-    ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_SIG, DEFLATED, EOCD_SIG, HOST_UNIX,
-    LOCAL_SIG, Malformed, crc32_bytes, put16, put32, put64,
+    ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_LEN, CENTRAL_SIG, DEFLATED, EOCD_LEN,
+    EOCD_SIG, HOST_UNIX, LOCAL_SIG, Malformed, crc32_bytes, put16, put32, put64,
 };
 use super::*;
+
+const VERSION_NEEDED_AT: usize = 6;
+const LOCAL_HEADER_OFFSET_AT: usize = 42;
+const ZIP64_VERSION: u16 = 45;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Descriptor {
@@ -182,6 +186,7 @@ fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
     for (before, after) in pairs {
         let (before, after) = (before.unwrap(), after.unwrap());
         assert_eq!(after.local_record(), before.local_record());
+        assert!(before.is_copied_by(&after));
         assert_eq!(
             after.central_header_at(0).unwrap(),
             before.central_header_at(0).unwrap()
@@ -191,6 +196,35 @@ fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
         assert_eq!(copied.read_index(idx), source.read_index(idx));
     }
     copy
+}
+
+#[test]
+fn an_entry_with_a_changed_byte_is_not_a_copy() {
+    let entry = Spec {
+        descriptor: Descriptor::Signed,
+        local_zip64: true,
+        ..spec("a.bin", b"payload")
+    };
+    let bytes = build(b"", &[entry]);
+    let archive = open(&bytes);
+    let source = archive.raw_entry(0).unwrap();
+    let [header, data, descriptor] = source.local_record().map(<[u8]>::len);
+    let central = header + data + descriptor;
+    let mut changed_parts = [false; 3];
+    for at in 0..bytes.len() - EOCD_LEN {
+        let mut changed = bytes.clone();
+        changed[at] ^= 1;
+        let Ok(archive) = Archive::open(&changed, ArchiveLimits::default()) else {
+            continue;
+        };
+        let Ok(entry) = archive.raw_entry(0) else {
+            continue;
+        };
+        assert!(!source.is_copied_by(&entry), "byte {at}");
+        let part = [header, central].partition_point(|&end| end <= at);
+        changed_parts[part] = true;
+    }
+    assert_eq!(changed_parts, [true; 3]);
 }
 
 #[test]

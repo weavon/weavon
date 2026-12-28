@@ -6,20 +6,6 @@ use super::types::EditResult;
 use crate::gather::Gather as _;
 use crate::package::PartXml;
 
-/// The ZIP64 extended information extra field (APPNOTE.TXT 4.5.3).
-const ZIP64_EXTRA_ID: u16 = 0x0001;
-/// A 32-bit field with this value has its value in the ZIP64 extra field.
-const SENTINEL32: u32 = u32::MAX;
-const CENTRAL_LEN: usize = 46;
-const VERSION_NEEDED_AT: usize = 6;
-const COMPRESSED_AT: usize = 20;
-const UNCOMPRESSED_AT: usize = 24;
-const NAME_LEN_AT: usize = 28;
-const EXTRA_LEN_AT: usize = 30;
-const COMMENT_LEN_AT: usize = 32;
-const LOCAL_HEADER_OFFSET_AT: usize = 42;
-const ZIP64_VERSION: u16 = 45;
-
 pub(super) type ReadDocument = fn(&[u8], &mut Context) -> weavon_core::Result<()>;
 
 pub(super) fn output_limits(limits: &Limits) -> Limits {
@@ -62,11 +48,7 @@ pub(super) fn package(
         if named(&written.changed_parts, entry) {
             continue;
         }
-        if copy.local_header() != entry.local_header()
-            || copy.data() != entry.data()
-            || copy.data_descriptor() != entry.data_descriptor()
-            || !same_central_header(entry, copy)
-        {
+        if !entry.is_copied_by(copy) {
             return Err(failed("changed the bytes of the untouched entry", &name));
         }
         untouched += 1;
@@ -113,73 +95,6 @@ fn has_extension(name: &str, extension: &str) -> bool {
         .checked_sub(extension.len())
         .and_then(|at| name.get(at..))
         .is_some_and(|end| end.eq_ignore_ascii_case(extension))
-}
-
-/// A byte copy of an entry at another position has another local header
-/// offset in its central header. An offset that is too large for its field
-/// moves into the ZIP64 extra field, and the version needed to extract
-/// becomes 4.5.
-fn same_central_header(entry: &RawEntry<'_>, copy: &RawEntry<'_>) -> bool {
-    let (before, after) = (entry.central_header(), copy.central_header());
-    let in_zip64 = |header| le_u32(header, LOCAL_HEADER_OFFSET_AT) == Some(SENTINEL32);
-    if !in_zip64(before) && !in_zip64(after) {
-        let offset_end = LOCAL_HEADER_OFFSET_AT + 4;
-        return before.get(..LOCAL_HEADER_OFFSET_AT) == after.get(..LOCAL_HEADER_OFFSET_AT)
-            && before.get(offset_end..) == after.get(offset_end..);
-    }
-    let promoted = !in_zip64(before);
-    without_offset(before, promoted)
-        .is_some_and(|kept_before| without_offset(after, false) == Some(kept_before))
-}
-
-/// Returns the fields of a central header that a byte copy keeps. The
-/// offset and the length of the extra field become zero, and the ZIP64
-/// extra field loses the offset value (APPNOTE.TXT 4.3.12, 4.5.3).
-fn without_offset(header: &[u8], promoted: bool) -> Option<Vec<u8>> {
-    let name_end = CENTRAL_LEN.checked_add(usize::from(le_u16(header, NAME_LEN_AT)?))?;
-    let extra_end = name_end.checked_add(usize::from(le_u16(header, EXTRA_LEN_AT)?))?;
-    let comment_end = extra_end.checked_add(usize::from(le_u16(header, COMMENT_LEN_AT)?))?;
-    let offset_in_zip64 = le_u32(header, LOCAL_HEADER_OFFSET_AT)? == SENTINEL32;
-    let sizes_in_zip64 = [COMPRESSED_AT, UNCOMPRESSED_AT]
-        .into_iter()
-        .filter(|&at| le_u32(header, at) == Some(SENTINEL32))
-        .count();
-    let mut kept = header.get(..name_end)?.to_vec();
-    kept.get_mut(EXTRA_LEN_AT..EXTRA_LEN_AT + 2)?.fill(0);
-    kept.get_mut(LOCAL_HEADER_OFFSET_AT..LOCAL_HEADER_OFFSET_AT + 4)?
-        .fill(0);
-    if promoted {
-        let needed = le_u16(header, VERSION_NEEDED_AT)?.max(ZIP64_VERSION);
-        kept.get_mut(VERSION_NEEDED_AT..VERSION_NEEDED_AT + 2)?
-            .copy_from_slice(&needed.to_le_bytes());
-    }
-    let mut extra = header.get(name_end..extra_end)?;
-    while !extra.is_empty() {
-        let id = le_u16(extra, 0)?;
-        let data_end = usize::from(le_u16(extra, 2)?).checked_add(4)?;
-        let mut data = extra.get(4..data_end)?.to_vec();
-        extra = extra.get(data_end..)?;
-        if id == ZIP64_EXTRA_ID && offset_in_zip64 {
-            let at = 8 * sizes_in_zip64;
-            data.drain(at..at.checked_add(8).filter(|&end| end <= data.len())?);
-            if data.is_empty() {
-                continue;
-            }
-        }
-        kept.extend_from_slice(&id.to_le_bytes());
-        kept.extend_from_slice(&u16::try_from(data.len()).ok()?.to_le_bytes());
-        kept.extend_from_slice(&data);
-    }
-    kept.extend_from_slice(header.get(extra_end..comment_end)?);
-    Some(kept)
-}
-
-fn le_u16(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
 fn raw_entries<'a>(archive: &Archive<'a>) -> EditResult<Vec<RawEntry<'a>>> {

@@ -787,6 +787,7 @@ dependencies = [
  "weavon-ast",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
