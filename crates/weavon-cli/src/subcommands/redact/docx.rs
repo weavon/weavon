@@ -1,13 +1,9 @@
 //! The deep scrub of a DOCX package and of the XML of its parts.
 
+use super::super::docx_parts::{open_docx, read_xml_part};
 use super::markup::walk_xml_elements;
 use super::*;
-use weavon::ast::slicing::EditExt as _;
-use weavon::shared::IntoText;
-
-const WML_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
-const WML_STRICT_NS: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+use weavon_archive::xml::XmlBudget;
 
 pub(super) const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
@@ -18,27 +14,12 @@ const EP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/exten
 
 const EP_STRICT_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
 
-const WML_STRIP_ELEMENTS: &str = "del delText moveFrom rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange commentRangeStart commentRangeEnd commentReference comment";
-
 const WML_UNWRAP_ELEMENTS: &str = "ins moveTo";
 
 pub(super) const WML_FORBIDDEN_REVISIONS: &str = "ins del delText moveFrom moveTo rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange";
 
 pub(super) const WML_FORBIDDEN_COMMENTS: &str =
     "comment commentRangeStart commentRangeEnd commentReference";
-
-pub(super) fn is_wml_element(elem: &XmlElement, locals: &str) -> bool {
-    if !locals
-        .split_ascii_whitespace()
-        .any(|n| n == elem.name.local)
-    {
-        return false;
-    }
-    match elem.name.ns.as_deref() {
-        Some(ns) => ns == WML_NS || ns == WML_STRICT_NS,
-        None => elem.name.prefix.as_deref() == Some("w"),
-    }
-}
 
 pub(super) fn is_ns_element(
     elem: &XmlElement,
@@ -69,8 +50,7 @@ pub(super) fn is_app_metadata(elem: &XmlElement) -> bool {
 }
 
 fn is_body_part(name: &str) -> bool {
-    name.starts_with("word/header")
-        || name.starts_with("word/footer")
+    name.ends_with(".xml") && (name.starts_with("word/header") || name.starts_with("word/footer"))
         || weavon::ast::is_name!(
             name,
             "word/document.xml" | "word/footnotes.xml" | "word/endnotes.xml"
@@ -89,59 +69,18 @@ pub(super) fn read_part(
 ) -> Result<Option<Vec<u8>>> {
     archive
         .read(name)
-        .map_err(|err| crate::app_err_fmt(format_args!("Cannot read {format} entry {name}: {err}")))
+        .map_err(|err| app_err!("Cannot read {} entry {}: {}", display: format, name, err))
 }
 
 pub(super) fn part_names(archive: &Archive) -> Vec<String> {
     (archive.entry_names().into_iter())
         .map(str::to_owned)
-        .collect()
-}
-
-/// Decodes XML/HTML/text bytes supporting UTF-8 (with optional BOM) and
-/// UTF-16LE / UTF-16BE (with BOM or standard XML declaration byte patterns).
-pub(super) fn decode_xml_bytes(bytes: &[u8]) -> Option<String> {
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return std::str::from_utf8(rest).ok().map(str::to_owned);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return decode_utf16_bytes(rest, true);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return decode_utf16_bytes(rest, false);
-    }
-    if bytes.len() >= 4 && bytes.len().is_multiple_of(2) {
-        if bytes.starts_with(b"<\0?\0") || bytes.starts_with(b"<\0") {
-            return decode_utf16_bytes(bytes, true);
-        }
-        if bytes.starts_with(b"\0<\0?") || bytes.starts_with(b"\0<") {
-            return decode_utf16_bytes(bytes, false);
-        }
-    }
-    std::str::from_utf8(bytes).ok().map(str::to_owned)
-}
-
-fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
-    let (chunks, remainder) = bytes.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return None;
-    }
-    let units = chunks.iter().map(|&pair| {
-        if little_endian {
-            u16::from_le_bytes(pair)
-        } else {
-            u16::from_be_bytes(pair)
-        }
-    });
-    let mut out = String::with_capacity(chunks.len());
-    for ch in char::decode_utf16(units) {
-        out.push(ch.ok()?);
-    }
-    Some(out)
+        .collect_vec()
 }
 
 /// The Open Packaging Conventions ignore the letter case of a part name.
-const OMITTED_KINDS: &str = "\
+const OMITTED_KINDS: MessageId = text_id!(
+    "\
 headers|header|word/header
 footers|footer|word/footer
 custom_xml|custom XML part|customxml/
@@ -150,7 +89,8 @@ smartart|SmartArt part|word/diagrams/
 macros|macro part|word/vba|word/activex/
 embedded_files|embedded file|word/embeddings/
 svg_images|SVG image|word/media/
-thumbnails|thumbnail|docprops/thumbnail.";
+thumbnails|thumbnail|docprops/thumbnail."
+);
 
 pub(super) struct OmittedKind {
     pub(super) key: &'static str,
@@ -162,23 +102,45 @@ pub(super) struct OmittedKind {
 /// because the output is rebuilt from the document body.
 pub(super) struct OmittedParts {
     pub(super) kinds: Vec<OmittedKind>,
-    /// The comments and tracked changes that the DOCX reader drops.
-    pub(super) comments: usize,
 }
 
 impl OmittedParts {
-    pub(super) fn of(bytes: &[u8], context: &Context) -> Result<Self> {
-        let archive = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)).ok();
-        let mut names = archive.as_ref().map(part_names).unwrap_or_default();
+    pub(super) fn of(bytes: &[u8], context: &Context, scrubs_metadata: bool) -> Result<Self> {
+        let mut archive = open_docx(bytes, context)?;
+        let mut names = part_names(&archive);
+        let budget = XmlBudget::for_document(context);
+        let mut comments = 0;
+        let mut changes = 0;
+        let mut properties = 0;
         for name in &mut names {
-            name.make_ascii_lowercase();
+            let part = name.to_ascii_lowercase();
+            if part == "word/comments.xml" || part == "docprops/core.xml" || is_body_part(&part) {
+                context.check_deadline()?;
+                let doc = read_xml_part(&mut archive, name, &budget)?;
+                walk_xml_elements(&doc.root, |elem| {
+                    if part == "word/comments.xml" && is_wml_element(elem, "comment") {
+                        comments += 1;
+                    } else if part == "docprops/core.xml"
+                        && scrubs_metadata
+                        && is_core_metadata(elem)
+                        && !elem.text().trim().is_empty()
+                    {
+                        properties += 1;
+                    } else if elem.name.local != "delText"
+                        && is_wml_element(elem, WML_FORBIDDEN_REVISIONS)
+                    {
+                        changes += 1;
+                    }
+                });
+            }
+            *name = part;
         }
         names.retain(|part| !part.ends_with('/') && !part.contains("/_rels/"));
         let media: HashSet<String> = (context.media.iter())
             .map(|(name, _)| weavon_data::concat2("word/", &name.to_ascii_lowercase()))
             .collect();
         let mut kinds = Vec::new();
-        for line in OMITTED_KINDS.lines() {
+        for line in crate::cold_text::message(OMITTED_KINDS).lines() {
             let mut fields = line.splitn(3, '|');
             let (Some(key), Some(name), Some(starts)) =
                 (fields.next(), fields.next(), fields.next())
@@ -192,23 +154,16 @@ impl OmittedParts {
             let count = names.iter().filter(omits).count();
             kinds.push(OmittedKind { key, name, count });
         }
-        let events = weavon::audit::scan_office_package(
-            bytes,
-            FormatId::Docx.as_str(),
-            &ReaderOptions::default(),
-            context,
-        )?;
-        let comments = events
-            .iter()
-            .filter(|event| {
-                weavon::ast::is_name!(
-                    event.code.as_str(),
-                    "office-comment-dropped" | "office-tracked-change-dropped"
-                )
-            })
-            .map(|event| event.count as usize)
-            .sum();
-        Ok(OmittedParts { kinds, comments })
+        for (key, name, count) in [
+            ("comments", "comment", comments),
+            ("tracked_changes", "tracked change", changes),
+            ("core_properties", "core metadata field", properties),
+        ] {
+            if count > 0 {
+                kinds.push(OmittedKind { key, name, count });
+            }
+        }
+        Ok(OmittedParts { kinds })
     }
 
     pub(super) fn warn(&self) {
@@ -223,10 +178,9 @@ impl OmittedParts {
             let _ = write!(list, "{separator}{count} {name}(s)");
         }
         if !list.is_empty() {
-            note(&weavon_data::concat3(
-                "Warning: The output keeps only the document body. It omits ",
-                &list,
-                ".",
+            note(&say!(
+                "Warning: The output keeps only the document body. It omits {}.",
+                list
             ));
         }
     }
@@ -252,16 +206,17 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
             let Ok(doc) = xml::parse(&xml_text, &limits, XmlOptions::default()) else {
                 continue;
             };
-            let part = name.as_str();
+            let lower = name.to_ascii_lowercase();
+            let part = lower.as_str();
             let is_body = is_body_part(part);
             walk_xml_elements(&doc.root, |elem| {
                 let values = if is_body && is_wml_element(elem, "delText")
                     || part == "word/comments.xml" && is_wml_element(elem, "comment")
                 {
                     &mut tokens
-                } else if part == "docProps/core.xml" && is_core_metadata(elem)
-                    || part == "docProps/app.xml" && is_app_metadata(elem)
-                    || part == "docProps/custom.xml" && elem.name.local == "property"
+                } else if part == "docprops/core.xml" && is_core_metadata(elem)
+                    || part == "docprops/app.xml" && is_app_metadata(elem)
+                    || part == "docprops/custom.xml" && elem.name.local == "property"
                 {
                     &mut meta_vals
                 } else {
@@ -269,7 +224,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
                 };
                 let text = elem.all_text();
                 let trimmed = text.trim();
-                if trimmed.len() >= 3 {
+                if RedactionVerifier::keeps_token(trimmed) {
                     values.insert(trimmed.to_owned());
                 }
             });
@@ -279,15 +234,15 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
     {
         for (key, value) in surface.info_entries {
             if weavon::ast::is_name!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
-                && value.trim().len() >= 3
+                && RedactionVerifier::keeps_token(&value)
             {
                 meta_vals.insert(value.trim().to_owned());
             }
         }
     }
-    let mut tokens: Vec<String> = tokens.into_iter().collect();
+    let mut tokens: Vec<String> = tokens.into_iter().collect_vec();
     tokens.sort_cold();
-    let mut meta_vals: Vec<String> = meta_vals.into_iter().collect();
+    let mut meta_vals: Vec<String> = meta_vals.into_iter().collect_vec();
     meta_vals.sort_cold();
     (tokens, meta_vals)
 }
@@ -301,83 +256,67 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
 ///   `docProps/app.xml`, and `docProps/custom.xml` when `scrubs_metadata` is enabled;
 /// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`, and
 ///   refuses a malformed one.
-pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
+pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Vec<u8>> {
     let mut archive = open_package(bytes, "Cannot open DOCX archive for deep scrub")?;
     let names = part_names(&archive);
     let mut writer = ArchiveWriter::new();
     for name in names {
+        let part = name.to_ascii_lowercase();
         if weavon::ast::is_name!(
-            name.as_str(),
-            "word/commentsExtended.xml" | "word/commentsIds.xml" | "word/commentsExtensible.xml"
+            part.as_str(),
+            "word/commentsextended.xml" | "word/commentsids.xml" | "word/commentsextensible.xml"
         ) {
             continue;
         }
         let Some(data) = read_part(&mut archive, "DOCX", &name)? else {
             continue;
         };
-        let out_bytes = if name == "word/comments.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" />"#
-            )
+        let out_bytes = if part == "word/comments.xml" {
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" />")
             .as_bytes()
             .to_vec()
-        } else if scrubs_metadata && name == "docProps/core.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" "#,
-                r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" "#,
-                r#"xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#,
-                r#"<dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>"#
-            )
+        } else if scrubs_metadata && part == "docprops/core.xml" {
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>")
             .as_bytes()
             .to_vec()
-        } else if scrubs_metadata && name == "docProps/app.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#
-            )
+        } else if scrubs_metadata && part == "docprops/app.xml" {
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" />")
             .as_bytes()
             .to_vec()
-        } else if scrubs_metadata && name == "docProps/custom.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" "#,
-                r#"xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" />"#
-            )
+        } else if scrubs_metadata && part == "docprops/custom.xml" {
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\" />")
             .as_bytes()
             .to_vec()
-        } else if is_body_part(&name) {
-            let xml_text = decode_xml_bytes(&data).ok_or_else(|| {
-                crate::app_err_fmt(format_args!(
-                    "DOCX XML part {name} is not valid UTF-8 or UTF-16."
-                ))
-            })?;
+        } else if is_body_part(&part) {
+            let xml_text = decode_xml_bytes(&data)
+                .ok_or_else(|| app_err!("DOCX XML part {} is not valid UTF-8 or UTF-16.", name))?;
             scrub_docx_body_xml(&xml_text)?.into_bytes()
-        } else if name.starts_with("word/media/") {
+        } else if part.starts_with("word/media/") {
             match scrub_image_metadata(&data) {
                 Some(clean) => clean,
                 None if has_jpeg_png_or_gif_signature(&data)
-                    || mime_from_extension(&name).is_some_and(|mime| {
+                    || mime_from_extension(&part).is_some_and(|mime| {
                         weavon::ast::is_name!(mime, "image/jpeg" | "image/png" | "image/gif")
                     }) =>
                 {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "Cannot remove the metadata of the image {name}. The image is malformed."
-                    )));
+                    return Err(app_err!(
+                        "Cannot remove the metadata of the image {}. The image is malformed.",
+                        name
+                    )
+                    .into());
                 }
                 None => data,
             }
         } else {
             data
         };
-        writer.write_deflated(&name, &out_bytes).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot write DOCX entry {name}: {err}"))
-        })?;
+        writer
+            .write_deflated(&name, &out_bytes)
+            .map_err(|err| app_err!("Cannot write DOCX entry {}: {}", display: name, err))?;
     }
-    writer.finish().map_err(|err| {
-        crate::app_err_fmt(format_args!("Cannot finalize scrubbed DOCX archive: {err}"))
-    })
+    Ok(writer
+        .finish()
+        .map_err(|err| app_err!("Cannot finalize scrubbed DOCX archive: {}", display: err))?)
 }
 
 pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
@@ -387,10 +326,8 @@ pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
 }
 
 fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
-    let mut doc =
-        xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default()).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot parse DOCX XML for scrubbing: {err}"))
-        })?;
+    let mut doc = xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default())
+        .map_err(|err| app_err!("Cannot parse DOCX XML for scrubbing: {}", display: err))?;
     scrub_wml_element_tree(&mut doc.root);
     let mut out = String::with_capacity(xml_text.len() + 64);
     out.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);
@@ -398,78 +335,40 @@ fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Iteratively strips deleted/comment WML elements and unwraps insertion/moveTo
-/// markers without recursion on tree depth.
 fn scrub_wml_element_tree(root: &mut XmlElement) {
-    struct Frame {
-        elem: XmlElement,
-        next_child: usize,
-        out_children: Vec<XmlNode>,
-    }
-
-    let root_taken = std::mem::replace(
-        root,
-        XmlElement {
-            name: root.name.clone(),
-            attrs: Vec::new(),
-            ns_decls: Vec::new(),
-            children: Vec::new(),
-        },
-    );
-    let mut frames = vec![Frame {
-        elem: root_taken,
-        next_child: 0,
-        out_children: Vec::new(),
-    }];
-
-    while let Some(frame) = frames.last_mut() {
-        if frame.next_child < frame.elem.children.len() {
-            let idx = frame.next_child;
-            frame.next_child += 1;
-            let node =
-                std::mem::replace(&mut frame.elem.children[idx], XmlNode::Text("".into_text()));
-            match node {
-                XmlNode::Text(t) => frame.out_children.push(XmlNode::Text(t)),
-                XmlNode::Element(mut child) => {
-                    if is_wml_element(&child, WML_STRIP_ELEMENTS) {
-                        continue;
-                    }
-                    if is_wml_element(&child, WML_UNWRAP_ELEMENTS) {
-                        // Propagate any xmlns declarations on the unwrapped element onto its
-                        // child elements so namespace bindings stay intact.
-                        if !child.ns_decls.is_empty() {
-                            for grand in &mut child.children {
-                                if let XmlNode::Element(gel) = grand {
-                                    for decl in &child.ns_decls {
-                                        if !gel.ns_decls.iter().any(|(p, _)| *p == decl.0) {
-                                            gel.ns_decls.push(decl.clone());
-                                        }
-                                    }
+    let mut pending = vec![root];
+    while let Some(elem) = pending.pop() {
+        // Pop from the end so an insertion can put its children back on the
+        // same stack without copying every sibling that follows it.
+        let mut kept = Vec::new();
+        while let Some(mut node) = elem.children.pop() {
+            if let XmlNode::Element(child) = &mut node {
+                if is_wml_element(child, WML_UNWRAP_ELEMENTS) {
+                    for grand in &mut child.children {
+                        if let XmlNode::Element(el) = grand {
+                            for decl in &child.ns_decls {
+                                if !el.ns_decls.iter().any(|(prefix, _)| *prefix == decl.0) {
+                                    el.ns_decls.push(decl.clone());
                                 }
                             }
                         }
-                        // Splice unwrapped children directly into the current frame's remaining queue.
-                        let rest = frame.elem.children.split_from(frame.next_child);
-                        frame.elem.children.extend(child.children);
-                        frame.elem.children.extend(rest);
-                        continue;
                     }
-                    frames.push(Frame {
-                        elem: child,
-                        next_child: 0,
-                        out_children: Vec::new(),
-                    });
+                    elem.children.append(&mut child.children);
+                    continue;
+                }
+                if is_wml_element(child, WML_FORBIDDEN_REVISIONS)
+                    || is_wml_element(child, WML_FORBIDDEN_COMMENTS)
+                {
+                    continue;
                 }
             }
-        } else {
-            let Some(mut finished) = frames.pop() else {
-                break;
-            };
-            finished.elem.children = finished.out_children;
-            if let Some(parent) = frames.last_mut() {
-                parent.out_children.push(XmlNode::Element(finished.elem));
-            } else {
-                *root = finished.elem;
+            kept.push(node);
+        }
+        kept.reverse();
+        elem.children = kept;
+        for child in &mut elem.children {
+            if let XmlNode::Element(el) = child {
+                pending.push(el);
             }
         }
     }
@@ -489,6 +388,41 @@ mod tests {
         zip.write_deflated("docProps/custom.xml", CUSTOM.as_bytes())
             .unwrap();
         zip.finish().unwrap()
+    }
+
+    #[test]
+    fn unwrapping_nested_insertions_preserves_text_order_and_namespace_scope() {
+        let source = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">a<w:ins xmlns:x="urn:outer">b<w:moveTo><x:t>c</x:t><w:del>d</w:del><x:t xmlns:x="urn:inner">e</x:t></w:moveTo>f</w:ins><w:commentReference/>g</w:p>"#;
+        let output = scrub_docx_body_xml(source).unwrap();
+        let doc = xml::parse(&output, &XmlLimits::default(), XmlOptions::default()).unwrap();
+        assert_eq!(doc.root.all_text(), "abcefg");
+        let names = doc
+            .root
+            .elements()
+            .map(|elem| elem.name.ns.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, [Some("urn:outer"), Some("urn:inner")]);
+    }
+
+    #[test]
+    fn deep_scrub_only_parses_xml_headers_and_footers() {
+        let mut zip = ArchiveWriter::new();
+        let image = b"\x89PNG\r\n\x1a\n";
+        zip.write_stored("word/header_logo.png", image).unwrap();
+        zip.write_stored("word/header/", b"").unwrap();
+        zip.write_stored(
+            "word/Footer1.XML",
+            br#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:del><w:delText>Earlier</w:delText></w:del></w:ftr>"#,
+        )
+        .unwrap();
+        let clean = deep_scrub_docx(&zip.finish().unwrap(), true).unwrap();
+        let mut archive = Archive::open(&clean, ArchiveLimits::default()).unwrap();
+        assert_eq!(
+            archive.read("word/header_logo.png").unwrap().unwrap(),
+            image
+        );
+        let footer = archive.read("word/Footer1.XML").unwrap().unwrap();
+        assert!(!String::from_utf8(footer).unwrap().contains("Earlier"));
     }
 
     #[test]

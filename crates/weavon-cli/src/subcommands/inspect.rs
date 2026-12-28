@@ -1,6 +1,9 @@
 //! `weavon inspect`: the format, the extensions and the tree of a document
 //! (ADR 34 item 5).
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
@@ -8,15 +11,13 @@ use weavon::ast::walk::{Visitor, query};
 use weavon::ast::{Block, Inline, Pandoc};
 use weavon::locator::{BlockNo, Locator, Part};
 use weavon::parts::Pieces;
-use weavon::{
-    CompatMode, FormatId, Host as _, NativeHost, Result, SniffConfidence, shared::stringify,
-};
+use weavon::{CompatMode, FormatId, Host as _, NativeHost, SniffConfidence, shared::stringify};
 
 use super::args::{Arg, Args};
 use super::document::{LoadOptions, Loaded, load, native_context};
 use weavon::shared::block_kind_name as block_kind;
 
-const KNOWN: &str = "from extensions meta ast json help password-env";
+const KNOWN: MessageId = text_id!("from extensions meta ast json help password-env");
 
 /// The counts of the elements of a document.
 #[derive(Debug, Default)]
@@ -70,7 +71,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Option(name, value) => {
                 let target = weavon::ast::match_name! { name,
                     "-f" | "--from" => {
-                        load_options.from = Some(args.value(name, value)?);
+                        load_options.from = Some(args.text(name, value)?);
                         continue;
                     },
                     "--password-env" => {
@@ -89,20 +90,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 *target = true;
             }
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let mut context = native_context();
-    let requested = input
-        .as_deref()
-        .filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
+    let requested = input.filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
     let locator = requested
         .map(|s| {
             s.parse::<Locator>()
                 .map_err(|_| weavon::Error::address(s, None))
         })
         .transpose()?;
-    let source = locator.as_ref().map(Locator::path).or(input.as_deref());
+    let source = locator.as_ref().map(Locator::path).or(input);
     load_options.quiet = json;
     let mut loaded = load(source, &load_options, &mut context)?;
     let path = source.unwrap_or("-");
@@ -120,15 +119,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
             _ => {
                 let nearest = addressable.then(|| block_address(path, count)).flatten();
-                return Err(weavon::Error::address(
-                    &locator.to_string(),
-                    nearest.as_deref(),
-                ));
+                return Err(
+                    weavon::Error::address(&locator.to_string(), nearest.as_deref()).into(),
+                );
             }
         }
     }
     let start = input
-        .as_deref()
         .filter(|path| *path != "-")
         .and_then(|path| std::path::Path::new(path).parent())
         .map(|parent| parent.to_string_lossy().into_owned())
@@ -161,11 +158,11 @@ fn extension_names(loaded: &Loaded) -> Vec<&'static str> {
         .extensions
         .iter()
         .map(weavon::Extension::name)
-        .collect()
+        .collect_vec()
 }
 
 fn meta_keys(doc: &Pandoc) -> Vec<String> {
-    doc.meta.0.keys().map(ToString::to_string).collect()
+    doc.meta.0.keys().map(ToString::to_string).collect_vec()
 }
 
 fn counts(doc: &Pandoc) -> Counts {
@@ -177,7 +174,7 @@ fn counts(doc: &Pandoc) -> Counts {
 fn sniffed_text(loaded: &Loaded) -> String {
     match &loaded.sniffed {
         None => loaded.format.clone(),
-        Some(sniffed) => format!(
+        Some(sniffed) => say!(
             "{} (sniffed, {} confidence: {})",
             loaded.format,
             confidence(sniffed.confidence),
@@ -209,17 +206,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.summary {
         let counts = counts(&loaded.doc);
-        let _ = writeln!(
-            out,
-            "counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}",
-            counts.blocks,
-            counts.inlines,
-            counts.headings,
-            counts.tables,
-            counts.code_blocks,
-            counts.images,
-            counts.links
-        );
+        out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n", display: counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
         out.push_str("outline:\n");
         for (level, title) in headings(&loaded.doc) {
             let indent = "  ".repeat(usize::try_from(level).unwrap_or(1).max(1));
@@ -229,7 +216,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.ast {
         out.push_str("ast:\n");
-        let blocks: Vec<&Block> = loaded.doc.blocks.iter().collect();
+        let blocks: Vec<&Block> = loaded.doc.blocks.iter().collect_vec();
         block_tree(&blocks, 1, &mut out);
     }
     weavon::terminal_text(&out).into_owned()
@@ -369,23 +356,23 @@ fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
 /// Returns the blocks inside a block.
 fn children(block: &Block) -> Vec<&Block> {
     match block {
-        Block::BlockQuote(blocks) => blocks.iter().collect(),
+        Block::BlockQuote(blocks) => blocks.iter().collect_vec(),
         Block::Div(b) => {
             let (_, blocks) = &**b;
-            blocks.iter().collect()
+            blocks.iter().collect_vec()
         }
-        Block::BulletList(items) => items.iter().flatten().collect(),
+        Block::BulletList(items) => items.iter().flatten().collect_vec(),
         Block::OrderedList(b) => {
             let (_, items) = &**b;
-            items.iter().flatten().collect()
+            items.iter().flatten().collect_vec()
         }
         Block::DefinitionList(items) => items
             .iter()
             .flat_map(|(_, definitions)| definitions.iter().flatten())
-            .collect(),
+            .collect_vec(),
         Block::Figure(b) => {
             let (_, _, blocks) = &**b;
-            blocks.iter().collect()
+            blocks.iter().collect_vec()
         }
         _ => Vec::new(),
     }

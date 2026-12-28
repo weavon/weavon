@@ -1,7 +1,7 @@
 //! The native subcommands (ADR 34 items 5 to 9).
 //!
 //! Only native mode dispatches them. In compat mode, a word such as `lint`
-//! is an input file name, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! is an input file name, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 mod args;
 mod assets;
@@ -12,16 +12,21 @@ mod chunk;
 mod completions;
 mod diff;
 mod doctor;
-mod document;
+pub(crate) mod document;
+mod docx_parts;
 #[cfg(feature = "office-edit")]
 mod edit;
 #[cfg(not(feature = "office-edit"))]
 mod edit {
     pub(super) const SUMMARY: &str = "Edit Office files in office-edit builds";
-    pub(super) const USAGE: &str = "Usage: weavon edit OPERATION FILE [--FIELD VALUE]...\nBuild with the office-edit feature to edit DOCX, XLSX and PPTX files.\n";
+    pub(super) fn usage_text() -> &'static str {
+        cold!(
+            "Usage: weavon edit OPERATION FILE [--FIELD VALUE]...\nBuild with the office-edit feature to edit DOCX, XLSX and PPTX files.\n"
+        )
+    }
 
-    pub(super) fn run(_: &[String]) -> weavon::Result<i32> {
-        Err(weavon::Error::Option(USAGE.into()))
+    pub(super) fn run(_: &[String]) -> crate::Result<i32> {
+        Err(crate::opt_err(usage_text()))
     }
 }
 pub(crate) mod extract;
@@ -45,9 +50,8 @@ mod setup;
 mod trust;
 mod watch;
 
+use crate::Result;
 use std::borrow::Cow;
-
-use weavon::Result;
 
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,11 +88,11 @@ pub enum Subcommand {
     Extract,
     /// `weavon redact`: deterministic PII, secret and metadata redaction.
     Redact,
-    /// `weavon git-setup`: configure Git textconv diffs for binary documents.
+    /// `weavon git-setup`: configure Git diffs and merges of documents.
     GitSetup,
     /// `weavon merge`: data-driven batch document generation and mail merge.
     Merge,
-    /// `weavon audit`: the conversion loss and fidelity report.
+    /// `weavon audit`: the report of content lost during conversion.
     Audit,
     /// `weavon check`: the lint, audit, font, PDF and injection checks.
     Check,
@@ -234,21 +238,34 @@ impl Subcommand {
             Subcommand::Audit => ct::get(ct::USAGE_AUDIT),
             Subcommand::Check => ct::local(ct::LOCAL_USAGE_CHECK),
             Subcommand::Trust => ct::local(ct::LOCAL_USAGE_TRUST),
-            Subcommand::Pdf => pdf::USAGE,
+            Subcommand::Pdf => pdf::usage_text(),
             Subcommand::Index => index::usage(index::Job::Index),
             Subcommand::Grep => index::usage(index::Job::Grep),
             Subcommand::Read => index::usage(index::Job::Read),
-            Subcommand::Edit => edit::USAGE,
+            Subcommand::Edit => edit::usage_text(),
         };
-        match index::options(self) {
+        let place = match self {
+            Subcommand::Setup => "\nOptions:",
+            _ => "  -h, --help",
+        };
+        match self.more_options() {
             "" => text.into(),
             more => text
-                .replacen(
-                    "  -h, --help",
-                    &weavon_data::concat2(more, "  -h, --help"),
-                    1,
-                )
+                .replacen(place, &weavon_data::concat2(more, place), 1)
                 .into(),
+        }
+    }
+
+    /// Returns the help lines of the options that a subcommand keeps next to
+    /// its code.
+    fn more_options(self) -> &'static str {
+        match self {
+            Subcommand::Check => check::option_lines(),
+            Subcommand::Diff => diff::option_lines(),
+            Subcommand::Lint => lint::option_lines(),
+            Subcommand::GitSetup => git_setup::option_lines(),
+            Subcommand::Setup => git_setup::setup_command(),
+            _ => index::options(self),
         }
     }
 }
@@ -260,8 +277,16 @@ impl Subcommand {
 ///
 /// A bad option gives [`weavon::Error::Option`]. A read, conversion or
 /// write error stops the subcommand.
-pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
-    run_with_mode(command, arguments, crate::JsonMode::Off)
+pub fn run(command: Subcommand, arguments: &[String]) -> weavon::Result<i32> {
+    Ok(run_with_mode(command, arguments, crate::JsonMode::Off)?)
+}
+
+fn excerpt(text: &str) -> String {
+    let text = crate::terminal::line_text(text);
+    match text.char_indices().nth(60) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text,
+    }
 }
 
 /// Returns whether `-h` or `--help` comes before `--`.
@@ -277,6 +302,13 @@ pub(crate) fn run_with_mode(
     arguments: &[String],
     json: crate::JsonMode,
 ) -> Result<i32> {
+    if command == Subcommand::Setup
+        && let Some(("git", rest)) = arguments
+            .split_first()
+            .map(|(word, rest)| (word.as_str(), rest))
+    {
+        return run_with_mode(Subcommand::GitSetup, rest, json);
+    }
     let job = index::option_job(command, arguments);
     if asks_help(arguments) {
         if json == crate::JsonMode::Output {
@@ -308,7 +340,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
         Subcommand::Extract => extract::run(arguments, json),
-        Subcommand::Redact => redact::run(arguments),
+        Subcommand::Redact => redact::run(arguments, json),
         Subcommand::GitSetup => git_setup::run(arguments),
         Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),

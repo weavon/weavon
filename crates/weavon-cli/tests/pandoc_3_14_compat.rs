@@ -1,4 +1,4 @@
-//! Integration tests for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility features.
+//! Integration tests for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility features.
 
 #![allow(
     clippy::expect_used,
@@ -83,7 +83,7 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
     let native_ver = run_stdin(&work, &["--version"], "", |_| {});
     assert_eq!(native_ver.code, 0, "{}", native_ver.stderr);
     assert!(
-        native_ver.stdout.contains("(compatible with Pandoc 3.14)"),
+        native_ver.stdout.contains("(compatible with Pandoc 3.15)"),
         "{}",
         native_ver.stdout
     );
@@ -93,7 +93,7 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
     assert!(
         compat_pandoc
             .stdout
-            .contains("(compatible with Pandoc 3.14)"),
+            .contains("(compatible with Pandoc 3.15)"),
         "{}",
         compat_pandoc.stdout
     );
@@ -105,13 +105,13 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
             cmd.arg0("pandoc");
         });
         assert_eq!(as_pandoc_argv0.code, 0, "{}", as_pandoc_argv0.stderr);
-        assert_eq!(as_pandoc_argv0.stdout.lines().next(), Some("pandoc 3.14"));
+        assert_eq!(as_pandoc_argv0.stdout.lines().next(), Some("pandoc 3.15"));
     }
 
     let compat_314 = run_stdin(&work, &["--compat=pandoc-3.14", "--version"], "", |_| {});
     assert_eq!(compat_314.code, 0, "{}", compat_314.stderr);
     assert!(
-        compat_314.stdout.contains("(compatible with Pandoc 3.14)"),
+        compat_314.stdout.contains("(compatible with Pandoc 3.15)"),
         "{}",
         compat_314.stdout
     );
@@ -119,7 +119,7 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
     let compat_313 = run_stdin(&work, &["--compat=pandoc-3.13", "--version"], "", |_| {});
     assert_eq!(compat_313.code, 0, "{}", compat_313.stderr);
     assert!(
-        compat_313.stdout.contains("(compatible with Pandoc 3.14)"),
+        compat_313.stdout.contains("(compatible with Pandoc 3.15)"),
         "{}",
         compat_313.stdout
     );
@@ -542,7 +542,7 @@ Hello\pandocfootnotemark{1} world.
 fn eol_native_applies_to_streamed_json_and_json_passthrough_stdout_and_file() {
     let work = Work::new("eol-native-json");
     let native_eol: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
-    let canonical = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"hello"}]}]}"#;
+    let canonical = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"hello"}]}]}"#;
 
     // 1. Streamed JSON (-f markdown -t json) to stdout and to a file.
     for (extra, expected_eol) in [
@@ -748,6 +748,10 @@ fn an_rst_body_in_a_template_ends_as_its_last_part_ends() {
         (
             "img ![i](a.png)\n",
             "A[img |i|\n\n.. |i| image:: a.png\n]\n",
+        ),
+        (
+            "img ![i](a.png){width=10%}\n",
+            "A[img |i|\n\n.. |i| image:: a.png\n   :width: 10.0%]\n",
         ),
         (
             "n[^1] and [x](http://a.b)\n\n[^1]: one\n",
@@ -983,4 +987,145 @@ fn rst_blocks_join_with_a_blank_line_when_one_of_them_has_one() {
         assert_eq!(run.code, 0, "{input}: {}", run.stderr);
         assert_eq!(run.stdout, eol::native(expected), "{input}");
     }
+}
+
+#[test]
+fn compat_markdown_github_deprecation_matches_pandoc_on_missing_and_present_inputs() {
+    let work = Work::new("markdown-github-deprecation");
+    let warning = "[WARNING] Deprecated: markdown_github. Use gfm instead.\n";
+
+    let missing = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "missing.markdown_github",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(missing.code, 1, "{}", missing.stderr);
+    assert!(
+        missing.stderr.starts_with(warning),
+        "expected deprecation warning before missing-file error: {:?}",
+        missing.stderr
+    );
+    assert!(
+        missing.stderr.contains("missing.markdown_github"),
+        "{}",
+        missing.stderr
+    );
+
+    let both = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "markdown_github",
+            "missing.markdown_github",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(both.code, 1, "{}", both.stderr);
+    assert_eq!(both.stderr.matches(warning).count(), 1, "{}", both.stderr);
+
+    let ordered = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "asciidoctor",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(ordered.code, 1, "{}", ordered.stderr);
+    let asciidoctor = "[WARNING] Deprecated: asciidoctor. use asciidoc instead\n";
+    let expected_prefix = format!("{asciidoctor}{warning}");
+    assert!(
+        ordered.stderr.starts_with(&expected_prefix),
+        "expected writer warning then reader warning: {:?}",
+        ordered.stderr
+    );
+
+    let quiet = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "html",
+            "--quiet",
+            "missing.markdown_github",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(quiet.code, 1, "{}", quiet.stderr);
+    assert!(!quiet.stderr.contains("[WARNING]"), "{}", quiet.stderr);
+
+    let present = run_stdin(
+        &work,
+        &["--compat=pandoc", "-f", "markdown_github", "-t", "html"],
+        "hi\n",
+        |_| {},
+    );
+    assert_eq!(present.code, 0, "{}", present.stderr);
+    assert_eq!(present.stdout, eol::native("<p>hi</p>\n"));
+    assert_eq!(present.stderr, warning);
+
+    let missing_abbrev = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "--abbreviations",
+            "missing.txt",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(missing_abbrev.code, 1, "{}", missing_abbrev.stderr);
+    assert!(
+        missing_abbrev.stderr.starts_with(warning),
+        "expected deprecation warning before missing abbreviations error: {:?}",
+        missing_abbrev.stderr
+    );
+    assert!(
+        missing_abbrev.stderr.contains("missing.txt"),
+        "{}",
+        missing_abbrev.stderr
+    );
+
+    let ordered_abbrev = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "asciidoctor",
+            "--abbreviations",
+            "missing.txt",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(ordered_abbrev.code, 1, "{}", ordered_abbrev.stderr);
+    assert!(
+        ordered_abbrev.stderr.starts_with(&expected_prefix),
+        "expected writer warning then reader warning before abbreviations error: {:?}",
+        ordered_abbrev.stderr
+    );
 }

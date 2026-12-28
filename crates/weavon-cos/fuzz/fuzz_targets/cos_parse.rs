@@ -3,7 +3,7 @@
 use libfuzzer_sys::fuzz_target;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosLimits, Indirect, ObjRef, OptimizeOptions, list_form_fields, optimize_pdf,
+    CosDoc, CosLimits, Indirect, ObjRef, OptimizeOptions, ParsePolicy, list_form_fields, optimize_pdf,
     parse_object, repair_document, write_object,
 };
 
@@ -11,6 +11,7 @@ const MAX_INPUT: usize = 256 << 10;
 
 fn fuzz_limits() -> CosLimits {
     CosLimits {
+        policy: ParsePolicy::Strict,
         max_depth: 32,
         max_entries: 4_096,
         max_string_len: 64 << 10,

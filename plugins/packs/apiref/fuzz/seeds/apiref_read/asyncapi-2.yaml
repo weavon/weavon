@@ -1,0 +1,53 @@
+asyncapi: 2.6.0
+info:
+  title: Sensor events
+  version: 0.3.0
+  description: Events of the sensors in a building.
+servers:
+  production:
+    url: mqtt.building.example:8883
+    protocol: mqtt
+    description: The broker of the building.
+    security:
+      - password: []
+channels:
+  sensor/{room}/temperature:
+    description: The temperature of one room.
+    parameters:
+      room:
+        description: The number of the room.
+        schema: {type: string}
+    subscribe:
+      operationId: onTemperature
+      summary: Receive the temperature
+      message:
+        $ref: '#/components/messages/Temperature'
+    publish:
+      summary: Send a target
+      message:
+        oneOf:
+          - $ref: '#/components/messages/Temperature'
+          - name: Off
+            payload: {type: string, enum: [off]}
+components:
+  securitySchemes:
+    password: {type: userPassword}
+  messages:
+    Temperature:
+      name: Temperature
+      title: Temperature of a room
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          sent: {type: string, format: date-time}
+      payload: {$ref: '#/components/schemas/Reading'}
+      examples:
+        - name: warm
+          payload: {value: 21.5}
+  schemas:
+    Reading:
+      type: object
+      required: [value]
+      properties:
+        value: {type: number, description: The temperature in degrees Celsius.}

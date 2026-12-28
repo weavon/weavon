@@ -1,0 +1,14 @@
+% CJKutf8.sty: the package CJK with UTF-8 text, for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The file follows the public manual of the package CJK and has no text of the
+% package CJKutf8.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{CJKutf8}[2026/12/22 Weavon replacement for CJKutf8]
+\DeclareOption*{\PassOptionsToPackage\CurrentOption{CJK}}
+\ProcessOptions\relax
+\RequirePackage{CJK}
+\endinput

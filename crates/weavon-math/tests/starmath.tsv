@@ -1,4 +1,4 @@
-# Oracle: pandoc 3.14
+# Oracle: pandoc 3.15
 I	x	x
 I	x+y	x + y
 I	x-y	x - y
@@ -19,7 +19,7 @@ I	\prod_{i} x_i	∏_i x_i
 I	\int_0^1 f(x)\,dx	int_0^1 f(x) dx
 I	\iint f	∬f
 I	\oint f	∮f
-I	\lim_{x\to 0} f	func lim_{x toward 0} f
+I	\lim_{x\to 0} f	func &quot;lim&quot;_{x toward 0} f
 I	\alpha+\beta	%ialpha + %ibeta
 I	\Gamma	%GAMMA
 I	\infty	infinity
@@ -50,7 +50,7 @@ I	\langle x\rangle	⟨x⟩
 I	(a)	(a)
 I	[a]	[a]
 I	\{a\}	left lbrace a right rbrace
-I	\mathbf{x}	bold nitalic x
+I	\mathbf{x}	bold nitalic {nitalic x}
 I	\mathit{x}	ital x
 I	\mathrm{d}	nitalic d
 I	\mathcal{L}	nitalic ℒ
@@ -86,9 +86,9 @@ I	f(x)=x^2	f(x) = x^2
 I	e^{i\pi}+1=0	e^{i%ipi} + 1 = 0
 I	x \quad y	x ~ y
 I	x\,y	x y
-I	\{	{
-I	\#	#
-I	a\_b	a_b
+I	\{	&quot;{&quot;
+I	\#	&quot;#&quot;
+I	a\_b	a&quot;_&quot;b
 I	\$	$
 I	\mathrm{H_2O}	nitalic{H_2 O}
 I	\color{red}x	x
@@ -99,7 +99,7 @@ I	\overset{a}{=}	\overset{a}{=}
 I	\underset{a}{=}	=_a
 I	\lfloor x\rfloor	⌊x⌋
 I	\lceil x\rceil	⌈x⌉
-I	\|x\|	left ldline x right rdline
+I	\|x\|	‖ x‖
 I	\mid	∣
 I	a\mid b	a∣b
 I	\circ	{} circ {}
@@ -124,7 +124,7 @@ I	\succ	{} ≻ {}
 I	\subseteq	{} subseteq {}
 I	\supseteq	{} supseteq {}
 I	\notin	{} notin {}
-I	\setminus	\
+I	\setminus	∖
 I	\oplus	⊕
 I	\otimes	⊗
 I	\odot	⊙
@@ -144,7 +144,7 @@ I	\mathsf{x}	font sans nitalic x
 I	\mathtt{x}	font fixed nitalic x
 I	\mathfrak{g}	nitalic 𝔤
 I	\textbf{x}	bold {&quot;x&quot;}
-I	\textit{x}	ital x
+I	\textit{x}	ital {&quot;x&quot;}
 I	ab	ab
 I	abc	abc
 I	2x	2x
@@ -208,7 +208,7 @@ D	\langle x\rangle	⟨x⟩
 D	(a)	(a)
 D	[a]	[a]
 D	\{a\}	left lbrace a right rbrace
-D	\mathbf{x}	bold nitalic x
+D	\mathbf{x}	bold nitalic {nitalic x}
 D	\mathit{x}	ital x
 D	\mathrm{d}	nitalic d
 D	\mathcal{L}	nitalic ℒ
@@ -244,9 +244,9 @@ D	f(x)=x^2	f(x) = x^2
 D	e^{i\pi}+1=0	e^{i%ipi} + 1 = 0
 D	x \quad y	x ~ y
 D	x\,y	x y
-D	\{	{
-D	\#	#
-D	a\_b	a_b
+D	\{	&quot;{&quot;
+D	\#	&quot;#&quot;
+D	a\_b	a&quot;_&quot;b
 D	\$	$
 D	\mathrm{H_2O}	nitalic{H_2 O}
 D	\color{red}x	x
@@ -257,7 +257,7 @@ D	\overset{a}{=}	\overset{a}{=}
 D	\underset{a}{=}	=_a
 D	\lfloor x\rfloor	⌊x⌋
 D	\lceil x\rceil	⌈x⌉
-D	\|x\|	left ldline x right rdline
+D	\|x\|	‖ x‖
 D	\mid	∣
 D	a\mid b	a∣b
 D	\circ	{} circ {}
@@ -282,7 +282,7 @@ D	\succ	{} ≻ {}
 D	\subseteq	{} subseteq {}
 D	\supseteq	{} supseteq {}
 D	\notin	{} notin {}
-D	\setminus	\
+D	\setminus	∖
 D	\oplus	⊕
 D	\otimes	⊗
 D	\odot	⊙
@@ -302,7 +302,7 @@ D	\mathsf{x}	font sans nitalic x
 D	\mathtt{x}	font fixed nitalic x
 D	\mathfrak{g}	nitalic 𝔤
 D	\textbf{x}	bold {&quot;x&quot;}
-D	\textit{x}	ital x
+D	\textit{x}	ital {&quot;x&quot;}
 D	ab	ab
 D	abc	abc
 D	2x	2x
@@ -355,8 +355,8 @@ I	f^{(n)}	f^{(n)}
 D	f^{(n)}	f^{(n)}
 I	|g|^{2} + e	{left lline g right rline}^2 + e
 D	|g|^{2} + e	{left lline g right rline}^2 + e
-I	\|v\|_2	{left ldline v right rdline}_2
-D	\|v\|_2	{left ldline v right rdline}_2
+I	\|v\|_2	‖ v‖_2
+D	\|v\|_2	‖ v‖_2
 I	|x|	left lline x right rline
 D	|x|	left lline x right rline
 I	\mathds{1}	nitalic 𝟙
@@ -379,9 +379,9 @@ I	\iint_D f	∬_D f
 D	\iint_D f	∬_D f
 I	\oint_C F \cdot dr	∮_C F cdot dr
 D	\oint_C F \cdot dr	∮_C F cdot dr
-I	\lim_{x \to 0} \frac{\sin x}{x} = 1	func lim_{x toward 0}size*0.7 {{sin x} over x} = 1
+I	\lim_{x \to 0} \frac{\sin x}{x} = 1	func &quot;lim&quot;_{x toward 0}size*0.7 {{sin x} over x} = 1
 D	\lim_{x \to 0} \frac{\sin x}{x} = 1	lim from x toward 0 {{sin x} over x} = 1
-I	\limsup_{n\to\infty} a_n	func limsup_{n toward infinity} a_n
+I	\limsup_{n\to\infty} a_n	func &quot;limsup&quot;_{n toward infinity} a_n
 D	\limsup_{n\to\infty} a_n	limsup from n toward infinity a_n
 I	\max_{i} x_i	func max_i x_i
 D	\max_{i} x_i	{func max} csub {i} x_i
@@ -411,8 +411,8 @@ I	\text{if } x	&quot;if &quot;x
 D	\text{if } x	&quot;if &quot;x
 I	\mathrm{d}x	nitalic d x
 D	\mathrm{d}x	nitalic d x
-I	\mathbf{v}	bold nitalic v
-D	\mathbf{v}	bold nitalic v
+I	\mathbf{v}	bold nitalic {nitalic v}
+D	\mathbf{v}	bold nitalic {nitalic v}
 I	\mathit{diff}	ital {diff}
 D	\mathit{diff}	ital {diff}
 I	\mathsf{A}	font sans nitalic A
@@ -487,8 +487,8 @@ I	a \mod b	a{ func mod b}
 D	a \mod b	a{ func mod b}
 I	\{ x \in \mathbb{N} \mid x > 0 \}	left lbrace x in nitalic ℕ∣x &gt; 0 right rbrace
 D	\{ x \in \mathbb{N} \mid x > 0 \}	left lbrace x in nitalic ℕ∣x &gt; 0 right rbrace
-I	A \cup B \cap C \setminus D	A union B intersection C\D
-D	A \cup B \cap C \setminus D	A union B intersection C\D
+I	A \cup B \cap C \setminus D	A union B intersection C∖D
+D	A \cup B \cap C \setminus D	A union B intersection C∖D
 I	\bigcup_{i} A_i	⋃_i A_i
 D	\bigcup_{i} A_i	oper ∪ from i A_i
 I	\bigcap_j B_j	⋂_j B_j
@@ -515,8 +515,8 @@ I	a	a
 D	a	a
 I	b	b
 D	b	b
-I	a < b > c \& d	a &lt; b &gt; c&amp;d
-D	a < b > c \& d	a &lt; b &gt; c&amp;d
+I	a < b > c \& d	a &lt; b &gt; c&quot;&amp;&quot;d
+D	a < b > c \& d	a &lt; b &gt; c&quot;&amp;&quot;d
 I	x<y	x &lt; y
 D	x<y	x &lt; y
 I	\mathrm{CO_2}	nitalic{CO_2}
@@ -525,14 +525,14 @@ I	\left( x	left ( x right none
 D	\left( x	left ( x right none
 I	|g|^2	{left lline g right rline}^2
 D	|g|^2	{left lline g right rline}^2
-I	\|v\|	left ldline v right rdline
-D	\|v\|	left ldline v right rdline
+I	\|v\|	‖ v‖
+D	\|v\|	‖ v‖
 I	\mathds{1}_A	{nitalic 𝟙}_A
 D	\mathds{1}_A	{nitalic 𝟙}_A
 I	\mathbb{R}_A	{nitalic ℝ}_A
 D	\mathbb{R}_A	{nitalic ℝ}_A
-I	\mathbf{x}_A	{bold nitalic x}_A
-D	\mathbf{x}_A	{bold nitalic x}_A
+I	\mathbf{x}_A	{bold nitalic {nitalic x}}_A
+D	\mathbf{x}_A	{bold nitalic {nitalic x}}_A
 I	\varrho	%ivarrho
 D	\varrho	%ivarrho
 I	\varsigma	%ivarsigma
@@ -599,9 +599,9 @@ I	\left( x \right)_{0}	{left ( x right )}_0
 D	\left( x \right)_{0}	{left ( x right )}_0
 I	\left( x \right)^2	{left ( x right )}^2
 D	\left( x \right)^2	{left ( x right )}^2
-I	\lim_{x \to 0} f	func lim_{x toward 0} f
+I	\lim_{x \to 0} f	func &quot;lim&quot;_{x toward 0} f
 D	\lim_{x \to 0} f	lim from x toward 0 f
-I	D \lim_{x \to 0} f	D func lim_{x toward 0} f
+I	D \lim_{x \to 0} f	D func &quot;lim&quot;_{x toward 0} f
 D	D \lim_{x \to 0} f	D lim from x toward 0 f
 I	\frac{a}{b} x	size*0.7 {a over b}x
 D	\frac{a}{b} x	{a over b}x
@@ -933,30 +933,30 @@ I	', a	&#39;, a
 D	', a	&#39;, a
 I	')	&#39;)
 D	')	&#39;)
-I	a \{ b	a{b
-D	a \{ b	a{b
-I	\{ a	{a
-D	\{ a	{a
-I	a \{	a{
-D	a \{	a{
-I	(\{)	({)
-D	(\{)	({)
-I	\{, a	{, a
-D	\{, a	{, a
-I	\{)	{)
-D	\{)	{)
-I	a \} b	a} b
-D	a \} b	a} b
-I	\} a	} a
-D	\} a	} a
-I	a \}	a}
-D	a \}	a}
-I	(\})	(})
-D	(\})	(})
-I	\}, a	}, a
-D	\}, a	}, a
-I	\})	})
-D	\})	})
+I	a \{ b	a&quot;{&quot;b
+D	a \{ b	a&quot;{&quot;b
+I	\{ a	&quot;{&quot;a
+D	\{ a	&quot;{&quot;a
+I	a \{	a&quot;{&quot;
+D	a \{	a&quot;{&quot;
+I	(\{)	(&quot;{&quot;)
+D	(\{)	(&quot;{&quot;)
+I	\{, a	&quot;{&quot;, a
+D	\{, a	&quot;{&quot;, a
+I	\{)	&quot;{&quot;)
+D	\{)	&quot;{&quot;)
+I	a \} b	a&quot;}&quot; b
+D	a \} b	a&quot;}&quot; b
+I	\} a	&quot;}&quot; a
+D	\} a	&quot;}&quot; a
+I	a \}	a&quot;}&quot;
+D	a \}	a&quot;}&quot;
+I	(\})	(&quot;}&quot;)
+D	(\})	(&quot;}&quot;)
+I	\}, a	&quot;}&quot;, a
+D	\}, a	&quot;}&quot;, a
+I	\})	&quot;}&quot;)
+D	\})	&quot;}&quot;)
 I	a [ b	a[b
 D	a [ b	a[b
 I	[ a	[a
@@ -1089,27 +1089,27 @@ I	\frac{a}{b} \sum	size*0.7 {a over b}sum
 D	\frac{a}{b} \sum	{a over b}sum
 I	\sum^2	sum^2
 D	\sum^2	sum to 2
-I	\lim_1 y	func lim_1 y
+I	\lim_1 y	func &quot;lim&quot;_1 y
 D	\lim_1 y	lim from 1 y
-I	\lim_1 (	func lim_1(
+I	\lim_1 (	func &quot;lim&quot;_1(
 D	\lim_1 (	lim from 1 (
-I	\lim_1 \frac{a}{b}	func lim_1size*0.7 {a over b}
+I	\lim_1 \frac{a}{b}	func &quot;lim&quot;_1size*0.7 {a over b}
 D	\lim_1 \frac{a}{b}	lim from 1 {a over b}
-I	\lim_1 \alpha	func lim_1 %ialpha
+I	\lim_1 \alpha	func &quot;lim&quot;_1 %ialpha
 D	\lim_1 \alpha	lim from 1 %ialpha
-I	\lim_1 +	func lim_1 +{}
+I	\lim_1 +	func &quot;lim&quot;_1 +{}
 D	\lim_1 +	lim from 1 +{}
-I	\lim_1 ,	func lim_1,
+I	\lim_1 ,	func &quot;lim&quot;_1,
 D	\lim_1 ,	lim from 1 ,
-I	\lim_1 )	func lim_1)
+I	\lim_1 )	func &quot;lim&quot;_1)
 D	\lim_1 )	lim from 1 )
-I	\lim_1 \sqrt{2}	func lim_1 sqrt {2}
+I	\lim_1 \sqrt{2}	func &quot;lim&quot;_1 sqrt {2}
 D	\lim_1 \sqrt{2}	lim from 1 sqrt {2}
-I	\lim \frac{a}{b}	func limsize*0.7 {a over b}
-D	\lim \frac{a}{b}	func lim{a over b}
-I	\frac{a}{b} \lim	size*0.7 {a over b}func lim
-D	\frac{a}{b} \lim	{a over b}func lim
-I	\lim^2	func lim^2
+I	\lim \frac{a}{b}	func &quot;lim&quot;size*0.7 {a over b}
+D	\lim \frac{a}{b}	func &quot;lim&quot;{a over b}
+I	\frac{a}{b} \lim	size*0.7 {a over b}func &quot;lim&quot;
+D	\frac{a}{b} \lim	{a over b}func &quot;lim&quot;
+I	\lim^2	func &quot;lim&quot;^2
 D	\lim^2	lim to 2
 I	\sin_1 y	sin_1 y
 D	\sin_1 y	sin_1 y
@@ -1177,28 +1177,28 @@ I	\frac{a}{b} \left(x\right)	size*0.7 {a over b}left ( x right )
 D	\frac{a}{b} \left(x\right)	{a over b}left ( x right )
 I	\left(x\right)^2	{left ( x right )}^2
 D	\left(x\right)^2	{left ( x right )}^2
-I	\mathbf{x}_1 y	{bold nitalic x}_1 y
-D	\mathbf{x}_1 y	{bold nitalic x}_1 y
-I	\mathbf{x}_1 (	{bold nitalic x}_1(
-D	\mathbf{x}_1 (	{bold nitalic x}_1(
-I	\mathbf{x}_1 \frac{a}{b}	{bold nitalic x}_1size*0.7 {a over b}
-D	\mathbf{x}_1 \frac{a}{b}	{bold nitalic x}_1{a over b}
-I	\mathbf{x}_1 \alpha	{bold nitalic x}_1 %ialpha
-D	\mathbf{x}_1 \alpha	{bold nitalic x}_1 %ialpha
-I	\mathbf{x}_1 +	{bold nitalic x}_1 +{}
-D	\mathbf{x}_1 +	{bold nitalic x}_1 +{}
-I	\mathbf{x}_1 ,	{bold nitalic x}_1,
-D	\mathbf{x}_1 ,	{bold nitalic x}_1,
-I	\mathbf{x}_1 )	{bold nitalic x}_1)
-D	\mathbf{x}_1 )	{bold nitalic x}_1)
-I	\mathbf{x}_1 \sqrt{2}	{bold nitalic x}_1 sqrt {2}
-D	\mathbf{x}_1 \sqrt{2}	{bold nitalic x}_1 sqrt {2}
-I	\mathbf{x} \frac{a}{b}	bold nitalic xsize*0.7 {a over b}
-D	\mathbf{x} \frac{a}{b}	bold nitalic x{a over b}
-I	\frac{a}{b} \mathbf{x}	size*0.7 {a over b}bold nitalic x
-D	\frac{a}{b} \mathbf{x}	{a over b}bold nitalic x
-I	\mathbf{x}^2	{bold nitalic x}^2
-D	\mathbf{x}^2	{bold nitalic x}^2
+I	\mathbf{x}_1 y	{bold nitalic {nitalic x}}_1 y
+D	\mathbf{x}_1 y	{bold nitalic {nitalic x}}_1 y
+I	\mathbf{x}_1 (	{bold nitalic {nitalic x}}_1(
+D	\mathbf{x}_1 (	{bold nitalic {nitalic x}}_1(
+I	\mathbf{x}_1 \frac{a}{b}	{bold nitalic {nitalic x}}_1size*0.7 {a over b}
+D	\mathbf{x}_1 \frac{a}{b}	{bold nitalic {nitalic x}}_1{a over b}
+I	\mathbf{x}_1 \alpha	{bold nitalic {nitalic x}}_1 %ialpha
+D	\mathbf{x}_1 \alpha	{bold nitalic {nitalic x}}_1 %ialpha
+I	\mathbf{x}_1 +	{bold nitalic {nitalic x}}_1 +{}
+D	\mathbf{x}_1 +	{bold nitalic {nitalic x}}_1 +{}
+I	\mathbf{x}_1 ,	{bold nitalic {nitalic x}}_1,
+D	\mathbf{x}_1 ,	{bold nitalic {nitalic x}}_1,
+I	\mathbf{x}_1 )	{bold nitalic {nitalic x}}_1)
+D	\mathbf{x}_1 )	{bold nitalic {nitalic x}}_1)
+I	\mathbf{x}_1 \sqrt{2}	{bold nitalic {nitalic x}}_1 sqrt {2}
+D	\mathbf{x}_1 \sqrt{2}	{bold nitalic {nitalic x}}_1 sqrt {2}
+I	\mathbf{x} \frac{a}{b}	bold nitalic {nitalic x}size*0.7 {a over b}
+D	\mathbf{x} \frac{a}{b}	bold nitalic {nitalic x}{a over b}
+I	\frac{a}{b} \mathbf{x}	size*0.7 {a over b}bold nitalic {nitalic x}
+D	\frac{a}{b} \mathbf{x}	{a over b}bold nitalic {nitalic x}
+I	\mathbf{x}^2	{bold nitalic {nitalic x}}^2
+D	\mathbf{x}^2	{bold nitalic {nitalic x}}^2
 I	2_1 y	2_1 y
 D	2_1 y	2_1 y
 I	2_1 (	2_1(
@@ -1287,28 +1287,28 @@ I	\frac{a}{b} (x)	size*0.7 {a over b}(x)
 D	\frac{a}{b} (x)	{a over b}(x)
 I	(x)^2	(x)^2
 D	(x)^2	(x)^2
-I	\{x\}_1 y	{x}_1 y
-D	\{x\}_1 y	{x}_1 y
-I	\{x\}_1 (	{x}_1(
-D	\{x\}_1 (	{x}_1(
-I	\{x\}_1 \frac{a}{b}	{x}_1size*0.7 {a over b}
-D	\{x\}_1 \frac{a}{b}	{x}_1{a over b}
-I	\{x\}_1 \alpha	{x}_1 %ialpha
-D	\{x\}_1 \alpha	{x}_1 %ialpha
-I	\{x\}_1 +	{x}_1 +{}
-D	\{x\}_1 +	{x}_1 +{}
-I	\{x\}_1 ,	{x}_1,
-D	\{x\}_1 ,	{x}_1,
-I	\{x\}_1 )	{x}_1)
-D	\{x\}_1 )	{x}_1)
-I	\{x\}_1 \sqrt{2}	{x}_1 sqrt {2}
-D	\{x\}_1 \sqrt{2}	{x}_1 sqrt {2}
+I	\{x\}_1 y	&quot;{&quot;x&quot;}&quot;_1 y
+D	\{x\}_1 y	&quot;{&quot;x&quot;}&quot;_1 y
+I	\{x\}_1 (	&quot;{&quot;x&quot;}&quot;_1(
+D	\{x\}_1 (	&quot;{&quot;x&quot;}&quot;_1(
+I	\{x\}_1 \frac{a}{b}	&quot;{&quot;x&quot;}&quot;_1size*0.7 {a over b}
+D	\{x\}_1 \frac{a}{b}	&quot;{&quot;x&quot;}&quot;_1{a over b}
+I	\{x\}_1 \alpha	&quot;{&quot;x&quot;}&quot;_1 %ialpha
+D	\{x\}_1 \alpha	&quot;{&quot;x&quot;}&quot;_1 %ialpha
+I	\{x\}_1 +	&quot;{&quot;x&quot;}&quot;_1 +{}
+D	\{x\}_1 +	&quot;{&quot;x&quot;}&quot;_1 +{}
+I	\{x\}_1 ,	&quot;{&quot;x&quot;}&quot;_1,
+D	\{x\}_1 ,	&quot;{&quot;x&quot;}&quot;_1,
+I	\{x\}_1 )	&quot;{&quot;x&quot;}&quot;_1)
+D	\{x\}_1 )	&quot;{&quot;x&quot;}&quot;_1)
+I	\{x\}_1 \sqrt{2}	&quot;{&quot;x&quot;}&quot;_1 sqrt {2}
+D	\{x\}_1 \sqrt{2}	&quot;{&quot;x&quot;}&quot;_1 sqrt {2}
 I	\{x\} \frac{a}{b}	left lbrace x right rbracesize*0.7 {a over b}
 D	\{x\} \frac{a}{b}	left lbrace x right rbrace{a over b}
 I	\frac{a}{b} \{x\}	size*0.7 {a over b}left lbrace x right rbrace
 D	\frac{a}{b} \{x\}	{a over b}left lbrace x right rbrace
-I	\{x\}^2	{x}^2
-D	\{x\}^2	{x}^2
+I	\{x\}^2	&quot;{&quot;x&quot;}&quot;^2
+D	\{x\}^2	&quot;{&quot;x&quot;}&quot;^2
 I	\approx_1 y	approx_1 y
 D	\approx_1 y	approx_1 y
 I	\approx_1 (	approx_1(
@@ -1395,18 +1395,18 @@ I	x \sqrt{2}	x sqrt {2}
 D	x \sqrt{2}	x sqrt {2}
 I	x \left(x\right)	x left ( x right )
 D	x \left(x\right)	x left ( x right )
-I	x \mathbf{x}	x bold nitalic x
-D	x \mathbf{x}	x bold nitalic x
+I	x \mathbf{x}	x bold nitalic {nitalic x}
+D	x \mathbf{x}	x bold nitalic {nitalic x}
 I	x \text{t}	x&quot;t&quot;
 D	x \text{t}	x&quot;t&quot;
 I	x \quad	x ~
 D	x \quad	x ~
 I	x \sum	xsum
 D	x \sum	xsum
-I	x \{	x{
-D	x \{	x{
-I	x \}	x}
-D	x \}	x}
+I	x \{	x&quot;{&quot;
+D	x \{	x&quot;{&quot;
+I	x \}	x&quot;}&quot;
+D	x \}	x&quot;}&quot;
 I	x \hat{x}	x hat x
 D	x \hat{x}	x hat x
 I	x /	x / {}
@@ -1459,18 +1459,18 @@ I	2 \sqrt{2}	2 sqrt {2}
 D	2 \sqrt{2}	2 sqrt {2}
 I	2 \left(x\right)	2 left ( x right )
 D	2 \left(x\right)	2 left ( x right )
-I	2 \mathbf{x}	2 bold nitalic x
-D	2 \mathbf{x}	2 bold nitalic x
+I	2 \mathbf{x}	2 bold nitalic {nitalic x}
+D	2 \mathbf{x}	2 bold nitalic {nitalic x}
 I	2 \text{t}	2&quot;t&quot;
 D	2 \text{t}	2&quot;t&quot;
 I	2 \quad	2 ~
 D	2 \quad	2 ~
 I	2 \sum	2sum
 D	2 \sum	2sum
-I	2 \{	2{
-D	2 \{	2{
-I	2 \}	2}
-D	2 \}	2}
+I	2 \{	2&quot;{&quot;
+D	2 \{	2&quot;{&quot;
+I	2 \}	2&quot;}&quot;
+D	2 \}	2&quot;}&quot;
 I	2 \hat{x}	2 hat x
 D	2 \hat{x}	2 hat x
 I	2 /	2 / {}
@@ -1523,18 +1523,18 @@ I	\alpha \sqrt{2}	%ialpha sqrt {2}
 D	\alpha \sqrt{2}	%ialpha sqrt {2}
 I	\alpha \left(x\right)	%ialpha left ( x right )
 D	\alpha \left(x\right)	%ialpha left ( x right )
-I	\alpha \mathbf{x}	%ialpha bold nitalic x
-D	\alpha \mathbf{x}	%ialpha bold nitalic x
+I	\alpha \mathbf{x}	%ialpha bold nitalic {nitalic x}
+D	\alpha \mathbf{x}	%ialpha bold nitalic {nitalic x}
 I	\alpha \text{t}	%ialpha&quot;t&quot;
 D	\alpha \text{t}	%ialpha&quot;t&quot;
 I	\alpha \quad	%ialpha ~
 D	\alpha \quad	%ialpha ~
 I	\alpha \sum	%ialphasum
 D	\alpha \sum	%ialphasum
-I	\alpha \{	%ialpha{
-D	\alpha \{	%ialpha{
-I	\alpha \}	%ialpha}
-D	\alpha \}	%ialpha}
+I	\alpha \{	%ialpha&quot;{&quot;
+D	\alpha \{	%ialpha&quot;{&quot;
+I	\alpha \}	%ialpha&quot;}&quot;
+D	\alpha \}	%ialpha&quot;}&quot;
 I	\alpha \hat{x}	%ialpha hat x
 D	\alpha \hat{x}	%ialpha hat x
 I	\alpha /	%ialpha / {}
@@ -1587,18 +1587,18 @@ I	\partial \sqrt{2}	partialsqrt {2}
 D	\partial \sqrt{2}	partialsqrt {2}
 I	\partial \left(x\right)	partialleft ( x right )
 D	\partial \left(x\right)	partialleft ( x right )
-I	\partial \mathbf{x}	partial bold nitalic x
-D	\partial \mathbf{x}	partial bold nitalic x
+I	\partial \mathbf{x}	partial bold nitalic {nitalic x}
+D	\partial \mathbf{x}	partial bold nitalic {nitalic x}
 I	\partial \text{t}	partial&quot;t&quot;
 D	\partial \text{t}	partial&quot;t&quot;
 I	\partial \quad	partial~
 D	\partial \quad	partial~
 I	\partial \sum	partialsum
 D	\partial \sum	partialsum
-I	\partial \{	partial {
-D	\partial \{	partial {
-I	\partial \}	partial}
-D	\partial \}	partial}
+I	\partial \{	partial &quot;{&quot;
+D	\partial \{	partial &quot;{&quot;
+I	\partial \}	partial&quot;}&quot;
+D	\partial \}	partial&quot;}&quot;
 I	\partial \hat{x}	partialhat x
 D	\partial \hat{x}	partialhat x
 I	\partial /	partial / {}
@@ -1651,18 +1651,18 @@ I	\ldots \sqrt{2}	dotslow sqrt {2}
 D	\ldots \sqrt{2}	dotslow sqrt {2}
 I	\ldots \left(x\right)	dotslow left ( x right )
 D	\ldots \left(x\right)	dotslow left ( x right )
-I	\ldots \mathbf{x}	dotslow bold nitalic x
-D	\ldots \mathbf{x}	dotslow bold nitalic x
+I	\ldots \mathbf{x}	dotslow bold nitalic {nitalic x}
+D	\ldots \mathbf{x}	dotslow bold nitalic {nitalic x}
 I	\ldots \text{t}	dotslow &quot;t&quot;
 D	\ldots \text{t}	dotslow &quot;t&quot;
 I	\ldots \quad	dotslow ~
 D	\ldots \quad	dotslow ~
 I	\ldots \sum	dotslow sum
 D	\ldots \sum	dotslow sum
-I	\ldots \{	dotslow {
-D	\ldots \{	dotslow {
-I	\ldots \}	dotslow }
-D	\ldots \}	dotslow }
+I	\ldots \{	dotslow &quot;{&quot;
+D	\ldots \{	dotslow &quot;{&quot;
+I	\ldots \}	dotslow &quot;}&quot;
+D	\ldots \}	dotslow &quot;}&quot;
 I	\ldots \hat{x}	dotslow hat x
 D	\ldots \hat{x}	dotslow hat x
 I	\ldots /	dotslow / {}
@@ -1715,18 +1715,18 @@ I	\infty \sqrt{2}	infinitysqrt {2}
 D	\infty \sqrt{2}	infinitysqrt {2}
 I	\infty \left(x\right)	infinityleft ( x right )
 D	\infty \left(x\right)	infinityleft ( x right )
-I	\infty \mathbf{x}	infinitybold nitalic x
-D	\infty \mathbf{x}	infinitybold nitalic x
+I	\infty \mathbf{x}	infinitybold nitalic {nitalic x}
+D	\infty \mathbf{x}	infinitybold nitalic {nitalic x}
 I	\infty \text{t}	infinity&quot;t&quot;
 D	\infty \text{t}	infinity&quot;t&quot;
 I	\infty \quad	infinity~
 D	\infty \quad	infinity~
 I	\infty \sum	infinitysum
 D	\infty \sum	infinitysum
-I	\infty \{	infinity{
-D	\infty \{	infinity{
-I	\infty \}	infinity}
-D	\infty \}	infinity}
+I	\infty \{	infinity&quot;{&quot;
+D	\infty \{	infinity&quot;{&quot;
+I	\infty \}	infinity&quot;}&quot;
+D	\infty \}	infinity&quot;}&quot;
 I	\infty \hat{x}	infinityhat x
 D	\infty \hat{x}	infinityhat x
 I	\infty /	infinity / {}
@@ -1779,18 +1779,18 @@ I	\pm \sqrt{2}	{} plusminus sqrt {2}
 D	\pm \sqrt{2}	{} plusminus sqrt {2}
 I	\pm \left(x\right)	{} plusminus left ( x right )
 D	\pm \left(x\right)	{} plusminus left ( x right )
-I	\pm \mathbf{x}	{} plusminus bold nitalic x
-D	\pm \mathbf{x}	{} plusminus bold nitalic x
+I	\pm \mathbf{x}	{} plusminus bold nitalic {nitalic x}
+D	\pm \mathbf{x}	{} plusminus bold nitalic {nitalic x}
 I	\pm \text{t}	{} plusminus &quot;t&quot;
 D	\pm \text{t}	{} plusminus &quot;t&quot;
 I	\pm \quad	{} plusminus ~
 D	\pm \quad	{} plusminus ~
 I	\pm \sum	{} plusminus sum
 D	\pm \sum	{} plusminus sum
-I	\pm \{	{} plusminus {
-D	\pm \{	{} plusminus {
-I	\pm \}	{} plusminus }
-D	\pm \}	{} plusminus }
+I	\pm \{	{} plusminus &quot;{&quot;
+D	\pm \{	{} plusminus &quot;{&quot;
+I	\pm \}	{} plusminus &quot;}&quot;
+D	\pm \}	{} plusminus &quot;}&quot;
 I	\pm \hat{x}	{} plusminus hat x
 D	\pm \hat{x}	{} plusminus hat x
 I	\pm /	{} plusminus / {}
@@ -1843,18 +1843,18 @@ I	\approx \sqrt{2}	{} approx sqrt {2}
 D	\approx \sqrt{2}	{} approx sqrt {2}
 I	\approx \left(x\right)	{} approx left ( x right )
 D	\approx \left(x\right)	{} approx left ( x right )
-I	\approx \mathbf{x}	{} approx bold nitalic x
-D	\approx \mathbf{x}	{} approx bold nitalic x
+I	\approx \mathbf{x}	{} approx bold nitalic {nitalic x}
+D	\approx \mathbf{x}	{} approx bold nitalic {nitalic x}
 I	\approx \text{t}	{} approx &quot;t&quot;
 D	\approx \text{t}	{} approx &quot;t&quot;
 I	\approx \quad	{} approx ~
 D	\approx \quad	{} approx ~
 I	\approx \sum	{} approx sum
 D	\approx \sum	{} approx sum
-I	\approx \{	{} approx {
-D	\approx \{	{} approx {
-I	\approx \}	{} approx }
-D	\approx \}	{} approx }
+I	\approx \{	{} approx &quot;{&quot;
+D	\approx \{	{} approx &quot;{&quot;
+I	\approx \}	{} approx &quot;}&quot;
+D	\approx \}	{} approx &quot;}&quot;
 I	\approx \hat{x}	{} approx hat x
 D	\approx \hat{x}	{} approx hat x
 I	\approx /	{} approx / {}
@@ -1909,18 +1909,18 @@ I	\sim \sqrt{2}	{} ∼sqrt {2}
 D	\sim \sqrt{2}	{} ∼sqrt {2}
 I	\sim \left(x\right)	{} ∼left ( x right )
 D	\sim \left(x\right)	{} ∼left ( x right )
-I	\sim \mathbf{x}	{} ∼bold nitalic x
-D	\sim \mathbf{x}	{} ∼bold nitalic x
+I	\sim \mathbf{x}	{} ∼bold nitalic {nitalic x}
+D	\sim \mathbf{x}	{} ∼bold nitalic {nitalic x}
 I	\sim \text{t}	{} ∼&quot;t&quot;
 D	\sim \text{t}	{} ∼&quot;t&quot;
 I	\sim \quad	{} ∼~
 D	\sim \quad	{} ∼~
 I	\sim \sum	{} ∼sum
 D	\sim \sum	{} ∼sum
-I	\sim \{	{} ∼{
-D	\sim \{	{} ∼{
-I	\sim \}	{} ∼}
-D	\sim \}	{} ∼}
+I	\sim \{	{} ∼&quot;{&quot;
+D	\sim \{	{} ∼&quot;{&quot;
+I	\sim \}	{} ∼&quot;}&quot;
+D	\sim \}	{} ∼&quot;}&quot;
 I	\sim \hat{x}	{} ∼hat x
 D	\sim \hat{x}	{} ∼hat x
 I	\sim /	{} ∼ / {}
@@ -1975,18 +1975,18 @@ I	= \sqrt{2}	{} = sqrt {2}
 D	= \sqrt{2}	{} = sqrt {2}
 I	= \left(x\right)	{} = left ( x right )
 D	= \left(x\right)	{} = left ( x right )
-I	= \mathbf{x}	{} = bold nitalic x
-D	= \mathbf{x}	{} = bold nitalic x
+I	= \mathbf{x}	{} = bold nitalic {nitalic x}
+D	= \mathbf{x}	{} = bold nitalic {nitalic x}
 I	= \text{t}	{} = &quot;t&quot;
 D	= \text{t}	{} = &quot;t&quot;
 I	= \quad	{} = ~
 D	= \quad	{} = ~
 I	= \sum	{} = sum
 D	= \sum	{} = sum
-I	= \{	{} = {
-D	= \{	{} = {
-I	= \}	{} = }
-D	= \}	{} = }
+I	= \{	{} = &quot;{&quot;
+D	= \{	{} = &quot;{&quot;
+I	= \}	{} = &quot;}&quot;
+D	= \}	{} = &quot;}&quot;
 I	= \hat{x}	{} = hat x
 D	= \hat{x}	{} = hat x
 I	= /	{} = / {}
@@ -2041,18 +2041,18 @@ I	+ \sqrt{2}	+ sqrt {2}
 D	+ \sqrt{2}	+ sqrt {2}
 I	+ \left(x\right)	+ left ( x right )
 D	+ \left(x\right)	+ left ( x right )
-I	+ \mathbf{x}	+ bold nitalic x
-D	+ \mathbf{x}	+ bold nitalic x
+I	+ \mathbf{x}	+ bold nitalic {nitalic x}
+D	+ \mathbf{x}	+ bold nitalic {nitalic x}
 I	+ \text{t}	+ &quot;t&quot;
 D	+ \text{t}	+ &quot;t&quot;
 I	+ \quad	+ ~
 D	+ \quad	+ ~
 I	+ \sum	+ sum
 D	+ \sum	+ sum
-I	+ \{	+ {
-D	+ \{	+ {
-I	+ \}	+ }
-D	+ \}	+ }
+I	+ \{	+ &quot;{&quot;
+D	+ \{	+ &quot;{&quot;
+I	+ \}	+ &quot;}&quot;
+D	+ \}	+ &quot;}&quot;
 I	+ \hat{x}	+ hat x
 D	+ \hat{x}	+ hat x
 I	+ /	+ / {}
@@ -2107,18 +2107,18 @@ I	- \sqrt{2}	-sqrt {2}
 D	- \sqrt{2}	-sqrt {2}
 I	- \left(x\right)	-left ( x right )
 D	- \left(x\right)	-left ( x right )
-I	- \mathbf{x}	- bold nitalic x
-D	- \mathbf{x}	- bold nitalic x
+I	- \mathbf{x}	- bold nitalic {nitalic x}
+D	- \mathbf{x}	- bold nitalic {nitalic x}
 I	- \text{t}	-&quot;t&quot;
 D	- \text{t}	-&quot;t&quot;
 I	- \quad	-~
 D	- \quad	-~
 I	- \sum	-sum
 D	- \sum	-sum
-I	- \{	-{
-D	- \{	-{
-I	- \}	-}
-D	- \}	-}
+I	- \{	-&quot;{&quot;
+D	- \{	-&quot;{&quot;
+I	- \}	-&quot;}&quot;
+D	- \}	-&quot;}&quot;
 I	- \hat{x}	-hat x
 D	- \hat{x}	-hat x
 I	- /	- / {}
@@ -2173,18 +2173,18 @@ I	, \sqrt{2}	, sqrt {2}
 D	, \sqrt{2}	, sqrt {2}
 I	, \left(x\right)	, left ( x right )
 D	, \left(x\right)	, left ( x right )
-I	, \mathbf{x}	, bold nitalic x
-D	, \mathbf{x}	, bold nitalic x
+I	, \mathbf{x}	, bold nitalic {nitalic x}
+D	, \mathbf{x}	, bold nitalic {nitalic x}
 I	, \text{t}	, &quot;t&quot;
 D	, \text{t}	, &quot;t&quot;
 I	, \quad	, ~
 D	, \quad	, ~
 I	, \sum	, sum
 D	, \sum	, sum
-I	, \{	, {
-D	, \{	, {
-I	, \}	, }
-D	, \}	, }
+I	, \{	, &quot;{&quot;
+D	, \{	, &quot;{&quot;
+I	, \}	, &quot;}&quot;
+D	, \}	, &quot;}&quot;
 I	, \hat{x}	, hat x
 D	, \hat{x}	, hat x
 I	, /	, / {}
@@ -2239,18 +2239,18 @@ I	! \sqrt{2}	! sqrt {2}
 D	! \sqrt{2}	! sqrt {2}
 I	! \left(x\right)	! left ( x right )
 D	! \left(x\right)	! left ( x right )
-I	! \mathbf{x}	! bold nitalic x
-D	! \mathbf{x}	! bold nitalic x
+I	! \mathbf{x}	! bold nitalic {nitalic x}
+D	! \mathbf{x}	! bold nitalic {nitalic x}
 I	! \text{t}	! &quot;t&quot;
 D	! \text{t}	! &quot;t&quot;
 I	! \quad	! ~
 D	! \quad	! ~
 I	! \sum	! sum
 D	! \sum	! sum
-I	! \{	! {
-D	! \{	! {
-I	! \}	! }
-D	! \}	! }
+I	! \{	! &quot;{&quot;
+D	! \{	! &quot;{&quot;
+I	! \}	! &quot;}&quot;
+D	! \}	! &quot;}&quot;
 I	! \hat{x}	! hat x
 D	! \hat{x}	! hat x
 I	! /	! / {}
@@ -2301,18 +2301,18 @@ I	\sin \sqrt{2}	sin sqrt {2}
 D	\sin \sqrt{2}	sin sqrt {2}
 I	\sin \left(x\right)	sin left ( x right )
 D	\sin \left(x\right)	sin left ( x right )
-I	\sin \mathbf{x}	sin bold nitalic x
-D	\sin \mathbf{x}	sin bold nitalic x
+I	\sin \mathbf{x}	sin bold nitalic {nitalic x}
+D	\sin \mathbf{x}	sin bold nitalic {nitalic x}
 I	\sin \text{t}	sin&quot;t&quot;
 D	\sin \text{t}	sin&quot;t&quot;
 I	\sin \quad	sin ~
 D	\sin \quad	sin ~
 I	\sin \sum	sinsum
 D	\sin \sum	sinsum
-I	\sin \{	sin{
-D	\sin \{	sin{
-I	\sin \}	sin}
-D	\sin \}	sin}
+I	\sin \{	sin&quot;{&quot;
+D	\sin \{	sin&quot;{&quot;
+I	\sin \}	sin&quot;}&quot;
+D	\sin \}	sin&quot;}&quot;
 I	\sin \hat{x}	sin hat x
 D	\sin \hat{x}	sin hat x
 I	\sin /	sin / {}
@@ -2365,18 +2365,18 @@ I	\tan \sqrt{2}	func tan sqrt {2}
 D	\tan \sqrt{2}	func tan sqrt {2}
 I	\tan \left(x\right)	func tan left ( x right )
 D	\tan \left(x\right)	func tan left ( x right )
-I	\tan \mathbf{x}	func tan bold nitalic x
-D	\tan \mathbf{x}	func tan bold nitalic x
+I	\tan \mathbf{x}	func tan bold nitalic {nitalic x}
+D	\tan \mathbf{x}	func tan bold nitalic {nitalic x}
 I	\tan \text{t}	func tan&quot;t&quot;
 D	\tan \text{t}	func tan&quot;t&quot;
 I	\tan \quad	func tan ~
 D	\tan \quad	func tan ~
 I	\tan \sum	func tansum
 D	\tan \sum	func tansum
-I	\tan \{	func tan{
-D	\tan \{	func tan{
-I	\tan \}	func tan}
-D	\tan \}	func tan}
+I	\tan \{	func tan&quot;{&quot;
+D	\tan \{	func tan&quot;{&quot;
+I	\tan \}	func tan&quot;}&quot;
+D	\tan \}	func tan&quot;}&quot;
 I	\tan \hat{x}	func tan hat x
 D	\tan \hat{x}	func tan hat x
 I	\tan /	func tan / {}
@@ -2431,18 +2431,18 @@ I	( \sqrt{2}	(sqrt {2}
 D	( \sqrt{2}	(sqrt {2}
 I	( \left(x\right)	(left ( x right )
 D	( \left(x\right)	(left ( x right )
-I	( \mathbf{x}	(bold nitalic x
-D	( \mathbf{x}	(bold nitalic x
+I	( \mathbf{x}	(bold nitalic {nitalic x}
+D	( \mathbf{x}	(bold nitalic {nitalic x}
 I	( \text{t}	(&quot;t&quot;
 D	( \text{t}	(&quot;t&quot;
 I	( \quad	(~
 D	( \quad	(~
 I	( \sum	(sum
 D	( \sum	(sum
-I	( \{	({
-D	( \{	({
-I	( \}	(}
-D	( \}	(}
+I	( \{	(&quot;{&quot;
+D	( \{	(&quot;{&quot;
+I	( \}	(&quot;}&quot;
+D	( \}	(&quot;}&quot;
 I	( \hat{x}	(hat x
 D	( \hat{x}	(hat x
 I	( /	( / {}
@@ -2497,18 +2497,18 @@ I	) \sqrt{2}	)sqrt {2}
 D	) \sqrt{2}	)sqrt {2}
 I	) \left(x\right)	)left ( x right )
 D	) \left(x\right)	)left ( x right )
-I	) \mathbf{x}	) bold nitalic x
-D	) \mathbf{x}	) bold nitalic x
+I	) \mathbf{x}	) bold nitalic {nitalic x}
+D	) \mathbf{x}	) bold nitalic {nitalic x}
 I	) \text{t}	)&quot;t&quot;
 D	) \text{t}	)&quot;t&quot;
 I	) \quad	)~
 D	) \quad	)~
 I	) \sum	)sum
 D	) \sum	)sum
-I	) \{	){
-D	) \{	){
-I	) \}	)}
-D	) \}	)}
+I	) \{	)&quot;{&quot;
+D	) \{	)&quot;{&quot;
+I	) \}	)&quot;}&quot;
+D	) \}	)&quot;}&quot;
 I	) \hat{x}	) hat x
 D	) \hat{x}	) hat x
 I	) /	) / {}
@@ -2549,18 +2549,18 @@ I	x_1 x_1	x_1 x_1
 D	x_1 x_1	x_1 x_1
 I	x_1 \left(x\right)	x_1 left ( x right )
 D	x_1 \left(x\right)	x_1 left ( x right )
-I	x_1 \mathbf{x}	x_1 bold nitalic x
-D	x_1 \mathbf{x}	x_1 bold nitalic x
+I	x_1 \mathbf{x}	x_1 bold nitalic {nitalic x}
+D	x_1 \mathbf{x}	x_1 bold nitalic {nitalic x}
 I	x_1 \text{t}	x_1&quot;t&quot;
 D	x_1 \text{t}	x_1&quot;t&quot;
 I	x_1 \quad	x_1 ~
 D	x_1 \quad	x_1 ~
 I	x_1 \sum	x_1sum
 D	x_1 \sum	x_1sum
-I	x_1 \{	x_1{
-D	x_1 \{	x_1{
-I	x_1 \}	x_1}
-D	x_1 \}	x_1}
+I	x_1 \{	x_1&quot;{&quot;
+D	x_1 \{	x_1&quot;{&quot;
+I	x_1 \}	x_1&quot;}&quot;
+D	x_1 \}	x_1&quot;}&quot;
 I	x_1 \hat{x}	x_1 hat x
 D	x_1 \hat{x}	x_1 hat x
 I	x_1 /	x_1 / {}
@@ -2599,10 +2599,10 @@ I	\frac{a}{b} \text{t}	size*0.7 {a over b}&quot;t&quot;
 D	\frac{a}{b} \text{t}	{a over b}&quot;t&quot;
 I	\frac{a}{b} \quad	size*0.7 {a over b}~
 D	\frac{a}{b} \quad	{a over b}~
-I	\frac{a}{b} \{	size*0.7 {a over b}{
-D	\frac{a}{b} \{	{a over b}{
-I	\frac{a}{b} \}	size*0.7 {a over b}}
-D	\frac{a}{b} \}	{a over b}}
+I	\frac{a}{b} \{	size*0.7 {a over b}&quot;{&quot;
+D	\frac{a}{b} \{	{a over b}&quot;{&quot;
+I	\frac{a}{b} \}	size*0.7 {a over b}&quot;}&quot;
+D	\frac{a}{b} \}	{a over b}&quot;}&quot;
 I	\frac{a}{b} \hat{x}	size*0.7 {a over b}hat x
 D	\frac{a}{b} \hat{x}	{a over b}hat x
 I	\frac{a}{b} /	size*0.7 {a over b} / {}
@@ -2655,18 +2655,18 @@ I	\sqrt{2} \sqrt{2}	sqrt {2}sqrt {2}
 D	\sqrt{2} \sqrt{2}	sqrt {2}sqrt {2}
 I	\sqrt{2} \left(x\right)	sqrt {2}left ( x right )
 D	\sqrt{2} \left(x\right)	sqrt {2}left ( x right )
-I	\sqrt{2} \mathbf{x}	sqrt {2}bold nitalic x
-D	\sqrt{2} \mathbf{x}	sqrt {2}bold nitalic x
+I	\sqrt{2} \mathbf{x}	sqrt {2}bold nitalic {nitalic x}
+D	\sqrt{2} \mathbf{x}	sqrt {2}bold nitalic {nitalic x}
 I	\sqrt{2} \text{t}	sqrt {2}&quot;t&quot;
 D	\sqrt{2} \text{t}	sqrt {2}&quot;t&quot;
 I	\sqrt{2} \quad	sqrt {2}~
 D	\sqrt{2} \quad	sqrt {2}~
 I	\sqrt{2} \sum	sqrt {2}sum
 D	\sqrt{2} \sum	sqrt {2}sum
-I	\sqrt{2} \{	sqrt {2}{
-D	\sqrt{2} \{	sqrt {2}{
-I	\sqrt{2} \}	sqrt {2}}
-D	\sqrt{2} \}	sqrt {2}}
+I	\sqrt{2} \{	sqrt {2}&quot;{&quot;
+D	\sqrt{2} \{	sqrt {2}&quot;{&quot;
+I	\sqrt{2} \}	sqrt {2}&quot;}&quot;
+D	\sqrt{2} \}	sqrt {2}&quot;}&quot;
 I	\sqrt{2} \hat{x}	sqrt {2}hat x
 D	\sqrt{2} \hat{x}	sqrt {2}hat x
 I	\sqrt{2} /	sqrt {2} / {}
@@ -2719,18 +2719,18 @@ I	\left(x\right) \sqrt{2}	left ( x right )sqrt {2}
 D	\left(x\right) \sqrt{2}	left ( x right )sqrt {2}
 I	\left(x\right) \left(x\right)	left ( x right ) left ( x right )
 D	\left(x\right) \left(x\right)	left ( x right ) left ( x right )
-I	\left(x\right) \mathbf{x}	left ( x right ) bold nitalic x
-D	\left(x\right) \mathbf{x}	left ( x right ) bold nitalic x
+I	\left(x\right) \mathbf{x}	left ( x right ) bold nitalic {nitalic x}
+D	\left(x\right) \mathbf{x}	left ( x right ) bold nitalic {nitalic x}
 I	\left(x\right) \text{t}	left ( x right )&quot;t&quot;
 D	\left(x\right) \text{t}	left ( x right )&quot;t&quot;
 I	\left(x\right) \quad	left ( x right )~
 D	\left(x\right) \quad	left ( x right )~
 I	\left(x\right) \sum	left ( x right )sum
 D	\left(x\right) \sum	left ( x right )sum
-I	\left(x\right) \{	left ( x right ){
-D	\left(x\right) \{	left ( x right ){
-I	\left(x\right) \}	left ( x right )}
-D	\left(x\right) \}	left ( x right )}
+I	\left(x\right) \{	left ( x right )&quot;{&quot;
+D	\left(x\right) \{	left ( x right )&quot;{&quot;
+I	\left(x\right) \}	left ( x right )&quot;}&quot;
+D	\left(x\right) \}	left ( x right )&quot;}&quot;
 I	\left(x\right) \hat{x}	left ( x right ) hat x
 D	\left(x\right) \hat{x}	left ( x right ) hat x
 I	\left(x\right) /	left ( x right ) / {}
@@ -2741,70 +2741,70 @@ I	\left(x\right) \mid	left ( x right )∣ {}
 D	\left(x\right) \mid	left ( x right )∣ {}
 I	\left(x\right) :	left ( x right ) : {}
 D	\left(x\right) :	left ( x right ) : {}
-I	\mathbf{x} x	bold nitalic x x
-D	\mathbf{x} x	bold nitalic x x
-I	\mathbf{x} 2	bold nitalic x 2
-D	\mathbf{x} 2	bold nitalic x 2
-I	\mathbf{x} \alpha	bold nitalic x %ialpha
-D	\mathbf{x} \alpha	bold nitalic x %ialpha
-I	\mathbf{x} \partial	bold nitalic x partial
-D	\mathbf{x} \partial	bold nitalic x partial
-I	\mathbf{x} \ldots	bold nitalic x dotslow
-D	\mathbf{x} \ldots	bold nitalic x dotslow
-I	\mathbf{x} \infty	bold nitalic xinfinity
-D	\mathbf{x} \infty	bold nitalic xinfinity
-I	\mathbf{x} \pm	bold nitalic x plusminus {}
-D	\mathbf{x} \pm	bold nitalic x plusminus {}
-I	\mathbf{x} \approx	bold nitalic x approx {}
-D	\mathbf{x} \approx	bold nitalic x approx {}
-I	\mathbf{x} \sim	bold nitalic x∼ {}
-D	\mathbf{x} \sim	bold nitalic x∼ {}
-I	\mathbf{x} =	bold nitalic x = {}
-D	\mathbf{x} =	bold nitalic x = {}
-I	\mathbf{x} +	bold nitalic x +{}
-D	\mathbf{x} +	bold nitalic x +{}
-I	\mathbf{x} -	bold nitalic x -{}
-D	\mathbf{x} -	bold nitalic x -{}
-I	\mathbf{x} ,	bold nitalic x,
-D	\mathbf{x} ,	bold nitalic x,
-I	\mathbf{x} !	bold nitalic x !
-D	\mathbf{x} !	bold nitalic x !
-I	\mathbf{x} \sin	bold nitalic x sin
-D	\mathbf{x} \sin	bold nitalic x sin
-I	\mathbf{x} \tan	bold nitalic x func tan
-D	\mathbf{x} \tan	bold nitalic x func tan
-I	\mathbf{x} (	bold nitalic x(
-D	\mathbf{x} (	bold nitalic x(
-I	\mathbf{x} )	bold nitalic x)
-D	\mathbf{x} )	bold nitalic x)
-I	\mathbf{x} x_1	bold nitalic x x_1
-D	\mathbf{x} x_1	bold nitalic x x_1
-I	\mathbf{x} \sqrt{2}	bold nitalic x sqrt {2}
-D	\mathbf{x} \sqrt{2}	bold nitalic x sqrt {2}
-I	\mathbf{x} \left(x\right)	bold nitalic x left ( x right )
-D	\mathbf{x} \left(x\right)	bold nitalic x left ( x right )
-I	\mathbf{x} \mathbf{x}	bold nitalic x bold nitalic x
-D	\mathbf{x} \mathbf{x}	bold nitalic x bold nitalic x
-I	\mathbf{x} \text{t}	bold nitalic x&quot;t&quot;
-D	\mathbf{x} \text{t}	bold nitalic x&quot;t&quot;
-I	\mathbf{x} \quad	bold nitalic x ~
-D	\mathbf{x} \quad	bold nitalic x ~
-I	\mathbf{x} \sum	bold nitalic xsum
-D	\mathbf{x} \sum	bold nitalic xsum
-I	\mathbf{x} \{	bold nitalic x{
-D	\mathbf{x} \{	bold nitalic x{
-I	\mathbf{x} \}	bold nitalic x}
-D	\mathbf{x} \}	bold nitalic x}
-I	\mathbf{x} \hat{x}	bold nitalic x hat x
-D	\mathbf{x} \hat{x}	bold nitalic x hat x
-I	\mathbf{x} /	bold nitalic x / {}
-D	\mathbf{x} /	bold nitalic x / {}
-I	\mathbf{x} {xy}	bold nitalic x{xy}
-D	\mathbf{x} {xy}	bold nitalic x{xy}
-I	\mathbf{x} \mid	bold nitalic x∣ {}
-D	\mathbf{x} \mid	bold nitalic x∣ {}
-I	\mathbf{x} :	bold nitalic x : {}
-D	\mathbf{x} :	bold nitalic x : {}
+I	\mathbf{x} x	bold nitalic {nitalic x} x
+D	\mathbf{x} x	bold nitalic {nitalic x} x
+I	\mathbf{x} 2	bold nitalic {nitalic x} 2
+D	\mathbf{x} 2	bold nitalic {nitalic x} 2
+I	\mathbf{x} \alpha	bold nitalic {nitalic x} %ialpha
+D	\mathbf{x} \alpha	bold nitalic {nitalic x} %ialpha
+I	\mathbf{x} \partial	bold nitalic {nitalic x} partial
+D	\mathbf{x} \partial	bold nitalic {nitalic x} partial
+I	\mathbf{x} \ldots	bold nitalic {nitalic x} dotslow
+D	\mathbf{x} \ldots	bold nitalic {nitalic x} dotslow
+I	\mathbf{x} \infty	bold nitalic {nitalic x}infinity
+D	\mathbf{x} \infty	bold nitalic {nitalic x}infinity
+I	\mathbf{x} \pm	bold nitalic {nitalic x} plusminus {}
+D	\mathbf{x} \pm	bold nitalic {nitalic x} plusminus {}
+I	\mathbf{x} \approx	bold nitalic {nitalic x} approx {}
+D	\mathbf{x} \approx	bold nitalic {nitalic x} approx {}
+I	\mathbf{x} \sim	bold nitalic {nitalic x}∼ {}
+D	\mathbf{x} \sim	bold nitalic {nitalic x}∼ {}
+I	\mathbf{x} =	bold nitalic {nitalic x} = {}
+D	\mathbf{x} =	bold nitalic {nitalic x} = {}
+I	\mathbf{x} +	bold nitalic {nitalic x} +{}
+D	\mathbf{x} +	bold nitalic {nitalic x} +{}
+I	\mathbf{x} -	bold nitalic {nitalic x} -{}
+D	\mathbf{x} -	bold nitalic {nitalic x} -{}
+I	\mathbf{x} ,	bold nitalic {nitalic x},
+D	\mathbf{x} ,	bold nitalic {nitalic x},
+I	\mathbf{x} !	bold nitalic {nitalic x} !
+D	\mathbf{x} !	bold nitalic {nitalic x} !
+I	\mathbf{x} \sin	bold nitalic {nitalic x} sin
+D	\mathbf{x} \sin	bold nitalic {nitalic x} sin
+I	\mathbf{x} \tan	bold nitalic {nitalic x} func tan
+D	\mathbf{x} \tan	bold nitalic {nitalic x} func tan
+I	\mathbf{x} (	bold nitalic {nitalic x}(
+D	\mathbf{x} (	bold nitalic {nitalic x}(
+I	\mathbf{x} )	bold nitalic {nitalic x})
+D	\mathbf{x} )	bold nitalic {nitalic x})
+I	\mathbf{x} x_1	bold nitalic {nitalic x} x_1
+D	\mathbf{x} x_1	bold nitalic {nitalic x} x_1
+I	\mathbf{x} \sqrt{2}	bold nitalic {nitalic x} sqrt {2}
+D	\mathbf{x} \sqrt{2}	bold nitalic {nitalic x} sqrt {2}
+I	\mathbf{x} \left(x\right)	bold nitalic {nitalic x} left ( x right )
+D	\mathbf{x} \left(x\right)	bold nitalic {nitalic x} left ( x right )
+I	\mathbf{x} \mathbf{x}	bold nitalic {nitalic x} bold nitalic {nitalic x}
+D	\mathbf{x} \mathbf{x}	bold nitalic {nitalic x} bold nitalic {nitalic x}
+I	\mathbf{x} \text{t}	bold nitalic {nitalic x}&quot;t&quot;
+D	\mathbf{x} \text{t}	bold nitalic {nitalic x}&quot;t&quot;
+I	\mathbf{x} \quad	bold nitalic {nitalic x} ~
+D	\mathbf{x} \quad	bold nitalic {nitalic x} ~
+I	\mathbf{x} \sum	bold nitalic {nitalic x}sum
+D	\mathbf{x} \sum	bold nitalic {nitalic x}sum
+I	\mathbf{x} \{	bold nitalic {nitalic x}&quot;{&quot;
+D	\mathbf{x} \{	bold nitalic {nitalic x}&quot;{&quot;
+I	\mathbf{x} \}	bold nitalic {nitalic x}&quot;}&quot;
+D	\mathbf{x} \}	bold nitalic {nitalic x}&quot;}&quot;
+I	\mathbf{x} \hat{x}	bold nitalic {nitalic x} hat x
+D	\mathbf{x} \hat{x}	bold nitalic {nitalic x} hat x
+I	\mathbf{x} /	bold nitalic {nitalic x} / {}
+D	\mathbf{x} /	bold nitalic {nitalic x} / {}
+I	\mathbf{x} {xy}	bold nitalic {nitalic x}{xy}
+D	\mathbf{x} {xy}	bold nitalic {nitalic x}{xy}
+I	\mathbf{x} \mid	bold nitalic {nitalic x}∣ {}
+D	\mathbf{x} \mid	bold nitalic {nitalic x}∣ {}
+I	\mathbf{x} :	bold nitalic {nitalic x} : {}
+D	\mathbf{x} :	bold nitalic {nitalic x} : {}
 I	\text{t} x	&quot;t&quot;x
 D	\text{t} x	&quot;t&quot;x
 I	\text{t} 2	&quot;t&quot;2
@@ -2849,18 +2849,18 @@ I	\text{t} \sqrt{2}	&quot;t&quot;sqrt {2}
 D	\text{t} \sqrt{2}	&quot;t&quot;sqrt {2}
 I	\text{t} \left(x\right)	&quot;t&quot;left ( x right )
 D	\text{t} \left(x\right)	&quot;t&quot;left ( x right )
-I	\text{t} \mathbf{x}	&quot;t&quot;bold nitalic x
-D	\text{t} \mathbf{x}	&quot;t&quot;bold nitalic x
+I	\text{t} \mathbf{x}	&quot;t&quot;bold nitalic {nitalic x}
+D	\text{t} \mathbf{x}	&quot;t&quot;bold nitalic {nitalic x}
 I	\text{t} \text{t}	&quot;t&quot;&quot;t&quot;
 D	\text{t} \text{t}	&quot;t&quot;&quot;t&quot;
 I	\text{t} \quad	&quot;t&quot;~
 D	\text{t} \quad	&quot;t&quot;~
 I	\text{t} \sum	&quot;t&quot;sum
 D	\text{t} \sum	&quot;t&quot;sum
-I	\text{t} \{	&quot;t&quot;{
-D	\text{t} \{	&quot;t&quot;{
-I	\text{t} \}	&quot;t&quot;}
-D	\text{t} \}	&quot;t&quot;}
+I	\text{t} \{	&quot;t&quot;&quot;{&quot;
+D	\text{t} \{	&quot;t&quot;&quot;{&quot;
+I	\text{t} \}	&quot;t&quot;&quot;}&quot;
+D	\text{t} \}	&quot;t&quot;&quot;}&quot;
 I	\text{t} \hat{x}	&quot;t&quot;hat x
 D	\text{t} \hat{x}	&quot;t&quot;hat x
 I	\text{t} /	&quot;t&quot; / {}
@@ -2915,18 +2915,18 @@ I	\quad \sqrt{2}	~ sqrt {2}
 D	\quad \sqrt{2}	~ sqrt {2}
 I	\quad \left(x\right)	~ left ( x right )
 D	\quad \left(x\right)	~ left ( x right )
-I	\quad \mathbf{x}	~ bold nitalic x
-D	\quad \mathbf{x}	~ bold nitalic x
+I	\quad \mathbf{x}	~ bold nitalic {nitalic x}
+D	\quad \mathbf{x}	~ bold nitalic {nitalic x}
 I	\quad \text{t}	~ &quot;t&quot;
 D	\quad \text{t}	~ &quot;t&quot;
 I	\quad \quad	~ ~
 D	\quad \quad	~ ~
 I	\quad \sum	~ sum
 D	\quad \sum	~ sum
-I	\quad \{	~ {
-D	\quad \{	~ {
-I	\quad \}	~ }
-D	\quad \}	~ }
+I	\quad \{	~ &quot;{&quot;
+D	\quad \{	~ &quot;{&quot;
+I	\quad \}	~ &quot;}&quot;
+D	\quad \}	~ &quot;}&quot;
 I	\quad \hat{x}	~ hat x
 D	\quad \hat{x}	~ hat x
 I	\quad /	~ / {}
@@ -2979,18 +2979,18 @@ I	\sum \sqrt{2}	sum sqrt {2}
 D	\sum \sqrt{2}	sum sqrt {2}
 I	\sum \left(x\right)	sum left ( x right )
 D	\sum \left(x\right)	sum left ( x right )
-I	\sum \mathbf{x}	sum bold nitalic x
-D	\sum \mathbf{x}	sum bold nitalic x
+I	\sum \mathbf{x}	sum bold nitalic {nitalic x}
+D	\sum \mathbf{x}	sum bold nitalic {nitalic x}
 I	\sum \text{t}	sum &quot;t&quot;
 D	\sum \text{t}	sum &quot;t&quot;
 I	\sum \quad	sum ~
 D	\sum \quad	sum ~
 I	\sum \sum	sum sum
 D	\sum \sum	sum sum
-I	\sum \{	sum {
-D	\sum \{	sum {
-I	\sum \}	sum }
-D	\sum \}	sum }
+I	\sum \{	sum &quot;{&quot;
+D	\sum \{	sum &quot;{&quot;
+I	\sum \}	sum &quot;}&quot;
+D	\sum \}	sum &quot;}&quot;
 I	\sum \hat{x}	sum hat x
 D	\sum \hat{x}	sum hat x
 I	\sum /	sum / {}
@@ -3001,138 +3001,138 @@ I	\sum \mid	sum ∣
 D	\sum \mid	sum ∣
 I	\sum :	sum : {}
 D	\sum :	sum : {}
-I	\{ x	{x
-D	\{ x	{x
-I	\{ 2	{2
-D	\{ 2	{2
-I	\{ \alpha	{%ialpha
-D	\{ \alpha	{%ialpha
-I	\{ \partial	{partial
-D	\{ \partial	{partial
-I	\{ \ldots	{ dotslow
-D	\{ \ldots	{ dotslow
-I	\{ \infty	{infinity
-D	\{ \infty	{infinity
-I	\{ \pm	{ plusminus {}
-D	\{ \pm	{ plusminus {}
-I	\{ \approx	{ approx {}
-D	\{ \approx	{ approx {}
-I	\{ \sim	{∼ {}
-D	\{ \sim	{∼ {}
-I	\{ =	{ = {}
-D	\{ =	{ = {}
-I	\{ +	{ +{}
-D	\{ +	{ +{}
-I	\{ -	{-{}
-D	\{ -	{-{}
-I	\{ ,	{,
-D	\{ ,	{,
-I	\{ !	{ !
-D	\{ !	{ !
-I	\{ \sin	{sin
-D	\{ \sin	{sin
-I	\{ \tan	{func tan
-D	\{ \tan	{func tan
-I	\{ (	{(
-D	\{ (	{(
-I	\{ )	{)
-D	\{ )	{)
-I	\{ x_1	{x_1
-D	\{ x_1	{x_1
-I	\{ \frac{a}{b}	{size*0.7 {a over b}
-D	\{ \frac{a}{b}	{{a over b}
-I	\{ \sqrt{2}	{sqrt {2}
-D	\{ \sqrt{2}	{sqrt {2}
-I	\{ \left(x\right)	{left ( x right )
-D	\{ \left(x\right)	{left ( x right )
-I	\{ \mathbf{x}	{bold nitalic x
-D	\{ \mathbf{x}	{bold nitalic x
-I	\{ \text{t}	{&quot;t&quot;
-D	\{ \text{t}	{&quot;t&quot;
-I	\{ \quad	{~
-D	\{ \quad	{~
-I	\{ \sum	{sum
-D	\{ \sum	{sum
-I	\{ \{	{{
-D	\{ \{	{{
+I	\{ x	&quot;{&quot;x
+D	\{ x	&quot;{&quot;x
+I	\{ 2	&quot;{&quot;2
+D	\{ 2	&quot;{&quot;2
+I	\{ \alpha	&quot;{&quot;%ialpha
+D	\{ \alpha	&quot;{&quot;%ialpha
+I	\{ \partial	&quot;{&quot;partial
+D	\{ \partial	&quot;{&quot;partial
+I	\{ \ldots	&quot;{&quot; dotslow
+D	\{ \ldots	&quot;{&quot; dotslow
+I	\{ \infty	&quot;{&quot;infinity
+D	\{ \infty	&quot;{&quot;infinity
+I	\{ \pm	&quot;{&quot; plusminus {}
+D	\{ \pm	&quot;{&quot; plusminus {}
+I	\{ \approx	&quot;{&quot; approx {}
+D	\{ \approx	&quot;{&quot; approx {}
+I	\{ \sim	&quot;{&quot;∼ {}
+D	\{ \sim	&quot;{&quot;∼ {}
+I	\{ =	&quot;{&quot; = {}
+D	\{ =	&quot;{&quot; = {}
+I	\{ +	&quot;{&quot; +{}
+D	\{ +	&quot;{&quot; +{}
+I	\{ -	&quot;{&quot;-{}
+D	\{ -	&quot;{&quot;-{}
+I	\{ ,	&quot;{&quot;,
+D	\{ ,	&quot;{&quot;,
+I	\{ !	&quot;{&quot; !
+D	\{ !	&quot;{&quot; !
+I	\{ \sin	&quot;{&quot;sin
+D	\{ \sin	&quot;{&quot;sin
+I	\{ \tan	&quot;{&quot;func tan
+D	\{ \tan	&quot;{&quot;func tan
+I	\{ (	&quot;{&quot;(
+D	\{ (	&quot;{&quot;(
+I	\{ )	&quot;{&quot;)
+D	\{ )	&quot;{&quot;)
+I	\{ x_1	&quot;{&quot;x_1
+D	\{ x_1	&quot;{&quot;x_1
+I	\{ \frac{a}{b}	&quot;{&quot;size*0.7 {a over b}
+D	\{ \frac{a}{b}	&quot;{&quot;{a over b}
+I	\{ \sqrt{2}	&quot;{&quot;sqrt {2}
+D	\{ \sqrt{2}	&quot;{&quot;sqrt {2}
+I	\{ \left(x\right)	&quot;{&quot;left ( x right )
+D	\{ \left(x\right)	&quot;{&quot;left ( x right )
+I	\{ \mathbf{x}	&quot;{&quot;bold nitalic {nitalic x}
+D	\{ \mathbf{x}	&quot;{&quot;bold nitalic {nitalic x}
+I	\{ \text{t}	&quot;{&quot;&quot;t&quot;
+D	\{ \text{t}	&quot;{&quot;&quot;t&quot;
+I	\{ \quad	&quot;{&quot;~
+D	\{ \quad	&quot;{&quot;~
+I	\{ \sum	&quot;{&quot;sum
+D	\{ \sum	&quot;{&quot;sum
+I	\{ \{	&quot;{&quot;&quot;{&quot;
+D	\{ \{	&quot;{&quot;&quot;{&quot;
 I	\{ \}	left lbrace  right rbrace
 D	\{ \}	left lbrace  right rbrace
-I	\{ \hat{x}	{hat x
-D	\{ \hat{x}	{hat x
-I	\{ /	{ / {}
-D	\{ /	{ / {}
-I	\{ {xy}	{{xy}
-D	\{ {xy}	{{xy}
-I	\{ \mid	{∣
-D	\{ \mid	{∣
-I	\{ :	{ : {}
-D	\{ :	{ : {}
-I	\} x	} x
-D	\} x	} x
-I	\} 2	} 2
-D	\} 2	} 2
-I	\} \alpha	} %ialpha
-D	\} \alpha	} %ialpha
-I	\} \partial	} partial
-D	\} \partial	} partial
-I	\} \ldots	} dotslow
-D	\} \ldots	} dotslow
-I	\} \infty	}infinity
-D	\} \infty	}infinity
-I	\} \pm	} plusminus {}
-D	\} \pm	} plusminus {}
-I	\} \approx	} approx {}
-D	\} \approx	} approx {}
-I	\} \sim	}∼ {}
-D	\} \sim	}∼ {}
-I	\} =	} = {}
-D	\} =	} = {}
-I	\} +	} +{}
-D	\} +	} +{}
-I	\} -	} -{}
-D	\} -	} -{}
-I	\} ,	},
-D	\} ,	},
-I	\} !	} !
-D	\} !	} !
-I	\} \sin	} sin
-D	\} \sin	} sin
-I	\} \tan	} func tan
-D	\} \tan	} func tan
-I	\} (	}(
-D	\} (	}(
-I	\} )	})
-D	\} )	})
-I	\} x_1	} x_1
-D	\} x_1	} x_1
-I	\} \frac{a}{b}	}size*0.7 {a over b}
-D	\} \frac{a}{b}	}{a over b}
-I	\} \sqrt{2}	}sqrt {2}
-D	\} \sqrt{2}	}sqrt {2}
-I	\} \left(x\right)	}left ( x right )
-D	\} \left(x\right)	}left ( x right )
-I	\} \mathbf{x}	} bold nitalic x
-D	\} \mathbf{x}	} bold nitalic x
-I	\} \text{t}	}&quot;t&quot;
-D	\} \text{t}	}&quot;t&quot;
-I	\} \quad	}~
-D	\} \quad	}~
-I	\} \sum	}sum
-D	\} \sum	}sum
-I	\} \{	}{
-D	\} \{	}{
-I	\} \}	}}
-D	\} \}	}}
-I	\} \hat{x}	} hat x
-D	\} \hat{x}	} hat x
-I	\} /	} / {}
-D	\} /	} / {}
-I	\} {xy}	}{xy}
-D	\} {xy}	}{xy}
-I	\} \mid	}∣ {}
-D	\} \mid	}∣ {}
-I	\} :	} : {}
-D	\} :	} : {}
+I	\{ \hat{x}	&quot;{&quot;hat x
+D	\{ \hat{x}	&quot;{&quot;hat x
+I	\{ /	&quot;{&quot; / {}
+D	\{ /	&quot;{&quot; / {}
+I	\{ {xy}	&quot;{&quot;{xy}
+D	\{ {xy}	&quot;{&quot;{xy}
+I	\{ \mid	&quot;{&quot;∣
+D	\{ \mid	&quot;{&quot;∣
+I	\{ :	&quot;{&quot; : {}
+D	\{ :	&quot;{&quot; : {}
+I	\} x	&quot;}&quot; x
+D	\} x	&quot;}&quot; x
+I	\} 2	&quot;}&quot; 2
+D	\} 2	&quot;}&quot; 2
+I	\} \alpha	&quot;}&quot; %ialpha
+D	\} \alpha	&quot;}&quot; %ialpha
+I	\} \partial	&quot;}&quot; partial
+D	\} \partial	&quot;}&quot; partial
+I	\} \ldots	&quot;}&quot; dotslow
+D	\} \ldots	&quot;}&quot; dotslow
+I	\} \infty	&quot;}&quot;infinity
+D	\} \infty	&quot;}&quot;infinity
+I	\} \pm	&quot;}&quot; plusminus {}
+D	\} \pm	&quot;}&quot; plusminus {}
+I	\} \approx	&quot;}&quot; approx {}
+D	\} \approx	&quot;}&quot; approx {}
+I	\} \sim	&quot;}&quot;∼ {}
+D	\} \sim	&quot;}&quot;∼ {}
+I	\} =	&quot;}&quot; = {}
+D	\} =	&quot;}&quot; = {}
+I	\} +	&quot;}&quot; +{}
+D	\} +	&quot;}&quot; +{}
+I	\} -	&quot;}&quot; -{}
+D	\} -	&quot;}&quot; -{}
+I	\} ,	&quot;}&quot;,
+D	\} ,	&quot;}&quot;,
+I	\} !	&quot;}&quot; !
+D	\} !	&quot;}&quot; !
+I	\} \sin	&quot;}&quot; sin
+D	\} \sin	&quot;}&quot; sin
+I	\} \tan	&quot;}&quot; func tan
+D	\} \tan	&quot;}&quot; func tan
+I	\} (	&quot;}&quot;(
+D	\} (	&quot;}&quot;(
+I	\} )	&quot;}&quot;)
+D	\} )	&quot;}&quot;)
+I	\} x_1	&quot;}&quot; x_1
+D	\} x_1	&quot;}&quot; x_1
+I	\} \frac{a}{b}	&quot;}&quot;size*0.7 {a over b}
+D	\} \frac{a}{b}	&quot;}&quot;{a over b}
+I	\} \sqrt{2}	&quot;}&quot;sqrt {2}
+D	\} \sqrt{2}	&quot;}&quot;sqrt {2}
+I	\} \left(x\right)	&quot;}&quot;left ( x right )
+D	\} \left(x\right)	&quot;}&quot;left ( x right )
+I	\} \mathbf{x}	&quot;}&quot; bold nitalic {nitalic x}
+D	\} \mathbf{x}	&quot;}&quot; bold nitalic {nitalic x}
+I	\} \text{t}	&quot;}&quot;&quot;t&quot;
+D	\} \text{t}	&quot;}&quot;&quot;t&quot;
+I	\} \quad	&quot;}&quot;~
+D	\} \quad	&quot;}&quot;~
+I	\} \sum	&quot;}&quot;sum
+D	\} \sum	&quot;}&quot;sum
+I	\} \{	&quot;}&quot;&quot;{&quot;
+D	\} \{	&quot;}&quot;&quot;{&quot;
+I	\} \}	&quot;}&quot;&quot;}&quot;
+D	\} \}	&quot;}&quot;&quot;}&quot;
+I	\} \hat{x}	&quot;}&quot; hat x
+D	\} \hat{x}	&quot;}&quot; hat x
+I	\} /	&quot;}&quot; / {}
+D	\} /	&quot;}&quot; / {}
+I	\} {xy}	&quot;}&quot;{xy}
+D	\} {xy}	&quot;}&quot;{xy}
+I	\} \mid	&quot;}&quot;∣ {}
+D	\} \mid	&quot;}&quot;∣ {}
+I	\} :	&quot;}&quot; : {}
+D	\} :	&quot;}&quot; : {}
 I	\hat{x} x	hat x x
 D	\hat{x} x	hat x x
 I	\hat{x} 2	hat x 2
@@ -3177,18 +3177,18 @@ I	\hat{x} \sqrt{2}	hat x sqrt {2}
 D	\hat{x} \sqrt{2}	hat x sqrt {2}
 I	\hat{x} \left(x\right)	hat xleft ( x right )
 D	\hat{x} \left(x\right)	hat xleft ( x right )
-I	\hat{x} \mathbf{x}	hat x bold nitalic x
-D	\hat{x} \mathbf{x}	hat x bold nitalic x
+I	\hat{x} \mathbf{x}	hat x bold nitalic {nitalic x}
+D	\hat{x} \mathbf{x}	hat x bold nitalic {nitalic x}
 I	\hat{x} \text{t}	hat x&quot;t&quot;
 D	\hat{x} \text{t}	hat x&quot;t&quot;
 I	\hat{x} \quad	hat x~
 D	\hat{x} \quad	hat x~
 I	\hat{x} \sum	hat xsum
 D	\hat{x} \sum	hat xsum
-I	\hat{x} \{	hat x {
-D	\hat{x} \{	hat x {
-I	\hat{x} \}	hat x}
-D	\hat{x} \}	hat x}
+I	\hat{x} \{	hat x &quot;{&quot;
+D	\hat{x} \{	hat x &quot;{&quot;
+I	\hat{x} \}	hat x&quot;}&quot;
+D	\hat{x} \}	hat x&quot;}&quot;
 I	\hat{x} \hat{x}	hat xhat x
 D	\hat{x} \hat{x}	hat xhat x
 I	\hat{x} /	hat x / {}
@@ -3243,18 +3243,18 @@ I	/ \sqrt{2}	{} / sqrt {2}
 D	/ \sqrt{2}	{} / sqrt {2}
 I	/ \left(x\right)	{} / left ( x right )
 D	/ \left(x\right)	{} / left ( x right )
-I	/ \mathbf{x}	{} / bold nitalic x
-D	/ \mathbf{x}	{} / bold nitalic x
+I	/ \mathbf{x}	{} / bold nitalic {nitalic x}
+D	/ \mathbf{x}	{} / bold nitalic {nitalic x}
 I	/ \text{t}	{} / &quot;t&quot;
 D	/ \text{t}	{} / &quot;t&quot;
 I	/ \quad	{} / ~
 D	/ \quad	{} / ~
 I	/ \sum	{} / sum
 D	/ \sum	{} / sum
-I	/ \{	{} / {
-D	/ \{	{} / {
-I	/ \}	{} / }
-D	/ \}	{} / }
+I	/ \{	{} / &quot;{&quot;
+D	/ \{	{} / &quot;{&quot;
+I	/ \}	{} / &quot;}&quot;
+D	/ \}	{} / &quot;}&quot;
 I	/ \hat{x}	{} / hat x
 D	/ \hat{x}	{} / hat x
 I	/ /	{} / / {}
@@ -3309,18 +3309,18 @@ I	{xy} \sqrt{2}	{xy}sqrt {2}
 D	{xy} \sqrt{2}	{xy}sqrt {2}
 I	{xy} \left(x\right)	{xy}left ( x right )
 D	{xy} \left(x\right)	{xy}left ( x right )
-I	{xy} \mathbf{x}	{xy}bold nitalic x
-D	{xy} \mathbf{x}	{xy}bold nitalic x
+I	{xy} \mathbf{x}	{xy}bold nitalic {nitalic x}
+D	{xy} \mathbf{x}	{xy}bold nitalic {nitalic x}
 I	{xy} \text{t}	{xy}&quot;t&quot;
 D	{xy} \text{t}	{xy}&quot;t&quot;
 I	{xy} \quad	{xy}~
 D	{xy} \quad	{xy}~
 I	{xy} \sum	{xy}sum
 D	{xy} \sum	{xy}sum
-I	{xy} \{	{xy}{
-D	{xy} \{	{xy}{
-I	{xy} \}	{xy}}
-D	{xy} \}	{xy}}
+I	{xy} \{	{xy}&quot;{&quot;
+D	{xy} \{	{xy}&quot;{&quot;
+I	{xy} \}	{xy}&quot;}&quot;
+D	{xy} \}	{xy}&quot;}&quot;
 I	{xy} \hat{x}	{xy}hat x
 D	{xy} \hat{x}	{xy}hat x
 I	{xy} /	{xy} / {}
@@ -3375,18 +3375,18 @@ I	\mid \sqrt{2}	∣sqrt {2}
 D	\mid \sqrt{2}	∣sqrt {2}
 I	\mid \left(x\right)	∣left ( x right )
 D	\mid \left(x\right)	∣left ( x right )
-I	\mid \mathbf{x}	∣bold nitalic x
-D	\mid \mathbf{x}	∣bold nitalic x
+I	\mid \mathbf{x}	∣bold nitalic {nitalic x}
+D	\mid \mathbf{x}	∣bold nitalic {nitalic x}
 I	\mid \text{t}	∣&quot;t&quot;
 D	\mid \text{t}	∣&quot;t&quot;
 I	\mid \quad	∣~
 D	\mid \quad	∣~
 I	\mid \sum	∣sum
 D	\mid \sum	∣sum
-I	\mid \{	∣{
-D	\mid \{	∣{
-I	\mid \}	∣}
-D	\mid \}	∣}
+I	\mid \{	∣&quot;{&quot;
+D	\mid \{	∣&quot;{&quot;
+I	\mid \}	∣&quot;}&quot;
+D	\mid \}	∣&quot;}&quot;
 I	\mid \hat{x}	∣hat x
 D	\mid \hat{x}	∣hat x
 I	\mid /	∣ / {}
@@ -3441,18 +3441,18 @@ I	: \sqrt{2}	{} : sqrt {2}
 D	: \sqrt{2}	{} : sqrt {2}
 I	: \left(x\right)	{} : left ( x right )
 D	: \left(x\right)	{} : left ( x right )
-I	: \mathbf{x}	{} : bold nitalic x
-D	: \mathbf{x}	{} : bold nitalic x
+I	: \mathbf{x}	{} : bold nitalic {nitalic x}
+D	: \mathbf{x}	{} : bold nitalic {nitalic x}
 I	: \text{t}	{} : &quot;t&quot;
 D	: \text{t}	{} : &quot;t&quot;
 I	: \quad	{} : ~
 D	: \quad	{} : ~
 I	: \sum	{} : sum
 D	: \sum	{} : sum
-I	: \{	{} : {
-D	: \{	{} : {
-I	: \}	{} : }
-D	: \}	{} : }
+I	: \{	{} : &quot;{&quot;
+D	: \{	{} : &quot;{&quot;
+I	: \}	{} : &quot;}&quot;
+D	: \}	{} : &quot;}&quot;
 I	: \hat{x}	{} : hat x
 D	: \hat{x}	{} : hat x
 I	: /	{} : / {}
@@ -3495,8 +3495,8 @@ I	\quad	~
 D	\quad	~
 I	\sum	sum
 D	\sum	sum
-I	\}	}
-D	\}	}
+I	\}	&quot;}&quot;
+D	\}	&quot;}&quot;
 I	/	{} / {}
 D	/	{} / {}
 I	{xy}	xy
@@ -3663,21 +3663,21 @@ I	(\gcd)	(func gcd)
 D	(\gcd)	(func gcd)
 I	\gcd_1 x	func gcd_1 x
 D	\gcd_1 x	{func gcd} csub {1} x
-I	\liminf	func liminf
-D	\liminf	func liminf
-I	a \liminf b	a func liminf b
-D	a \liminf b	a func liminf b
-I	(\liminf)	(func liminf)
-D	(\liminf)	(func liminf)
-I	\liminf_1 x	func liminf_1 x
+I	\liminf	func &quot;liminf&quot;
+D	\liminf	func &quot;liminf&quot;
+I	a \liminf b	a func &quot;liminf&quot; b
+D	a \liminf b	a func &quot;liminf&quot; b
+I	(\liminf)	(func &quot;liminf&quot;)
+D	(\liminf)	(func &quot;liminf&quot;)
+I	\liminf_1 x	func &quot;liminf&quot;_1 x
 D	\liminf_1 x	liminf from 1 x
-I	\limsup	func limsup
-D	\limsup	func limsup
-I	a \limsup b	a func limsup b
-D	a \limsup b	a func limsup b
-I	(\limsup)	(func limsup)
-D	(\limsup)	(func limsup)
-I	\limsup_1 x	func limsup_1 x
+I	\limsup	func &quot;limsup&quot;
+D	\limsup	func &quot;limsup&quot;
+I	a \limsup b	a func &quot;limsup&quot; b
+D	a \limsup b	a func &quot;limsup&quot; b
+I	(\limsup)	(func &quot;limsup&quot;)
+D	(\limsup)	(func &quot;limsup&quot;)
+I	\limsup_1 x	func &quot;limsup&quot;_1 x
 D	\limsup_1 x	limsup from 1 x
 I	\exp	exp
 D	\exp	exp
@@ -3763,14 +3763,14 @@ I	(\emptyset)	(emptyset)
 D	(\emptyset)	(emptyset)
 I	\emptyset_1 x	emptyset_1 x
 D	\emptyset_1 x	emptyset_1 x
-I	\varnothing	⌀
-D	\varnothing	⌀
-I	a \varnothing b	a⌀b
-D	a \varnothing b	a⌀b
-I	(\varnothing)	(⌀)
-D	(\varnothing)	(⌀)
-I	\varnothing_1 x	⌀_1 x
-D	\varnothing_1 x	⌀_1 x
+I	\varnothing	emptyset
+D	\varnothing	emptyset
+I	a \varnothing b	aemptysetb
+D	a \varnothing b	aemptysetb
+I	(\varnothing)	(emptyset)
+D	(\varnothing)	(emptyset)
+I	\varnothing_1 x	emptyset_1 x
+D	\varnothing_1 x	emptyset_1 x
 I	a \cdots b	a dotsaxis b
 D	a \cdots b	a dotsaxis b
 I	(\cdots)	( dotsaxis )
@@ -3971,12 +3971,12 @@ I	(\cup)	( union )
 D	(\cup)	( union )
 I	\cup_1 x	union_1 x
 D	\cup_1 x	union_1 x
-I	a \setminus b	a\b
-D	a \setminus b	a\b
-I	(\setminus)	(\)
-D	(\setminus)	(\)
-I	\setminus_1 x	\_1 x
-D	\setminus_1 x	\_1 x
+I	a \setminus b	a∖b
+D	a \setminus b	a∖b
+I	(\setminus)	(∖)
+D	(\setminus)	(∖)
+I	\setminus_1 x	∖_1 x
+D	\setminus_1 x	∖_1 x
 I	a \star b	a⋆b
 D	a \star b	a⋆b
 I	(\star)	(⋆)
@@ -4741,12 +4741,12 @@ I	(\mathrm{x})	(nitalic x)
 D	(\mathrm{x})	(nitalic x)
 I	\mathrm{x}_1 x	{nitalic x}_1 x
 D	\mathrm{x}_1 x	{nitalic x}_1 x
-I	a \mathbf{x} b	a bold nitalic x b
-D	a \mathbf{x} b	a bold nitalic x b
-I	(\mathbf{x})	(bold nitalic x)
-D	(\mathbf{x})	(bold nitalic x)
-I	\mathbf{x}_1 x	{bold nitalic x}_1 x
-D	\mathbf{x}_1 x	{bold nitalic x}_1 x
+I	a \mathbf{x} b	a bold nitalic {nitalic x} b
+D	a \mathbf{x} b	a bold nitalic {nitalic x} b
+I	(\mathbf{x})	(bold nitalic {nitalic x})
+D	(\mathbf{x})	(bold nitalic {nitalic x})
+I	\mathbf{x}_1 x	{bold nitalic {nitalic x}}_1 x
+D	\mathbf{x}_1 x	{bold nitalic {nitalic x}}_1 x
 I	a \mathit{x} b	a ital x b
 D	a \mathit{x} b	a ital x b
 I	(\mathit{x})	(ital x)
@@ -4805,14 +4805,14 @@ I	(\mathrm{ab})	(&quot;ab&quot;)
 D	(\mathrm{ab})	(&quot;ab&quot;)
 I	\mathrm{ab}_1 x	{&quot;ab&quot;}_1 x
 D	\mathrm{ab}_1 x	{&quot;ab&quot;}_1 x
-I	\mathbf{ab}	bold nitalic {ab}
-D	\mathbf{ab}	bold nitalic {ab}
-I	a \mathbf{ab} b	a bold nitalic {ab} b
-D	a \mathbf{ab} b	a bold nitalic {ab} b
-I	(\mathbf{ab})	(bold nitalic {ab})
-D	(\mathbf{ab})	(bold nitalic {ab})
-I	\mathbf{ab}_1 x	{bold nitalic {ab}}_1 x
-D	\mathbf{ab}_1 x	{bold nitalic {ab}}_1 x
+I	\mathbf{ab}	bold nitalic {&quot;ab&quot;}
+D	\mathbf{ab}	bold nitalic {&quot;ab&quot;}
+I	a \mathbf{ab} b	a bold nitalic {&quot;ab&quot;} b
+D	a \mathbf{ab} b	a bold nitalic {&quot;ab&quot;} b
+I	(\mathbf{ab})	(bold nitalic {&quot;ab&quot;})
+D	(\mathbf{ab})	(bold nitalic {&quot;ab&quot;})
+I	\mathbf{ab}_1 x	{bold nitalic {&quot;ab&quot;}}_1 x
+D	\mathbf{ab}_1 x	{bold nitalic {&quot;ab&quot;}}_1 x
 I	\text{ab}	&quot;ab&quot;
 D	\text{ab}	&quot;ab&quot;
 I	a \text{ab} b	a&quot;ab&quot;b
@@ -4829,14 +4829,14 @@ I	(\textbf{ab})	(bold {&quot;ab&quot;})
 D	(\textbf{ab})	(bold {&quot;ab&quot;})
 I	\textbf{ab}_1 x	bold {&quot;ab&quot;}_1 x
 D	\textbf{ab}_1 x	bold {&quot;ab&quot;}_1 x
-I	\textit{ab}	ital {ab}
-D	\textit{ab}	ital {ab}
-I	a \textit{ab} b	a ital {ab}b
-D	a \textit{ab} b	a ital {ab}b
-I	(\textit{ab})	(ital {ab})
-D	(\textit{ab})	(ital {ab})
-I	\textit{ab}_1 x	ital {ab}_1 x
-D	\textit{ab}_1 x	ital {ab}_1 x
+I	\textit{ab}	ital {&quot;ab&quot;}
+D	\textit{ab}	ital {&quot;ab&quot;}
+I	a \textit{ab} b	a ital {&quot;ab&quot;}b
+D	a \textit{ab} b	a ital {&quot;ab&quot;}b
+I	(\textit{ab})	(ital {&quot;ab&quot;})
+D	(\textit{ab})	(ital {&quot;ab&quot;})
+I	\textit{ab}_1 x	ital {&quot;ab&quot;}_1 x
+D	\textit{ab}_1 x	ital {&quot;ab&quot;}_1 x
 I	\operatorname{tr}	func tr
 D	\operatorname{tr}	func tr
 I	a \operatorname{tr} b	a func tr b
@@ -5329,34 +5329,34 @@ I	\text{\^{e}y}	&quot;êy&quot;
 D	\text{\^{e}y}	&quot;êy&quot;
 I	\text{caf\^{e}ys}	&quot;cafêys&quot;
 D	\text{caf\^{e}ys}	&quot;cafêys&quot;
-I	\^{e}y	^ey
-D	\^{e}y	^ey
-I	{\^{e}y}x	{^ey}x
-D	{\^{e}y}x	{^ey}x
+I	\^{e}y	&quot;^&quot;ey
+D	\^{e}y	&quot;^&quot;ey
+I	{\^{e}y}x	{&quot;^&quot;ey}x
+D	{\^{e}y}x	{&quot;^&quot;ey}x
 I	\text{\^{ e }}	&quot;ê&quot;
 D	\text{\^{ e }}	&quot;ê&quot;
 I	\text{caf\^{ e }s}	&quot;cafês&quot;
 D	\text{caf\^{ e }s}	&quot;cafês&quot;
-I	\^{ e }	^e
-D	\^{ e }	^e
-I	{\^{ e }}x	{^e}x
-D	{\^{ e }}x	{^e}x
+I	\^{ e }	&quot;^&quot;e
+D	\^{ e }	&quot;^&quot;e
+I	{\^{ e }}x	{&quot;^&quot;e}x
+D	{\^{ e }}x	{&quot;^&quot;e}x
 I	\text{\^ {} x}	&quot; x&quot;
 D	\text{\^ {} x}	&quot; x&quot;
 I	\text{caf\^ {} xs}	&quot;caf xs&quot;
 D	\text{caf\^ {} xs}	&quot;caf xs&quot;
-I	\^ {} x	^{}x
-D	\^ {} x	^{}x
-I	{\^ {} x}x	{^{}x}x
-D	{\^ {} x}x	{^{}x}x
-I	\^{}{}x	^{}{}x
-D	\^{}{}x	^{}{}x
-I	{\^{}{}x}x	{^{}{}x}x
-D	{\^{}{}x}x	{^{}{}x}x
-I	\^{\ss}	^&quot;ß&quot;
-D	\^{\ss}	^&quot;ß&quot;
-I	{\^{\ss}}x	{^&quot;ß&quot;}x
-D	{\^{\ss}}x	{^&quot;ß&quot;}x
+I	\^ {} x	&quot;^&quot;{}x
+D	\^ {} x	&quot;^&quot;{}x
+I	{\^ {} x}x	{&quot;^&quot;{}x}x
+D	{\^ {} x}x	{&quot;^&quot;{}x}x
+I	\^{}{}x	&quot;^&quot;{}{}x
+D	\^{}{}x	&quot;^&quot;{}{}x
+I	{\^{}{}x}x	{&quot;^&quot;{}{}x}x
+D	{\^{}{}x}x	{&quot;^&quot;{}{}x}x
+I	\^{\ss}	&quot;^&quot;&quot;ß&quot;
+D	\^{\ss}	&quot;^&quot;&quot;ß&quot;
+I	{\^{\ss}}x	{&quot;^&quot;&quot;ß&quot;}x
+D	{\^{\ss}}x	{&quot;^&quot;&quot;ß&quot;}x
 I	{\"{}}}x	&quot;}&quot;x
 D	{\"{}}}x	&quot;}&quot;x
 I	\text{\"{e}y}	&quot;ëy&quot;
@@ -5669,12 +5669,12 @@ I	\euro	€
 D	\euro	€
 I	\cent	¢
 D	\cent	¢
-I	\text{\quad}	&quot; &quot;
-D	\text{\quad}	&quot; &quot;
-I	\text{a\quad b}	&quot;a b&quot;
-D	\text{a\quad b}	&quot;a b&quot;
-I	\text{\quad{}x}	&quot; x&quot;
-D	\text{\quad{}x}	&quot; x&quot;
+I	\text{\quad}	&quot; &quot;
+D	\text{\quad}	&quot; &quot;
+I	\text{a\quad b}	&quot;a b&quot;
+D	\text{a\quad b}	&quot;a b&quot;
+I	\text{\quad{}x}	&quot; x&quot;
+D	\text{\quad{}x}	&quot; x&quot;
 I	\qquad	~~
 D	\qquad	~~
 I	\text{\{}	&quot;{&quot;
@@ -5757,14 +5757,14 @@ I	\textrm{\ae\o}	&quot;æø&quot;
 D	\textrm{\ae\o}	&quot;æø&quot;
 I	\textrm\'e	&quot;é&quot;
 D	\textrm\'e	&quot;é&quot;
-I	\textit{caf\'e}	ital {café}
-D	\textit{caf\'e}	ital {café}
-I	\textit{\"o\ss}	ital {öß}
-D	\textit{\"o\ss}	ital {öß}
-I	\textit{\ae\o}	ital {æø}
-D	\textit{\ae\o}	ital {æø}
-I	\textit\'e	ital é
-D	\textit\'e	ital é
+I	\textit{caf\'e}	ital {&quot;café&quot;}
+D	\textit{caf\'e}	ital {&quot;café&quot;}
+I	\textit{\"o\ss}	ital {&quot;öß&quot;}
+D	\textit{\"o\ss}	ital {&quot;öß&quot;}
+I	\textit{\ae\o}	ital {&quot;æø&quot;}
+D	\textit{\ae\o}	ital {&quot;æø&quot;}
+I	\textit\'e	ital {&quot;é&quot;}
+D	\textit\'e	ital {&quot;é&quot;}
 I	\textbf{caf\'e}	bold {&quot;café&quot;}
 D	\textbf{caf\'e}	bold {&quot;café&quot;}
 I	\textbf{\"o\ss}	bold {&quot;öß&quot;}
@@ -5813,14 +5813,14 @@ I	\mathit{\c{c} \dots}	ital {&quot;ç&quot; dotslow }
 D	\mathit{\c{c} \dots}	ital {&quot;ç&quot; dotslow }
 I	\mathit{\ae\o}	ital {&quot;æ&quot;&quot;ø&quot;}
 D	\mathit{\ae\o}	ital {&quot;æ&quot;&quot;ø&quot;}
-I	\mathbf{caf\'e}	bold nitalic {caf&quot;é&quot;}
-D	\mathbf{caf\'e}	bold nitalic {caf&quot;é&quot;}
-I	\mathbf{\"o\ss}	bold nitalic {&quot;ö&quot;&quot;ß&quot;}
-D	\mathbf{\"o\ss}	bold nitalic {&quot;ö&quot;&quot;ß&quot;}
-I	\mathbf{\c{c} \dots}	bold nitalic {&quot;ç&quot; dotslow }
-D	\mathbf{\c{c} \dots}	bold nitalic {&quot;ç&quot; dotslow }
-I	\mathbf{\ae\o}	bold nitalic {&quot;æ&quot;&quot;ø&quot;}
-D	\mathbf{\ae\o}	bold nitalic {&quot;æ&quot;&quot;ø&quot;}
+I	\mathbf{caf\'e}	bold nitalic {&quot;café&quot;}
+D	\mathbf{caf\'e}	bold nitalic {&quot;café&quot;}
+I	\mathbf{\"o\ss}	bold nitalic {&quot;öß&quot;}
+D	\mathbf{\"o\ss}	bold nitalic {&quot;öß&quot;}
+I	\mathbf{\c{c} \dots}	bold {&quot;ç&quot;dotslow}
+D	\mathbf{\c{c} \dots}	bold {&quot;ç&quot;dotslow}
+I	\mathbf{\ae\o}	bold nitalic {&quot;æø&quot;}
+D	\mathbf{\ae\o}	bold nitalic {&quot;æø&quot;}
 I	\operatorname{caf\'e}	func café
 D	\operatorname{caf\'e}	func café
 I	\operatorname{\"o\ss}	func öß
@@ -5881,8 +5881,8 @@ I	\text{\v{s}\v{c}\v{z}}	&quot;ščž&quot;
 D	\text{\v{s}\v{c}\v{z}}	&quot;ščž&quot;
 I	\text{\=a\.z\u{g}}	&quot;āżğ&quot;
 D	\text{\=a\.z\u{g}}	&quot;āżğ&quot;
-I	x\textit{ b}	x ital { b}
-D	x\textit{ b}	x ital { b}
+I	x\textit{ b}	x ital {&quot; b&quot;}
+D	x\textit{ b}	x ital {&quot; b&quot;}
 I	x\textbf{ b}	x bold {&quot; b&quot;}
 D	x\textbf{ b}	x bold {&quot; b&quot;}
 I	\operatorname{a1}	func &quot;a1&quot;
@@ -5945,8 +5945,8 @@ I	\mathbf{\c{c}}	bold nitalic {&quot;ç&quot;}
 D	\mathbf{\c{c}}	bold nitalic {&quot;ç&quot;}
 I	\mathbf{\'e}	bold nitalic {&quot;é&quot;}
 D	\mathbf{\'e}	bold nitalic {&quot;é&quot;}
-I	\mathbf{\ae b}	bold nitalic {&quot;æ&quot;b}
-D	\mathbf{\ae b}	bold nitalic {&quot;æ&quot;b}
+I	\mathbf{\ae b}	bold nitalic {&quot;æb&quot;}
+D	\mathbf{\ae b}	bold nitalic {&quot;æb&quot;}
 I	x\mathbf{\ae}y	x bold nitalic {&quot;æ&quot;} y
 D	x\mathbf{\ae}y	x bold nitalic {&quot;æ&quot;} y
 I	\mathbf{\ae}^2	{bold nitalic {&quot;æ&quot;}}^2
@@ -6093,8 +6093,8 @@ I	\boldsymbol{\ae}^2	{bold nitalic {&quot;æ&quot;}}^2
 D	\boldsymbol{\ae}^2	{bold nitalic {&quot;æ&quot;}}^2
 I	\mathit{a\dots}	ital {a dotslow }
 D	\mathit{a\dots}	ital {a dotslow }
-I	\mathbf{\ae\dots}	bold nitalic {&quot;æ&quot; dotslow }
-D	\mathbf{\ae\dots}	bold nitalic {&quot;æ&quot; dotslow }
+I	\mathbf{\ae\dots}	bold {&quot;æ&quot;dotslow}
+D	\mathbf{\ae\dots}	bold {&quot;æ&quot;dotslow}
 I	\mathrm{a\dots}	adotslow
 D	\mathrm{a\dots}	adotslow
 I	\mathrm{a\infty}	ainfinity
@@ -6119,39 +6119,39 @@ I	\texttt{ab}^2	font fixed &quot;ab&quot;^2
 D	\texttt{ab}^2	font fixed &quot;ab&quot;^2
 I	\textsf{}	font sans &quot;&quot;
 D	\textsf{}	font sans &quot;&quot;
-I	\mathop{\boxed{x}}	func
-D	\mathop{\boxed{x}}	func
-I	\mathop{\boxed{x}}\limits_{n}^{m}	{func } csub {n} csup {m}
-D	\mathop{\boxed{x}}\limits_{n}^{m}	{func } csub {n} csup {m}
-I	\mathop{\frac{a}{b}}_{n}	func_n
-D	\mathop{\frac{a}{b}}_{n}	func_n
-I	\mathop{\sqrt{x}}\limits_{n}	{func } csub {n}
-D	\mathop{\sqrt{x}}\limits_{n}	{func } csub {n}
-I	\mathop{\left(x\right)}\limits_{n}	{func } csub {n}
-D	\mathop{\left(x\right)}\limits_{n}	{func } csub {n}
-I	\mathop{a\boxed{x}b}\limits_{n}	{func ab} csub {n}
-D	\mathop{a\boxed{x}b}\limits_{n}	{func ab} csub {n}
-I	\mathop{lim\boxed{y}}_{n}	func lim_n
-D	\mathop{lim\boxed{y}}_{n}	lim from n
-I	\mathop{\mathbf{d}\boxed{x}}	func 𝐝
-D	\mathop{\mathbf{d}\boxed{x}}	func 𝐝
-I	\mathop{\text{ a}\boxed{x}}	func &quot; a&quot;
-D	\mathop{\text{ a}\boxed{x}}	func &quot; a&quot;
-I	\mathop{\,\boxed{y}}	func &quot; &quot;
-D	\mathop{\,\boxed{y}}	func &quot; &quot;
-I	\mathop{x^2\boxed{y}}	func
-D	\mathop{x^2\boxed{y}}	func
+I	\mathop{\boxed{x}}	\boxed{x}
+D	\mathop{\boxed{x}}	\boxed{x}
+I	\mathop{\boxed{x}}\limits_{n}^{m}	\underset{n}{\overset{m}{\boxed{x}}}
+D	\mathop{\boxed{x}}\limits_{n}^{m}	\underset{n}{\overset{m}{\boxed{x}}}
+I	\mathop{\frac{a}{b}}_{n}	{size*0.7 {a over b}}_n
+D	\mathop{\frac{a}{b}}_{n}	{a over b}_n
+I	\mathop{\sqrt{x}}\limits_{n}	{sqrt {x}}_n
+D	\mathop{\sqrt{x}}\limits_{n}	{sqrt {x}}_n
+I	\mathop{\left(x\right)}\limits_{n}	{left ( x right )}_n
+D	\mathop{\left(x\right)}\limits_{n}	{left ( x right )}_n
+I	\mathop{a\boxed{x}b}\limits_{n}	\underset{n}{a\boxed{x}b}
+D	\mathop{a\boxed{x}b}\limits_{n}	\underset{n}{a\boxed{x}b}
+I	\mathop{lim\boxed{y}}_{n}	{lim\boxed{y}}_{n}
+D	\mathop{lim\boxed{y}}_{n}	{lim\boxed{y}}_{n}
+I	\mathop{\mathbf{d}\boxed{x}}	\mathbf{d}\boxed{x}
+D	\mathop{\mathbf{d}\boxed{x}}	\mathbf{d}\boxed{x}
+I	\mathop{\text{ a}\boxed{x}}	\text{ a}\boxed{x}
+D	\mathop{\text{ a}\boxed{x}}	\text{ a}\boxed{x}
+I	\mathop{\,\boxed{y}}	\,\boxed{y}
+D	\mathop{\,\boxed{y}}	\,\boxed{y}
+I	\mathop{x^2\boxed{y}}	x^{2}\boxed{y}
+D	\mathop{x^2\boxed{y}}	x^{2}\boxed{y}
 I	\mathop{}_n	func_n
 D	\mathop{}_n	func_n
-I	\mathop{\frac{a}{b}}^{m}	func^m
-D	\mathop{\frac{a}{b}}^{m}	func^m
-I	\mathop{\boxed{x}}'	func&#39;
-D	\mathop{\boxed{x}}'	func&#39;
-I	\textit{ }_n	ital_n
-D	\textit{ }_n	ital_n
-I	\textit{ }^m	ital^m
-D	\textit{ }^m	ital^m
-I	\textit{a}_n	ital a_n
-D	\textit{a}_n	ital a_n
+I	\mathop{\frac{a}{b}}^{m}	{size*0.7 {a over b}}^m
+D	\mathop{\frac{a}{b}}^{m}	{a over b}^m
+I	\mathop{\boxed{x}}'	\boxed{x}&#39;
+D	\mathop{\boxed{x}}'	\boxed{x}&#39;
+I	\textit{ }_n	ital {&quot; &quot;}_n
+D	\textit{ }_n	ital {&quot; &quot;}_n
+I	\textit{ }^m	ital {&quot; &quot;}^m
+D	\textit{ }^m	ital {&quot; &quot;}^m
+I	\textit{a}_n	ital {&quot;a&quot;}_n
+D	\textit{a}_n	ital {&quot;a&quot;}_n
 I	\text{ }_n	&quot; &quot;_n
 D	\text{ }_n	&quot; &quot;_n

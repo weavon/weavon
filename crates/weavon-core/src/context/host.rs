@@ -113,7 +113,7 @@ impl<'a> FetchRequest<'a> {
 
     /// The idle timeout of [`Host::fetch`] on a host that sends requests to
     /// the network. It matches the 30-second response timeout of
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub const DEFAULT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
     /// The idle timeout of [`Host::fetch_with_idle`] for interactive
@@ -225,7 +225,7 @@ pub trait Host: Send {
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let bytes = self.read_file(path)?;
         if bytes.len() > max_bytes {
-            return Err(files::too_large(max_bytes));
+            return Err(files::too_large(max_bytes as u64));
         }
         Ok(bytes)
     }
@@ -408,7 +408,7 @@ pub trait Host: Send {
     fn write_standard_stream(&mut self, _stream: StandardStream, _bytes: &[u8]) {}
 
     /// Returns the names of the entries of a directory, without `.` and `..`,
-    /// in the order of the system.
+    /// sorted by the bytes of the names.
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         Err(files::unsupported(path))
     }

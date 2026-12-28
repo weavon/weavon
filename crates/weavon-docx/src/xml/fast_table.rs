@@ -110,7 +110,7 @@ fn scan_fast_tbl_pr(
 }
 
 /// Whether a `w:tblLook` with these `w:firstRow` and `w:val` attributes makes
-/// the first row a header row. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes only `1` as on; native mode
+/// the first row a header row. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes only `1` as on; native mode
 /// also takes the other on values of the OOXML schema.
 pub(crate) fn look_first_row(first_row: Option<&str>, val: Option<&str>, native: bool) -> bool {
     if let Some(value) = first_row {

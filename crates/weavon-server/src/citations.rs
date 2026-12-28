@@ -1,6 +1,6 @@
-use weavon::citeproc::filter::{Hooks, process_citations};
 use weavon::formats;
 use weavon_ast::{MetaValue, Pandoc};
+use weavon_citeproc::filter::{Hooks, process_citations};
 use weavon_core::shared::IntoText as _;
 use weavon_core::{Context, Error, PureHost, ReaderOptions, Result, Sources};
 

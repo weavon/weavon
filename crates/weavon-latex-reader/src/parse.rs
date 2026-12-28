@@ -2,14 +2,48 @@
 //! while hot tokenization, stream access, argument parsing, and inline parsing
 //! live in `weavon-latex-reader-core` (`opt-level = "s"`).
 
+// Keep literal results together so a command needs only its index in the name table.
+macro_rules! command_text {
+    ($key:expr, $($first:literal $(| $alias:literal)* => $value:literal,)+) => {{
+        use weavon_ast::keyword::{Names, pack, size};
+        const GROUPS: &[&[&str]] = &[$(&[$first, $($alias),*]),+];
+        const NAMES: Names = pack::<{ size(GROUPS) }>(GROUPS).names();
+        const TEXT: &str = concat!($($value),+);
+        const OFFSETS: &[u16] = &{
+            assert!(TEXT.len() <= u16::MAX as usize);
+            let mut end = 0;
+            [0, $({ end += $value.len() as u16; end }),+]
+        };
+        $crate::parse::command_value(NAMES.lookup($key), TEXT, OFFSETS)
+    }};
+}
+
+fn command_value(index: u8, text: &'static str, offsets: &[u16]) -> Option<&'static str> {
+    let i = usize::from(index);
+    let start = usize::from(*offsets.get(i)?);
+    let end = usize::from(*offsets.get(i + 1)?);
+    text.get(start..end)
+}
+
 mod arguments;
+mod attempts;
+mod auto_id;
+mod block_probe;
+mod cell_urls;
 mod conditionals;
 mod definitions;
 mod document_commands;
+mod enumerate;
 mod environments;
 mod eval;
 mod expansion;
+mod fast_block;
+mod fast_env;
+mod fast_table;
 mod inline_commands;
+mod math;
+mod meta_commands;
+mod options;
 mod preamble;
 mod quantities;
 mod raw_content;
@@ -19,33 +53,41 @@ mod theorem;
 pub(crate) mod translations;
 mod xparse;
 
+pub(crate) use weavon_latex_reader_core::parse::{
+    Ahead, BASE_SPECULATIVE_ROUNDS, BYTES_PER_DEADLINE_CHECK, Body, BodyFacts, Branch, ColdHooks,
+    CondMark, ConditionalMarks, Conditionals, DEADLINE_STEPS, Delimiter, Delimiters,
+    EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, EnvironmentMarks, FOOTNOTE_MARK, FiProfile,
+    Float, GroupMode, MAX_EXPANSION_DEPTH, MAX_FAST_SCAN_TOKENS, MAX_OPTION_TOKENS, Macro,
+    MacroState, NBSP, NO_LIST, Nesting, NumberMark, Origin, Parameter, ParameterKind, Parser,
+    Processor, R, RecordMark, Role, Rounds, SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning,
+    Series, Signature, Stop, TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until,
+    add_blocks, after_document, is_declaration, is_option_space, is_stream_noop,
+    is_tex_conditional, known_words, name_in, parameter_count, plain_cell_inlines, plain_scans,
+    push_extracting_spaces_from, scan_plain_group_inlines, skip_option_gap, tokens_text_in,
+    unescape_checked, without_comments,
+};
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
+#[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{
-    Body, Branch, ColdHooks, CondMark, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End,
-    EnvironmentMacro, FOOTNOTE_MARK, Float, FloatKey, FloatKind, MAX_EXPANSION_DEPTH,
-    MAX_OPTION_TOKENS, Macro, MacroState, NBSP, Origin, Parameter, ParameterKind, Parser,
-    Processor, R, RecordMark, Rounds, SectionCounter, SectionUnit, Sectioning, Signature, Stop,
-    TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
-    code_inlines_into, is_declaration, is_option_space, is_stream_noop, letter_symbol,
-    match_environments, match_groups, name_in, option_end, parameter_count, plain_scans,
-    push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
+    arguments::COPIED_LINE_BYTES, inline_content::RETURNED_BLOCKS,
 };
 
+pub(crate) use block_probe::text_holds_line_width;
 pub(crate) use definitions::is_definition;
-use definitions::{dimension, is_def_word, iso_date, key_value_options};
-use document_commands::trim_number;
+use definitions::{dimension, for_each_kv_option, is_def_word, iso_date};
+use document_commands::{class_div, push_raw_latex, trim_number};
 #[cfg(test)]
 pub(crate) use environments::ENVIRONMENTS;
 pub(crate) use environments::{EnvironmentKind, environment_class, is_inline_environment};
-use expansion::substitute;
-use expansion::token_cost;
+use expansion::{substitute, token_cost_checked};
+use fast_env::RawEnd;
 use inline_commands::{
-    babel_language, dir_attr, is_latex_block_only, is_latex_unknown_command, is_meta_command,
-    language_attr,
+    babel_language, code_inlines_into, dir_attr, is_latex_block_only, is_latex_unknown_command,
+    is_meta_command, is_size_or_fill, is_unknown_to_pandoc, language_attr,
 };
-pub(crate) use inline_commands::{is_block_only, is_unknown_command};
-use raw_content::{code_attributes, listing_extension};
+pub(crate) use inline_commands::{is_block_only, is_unknown_command, letter_symbol};
+use raw_content::{code_attributes, is_raw_block_command, is_spacing_block, listing_extension};
 use references::{
     Star, citation_mode, citation_star, key_group, multi_citation_mode, section_reference,
 };
@@ -62,14 +104,12 @@ use weavon_ast::{
     Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, MetaValue, QuoteType, Row,
     Table, TableBody, TableHead, Target, Text,
 };
-use weavon_core::shared::auto_identifier;
 use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 
 use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::tokens::{
     Kind, KindTag, SpanLimit, TextPool, TextSpan, Tok, listings_language, tokenize_for_include,
-    tokenize_into_arena,
 };
 
 /// Mutable cold-module view over `weavon_latex_reader_core::parse::Parser`.
@@ -120,6 +160,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     #[inline(always)]
+    pub(super) fn before_group<T>(
+        &mut self,
+        run: impl FnOnce(&mut Cold<'_, 'a, 'c>) -> R<T>,
+    ) -> R<T> {
+        self.0.before_group(|p| run(&mut Cold(p)))
+    }
+
+    #[inline(always)]
     pub(super) fn nested<T>(&mut self, run: impl FnOnce(&mut Cold<'_, 'a, 'c>) -> R<T>) -> R<T> {
         self.0.nested(|p| run(&mut Cold(p)))
     }
@@ -160,10 +208,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(crate) fn document(&mut self) -> R<Vec<Block>> {
         self.math_mode = Some(false);
-        let blocks = self.blocks(End::Input);
-        // A group word outside each paragraph ends its try here.
-        self.end_group_trials();
-        let mut blocks = blocks?;
+        let mut blocks = self.blocks(End::Input)?;
         if !self.footnote_text.is_empty() {
             fn resolve_footnotes(
                 inlines: &mut [Inline],
@@ -237,31 +282,30 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     expand_tokens: |p, tokens| Cold(p).expand_tokens(tokens),
     check_argument_slow: |p, name, skip| ColdRef(p).check_argument_slow(name, skip),
     command: |p, name, source, depth, out, until| Cold(p).command(name, source, depth, out, until),
+    accent: |p, accent, out| Cold(p).accent(accent, out),
+    auto_identifier_large: auto_id::auto_identifier_large,
     definition: |p, name, origin| Cold(p).definition(name, origin),
     is_active_definition: |p, name| ColdRef(p).is_active_definition(name),
     field_definition_name: |p| ColdRef(p).field_definition_name(),
     consume_field_definition: |p, name| Cold(p).consume_field_definition(name),
-    group_holds_block: |p| ColdRef(p).group_holds_block(),
+    group_mode: |p| ColdRef(p).group_mode(),
+    inline_cmd_holds_block: |p, name| ColdRef(p).inline_cmd_holds_block(name),
     color_holds_block: |p| ColdRef(p).color_holds_block(),
     raw_inline_suffix: |p| Cold(p).raw_inline_suffix(),
     expands_raw_token: |p, tok| ColdRef(p).expands_raw_token(tok),
+    dollar_math: |p, out| Cold(p).dollar_math(out),
+    math_until: |p, close, math, start| Cold(p).math_until(close, math, start),
+    stray_end: |p, end| Cold(p).stray_end(end),
+    match_environments: |p| ColdRef(p).match_environments(),
+    evaluated_condition: |p, name| ColdRef(p).evaluated_condition(name),
+    after_conditional_word: |p, index| ColdRef(p).after_conditional_word(index),
+    read_changed_words: |p| ColdRef(p).read_changed_words(),
+    read_conditional: |p| Cold(p).read_conditional(),
     is_inline_environment,
     is_latex_block_only,
     block_command: |p, name, blocks| Cold(p).block_command(name, blocks),
     raw_block_command: |p, blocks| Cold(p).unknown_block_command(blocks),
-    begin_environment: |p, env, blocks, in_item| {
-        let mut c = Cold(p);
-        let class = c.classify_environment(env);
-        if class.kind == EnvironmentKind::Math {
-            return Ok(true);
-        }
-        let prev_len = blocks.len();
-        if let Err(err) = c.group(|parser| parser.environment(env, class, blocks, in_item)) {
-            blocks.truncate(prev_len);
-            return Err(err);
-        }
-        Ok(false)
-    },
+    begin_environment: |p, env, blocks| Cold(p).begin_environment_entry(env, blocks),
 };
 
 pub(crate) fn new_parser<'a, 'c>(

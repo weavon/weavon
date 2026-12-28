@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from oracle import checked_oracle  # noqa: E402
 from paths import cargo_binary  # noqa: E402
 OUT = ROOT / "tools/commonmark-cases/matrices.json"
 LIMIT = int(os.environ.get("MATRIX_SHOW", "20"))
@@ -500,6 +501,7 @@ def record(names):
     """Records the named matrices and keeps the stored entries of the others.
     The error text of a refused input is kept too."""
     oracle = os.environ["WEAVON_ORACLE_PANDOC"]
+    checked_oracle(oracle)
     kept = []
     if OUT.exists() and set(names) != set(MATRICES):
         kept = [e for e in json.loads(OUT.read_text(encoding="utf-8")) if e["matrix"] not in names]

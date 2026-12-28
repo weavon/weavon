@@ -21,7 +21,7 @@ fn span_text(text: &'static str, (start, end): (u16, u16)) -> &'static str {
 /// The Weavon native-only extensions of ADR 34, in name order.
 ///
 /// Only [`CompatMode::Native`] accepts them. [`crate::ALL_EXTENSIONS`] does not list
-/// them, so it stays equal to the <!-- fact:extensions -->90<!-- /fact --> extensions of Pandoc 3.14.
+/// them, so it stays equal to the <!-- fact:extensions -->90<!-- /fact --> extensions of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub const NATIVE_EXTENSIONS: &[Extension] = &[
     Extension::XAlerts,
     Extension::XBlockRefs,
@@ -98,7 +98,7 @@ impl Extension {
     }
 
     /// Returns the extension with the given Pandoc name. A native `x_` name
-    /// gives `None`, as in Pandoc 3.14.
+    /// gives `None`, as in Pandoc.
     pub fn from_name(name: &str) -> Option<Extension> {
         let index = EXTENSION_NAME_SPANS
             .binary_search_by(|&(_, span)| span_text(EXTENSION_NAMES_TEXT, span).cmp(name))
@@ -271,7 +271,7 @@ impl FormatSpec {
     ///
     /// A name with a `.` is a file name, for example a custom script: it
     /// keeps its case, and it ends at the first `+` or `-` after the last
-    /// `.`, as in Pandoc 3.14. `my-writer.lua+foo` is the script
+    /// `.`, as in Pandoc. `my-writer.lua+foo` is the script
     /// `my-writer.lua` with `+foo`, `x+y.lua` is the script `x+y.lua`, and
     /// `A-B.C` is the unknown format `A-B.C`.
     pub fn parse(spec: &str) -> FormatSpec {
@@ -314,11 +314,11 @@ impl FormatSpec {
     /// Fails with [`Error::UnsupportedExtension`] when the format does not
     /// accept an extension, as Pandoc does. An `x_` name fails too.
     pub fn extensions(&self) -> Result<Extensions> {
-        self.extensions_with_mode(CompatMode::Pandoc3_14)
+        self.extensions_with_mode(CompatMode::Pandoc)
     }
 
     /// Applies the extension changes in a mode. Compat mode gives the result
-    /// of Pandoc 3.14. Native mode also accepts the extensions of
+    /// of Pandoc. Native mode also accepts the extensions of
     /// [`supported_extensions_for_mode`].
     pub fn extensions_with_mode(&self, mode: CompatMode) -> Result<Extensions> {
         let supported = supported_extensions_for_mode(&self.name, mode);
@@ -423,7 +423,7 @@ mod tests {
             parse("e-f.lua+"),
             ("e-f.lua".into(), vec![(true, "".into())])
         );
-        // Pandoc 3.14: `Unknown output format 'NOEXT.LUA'`, `'A-B.C'`,
+        // Pandoc: `Unknown output format 'NOEXT.LUA'`, `'A-B.C'`,
         // `'Foo.Bar'` and `'markdown+foo.bar'`.
         assert_eq!(
             parse("NOEXT.LUA+smart"),
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(plain.name, "html");
         assert!(plain.changes.is_empty());
 
-        // Pandoc 3.14 accepts `-f MARKDOWN+SMART` and prints `Unknown input format 'nosuch'` for `-f NOSUCH`.
+        // Pandoc accepts `-f MARKDOWN+SMART` and prints `Unknown input format 'nosuch'` for `-f NOSUCH`.
         let upper = FormatSpec::parse("MARKDOWN+Smart-EMOJI");
         assert_eq!(upper.name, "markdown");
         assert_eq!(
@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn enable_overrides_disable_as_in_pandoc() {
-        // Pandoc 3.14 collects disables and enables into sets and applies
+        // Pandoc collects disables and enables into sets and applies
         // disables before enables, so `+ext-ext` leaves `ext` enabled.
         let extensions = FormatSpec::parse("markdown-smart+smart")
             .extensions()
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn rejects_an_extension_that_the_format_does_not_accept() {
-        // Pandoc 3.14: `pandoc -f json+smart` and `pandoc -f markdown+nosuch` exit with 23.
+        // Pandoc: `pandoc -f json+smart` and `pandoc -f markdown+nosuch` exit with 23.
         let error = FormatSpec::parse("json+smart").extensions().unwrap_err();
         assert_eq!(
             error,
@@ -601,7 +601,7 @@ mod tests {
             all.enable(*extension);
             assert_eq!(Extension::from_name(extension.name()), None);
             assert_eq!(
-                Extension::from_name_with_mode(extension.name(), CompatMode::Pandoc3_14),
+                Extension::from_name_with_mode(extension.name(), CompatMode::Pandoc),
                 None
             );
             assert_eq!(
@@ -611,7 +611,7 @@ mod tests {
         }
         assert_eq!(all.iter().count(), 101);
         assert_eq!(
-            Extension::from_name_with_mode("smart", CompatMode::Pandoc3_14),
+            Extension::from_name_with_mode("smart", CompatMode::Pandoc),
             Some(Extension::Smart)
         );
         assert_eq!(
@@ -634,13 +634,13 @@ mod tests {
             let error = FormatSpec::parse(spec).extensions().unwrap_err();
             assert_eq!(error.exit_code(), 23, "{spec}");
             assert_eq!(
-                FormatSpec::parse_with_mode(spec, CompatMode::Pandoc3_14).unwrap_err(),
+                FormatSpec::parse_with_mode(spec, CompatMode::Pandoc).unwrap_err(),
                 error
             );
         }
         for format in ["markdown", "html", "docx", "nosuch"] {
             assert_eq!(
-                supported_extensions_for_mode(format, CompatMode::Pandoc3_14),
+                supported_extensions_for_mode(format, CompatMode::Pandoc),
                 supported_extensions(format)
             );
         }

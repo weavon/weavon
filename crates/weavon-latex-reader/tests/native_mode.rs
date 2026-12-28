@@ -47,6 +47,57 @@ mod tests {
     }
 
     #[test]
+    fn norsk_is_bokmal() {
+        for input in ["\\textnorsk{x}\n", "\\foreignlanguage{norsk}{x}\n"] {
+            assert_native(
+                input,
+                "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"nb\" ) ] ) [ Str \"x\" ] ]\n]\n",
+            );
+        }
+    }
+
+    #[test]
+    fn a_character_after_an_option_with_a_conditional_is_no_citation_key() {
+        assert_native(
+            "\\newif\\ifq \\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}",
+            "[ Para [ Str \"b]\" , Span ( \"\" , [] , [] ) [ Str \"k\" ] ] ]\n",
+        );
+        let cites = |text: &str| {
+            let output = native(&format!("\\newif\\ifq {text}\n"), &[]);
+            output.expect(text).contains("citationId")
+        };
+        for text in [
+            "\\cite[\\qtrue \\ifq a \\else ] \\fi b]{k}",
+            "\\cite[\\iftrue a ] \\else x\\fi b]{k}",
+            "\\def\\m{\\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}} \\m",
+            "\\def\\m{\\cite[\\qtrue \\ifq a \\else ] \\fi b]{k}} \\m",
+            "\\cite[\\ifq a \\else ]\n\\fi\nb",
+            "\\cite[\\ifq a \\else ]\\fi\nb",
+            "\\cite[\\ifq a \\else ] \\fi [c] b",
+            "\\cite[\\iftrue \\iftrue a\\fi ] \\fi b",
+            "\\iftrue \\cite[a] \\fi b",
+            "\\def\\m{\\iftrue \\cite[a]\\fi b}\\m",
+            "\\def\\m{\\iftrue\\cite\\fi b}\\m",
+            "\\def\\m{\\cite[\\iftrue a ]\\fi}\\m b",
+            "\\def\\m{\\cite[\\iftrue a ]}\\m \\fi b",
+        ] {
+            assert!(!cites(text), "{text}");
+        }
+        for text in [
+            "\\cite[a] b",
+            "\\def\\m{\\cite[a]b}\\m",
+            "\\cite[\\iftrue a\\fi ] b",
+            "\\iftrue x\\fi \\cite b",
+            "\\def\\m{\\iftrue x\\fi \\cite[a]b}\\m",
+            "\\cite[\\iftrue a ]\\fi {b}",
+            "\\def\\m{\\cite[\\iftrue a ] \\fi {b}}\\m",
+            "\\cites[\\iftrue a ] \\else x\\fi {b}[\\iftrue a ] \\fi {c}",
+        ] {
+            assert!(cites(text), "{text}");
+        }
+    }
+
+    #[test]
     fn open_groups_and_stray_closers_end_as_in_latex() {
         let cases = [
             (
@@ -59,15 +110,15 @@ mod tests {
             ),
             (
                 "\\textit{ a:\n\\begin{itemize}\n\\item x\n\\end{itemize}\n}\nz\n",
-                "[ Para [ Emph [ Str \"a:\" ] ]\n, BulletList [ [ Para [ Str \"x\" ] ] ]\n, Para [ Str \"z\" ]\n]\n",
+                "[ Para [ Emph [ Str \"a:\" ] ]\n, BulletList [ [ Para [ Emph [ Str \"x\" ] ] ] ]\n, Para [ Str \"z\" ]\n]\n",
             ),
             (
                 "\\begin{figure}\n\\caption{a\n \n b}\n\\end{figure}\n",
-                "[ Figure\n    ( \"\" , [] , [] )\n    (Caption\n       Nothing [ Plain [ Str \"a\" , SoftBreak , Str \"b\" ] ])\n    []\n]\n",
+                "[ Figure\n    ( \"\" , [] , [] )\n    (Caption Nothing [ Para [ Str \"a\" ] , Para [ Str \"b\" ] ])\n    []\n]\n",
             ),
             (
                 "\\emph{a \\section{S} b}\n",
-                "[ Para [ Emph [ Str \"a\" ] ]\n, Header 1 ( \"s\" , [] , [] ) [ Str \"S\" ]\n, Para [ Str \"b\" ]\n]\n",
+                "[ Para [ Emph [ Str \"a\" ] ]\n, Header 1 ( \"s\" , [] , [] ) [ Str \"S\" ]\n, Para [ Emph [ Str \"b\" ] ]\n]\n",
             ),
             ("a}b\n", "[ Para [ Str \"ab\" ] ]\n"),
             (
@@ -84,7 +135,7 @@ mod tests {
             ),
             (
                 "a $b\n",
-                "[ Para [ Str \"a\" , Space , Math InlineMath \"b\" ] ]\n",
+                "[ Para [ Str \"a\" , Space , Math InlineMath \"b\\n\" ] ]\n",
             ),
             ("\\foo{abc\n", "[]\n"),
         ];
@@ -199,7 +250,7 @@ mod tests {
             "a\\vskip -\\parskip b\n",
             "a\\hskip\\fill b\n",
         ] {
-            assert_native(input, "[ Para [ Str \"a\" , Space , Str \"b\" ] ]\n");
+            assert_native(input, "[ Para [ Str \"ab\" ] ]\n");
         }
     }
 }

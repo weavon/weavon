@@ -1,0 +1,25 @@
+\input fonts.inc
+\rm \hsize=100pt \vsize=80pt \topskip=10pt \splittopskip=8pt \splitmaxdepth=2pt
+\output={\immediate\write16{>>out \number\outputpenalty: \the\pagegoal: \the\insertpenalties: \the\badness:[\topmark][\firstmark][\botmark]}\ifvoid100\else\showbox100 \setbox0\box100 \fi\shipout\box255 }
+\def\T{The quick brown fox jumps over the lazy dog and runs into the forest where nobody can find it }
+\count100=1000 \dimen100=50pt \skip100=5pt plus 1pt
+\def\foot#1{\insert100{\hsize=100pt \noindent #1\par}}
+\T\mark{A}\T\par\T\par\mark{B}\T\T\T\par\mark{C}
+\T\foot{note one}\T\T\foot{\T\T\T\T}\T\foot{a}\T\T\T\par
+\vskip 30pt\penalty-100 \T\par\vfil\penalty-10000 
+\T\par\penalty-200\T\par
+\immediate\write16{>>\the\pagetotal,\the\pagegoal,\the\pagedepth,\the\pagestretch,\the\pageshrink,\the\pagefilstretch}
+\setbox1\vbox{\T\T\mark{X}\T\mark{Y}\T\par}
+\setbox2\vsplit1 to 30pt \showbox2 \showbox1 \immediate\write16{>>[\splitfirstmark][\splitbotmark]}
+\setbox2\vsplit1 to 50pt \showbox2 \showbox1 \immediate\write16{>>[\splitfirstmark][\splitbotmark]}
+\setbox2\vsplit1 to 500pt \showbox2 \showbox1 \immediate\write16{>>[\splitfirstmark][\splitbotmark]}
+\setbox2\vsplit1 to 500pt \showbox2
+\holdinginserts=1 \T\foot{note one}\T\T\T\par
+\holdinginserts=0 \savingvdiscards=1 \T\foot{note one}\T\T\T\T\penalty-10000\vskip 3pt\par\T
+\setbox3\vbox{\pagediscards}\showbox3
+\hbox{x}\penalty-10000\vskip 3pt\kern2pt\hbox{y}\setbox3\vbox{\pagediscards}\showbox3
+\setbox3\vbox{\T\T\vskip4pt\T}\setbox4\vsplit3 to 20pt\setbox3\vbox{\splitdiscards}\showbox3
+\marks3{three}\mark{D}\T\par\floatingpenalty=100 \T\insert100{\floatingpenalty=100 \T\T\T\par}\insert100{\floatingpenalty=100 b}\T\par
+\output={\global\setbox7\box255 \showbox7\unvbox7 \penalty\outputpenalty\immediate\write16{>>dead\the\deadcycles}\ifnum\deadcycles>3\global\output={}\fi}
+\T\T\T\T\T\par\T
+\end

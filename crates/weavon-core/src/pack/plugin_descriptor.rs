@@ -8,10 +8,6 @@ const ABI: &str = "weavon-plugin-1";
 const OUTPUT: &str = "pandoc-json";
 const MAX_NAME_LEN: usize = 32;
 const MAX_EXTENSION_LEN: usize = 16;
-const NAME_RULE: &str = "A format name is a lowercase ASCII letter and at most 31 more \
-     lowercase ASCII letters, digits, _ and -.";
-const EXTENSION_RULE: &str = "An extension is a lowercase ASCII letter or digit and at most \
-     15 more lowercase ASCII letters, digits, _ and -, with no dot.";
 
 /// The descriptor `plugin.json` of a pack of kind `wasm`. The signature of
 /// the manifest covers it, as it covers each file of the pack.
@@ -22,7 +18,7 @@ const EXTENSION_RULE: &str = "An extension is a lowercase ASCII letter or digit 
 /// | --- | --- |
 /// | `abi` | `"weavon-plugin-1"`, the plugin interface of `docs/adr/0013-pack-signatures.md` |
 /// | `output` | `"pandoc-json"`. The plugin writes the document as Pandoc JSON. |
-/// | `formats` | 1 to [`PluginDescriptor::MAX_FORMATS`] objects with exactly the keys `name`, `extensions` and `module` |
+/// | `formats` | A non-empty list (at most [`PluginDescriptor::MAX_FORMATS`]) of objects with exactly the keys `name`, `extensions` and `module` |
 ///
 /// - `name` is a lowercase ASCII letter and at most 31 more lowercase ASCII
 ///   letters, digits, `_` and `-`.
@@ -30,10 +26,10 @@ const EXTENSION_RULE: &str = "An extension is a lowercase ASCII letter or digit 
 ///   extensions with no dot. An extension is a lowercase ASCII letter or
 ///   digit and at most 15 more lowercase ASCII letters, digits, `_` and `-`.
 /// - `module` is the path of a WebAssembly module in the pack. It follows
-///   the path rule of the manifest and ends with `.wasm`. Two formats can
-///   have the same module.
+///   the path rule of the manifest and ends with `.wasm`. Separate format
+///   entries can share the same module.
 ///
-/// No two formats have the same name, and no two extensions are the same.
+/// Each format entry must have a unique name, and each extension must be unique.
 ///
 /// ```
 /// use weavon_core::pack::PluginDescriptor;
@@ -112,7 +108,7 @@ impl PluginDescriptor {
             formats.push(PluginFormat::parse(item)?);
         }
         if formats.is_empty() {
-            return Err(invalid("The descriptor has no format.".to_owned()));
+            return Err(invalid(cold!("The descriptor has no format.").to_owned()));
         }
         if let Some(name) = first_repeat(formats.iter().map(PluginFormat::name).collect()) {
             return Err(repeated("format name", name));
@@ -137,10 +133,9 @@ impl PluginDescriptor {
     /// not have.
     pub fn validate_against(&self, manifest: &PackManifest) -> Result<(), PackError> {
         if manifest.kind != PackKind::Wasm {
-            return Err(PackError::InvalidDescriptor(weavon_ast::join_text!(
-                "A plugin descriptor needs a pack of kind wasm, not ",
-                manifest.kind.as_str(),
-                "."
+            return Err(PackError::InvalidDescriptor(say!(
+                "A plugin descriptor needs a pack of kind wasm, not {}.",
+                manifest.kind.as_str()
             )));
         }
         match self
@@ -206,7 +201,13 @@ impl PluginFormat {
             .map_err(invalid)?;
         let name = object.str("name").map_err(invalid)?;
         if !is_token(name, MAX_NAME_LEN, u8::is_ascii_lowercase) {
-            return Err(bad_token("format name", name, NAME_RULE));
+            return Err(bad_token(
+                "format name",
+                name,
+                cold!(
+                    "A format name is a lowercase ASCII letter and at most 31 more lowercase ASCII letters, digits, _ and -."
+                ),
+            ));
         }
         let mut extensions = Vec::new();
         for item in object.array("extensions").map_err(invalid)? {
@@ -220,7 +221,13 @@ impl PluginFormat {
             let extension = item.as_str().unwrap_or_default();
             let first = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
             if !is_token(extension, MAX_EXTENSION_LEN, first) {
-                return Err(bad_token("extension", extension, EXTENSION_RULE));
+                return Err(bad_token(
+                    "extension",
+                    extension,
+                    cold!(
+                        "An extension is a lowercase ASCII letter or digit and at most 15 more lowercase ASCII letters, digits, _ and -, with no dot."
+                    ),
+                ));
             }
             extensions.push(extension.to_owned());
         }
@@ -230,11 +237,7 @@ impl PluginFormat {
         }
         let file_name = module.rsplit('/').next().unwrap_or_default();
         if file_name.strip_suffix(".wasm").is_none_or(str::is_empty) {
-            return Err(invalid(weavon_ast::join_text!(
-                "The module ",
-                module,
-                " is not a .wasm file."
-            )));
+            return Err(invalid(say!("The module {} is not a .wasm file.", module)));
         }
         Ok(PluginFormat {
             name: name.to_owned(),
@@ -256,31 +259,38 @@ fn is_token(text: &str, max_len: usize, first: fn(&u8) -> bool) -> bool {
 #[cold]
 #[inline(never)]
 fn unsupported(key: &str, value: &str, expected: &str) -> PackError {
-    PackError::InvalidDescriptor(format!(
-        "The {key} {value:?} is not supported. Weavon reads only {expected}."
+    PackError::InvalidDescriptor(say!(
+        "The {} {} is not supported. Weavon reads only {}.",
+        display: key,
+        crate::cold_text::Quoted(value),
+        expected
     ))
 }
 
 #[cold]
 #[inline(never)]
 fn too_many(what: &str, limit: usize, items: &str) -> PackError {
-    PackError::InvalidDescriptor(format!("{what} has more than {limit} {items}."))
+    PackError::InvalidDescriptor(say!(
+        "{} has more than {} {}.",
+        display: what,
+        limit,
+        items
+    ))
 }
 
 #[cold]
 #[inline(never)]
 fn bad_token(what: &str, value: &str, rule: &str) -> PackError {
-    PackError::InvalidDescriptor(format!("The {what} {value:?} is not valid. {rule}"))
+    PackError::InvalidDescriptor(say!(
+        "The {} {} is not valid. {}",
+        display: what,
+        crate::cold_text::Quoted(value),
+        rule
+    ))
 }
 
 #[cold]
 #[inline(never)]
 fn repeated(what: &str, value: &str) -> PackError {
-    PackError::InvalidDescriptor(weavon_ast::join_text!(
-        "The ",
-        what,
-        " ",
-        value,
-        " occurs two times."
-    ))
+    PackError::InvalidDescriptor(say!("The {} {} occurs two times.", what, value))
 }

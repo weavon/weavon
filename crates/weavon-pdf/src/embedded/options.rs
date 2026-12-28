@@ -1,6 +1,10 @@
 use super::image::MAX_IMAGE_MIB;
 use super::*;
+use std::thread::available_parallelism;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_typeset::workers::MAX_THREADS;
+
+const MAX_AUTOMATIC_THREADS: usize = 8;
 
 /// Legal Bates page numbering specification (prefix + zero-padded starting integer).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,117 +59,6 @@ impl BatesSpec {
 /// LaTeX that only an external engine can typeset.
 pub const PDF_FALLBACK_DOCUMENT_CODE: &str = "E_PDF_FALLBACK_DOCUMENT";
 
-/// The size of each page.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum PageSize {
-    /// US Letter, 612 x 792 points.
-    #[default]
-    Letter,
-    /// ISO A4, 595.28 x 841.89 points.
-    A4,
-    /// A width and a height in points (1/72 inch).
-    Custom {
-        /// The page width in points.
-        width_pt: f64,
-        /// The page height in points.
-        height_pt: f64,
-    },
-}
-
-impl PageSize {
-    /// Reads a page size name or two lengths.
-    ///
-    /// The names are `letter`, `a4`, `a3`, `a5` and `legal`, with an
-    /// optional `paper` suffix, for example `a4paper`. Two lengths make a
-    /// custom size, for example `210mm x 297mm` or `6in,9in`. The units are
-    /// `pt`, `bp`, `mm`, `cm`, `in` and `px`. A length with no unit is in
-    /// points. Returns `None` for other text.
-    pub fn parse(text: &str) -> Option<Self> {
-        let name = text.trim().to_ascii_lowercase();
-        let name = name.strip_suffix("paper").unwrap_or(&name);
-        weavon_ast::match_name! { name,
-            "letter" | "us-letter" | "usletter" => return Some(PageSize::Letter),
-            "a4" => return Some(PageSize::A4),
-            "a3" => return Some(custom(841.89, 1190.55)),
-            "a5" => return Some(custom(419.53, 595.28)),
-            "legal" => return Some(custom(612.0, 1008.0)),
-            _ => {}
-        }
-        let compact: String = name.chars().filter(|c| !c.is_whitespace()).collect();
-        let (width, height) = compact
-            .split_once(',')
-            .or_else(|| compact.split_once('*'))
-            .or_else(|| compact.split_once('x'))?;
-        let width_pt = parse_length(width)?;
-        let height_pt = parse_length(height)?;
-        Some(PageSize::Custom {
-            width_pt,
-            height_pt,
-        })
-    }
-
-    /// Returns the width and the height in points.
-    pub fn dimensions(&self) -> (f64, f64) {
-        match *self {
-            PageSize::Letter => (612.0, 792.0),
-            PageSize::A4 => (595.28, 841.89),
-            PageSize::Custom {
-                width_pt,
-                height_pt,
-            } => (width_pt, height_pt),
-        }
-    }
-
-    /// Returns a landscape orientation of this page size (width >= height).
-    pub fn landscape(self) -> Self {
-        let (w, h) = self.dimensions();
-        if w < h {
-            PageSize::Custom {
-                width_pt: h,
-                height_pt: w,
-            }
-        } else {
-            self
-        }
-    }
-}
-
-pub(super) fn custom(width_pt: f64, height_pt: f64) -> PageSize {
-    PageSize::Custom {
-        width_pt,
-        height_pt,
-    }
-}
-
-/// Reads a length such as `1in`, `2.5cm` or `11pt` and returns points.
-pub(super) fn parse_length(text: &str) -> Option<f64> {
-    parse_points(text).filter(|points| *points > 0.0)
-}
-
-/// Reads a margin. A margin can be zero, for example `0` or `0pt`.
-pub(super) fn parse_margin(text: &str) -> Option<f64> {
-    parse_points(text).filter(|points| *points >= 0.0)
-}
-
-pub(super) fn parse_points(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let split = text
-        .find(|c: char| c.is_ascii_alphabetic())
-        .unwrap_or(text.len());
-    let (number, unit) = text.split_at(split);
-    let number: f64 = number.trim().parse().ok()?;
-    let factor = weavon_ast::match_name! { unit.trim(),
-        "" | "pt" | "bp" => 1.0,
-        "mm" => 72.0 / 25.4,
-        "cm" => 72.0 / 2.54,
-        "in" => 72.0,
-        "px" => 0.75,
-        _ => return None,
-    };
-    let points = number * factor;
-    points.is_finite().then_some(points)
-}
-
 /// The settings of the embedded PDF engine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EmbeddedPdfOptions {
@@ -197,7 +90,7 @@ pub struct EmbeddedPdfOptions {
     /// [`PdfFallbackMode::Off`]. The `pdf-fallback` metadata field never
     /// enables an external engine.
     pub fallback: Option<PdfFallbackMode>,
-    /// The number of body columns: 1 or 2. The default is 1.
+    /// The number of body columns, from 1 to 6. The default is 1.
     pub columns: usize,
     /// The text at the left of the page header. `{page}`, `{pages}` and
     /// `{title}` become the page number, the page count and the title.
@@ -244,6 +137,10 @@ pub struct EmbeddedPdfOptions {
     pub highlight_theme: Option<LoadedFile>,
     /// Additional KDE XML syntax definition files for code block highlighting.
     pub syntax_definitions: Vec<LoadedFile>,
+    /// The largest number of threads that lay out and compress a long document.
+    /// `None` uses one thread for each processor, up to 8. A number above 32
+    /// counts as 32. The number does not change the bytes of the file.
+    pub threads: Option<usize>,
 }
 
 impl Default for EmbeddedPdfOptions {
@@ -279,6 +176,7 @@ impl Default for EmbeddedPdfOptions {
             highlight_style: Some("pygments".to_owned()),
             highlight_theme: None,
             syntax_definitions: Vec::new(),
+            threads: None,
         }
     }
 }
@@ -288,46 +186,33 @@ impl EmbeddedPdfOptions {
     /// not the default on top.
     pub(super) fn over_preset(&self, preset: PdfPreset) -> Self {
         let base = EmbeddedPdfOptions::default();
-        let mut out = preset.options();
-        macro_rules! keep {
+        let of_preset = preset.options();
+        let mut out = self.clone();
+        out.preset = of_preset.preset;
+        macro_rules! take {
             ($($field:ident),*) => {
-                $(if self.$field != base.$field {
-                    out.$field = self.$field.clone();
+                $(if out.$field == base.$field {
+                    out.$field = of_preset.$field;
                 })*
             };
         }
-        keep!(
+        take!(
             page_size,
             margin_pt,
             font_size_pt,
             line_height,
             page_numbers,
-            max_pages,
-            standards,
-            fallback,
-            columns,
             header_left,
-            header_right,
-            footer_left,
-            footer_right,
-            css,
-            prepend_pdfs,
-            append_pdfs,
-            watermark,
-            bates,
-            table_of_contents,
-            toc_depth,
-            number_sections,
-            number_offset,
-            table_caption_position,
-            figure_caption_position,
-            list_of_figures,
-            list_of_tables,
-            highlight_style,
-            highlight_theme,
-            syntax_definitions
+            header_right
         );
         out
+    }
+
+    pub(super) fn thread_count(&self) -> usize {
+        let automatic =
+            || available_parallelism().map_or(1, |count| count.get().min(MAX_AUTOMATIC_THREADS));
+        self.threads
+            .map_or_else(automatic, |count| count.clamp(1, MAX_THREADS))
     }
 }
 
@@ -398,32 +283,17 @@ pub(super) fn translated_notes_title(lang: &str, context: &mut Context) -> Optio
     None
 }
 
-/// The document data for the title block and the PDF metadata.
-#[derive(Clone, Debug, Default)]
-pub(super) struct DocInfo {
-    pub(super) title: Option<String>,
-    pub(super) subtitle: Option<String>,
-    pub(super) authors: Vec<String>,
-    pub(super) date: Option<String>,
-    pub(super) lang: String,
-    pub(super) abstract_override: Option<String>,
-    pub(super) abstract_title: Option<String>,
-    pub(super) toc_title: Option<String>,
-}
-
-impl DocInfo {
-    pub(super) fn from_meta(meta: &Meta) -> Self {
-        let first = |name: &str| meta_texts(meta, name).into_iter().next();
-        DocInfo {
-            title: first("title"),
-            subtitle: first("subtitle"),
-            authors: meta_texts(meta, "author"),
-            date: first("date"),
-            lang: first("lang").unwrap_or_else(|| "en".to_owned()),
-            abstract_override: None,
-            abstract_title: first("abstract-title"),
-            toc_title: first("toc-title"),
-        }
+pub(super) fn doc_info(meta: &Meta) -> DocInfo {
+    let first = |name: &str| meta_texts(meta, name).into_iter().next();
+    DocInfo {
+        title: first("title"),
+        subtitle: first("subtitle"),
+        authors: meta_texts(meta, "author"),
+        date: first("date"),
+        lang: first("lang").unwrap_or_else(|| "en".to_owned()),
+        abstract_override: None,
+        abstract_title: first("abstract-title"),
+        toc_title: first("toc-title"),
     }
 }
 
@@ -565,10 +435,9 @@ pub(super) fn warn_help_str(context: &mut Context, code: &str, message: &str, he
 #[cold]
 #[inline(never)]
 pub(super) fn invalid_max_pages_err() -> crate::BoxError {
-    pdf_err(weavon_ast::join_text!(
-        "Invalid pdf-max-pages value: expected an integer from 1 to ",
-        MAX_EMBEDDED_MAX_PAGES,
-        "."
+    pdf_err(say!(
+        "Invalid pdf-max-pages value: expected an integer from 1 to {}.",
+        MAX_EMBEDDED_MAX_PAGES
     ))
 }
 
@@ -576,12 +445,10 @@ pub(super) fn invalid_max_pages_err() -> crate::BoxError {
 pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(pdf_err(weavon_ast::join_text!(
-            "Invalid pdf-max-pages value '",
+        return Err(pdf_err(say!(
+            "Invalid pdf-max-pages value '{}': expected an integer from 1 to {}.",
             trimmed,
-            "': expected an integer from 1 to ",
-            MAX_EMBEDDED_MAX_PAGES,
-            "."
+            MAX_EMBEDDED_MAX_PAGES
         )));
     }
     trimmed
@@ -589,12 +456,10 @@ pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
         .ok()
         .filter(|pages| (1..=MAX_EMBEDDED_MAX_PAGES).contains(pages))
         .ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "Invalid pdf-max-pages value '",
+            pdf_err(say!(
+                "Invalid pdf-max-pages value '{}': must be from 1 to {}.",
                 trimmed,
-                "': must be from 1 to ",
-                MAX_EMBEDDED_MAX_PAGES,
-                "."
+                MAX_EMBEDDED_MAX_PAGES
             ))
         })
 }
@@ -618,13 +483,7 @@ pub(super) fn parse_pdf_max_image_mib_val(value: &Val) -> PdfResult<u64> {
         .and_then(|text| text.parse::<u64>().ok())
         .filter(|mib| (1..=MAX_IMAGE_MIB).contains(mib))
         .ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "Invalid pdf-max-image-mib value '",
-                trimmed,
-                "': expected a whole number of MiB from 1 to ",
-                MAX_IMAGE_MIB,
-                "."
-            ))
+            pdf_err(say!("Invalid pdf-max-image-mib value '{}': expected a whole number of MiB from 1 to {}.", trimmed, MAX_IMAGE_MIB))
         })
 }
 

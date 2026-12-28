@@ -5,17 +5,33 @@ use weavon_core::shared::PushCold as _;
 /// Line byte-presence flags computed once in a single SWAR pass.
 /// Each bit is a conservative superset: if cleared, the corresponding byte(s)
 /// are guaranteed absent from the line (and any suffix produced by `dedent`/`tail`).
-pub const LN_HAS_TOKEN_SPECIAL: u8 = 1 << 0;
-pub const LN_HAS_TOKEN_START: u8 = 1 << 1;
-pub const LN_HAS_LT: u8 = 1 << 2;
-pub const LN_HAS_BSLASH: u8 = 1 << 3;
-pub const LN_HAS_LBRACKET: u8 = 1 << 4;
-pub const LN_HAS_EAGER_BLOCKER: u8 = 1 << 5;
-pub const LN_HAS_CR: u8 = 1 << 6;
-pub const LN_HAS_TAB: u8 = 1 << 7;
+pub const LN_HAS_TOKEN_SPECIAL: u16 = 1 << 0;
+pub const LN_HAS_TOKEN_START: u16 = 1 << 1;
+pub const LN_HAS_LT: u16 = 1 << 2;
+pub const LN_HAS_BSLASH: u16 = 1 << 3;
+pub const LN_HAS_LBRACKET: u16 = 1 << 4;
+pub const LN_HAS_EAGER_BLOCKER: u16 = 1 << 5;
+pub const LN_HAS_CR: u16 = 1 << 6;
+pub const LN_HAS_TAB: u16 = 1 << 7;
+/// Conservative bit for bytes that unconditionally cause `try_parse_plain_inlines`
+/// to bail out (inline delimiters, control chars other than `\t`/`\n`, non-ASCII).
+pub const LN_HAS_PLAIN_BAIL: u16 = 1 << 8;
 
-const LINE_FLAGS: [u8; 256] = {
-    let mut t = [0u8; 256];
+const LINE_FLAGS: [u16; 256] = {
+    let mut t = [0u16; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        if (b < 0x20 && b != b'\t' as usize && b != b'\n' as usize) || b >= 0x7f {
+            t[b] |= LN_HAS_PLAIN_BAIL;
+        }
+        b += 1;
+    }
+    let plain_bail = b"*_`\\[]!^~<$&@\"'={";
+    let mut i = 0;
+    while i < plain_bail.len() {
+        t[plain_bail[i] as usize] |= LN_HAS_PLAIN_BAIL;
+        i += 1;
+    }
     let token_special = b"<>\"'}$\\()`]%";
     let mut i = 0;
     while i < token_special.len() {
@@ -44,9 +60,9 @@ const LINE_FLAGS: [u8; 256] = {
 
 /// Computes the conservative trigger-byte flags for a line slice.
 #[inline]
-pub fn scan_line_flags(bytes: &[u8]) -> u8 {
-    let mut f0 = 0u8;
-    let mut f1 = 0u8;
+pub fn scan_line_flags(bytes: &[u8]) -> u16 {
+    let mut f0 = 0u16;
+    let mut f1 = 0u16;
     let (chunks, rem) = bytes.as_chunks::<8>();
     for c in chunks {
         f0 |= LINE_FLAGS[usize::from(c[0])]
@@ -98,23 +114,27 @@ fn swar_has_newline(word: u64) -> u64 {
     x.wrapping_sub(LO) & !x & HI
 }
 
-/// Splits `doc_src` into lines in a single SWAR pass, collecting line-start
-/// offsets and per-line trigger flags without separate `\n` or `\t` scans.
+/// Splits `doc_src`, which starts on line `first` of the document, into lines
+/// in a single SWAR pass, collecting line-start offsets and per-line trigger
+/// flags without separate `\n` or `\t` scans.
 pub fn scan_document_lines(
-    doc_src: &Rc<str>,
+    doc_src: &Arc<str>,
     tab_stop: usize,
+    first: u32,
     lines: &mut Vec<Ln>,
     mut check_cancel: impl FnMut() -> bool,
 ) -> bool {
     let bytes = doc_src.as_bytes();
-    let mut emit_line = |start: usize, end: usize, fl: u8| -> bool {
+    let mut emit_line = |start: usize, end: usize, fl: u16| -> bool {
         if !check_cancel() {
             return false;
         }
-        let n = u32::try_from(lines.len() + 1).unwrap_or(u32::MAX);
+        let n = u32::try_from(lines.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(first);
         if (fl & LN_HAS_TAB) == 0 {
             lines.push(Ln::from_shared_flagged(
-                Rc::clone(doc_src),
+                Arc::clone(doc_src),
                 start,
                 end,
                 fl,
@@ -123,7 +143,7 @@ pub fn scan_document_lines(
         } else {
             let line = doc_src.get(start..end).unwrap_or("");
             let mut ln = Ln::new(expand_tabs(line, tab_stop), n);
-            ln.raw = Some(Rc::from(line));
+            ln.raw = Some(Arc::from(line));
             lines.push(ln);
         }
         true
@@ -131,7 +151,7 @@ pub fn scan_document_lines(
 
     let (chunks, rem) = bytes.as_chunks::<8>();
     let mut line_start = 0usize;
-    let mut flags = 0u8;
+    let mut flags = 0u16;
     for (ci, c) in chunks.iter().enumerate() {
         let word = u64::from_ne_bytes(*c);
         if swar_has_newline(word) == 0 {
@@ -179,7 +199,7 @@ pub fn scan_document_lines(
 /// removing a marker or an indentation does not copy the text.
 #[derive(Debug, Clone)]
 pub struct Ln {
-    pub src: Rc<str>,
+    pub src: Arc<str>,
     /// The start of the line in `src`. `gobble` moves it in place, so that a
     /// block inside a raw HTML element starts with no copy of its lines.
     pub off: Cell<usize>,
@@ -188,15 +208,36 @@ pub struct Ln {
     /// The number of leading spaces. Each level of a nested container asks
     /// for it, so the line keeps it and does not count the spaces again.
     spaces: Cell<usize>,
-    /// The line has only spaces and tabs.
-    blank: bool,
+    kind: LineKind,
     /// Conservative bitmask of trigger bytes present in the line.
-    flags: u8,
+    flags: u16,
     /// The input text of the line when it has a tab: code blocks keep the
     /// tabs (`--preserve-tabs`).
-    pub raw: Option<Rc<str>>,
+    pub raw: Option<Arc<str>>,
     pub n: u32,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineKind {
+    Text,
+    /// Only spaces and tabs.
+    Blank,
+    /// See [`Ln::past`].
+    Past,
+}
+
+impl LineKind {
+    fn new(blank: bool) -> Self {
+        if blank {
+            LineKind::Blank
+        } else {
+            LineKind::Text
+        }
+    }
+}
+
+/// The start of a [`Ln::past`] line that the parser did not read.
+const UNREAD: usize = usize::MAX - 1;
 
 /// The table parser reads the lines of a container in place.
 impl AsRef<str> for Ln {
@@ -214,9 +255,9 @@ impl Ln {
         let (spaces, blank) = indent_and_blank(bytes, (flags & LN_HAS_TAB) != 0);
         Ln {
             spaces: Cell::new(spaces),
-            blank,
+            kind: LineKind::new(blank),
             flags,
-            src: Rc::from(t),
+            src: Arc::from(t),
             off: Cell::new(0),
             end: bytes.len(),
             raw: None,
@@ -226,13 +267,19 @@ impl Ln {
 
     /// Makes a line that slices `start..end` of a shared buffer `src` with
     /// precomputed trigger flags (guaranteed tab-free).
-    pub fn from_shared_flagged(src: Rc<str>, start: usize, end: usize, flags: u8, n: u32) -> Self {
+    pub fn from_shared_flagged(
+        src: Arc<str>,
+        start: usize,
+        end: usize,
+        flags: u16,
+        n: u32,
+    ) -> Self {
         let bytes = src.as_bytes().get(start..end).unwrap_or(&[]);
         crate::step(bytes.len());
         let (spaces, blank) = indent_and_blank(bytes, false);
         Ln {
             spaces: Cell::new(spaces),
-            blank,
+            kind: LineKind::new(blank),
             flags,
             src,
             off: Cell::new(start),
@@ -251,11 +298,11 @@ impl Ln {
     /// Like [`Ln::as_empty`], with an explicit line number `n`.
     pub fn as_empty_with_n(&self, n: u32) -> Self {
         Ln {
-            src: Rc::clone(&self.src),
+            src: Arc::clone(&self.src),
             off: Cell::new(self.end),
             end: self.end,
             spaces: Cell::new(0),
-            blank: true,
+            kind: LineKind::Blank,
             flags: 0,
             raw: None,
             n,
@@ -264,8 +311,13 @@ impl Ln {
 
     /// Returns the precomputed conservative byte-presence flags of this line.
     #[inline(always)]
-    pub fn flags(&self) -> u8 {
+    pub fn flags(&self) -> u16 {
         self.flags
+    }
+
+    #[inline(always)]
+    pub fn has_plain_bail(&self) -> bool {
+        (self.flags & LN_HAS_PLAIN_BAIL) != 0
     }
 
     #[inline(always)]
@@ -396,19 +448,23 @@ impl Ln {
     /// rest of a line. A cache keeps the text alive, so no later text can
     /// reuse the name.
     pub fn src_id(&self) -> usize {
-        Rc::as_ptr(&self.src).cast::<u8>() as usize
+        Arc::as_ptr(&self.src).cast::<u8>() as usize
     }
 
     /// Returns the input offsets of the text after the leading spaces and
     /// of the end of the line, when the line shares the input text `src`.
-    pub fn source_bounds(&self, src: &Rc<str>) -> Option<(usize, usize)> {
-        Rc::ptr_eq(&self.src, src).then(|| (self.text_start(), self.end))
+    pub fn source_bounds(&self, src: &Arc<str>) -> Option<(usize, usize)> {
+        Arc::ptr_eq(&self.src, src).then(|| (self.text_start(), self.end))
     }
 
     /// Returns true when the line has only spaces and tabs.
     #[inline(always)]
     pub fn is_blank(&self) -> bool {
-        self.blank
+        match self.kind {
+            LineKind::Text => false,
+            LineKind::Blank => true,
+            LineKind::Past => !self.look_past().is_empty(),
+        }
     }
 
     /// Makes a line without up to `n` leading spaces. It shares the text.
@@ -416,11 +472,11 @@ impl Ln {
         let k = self.indent().min(n);
         crate::step(1);
         Ln {
-            src: Rc::clone(&self.src),
+            src: Arc::clone(&self.src),
             off: Cell::new(self.off.get() + k),
             end: self.end,
             spaces: Cell::new(self.indent() - k),
-            blank: self.blank,
+            kind: self.kind,
             flags: self.flags,
             raw: self.raw.clone(),
             n: self.n,
@@ -430,7 +486,49 @@ impl Ln {
     /// Returns the text of the line.
     #[inline(always)]
     pub fn t(&self) -> &str {
+        match self.src.get(self.off.get()..self.end) {
+            Some(text) => text,
+            None => self.look_past(),
+        }
+    }
+
+    /// Returns the text, and leaves no record in a [`Ln::past`] line.
+    pub fn peek(&self) -> &str {
         self.src.get(self.off.get()..self.end).unwrap_or("")
+    }
+
+    /// Makes the line after the last line that a thread can read. It is not
+    /// blank and has no text. It records a call of `t` or `is_blank`.
+    pub fn past() -> Self {
+        Ln {
+            src: Arc::from(""),
+            off: Cell::new(UNREAD),
+            end: 0,
+            spaces: Cell::new(0),
+            kind: LineKind::Past,
+            flags: u16::MAX,
+            raw: None,
+            n: u32::MAX,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn look_past(&self) -> &str {
+        if self.off.get() == UNREAD {
+            self.off.set(usize::MAX);
+        }
+        ""
+    }
+
+    /// Tells whether this is a [`Ln::past`] line, and leaves no record in it.
+    pub fn is_past(&self) -> bool {
+        self.kind == LineKind::Past
+    }
+
+    /// Tells whether this is a [`Ln::past`] line that the parser read.
+    pub(super) fn was_read(&self) -> bool {
+        self.kind == LineKind::Past && self.off.get() != UNREAD
     }
 
     /// Makes a line from `rest`, which shares the text when it is the end of this line.
@@ -442,18 +540,24 @@ impl Ln {
             crate::step(1);
             let removed = start - base;
             // Only spaces went away: the counts of this line give the new ones.
-            let (spaces, blank) = if removed <= self.indent() {
-                (self.indent() - removed, self.blank)
+            let (spaces, kind, flags) = if removed <= self.indent() {
+                (self.indent() - removed, self.kind, self.flags)
             } else {
-                indent_and_blank(rest.as_bytes(), (self.flags & LN_HAS_TAB) != 0)
+                let has_tab = (self.flags & LN_HAS_TAB) != 0;
+                let (spaces, blank) = indent_and_blank(rest.as_bytes(), has_tab);
+                let mut flags = self.flags;
+                if matches!(t.as_bytes().get(self.indent()), Some(b'*' | b'~')) {
+                    flags &= !LN_HAS_PLAIN_BAIL;
+                }
+                (spaces, LineKind::new(blank), flags)
             };
             Ln {
-                src: Rc::clone(&self.src),
+                src: Arc::clone(&self.src),
                 off: Cell::new(self.off.get() + removed),
                 end: self.end,
                 spaces: Cell::new(spaces),
-                blank,
-                flags: self.flags,
+                kind,
+                flags,
                 raw: self.raw.clone(),
                 n,
             }
@@ -464,14 +568,60 @@ impl Ln {
 }
 
 /// Tells whether `s` ends with a backslash that is not escaped.
+#[inline]
 pub fn ends_with_escape(s: &str) -> bool {
-    (s.len() - s.trim_end_matches('\\').len()) % 2 == 1
+    let bytes = s.as_bytes();
+    let mut i = bytes.len();
+    if i == 0 || bytes[i - 1] != b'\\' {
+        return false;
+    }
+    while i > 0 && bytes[i - 1] == b'\\' {
+        i -= 1;
+    }
+    ((bytes.len() - i) & 1) == 1
+}
+
+/// Removes trailing Markdown `SPACE` bytes, keeping the first removed byte if escaped.
+#[inline]
+pub fn trim_end_unescaped_space(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
+        end -= 1;
+    }
+    if end < bytes.len() && ends_with_escape(s.get(..end).unwrap_or("")) {
+        end += 1;
+    }
+    s.get(..end).unwrap_or("")
+}
+
+/// Removes trailing copies of ASCII `byte`, keeping the first removed byte if escaped.
+#[inline]
+pub fn trim_end_unescaped_byte(s: &str, byte: u8) -> &str {
+    let bytes = s.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == byte {
+        end -= 1;
+    }
+    if end < bytes.len() && ends_with_escape(s.get(..end).unwrap_or("")) {
+        end += 1;
+    }
+    s.get(..end).unwrap_or("")
 }
 
 /// Removes the characters of `strip` at the end of `s`, but keeps the
 /// first removed character when a backslash escapes it: an escaped space
 /// is a nonbreaking space and an escaped `#` is text, not a closing hash.
+#[inline]
 pub fn trim_end_unescaped<'a>(s: &'a str, strip: &[char]) -> &'a str {
+    if strip == SPACE {
+        return trim_end_unescaped_space(s);
+    }
+    if let [c] = *strip
+        && c.is_ascii()
+    {
+        return trim_end_unescaped_byte(s, c as u8);
+    }
     let trimmed = s.trim_end_matches(strip);
     if trimmed.len() < s.len() && ends_with_escape(trimmed) {
         s.get(..trimmed.len() + 1).unwrap_or(trimmed)
@@ -480,14 +630,24 @@ pub fn trim_end_unescaped<'a>(s: &'a str, strip: &[char]) -> &'a str {
     }
 }
 
+#[inline]
 pub fn blank(s: &str) -> bool {
-    let rest = s.trim_start_matches([' ', '\t']);
-    crate::step(s.len() - rest.len());
-    rest.trim_end_matches([' ', '\t']).is_empty()
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    crate::step(i);
+    i == bytes.len()
 }
 
+#[inline]
 pub fn indent(s: &str) -> usize {
-    let spaces = s.len() - s.trim_start_matches(' ').len();
+    let bytes = s.as_bytes();
+    let mut spaces = 0;
+    while spaces < bytes.len() && bytes[spaces] == b' ' {
+        spaces += 1;
+    }
     crate::step(spaces);
     spaces
 }
@@ -529,7 +689,7 @@ pub struct FenceMemo {
     /// Local bracket-region fallback when an inner closed container cannot
     /// share the outer `Tokens` bracket cache because a `]` after the
     /// container matched a `[` inside it.
-    pub local_brackets: Option<BracketRegion>,
+    pub local_brackets: Option<Box<dyn std::any::Any>>,
 }
 
 /// The token index of a slice of lines. The blocks of a container are a
@@ -538,14 +698,14 @@ pub struct FenceMemo {
 /// level of nesting.
 #[derive(Clone, Default)]
 pub struct Tokens {
-    pub index: Option<Rc<RefCell<TokenIndex>>>,
+    pub index: Option<Rc<RefCell<Box<dyn std::any::Any>>>>,
     /// The line of the index that is the first line of the slice.
     pub offset: usize,
     /// The address of the slice, which names it while it is parsed.
     base: usize,
     pub len: usize,
     pub fences: Option<Rc<RefCell<FenceFailures>>>,
-    pub brackets: Option<Rc<RefCell<Vec<BracketRegion>>>>,
+    pub brackets: Option<Rc<RefCell<Box<dyn std::any::Any>>>>,
 }
 
 /// Which closing line a fence search looks for: the closer of a fenced
@@ -589,16 +749,24 @@ impl FenceFailures {
 }
 
 impl Tokens {
-    pub fn ensure_index(&mut self) -> &Rc<RefCell<TokenIndex>> {
-        self.index.get_or_insert_with(Rc::default)
+    pub fn ensure_index(
+        &mut self,
+        cold: &'static ColdHooks,
+    ) -> &Rc<RefCell<Box<dyn std::any::Any>>> {
+        self.index
+            .get_or_insert_with(|| Rc::new(RefCell::new((cold.new_token_index)())))
     }
 
     pub fn ensure_fences(&mut self) -> &Rc<RefCell<FenceFailures>> {
         self.fences.get_or_insert_with(Rc::default)
     }
 
-    pub fn ensure_brackets(&mut self) -> &Rc<RefCell<Vec<BracketRegion>>> {
-        self.brackets.get_or_insert_with(Rc::default)
+    pub fn ensure_brackets(
+        &mut self,
+        cold: &'static ColdHooks,
+    ) -> &Rc<RefCell<Box<dyn std::any::Any>>> {
+        self.brackets
+            .get_or_insert_with(|| Rc::new(RefCell::new((cold.new_bracket_regions)())))
     }
 
     pub fn fences_cover(
@@ -616,35 +784,36 @@ impl Tokens {
 
     /// Returns the last line of `all`, the slice of this index, that the
     /// complete tokens from line `j` on reach.
-    pub fn reach(&mut self, all: &[Ln], j: usize, rules: TokenRules) -> usize {
+    pub fn reach(
+        &mut self,
+        all: &[Ln],
+        j: usize,
+        rules: TokenRules,
+        cold: &'static ColdHooks,
+    ) -> usize {
+        if let Some(ln) = all.get(j) {
+            if !ln.has_token_start() {
+                return j;
+            }
+            let t = ln.t();
+            if t.len() <= 2048 && crate::tokens::same_line_tokens_stay_on_line(t, rules) {
+                crate::step(t.len());
+                return j;
+            }
+        }
         let view = View {
             lines: all,
             at: self.offset,
         };
         let offset = self.offset;
-        let reached = self
-            .ensure_index()
-            .write_ref()
-            .reach(view, offset + j, rules);
+        let idx = self.ensure_index(cold);
+        let reached = (cold.token_reach)(idx.write_ref().as_mut(), view, offset + j, rules);
         reached - offset
-    }
-
-    /// Scans the non-blank paragraph region starting at `start` of `all` and
-    /// returns matched multi-line bracket spans in `TokenIndex` view coordinates.
-    pub fn bracket_region(&mut self, all: &[Ln], start: usize, rules: TokenRules) -> BracketRegion {
-        let view = View {
-            lines: all,
-            at: self.offset,
-        };
-        let offset = self.offset;
-        self.ensure_index()
-            .write_ref()
-            .bracket_region(view, offset + start, rules)
     }
 
     /// Reads the lines of `all`, the slice of this index, up to line `j`, so
     /// that a part of the slice from line `j + 1` on can share the index.
-    pub fn read_through(&self, all: &[Ln], j: usize) {
+    pub fn read_through(&self, all: &[Ln], j: usize, cold: &'static ColdHooks) {
         let Some(index) = &self.index else {
             return;
         };
@@ -652,12 +821,12 @@ impl Tokens {
             lines: all,
             at: self.offset,
         };
-        index.write_ref().read_through(view, self.offset + j);
+        (cold.token_read_through)(index.write_ref().as_mut(), view, self.offset + j);
     }
 
     /// Advances the frontier to `j` without scanning lines `< j` that were
     /// already consumed by completed blocks.
-    pub fn skip_to(&self, all: &[Ln], j: usize) {
+    pub fn skip_to(&self, all: &[Ln], j: usize, cold: &'static ColdHooks) {
         let Some(index) = &self.index else {
             return;
         };
@@ -665,20 +834,20 @@ impl Tokens {
             lines: all,
             at: self.offset,
         };
-        index.write_ref().skip_to(view, self.offset + j);
+        (cold.token_skip_to)(index.write_ref().as_mut(), view, self.offset + j);
     }
 
     /// Returns the tokens of `lines` when they are a part of this slice and
     /// the index read the lines before them, so that it can go on with
     /// their lines.
-    fn part(&self, lines: &[Ln]) -> Option<Tokens> {
+    fn part(&self, lines: &[Ln], cold: &'static ColdHooks) -> Option<Tokens> {
         let index = self.index.as_ref()?;
         let size = std::mem::size_of::<Ln>();
         let distance = (lines.as_ptr() as usize).checked_sub(self.base)?;
         let k = distance / size;
         let inside = distance % size == 0 && k + lines.len() <= self.len;
         let offset = self.offset + k;
-        (inside && index.read_ref().frontier() >= offset).then(|| Tokens {
+        (inside && (cold.token_frontier)(index.read_ref().as_ref()) >= offset).then(|| Tokens {
             index: Some(Rc::clone(index)),
             offset,
             base: lines.as_ptr() as usize,
@@ -697,16 +866,17 @@ impl Parser {
     pub fn tokens_for(&self, lines: &[Ln]) -> Tokens {
         self.token_scopes
             .last()
-            .and_then(|scope| scope.part(lines))
+            .and_then(|scope| scope.part(lines, self.cold))
             .unwrap_or_else(|| {
-                let eager = lines.len() > 8 || lines.iter().any(|l| l.t().len() > 256);
+                let eager = lines.len() > 8 || lines.iter().any(|l| l.peek().len() > 256);
+                let cold = self.cold;
                 Tokens {
-                    index: eager.then(Rc::default),
+                    index: eager.then(|| Rc::new(RefCell::new((cold.new_token_index)()))),
                     offset: 0,
                     base: lines.as_ptr() as usize,
                     len: lines.len(),
                     fences: eager.then(Rc::default),
-                    brackets: eager.then(Rc::default),
+                    brackets: eager.then(|| Rc::new(RefCell::new((cold.new_bracket_regions)()))),
                 }
             })
     }
@@ -714,8 +884,12 @@ impl Parser {
     /// Reads the token index of the slice that `blocks` parses now up to
     /// line `j` of `lines`, a part of that slice.
     pub fn cover_tokens(&self, lines: &[Ln], j: usize) {
-        if let Some(part) = self.token_scopes.last().and_then(|scope| scope.part(lines)) {
-            part.read_through(lines, j);
+        if let Some(part) = self
+            .token_scopes
+            .last()
+            .and_then(|scope| scope.part(lines, self.cold))
+        {
+            part.read_through(lines, j, self.cold);
         }
     }
 

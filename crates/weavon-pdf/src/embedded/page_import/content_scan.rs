@@ -84,39 +84,17 @@ pub(super) fn is_bare_page_number_block(
                 }
             }
             b'(' => {
-                i += 1;
-                let mut depth = 1usize;
-                let mut text = Vec::new();
-                while i < block.len() && depth > 0 {
-                    match block[i] {
-                        b'\\' if i + 1 < block.len() => {
-                            text.push(block[i + 1]);
-                            i += 2;
-                        }
-                        b'(' => {
-                            depth += 1;
-                            text.push(b'(');
-                            i += 1;
-                        }
-                        b')' => {
-                            depth -= 1;
-                            if depth > 0 {
-                                text.push(b')');
-                            }
-                            i += 1;
-                        }
-                        b => {
-                            text.push(b);
-                            i += 1;
-                        }
-                    }
-                }
+                let mut lexer = lexer(block, i);
+                let Ok(Some(Token::String(codes))) = lexer.next_token() else {
+                    return false;
+                };
+                i = lexer.pos;
                 if dict_depth == 0 {
-                    let trimmed: Vec<u8> = text
-                        .into_iter()
-                        .filter(|b| !b.is_ascii_whitespace())
-                        .collect();
-                    if trimmed.is_empty() || !trimmed.iter().all(u8::is_ascii_digit) {
+                    let decoded = (active_font.as_deref())
+                        .and_then(|font| fonts.cmap(font, resources)?.decode_bytes(&codes.bytes));
+                    let text = decoded.map_or(codes.bytes, String::into_bytes);
+                    let mut digits = text.iter().filter(|b| !b.is_ascii_whitespace()).peekable();
+                    if digits.peek().is_none() || !digits.all(u8::is_ascii_digit) {
                         return false;
                     }
                     saw_digits = true;
@@ -258,126 +236,47 @@ pub(super) fn decode_form_stream_bounded(dict: &Obj, raw: &[u8], limit: usize) -
 /// Scans a decoded PDF content stream for `k`/`K` (DeviceCMYK color operators),
 /// `/DeviceCMYK`, or inline-image `/CS /CMYK` / `/CS /DeviceCMYK`.
 pub(super) fn content_stream_uses_device_cmyk(data: &[u8]) -> bool {
-    let mut pos = 0usize;
-    let mut prev_name: Option<Vec<u8>> = None;
+    let mut lexer = lexer(data, 0);
+    let mut after_cs = false;
     let mut in_inline_dict = false;
-    while pos < data.len() {
-        let b = data[pos];
-        if is_white(b) {
-            pos += 1;
-            continue;
-        }
-        if b == b'%' {
-            while pos < data.len() && data[pos] != b'\n' && data[pos] != b'\r' {
-                pos += 1;
-            }
-            continue;
-        }
-        if b == b'(' {
-            pos += 1;
-            let mut depth = 1usize;
-            while pos < data.len() && depth > 0 {
-                match data[pos] {
-                    b'\\' => pos = (pos + 2).min(data.len()),
-                    b'(' => {
-                        depth += 1;
-                        pos += 1;
-                    }
-                    b')' => {
-                        depth -= 1;
-                        pos += 1;
-                    }
-                    _ => pos += 1,
-                }
-            }
-            prev_name = None;
-            continue;
-        }
-        if b == b'<' {
-            if data.get(pos + 1) == Some(&b'<') {
-                pos += 2;
-            } else {
-                pos += 1;
-                while pos < data.len() && data[pos] != b'>' {
-                    pos += 1;
-                }
-                if pos < data.len() {
-                    pos += 1;
-                }
-            }
-            prev_name = None;
-            continue;
-        }
-        if b == b'>' {
-            pos += if data.get(pos + 1) == Some(&b'>') {
-                2
-            } else {
-                1
-            };
-            prev_name = None;
-            continue;
-        }
-        if b == b'[' || b == b']' {
-            pos += 1;
-            prev_name = None;
-            continue;
-        }
-        if b == b'/' {
-            pos += 1;
-            let start = pos;
-            while pos < data.len() && !is_white(data[pos]) && !is_delimiter(data[pos]) {
-                pos += 1;
-            }
-            let name = unescape_name(data.get(start..pos).unwrap_or_default());
-            if name == b"DeviceCMYK"
-                || (in_inline_dict
-                    && prev_name.as_deref() == Some(b"CS")
-                    && (name == b"CMYK" || name == b"DeviceCMYK"))
+    while let Ok(Some(token)) = lexer.next_token() {
+        let is_cs = matches!(&token, Token::Name(name) if name.as_bytes() == b"CS");
+        match token {
+            Token::Name(name)
+                if name.as_bytes() == b"DeviceCMYK"
+                    || (in_inline_dict && after_cs && name.as_bytes() == b"CMYK") =>
             {
                 return true;
             }
-            prev_name = Some(name);
-            continue;
-        }
-        let start = pos;
-        while pos < data.len() && !is_white(data[pos]) && !is_delimiter(data[pos]) {
-            pos += 1;
-        }
-        if pos == start {
-            // Skip stray delimiters (e.g. unmatched `)` or `{`/`}`) to guarantee forward progress.
-            pos += 1;
-            prev_name = None;
-            continue;
-        }
-        let word = data.get(start..pos).unwrap_or_default();
-        if !in_inline_dict && matches!(word, b"k" | b"K") {
-            return true;
-        }
-        if word == b"BI" {
-            in_inline_dict = true;
-        } else if in_inline_dict && word == b"ID" {
-            in_inline_dict = false;
-            // Skip raw inline image bytes until whitespace + `EI` + delimiter/whitespace/EOF.
-            let mut scan = pos + 1;
-            let mut found_ei = false;
-            while scan + 2 <= data.len() {
-                if data.get(scan - 1).is_some_and(|&b| is_white(b))
-                    && data.get(scan..).is_some_and(|s| s.starts_with(b"EI"))
-                    && data
-                        .get(scan + 2)
-                        .is_none_or(|&ch| is_white(ch) || is_delimiter(ch))
-                {
-                    pos = scan + 2;
-                    found_ei = true;
+            Token::Int(_) | Token::Real(_) => {
+                lexer.word();
+            }
+            Token::Keyword(b"k" | b"K") if !in_inline_dict => return true,
+            Token::Keyword(b"BI") => in_inline_dict = true,
+            Token::Keyword(b"ID") if in_inline_dict => {
+                in_inline_dict = false;
+                let Some(end) = inline_image_end(data, lexer.pos) else {
                     break;
-                }
-                scan += 1;
+                };
+                lexer.pos = end;
             }
-            if !found_ei {
-                break;
-            }
+            _ => {}
         }
-        prev_name = None;
+        after_cs = is_cs;
     }
     false
+}
+
+fn inline_image_end(data: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    loop {
+        at = find(data, b"EI", at + 1)?;
+        if data.get(at - 1).is_some_and(|&byte| is_white(byte))
+            && data
+                .get(at + 2)
+                .is_none_or(|&byte| is_white(byte) || is_delimiter(byte))
+        {
+            return Some(at + 2);
+        }
+    }
 }

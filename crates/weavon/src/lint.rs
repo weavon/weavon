@@ -28,12 +28,12 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::{NodeKind, NodeRef, SourceSpan, for_each_node};
 use weavon_ast::{Attr, Block, Caption, Inline, MathType, Pandoc};
-use weavon_core::diagnostics::SARIF_SCHEMA;
+use weavon_core::SARIF_SCHEMA;
 use weavon_core::{
     ByteSpan, Context, Diagnostic, FileId, ProgressEvent, SourceMap, SpanTable, Stage,
 };
 
-use crate::util::stringify;
+use crate::util::{push_json_str, stringify};
 
 use rules::Linter;
 
@@ -287,10 +287,6 @@ fn sarif_file_uri(name: &str) -> String {
     crate::util::file_uri_ref(name)
 }
 
-fn push_json_str(out: &mut String, text: &str) {
-    crate::util::push_json_str(out, text);
-}
-
 /// The settings of [`lint_document`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LintOptions {
@@ -458,18 +454,10 @@ fn lint<E>(
     {
         context.source_map_mut().add_file("input", source);
     }
-    let source = match raw_source {
-        Some(text) => Some(text.to_owned()),
-        None => context
-            .source_map()
-            .file_content(FileId(0))
-            .map(str::to_owned),
-    };
-    let file = if source.is_some() && !context.source_map().is_empty() {
-        Some(FileId(0))
-    } else {
-        None
-    };
+    let file = context.source_map().file_id(0);
+    let source = raw_source
+        .or_else(|| context.source_map().file_content(file?))
+        .map(str::to_owned);
     let file_name = file
         .and_then(|id| context.source_map().file_name(id))
         .map(str::to_owned);
@@ -490,13 +478,13 @@ fn lint<E>(
     lint.images(&facts);
     lint.empty_links(&facts);
     lint.duplicate_ids(&facts);
-    lint.fragments(&facts);
+    lint.fragments(&facts, context.source_map());
     if options.check_local_files {
         lint.local_files(&facts, context);
     }
     lint.tables(&facts);
     lint.crossrefs(&facts);
-    lint.citations(&facts);
+    lint.citations(&facts, context.source_map());
     lint.front_matter();
     Ok(lint.out)
 }

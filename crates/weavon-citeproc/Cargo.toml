@@ -10,6 +10,14 @@ homepage.workspace = true
 authors.workspace = true
 exclude = ["tests/", "tools/"]
 
+[features]
+default = []
+# The Chinese character orders big5han, gb2312, pinyin, stroke and zhuyin
+# (`lang: zh-u-co-pinyin`). They add about 140 kB.
+cjk-collations = []
+# The extended terms of 53 CSL locales.
+full-csl-locales = ["weavon-data/full-csl-locales"]
+
 [dependencies]
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }

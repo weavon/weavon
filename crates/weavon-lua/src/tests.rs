@@ -10,7 +10,9 @@ mod lpeg;
 mod polls;
 mod pool;
 mod promise;
+mod running_match;
 mod sandbox;
+mod script;
 
 use mlua::{Function, Value};
 use weavon_ast::{Attr, Block, Inline, Pandoc};
@@ -59,7 +61,7 @@ show("path", package.path)
 show("cpath", package.cpath)
 "###;
 
-/// The output of `pandoc lua build_probe2.lua` with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// The output of `pandoc lua build_probe2.lua` with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 const BUILD_PROBE_ORACLE: &str = r###"version Lua 5.4
 compat nil nil nil nil nil nil nil
 removed nil nil nil nil nil
@@ -1325,6 +1327,42 @@ fn long_c_calls_are_interruptible_by_deadline_cancel_and_instructions() {
 }
 
 #[test]
+fn deterministic_zip_times_use_the_epoch_unless_a_time_is_given() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let filter = LuaFilter {
+        path: "epoch.lua",
+        source: br"assert(pandoc.zip.Entry('a', 'b').modtime == 1700000000)
+                  assert(pandoc.zip.Entry('a', 'b', 5).modtime == 5)",
+    };
+    for mode in [Mode::Full, Mode::Restricted] {
+        let mut env = environment();
+        env.mode = mode;
+        apply_filter(&mut Pandoc::default(), &filter, &env, &mut context).unwrap();
+    }
+}
+
+#[test]
+fn deterministic_nested_conversions_keep_the_epoch() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let mut env = environment();
+    env.mode = Mode::Restricted;
+    env.readers = weavon::formats::reader;
+    env.writers = weavon::formats::writer;
+    let filter = LuaFilter {
+        path: "nested.lua",
+        source: br"
+          local doc = pandoc.read('%%date', 't2t', nil, {})
+          assert(pandoc.utils.stringify(doc) == '2023-11-14')
+          local opts = {template = pandoc.template.compile('$pdf-trailer-id$')}
+          assert(pandoc.write(doc, 'latex', opts):match('<%x+>'))
+        ",
+    };
+    apply_filter(&mut Pandoc::default(), &filter, &env, &mut context).unwrap();
+}
+
+#[test]
 fn read_env_sources_list_extensions_and_custom_reader_sources() {
     let mut env = environment();
     env.readers = weavon::formats::reader;
@@ -1733,4 +1771,40 @@ fn c_poll_interrupt_preserves_caller_lua_hook() {
         before, after,
         "weavon_poll_interrupt must not replace mlua's Lua hook"
     );
+}
+
+#[test]
+fn allweak_table_metatable_swap_survives_gc() {
+    let script = r#"
+local function swap(t, round) setmetatable(t, {__mode = "kv", mark = round}) end
+local function make() return setmetatable({}, {__mode = "kv"}) end
+local function chain(n) local head = {} for _ = 1, n do head = {head} end return head end
+collectgarbage("incremental", 1000, 1, 1)
+local long = chain(20000)
+local bad, first = 0, nil
+for round = 1, 60 do
+  collectgarbage()
+  local t = make()
+  for _ = 1, round * 1000 do collectgarbage("step", 0) end
+  swap(t, round)
+  local n = 0
+  repeat n = n + 1 until collectgarbage("step", 0) or n > 400000
+  local fill = {}
+  for i = 1, 64 do fill[i] = {mark = "reused", x = i} end
+  local mt = getmetatable(t)
+  if type(mt) ~= "table" or mt.mark ~= round then
+    bad = bad + 1
+    first = first or (round .. ": " .. type(mt))
+  end
+end
+return "bad rounds " .. bad .. " first " .. tostring(first) .. " chain " .. #long
+"#;
+    for mode in [Mode::Full, Mode::Restricted, Mode::Sandboxed] {
+        let runtime = state(mode);
+        let result = eval(&runtime, script);
+        assert!(
+            result.starts_with("bad rounds 0 first nil "),
+            "{mode:?}: {result}"
+        );
+    }
 }

@@ -1,36 +1,36 @@
 use super::*;
+use crate::markup::{DEFAULT_MARKS, Marks};
 use weavon_ast::slicing::EditExt as _;
 
 /// `localizeQuotes` (`convertQuotes`): each `csl-quoted` span gets the
 /// quotation marks of the locale, outer and inner in turn.
 pub(super) fn localize_quotes(locale: &Locale, inlines: &mut [Inline]) {
-    let quotes = locale_quotes(locale);
-    convert_quotes(inlines, true, &quotes.outer, &quotes.inner);
+    let [open, close, inner_open, inner_close] = locale_marks(locale);
+    convert_quotes(inlines, true, (open, close), (inner_open, inner_close));
 }
 
 /// `lookupQuotes`: the first term of each quote name, else the default mark.
-pub(super) fn locale_quotes(locale: &Locale) -> Quotes {
-    let term = |name: &str, default: String| {
+pub(super) fn locale_marks(locale: &Locale) -> Marks<'_> {
+    let term = |name: &str, default: &'static str| {
         locale
             .term_list(name)
             .and_then(|terms| terms.first())
-            .map_or(default, |(_, text)| text.clone())
+            .map_or(default, |(_, text)| text.as_str())
     };
-    let Quotes { outer, inner } = Quotes::default();
-    Quotes {
-        outer: (term("open-quote", outer.0), term("close-quote", outer.1)),
-        inner: (
-            term("open-inner-quote", inner.0),
-            term("close-inner-quote", inner.1),
-        ),
-    }
+    let [open, close, inner_open, inner_close] = DEFAULT_MARKS;
+    [
+        term("open-quote", open),
+        term("close-quote", close),
+        term("open-inner-quote", inner_open),
+        term("close-inner-quote", inner_close),
+    ]
 }
 
 fn convert_quotes(
     inlines: &mut [Inline],
     outer_level: bool,
-    outer: &(String, String),
-    inner: &(String, String),
+    outer: (&str, &str),
+    inner: (&str, &str),
 ) {
     for inline in inlines {
         match inline {

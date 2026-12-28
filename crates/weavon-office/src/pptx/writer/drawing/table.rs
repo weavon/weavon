@@ -9,65 +9,74 @@ const TABLE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/table"
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     pub(super) fn table(
         &mut self,
+        xml: &mut String,
         table: &'c Table,
         depth: usize,
         area: Bounds,
         slot: usize,
-    ) -> Result<String> {
+    ) -> Result<()> {
         check_depth(depth, self.state.context.limits.max_nesting_depth)?;
         let (rows, width, real_cells) = table_extent(table)?;
         let height = rows.len();
         if width == 0 || height == 0 {
-            return Ok(String::new());
+            return Ok(());
         }
         let area_cells = height.checked_mul(width).ok_or_else(table_limit)?;
         let remaining = self.state.context.limits.max_table_cells - self.state.table_cells;
         if area_cells.saturating_sub(real_cells) > remaining {
             return Err(crate::BoxError::from(table_limit()));
         }
-        let has_caption = !table.caption.long.is_empty() || table.caption.short.is_some();
         let native = self.reference.native;
         let imported = self.reference.imported && !native;
-        let (mut xml, area, frame) =
-            self.table_open_xml(table, area, slot, width, has_caption, imported);
+        let start = xml.len();
+        let (area, frame) = self.table_open_xml(xml, table, area, slot, width);
         let row_height = if imported {
             0
         } else {
             (frame.h / height as i64).clamp(1, 381_000)
         };
+        let mut caption_xml = String::new();
+        if has_caption(table, native) {
+            let bounds = Bounds {
+                y: area.y + frame.h,
+                h: (area.h - frame.h).max(1),
+                ..area
+            };
+            self.table_caption(&mut caption_xml, table, depth, bounds, slot)?;
+        }
         let mut grid = TableGrid {
             table,
             depth,
             width,
-            height,
+            rows: &rows,
             native,
             imported,
             row_height,
             covering: vec![Merge::default(); width],
-            has_math: false,
+            start,
         };
-        for (row_index, row) in rows.into_iter().enumerate() {
-            self.table_row(&mut grid, &mut xml, row_index, row)?;
+        for (row_index, &(row, section_end)) in rows.iter().enumerate() {
+            self.table_row(&mut grid, xml, row_index, section_end, row)?;
         }
         xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
-        let mut xml = math_shape(xml, grid.has_math);
-        if has_caption {
-            self.table_caption(&mut xml, table, area, frame, slot, imported)?;
-        }
-        Ok(xml)
+        self.wrap_math(xml, start);
+        xml.push_str(&caption_xml);
+        Ok(())
     }
 
     fn table_open_xml(
         &mut self,
+        xml: &mut String,
         table: &Table,
         area: Bounds,
         slot: usize,
         width: usize,
-        has_caption: bool,
-        imported: bool,
-    ) -> (String, Bounds, Bounds) {
+    ) -> (Bounds, Bounds) {
         const EMU_PER_POINT: i64 = 12_700;
         const CAPTION_HEIGHT: i64 = 40 * EMU_PER_POINT;
+        let native = self.reference.native;
+        let imported = self.reference.imported && !native;
+        let has_caption = has_caption(table, native);
         let area = if imported {
             let whole_points = |value| (value / EMU_PER_POINT) * EMU_PER_POINT;
             Bounds {
@@ -96,7 +105,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let position = frame.transform("p");
         let first = usize::from(!table.head.rows.is_empty());
         let frame_properties = if imported {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses ID 6 for each table frame.
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses ID 6 for each table frame.
             r#"<p:cNvPr id="6" name="Content Placeholder 5" /><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1" /></p:cNvGraphicFramePr>"#.to_owned()
         } else {
             weavon_data::concat5(
@@ -107,36 +116,25 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 "\" /><p:cNvGraphicFramePr />",
             )
         };
-        let table_properties = if imported {
-            let mut style = String::new();
-            escape_content(&self.reference.table_style, &mut style);
-            weavon_data::concat5(
+        weavon_data::push_slices(
+            xml,
+            &[
+                "<p:graphicFrame><p:nvGraphicFramePr>",
+                &frame_properties,
+                "<p:nvPr><p:ph idx=\"",
+                &weavon_data::usize_str(slot),
+                "\" /></p:nvPr></p:nvGraphicFramePr>",
+                &position,
+                "<a:graphic><a:graphicData uri=\"",
+                TABLE_URI,
+                "\"><a:tbl>",
                 "<a:tblPr firstRow=\"",
                 &weavon_data::usize_str(first),
                 "\" bandRow=\"1\"><a:tableStyleId>",
-                &style,
-                "</a:tableStyleId></a:tblPr>",
-            )
-        } else {
-            weavon_data::wrap_u64(
-                "<a:tblPr firstRow=\"",
-                (first) as u64,
-                "\" bandRow=\"1\" />",
-            )
-        };
-        let mut xml = weavon_data::concat_slices(&[
-            "<p:graphicFrame><p:nvGraphicFramePr>",
-            &frame_properties,
-            "<p:nvPr><p:ph idx=\"",
-            &weavon_data::usize_str(slot),
-            "\" /></p:nvPr></p:nvGraphicFramePr>",
-            &position,
-            "<a:graphic><a:graphicData uri=\"",
-            TABLE_URI,
-            "\"><a:tbl>",
-            &table_properties,
-            "<a:tblGrid>",
-        ]);
+            ],
+        );
+        escape_content(&self.reference.table_style, xml);
+        xml.push_str("</a:tableStyleId></a:tblPr><a:tblGrid>");
         let equal = (area.w / width as i64).max(1);
         let custom = table.col_specs.len() == width && table.col_specs.iter().all(|spec| matches!(spec.width, ColWidth::ColWidth(frac) if frac.is_finite() && frac > 0.0 && frac <= 1.0));
         for col in 0..width {
@@ -146,22 +144,23 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 }
                 _ => equal,
             };
-            weavon_data::push_wrap_i64(&mut xml, "<a:gridCol w=\"", width, "\" />");
+            weavon_data::push_wrap_i64(xml, "<a:gridCol w=\"", width, "\" />");
         }
         xml.push_str("</a:tblGrid>");
-        (xml, area, frame)
+        (area, frame)
     }
 
     fn table_row(
         &mut self,
-        grid: &mut TableGrid<'c>,
+        grid: &mut TableGrid<'_, 'c>,
         xml: &mut String,
         row_index: usize,
+        section_end: usize,
         row: &'c Row,
     ) -> Result<()> {
         weavon_data::push_wrap_i64(xml, "<a:tr h=\"", grid.row_height, "\">");
         let mut col = 0;
-        for cell in &row.cells {
+        for (cell_index, cell) in row.cells.iter().enumerate() {
             while col < grid.width && grid.covering.at(col).end > row_index {
                 self.merge_cell(xml, grid.covering.copy_at(col), true, grid.native)?;
                 col += 1;
@@ -169,7 +168,13 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             if col == grid.width {
                 break;
             }
-            col += self.table_cell(grid, xml, row_index, col, cell)?;
+            let rest = row.cells.get(cell_index + 1..).unwrap_or_default();
+            let pos = RowPos {
+                row_index,
+                section_end,
+                col,
+            };
+            col += self.table_cell(grid, xml, pos, cell, rest)?;
         }
         for &merge in grid.covering.get(col..).unwrap_or_default() {
             if grid.native && merge.end > row_index {
@@ -179,7 +184,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             }
         }
         xml.push_str("</a:tr>");
-        if xml.len() as u64 > super::super::output_limit(self.state.context) {
+        if (xml.len() - grid.start) as u64 > super::super::output_limit(self.state.context) {
             return Err(crate::BoxError::from(crate::app_err(
                 "PPTX exceeds the output limit",
             )));
@@ -189,14 +194,16 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     fn table_cell(
         &mut self,
-        grid: &mut TableGrid<'c>,
+        grid: &mut TableGrid<'_, 'c>,
         xml: &mut String,
-        row_index: usize,
-        col: usize,
+        pos: RowPos,
         cell: &'c Cell,
+        remaining_cells: &'c [Cell],
     ) -> Result<usize> {
+        let RowPos { row_index, col, .. } = pos;
         let span = (cell.col_span.max(1) as usize).min(grid.width - col);
-        let rowspan = (cell.row_span.max(1) as usize).min(grid.height - row_index);
+        let max_rows = allowed_row_span(grid, pos, span, cell.row_span, remaining_cells);
+        let rowspan = (cell.row_span.max(1) as usize).min(max_rows);
         for (offset, merge) in grid
             .covering
             .get_mut(col..col + span)
@@ -241,9 +248,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let mut written = false;
         for item in paragraphs {
             if let Item::Paragraph(para) = item {
-                let paragraph = self.paragraph(para, alignment, 1600)?;
-                grid.has_math |= paragraph.contains("<a14:m>");
-                xml.push_str(&paragraph);
+                self.paragraph(xml, para, alignment, 1600)?;
                 written = true;
             }
         }
@@ -264,47 +269,74 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     fn table_caption(
         &mut self,
         xml: &mut String,
-        table: &Table,
-        area: Bounds,
-        frame: Bounds,
+        table: &'c Table,
+        depth: usize,
+        bounds: Bounds,
         slot: usize,
-        imported: bool,
     ) -> Result<()> {
-        let caption = table.caption.short.as_ref().map_or_else(
-            || stringify_blocks(&table.caption.long),
-            |text| stringify(text),
-        );
-        let bounds = Bounds {
-            y: area.y + frame.h,
-            h: (area.h - frame.h).max(1),
-            ..area
-        };
-        if imported {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses the group ID 1 for each table caption.
-            let position = bounds.transform("a");
-            let run = make_run(
-                &caption,
-                Style {
-                    compact: true,
-                    ..Style::default()
-                },
-            );
-            {
-                weavon_data::push_wrap_u64(
-                    xml,
-                    "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox 3\" /><p:cNvSpPr txBox=\"1\" /><p:nvPr><p:ph idx=\"",
-                    (slot) as u64,
-                    "\" /></p:nvPr></p:nvSpPr><p:spPr>",
-                );
-                xml.push_str(&position);
-                xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle /><a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>");
-                xml.push_str(&run);
-                xml.push_str("</a:p></p:txBody></p:sp>");
-            }
+        let native = self.reference.native;
+        let imported = self.reference.imported && !native;
+        let paragraphs = if !table.caption.long.is_empty() {
+            caption_paragraphs(
+                &table.caption.long,
+                depth + 1,
+                self.state.context.limits.max_nesting_depth,
+                native,
+            )?
+        } else if native
+            && let Some(short) = table
+                .caption
+                .short
+                .as_deref()
+                .filter(|short| !short.is_empty())
+        {
+            vec![Paragraph::new(short, depth + 1)]
         } else {
-            let para = self.plain_paragraph(&caption, "ctr", 1400, false)?;
-            xml.push_str(&self.text_shape(None, 0, Some(bounds), &para, &[]));
+            Vec::new()
+        };
+        let cap_start = xml.len();
+        if imported {
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the group ID 1 for each table caption.
+            let position = bounds.transform("a");
+            weavon_data::push_wrap_u64(
+                xml,
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox 3\" /><p:cNvSpPr txBox=\"1\" /><p:nvPr><p:ph idx=\"",
+                slot as u64,
+                "\" /></p:nvPr></p:nvSpPr><p:spPr>",
+            );
+            xml.push_str(&position);
+            xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
+            let style = Style {
+                compact: true,
+                ..Style::default()
+            };
+            xml.push_str(
+                "<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>",
+            );
+            for (index, para) in paragraphs.into_iter().enumerate() {
+                if index != 0 {
+                    xml.push_str("<a:br />");
+                }
+                if let Some((_, code)) = para.code {
+                    let code_font = Some(self.code_font());
+                    push_run(xml, code, Style { code_font, ..style });
+                } else {
+                    self.runs(xml, para.inlines, para.depth, style, "")?;
+                }
+            }
+            xml.push_str("</a:p></p:txBody></p:sp>");
+        } else {
+            let shape = self.open_text_shape(xml, None, 0, Some(bounds));
+            if paragraphs.is_empty() {
+                self.plain_paragraph(xml, "", "ctr", 1400, false);
+            } else {
+                for para in paragraphs {
+                    self.paragraph(xml, para, "ctr", 1400)?;
+                }
+            }
+            self.close_shape(xml, shape, &[]);
         }
+        self.wrap_math(xml, cap_start);
         Ok(())
     }
 
@@ -371,17 +403,28 @@ impl Merge {
     }
 }
 
-fn table_extent(table: &Table) -> Result<(Vec<&Row>, usize, usize)> {
-    let mut rows: Vec<&Row> = Vec::new();
-    rows.extend(&table.head.rows);
-    for body in &table.bodies {
-        rows.extend(&body.head);
-        rows.extend(&body.body);
+type SectionRow<'a> = (&'a Row, usize);
+type TableExtent<'a> = (Vec<SectionRow<'a>>, usize, usize);
+
+fn table_extent(table: &Table) -> Result<TableExtent<'_>> {
+    let mut rows: Vec<SectionRow<'_>> = Vec::new();
+    for section in std::iter::once(table.head.rows.as_slice())
+        .chain(
+            table
+                .bodies
+                .iter()
+                .flat_map(|body| [body.head.as_slice(), body.body.as_slice()]),
+        )
+        .chain(std::iter::once(table.foot.rows.as_slice()))
+    {
+        let section_end = rows.len() + section.len();
+        for row in section {
+            rows.push((row, section_end));
+        }
     }
-    rows.extend(&table.foot.rows);
     let mut width = table.col_specs.len();
     let mut real_cells = 0usize;
-    for row in &rows {
+    for &(row, _) in &rows {
         real_cells += row.cells.len();
         let mut row_w = 0usize;
         for cell in &row.cells {
@@ -396,16 +439,193 @@ fn table_extent(table: &Table) -> Result<(Vec<&Row>, usize, usize)> {
     Ok((rows, width, real_cells))
 }
 
-struct TableGrid<'c> {
+fn caption_paragraphs<'c>(
+    blocks: &'c [Block],
+    depth: usize,
+    max_depth: usize,
+    native: bool,
+) -> Result<Vec<Paragraph<'c>>> {
+    let mut paragraphs = Vec::new();
+    let mut notes = Vec::new();
+    let mut pending = flatten_from(blocks.iter(), depth, false, max_depth, &mut notes)?;
+    pending.reverse();
+    while let Some(item) = pending.pop() {
+        match item {
+            Item::Paragraph(para) => paragraphs.push(para),
+            Item::Picture(_, _, _, Some(cap), pic_depth) if !cap.long.is_empty() => {
+                let mut nested =
+                    flatten_from(cap.long.iter(), pic_depth + 1, false, max_depth, &mut notes)?;
+                nested.reverse();
+                pending.extend(nested);
+            }
+            Item::Picture(_, alt, _, _, pic_depth) => {
+                paragraphs.push(Paragraph::new(alt, pic_depth));
+            }
+            Item::Table(table, table_depth) => {
+                let (rows, ..) = table_extent(table)?;
+                let caption = if native {
+                    table.caption.long.as_slice()
+                } else {
+                    &[]
+                };
+                let blocks = rows
+                    .iter()
+                    .flat_map(|(row, _)| &row.cells)
+                    .flat_map(|cell| &cell.content)
+                    .chain(caption);
+                let mut nested =
+                    flatten_from(blocks, table_depth + 1, false, max_depth, &mut notes)?;
+                nested.reverse();
+                pending.extend(nested);
+            }
+            Item::Columns(..) | Item::Raw(_) => {}
+        }
+    }
+    Ok(paragraphs)
+}
+
+#[derive(Clone, Copy)]
+struct RowPos {
+    row_index: usize,
+    section_end: usize,
+    col: usize,
+}
+
+fn allowed_row_span(
+    grid: &TableGrid<'_, '_>,
+    pos: RowPos,
+    col_span: usize,
+    requested: i64,
+    remaining_cells: &[Cell],
+) -> usize {
+    let section_left = pos.section_end - pos.row_index;
+    let wanted = usize::try_from(requested.max(1))
+        .unwrap_or(usize::MAX)
+        .min(grid.rows.len() - pos.row_index);
+    if !grid.native {
+        return section_left;
+    }
+    if wanted <= 1 {
+        return 1;
+    }
+    let mut allowed = 1;
+    for candidate in 2..=wanted {
+        if !span_fits(
+            grid.rows,
+            pos,
+            col_span,
+            pos.row_index + candidate,
+            remaining_cells,
+            &grid.covering,
+        ) {
+            break;
+        }
+        allowed = candidate;
+    }
+    allowed
+}
+
+fn span_fits(
+    rows: &[(&Row, usize)],
+    pos: RowPos,
+    col_span: usize,
+    candidate_end: usize,
+    remaining_cells: &[Cell],
+    covering: &[Merge],
+) -> bool {
+    let mut ends: Vec<usize> = covering.iter().map(|m| m.end).collect();
+    ends[pos.col..pos.col + col_span].fill(candidate_end);
+    let mut max_end = candidate_end;
+    let row_section_end = rows[pos.row_index].1;
+    if !place_cells(
+        &mut ends,
+        &mut max_end,
+        pos.row_index,
+        row_section_end,
+        rows.len(),
+        pos.col + col_span,
+        remaining_cells,
+    ) {
+        return false;
+    }
+    let mut r = pos.row_index + 1;
+    while r < rows.len() && r < max_end {
+        let (row, section_end) = rows[r];
+        if !place_cells(
+            &mut ends,
+            &mut max_end,
+            r,
+            section_end,
+            rows.len(),
+            0,
+            &row.cells,
+        ) {
+            return false;
+        }
+        r += 1;
+    }
+    true
+}
+
+fn place_cells(
+    ends: &mut [usize],
+    max_end: &mut usize,
+    row_index: usize,
+    section_end: usize,
+    total_rows: usize,
+    start_col: usize,
+    cells: &[Cell],
+) -> bool {
+    let width = ends.len();
+    let mut col = start_col;
+    for cell in cells {
+        while col < width && ends[col] > row_index {
+            col += 1;
+        }
+        if col >= width {
+            return false;
+        }
+        let span = usize::try_from(cell.col_span.max(1))
+            .unwrap_or(width)
+            .min(width - col);
+        let avail = ends[col..col + span]
+            .iter()
+            .take_while(|&&end| end <= row_index)
+            .count();
+        if avail == 0 {
+            return false;
+        }
+        let rs = usize::try_from(cell.row_span.max(1))
+            .unwrap_or(usize::MAX)
+            .min(section_end - row_index);
+        let end = (row_index + rs).min(total_rows);
+        ends[col..col + avail].fill(end);
+        *max_end = (*max_end).max(end);
+        col += avail;
+    }
+    true
+}
+
+struct TableGrid<'g, 'c> {
     table: &'c Table,
     depth: usize,
     width: usize,
-    height: usize,
+    rows: &'g [(&'c Row, usize)],
     native: bool,
     imported: bool,
     row_height: i64,
     covering: Vec<Merge>,
-    has_math: bool,
+    start: usize,
+}
+
+fn has_caption(table: &Table, native: bool) -> bool {
+    !table.caption.long.is_empty()
+        || (native
+            && table
+                .caption
+                .short
+                .as_deref()
+                .is_some_and(|short| !short.is_empty()))
 }
 
 fn table_limit() -> Error {

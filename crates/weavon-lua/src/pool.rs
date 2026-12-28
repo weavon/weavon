@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::marker::PhantomData;
 use weavon_ast::slicing::CellExt as _;
 
-use mlua::{Function, Table, Value};
+use mlua::Value;
 use weavon_ast::Pandoc;
 use weavon_core::Context;
 use weavon_core::shared::sha256;
@@ -14,6 +14,7 @@ use weavon_core::shared::sha256;
 use crate::filter::{self, FilterEnvironment, Globals, LuaFilter};
 use crate::module;
 use crate::peek::{Cx, Peek, PeekError};
+use crate::push;
 use crate::runtime::{LuaRuntime, Mode, RuntimeLimits};
 use crate::walk::{apply_fully, check_document};
 
@@ -213,7 +214,7 @@ pub(crate) fn apply_pooled(
         check_document(cx, doc)?;
         filter::run_init(cx, environment)?;
         let mut sdoc = crate::tree::SPandoc::from_ast(cx.lua, doc)?;
-        let chunk: Function = cx.lua.named_registry_value(POOL_CHUNK)?;
+        let chunk = push::registry_function(cx.lua, POOL_CHUNK)?;
         let filters = filter::run_chunk(cx, chunk, cx.lua.globals())?;
         for item in filters {
             apply_fully(cx, &item, &mut sdoc)?;
@@ -248,20 +249,6 @@ fn create_pooled_state(
         filter::install_guard(lua, environment)?;
         filter::set_globals(lua, globals, environment, key.max_depth)?;
 
-        let mut samples = crate::object::sample_objects(lua)?;
-        let g = lua.globals();
-        if let Ok(ro) = g.raw_get::<Value>("PANDOC_READER_OPTIONS")
-            && !matches!(ro, Value::Nil)
-        {
-            samples.push(ro);
-        }
-        if let Ok(wo) = g.raw_get::<Value>("PANDOC_WRITER_OPTIONS")
-            && !matches!(wo, Value::Nil)
-        {
-            samples.push(wo);
-        }
-        let sample_table = lua.create_sequence_from(samples)?;
-
         let cx = Cx {
             lua,
             max_depth: key.max_depth,
@@ -270,13 +257,11 @@ fn create_pooled_state(
         lua.set_named_registry_value(POOL_CHUNK, chunk)?;
 
         filter::in_scope(&runtime, environment, context, |cx| {
-            let native: Table = cx.lua.named_registry_value(module::NATIVE)?;
+            let native = push::registry_table(cx.lua, module::NATIVE)?;
             let tracked_files = crate::bridge::track_files(cx.lua)?;
-            let reset_fn: Function = cx
-                .lua
-                .load(crate::chunks::pool_control())
-                .set_name("=[weavon pool]")
-                .call((native, sample_table, tracked_files))?;
+            let control = push::load(cx.lua, crate::chunks::pool_control(), "=[weavon pool]")?;
+            let arguments = vec![Value::Table(native), Value::Table(tracked_files)];
+            let reset_fn = push::call(&control, arguments)?;
             cx.lua.set_named_registry_value(POOL_RESET, reset_fn)?;
             Ok(())
         })
@@ -287,6 +272,21 @@ fn create_pooled_state(
     Ok(PooledState { key, runtime })
 }
 
+const MAX_FINALIZER_PASSES: usize = 2;
+
+fn run_pool_reset(state: &PooledState, tainted: bool) -> bool {
+    let lua = state.runtime.lua();
+    state
+        .runtime
+        .run_uncounted(|| match push::registry_function(lua, POOL_RESET) {
+            Ok(reset_fn) => matches!(
+                push::call(&reset_fn, vec![Value::Boolean(tainted)]),
+                Ok(Value::Boolean(true))
+            ),
+            Err(_) => false,
+        })
+}
+
 /// Resets `state` after a successful document run. Returns `true` if the state
 /// is completely clean and safe to return to the pool, or `false` if it must
 /// be evicted.
@@ -294,25 +294,38 @@ fn reset_pooled_state(state: &PooledState) -> bool {
     if state.runtime.is_stopped() {
         return false;
     }
-    let tainted = state.runtime.take_taint() || !state.runtime.keeps_host_hook();
+    let tainted = state.runtime.take_taint()
+        || !state.runtime.keeps_host_hook()
+        || state.runtime.restore_locale_if_changed();
     let lua = state.runtime.lua();
-    // Run the internal reset without letting reset instructions trip the user budget.
-    if state
-        .runtime
-        .reset_limits(RuntimeLimits {
-            max_instructions: None,
-            max_memory: state.key.limits.max_memory,
-        })
-        .is_err()
-    {
-        return false;
-    }
-    let healthy = match lua.named_registry_value::<Function>(POOL_RESET) {
-        Ok(reset_fn) => matches!(reset_fn.call::<Value>(tainted), Ok(Value::Boolean(true))),
-        Err(_) => false,
-    };
+    let healthy = run_pool_reset(state, tainted);
     state.runtime.clear_taint();
     if tainted || !healthy {
+        return false;
+    }
+    if state.runtime.reset_limits(state.key.limits).is_err() {
+        return false;
+    }
+    for _ in 0..MAX_FINALIZER_PASSES {
+        if !crate::bridge::has_table_finalizers(lua) {
+            break;
+        }
+        if lua.gc_collect().is_err() || state.runtime.is_stopped() {
+            return false;
+        }
+        let finalizer_tainted = state.runtime.take_taint()
+            || !state.runtime.keeps_host_hook()
+            || state.runtime.restore_locale_if_changed();
+        let clean = run_pool_reset(state, finalizer_tainted);
+        state.runtime.clear_taint();
+        if finalizer_tainted || !clean {
+            return false;
+        }
+        if state.runtime.reset_limits(state.key.limits).is_err() {
+            return false;
+        }
+    }
+    if crate::bridge::has_table_finalizers(lua) {
         return false;
     }
     if module::reset_runtime_state(lua).is_err() {
@@ -321,7 +334,11 @@ fn reset_pooled_state(state: &PooledState) -> bool {
     if lua.gc_collect().is_err() {
         return false;
     }
-    if state.runtime.restore_locale_if_changed() {
+    if state.runtime.is_stopped()
+        || state.runtime.take_taint()
+        || !state.runtime.keeps_host_hook()
+        || state.runtime.restore_locale_if_changed()
+    {
         return false;
     }
     if state.runtime.reset_limits(state.key.limits).is_err() {

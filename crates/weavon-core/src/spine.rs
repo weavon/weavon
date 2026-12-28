@@ -86,17 +86,24 @@ pub enum AnchorError {
 }
 
 impl fmt::Display for AnchorError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AnchorError::EmptyId => f.write_str("An HTML id must have one or more characters"),
-            AnchorError::WhitespaceInId { id } => {
-                write!(f, "The HTML id {id:?} holds ASCII whitespace")
-            }
-            AnchorError::DocumentPath { document } => write!(
+            AnchorError::EmptyId => fmt_cold!(f, "An HTML id must have one or more characters"),
+            AnchorError::WhitespaceInId { id } => fmt_say!(
                 f,
-                "The EPUB document path {document:?} is not a relative path with / between its segments"
+                "The HTML id {} holds ASCII whitespace",
+                display: crate::cold_text::Quoted(id)
             ),
-            AnchorError::EmptyName => f.write_str("An Excel name must have one or more characters"),
+            AnchorError::DocumentPath { document } => fmt_say!(
+                f,
+                "The EPUB document path {} is not a relative path with / between its segments",
+                display: crate::cold_text::Quoted(document)
+            ),
+            AnchorError::EmptyName => {
+                fmt_cold!(f, "An Excel name must have one or more characters")
+            }
         }
     }
 }
@@ -211,21 +218,36 @@ fn valid_html_id(id: String) -> Result<String, AnchorError> {
     }
 }
 
+struct Hex8(u32);
+
+impl fmt::Display for Hex8 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:08X}", self.0)
+    }
+}
+
 impl fmt::Display for NativeAnchor {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Anchor::DocxParagraph { para_id } => {
-                write!(f, "the Word paragraph with w14:paraId {para_id:08X}")
-            }
-            Anchor::PptxShape { slide_id, shape_id } => {
-                write!(f, "the PowerPoint shape {shape_id} on the slide {slide_id}")
-            }
-            Anchor::HtmlId { document: None, id } => write!(f, "the HTML id {id}"),
+            Anchor::DocxParagraph { para_id } => fmt_say!(
+                f,
+                "the Word paragraph with w14:paraId {}",
+                display: Hex8(*para_id)
+            ),
+            Anchor::PptxShape { slide_id, shape_id } => fmt_say!(
+                f,
+                "the PowerPoint shape {} on the slide {}",
+                display: shape_id,
+                slide_id
+            ),
+            Anchor::HtmlId { document: None, id } => fmt_say!(f, "the HTML id {}", id),
             Anchor::HtmlId {
                 document: Some(document),
                 id,
-            } => write!(f, "the HTML id {id} in {document}"),
-            Anchor::XlsxName { name } => write!(f, "the Excel name {}", name.0),
+            } => fmt_say!(f, "the HTML id {} in {}", id, document),
+            Anchor::XlsxName { name } => fmt_say!(f, "the Excel name {}", &name.0),
         }
     }
 }
@@ -328,14 +350,20 @@ pub enum SpineError {
 }
 
 impl fmt::Display for SpineError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SpineError::DuplicateLocator { locator } => {
-                write!(f, "Two parts of the revision have the locator {locator}")
-            }
-            SpineError::OtherSource { locator, source_id } => write!(
+            SpineError::DuplicateLocator { locator } => fmt_say!(
                 f,
-                "The locator {locator} names a part of a different source than {source_id}"
+                "Two parts of the revision have the locator {}",
+                display: locator
+            ),
+            SpineError::OtherSource { locator, source_id } => fmt_say!(
+                f,
+                "The locator {} names a part of a different source than {}",
+                display: locator,
+                source_id
             ),
         }
     }
@@ -355,23 +383,27 @@ pub struct RevisionChange {
 }
 
 impl fmt::Display for RevisionChange {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let describe = |revision: &Revision| {
             let analysis = &revision.analysis;
             let fingerprint = analysis
                 .fingerprint
-                .map(|fingerprint| weavon_ast::join_text!(" with fingerprint ", fingerprint))
+                .map(|fingerprint| say!(" with fingerprint {}", display: fingerprint))
                 .unwrap_or_default();
-            format!(
-                "SHA-256 {} and analysis {}{fingerprint}",
-                revision.digest, analysis.segmentation_version
+            say!(
+                "SHA-256 {} and analysis {}{}",
+                display: revision.digest,
+                analysis.segmentation_version,
+                fingerprint
             )
         };
-        write!(
+        fmt_say!(
             f,
             "The selection expects {}, and the source has {}.",
-            describe(&self.expected),
-            describe(&self.current)
+            &describe(&self.expected),
+            &describe(&self.current)
         )
     }
 }
@@ -528,7 +560,7 @@ impl ResolveError {
                 candidates.iter().fold(entry, |entry, candidate| {
                     entry.with_secondary_loc(
                         Loc::Locator(candidate.clone()),
-                        "a part with the same anchor",
+                        cold!("a part with the same anchor"),
                     )
                 })
             }
@@ -537,7 +569,7 @@ impl ResolveError {
             | ResolveErrorKind::ContentChanged { resolved: part, .. }
                 if part != locator =>
             {
-                entry.with_secondary_loc(Loc::Locator(part.clone()), "the anchored part")
+                entry.with_secondary_loc(Loc::Locator(part.clone()), cold!("the anchored part"))
             }
             _ => entry,
         }
@@ -545,41 +577,60 @@ impl ResolveError {
 }
 
 impl fmt::Display for ResolveError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = self.kind();
         if let Some(revisions) = kind.revisions() {
-            write!(f, "The locator {} is stale. {revisions} ", kind.locator())?;
+            fmt_say!(
+                f,
+                "The locator {} is stale. {} ",
+                display: kind.locator(),
+                revisions
+            )?;
         }
         match kind {
-            ResolveErrorKind::NotFound { locator } => {
-                write!(f, "No part of the revision has the locator {locator}.")
+            ResolveErrorKind::NotFound { locator } => fmt_say!(
+                f,
+                "No part of the revision has the locator {}.",
+                display: locator
+            ),
+            ResolveErrorKind::StaleRevision { .. } => fmt_cold!(f, "Read the source again."),
+            ResolveErrorKind::AnchorMissing { anchor, .. } => {
+                fmt_say!(f, "No part has {}.", display: anchor)
             }
-            ResolveErrorKind::StaleRevision { .. } => f.write_str("Read the source again."),
-            ResolveErrorKind::AnchorMissing { anchor, .. } => write!(f, "No part has {anchor}."),
             ResolveErrorKind::AnchorDuplicate {
                 anchor, candidates, ..
-            } => write!(f, "{} parts have {anchor}.", candidates.len()),
+            } => fmt_say!(f, "{} parts have {}.", display: candidates.len(), anchor),
             ResolveErrorKind::AnchorContentChanged {
                 anchored,
                 expected_content,
                 current_content,
                 ..
-            } => write!(
+            } => fmt_say!(
                 f,
-                "The text of the anchored part {anchored} has SHA-256 {current_content}, and the anchor hint expects {expected_content}."
+                "The text of the anchored part {} has SHA-256 {}, and the anchor hint expects {}.",
+                display: anchored,
+                current_content,
+                expected_content
             ),
-            ResolveErrorKind::AnchorMismatch { locator, anchored } => write!(
+            ResolveErrorKind::AnchorMismatch { locator, anchored } => fmt_say!(
                 f,
-                "The anchor hint names the part {anchored}, and the selection names {locator}."
+                "The anchor hint names the part {}, and the selection names {}.",
+                display: anchored,
+                locator
             ),
             ResolveErrorKind::ContentChanged {
                 resolved,
                 expected_content,
                 current_content,
                 ..
-            } => write!(
+            } => fmt_say!(
                 f,
-                "The text of the part {resolved} has SHA-256 {current_content}, and the selection expects {expected_content}."
+                "The text of the part {} has SHA-256 {}, and the selection expects {}.",
+                display: resolved,
+                current_content,
+                expected_content
             ),
         }
     }

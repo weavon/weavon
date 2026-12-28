@@ -1,10 +1,6 @@
 use super::*;
 
-pub(crate) fn join_abbreviations(
-    mut xs: Vec<Inline>,
-    _abbreviations: &Abbreviations,
-    ends: &AbbreviationEnds,
-) -> Vec<Inline> {
+pub(crate) fn join_abbreviations(mut xs: Vec<Inline>, ends: &AbbreviationEnds) -> Vec<Inline> {
     let only_dot = ends.only_dot;
     let len = xs.len();
     let mut read = 0usize;
@@ -17,7 +13,7 @@ pub(crate) fn join_abbreviations(
             | Inline::Superscript(inner)
             | Inline::Subscript(inner)
             | Inline::Quoted(_, inner) => {
-                *inner = join_abbreviations(std::mem::take(inner), _abbreviations, ends);
+                *inner = join_abbreviations(std::mem::take(inner), ends);
             }
             Inline::Str(s) => {
                 let maybe = if only_dot {
@@ -58,7 +54,7 @@ pub(crate) fn join_abbreviations(
                 | Inline::Quoted(_, inner),
             ) = xs.get_mut(read)
         {
-            *inner = join_abbreviations(std::mem::take(inner), _abbreviations, ends);
+            *inner = join_abbreviations(std::mem::take(inner), ends);
         }
         let joins = if read == start_join {
             true
@@ -121,25 +117,4 @@ pub(crate) fn join_abbreviations(
     }
     xs.truncate(write);
     xs
-}
-
-#[inline]
-fn abbrev_tail(s: &str) -> &str {
-    if s.is_ascii() {
-        let bytes = s.as_bytes();
-        let mut start = bytes.len();
-        while start > 0 {
-            let b = bytes[start - 1];
-            if b.is_ascii_alphanumeric() || b == b'.' {
-                start -= 1;
-            } else {
-                break;
-            }
-        }
-        s.get(start..).unwrap_or(s)
-    } else {
-        s.rsplit(|c: char| !c.is_alphanumeric() && c != '.')
-            .next()
-            .unwrap_or(s)
-    }
 }

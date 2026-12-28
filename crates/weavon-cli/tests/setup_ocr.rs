@@ -92,16 +92,16 @@ fn each_spelling_installs_reports_and_removes_the_ocr_pack() {
         &ocr_pack("ocr", &target(std::env::consts::ARCH)),
     );
     let not_installed =
-        "  Plugins       weavon setup plugin list\n  Install OCR   weavon setup ocr --from DIR";
+        "  Plugins       weavon setup plugin list\n  Install OCR   weavon setup ocr";
     assert_eq!(ocr_status(&work), not_installed);
-    let with_address = work
+    let wrong_address = work
         .command()
         .arg("setup")
         .env("WEAVON_PACK_PATH", work.packs())
-        .env("WEAVON_PACK_URL", "https://example.org/packs")
+        .env("WEAVON_PACK_URL", "http://example.org/packs")
         .output()
         .unwrap();
-    assert!(stdout(&with_address).contains("  Install OCR   weavon setup ocr\n"));
+    assert!(stdout(&wrong_address).contains("  Install OCR   weavon setup ocr --from DIR\n"));
     for install in INSTALLS {
         for state in ["installed", "already installed"] {
             let output = work.weavon(install);
@@ -293,6 +293,35 @@ fn a_failed_ocr_install_keeps_the_installed_ocr_pack() {
     let failed = work.weavon(INSTALLS[0]);
     assert_eq!(failed.status.code(), Some(REFUSED), "{}", stderr(&failed));
     assert_eq!((folder_names(&work), ocr_status(&work)), before);
+}
+
+#[test]
+fn deterministic_ocr_error_names_the_first_unexpected_or_missing_file() {
+    let work = serve(
+        "order",
+        "ocr",
+        &ocr_pack("ocr", &target(std::env::consts::ARCH)),
+    );
+    assert!(work.weavon(INSTALLS[0]).status.success());
+    let folder = unpacked(&work).remove(0);
+    for name in ["b", "a", "C"] {
+        fs::write(folder.join(name), []).unwrap();
+    }
+    let status = ocr_status(&work);
+    assert!(status.contains("C is not a file of the pack"), "{status}");
+    for name in [
+        "b",
+        "a",
+        "C",
+        "models/det.onnx",
+        "ocr.json",
+        "manifest.json",
+    ] {
+        fs::remove_file(folder.join(name)).unwrap();
+    }
+    fs::remove_dir(folder.join("models")).unwrap();
+    let status = ocr_status(&work);
+    assert!(status.contains("manifest.json is missing"), "{status}");
 }
 
 #[test]

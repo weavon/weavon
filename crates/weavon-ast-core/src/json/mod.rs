@@ -22,8 +22,14 @@ pub use validate::is_canonical_pandoc_json;
 
 use crate::{Block, Pandoc};
 
+/// Returns `true` for a `pandoc-api-version` that the reader accepts: 1.23 and 1.24.
+#[doc(hidden)]
+pub fn reads_api_version(version: &[i64]) -> bool {
+    matches!(version, [1, 23 | 24, ..])
+}
+
 /// A type that the JSON writer can write: each type of the document model,
-/// and a `Vec` or a slice of them.
+/// and a `Vec`, a slice or an [`OrderedMap`](crate::OrderedMap) of them.
 pub trait ToJson: encode::Encode {}
 
 impl<T: encode::Encode + ?Sized> ToJson for T {}

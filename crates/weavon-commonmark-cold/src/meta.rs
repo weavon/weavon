@@ -1,9 +1,8 @@
 //! Reads the YAML metadata block at the start of a document.
 
-use std::collections::BTreeMap;
 use weavon_core::shared::{IntoText, text_from};
 
-use weavon_ast::{Block, Inline, Meta, MetaValue};
+use weavon_ast::{Block, Inline, Meta, MetaValue, OrderedMap};
 use weavon_yaml::{Entrance, Limits, Node, Value, YamlError};
 
 /// Parses a string value as a document. The flag is `true` when the last line
@@ -107,8 +106,8 @@ fn map_value(
     entries: &[(Node, Node)],
     read: ReadValue<'_>,
     depth: usize,
-) -> weavon_core::Result<BTreeMap<weavon_ast::Text, MetaValue>> {
-    let mut map = BTreeMap::new();
+) -> weavon_core::Result<OrderedMap<MetaValue>> {
+    let mut map = OrderedMap::new();
     for (key, value) in entries {
         if let Some(key) = key.scalar_text()
             && !key.ends_with('_')
@@ -539,7 +538,7 @@ mod tests {
     #[test]
     fn collections_and_ignored_keys() {
         let meta = meta("---\nlist:\n  - a\nmap:\n  k: v\n  k_: 1\nx_: 2\n---\n").expect("valid");
-        let mut inner = BTreeMap::new();
+        let mut inner = OrderedMap::new();
         inner.insert("k".into(), MetaValue::MetaInlines(vec![str_("v")]));
         let mut expected = Meta::default();
         expected.insert(

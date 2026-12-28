@@ -18,6 +18,54 @@ pub struct FastInlineConfig {
     pub plain_fragment_ok: bool,
 }
 
+#[inline]
+pub(super) fn is_plain_text(text: &str, wraps: bool) -> bool {
+    let mask = if wraps {
+        TEXT_ONLY_MASK
+    } else {
+        TEXT_ONLY_MASK & !4
+    };
+    (text_flags(text) & mask) == 0
+}
+
+#[inline]
+pub(super) fn is_plain_code(code: &(Attr, Text)) -> bool {
+    code.0.is_empty() && !code.1.is_empty() && is_plain_text(&code.1, false)
+}
+
+#[inline(always)]
+pub(super) fn is_plain_link(link: &(Attr, Vec<Inline>, Target), cfg: FastInlineConfig) -> bool {
+    let (attr, _, target) = link;
+    !cfg.in_link
+        && cfg.html5
+        && attr.id.is_empty()
+        && attr.attributes.is_empty()
+        && attr.classes.len() <= 1
+        && !target.url.starts_with("mailto:")
+        && (!cfg.in_cite || !target.url.starts_with("#ref-"))
+        && (!target.url.starts_with('#') || cfg.plain_fragment_ok)
+        && is_plain_attr_val(&target.url)
+        && is_plain_attr_val(&target.title)
+        && attr
+            .classes
+            .first()
+            .is_none_or(|class| is_plain_attr_val(class))
+}
+
+#[inline(always)]
+pub(super) fn plain_element(inline: &Inline) -> Option<(&'static str, &'static str, &[Inline])> {
+    let (open, close, content) = match inline {
+        Inline::Emph(content) => ("<em>", "</em>", content),
+        Inline::Strong(content) => ("<strong>", "</strong>", content),
+        Inline::Underline(content) => ("<u>", "</u>", content),
+        Inline::Strikeout(content) => ("<del>", "</del>", content),
+        Inline::Superscript(content) => ("<sup>", "</sup>", content),
+        Inline::Subscript(content) => ("<sub>", "</sub>", content),
+        _ => return None,
+    };
+    Some((open, close, content))
+}
+
 enum InlineStep<'a> {
     Done,
     Escape(&'a str),
@@ -56,46 +104,11 @@ fn step_without_fast_line<'a>(
             }
             Inline::Space => InlineStep::SpaceOverflow,
             Inline::SoftBreak if wraps => InlineStep::SpaceOverflow,
-            Inline::Emph(inner)
-            | Inline::Strong(inner)
-            | Inline::Underline(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-                if can_nest && is_plain_ascii_slice(inner, wraps) =>
-            {
-                let (open, close) = match &inlines[*i] {
-                    Inline::Emph(_) => ("<em>", "</em>"),
-                    Inline::Strong(_) => ("<strong>", "</strong>"),
-                    Inline::Underline(_) => ("<u>", "</u>"),
-                    Inline::Strikeout(_) => ("<del>", "</del>"),
-                    Inline::Superscript(_) => ("<sup>", "</sup>"),
-                    _ => ("<sub>", "</sub>"),
-                };
-                InlineStep::WrapOverflow(open, close, inner)
-            }
-            Inline::Code(b)
-                if can_nest
-                    && b.0.is_empty()
-                    && !b.1.is_empty()
-                    && (text_flags(&b.1) & (TEXT_ONLY_MASK & !4)) == 0 =>
-            {
+            Inline::Code(b) if can_nest && is_plain_code(b) => {
                 InlineStep::CodeOverflow(b.1.as_str())
             }
             Inline::Link(b)
-                if can_nest
-                    && !cfg.in_link
-                    && cfg.html5
-                    && b.0.id.is_empty()
-                    && b.0.attributes.is_empty()
-                    && b.0.classes.len() <= 1
-                    && !b.2.url.starts_with("mailto:")
-                    && (!cfg.in_cite || !b.2.url.starts_with("#ref-"))
-                    && (!b.2.url.starts_with('#') || cfg.plain_fragment_ok)
-                    && is_plain_attr_val(&b.2.url)
-                    && is_plain_attr_val(&b.2.title)
-                    && b.0.classes.first().is_none_or(|c| is_plain_attr_val(c))
-                    && is_plain_ascii_slice(&b.1, wraps) =>
+                if can_nest && is_plain_link(b, cfg) && is_plain_ascii_slice(&b.1, wraps) =>
             {
                 let class =
                     b.0.classes
@@ -114,7 +127,12 @@ fn step_without_fast_line<'a>(
             {
                 InlineStep::CiteOverflow(b.0[0].id.as_str(), &b.1)
             }
-            _ => InlineStep::Done,
+            other => match plain_element(other) {
+                Some((open, close, inner)) if can_nest && is_plain_ascii_slice(inner, wraps) => {
+                    InlineStep::WrapOverflow(open, close, inner)
+                }
+                _ => InlineStep::Done,
+            },
         };
     }
     InlineStep::Done
@@ -247,10 +265,6 @@ fn fast_line_steps<'a>(
     let len = inlines.len();
     let wraps = cfg.wraps;
     let can_nest = cfg.can_nest;
-    let html5 = cfg.html5;
-    let in_link = cfg.in_link;
-    let in_cite = cfg.in_cite;
-    let plain_fragment_ok = cfg.plain_fragment_ok;
     let text_mask = if wraps {
         TEXT_ONLY_MASK
     } else {
@@ -305,42 +319,7 @@ fn fast_line_steps<'a>(
                 *i += 1;
                 continue;
             }
-            Inline::Emph(inner)
-            | Inline::Strong(inner)
-            | Inline::Underline(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-                if can_nest =>
-            {
-                let (open, close) = match &inlines[*i] {
-                    Inline::Emph(_) => ("<em>", "</em>"),
-                    Inline::Strong(_) => ("<strong>", "</strong>"),
-                    Inline::Underline(_) => ("<u>", "</u>"),
-                    Inline::Strikeout(_) => ("<del>", "</del>"),
-                    Inline::Superscript(_) => ("<sup>", "</sup>"),
-                    _ => ("<sub>", "</sub>"),
-                };
-                let cp = fast.checkpoint();
-                if !fast.write_word_no_space(open)
-                    || !write_plain_slice_checked(fast, inner, wraps)
-                    || !fast.write_word_no_space(close)
-                {
-                    fast.rollback(cp);
-                    if is_plain_ascii_slice(inner, wraps) {
-                        break InlineStep::WrapOverflow(open, close, inner);
-                    }
-                    break InlineStep::Done;
-                }
-                *i += 1;
-                continue;
-            }
-            Inline::Code(b)
-                if can_nest
-                    && b.0.is_empty()
-                    && !b.1.is_empty()
-                    && (text_flags(&b.1) & (TEXT_ONLY_MASK & !4)) == 0 =>
-            {
+            Inline::Code(b) if can_nest && is_plain_code(b) => {
                 let code = b.1.as_str();
                 if !fast.write_parts_no_space(&["<code>", code, "</code>"], 13 + code.len()) {
                     break InlineStep::CodeOverflow(code);
@@ -348,20 +327,7 @@ fn fast_line_steps<'a>(
                 *i += 1;
                 continue;
             }
-            Inline::Link(b)
-                if can_nest
-                    && !in_link
-                    && html5
-                    && b.0.id.is_empty()
-                    && b.0.attributes.is_empty()
-                    && b.0.classes.len() <= 1
-                    && !b.2.url.starts_with("mailto:")
-                    && (!in_cite || !b.2.url.starts_with("#ref-"))
-                    && (!b.2.url.starts_with('#') || plain_fragment_ok)
-                    && is_plain_attr_val(&b.2.url)
-                    && is_plain_attr_val(&b.2.title)
-                    && b.0.classes.first().is_none_or(|c| is_plain_attr_val(c)) =>
-            {
+            Inline::Link(b) if can_nest && is_plain_link(b, cfg) => {
                 if let ControlFlow::Break(step) = fast_line_link(fast, b, wraps) {
                     break step;
                 }
@@ -369,7 +335,7 @@ fn fast_line_steps<'a>(
                 continue;
             }
             Inline::Cite(b)
-                if can_nest && html5 && b.0.len() == 1 && is_plain_attr_val(&b.0[0].id) =>
+                if can_nest && cfg.html5 && b.0.len() == 1 && is_plain_attr_val(&b.0[0].id) =>
             {
                 let cp = fast.checkpoint();
                 let id = b.0[0].id.as_str();
@@ -388,7 +354,23 @@ fn fast_line_steps<'a>(
                 *i += 1;
                 continue;
             }
-            _ => break InlineStep::Done,
+            other => {
+                let Some((open, close, inner)) = plain_element(other).filter(|_| can_nest) else {
+                    break InlineStep::Done;
+                };
+                let cp = fast.checkpoint();
+                if !fast.write_word_no_space(open)
+                    || !write_plain_slice_checked(fast, inner, wraps)
+                    || !fast.write_word_no_space(close)
+                {
+                    fast.rollback(cp);
+                    if is_plain_ascii_slice(inner, wraps) {
+                        break InlineStep::WrapOverflow(open, close, inner);
+                    }
+                    break InlineStep::Done;
+                }
+                *i += 1;
+            }
         }
     }
 }
@@ -448,162 +430,4 @@ fn fast_line_link<'a>(
         return ControlFlow::Break(InlineStep::Done);
     }
     ControlFlow::Continue(())
-}
-
-#[inline]
-pub(super) fn is_fast_renderable_slice(inlines: &[Inline], cfg: FastInlineConfig) -> bool {
-    if inlines.is_empty() {
-        return false;
-    }
-    if let Some(Inline::Str(first)) = inlines.first()
-        && matches!(first.as_str(), "\u{2610}" | "\u{2612}")
-    {
-        return false;
-    }
-    for inline in inlines {
-        match inline {
-            Inline::Str(text) => {
-                if (text_flags(text) & 2) != 0 && text.contains(TEXT_PRESENTATION_ARROWS) {
-                    return false;
-                }
-            }
-            Inline::Space => {}
-            Inline::SoftBreak if cfg.wraps => {}
-            Inline::Emph(inner)
-            | Inline::Strong(inner)
-            | Inline::Underline(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-                if cfg.can_nest && is_plain_ascii_slice(inner, cfg.wraps) => {}
-            Inline::Code(b)
-                if cfg.can_nest
-                    && b.0.is_empty()
-                    && !b.1.is_empty()
-                    && (text_flags(&b.1) & (TEXT_ONLY_MASK & !4)) == 0 => {}
-            Inline::Link(b)
-                if cfg.can_nest
-                    && !cfg.in_link
-                    && cfg.html5
-                    && b.0.id.is_empty()
-                    && b.0.attributes.is_empty()
-                    && b.0.classes.len() <= 1
-                    && !b.2.url.starts_with("mailto:")
-                    && (!cfg.in_cite || !b.2.url.starts_with("#ref-"))
-                    && (!b.2.url.starts_with('#') || cfg.plain_fragment_ok)
-                    && is_plain_attr_val(&b.2.url)
-                    && is_plain_attr_val(&b.2.title)
-                    && b.0.classes.first().is_none_or(|c| is_plain_attr_val(c))
-                    && is_plain_ascii_slice(&b.1, cfg.wraps) => {}
-            Inline::Cite(b)
-                if cfg.can_nest
-                    && cfg.html5
-                    && b.0.len() == 1
-                    && is_plain_attr_val(&b.0[0].id)
-                    && is_plain_ascii_slice(&b.1, cfg.wraps) => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// Appends a single-line plain ASCII inline slice (plain `Str`, `Space`,
-/// `SoftBreak`, simple `Code`/`Emph`/`Strong`) onto `buf`, enforcing
-/// `line_len <= limit` when `wraps` is true and rejecting task markers.
-#[inline]
-pub(super) fn append_single_line_inlines(
-    buf: &mut String,
-    inlines: &[Inline],
-    line_start: usize,
-    wraps: bool,
-    limit: usize,
-    reject_task: bool,
-) -> bool {
-    if inlines.is_empty() {
-        return false;
-    }
-    if reject_task
-        && let Some(Inline::Str(first)) = inlines.first()
-        && matches!(first.as_str(), "\u{2610}" | "\u{2612}")
-    {
-        return false;
-    }
-    let mask = if wraps {
-        TEXT_ONLY_MASK
-    } else {
-        TEXT_ONLY_MASK & !4
-    };
-    let mut prev_space = true;
-    for inline in inlines {
-        match inline {
-            Inline::Str(text) => {
-                if text.is_empty() {
-                    continue;
-                }
-                if (text_flags(text) & mask) != 0 {
-                    return false;
-                }
-                buf.push_str(text);
-                prev_space = false;
-            }
-            Inline::Space => {
-                if wraps && prev_space {
-                    return false;
-                }
-                buf.push(' ');
-                prev_space = true;
-            }
-            Inline::SoftBreak if wraps => {
-                if prev_space {
-                    return false;
-                }
-                buf.push(' ');
-                prev_space = true;
-            }
-            Inline::Code(b)
-                if b.0.is_empty()
-                    && !b.1.is_empty()
-                    && (text_flags(&b.1) & (TEXT_ONLY_MASK & !4)) == 0 =>
-            {
-                buf.push_str("<code>");
-                buf.push_str(&b.1);
-                buf.push_str("</code>");
-                prev_space = false;
-            }
-            Inline::Emph(inner) | Inline::Strong(inner) => {
-                let (open, close) = match inline {
-                    Inline::Emph(_) => ("<em>", "</em>"),
-                    _ => ("<strong>", "</strong>"),
-                };
-                buf.push_str(open);
-                for sub in inner {
-                    match sub {
-                        Inline::Str(text) if !text.is_empty() => {
-                            if (text_flags(text) & mask) != 0 {
-                                return false;
-                            }
-                            buf.push_str(text);
-                            prev_space = false;
-                        }
-                        Inline::Space if !wraps || !prev_space => {
-                            buf.push(' ');
-                            prev_space = true;
-                        }
-                        Inline::SoftBreak if wraps && !prev_space => {
-                            buf.push(' ');
-                            prev_space = true;
-                        }
-                        _ => return false,
-                    }
-                }
-                buf.push_str(close);
-                prev_space = false;
-            }
-            _ => return false,
-        }
-        if wraps && buf.len() - line_start > limit {
-            return false;
-        }
-    }
-    !(wraps && prev_space)
 }

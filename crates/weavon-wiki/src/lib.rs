@@ -41,15 +41,6 @@ impl Wiki {
             _ => None,
         }
     }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Media => "mediawiki",
-            Self::Doku => "dokuwiki",
-            Self::Jira => "jira",
-            Self::Creole => "creole",
-        }
-    }
 }
 
 /// Returns the text reader for the selected wiki format.
@@ -110,6 +101,11 @@ pub fn writer(format: &str) -> Option<Writer> {
             writer::write(wiki, doc, options, context).map_err(Into::into)
         },
     ))))
+}
+
+fn output_limit(context: &Context) -> u64 {
+    let limits = &context.limits;
+    (limits.max_input_size.min(limits.max_output_size)).min(64 << 20)
 }
 
 fn depth_error() -> weavon_core::Error {

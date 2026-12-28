@@ -8,7 +8,7 @@ use super::test_support::{
 use super::wvpk::FRAME_LEN;
 use super::{
     PACK_DOMAIN, PackBuilder, PackError, PackIndex, PackKind, PackLimits, PluginDescriptor,
-    READ_CHUNK, SigningKey, unverified_plugin_descriptor, verify_pack,
+    READ_CHUNK, SigningKey, UnverifiedPack, unverified_plugin_descriptor, verify_pack,
 };
 use crate::byte_source::{BoundedByteSource, ByteSource, SliceSource};
 use crate::revision::Sha256Digest;
@@ -237,6 +237,24 @@ fn a_changed_manifest_fails_the_signature() {
         &SigningKey::from_seed([8; 32]),
     );
     assert!(matches!(check(&other_signer), Err(PackError::BadSignature)));
+}
+
+#[test]
+fn a_pack_with_one_changed_byte_or_a_missing_end_is_never_verified() {
+    let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
+    let index = empty_index();
+    let verifies = |bytes: &[u8]| {
+        UnverifiedPack::new(&SliceSource(bytes))
+            .verify(&index, None, &PackLimits::default())
+            .is_ok()
+    };
+    assert!(verifies(&pack));
+    for at in 0..pack.len() {
+        let mut changed = pack.clone();
+        changed[at] ^= 1;
+        assert!(!verifies(&changed), "changed byte {at}");
+        assert!(!verifies(&pack[..at]), "cut at byte {at}");
+    }
 }
 
 #[test]

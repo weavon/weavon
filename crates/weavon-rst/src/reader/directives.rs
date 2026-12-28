@@ -1,19 +1,18 @@
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::IntoText as _;
 
 use std::rc::Rc;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, Target, Text};
-use weavon_core::{Error, LogMessage, SourcePos};
+use weavon_core::{LogMessage, SourcePos};
 
 use super::blocks::{indented, joined, plain_first, skip_blanks};
 use super::date;
 use super::{
-    IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, key, lines, str_inline,
-    too_large,
+    IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, include_loop, key, lines,
+    normalize_path, resolve_include_source, str_inline, too_large,
 };
 
 pub(super) const ADMONITIONS: &[&str] = &[
@@ -123,21 +122,24 @@ fn code(arg: &str, fields: &Options, body: String) -> Block {
 
 fn unicode(arg: &str) -> String {
     let arg = arg.split_once(" ..").map_or(arg, |(value, _)| value);
-    arg.split_whitespace()
-        .map(|word| {
-            let hex = ["0x", "0X", "x", "U+", "u+", "\\x", "&#x"]
-                .iter()
-                .find_map(|p| word.strip_prefix(p));
-            let number = match hex {
-                Some(digits) => u32::from_str_radix(digits.trim_end_matches(';'), 16).ok(),
-                None => word.parse().ok(),
-            };
-            number
-                .and_then(char::from_u32)
-                .map_or_else(|| word.to_owned(), |c| c.to_string())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    for (index, word) in arg.split_whitespace().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        let hex = ["0x", "0X", "x", "U+", "u+", "\\x", "&#x"]
+            .iter()
+            .find_map(|p| word.strip_prefix(p));
+        let number = match hex {
+            Some(digits) => u32::from_str_radix(digits.trim_end_matches(';'), 16).ok(),
+            None => word.parse().ok(),
+        };
+        match number.and_then(char::from_u32) {
+            Some(c) => out.push(c),
+            None => out.push_str(word),
+        }
+    }
+    out
 }
 
 fn alignment_classes(class: &str, fields: &Options) -> impl Iterator<Item = Text> {
@@ -159,10 +161,14 @@ fn code_body(body: &[Line<'_>]) -> String {
         .map(|line| line.indent())
         .min()
         .unwrap_or(0);
-    body.iter()
-        .map(|line| line.cut(line.indent().min(margin)).text)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::new();
+    for (index, line) in body.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.cut(line.indent().min(margin)).text);
+    }
+    out
 }
 
 fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline {
@@ -323,21 +329,29 @@ fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
         .map(|line| line.indent())
         .min()
         .unwrap_or(0);
-    let argument = arg.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    let mut argument = String::new();
+    for (index, line) in arg.lines().enumerate() {
+        if index > 0 {
+            argument.push('\n');
+        }
+        argument.push_str(line.trim());
+    }
     let mut eqs = Vec::new();
     if !argument.is_empty() {
         eqs.push(argument);
     }
     for part in body.split(|line| line.blank()) {
         if !part.is_empty() {
-            let s = part
-                .iter()
-                .map(|line| line.cut(margin.min(line.indent())).text.trim_end())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let s = s.trim_start();
-            if !s.is_empty() {
-                eqs.push(s.to_owned());
+            let mut s = String::new();
+            for (index, line) in part.iter().enumerate() {
+                if index > 0 {
+                    s.push('\n');
+                }
+                s.push_str(line.cut(margin.min(line.indent())).text.trim_end());
+            }
+            let trimmed = s.trim_start();
+            if !trimmed.is_empty() {
+                eqs.push(trimmed.to_owned());
             }
         }
     }
@@ -766,8 +780,12 @@ impl Parser<'_> {
         pos: SourcePos,
         depth: usize,
     ) -> Result<Vec<Block>> {
-        // Pandoc checks the include names as written before it loads the file.
-        if self.include_stack.iter().any(|frame| frame.name == arg) {
+        let resolved = resolve_include_source(source, arg);
+        if self
+            .include_stack
+            .iter()
+            .any(|frame| frame.name == resolved)
+        {
             return Err(crate::BoxError::from(include_loop(&pos.source, &pos)));
         }
         let relative_to = Path::new(source).parent().unwrap_or_else(|| Path::new(""));
@@ -816,7 +834,13 @@ impl Parser<'_> {
                 .collect();
             Ok(vec![code(language, &code_fields, text)])
         } else if let Some((path_key, _)) = file {
-            // A cycle through the input file reports the position of its first include.
+            if self
+                .include_stack
+                .iter()
+                .any(|frame| frame.path_key == path_key)
+            {
+                return Err(crate::BoxError::from(include_loop(&pos.source, &pos)));
+            }
             let (root, root_pos) = self
                 .include_stack
                 .first()
@@ -825,19 +849,20 @@ impl Parser<'_> {
             {
                 let suffix = if pos.source == source { "" } else { "_chunk" };
                 return Err(crate::BoxError::from(include_loop(
-                    &crate::concat_slices(&[arg, suffix]),
+                    &crate::concat_slices(&[&resolved, suffix]),
                     root_pos,
                 )));
             }
             self.include_stack.push(IncludeFrame {
-                name: arg.into(),
+                name: resolved.clone(),
+                path_key,
                 source: source.into(),
                 pos,
             });
             let text = expand_tabs(&text, self.options.tab_stop);
             let lines: Vec<_> = lines(
                 &text,
-                arg,
+                &resolved,
                 u32::try_from(start).unwrap_or(u32::MAX).saturating_add(1),
             )
             .collect();
@@ -942,35 +967,4 @@ impl Parser<'_> {
             ))
         })
     }
-}
-
-fn include_loop(source: &str, pos: &SourcePos) -> Error {
-    Error::Parse(
-        crate::concat_slices(&[
-            "Include file loop at ",
-            &weavon_ast::json::show_string(source),
-            " (line ",
-            &crate::u64_str(u64::from(pos.line)),
-            ", column ",
-            &crate::u64_str(u64::from(pos.column)),
-            ")",
-        ])
-        .into_text(),
-    )
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
-            {
-                out.pop();
-            }
-            _ => out.push(part),
-        }
-    }
-    out
 }

@@ -8,9 +8,9 @@ use super::*;
 
 pub(super) const MAX_STEPS: usize = 1_000_000;
 
-/// Runs the set search alone, and then the probe and the ordered search
-/// where they apply, and checks that both ways give the same match. Checks
-/// each "no match" of the probe with the set search too.
+/// Runs the set search alone, and then with the probe where it applies, and
+/// checks that both ways give the same match. Checks each "no match" of the
+/// probe with the set search too.
 pub(super) fn run_match(
     groups: &HashMap<usize, Regex>,
     re: &Regex,
@@ -18,16 +18,17 @@ pub(super) fn run_match(
     max_steps: usize,
 ) -> Option<RegexMatch> {
     let (set, _, wrong) = with_probe_check(|| {
-        let set = run_plain(groups, re, input, max_steps, false).0;
+        let set = run_plain(groups, re, input, max_steps).0;
         let fast = run_match_stats(
             groups,
             re,
             input,
             Search {
                 max_steps,
-                ordered: ordered_search_applies(re),
-                probe: probe_applies(re),
-                dead_ends: &mut DeadEnds::default(),
+                ordered: None,
+                probe: Some(probe_applies(re)),
+                program: None,
+                memory: &mut LineMemory::default(),
                 base: 0,
             },
         )
@@ -45,13 +46,13 @@ fn run_plain(
     re: &Regex,
     input: &str,
     max_steps: usize,
-    ordered: bool,
 ) -> (Option<RegexMatch>, MatchStats) {
     let search = Search {
         max_steps,
-        ordered,
-        probe: false,
-        dead_ends: &mut DeadEnds::default(),
+        ordered: None,
+        probe: Some(false),
+        program: None,
+        memory: &mut LineMemory::default(),
         base: 0,
     };
     run_match_stats(groups, re, input, search)
@@ -538,7 +539,7 @@ fn worst_cases_fit_a_small_stack() {
                     return Err(pat);
                 };
                 let groups = capturing_groups(&re);
-                let (_, stats) = run_plain(&groups, &re, &input, MAX_STEPS, false);
+                let (_, stats) = run_plain(&groups, &re, &input, MAX_STEPS);
                 let copy = re.clone();
                 let text = format!("{copy:?}");
                 let capture = |_: usize| Some("");
@@ -563,7 +564,7 @@ fn steps_grow_linearly() {
     let steps = |pat: &str, input: &str| {
         compile(pat, true, false).ok().map(|re| {
             let groups = capturing_groups(&re);
-            run_plain(&groups, &re, input, MAX_STEPS, false).1.steps
+            run_plain(&groups, &re, input, MAX_STEPS).1.steps
         })
     };
     for n in [500, 1000, 2000] {
@@ -637,11 +638,13 @@ fn path_order_matches_haskell() {
 
 #[test]
 fn groups_take_first_definition() {
-    let groups = compile("(?|(a)|(b))", true, false).map(|r| capturing_groups(&r));
+    let groups = compile("(?|(a)|(b))(?1)", true, false).map(|r| capturing_groups(&r));
     let first = groups.ok().and_then(|g| g.get(&1).cloned());
     assert_eq!(
         first,
-        Some(mconcat(vec![Regex::MatchChar(CharPred::is('a'))]))
+        Some(super::compile::mconcat(vec![Regex::MatchChar(
+            CharPred::is('a')
+        )]))
     );
 }
 
@@ -677,7 +680,7 @@ fn class_steps_per_second() {
         let t = std::time::Instant::now();
         let mut steps = 0;
         for _ in 0..20 {
-            steps += run_plain(&groups, &re, &input, usize::MAX, false).1.steps;
+            steps += run_plain(&groups, &re, &input, usize::MAX).1.steps;
         }
         let step_rate = steps as f64 / t.elapsed().as_secs_f64();
         eprintln!(
@@ -737,7 +740,7 @@ fn repeated_look_ahead_scans_are_linear() {
             unreachable!("the pattern compiles");
         };
         let input = "é".repeat(n);
-        let (found, stats) = run_plain(&capturing_groups(&re), &re, &input, usize::MAX, false);
+        let (found, stats) = run_plain(&capturing_groups(&re), &re, &input, usize::MAX);
         assert_eq!(found.map(|m| m.len), Some(input.len()));
         stats.steps
     };
@@ -746,12 +749,10 @@ fn repeated_look_ahead_scans_are_linear() {
     assert!(large <= 2000 * 100, "{large}");
 }
 
-/// The ordered search applies to a spine of 64 levels and not to a
-/// spine of 65 levels, for each node kind that makes a level. The
-/// deeper pattern goes to the set search, which gives the same match
-/// with few steps.
+/// A leaf in 64 or 65 levels of each node kind that makes a level gives its
+/// match with few steps.
 #[test]
-fn spine_depth_guard_is_exact() {
+fn nested_levels_need_few_steps() {
     let leaf = || Regex::MatchChar(CharPred::is('a'));
     // Each alternative starts with its own character, so that an
     // alternation gives one state.
@@ -771,16 +772,11 @@ fn spine_depth_guard_is_exact() {
             let nested = (0..levels).fold(leaf(), wrap);
             Regex::MatchConcat(vec![nested, some(leaf())])
         };
-        let (at_limit, above) = (pattern(MAX_FIRST_DEPTH - 1), pattern(MAX_FIRST_DEPTH));
-        assert!(ordered_search_applies(&at_limit), "{name}");
-        assert!(!ordered_search_applies(&above), "{name}");
-        for re in [&at_limit, &above] {
-            let groups = capturing_groups(re);
-            let (set, set_stats) = run_plain(&groups, re, "aaab", MAX_STEPS, false);
-            let (ordered, _) = run_plain(&groups, re, "aaab", MAX_STEPS, true);
-            assert_eq!(set.as_ref().map(|m| m.len), Some(3), "{name}");
-            assert_eq!(set, ordered, "{name}");
-            assert!(set_stats.steps < 400, "{name}: {}", set_stats.steps);
+        for re in [pattern(63), pattern(64)] {
+            let groups = capturing_groups(&re);
+            let (found, stats) = run_plain(&groups, &re, "aaab", MAX_STEPS);
+            assert_eq!(found.map(|m| m.len), Some(3), "{name}");
+            assert!(stats.steps < 400, "{name}: {}", stats.steps);
         }
     }
 }

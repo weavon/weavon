@@ -9,14 +9,15 @@ use weavon_ast::{
     Attr, Cell, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
 
-use crate::object::{Node, new_object};
+use crate::object::Node;
 use crate::peek::{Cx, LuaText, Peek, PeekError, all_choices, is_none_or_nil, none, retrieving};
 use crate::push;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation,
     SCitationData, SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData,
-    STable, STableBody, STableBodyData, STableFoot, STableHead, STableSectionData,
+    STable, STableBody, STableBodyData, STableSection, STableSectionData,
 };
+use crate::typed::new_object;
 
 /// The arguments of one call of a function of the `pandoc` module.
 pub(crate) struct Call<'a> {
@@ -141,16 +142,16 @@ impl Call<'_> {
 
 fn inline(call: &Call, kind: SInlineKind) -> Peek<Value> {
     let inline = SInline::new(call.cx, kind)?;
-    Ok(new_object(call.cx.lua, Node::Inline(inline))?)
+    new_object(call.cx.lua, Node::Inline(inline))
 }
 
 fn block(call: &Call, kind: SBlockKind) -> Peek<Value> {
     let block = SBlock::new(call.cx, kind)?;
-    Ok(new_object(call.cx.lua, Node::Block(block))?)
+    new_object(call.cx.lua, Node::Block(block))
 }
 
 fn object(call: &Call, node: Node) -> Peek<Value> {
-    Ok(new_object(call.cx.lua, node)?)
+    new_object(call.cx.lua, node)
 }
 
 /// Runs the constructor `call.name`.
@@ -168,9 +169,9 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
             inline(call, SInlineKind::Code(call.attr(1)?, text))
         },
         "Emph" => inline(call, SInlineKind::Emph(call.sinlines(0, "content")?)),
-        "Image" => build_image(call),
+        "Image" => build_target(call, "caption", "src", SInlineKind::Image),
         "LineBreak" => inline(call, SInlineKind::LineBreak),
-        "Link" => build_link(call),
+        "Link" => build_target(call, "content", "target", SInlineKind::Link),
         "Math" => {
             let math_type = call.required(0, "mathtype", |v| cx.math_type(v))?;
             inline(call, SInlineKind::Math(math_type, call.text(1, "text")?))
@@ -304,32 +305,16 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
     }
 }
 
-fn build_image(call: &Call) -> Peek<Value> {
-    let cx = call.cx;
-    let caption = call.sinlines(0, "caption")?;
-    let src = call.text(1, "src")?;
-    let title = call
-        .optional(2, "title", |v| cx.text(v))?
-        .unwrap_or_default();
-    let attr = call.attr(3)?;
-    inline(
-        call,
-        SInlineKind::Image(attr, caption, Target::new(src, title)),
-    )
-}
-
-fn build_link(call: &Call) -> Peek<Value> {
-    let cx = call.cx;
-    let content = call.sinlines(0, "content")?;
-    let target = call.text(1, "target")?;
-    let title = call
-        .optional(2, "title", |v| cx.text(v))?
-        .unwrap_or_default();
-    let attr = call.attr(3)?;
-    inline(
-        call,
-        SInlineKind::Link(attr, content, Target::new(target, title)),
-    )
+fn build_target(
+    call: &Call,
+    body: &str,
+    destination: &str,
+    kind: fn(Attr, Vec<SInline>, Target) -> SInlineKind,
+) -> Peek<Value> {
+    let content = call.sinlines(0, body)?;
+    let url = call.text(1, destination)?;
+    let title = call.opt_text(2, "title")?.unwrap_or_default();
+    inline(call, kind(call.attr(3)?, content, Target::new(url, title)))
 }
 
 fn build_definition_list(call: &Call) -> Peek<Value> {
@@ -503,7 +488,7 @@ fn build_table_body(call: &Call) -> Peek<Value> {
 fn build_table_foot(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let rows = call.srows(0, "rows")?;
-    let foot = STableFoot::new(
+    let foot = STableSection::new(
         cx,
         STableSectionData {
             attr: call.attr(1)?,
@@ -516,7 +501,7 @@ fn build_table_foot(call: &Call) -> Peek<Value> {
 fn build_table_head(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let rows = call.srows(0, "rows")?;
-    let head = STableHead::new(
+    let head = STableSection::new(
         cx,
         STableSectionData {
             attr: call.attr(1)?,
@@ -552,9 +537,9 @@ pub(crate) fn version(cx: &Cx, value: &Value) -> Peek<Vec<i64>> {
         Value::Table(_) => cx.list(value, |item| cx.integral(item)),
         Value::UserData(_) => match cx.object("Version", value)? {
             Node::Version(parts) => Ok(parts.get().to_vec()),
-            _ => Err(crate::peek::mismatch("Version", value)),
+            _ => Err(crate::peek::mismatch(cx.lua, "Version", value)),
         },
-        _ => Err(crate::peek::mismatch("Version", value)),
+        _ => Err(PeekError::failure("could not peek Version")),
     };
     retrieving("Version", read())
 }

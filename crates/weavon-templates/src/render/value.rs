@@ -208,7 +208,7 @@ impl<'a> Found<'a> {
             Found::Pair(k, v) => vec![
                 (
                     Cow::Borrowed("key"),
-                    Found::Made(Val::Simple(literal(k.to_string()))),
+                    Found::Made(Val::from(literal(k.to_string()))),
                 ),
                 (Cow::Borrowed("value"), (**v).clone()),
             ],
@@ -257,7 +257,7 @@ impl<'a> Found<'a> {
                 Some(overlay_field(key, value, rest, &item))
             }
             Found::Pair(k, v) => match key {
-                "key" => Some(Found::Made(Val::Simple(literal(k.into_owned())))),
+                "key" => Some(Found::Made(Val::from(literal(k.into_owned())))),
                 "value" => Some(*v),
                 _ => None,
             },
@@ -278,14 +278,14 @@ impl<'a> Found<'a> {
     /// The text of a text view, with its text pipes applied.
     fn simple_doc(&self) -> Option<Doc> {
         match self {
-            Found::Ref(Val::Simple(d)) | Found::Made(Val::Simple(d)) => Some(d.clone()),
+            Found::Ref(Val::Simple(d)) | Found::Made(Val::Simple(d)) => Some(d.0.clone()),
             Found::Mapped(inner, pipes) => {
-                let mut val = Val::Simple(inner.simple_doc()?);
+                let mut val = Val::from(inner.simple_doc()?);
                 for pipe in pipes {
                     val = apply_pipe(pipe, val);
                 }
                 match val {
-                    Val::Simple(d) => Some(d),
+                    Val::Simple(d) => Some(d.0),
                     _ => None,
                 }
             }
@@ -313,7 +313,7 @@ impl<'a> Found<'a> {
         crate::steps::step();
         let kind = self.kind();
         match pipe {
-            Pipe::Length => Found::Made(Val::Simple(literal(self.len().to_string()))),
+            Pipe::Length => Found::Made(Val::from(literal(self.len().to_string()))),
             Pipe::First | Pipe::Last | Pipe::Rest | Pipe::AllButLast | Pipe::Reverse
                 if kind == Kind::List =>
             {
@@ -382,7 +382,7 @@ impl<'a> Found<'a> {
                 || (kind == Kind::Null && matches!(pipe, Pipe::Block(..))) =>
             {
                 let val = match self.simple_doc() {
-                    Some(d) => Val::Simple(d),
+                    Some(d) => Val::from(d),
                     None => Val::Null,
                 };
                 Found::Made(apply_pipe(pipe, val))
@@ -495,7 +495,7 @@ fn val_truth(val: &Val) -> bool {
 
 fn val_length(val: &Val) -> usize {
     match val {
-        Val::Simple(d) => rendered_text(d).chars().count(),
+        Val::Simple(d) => d.render(None).chars().count(),
         Val::Map(m) => m.0.len(),
         Val::List(xs) => xs.len(),
         Val::Bool(_) | Val::Null => 0,

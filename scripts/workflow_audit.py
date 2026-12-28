@@ -55,6 +55,7 @@ TIMING = ".github/workflows/timing.yml"
 IGNORED = ".github/workflows/ignored-tests.yml"
 NIX = ".github/workflows/nix.yml"
 FUZZ = ".github/workflows/fuzz.yml"
+KANI = ".github/workflows/kani.yml"
 VALIDATE = ".github/workflows/validate.yml"
 RECIPES = ".github/workflows/recipes.yml"
 DASHBOARD = ".github/workflows/dashboard.yml"
@@ -78,6 +79,8 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (FUZZ, "fuzz", "Install the pinned nightly toolchain"): "setup: installs the nightly toolchain that cargo-fuzz needs",
     (FUZZ, "fuzz", "Install cargo-fuzz"): "setup: installs the pinned cargo-fuzz",
     (FUZZ, "fuzz", "Fuzz ${{ matrix.target }}"): "build: builds and runs one fuzz target; a crash fails the job and keeps its input",
+    (KANI, "prove", "Install Kani"): "setup: installs the pinned Kani and its toolchain",
+    (KANI, "prove", "Prove ${{ matrix.crate }}"): "build: runs the Kani proofs of one crate; a proof that fails stops the job",
     (TIMING, "timing", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (RECIPES, "recipes", "Install the Rust toolchain from rust-toolchain.toml"): _RUST + " for the weavon program of the recipe tests",
     (DASHBOARD, "dashboard", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
@@ -87,7 +90,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (CI, "musl", "Install the Rust toolchain and musl target"): _RUST + " and the musl target",
     (BENCH, "benchmark", "Preserve LF line endings on Windows checkout"): "setup: sets core.autocrlf before the checkout",
     (BENCH, "benchmark", "Install Rust toolchain and wasm32 target"): _RUST + " and the wasm32 target",
-    (BENCH, "benchmark", "Install Pandoc 3.14, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks"): "setup: installs the compared programs",
+    (BENCH, "benchmark", "Install Pandoc 3.15, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks"): "setup: installs the compared programs",
     (BENCH, "benchmark", "Build stripped Weavon dist binary"): "build: the measured binary",
     (BENCH, "benchmark", "Build WebAssembly bundles (core dist, core dist-wasm, pdf dist-wasm)"): "build: the measured WebAssembly bundles",
     (BENCH, "benchmark", "Run full benchmark suite"): "build: writes the result file that the bench-results gate step verifies",
@@ -106,7 +109,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (CI, "check", "Install LuaJIT, Vim and Poppler for the editor and PDF tests"): "setup: installs LuaJIT and Vim for editor tests and pdftotext for Shield tests",
     (CI, "check", "Install Asciidoctor 2.0.26 with a SHA-256 check"): "setup: installs Asciidoctor for the asciidoc-grid check",
     (CI, "check", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the rust-tests check",
-    (CI, "check", "Install the Pandoc 3.14 oracle with a SHA-256 check"): "setup: installs the oracle for the data-file units of the rust-tests check",
+    (CI, "check", "Install the Pandoc 3.15 oracle with a SHA-256 check"): "setup: installs the oracle for the data-file units of the rust-tests check",
     (CI, "platform", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the rust-tests check on Linux",
     (CI, "platform", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (CI, "dist-check", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
@@ -128,6 +131,10 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (SIZE, "measure", "Build and measure the base and the candidate"): "build: the release build of two commits, and a size record that size_ledger.py reads",
     (RELEASE, "release", "Combine the checksums"): "package: joins the checksum files of the archives",
     (RELEASE, "release", "Publish the GitHub Release"): "publish: uploads the archives and the checked notes",
+    **{
+        (PUBLISH, job, "Use the gate files of the workflow commit"): "setup: a manual run checks the tag with the gate files of its own commit"
+        for job in ("verify-version", "build-python-wheels", "build-python-wheels-linux", "check-python-dist")
+    },
     (PUBLISH, "verify-version", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (PUBLISH, "verify-version", "Choose the tag and the commit"): "setup: chooses the tag that the publish gate checks",
     (PUBLISH, "verify-version", "Fetch the annotated release tag"): "setup: restores the annotated tag that actions/checkout replaces",
@@ -152,7 +159,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PUBLISH, "publish-vscode", "Publish to the VS Code Marketplace"): "publish: uploads weavon.vsix",
     (IGNORED, "ignored", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (IGNORED, "ignored", "Install open CJK fonts for embedded PDF tests"): "setup: installs Noto CJK fonts for the ignored-tests check",
-    (IGNORED, "ignored", "Install the Pandoc 3.14 oracle with a SHA-256 check"): "setup: installs the oracle for the ignored-tests check",
+    (IGNORED, "ignored", "Install the Pandoc 3.15 oracle with a SHA-256 check"): "setup: installs the oracle for the ignored-tests check",
     (NIX, "nix", "Install Nix 2.36.0 with a SHA-256 check"): "setup: installs Nix for the nix-sandbox-tests check",
     (PAGES, "build", "Install the Rust toolchain from rust-toolchain.toml and the wasm32 target"): _RUST + " and the wasm32 target",
     (PAGES, "build", "Build the WebAssembly module with the PDF feature"): "build: the pages gate checks the module",

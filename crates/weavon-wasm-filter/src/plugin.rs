@@ -10,6 +10,9 @@ use crate::exec::{Instance, PAGE, trap};
 use crate::wasi::HostFn;
 use crate::{Poller, WasmError, WasmFilterLimits, limit_error, validate};
 
+#[cfg(kani)]
+mod proofs;
+
 const MODULE: &str = "weavon";
 
 /// The limits of one plugin run.
@@ -241,6 +244,7 @@ pub(crate) enum PluginFn {
     InputSize,
     ReadAt,
     Write,
+    RemainingFuel,
 }
 
 pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
@@ -254,6 +258,7 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
         "input_size" => (PluginFn::InputSize, &[], I64),
         "read_at" => (PluginFn::ReadAt, &[I64, I32, I32], I32),
         "write" => (PluginFn::Write, &[I32, I32], I32),
+        "remaining_fuel" => (PluginFn::RemainingFuel, &[], I64),
         _ => return Err(WasmError::Link(format!("unknown import {MODULE}::{name}"))),
     };
     if ty.params != params || ty.results != [result] {
@@ -277,7 +282,11 @@ pub(crate) struct PluginIo<'a> {
     writer_error: Option<io::Error>,
 }
 
-fn memory_range(ptr: u32, len: usize, memory_len: usize) -> Result<Range<usize>, PluginErrorCode> {
+pub(crate) fn memory_range(
+    ptr: u32,
+    len: usize,
+    memory_len: usize,
+) -> Result<Range<usize>, PluginErrorCode> {
     let start = usize::try_from(ptr).map_err(|_| PluginErrorCode::MemoryBounds)?;
     match start.checked_add(len) {
         Some(end) if end <= memory_len => Ok(start..end),
@@ -338,6 +347,11 @@ impl<'m> Instance<'m> {
             PluginFn::InputSize => {
                 let size = self.plugin_parts()?.0.size;
                 self.push(size as u64);
+                return Ok(());
+            }
+            PluginFn::RemainingFuel => {
+                let fuel = i64::try_from(self.fuel).unwrap_or(i64::MAX);
+                self.push(fuel as u64);
                 return Ok(());
             }
             PluginFn::ReadAt => {

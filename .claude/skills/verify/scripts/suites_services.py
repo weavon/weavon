@@ -3,12 +3,62 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from verify_lib import SuiteRecorder, http_request, launch_service, stop_service_record
+
+
+class McpStdio:
+    """A `weavon mcp` session. Results have no `structuredContent` before protocol 2025-06-18."""
+
+    def __init__(self, cmd: list[str], protocol: str) -> None:
+        self.cmd = cmd
+        self.protocol = protocol
+        self.transcript: list[dict[str, Any]] = []
+
+    def __enter__(self) -> McpStdio:
+        self.proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        client = {"name": "verify-weavon", "version": "1"}
+        params = {"protocolVersion": self.protocol, "capabilities": {}, "clientInfo": client}
+        self.initialized = self.rpc("initialize", params).get("result", {})
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+    def _send(self, message: dict[str, Any]) -> None:
+        self.proc.stdin.write(json.dumps(message) + "\n")
+        self.proc.stdin.flush()
+
+    def rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        request = {"jsonrpc": "2.0", "id": len(self.transcript) + 1, "method": method, "params": params}
+        self._send(request)
+        response = json.loads(self.proc.stdout.readline())
+        self.transcript.append({"request": request, "response": response})
+        return response
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        response = self.rpc("tools/call", {"name": tool, "arguments": arguments})
+        if "error" in response:
+            return {"isError": True, "content": [{"type": "text", "text": response["error"]["message"]}]}
+        return response["result"]
+
+    def data(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return self.call(tool, arguments).get("structuredContent", {})
+
+
+def refused_with(result: dict[str, Any], words: str) -> bool:
+    return result["isError"] and words in result["content"][0]["text"]
 
 
 def suite_server(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path) -> dict[str, Any]:
@@ -160,78 +210,65 @@ def suite_mcp(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         rec.check("binary-exists", False, f"Weavon binary missing at {bin_path}")
         return rec.finalize()
 
-    proc = subprocess.Popen(
-        [str(bin_path), "mcp", "--sandbox"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    transcript: list[dict[str, Any]] = []
-    try:
-        assert proc.stdin is not None and proc.stdout is not None
-
-        def rpc(obj: dict[str, Any]) -> dict[str, Any]:
-            proc.stdin.write(json.dumps(obj) + "\n")
-            proc.stdin.flush()
-            resp = json.loads(proc.stdout.readline())
-            transcript.append({"request": obj, "response": resp})
-            return resp
-
-        r_init = rpc({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "verify-weavon", "version": "1"},
-            },
-        })
-        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-        proc.stdin.flush()
-
-        r_list = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    with McpStdio([str(bin_path), "mcp", "--sandbox"], "2025-03-26") as mcp:
+        r_list = mcp.rpc("tools/list", {})
         tool_names = [t["name"] for t in r_list.get("result", {}).get("tools", [])]
+        conv_text = mcp.call("convert", {"input": "# Hi\n\n*mcp*", "from": "markdown", "to": "html"})["content"][0]["text"]
+        lint_text = mcp.call("lint", {"input": "# A\n\n### C\n", "from": "markdown"})["content"][0]["text"]
+        no_files = refused_with(mcp.call("read", {"path": "sample.md"}), "sandbox")
+    ev_stdio = rec.save_text("stdio-transcript.json", json.dumps(mcp.transcript, indent=2))
+    rec.check(
+        "mcp-stdio-session",
+        mcp.initialized.get("protocolVersion") == mcp.protocol
+        and tool_names == ["find", "inspect", "read", "edit", "check", "convert"]
+        and "<em>mcp</em>" in conv_text
+        and "W001" in lint_text
+        and no_files,
+        f"tools={tool_names}, convert_ok={'<em>mcp</em>' in conv_text}, lint_w001={'W001' in lint_text}, sandbox_refuses_path={no_files}",
+        command="weavon mcp --sandbox",
+        evidence=[ev_stdio],
+    )
 
-        r_conv = rpc({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {"name": "convert", "arguments": {"input": "# Hi\n\n*mcp*", "from": "markdown", "to": "html"}},
-        })
-        conv_text = r_conv.get("result", {}).get("content", [{}])[0].get("text", "")
-
-        r_lint = rpc({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {"name": "lint", "arguments": {"input": "# A\n\n### C\n", "from": "markdown"}},
-        })
-        lint_text = r_lint.get("result", {}).get("content", [{}])[0].get("text", "")
-
-        ev_stdio = rec.save_text("stdio-transcript.json", json.dumps(transcript, indent=2))
-        ok_stdio = (
-            r_init.get("result", {}).get("protocolVersion") == "2025-03-26"
-            and tool_names == ["find", "inspect", "read", "edit", "check", "convert"]
-            and "<em>mcp</em>" in conv_text
-            and "W001" in lint_text
-        )
-        rec.check(
-            "mcp-stdio-session",
-            ok_stdio,
-            f"tools={tool_names}, convert_ok={'<em>mcp</em>' in conv_text}, lint_w001={'W001' in lint_text}",
-            command="weavon mcp --sandbox",
-            evidence=[ev_stdio],
-        )
-    finally:
-        if proc.stdin:
-            proc.stdin.close()
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+    root = rec.work_dir / "root"
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir()
+    note = root / "note.md"
+    note.write_text("# Note\n\nPay within 30 days.\n\n### Skipped level\n", encoding="utf-8")
+    edit_args = {"path": "note.md", "old": "30 days", "new": "45 days", "output": "edited.md"}
+    with McpStdio([str(bin_path), "mcp", "--root", str(root)], "2025-06-18") as read_only:
+        no_write = refused_with(read_only.call("edit", edit_args), "--allow-write") and not (root / "edited.md").exists()
+    with McpStdio([str(bin_path), "mcp", "--root", str(root), "--allow-write"], "2025-06-18") as mcp:
+        found = mcp.data("find", {"path": "note.md", "query": "30 days"}).get("matches", [])
+        address = found[0]["address"] if found else ""
+        parts = mcp.data("inspect", {"path": "note.md"}).get("parts", [])
+        text = mcp.data("read", {"path": "note.md", "address": address.partition("#")[2]}).get("text")
+        edited = mcp.call("edit", edit_args)
+        findings = mcp.data("check", {"path": "note.md", "checks": "lint"}).get("findings", [])
+        html = mcp.call("convert", {"path": "edited.md", "to": "html"})["content"][0]["text"]
+        absent = mcp.call("edit", {**edit_args, "old": "absent words", "output": "none.md"})
+        no_match = refused_with(absent, "E_NO_MATCH") and not (root / "none.md").exists()
+        outside = refused_with(mcp.call("read", {"path": "../sample.md"}), "outside the workspace root")
+    ev_files = rec.save_text("file-tools-transcript.json", json.dumps(read_only.transcript + mcp.transcript, indent=2))
+    rec.check(
+        "mcp-file-tools",
+        address == "note.md#b2"
+        and [part["address"] for part in parts] == ["note.md#b1", "note.md#b2", "note.md#b3"]
+        and text == "Pay within 30 days."
+        and not edited["isError"]
+        and "30 days" in note.read_text(encoding="utf-8")
+        and [finding["code"] for finding in findings] == ["W001"]
+        and "Pay within 45 days." in html,
+        f"find={address}, parts={len(parts)}, read={text!r}, edit_error={edited['isError']}, findings={[f['code'] for f in findings]}",
+        command="weavon mcp --root DIR --allow-write",
+        evidence=[ev_files],
+    )
+    rec.check(
+        "mcp-file-tools-refusals",
+        no_write and no_match and outside,
+        f"no_allow_write={no_write}, no_match={no_match}, outside_root={outside}",
+        command="weavon mcp --root DIR",
+        evidence=[ev_files],
+    )
 
     svc_name = "drive-mcp-http"
     token = "verify-mcp-bearer-secret"

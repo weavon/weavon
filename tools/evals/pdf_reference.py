@@ -214,9 +214,26 @@ def flatten(inputs: tuple[bytes, ...], params: dict) -> bytes:
                 continue
             page["Resources"] = with_resource(document, page, "XObject", f"Flat{k}", appearance)
             x, y = widget["Rect"][:2]
-            draws.append(b"q 1 0 0 1 " + ps.serialize(x) + b" " + ps.serialize(y) + b" cm /Flat%d Do Q" % k)
+            draw = b"q 1 0 0 1 " + ps.serialize(x) + b" " + ps.serialize(y) + b" cm /Flat%d Do Q" % k
+            if "StructParents" in page:
+                tree = document.get(document.root()["StructTreeRoot"])
+                slots = tree["ParentTree"]["Nums"][2 * page["StructParents"] + 1]
+                mcid = len(slots)
+                element = Ref(max(objects) + 1)
+                objects[element.num] = {
+                    "Type": Name("StructElem"), "S": Name("Form"), "P": tree["K"],
+                    "K": [{"Type": Name("MCR"), "Pg": ref, "MCID": mcid}],
+                    "A": {"O": Name("PrintField"), "Role": Name("tv"), "Desc": widget["T"]},
+                }
+                document.get(tree["K"])["K"].append(element)
+                slots.append(element)
+                draw = b"/Form <</MCID %d>> BDC " % mcid + draw + b" EMC"
+            draws.append(draw)
         number = max(objects) + 1
-        objects[number] = Stream({}, b"/Artifact BMC " + b" ".join(draws) + b" EMC")
+        content = b" ".join(draws)
+        if "StructParents" not in page:
+            content = b"/Artifact BMC " + content + b" EMC"
+        objects[number] = Stream({}, content)
         page["Contents"] = content_list(document, page) + [Ref(number)]
         remaining = [a for a in annots if a not in widgets]
         page.pop("Annots", None)

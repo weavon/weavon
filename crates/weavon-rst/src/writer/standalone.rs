@@ -1,45 +1,53 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use weavon_ast::slicing::CellExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, MetaValue, Pandoc};
-use weavon_core::shared::meta_context::meta_to_context;
-use weavon_layout::{Doc, Parts, blankline, cr, empty, literal};
+use weavon_core::shared::meta_context::{check_variable_depth, meta_to_context};
+use weavon_layout::{Doc, chomp, literal, split_edges};
 use weavon_templates::Val;
 
-use super::{
-    Writer,
-    blocks::{ends_with_blank, leads_with_blank},
-};
+use super::Writer;
+use super::nesting::meta_nests_within;
+use super::page::Page;
 
 impl Writer<'_> {
-    pub(super) fn standalone(&mut self, doc: &Pandoc) -> Result<String> {
+    pub(super) fn titleblock(&mut self, doc: &Pandoc) -> Result<Doc> {
+        let title = title_text(doc.meta.get("title"));
+        if title.is_empty() {
+            return Ok(Doc::default());
+        }
+        let subtitle = title_text(doc.meta.get("subtitle"));
+        Ok(self.title(&title, "=")?.above(self.title(&subtitle, "-")?))
+    }
+
+    pub(super) fn standalone(&mut self, doc: &Pandoc, titleblock: Doc) -> Result<String> {
         let options = self.options;
-        let max_depth = self.context.limits.max_nesting_depth.min(128);
+        let max_depth = self.max_depth();
+        check_variable_depth(&options.variables, max_depth)?;
+        let mut meta = doc.meta.0.values();
+        if !meta.all(|value| meta_nests_within(value, max_depth)) {
+            return Err(super::too_deep());
+        }
         let shared = RefCell::new(&mut *self);
         let mut fields = meta_to_context(
             &doc.meta,
             &options.variables,
             max_depth,
-            &mut |blocks| (shared.write_ref().blocks(blocks, 0)).map_err(Into::into),
-            &mut |inlines| (shared.write_ref().inlines(inlines, 0)).map_err(Into::into),
+            &mut |blocks| {
+                let mut out = Page::recorder();
+                shared.write_ref().blocks(&mut out, blocks, 1)?;
+                Ok(out.into_doc())
+            },
+            &mut |inlines| {
+                let mut out = Page::recorder();
+                shared.write_ref().inlines(&mut out, inlines, 0)?;
+                Ok(chomp(out.into_doc()))
+            },
         )?;
-        if matches!(doc.meta.get("abstract"), Some(MetaValue::MetaBlocks(blocks))
-            if matches!(blocks.last(), Some(Block::Para(_))))
-            && !doc.blocks.first().is_some_and(leads_with_blank)
-            && options.variables.get("abstract").is_none()
-            && let Some(Val::Simple(abstract_doc)) = fields.get("abstract")
-        {
-            fields.insert(
-                "abstract",
-                Val::Simple(abstract_doc.clone() + literal("\n\n")),
-            );
-        }
-        let title = adorn(fields.get("title"), '=');
-        let subtitle = adorn(fields.get("subtitle"), '-');
-        let titleblock = title.above(subtitle);
         if !titleblock.is_empty() {
-            fields.insert("titleblock", Val::Simple(titleblock));
+            fields.insert("titleblock", Val::from(titleblock));
         }
         if options.table_of_contents {
             fields.insert("toc", Val::Bool(true));
@@ -47,81 +55,45 @@ impl Writer<'_> {
         if options.number_sections {
             fields.insert("number-sections", Val::Bool(true));
         }
-        fields.insert("toc-depth", Val::text(options.toc_depth.to_string()));
+        fields.insert("toc-depth", Val::text(crate::i64_str(options.toc_depth)));
         let Some(template) = &options.template else {
             return Ok(String::new());
         };
         fields.0.remove("body");
-        if !has_raw_tex(&doc.blocks) {
-            if self.raw_tex {
-                fields.insert("rawtex", Val::Bool(true));
-            }
-            if let Some(mut out) = self
-                .context
-                .template_body(template, &mut fields, self.width())
-            {
-                self.body_into(&doc.blocks, &mut out)?;
-                if let Some(text) = self.context.finish_template_body(out)? {
-                    return Ok(text);
-                }
-                fields.insert("body", Val::Simple(Doc::default()));
-                return (self
-                    .context
-                    .render_template_owned(template, fields, self.width()))
-                .map_err(Into::into);
-            }
-        }
-        let mut body = Doc::default();
-        self.body_into(&doc.blocks, &mut body)?;
-        fields.insert("body", Val::Simple(body));
+        let mut body = Page::body(super::output_limit(self.context));
+        self.document(&mut body, &doc.blocks, true)?;
+        let body = body.into_tape().ok_or_else(super::too_long)?;
         if self.raw_tex {
             fields.insert("rawtex", Val::Bool(true));
         }
-        (self
-            .context
-            .render_template_owned(template, fields, self.width()))
-        .map_err(Into::into)
+        (self.context)
+            .render_template_body(template, fields, body, self.width())
+            .map_err(Into::into)
     }
 
-    /// Adds the body of a template with its definitions, and the blank lines
-    /// of its first and last part.
-    fn body_into(&mut self, blocks: &[Block], out: &mut impl Parts) -> Result<()> {
-        self.render_blocks_into(blocks, 0, true, out)?;
-        let end = self.body_end(blocks.last());
-        self.append_definitions(out)?;
-        out.push(end);
-        Ok(())
-    }
-
-    fn body_end(&self, last_block: Option<&Block>) -> Doc {
-        let line_end = || cr() + cr();
-        if !self.images.is_empty() {
-            line_end()
-        } else if !self.links.is_empty() {
-            empty()
-        } else if !self.notes.is_empty() {
-            line_end()
-        } else if last_block.is_some_and(ends_with_blank) {
-            blankline()
-        } else {
-            empty()
+    fn title(&mut self, text: &[Inline], mark: &str) -> Result<Doc> {
+        let mut out = Page::recorder();
+        self.inlines(&mut out, text, 0)?;
+        let text = out.into_doc();
+        let width = text.offset();
+        if width == 0 {
+            return Ok(Doc::default());
         }
+        let rule = literal(mark.repeat(width));
+        let (start, text, end) = split_edges(text);
+        let text = start + literal(text.render(None)) + end;
+        Ok(rule.clone().above(text).above(rule))
     }
 }
 
-fn has_raw_tex(blocks: &Vec<Block>) -> bool {
-    let mut found = false;
-    weavon_ast::walk::query_inlines(blocks, |inline| {
-        found |= matches!(inline, Inline::RawInline(raw) if super::inlines::is_tex(&raw.0));
-    });
-    found
-}
-
-fn adorn(value: Option<&Val>, mark: char) -> Doc {
-    let Some(Val::Simple(doc)) = value.filter(|v| matches!(v, Val::Simple(d) if !d.is_empty()))
-    else {
-        return Doc::default();
-    };
-    let rule = literal(mark.to_string().repeat(doc.offset()));
-    rule.clone().above(doc.clone()).above(rule)
+fn title_text(value: Option<&MetaValue>) -> Cow<'_, [Inline]> {
+    match value {
+        Some(MetaValue::MetaString(text)) => Cow::Owned(vec![Inline::Str(text.clone())]),
+        Some(MetaValue::MetaInlines(text)) => Cow::Borrowed(text),
+        Some(MetaValue::MetaBlocks(blocks)) => match blocks.as_slice() {
+            [Block::Plain(text) | Block::Para(text)] => Cow::Borrowed(text),
+            _ => Cow::default(),
+        },
+        _ => Cow::default(),
+    }
 }

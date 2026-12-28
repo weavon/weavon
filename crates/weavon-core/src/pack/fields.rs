@@ -15,7 +15,7 @@ pub(super) fn parse(bytes: &[u8], max_values: usize) -> Result<JsonTape<'_>, Str
 #[cold]
 #[inline(never)]
 pub(super) fn invalid(field: &str, value: &str, rule: &str) -> String {
-    format!("The {field} {value:?} {rule}")
+    say!("The {} {} {}", display: field, crate::cold_text::Quoted(value), rule)
 }
 
 pub(super) fn first_repeat(mut items: Vec<&str>) -> Option<&str> {
@@ -34,7 +34,7 @@ pub(super) struct Object<'t> {
 impl<'t> Object<'t> {
     pub(super) fn new(value: JsonValue<'t>, what: &'static str) -> Result<Object<'t>, String> {
         if value.kind() != JsonKind::Object {
-            return Err(weavon_ast::join_text!(what, " is not a JSON object."));
+            return Err(say!("{} is not a JSON object.", what));
         }
         let mut entries = Vec::new();
         let mut keys = Vec::new();
@@ -43,7 +43,11 @@ impl<'t> Object<'t> {
             keys.push(key);
         }
         if let Some(key) = first_repeat(keys) {
-            return Err(format!("{what} has the key {key:?} two times."));
+            return Err(say!(
+                "{} has the key {} two times.",
+                display: what,
+                crate::cold_text::Quoted(key)
+            ));
         }
         Ok(Object { what, entries })
     }
@@ -66,27 +70,41 @@ impl<'t> Object<'t> {
     #[cold]
     #[inline(never)]
     fn unknown(&self, key: &str) -> String {
-        format!("{} has the unknown key {key:?}.", self.what)
+        say!(
+            "{} has the unknown key {}.",
+            display: self.what,
+            crate::cold_text::Quoted(key)
+        )
     }
 
     #[cold]
     #[inline(never)]
     fn missing(&self, key: &str) -> String {
-        format!("{} has no key {key:?}.", self.what)
+        say!(
+            "{} has no key {}.",
+            display: self.what,
+            crate::cold_text::Quoted(key)
+        )
     }
 
     #[cold]
     #[inline(never)]
     fn empty(&self, key: &str) -> String {
-        format!("{} has an empty value for the key {key:?}.", self.what)
+        say!(
+            "{} has an empty value for the key {}.",
+            display: self.what,
+            crate::cold_text::Quoted(key)
+        )
     }
 
     #[cold]
     #[inline(never)]
     fn wrong_type(&self, key: &str, expected: &str) -> String {
-        format!(
-            "{} has the key {key:?}, but its value is not {expected}.",
-            self.what
+        say!(
+            "{} has the key {}, but its value is not {}.",
+            display: self.what,
+            crate::cold_text::Quoted(key),
+            expected
         )
     }
 

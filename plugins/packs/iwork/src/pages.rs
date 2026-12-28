@@ -8,6 +8,8 @@
 
 use std::collections::BTreeSet;
 
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, push, sort_by};
 use weavon_plugin_sdk::Failure;
 
 use crate::render::DocumentWriter;
@@ -42,10 +44,7 @@ fn heading_level(store: &Store, style: ObjectId) -> Result<Option<i64>, Failure>
 fn level_of(name: &str) -> Option<i64> {
     match name {
         "Title" | "Heading" => Some(1),
-        _ => name
-            .strip_prefix("Heading ")?
-            .parse()
-            .ok()
+        _ => parse_number(name.strip_prefix("Heading ")?)
             .filter(|level| (1..=MAX_HEADING_LEVEL).contains(level)),
     }
 }
@@ -55,20 +54,24 @@ pub(crate) fn write(
     store: &Store,
     document: Option<usize>,
 ) -> Result<(), Failure> {
-    let mut storages = Vec::new();
+    const UNITS_PER_COMPARISON: u64 = 12;
+    let mut storages = Kept::new(Vec::new());
     for (_, object) in document
         .into_iter()
         .flat_map(|file| store.in_file(file, types::TSWP_STORAGE))
     {
         let storage = Storage::read(object.payload())?;
         if matches!(storage.kind, KIND_BODY | KIND_TEXT_BOX) {
-            storages.push(storage);
+            push(&mut storages, storage)?;
         }
     }
-    storages.sort_by_key(|storage| storage.kind != KIND_BODY);
+    let is_box = |storage: &Storage<'_>| storage.kind != KIND_BODY;
+    sort_by(&mut storages, UNITS_PER_COMPARISON, |a, b| {
+        is_box(a).cmp(&is_box(b))
+    });
 
     let mut placed = BTreeSet::new();
-    for storage in &storages {
+    for storage in storages.iter() {
         let mut writer = ParagraphWriter {
             doc: &mut *doc,
             heading_level_of: |style| heading_level(store, style),
@@ -92,7 +95,7 @@ pub(crate) fn write(
             continue;
         }
         if let Some(block) = table(store, id, TableName::Hidden)? {
-            doc.block(&block)?;
+            doc.block(block)?;
         }
     }
     Ok(())

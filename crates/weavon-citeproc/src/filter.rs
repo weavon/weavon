@@ -8,7 +8,7 @@
 mod citations;
 mod notes;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::join_text;
 
 use crate::loader::bibliography::{
@@ -16,9 +16,9 @@ use crate::loader::bibliography::{
     unknown_format,
 };
 pub use crate::loader::bibliography::{collect_references, unsupported_bibliography};
-#[cfg(test)]
-use citations::{Collected, NoteLocation, parse_locator};
 use citations::{LOCATOR_NAMES, Visit, collect_citations, locator_terms, visit_citations};
+#[cfg(test)]
+use citations::{NoteLocation, Place, parse_locator};
 pub use citations::{PageLabel, biblatex_page_label};
 use notes::{MoveNotes, clean_quotes, note_citation};
 
@@ -29,11 +29,12 @@ use weavon_core::shared::{stringify, stringify_meta};
 use weavon_core::{Context, Error, LogMessage, Result};
 
 use crate::citeproc::{Citation, CitationItem, Input, citeproc_until};
+use crate::collate::Collator;
 use crate::error::CoreResult;
 use crate::eval::EvalError;
 use crate::lang::{Lang, parse_lang};
 use crate::output::RenderOptions;
-use crate::reference::Reference;
+use crate::reference::{Reference, Val, Variable};
 use crate::types::{ItemType, Locale, Style, TextCase};
 
 /// Converts a CSL YAML bibliography (the text and the file name) to the
@@ -96,6 +97,13 @@ pub fn process_citations(context: &mut Context, doc: &mut Pandoc, hooks: Hooks) 
     process_citations_inner(context, doc, hooks).map_err(Error::from)
 }
 
+/// Pandoc takes `nocite` out of the metadata and puts it back as the last field.
+fn move_nocite_last(doc: &mut Pandoc) {
+    if let Some(nocite) = doc.meta.0.remove("nocite") {
+        doc.meta.insert("nocite", nocite);
+    }
+}
+
 #[inline(never)]
 fn process_citations_inner(
     context: &mut Context,
@@ -104,6 +112,7 @@ fn process_citations_inner(
 ) -> CoreResult<()> {
     let tf = weavon_core::shared::text_from;
     let to = weavon_core::shared::text_owned;
+    move_nocite_last(doc);
     let max_depth = context.limits.max_nesting_depth;
     crate::deep::check_document(doc, max_depth)
         .map_err(|_| Error::App(tf("the document is nested too deeply for the citations")))?;
@@ -164,7 +173,8 @@ fn process_citations_inner(
         },
         None => None,
     };
-    let locale = crate::loader::style_locale(context, &style, lang.as_ref())?;
+    let (locale, locator_locale) =
+        crate::loader::style_and_locator_locales(context, &style, lang.as_ref())?;
 
     let mut ris_ids = Vec::new();
     let loaded_refs = load_references(context, doc, &mut hooks, Some(&mut ris_ids))?;
@@ -178,41 +188,10 @@ fn process_citations_inner(
         None => None,
     };
 
-    let terms = locator_terms(&locale, &LOCATOR_NAMES);
-    let collected = collect_citations(doc, &terms);
-    let mut nocite = ris_ids;
-    if let Some(value) = doc.meta.get("nocite") {
-        walk::query_inlines(value, |inline| {
-            if let Inline::Cite(b) = inline {
-                let (citations, _) = &**b;
-                nocite.extend(citations.iter().map(|c| c.id.to_string()));
-            }
-        });
-    }
-    let all = nocite.iter().any(|id| id == "*");
-    let mut citations: Vec<Citation> = collected.iter().map(|c| c.citation.clone()).collect();
-    // A `nocite` key with no reference gives no warning (oracle).
-    let known: HashSet<&str> = references.iter().map(|r| r.id.as_str()).collect();
-    let nocite_items: Vec<CitationItem> = nocite
-        .iter()
-        .filter(|id| known.contains(id.as_str()))
-        .map(|id| CitationItem::new(id))
-        .collect();
-    if !nocite_items.is_empty() {
-        citations.push(Citation {
-            items: nocite_items,
-            ..Citation::default()
-        });
-    }
-    let cited: HashSet<&str> = citations
-        .iter()
-        .flat_map(|c| &c.items)
-        .map(|i| i.id.as_str())
-        .collect();
-    let references: Vec<Reference<Vec<Inline>>> = references
-        .into_iter()
-        .filter(|r| all || cited.contains(r.id.as_str()))
-        .collect();
+    let terms = locator_terms(&locator_locale, &LOCATOR_NAMES);
+    let (mut citations, places) = collect_citations(doc, &terms);
+    let references = filter_cited_references(doc, ris_ids, references, &mut citations);
+    resolve_aliases(&references, &mut citations);
     let show_bibliography =
         style.bibliography.is_some() && !meta_flag(doc, "suppress-bibliography").unwrap_or(false);
     let options = RenderOptions {
@@ -223,7 +202,7 @@ fn process_citations_inner(
     let input = Input {
         style: &style,
         locale: &locale,
-        lang: lang.as_ref(),
+        collator: Collator::for_lang(lang.as_ref(), context.compat_mode()),
         abbreviations: abbreviations.as_ref(),
         references,
         citations: &citations,
@@ -241,12 +220,12 @@ fn process_citations_inner(
         .into());
     }
     let is_note = style.options.is_note_style;
-    let mut contents = Vec::with_capacity(collected.len());
-    for (cite, rendered) in collected.iter().zip(result.citations) {
+    let mut contents = Vec::with_capacity(places.len());
+    for (place, rendered) in places.into_iter().zip(result.citations) {
         Context::check_deadline_at(deadline)?;
         let inlines = clean_quotes(rendered);
         let inlines = if is_note {
-            note_citation(inlines, cite, locale.language.as_ref(), max_depth)?
+            note_citation(inlines, place, locale.language.as_ref(), max_depth)?
         } else {
             inlines
         };
@@ -291,15 +270,79 @@ fn process_citations_inner(
             })
             .collect();
         if !entries.is_empty() {
-            insert_bibliography(doc, &style, entries);
+            insert_bibliography(doc, &style, entries, context.compat_mode().is_native());
         }
     }
     Ok(())
 }
 
+fn filter_cited_references(
+    doc: &Pandoc,
+    mut nocite: Vec<String>,
+    references: Vec<Reference<Vec<Inline>>>,
+    citations: &mut Vec<Citation>,
+) -> Vec<Reference<Vec<Inline>>> {
+    if let Some(value) = doc.meta.get("nocite") {
+        walk::query_inlines(value, |inline| {
+            if let Inline::Cite(b) = inline {
+                let (citations, _) = &**b;
+                nocite.extend(citations.iter().map(|c| c.id.to_string()));
+            }
+        });
+    }
+    let all = nocite.iter().any(|id| id == "*");
+    // A `nocite` key with no reference gives no warning (oracle).
+    let known: HashSet<&str> = references.iter().map(|r| r.id.as_str()).collect();
+    let nocite_items: Vec<CitationItem> = nocite
+        .iter()
+        .filter(|id| known.contains(id.as_str()))
+        .map(|id| CitationItem::new(id))
+        .collect();
+    if !nocite_items.is_empty() {
+        citations.push(Citation {
+            items: nocite_items,
+            ..Citation::default()
+        });
+    }
+    let cited: HashSet<&str> = citations
+        .iter()
+        .flat_map(|c| &c.items)
+        .map(|i| i.id.as_str())
+        .collect();
+    references
+        .into_iter()
+        .filter(|r| all || cited.contains(r.id.as_str()))
+        .collect()
+}
+
+/// Replaces each alias from the variable `other-ids` in the citations by the
+/// identifier of its reference. The first reference with an alias wins, and
+/// an alias wins over an equal identifier (oracle).
+fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citation]) {
+    let key = Variable::new("other-ids");
+    let mut aliases: HashMap<String, usize> = HashMap::new();
+    for (index, reference) in references.iter().enumerate().rev() {
+        let text = match reference.variables.get(&key) {
+            Some(Val::Text(text)) => text.clone(),
+            Some(Val::Fancy(inlines)) => stringify(inlines).into_string(),
+            Some(Val::Num(number)) => number.to_string(),
+            _ => continue,
+        };
+        for alias in crate::style::haskell_words(&text) {
+            aliases.insert(alias.to_owned(), index);
+        }
+    }
+    for item in citations.iter_mut().flat_map(|c| &mut c.items) {
+        if let Some(reference) = aliases.get(&item.id).and_then(|&i| references.get(i)) {
+            item.id.clone_from(&reference.id);
+        }
+    }
+}
+
 /// Puts the bibliography into the div `refs`, or at the end of the
-/// document after the `reference-section-title` heading.
-fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>) {
+/// document after the `reference-section-title` heading. In native mode, each
+/// JATS reference list gets its own entries.
+fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, native: bool) {
     let tf = weavon_core::shared::text_from;
     let to = weavon_core::shared::text_owned;
     let mut classes: Vec<weavon_ast::Text> = vec![tf("references"), tf("csl-bib-body")];
@@ -307,22 +350,59 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>) {
         classes.push(tf("hanging-indent"));
     }
     let mut attributes: Vec<(weavon_ast::Text, weavon_ast::Text)> = Vec::new();
-    if let Some(n) = style.options.entry_spacing {
-        attributes.push((tf("entry-spacing"), to(n.to_string())));
+    let options = &style.options;
+    for (key, spacing) in [
+        ("entry-spacing", options.entry_spacing),
+        ("line-spacing", options.line_spacing),
+    ] {
+        if let Some(n) = spacing {
+            attributes.push((tf(key), to(n.to_string())));
+        }
     }
-    if let Some(n) = style.options.line_spacing {
-        attributes.push((tf("line-spacing"), to(n.to_string())));
+    let mut owners = std::collections::HashMap::new();
+    let mut groups = Vec::new();
+    if native {
+        walk::walk_blocks_mut(&mut doc.blocks, |block| {
+            if let Block::Div(b) = block
+                && let Some(ids) = b.0.get("x_jats_refs")
+            {
+                for id in ids.split_whitespace() {
+                    owners.entry(id.to_owned()).or_insert(groups.len());
+                }
+                groups.push(Vec::new());
+            }
+        });
     }
-    // Each div `refs` gets the entries (oracle).
+    if !groups.is_empty() {
+        for entry in &entries {
+            if let Block::Div(b) = entry
+                && let Some(id) = b.0.id.strip_prefix("ref-")
+            {
+                groups[owners.get(id).copied().unwrap_or(0)].push(entry);
+            }
+        }
+    }
+    let mut scoped = groups.into_iter();
+    // Each div `refs` without own references gets all entries (oracle).
     let mut found = false;
     walk::walk_blocks_mut(&mut doc.blocks, |block| {
         if let Block::Div(b) = block
-            && b.0.id == "refs"
+            && (b.0.id == "refs" || native && b.0.get("x_jats_refs").is_some())
         {
             let (attr, content) = &mut **b;
+            let source = if native && attr.get("x_jats_refs").is_some() {
+                attr.attributes.retain(|(key, _)| key != "x_jats_refs");
+                scoped.next()
+            } else {
+                None
+            };
             attr.classes.extend(classes.iter().cloned());
             attr.attributes.extend(attributes.iter().cloned());
-            content.extend(entries.iter().cloned());
+            if let Some(source) = source {
+                content.extend(source.into_iter().cloned());
+            } else {
+                content.extend(entries.iter().cloned());
+            }
             found = true;
         }
     });
@@ -398,6 +478,81 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn native_reference_lists_keep_their_own_entries() -> Result<()> {
+        let reference = |id: &str| {
+            MetaValue::MetaMap(
+                [
+                    ("id".into(), MetaValue::MetaString(id.into())),
+                    ("title".into(), MetaValue::MetaString(id.into())),
+                ]
+                .into(),
+            )
+        };
+        let list = |id: &str, owned: &str| {
+            Block::div(
+                Attr::new(id, Vec::new(), vec![("x_jats_refs".into(), owned.into())]),
+                Vec::new(),
+            )
+        };
+        for (mode, expected) in [
+            (
+                weavon_core::CompatMode::Native,
+                [&["ref-a"][..], &["ref-b"][..]],
+            ),
+            (
+                weavon_core::CompatMode::Pandoc,
+                [&["ref-a", "ref-b"][..], &[][..]],
+            ),
+        ] {
+            let mut doc = Pandoc::default();
+            doc.meta.insert(
+                "references",
+                MetaValue::MetaList(vec![reference("a"), reference("b")]),
+            );
+            let every_reference = weavon_ast::Citation {
+                id: "*".into(),
+                prefix: Vec::new(),
+                suffix: Vec::new(),
+                mode: weavon_ast::CitationMode::NormalCitation,
+                note_num: 0,
+                hash: 0,
+            };
+            doc.meta.insert(
+                "nocite",
+                MetaValue::MetaInlines(vec![Inline::cite(vec![every_reference], Vec::new())]),
+            );
+            doc.blocks = vec![list("refs", "a"), list("", "b")];
+            let hooks = Hooks {
+                find_resource: &mut |_, _| None,
+                yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                bib_references: None,
+            };
+            process_citations(&mut Context::pure().with_compat(mode), &mut doc, hooks)?;
+            let entries: Vec<Vec<&str>> = doc
+                .blocks
+                .iter()
+                .map(|block| {
+                    let Block::Div(list) = block else {
+                        panic!("expected a reference list");
+                    };
+                    if mode.is_native() {
+                        assert!(list.0.get("x_jats_refs").is_none());
+                    }
+                    list.1
+                        .iter()
+                        .map(|entry| match entry {
+                            Block::Div(entry) => entry.0.id.as_str(),
+                            _ => panic!("expected a reference entry"),
+                        })
+                        .collect()
+                })
+                .collect();
+            assert_eq!(entries, expected, "{mode:?}");
+        }
+        Ok(())
+    }
+
     /// Review Neon 1.3.3: the filter stops at the conversion deadline.
     #[test]
     fn an_expired_deadline_stops_the_filter() {
@@ -441,9 +596,8 @@ mod tests {
 
     #[test]
     fn author_in_text_in_a_note_uses_a_comma_between_nonempty_parts() {
-        let cite = Collected {
-            citation: Citation::default(),
-            note_location: NoteLocation::Inside,
+        let place = Place {
+            location: NoteLocation::Inside,
             author_in_text: true,
         };
         let note = |inlines| Inline::span(Attr::new("", vec!["csl-note".into()], vec![]), inlines);
@@ -460,8 +614,297 @@ mod tests {
                 vec![author, Inline::Str(",".into()), Inline::Space, title],
             ),
         ] {
-            assert_eq!(note_citation(input, &cite, None, 100).ok(), Some(expected));
+            assert_eq!(note_citation(input, place, None, 100).ok(), Some(expected));
         }
+    }
+
+    #[test]
+    fn non_english_locale_does_not_parse_english_locator_terms() -> Result<()> {
+        let cite_text =
+            |lang: Option<&str>, csl: Option<&str>, suffix: &str, mode| -> Result<String> {
+                let mut host = weavon_core::PureHost::sandboxed();
+                if let Some(xml) = csl {
+                    host.files
+                        .insert(weavon_ast::Text::new("custom.csl"), xml.as_bytes().to_vec());
+                }
+                let mut context = Context::new(host.boxed()).with_compat(mode);
+                let mut doc = Pandoc::default();
+                if let Some(tag) = lang {
+                    doc.meta.insert("lang", MetaValue::MetaString(tag.into()));
+                }
+                if csl.is_some() {
+                    doc.meta
+                        .insert("csl", MetaValue::MetaString("custom.csl".into()));
+                }
+                doc.meta.insert(
+                    "references",
+                    MetaValue::MetaList(vec![MetaValue::MetaMap(
+                        [
+                            ("id".into(), MetaValue::MetaString("a".into())),
+                            ("type".into(), MetaValue::MetaString("book".into())),
+                            ("title".into(), MetaValue::MetaString("T".into())),
+                        ]
+                        .into(),
+                    )]),
+                );
+                let citation = weavon_ast::Citation {
+                    id: "a".into(),
+                    prefix: Vec::new(),
+                    suffix: vec![Inline::Str(suffix.into())],
+                    mode: weavon_ast::CitationMode::NormalCitation,
+                    note_num: 0,
+                    hash: 0,
+                };
+                doc.blocks = vec![Block::Para(vec![Inline::cite(vec![citation], Vec::new())])];
+                let hooks = Hooks {
+                    find_resource: &mut |ctx, name| {
+                        ctx.host().file_exists(name).then(|| name.to_owned())
+                    },
+                    yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                    bib_references: None,
+                };
+                process_citations(&mut context, &mut doc, hooks)?;
+                let Block::Para(inlines) = &doc.blocks[0] else {
+                    panic!("expected citation paragraph");
+                };
+                Ok(weavon_core::shared::stringify(inlines).into_string())
+            };
+
+        let marked_csl = |default_locale: &str, extra_locale: &str| {
+            format!(
+                r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"{default_locale}>{extra_locale}<citation><layout prefix="(" suffix=")"><group delimiter=", "><text variable="title"/><group prefix="{{" suffix="}}" delimiter=" "><label variable="locator" form="short"/><text variable="locator"/></group></group></layout></citation></style>"#
+            )
+        };
+        let plain_csl = marked_csl("", "");
+        let de_style = marked_csl(r#" default-locale="de-DE""#, "");
+        let custom_de = marked_csl(
+            r#" default-locale="de-DE""#,
+            r#"<locale xml:lang="de"><terms><term name="page" form="short">X.</term></terms></locale>"#,
+        );
+
+        for mode in [
+            weavon_core::CompatMode::Pandoc,
+            weavon_core::CompatMode::Native,
+        ] {
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", p. 3", mode)?,
+                "(T, p. 3)"
+            );
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", S. 3", mode)?,
+                "(T, {S. 3})"
+            );
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", chap. 2", mode)?,
+                "(T, chap. 2)"
+            );
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", Kap. 2", mode)?,
+                "(T, {Kap. 2})"
+            );
+            assert_eq!(
+                cite_text(None, Some(&de_style), ", p. 3", mode)?,
+                "(T, p. 3)"
+            );
+            assert_eq!(
+                cite_text(None, Some(&de_style), ", S. 3", mode)?,
+                "(T, {S. 3})"
+            );
+            assert_eq!(
+                cite_text(None, Some(&custom_de), ", X. 3", mode)?,
+                "(T, {X. 3})"
+            );
+            assert_eq!(
+                cite_text(None, Some(&custom_de), ", p. 3", mode)?,
+                "(T, p. 3)"
+            );
+            for lang in ["fr-FR", "ja-JP", "zh-CN", "ar"] {
+                assert_eq!(
+                    cite_text(Some(lang), Some(&plain_csl), ", pp. 12-16", mode)?,
+                    "(T, pp. 12-16)",
+                    "{lang}"
+                );
+            }
+            assert_eq!(
+                cite_text(Some("xx-YY"), Some(&plain_csl), ", p. 3", mode)?,
+                "(T, {p. 3})"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locale_locator_inheritance_matches_pandoc_3_15() -> Result<()> {
+        let cite_text = |lang: &str, suffix: &str| -> Result<String> {
+            let mut host = weavon_core::PureHost::sandboxed();
+            let csl = concat!(
+                r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">"#,
+                r#"<citation><layout prefix="(" suffix=")"><group delimiter=", ">"#,
+                r#"<text variable="title"/><group prefix="{" suffix="}" delimiter=" ">"#,
+                r#"<label variable="locator" form="short"/><text variable="locator"/>"#,
+                r#"</group></group></layout></citation></style>"#
+            );
+            host.files
+                .insert(weavon_ast::Text::new("custom.csl"), csl.as_bytes().to_vec());
+            let mut context =
+                Context::new(host.boxed()).with_compat(weavon_core::CompatMode::Pandoc);
+            let mut doc = Pandoc::default();
+            doc.meta.insert("lang", MetaValue::MetaString(lang.into()));
+            doc.meta
+                .insert("csl", MetaValue::MetaString("custom.csl".into()));
+            doc.meta.insert(
+                "references",
+                MetaValue::MetaList(vec![MetaValue::MetaMap(
+                    [
+                        ("id".into(), MetaValue::MetaString("a".into())),
+                        ("type".into(), MetaValue::MetaString("book".into())),
+                        ("title".into(), MetaValue::MetaString("T".into())),
+                    ]
+                    .into(),
+                )]),
+            );
+            let citation = weavon_ast::Citation {
+                id: "a".into(),
+                prefix: Vec::new(),
+                suffix: vec![Inline::Str(suffix.into())],
+                mode: weavon_ast::CitationMode::NormalCitation,
+                note_num: 0,
+                hash: 0,
+            };
+            doc.blocks = vec![Block::Para(vec![Inline::cite(vec![citation], Vec::new())])];
+            let hooks = Hooks {
+                find_resource: &mut |ctx, name| {
+                    ctx.host().file_exists(name).then(|| name.to_owned())
+                },
+                yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                bib_references: None,
+            };
+            process_citations(&mut context, &mut doc, hooks)?;
+            let Block::Para(inlines) = &doc.blocks[0] else {
+                panic!("expected citation paragraph");
+            };
+            Ok(weavon_core::shared::stringify(inlines).into_string())
+        };
+
+        for (lang, suffix, expected) in [
+            ("zh-CN", ", § 9", "(T, {节 9})"),
+            ("zh-CN", ", §§ 9", "(T, {节 9})"),
+            ("zh-CN", ", ¶ 9", "(T, {段 9})"),
+            ("zh-CN", ", p. 3", "(T, p. 3)"),
+            ("pt-BR", ", fig. 9", "(T, {fig. 9})"),
+            ("pt-BR", ", pp. 9", "(T, pp. 9)"),
+            ("pt-BR", ", chap. 9", "(T, chap. 9)"),
+            ("en-GB", ", chap. 2", "(T, chap. 2)"),
+            ("en-GB", ", sec. 5", "(T, sec. 5)"),
+            ("en-GB", ", ch. 2", "(T, {ch. 2})"),
+            ("en-GB", ", sect. 5", "(T, {sect. 5})"),
+            ("en-GB", ", c. 2", "(T, {ch. 2})"),
+            ("en-US", ", c. 2", "(T, {chap. 2})"),
+            ("fr-FR", ", c. 2", "(T, {chap. 2})"),
+            ("es-MX", ", secs. 9", "(T, {sec. 9})"),
+            ("hi-IN", ", chap. 9", "(T, {chap. 9})"),
+            ("hi-IN", ", § 9", "(T, {sec. 9})"),
+            ("hi-IN", ", p. 9", "(T, p. 9)"),
+            ("km-KH", ", fig. 9", "(T, {fig. 9})"),
+            ("nl-NL", ", sec. 9", "(T, {sec. 9})"),
+            ("nl-NL", ", § 9", "(T, {sec. 9})"),
+            ("af-ZA", ", vol. 9", "(T, {vol. 9})"),
+            ("ca-AD", ", part 9", "(T, {pt. 9})"),
+            ("da-DK", ", note 9", "(T, {n. 9})"),
+            ("de-DE", ", S. 3", "(T, {S. 3})"),
+            ("de-DE", ", p. 3", "(T, p. 3)"),
+        ] {
+            assert_eq!(cite_text(lang, suffix)?, expected, "{lang} {suffix}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compact_page_locator_aliases_match_pandoc_3_15() -> Result<()> {
+        let short_csl = concat!(
+            r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">"#,
+            r#"<citation><layout><text variable="title"/>"#,
+            r#"<text variable="locator" prefix="{" suffix="}"/></layout></citation></style>"#
+        );
+        let label_csl = concat!(
+            r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">"#,
+            r#"<citation><layout prefix="(" suffix=")"><group delimiter=", ">"#,
+            r#"<text variable="title"/><group prefix="{" suffix="}" delimiter=" ">"#,
+            r#"<label variable="locator" form="short"/><text variable="locator"/>"#,
+            r#"</group></group></layout></citation></style>"#
+        );
+        let cite_text = |csl: &str, lang: &str, suffix: &str| -> Result<String> {
+            let mut host = weavon_core::PureHost::sandboxed();
+            host.files
+                .insert(weavon_ast::Text::new("custom.csl"), csl.as_bytes().to_vec());
+            let mut context =
+                Context::new(host.boxed()).with_compat(weavon_core::CompatMode::Pandoc);
+            let mut doc = Pandoc::default();
+            doc.meta.insert("lang", MetaValue::MetaString(lang.into()));
+            doc.meta
+                .insert("csl", MetaValue::MetaString("custom.csl".into()));
+            doc.meta.insert(
+                "references",
+                MetaValue::MetaList(vec![MetaValue::MetaMap(
+                    [
+                        ("id".into(), MetaValue::MetaString("a".into())),
+                        ("type".into(), MetaValue::MetaString("book".into())),
+                        ("title".into(), MetaValue::MetaString("T".into())),
+                    ]
+                    .into(),
+                )]),
+            );
+            let citation = weavon_ast::Citation {
+                id: "a".into(),
+                prefix: Vec::new(),
+                suffix: vec![Inline::Str(suffix.into())],
+                mode: weavon_ast::CitationMode::NormalCitation,
+                note_num: 0,
+                hash: 0,
+            };
+            doc.blocks = vec![Block::Para(vec![Inline::cite(vec![citation], Vec::new())])];
+            let hooks = Hooks {
+                find_resource: &mut |ctx, name| {
+                    ctx.host().file_exists(name).then(|| name.to_owned())
+                },
+                yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                bib_references: None,
+            };
+            process_citations(&mut context, &mut doc, hooks)?;
+            let Block::Para(inlines) = &doc.blocks[0] else {
+                panic!("expected citation paragraph");
+            };
+            Ok(weavon_core::shared::stringify(inlines).into_string())
+        };
+
+        for (lang, suffix, expected_short, expected_label) in [
+            ("af-ZA", ", p. 9", "T{9}", "(T, {bl. 9})"),
+            ("af-ZA", ", pp. 9", "T{9}", "(T, {bl. 9})"),
+            ("cy-GB", ", p. 9", "T{9}", "(T, {t. 9})"),
+            ("cy-GB", ", pp. 9", "T{9}", "(T, {t. 9})"),
+            ("lv-LV", ", p. 9", "T{9}", "(T, {lpp. 9})"),
+            ("lv-LV", ", pp. 9", "T, pp. 9", "(T, pp. 9)"),
+            ("de-DE", ", p. 3", "T, p. 3", "(T, p. 3)"),
+            ("de-DE", ", pp. 3", "T, pp. 3", "(T, pp. 3)"),
+            ("en-GB", ", p. 9", "T{9}", "(T, {p. 9})"),
+            ("en-GB", ", pp. 9", "T{9}", "(T, {p. 9})"),
+            ("zh-CN", ", p. 9", "T, p. 9", "(T, p. 9)"),
+            ("zh-CN", ", pp. 9", "T, pp. 9", "(T, pp. 9)"),
+            ("pt-BR", ", p. 9", "T{9}", "(T, {p. 9})"),
+            ("pt-BR", ", pp. 9", "T, pp. 9", "(T, pp. 9)"),
+        ] {
+            assert_eq!(
+                cite_text(short_csl, lang, suffix)?,
+                expected_short,
+                "short {lang} {suffix}"
+            );
+            assert_eq!(
+                cite_text(label_csl, lang, suffix)?,
+                expected_label,
+                "label {lang} {suffix}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

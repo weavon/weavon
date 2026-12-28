@@ -2,6 +2,7 @@
 //! JSON-LD scripts of the page and merges them into the document.
 
 use super::*;
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 
 /// Maximum JSON nesting depth when parsing `<script type="application/ld+json">`.
@@ -54,7 +55,7 @@ pub(super) fn merge_metadata(doc: &mut Pandoc, extracted: ExtractedMetadata) {
                 authors
                     .into_iter()
                     .map(|author| MetaValue::MetaString(author.into_text()))
-                    .collect(),
+                    .collect_vec(),
             );
             doc.meta.insert("author", value);
         }

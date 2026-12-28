@@ -20,7 +20,8 @@ impl Reference {
             &weavon_data::i64_str(height),
             "\" cy=\"",
             &weavon_data::i64_str(width),
-            "\" /></p:presentation>",
+            "\" />",
+            weavon_data::cold::get(weavon_data::cold::PPTX_PRESENTATION_END),
         ]);
         let main = PartXml::parse(&main, &XmlBudget::for_document(context))
             .map_err(|error| Error::App(error.format_pandoc()))?;
@@ -54,7 +55,7 @@ impl Reference {
             notes_master: String::new(),
             imported: false,
             notes_master_used: false,
-            table_style: DEFAULT_TABLE_STYLE.to_owned(),
+            table_style: "{B7A1D3C4-52E6-4F0B-9C8D-3A6E1F2D4B70}".to_owned(),
             entry_order: HashMap::new(),
             image_defaults: Vec::new(),
             entry_defaults: Vec::new(),
@@ -65,6 +66,17 @@ impl Reference {
             source_slides: Vec::new(),
             from_shadow: false,
             reserved_notes: HashSet::new(),
+            other_style_mar_l: [
+                Some(0),
+                Some(342_900),
+                Some(685_800),
+                Some(1_028_700),
+                Some(1_371_600),
+                Some(1_714_500),
+                Some(2_057_400),
+                Some(2_400_300),
+                Some(2_743_200),
+            ],
             width,
             height,
         };
@@ -74,19 +86,19 @@ impl Reference {
             &Layout::ALL,
             "slideLayout",
         );
-        for (kind, name, root, attributes) in [
+        for (kind, name, root, rest) in [
             (
                 "presProps",
                 "presentationml.presProps",
                 "p:presentationPr",
-                "",
+                " />",
             ),
-            ("viewProps", "presentationml.viewProps", "p:viewPr", ""),
+            ("viewProps", "presentationml.viewProps", "p:viewPr", " />"),
             (
                 "tableStyles",
                 "presentationml.tableStyles",
                 "a:tblStyleLst",
-                r#" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}""#,
+                weavon_data::cold::get(weavon_data::cold::PPTX_TABLE_STYLES),
             ),
         ] {
             let file = weavon_data::concat2(kind, ".xml");
@@ -99,7 +111,7 @@ impl Reference {
             reference.add_xml(
                 weavon_data::concat2("ppt/", &file),
                 name,
-                weavon_data::concat_slices(&["<", root, " ", NAMESPACES, attributes, " />"]),
+                weavon_data::concat_slices(&["<", root, " ", NAMESPACES, rest]),
             );
         }
         Ok(reference)
@@ -111,7 +123,7 @@ pub(super) fn data_dir_reference(context: &mut Context) -> Option<String> {
         .state
         .all_data_dirs()
         .map(ToOwned::to_owned)
-        .collect();
+        .gather();
     dirs.into_iter()
         .map(|dir| weavon_data::concat2(&dir, "/reference.pptx"))
         .find(|name| context.host().path_kind(name, true).ok() == Some(PathKind::File))

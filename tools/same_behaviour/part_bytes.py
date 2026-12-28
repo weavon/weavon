@@ -24,6 +24,7 @@ SOURCE_DATE_EPOCH = "1700000000"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 TIMEOUT_SECONDS = 120
 FIXTURES = Path("conformance/fixtures/files")
+OFFLINE_ENV = {"HOME": "/var/empty", "LANG": "C.UTF-8", "SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH}
 CURL_TRIPWIRE = '#!/bin/sh\nfor url; do :; done\necho "$url" >> "$0.called"\nexit 7\n'
 
 
@@ -72,20 +73,28 @@ def block_network(folder):
     return Block({"PATH": f"{curl.parent}:{SYSTEM_PATH}", "WEAVON_OFFLINE": "1"}, Path(f"{curl}.called"))
 
 
+def refuse_network(block, label, program):
+    if block.fetched.is_file():
+        raise KitError(
+            f"{label}: {program} tried the network ({block.fetched.read_text().split()[0]}) "
+            "with WEAVON_OFFLINE=1. The offline block does not work, so the kit does not compare this case."
+        )
+
+
 def convert(program, job):
     argv = [str(program), *(["-f", job.input_format] if job.input_format else []), str(job.path), "-t", job.target, "-o", "out"]
     with tempfile.TemporaryDirectory(prefix="same-behaviour-run-") as folder:
         block = block_network(folder)
-        env = {"HOME": "/var/empty", "LANG": "C.UTF-8", "SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, **block.env}
+        env = {**OFFLINE_ENV, **block.env}
         done = run_limited(argv, f"bytes: {job.label}: {program}", TIMEOUT_SECONDS, cwd=folder, env=env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if block.fetched.is_file():
-            raise KitError(
-                f"bytes: {job.label}: {program} tried the network ({block.fetched.read_text().split()[0]}) "
-                "with WEAVON_OFFLINE=1. The offline block does not work, so the kit does not compare this case."
-            )
+        refuse_network(block, f"bytes: {job.label}", program)
         out = Path(folder) / "out"
         return Outcome(done.returncode, done.stderr, out.read_bytes() if out.is_file() else None)
+
+
+def first_change(base, head):
+    return next((at for at, (a, b) in enumerate(zip(base, head)) if a != b), min(len(base), len(head)))
 
 
 def explain(base, head):
@@ -97,8 +106,7 @@ def explain(base, head):
         return None
     if base.output is None or head.output is None:
         return "only one side writes the output file"
-    at = next((i for i, (a, b) in enumerate(zip(base.output, head.output)) if a != b), min(len(base.output), len(head.output)))
-    return f"output differs at byte {at} ({len(base.output)} bytes on base, {len(head.output)} on head)"
+    return f"output differs at byte {first_change(base.output, head.output)} ({len(base.output)} bytes on base, {len(head.output)} on head)"
 
 
 def compare_programs(base_program, head_program, work, workers=None):

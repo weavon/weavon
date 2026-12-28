@@ -113,13 +113,18 @@ fn match_at(text: &str, needle: &str, case_sensitive: bool) -> Option<Range<usiz
 }
 
 fn match_json(path: &str, line: Option<usize>, text: &str, address: Option<String>) -> String {
-    let line = line.map_or_else(String::new, |line| format!(r#","line":{line}"#));
-    format!(
-        r#"{{"path":{}{line},"text":{}{}}}"#,
-        q(path),
-        q(text),
-        comma_member("address", address.as_deref()),
-    )
+    let line = line.map_or_else(String::new, |line| {
+        weavon_ast::join_text!(r#","line":"#, line)
+    });
+    weavon_data::concat_slices(&[
+        r#"{"path":"#,
+        &q(path),
+        &line,
+        r#","text":"#,
+        &q(text),
+        &comma_member("address", address.as_deref()),
+        "}",
+    ])
 }
 
 /// The matches of one call, and the files that it could not search.
@@ -164,13 +169,15 @@ impl McpServer {
     pub(super) fn find(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let query = a.need("query")?;
         if query.is_empty() {
-            return Err(ToolError::option("argument `query` must not be empty"));
+            return Err(ToolError::option(cold!(
+                "argument `query` must not be empty"
+            )));
         }
         let path = a.need("path")?;
         if Path::new(path).has_root() {
-            return Err(ToolError::option(
-                "argument `path` must be a path in the root, not an absolute path",
-            ));
+            return Err(ToolError::option(cold!(
+                "argument `path` must be a path in the root, not an absolute path"
+            )));
         }
         let path = match path.trim_end_matches(std::path::is_separator) {
             "" => ".",
@@ -315,12 +322,18 @@ impl McpServer {
         let skipped = if found.skipped.is_empty() {
             String::new()
         } else {
-            format!(r#","skipped":[{}]"#, found.skipped.join(","))
+            weavon_data::concat3(r#","skipped":["#, &found.skipped.join(","), "]")
         };
-        Ok(Out::Members(format!(
-            r#""matches":[{}],"truncated":{}{skipped}{revision}"#,
-            found.matches.join(","),
-            found.capped || !found.skipped.is_empty(),
+        Ok(Out::Members(say!(
+            r#""matches":[{}],"truncated":{}{}{}"#,
+            &found.matches.join(","),
+            if found.capped || !found.skipped.is_empty() {
+                "true"
+            } else {
+                "false"
+            },
+            &skipped,
+            &revision,
         )))
     }
 }

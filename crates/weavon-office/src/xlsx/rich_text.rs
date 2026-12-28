@@ -1,30 +1,16 @@
-use weavon_archive::xml::XmlElement;
 use weavon_ast::Inline;
 
-use super::{parse_excel_bool, text_inlines};
+use super::cells::StringItem;
+use super::text_inlines;
 
-fn struck(run: &XmlElement, ns: &str) -> bool {
-    run.child(ns, "rPr")
-        .and_then(|props| props.child(ns, "strike"))
-        .is_some_and(|strike| {
-            strike
-                .attr_unqualified("val")
-                .is_none_or(|value| parse_excel_bool(value) == Some(true))
-        })
-}
-
-pub(super) fn struck_inlines(item: &XmlElement, ns: &str) -> Option<Vec<Inline>> {
-    if item.child(ns, "t").is_some() || !item.children_ns(ns, "r").any(|run| struck(run, ns)) {
+pub(super) fn struck_inlines(item: &StringItem<'_>) -> Option<Vec<Inline>> {
+    if item.plain.is_some() || !item.runs.iter().any(|run| run.struck) {
         return None;
     }
     let whitespace = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
     let mut tokens = Vec::<(bool, Inline)>::new();
-    for run in item.children_ns(ns, "r") {
-        let Some(text) = run.child(ns, "t") else {
-            continue;
-        };
-        let strike = struck(run, ns);
-        for inline in text_inlines(&text.text()) {
+    for run in &item.runs {
+        for inline in text_inlines(&run.text) {
             if whitespace(&inline)
                 && let Some((previous_strike, previous)) = tokens.last_mut()
                 && whitespace(previous)
@@ -32,9 +18,9 @@ pub(super) fn struck_inlines(item: &XmlElement, ns: &str) -> Option<Vec<Inline>>
                 if matches!(inline, Inline::SoftBreak) {
                     *previous = inline;
                 }
-                *previous_strike &= strike;
+                *previous_strike &= run.struck;
             } else {
-                tokens.push((strike, inline));
+                tokens.push((run.struck, inline));
             }
         }
     }

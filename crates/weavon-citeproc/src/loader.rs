@@ -2,7 +2,10 @@
 
 use std::sync::OnceLock;
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::{Context, Error};
+
+mod compact_locators;
 
 use crate::lang::Lang;
 use crate::locale::{
@@ -10,7 +13,7 @@ use crate::locale::{
     primary_dialect,
 };
 use crate::style;
-use crate::types::{Locale, Style};
+use crate::types::{DateType, ElementType, Locale, Style, Term, TermForm};
 
 /// The folder of the locale files, relative to the data directory.
 pub const LOCALES_FOLDER: &str = "csl/locales";
@@ -21,6 +24,14 @@ pub const DEFAULT_STYLE_FILE: &str = "default.csl";
 /// The path of the locale file of a code such as `en-US`.
 pub fn locale_path(data_dir: &str, code: &str) -> String {
     weavon_data::concat_slices(&[data_dir, "/", LOCALES_FOLDER, "/locales-", code, ".xml"])
+}
+
+/// The first file with this path in the data directories.
+fn data_file(context: &mut Context, path: &str) -> Option<String> {
+    let dirs = context.state.all_data_dirs();
+    let paths: Vec<String> = dirs.map(|dir| weavon_data::concat2(dir, path)).collect();
+    let host = context.host();
+    paths.into_iter().find(|path| host.file_exists(path))
 }
 
 /// Reads at most `max_bytes` bytes of a file through the host. The read
@@ -80,7 +91,6 @@ fn decode(context: &Context, path: &str, bytes: Vec<u8>) -> Result<String, Error
             byte: bytes.get(offset).copied().unwrap_or(0),
         }
     })?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(text.replace('\r', ""))
 }
 
@@ -177,10 +187,23 @@ fn unescape(text: &str) -> String {
 /// conversion thread of the program (1 GB of stack), not a 2 MB thread.
 pub fn parse_style(context: &mut Context, text: &str) -> Result<Style, Error> {
     let max_depth = context.limits.max_nesting_depth;
+    let sandbox = context.host().is_sandboxed();
     let parsed = style::parse_style(text, max_depth, &mut |href: &str| {
         read_parent(context, href)
     })?;
-    parsed.map_err(Error::from)
+    parsed.map_err(|error| {
+        if sandbox {
+            let message = match error {
+                crate::error::CiteprocError::Xml(_) => "CiteprocXMLError: Invalid CSL style data.",
+                crate::error::CiteprocError::Parse(_) => {
+                    "CiteprocParseError: Invalid CSL style data."
+                }
+            };
+            Error::Citeproc(weavon_core::shared::text_from(message))
+        } else {
+            Error::from(error)
+        }
+    })
 }
 
 fn read_parent(context: &mut Context, href: &str) -> Result<String, Error> {
@@ -236,18 +259,10 @@ pub fn read_style(context: &mut Context, path: &str) -> Result<Style, Error> {
 
 /// Reads `DATADIR/default.csl` across data directories or the built-in style if absent.
 pub fn read_default_style(context: &mut Context) -> Result<Style, Error> {
-    let dirs: Vec<String> = context
-        .state
-        .all_data_dirs()
-        .map(ToOwned::to_owned)
-        .collect();
-    for dir in dirs {
-        let path = weavon_data::concat3(&dir, "/", DEFAULT_STYLE_FILE);
-        if context.host().file_exists(&path) {
-            return read_style(context, &path);
-        }
+    match data_file(context, &weavon_data::concat2("/", DEFAULT_STYLE_FILE)) {
+        Some(path) => read_style(context, &path),
+        None => parse_style(context, weavon_data::csl::default_style()),
     }
-    parse_style(context, weavon_data::csl::default_style())
 }
 
 /// Returns the parsed built-in locale for an exact tag.
@@ -258,24 +273,54 @@ pub(crate) fn builtin_locale(code: &str) -> Option<&'static Locale> {
     LOCALES
         .get_or_init(|| tags.iter().map(|_| OnceLock::new()).collect())
         .get(index)?
-        .get_or_init(|| parse_locale(&weavon_data::csl::locale_xml(code)?, 16).ok())
+        .get_or_init(|| {
+            let mut locale = parse_locale(&weavon_data::csl::locale_xml(code)?, 16).ok()?;
+            if code == "zh-CN" {
+                for (form, element) in &mut locale.dates {
+                    if *form == DateType::LocalizedNumeric
+                        && let ElementType::Date { parts, .. } = &mut element.kind
+                    {
+                        element.formatting.delimiter = Some("-".into());
+                        for part in parts {
+                            part.formatting.suffix = None;
+                        }
+                    }
+                }
+            } else if code == "ja-JP" {
+                for month in 1..=12 {
+                    let name = weavon_data::prefix_i64_padded("month-", month, 2);
+                    if let Err(index) = locale.terms.binary_search_by(|(key, _)| key.cmp(&name)) {
+                        let long = Term::named(&name);
+                        let short = Term {
+                            form: TermForm::Short,
+                            ..long.clone()
+                        };
+                        let label = weavon_data::wrap_i64("", month, "月");
+                        let forms = vec![(long, label.clone()), (short, label)];
+                        locale.terms.insert_at(index, (name, forms));
+                    }
+                }
+                let date = builtin_locale("zh-CN")?.date(DateType::LocalizedText)?;
+                locale.dates.clear();
+                for form in [DateType::LocalizedNumeric, DateType::LocalizedText] {
+                    let mut element = date.clone();
+                    if let ElementType::Date { date_type, .. } = &mut element.kind {
+                        *date_type = form;
+                    }
+                    locale.dates.push((form, element));
+                }
+            }
+            Some(locale)
+        })
         .as_ref()
 }
 
 fn read_locale_file(context: &mut Context, code: &str) -> Result<FoundLocale, Error> {
-    let dirs: Vec<String> = context
-        .state
-        .all_data_dirs()
-        .map(ToOwned::to_owned)
-        .collect();
-    for data_dir in dirs {
-        let path = locale_path(&data_dir, code);
-        if context.host().file_exists(&path) {
-            let text = read_text(context, &path)?;
-            return Ok(Some(parse_locale(&text, context.limits.max_nesting_depth)));
-        }
-    }
-    Ok(None)
+    let Some(path) = data_file(context, &locale_path("", code)) else {
+        return Ok(None);
+    };
+    let text = read_text(context, &path)?;
+    Ok(Some(parse_locale(&text, context.limits.max_nesting_depth)))
 }
 
 /// Reads the locale for an exact tag. A data-directory file overrides
@@ -295,6 +340,45 @@ fn merge_builtin(locale: Locale, builtin: Option<&Locale>) -> Locale {
     }
 }
 
+fn merge_missing_forms(mut locale: Locale, fallback: Option<&Locale>) -> Locale {
+    let Some(fallback) = fallback else {
+        return locale;
+    };
+    if locale.language.is_none() {
+        locale.language.clone_from(&fallback.language);
+    }
+    locale.punctuation_in_quote = locale
+        .punctuation_in_quote
+        .or(fallback.punctuation_in_quote);
+    locale.limit_day_ordinals_to_day_1 = locale
+        .limit_day_ordinals_to_day_1
+        .or(fallback.limit_day_ordinals_to_day_1);
+    for (date_type, element) in &fallback.dates {
+        if !locale.dates.iter().any(|(dt, _)| dt == date_type) {
+            locale.dates.push((*date_type, element.clone()));
+        }
+    }
+    for (name, terms) in &fallback.terms {
+        match locale
+            .terms
+            .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
+        {
+            Ok(idx) => {
+                let existing = &mut locale.terms[idx].1;
+                let mut missing = Vec::new();
+                for (term, text) in terms {
+                    if !existing.iter().any(|(cur, _)| cur.form == term.form) {
+                        missing.push((term.clone(), text.clone()));
+                    }
+                }
+                existing.extend(missing);
+            }
+            Err(idx) => locale.terms.insert_at(idx, (name.clone(), terms.clone())),
+        }
+    }
+    locale
+}
+
 /// Returns the style locale. Style terms take precedence over data-directory
 /// terms, which take precedence over built-in terms.
 pub fn style_locale(
@@ -302,6 +386,14 @@ pub fn style_locale(
     style: &Style,
     requested: Option<&Lang>,
 ) -> Result<Locale, Error> {
+    Ok(style_and_locator_locales(context, style, requested)?.0)
+}
+
+pub(crate) fn style_and_locator_locales(
+    context: &mut Context,
+    style: &Style,
+    requested: Option<&Lang>,
+) -> Result<(Locale, Locale), Error> {
     let language = effective_language(requested, style);
     let code = locale_code(&language);
     let primary = primary_dialect(&language)
@@ -311,27 +403,54 @@ pub fn style_locale(
     let file = get_locale(&language, &mut |code| read_locale_file(context, code))?;
     let exact = builtin_locale(&code);
     let dialect = primary.as_deref().and_then(builtin_locale);
-    let base = if matches!(file, Some(Err(_)))
+    let (full_base, locator_base) = if matches!(file, Some(Err(_)))
         || (file.is_none() && exact.is_none() && dialect.is_none())
     {
         // A missing or malformed locale falls back to en-US.
-        read_locale(context, "en-US")?
+        let fallback = read_locale(context, "en-US")?
             .and_then(Result::ok)
             .or_else(|| builtin_locale("en-US").cloned())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let mut loc_fallback = fallback.clone();
+        compact_locators::extend(&mut loc_fallback, "en-US");
+        (fallback, loc_fallback)
     } else {
-        let base = match (file, exact) {
-            (Some(Ok(file)), exact) => merge_builtin(file, exact),
-            (_, exact) => exact.cloned().unwrap_or_default(),
+        let user_file = match file {
+            Some(Ok(file)) => Some(file),
+            _ => None,
         };
-        let base = merge_builtin(base, dialect);
-        if code == "en-US" || primary.as_deref() == Some("en-US") {
-            base
+        let full_base = match (&user_file, exact) {
+            (Some(file), exact) => merge_builtin(file.clone(), exact),
+            (None, exact) => exact.cloned().unwrap_or_default(),
+        };
+        let full_base = merge_builtin(full_base, dialect);
+        let full_base = if code == "en-US" || primary.as_deref() == Some("en-US") {
+            full_base
         } else {
-            merge_builtin(base, builtin_locale("en-US"))
+            merge_builtin(full_base, builtin_locale("en-US"))
+        };
+
+        let mut builtin_loc = exact.cloned().unwrap_or_default();
+        builtin_loc = merge_missing_forms(builtin_loc, dialect);
+        if let Some(tag) = if exact.is_some() {
+            Some(code.as_str())
+        } else if dialect.is_some() {
+            primary.as_deref()
+        } else {
+            None
+        } {
+            compact_locators::extend(&mut builtin_loc, tag);
         }
+        let locator_base = match user_file {
+            Some(file) => merge_missing_forms(file, Some(&builtin_loc)),
+            None => builtin_loc,
+        };
+        (full_base, locator_base)
     };
-    Ok(merge_locales(style, &language, &base))
+    Ok((
+        merge_locales(style, &language, &full_base),
+        merge_locales(style, &language, &locator_base),
+    ))
 }
 
 pub(crate) mod bibliography {
@@ -345,7 +464,7 @@ pub(crate) mod bibliography {
     use crate::filter::{BibFormat, Hooks};
     use crate::markup::Markup;
     use crate::output;
-    use crate::reference::{Reference, Val};
+    use crate::reference::{Reference, Val, raw_date_edtf};
     use crate::types::Locale;
 
     /// Reads bibliography files and inline reference metadata without a citation style.
@@ -405,18 +524,8 @@ pub(crate) mod bibliography {
         if let Some(found) = find(context, &name) {
             return Ok(found);
         }
-        let dirs: Vec<String> = context
-            .state
-            .all_data_dirs()
-            .map(ToOwned::to_owned)
-            .collect();
-        for dir in dirs {
-            let path = weavon_data::concat3(&dir, "/csl/", &name);
-            if context.host().file_exists(&path) {
-                return Ok(path);
-            }
-        }
-        Err(Error::ResourceNotFound(weavon_core::shared::text_owned(name)).into())
+        super::data_file(context, &weavon_data::concat2("/csl/", &name))
+            .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_owned(name)).into())
     }
 
     pub(crate) fn bibliography_files(doc: &Pandoc) -> Vec<String> {
@@ -485,6 +594,13 @@ pub(crate) mod bibliography {
         })
     }
 
+    fn redacted_bibliography_error(file: &str) -> Error {
+        Error::Bibliography {
+            file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
+            message: weavon_core::shared::text_from("Invalid bibliography data."),
+        }
+    }
+
     fn read_bibliography(
         context: &mut Context,
         file: &str,
@@ -492,6 +608,7 @@ pub(crate) mod bibliography {
         budget: &mut u64,
     ) -> CoreResult<Vec<Reference<Vec<Markup>>>> {
         let max_depth = context.limits.max_nesting_depth;
+        let sandbox = context.host().is_sandboxed();
         let text = read_resource(context, file, hooks, budget)?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut out = Vec::new();
@@ -499,6 +616,7 @@ pub(crate) mod bibliography {
             Some(Format::Json) => {
                 let references = crate::csljson::read_bibliography(text, max_depth).map_err(
                     |error| match error {
+                        Error::Parse(_) if sandbox => redacted_bibliography_error(file),
                         Error::Parse(message) => Error::Bibliography {
                             file: weavon_core::shared::text_owned(weavon_data::concat3(
                                 "'", file, "'",
@@ -518,20 +636,60 @@ pub(crate) mod bibliography {
                             .bib_references
                             .as_mut()
                             .ok_or_else(|| unsupported_bibliography(file))?;
-                        read(context, text, file, kind)?
+                        let mut items = read(context, text, file, kind).map_err(|error| {
+                            if sandbox
+                                && matches!(
+                                    error,
+                                    Error::Bibliography { .. }
+                                        | Error::Parse(_)
+                                        | Error::Xml { .. }
+                                )
+                            {
+                                redacted_bibliography_error(file)
+                            } else {
+                                error
+                            }
+                        })?;
+                        if kind != BibFormat::Ris {
+                            items.iter_mut().for_each(literal_dates);
+                        }
+                        items
                     }
                     _ => return Err(unknown_format(file).into()),
                 };
                 for item in items {
-                    if let MetaValue::MetaMap(map) = item
-                        && let Some(reference) = crate::csljson::meta_to_reference(&map, max_depth)?
-                    {
-                        out.push(reference);
+                    if let MetaValue::MetaMap(map) = item {
+                        let reference = crate::csljson::meta_to_reference(&map, max_depth)
+                            .map_err(|error| match error {
+                                Error::Parse(_) if sandbox => redacted_bibliography_error(file),
+                                other => other,
+                            })?;
+                        if let Some(reference) = reference {
+                            out.push(reference);
+                        }
                     }
                 }
             }
         }
         Ok(out)
+    }
+
+    /// Stores the value of a date variable as literal text when the value is
+    /// no date. The oracle prints `year = {in press}` of a `.bib` file, but not
+    /// the same value in the `references` metadata.
+    fn literal_dates(item: &mut MetaValue) {
+        let MetaValue::MetaMap(map) = item else {
+            return;
+        };
+        for name in ["issued", "original-date", "accessed", "event-date"] {
+            if let Some(date) = map.get_mut(name)
+                && let MetaValue::MetaString(text) = &*date
+                && (text.trim().is_empty() || raw_date_edtf(text).is_none())
+            {
+                let literal = MetaValue::MetaString(text.clone());
+                *date = MetaValue::MetaMap([("literal".into(), literal)].into());
+            }
+        }
     }
 
     /// Returns the error for a bibliography format that has no reader.
@@ -582,13 +740,19 @@ pub(crate) mod bibliography {
     ) -> CoreResult<Abbreviations> {
         let mut budget = context.limits.max_resource_size;
         let text = read_resource(context, file, hooks, &mut budget)?;
+        let sandbox = context.host().is_sandboxed();
         let error = |message: String| {
+            let detail = if sandbox {
+                "Invalid abbreviations data."
+            } else {
+                &message
+            };
             crate::error::BoxCoreErr::from(Error::Citeproc(weavon_core::shared::text_owned(
                 weavon_data::concat4(
                     "CiteprocParseError: Could not parse abbreviations file ",
                     file,
                     "\n",
-                    &message,
+                    detail,
                 ),
             )))
         };
@@ -656,6 +820,23 @@ mod tests {
     }
 
     #[test]
+    fn japanese_month_names_use_the_month_number_in_both_forms() {
+        let mut ctx = Context::pure();
+        let style = parse_style(&mut ctx, &plain_style()).unwrap();
+        let language = crate::parse_lang("ja-JP").unwrap();
+        let locale = style_locale(&mut ctx, &style, Some(&language)).unwrap();
+        for form in [TermForm::Long, TermForm::Short] {
+            let (_, label) = locale
+                .term_list("month-02")
+                .unwrap()
+                .iter()
+                .find(|(term, _)| term.form == form)
+                .unwrap();
+            assert_eq!(label, "2月");
+        }
+    }
+
+    #[test]
     fn locale_paths_follow_the_data_layout() {
         assert_eq!(
             locale_path("dd", "en-US"),
@@ -714,16 +895,19 @@ mod tests {
         }
         assert_eq!(read_locale(&mut ctx, "xx").unwrap(), None);
         let style = parse_style(&mut ctx, &plain_style()).unwrap();
-        let sv = crate::lang::parse_lang("sv").unwrap();
-        let locale = style_locale(&mut ctx, &style, Some(&sv)).unwrap();
-        assert!(
-            locale
-                .term_list("page")
-                .unwrap()
-                .iter()
-                .any(|(_, text)| text == "s.")
-        );
-        assert_eq!(locale.term_list("et-al").unwrap()[0].1, "et al.");
+        let mut term = |tag: &str, name: &str| {
+            let lang = crate::lang::parse_lang(tag).unwrap();
+            let locale = style_locale(&mut ctx, &style, Some(&lang)).unwrap();
+            locale.term_list(name).unwrap()[0].1.clone()
+        };
+        assert_eq!(term("sv", "page"), "s.");
+        assert_eq!(term("bal-PK", "page"), "تاکدیم");
+        let et_al = if cfg!(feature = "full-csl-locales") {
+            "ءُ دگہ"
+        } else {
+            "et al."
+        };
+        assert_eq!(term("bal-PK", "et-al"), et_al);
     }
 
     #[test]
@@ -819,5 +1003,80 @@ mod tests {
             }
             .exit_code()
         );
+    }
+
+    #[test]
+    fn sandboxed_loader_redacts_json_bib_and_csl_parse_errors() {
+        let mut host = PureHost::sandboxed();
+        host.files
+            .insert("secret.json".into(), b"SECRET_JSON_TOKEN_99\n".to_vec());
+        host.files.insert(
+            "secret.csl".into(),
+            b"<style xmlns=\"http://purl.org/net/xbiblio/csl\"><locale lang=\"99SECRET_LANG\"/><citation><layout/></citation></style>".to_vec(),
+        );
+        host.files.insert(
+            "bad.csl".into(),
+            b"<style>SECRET_XML_TOKEN_99<unclosed".to_vec(),
+        );
+        host.files
+            .insert("secret.ris".into(), b"SECRET_RIS_TOKEN_99\n".to_vec());
+        let mut ctx = Context::new(Box::new(host));
+
+        let mut doc = weavon_ast::Pandoc::default();
+        doc.meta.insert(
+            "bibliography",
+            weavon_ast::MetaValue::MetaString("secret.json".into()),
+        );
+        let mut find = |_: &mut Context, name: &str| Some(name.to_owned());
+        let mut yaml = |_: &mut Context, _: &str, _: &str| Ok(Vec::new());
+        let mut bib = |_: &mut Context, _: &str, file: &str, _: crate::filter::BibFormat| {
+            Err(Error::Bibliography {
+                file: format!("'{file}'").into(),
+                message: "unexpected 'SECRET_RIS_TOKEN_99'".into(),
+            })
+        };
+        let mut hooks = crate::filter::Hooks {
+            find_resource: &mut find,
+            yaml_references: &mut yaml,
+            bib_references: Some(&mut bib),
+        };
+        let json_err = bibliography::collect_references(&mut ctx, &doc, &mut hooks).unwrap_err();
+        assert!(
+            !json_err.to_string().contains("SECRET_JSON_TOKEN_99"),
+            "{json_err}"
+        );
+        assert_eq!(json_err.exit_code(), 25);
+
+        doc.meta.insert(
+            "bibliography",
+            weavon_ast::MetaValue::MetaString("secret.ris".into()),
+        );
+        let ris_err = bibliography::collect_references(&mut ctx, &doc, &mut hooks).unwrap_err();
+        assert!(
+            !ris_err.to_string().contains("SECRET_RIS_TOKEN_99"),
+            "{ris_err}"
+        );
+        assert_eq!(ris_err.exit_code(), 25);
+
+        let csl_err = read_style(&mut ctx, "secret.csl").unwrap_err();
+        assert!(!csl_err.to_string().contains("99SECRET"), "{csl_err}");
+        assert_eq!(csl_err.exit_code(), 24);
+
+        let mut unsandboxed = context(&[(
+            "secret.csl",
+            "<style xmlns=\"http://purl.org/net/xbiblio/csl\"><locale lang=\"99SECRET_LANG\"/><citation><layout/></citation></style>",
+        )]);
+        let raw_csl_err = read_style(&mut unsandboxed, "secret.csl").unwrap_err();
+        assert!(
+            raw_csl_err.to_string().contains("99SECRET"),
+            "{raw_csl_err}"
+        );
+
+        let xml_err = read_style(&mut ctx, "bad.csl").unwrap_err();
+        assert!(
+            !xml_err.to_string().contains("SECRET_XML_TOKEN_99"),
+            "{xml_err}"
+        );
+        assert_eq!(xml_err.exit_code(), 24);
     }
 }

@@ -2,11 +2,15 @@ use super::*;
 use weavon_core::shared::IntoText;
 
 pub fn div_fence(t: &str) -> Option<(usize, &str)> {
-    let n = t.len() - t.trim_start_matches(':').len();
+    let bytes = t.as_bytes();
+    let mut n = 0;
+    while n < bytes.len() && bytes[n] == b':' {
+        n += 1;
+    }
     if n < 3 {
         return None;
     }
-    Some((n, t.get(n..)?.trim_matches(SPACE)))
+    Some((n, Parser::trim_space(t.get(n..)?)))
 }
 
 /// Returns the index of the fence that closes the div whose opening fence
@@ -38,17 +42,19 @@ pub fn container_content(t: &str) -> &str {
 }
 
 pub fn closes_fence(t: &str, c: char, n: usize) -> bool {
-    let tt = container_content(t).trim_matches(SPACE);
-    tt.len() - tt.trim_start_matches(c).len() >= n && tt.trim_start_matches(c).is_empty()
+    let tt = Parser::trim_space(container_content(t)).as_bytes();
+    let b = c as u8;
+    tt.len() >= n && tt.iter().all(|&x| x == b)
 }
 
 impl Parser {
     pub fn block_quote(&mut self, lines: &[Ln], out: &mut Vec<Block>) -> Result<Option<usize>> {
         fn quote_start(s: &str) -> Option<&str> {
-            if indent(s) > 3 {
+            let ind = indent(s);
+            if ind > 3 {
                 return None;
             }
-            let t = s.trim_start_matches(SPACE).strip_prefix('>')?;
+            let t = Parser::trim_start_space(s.get(ind..)?).strip_prefix('>')?;
             Some(t.strip_prefix(' ').unwrap_or(t))
         }
         let Some(first) = lines.first() else {
@@ -95,7 +101,11 @@ impl Parser {
             }
             match quote_start(line.t()) {
                 Some(text) => inner.push(line.tail(text, line.n)),
-                None if self.ends_lazy_quote(line.t()) => break,
+                None if line.t().trim_start_matches(SPACE).starts_with('>')
+                    || self.ends_lazy_quote(line.t()) =>
+                {
+                    break;
+                }
                 None if self.in_list && self.def_marker(line.t()).is_some() => break,
                 // In a list item, a list marker ends the quote as it ends a
                 // paragraph of the item.
@@ -119,14 +129,7 @@ impl Parser {
                 {
                     break;
                 }
-                None if !self.ext(Extension::BlankBeforeHeader)
-                    && line.indent() <= 3
-                    && self.atx(line.t().trim_start_matches(SPACE)).is_some() =>
-                {
-                    inner.push(line.dedent(line.indent()));
-                }
-                None if j == 1 && blank(text) => inner.push(line.dedent(line.indent())),
-                None => inner.push(line.clone()),
+                None => inner.push(line.dedent(line.indent())),
             }
             j += 1;
         }

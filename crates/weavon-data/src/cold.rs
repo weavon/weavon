@@ -1,4 +1,4 @@
-//! Lazily inflated LZMA-compressed cold static texts and lookup tables
+//! Lazily inflated zlib-compressed cold static texts and lookup tables
 //! shared across Weavon crates.
 
 #![allow(
@@ -6,24 +6,19 @@
     reason = "the table ids that `build.rs` writes to `cold-tables.rs` and the accessors that take them have no docs"
 )]
 
-use std::sync::OnceLock;
+use crate::blob;
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold-tables.lzma"));
 include!(concat!(env!("OUT_DIR"), "/cold-tables.rs"));
-
-static CACHE: OnceLock<String> = OnceLock::new();
 
 #[inline(never)]
 pub fn get(id: usize) -> &'static str {
-    let text = CACHE.get_or_init(|| {
-        crate::lzma_decompress_prefix(BLOB, UNCOMPRESSED_LEN)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .unwrap_or_default()
-    });
-    let Some(&[start, end]) = SLOTS.get(id..id + 2) else {
-        return "";
-    };
-    text.get(start as usize..end as usize).unwrap_or_default()
+    blob::text(blob::COLD.saturating_add(id))
+}
+
+/// Returns `true` when this process has decompressed a group of cold tables.
+#[doc(hidden)]
+pub fn is_inflated() -> bool {
+    blob::is_loaded_after(blob::COLD)
 }
 
 /// Looks up `key` in a `key\tvalue\n` cold table `id`, returning the value.

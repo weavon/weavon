@@ -52,30 +52,13 @@ fn is_dashed(line: &str) -> bool {
     dashed_line(line).is_some()
 }
 
-/// Returns the end display column of each column (the start of the next column), or None for the last column.
-fn column_ends(columns: &[DashColumn]) -> Vec<Option<usize>> {
-    let mut ends: Vec<Option<usize>> = columns
-        .iter()
-        .skip(1)
-        .map(|column| Some(column.start))
-        .collect();
-    ends.push(None);
-    ends
-}
-
 /// Splits a line into the raw text of each column, in one pass over the line.
 fn split_columns(line: &str, columns: &[DashColumn]) -> Vec<String> {
-    let ends = column_ends(columns);
     let mut out = vec![String::new(); columns.len()];
     let mut k = 0;
     let mut column = 0;
     for c in line.chars() {
-        while ends
-            .get(k)
-            .copied()
-            .flatten()
-            .is_some_and(|end| column >= end)
-        {
+        while columns.get(k + 1).is_some_and(|next| column >= next.start) {
             k += 1;
         }
         if let Some(cell) = out.get_mut(k)
@@ -125,22 +108,11 @@ fn alignments(lines: &[&str], columns: &[DashColumn]) -> Vec<Alignment> {
         .collect()
 }
 
-/// Makes a cell with a `Plain` block of the inlines, or no block for an empty text.
-pub(super) fn inline_cell(text: &str, parser: &mut dyn CellParser) -> Cell {
-    let text = text.trim_matches(SPACE);
-    let content = if text.is_empty() {
-        Vec::new()
-    } else {
-        vec![Block::Plain(parser.inlines(text))]
-    };
-    Cell {
-        content,
-        ..Cell::default()
-    }
-}
-
-/// Makes a row from the lines of a simple or multiline row. The lines of a column are joined with newlines.
-fn line_row(lines: &[&str], columns: &[DashColumn], parser: &mut dyn CellParser) -> Row {
+fn line_row(
+    lines: &[&str],
+    columns: &[DashColumn],
+    mut inlines: impl FnMut(&str) -> Vec<Inline>,
+) -> Row {
     let split: Vec<Vec<String>> = lines
         .iter()
         .map(|line| split_columns(line, columns))
@@ -152,7 +124,10 @@ fn line_row(lines: &[&str], columns: &[DashColumn], parser: &mut dyn CellParser)
                 .filter_map(|parts| parts.get(index).map(|part| part.trim_matches(SPACE)))
                 .filter(|part| !part.is_empty())
                 .collect();
-            inline_cell(&parts.join("\n"), parser)
+            Cell {
+                content: plain_cell(inlines(&parts.join("\n"))),
+                ..Cell::default()
+            }
         })
         .collect();
     Row {
@@ -206,12 +181,12 @@ pub(super) fn simple_table<L: AsRef<str>>(
         })
         .collect();
     let head = header
-        .map(|line| line_row(&[line], &columns, parser))
+        .map(|line| line_row(&[line], &columns, |text| parser.line_inlines(text)))
         .into_iter()
         .collect();
     let body = rows
         .iter()
-        .map(|line| line_row(&[line.as_ref()], &columns, parser))
+        .map(|line| line_row(&[line.as_ref()], &columns, |text| parser.line_inlines(text)))
         .collect();
     let parts = Parts {
         col_specs,
@@ -307,11 +282,13 @@ pub(super) fn multiline_table<L: AsRef<str>>(
     let head = if headless {
         Vec::new()
     } else {
-        vec![line_row(&header_lines, &columns, parser)]
+        vec![line_row(&header_lines, &columns, |text| {
+            parser.line_inlines(text)
+        })]
     };
     let body = rows
         .iter()
-        .map(|row| line_row(row, &columns, parser))
+        .map(|row| line_row(row, &columns, |text| parser.inlines(text)))
         .collect();
     let parts = Parts {
         col_specs,
@@ -331,9 +308,9 @@ fn multiline_widths(
 ) -> Vec<f64> {
     let mut lengths: Vec<usize> = columns
         .iter()
-        .zip(column_ends(columns))
-        .map(|(column, end)| match end {
-            Some(end) => end.saturating_sub(column.start),
+        .enumerate()
+        .map(|(i, column)| match columns.get(i + 1) {
+            Some(next) => next.start.saturating_sub(column.start),
             None => column.dashes + 1,
         })
         .collect();

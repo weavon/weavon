@@ -22,6 +22,12 @@ weavon-data = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+weavon-alloc = { workspace = true }
+
+# The CPU time of the test thread, which ignores the time that a loaded
+# machine makes the thread wait. The time tests run on Unix only.
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", default-features = false, features = ["time"] }
 
 [lints]
 workspace = true

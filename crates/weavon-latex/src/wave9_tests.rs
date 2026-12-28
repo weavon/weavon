@@ -412,7 +412,7 @@ fn display_math_keeps_its_environment_and_spacing() {
             MathType::DisplayMath,
             tex.clone().into(),
         )])];
-        assert_eq!(latex(blocks, &options()), tex);
+        assert_eq!(latex(blocks, &options()), format!("{}\n", tex.trim()));
     }
     let tex = r"\begin{aligned}a&=b\end{aligned}";
     let blocks = vec![Block::Para(vec![Inline::Math(
@@ -431,13 +431,13 @@ fn display_math_keeps_its_environment_in_cells_and_underlines() {
         equation.into(),
     )])];
     let output = latex(vec![Block::Table(Box::new(table))], &options());
-    assert!(output.contains(&format!("{equation} \\\\")), "{output}");
+    assert!(output.contains(&format!("{equation}\n \\\\")), "{output}");
 
     let align = r"\begin{align}x\end{align}";
     let underline = Inline::Underline(vec![Inline::Math(MathType::DisplayMath, align.into())]);
     assert_eq!(
         latex(vec![Block::Para(vec![underline])], &options()),
-        format!("\\ul{{{align}}}")
+        format!("\\ul{{\n{align}\n}}")
     );
 }
 

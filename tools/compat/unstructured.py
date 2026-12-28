@@ -42,7 +42,7 @@ def _options(form: Form) -> Options:
     if chunking not in (None, *CHUNKING):
         raise HttpError(422, f"chunking_strategy must be one of {', '.join(CHUNKING)}")
     raw = (form.value("max_characters") or "500").strip()
-    if not raw.isdigit() or int(raw) < 1:
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 19 or int(raw) < 1:
         raise HttpError(422, "max_characters must be a whole number of 1 or more")
     return Options(coordinates == "true", chunking, int(raw))
 
@@ -200,6 +200,21 @@ def _coordinates_when_present(client: Client) -> None:
         expect(isinstance(box.get("system"), str), "no coordinate system")
 
 
+def _pdf_coordinates(client: Client) -> None:
+    items = _list(_post(client, "probe.pdf", fixtures.pdf(), fields=[("coordinates", "true")]))
+    expect(any(item.get("text") == fixtures.PARAGRAPH for item in items), f"texts {[item.get('text') for item in items]}")
+    for item in items:
+        meta = item.get("metadata", {})
+        expect(meta.get("page_number") == 1, f"page_number {meta.get('page_number')!r}")
+        box = meta.get("coordinates")
+        expect(isinstance(box, dict), f"missing coordinates in {meta!r}")
+        points = box.get("points", [])
+        expect(len(points) == 4 and all(len(point) == 2 for point in points), f"points {points}")
+        expect(points[0][0] <= points[2][0] and points[0][1] <= points[2][1], f"points {points} are not top-left first")
+        expect(box.get("layout_width", 0) > 0 and box.get("layout_height", 0) > 0, f"layout {box}")
+        expect(box.get("system") == "PixelSpace", f"system {box.get('system')!r}")
+
+
 def _no_coordinates_by_default(client: Client) -> None:
     expect(all("coordinates" not in item["metadata"] for item in _list(_post(client))), "coordinates without coordinates=true")
 
@@ -253,6 +268,7 @@ SERVICE = Service(
         Check("element-fields-and-provenance", _element_fields),
         Check("element-ids-stable", _stable_ids),
         Check("coordinates-when-present", _coordinates_when_present),
+        Check("pdf-coordinates", _pdf_coordinates),
         Check("no-coordinates-by-default", _no_coordinates_by_default),
         Check("chunking-by-title", _by_title),
         Check("chunking-basic", _basic),

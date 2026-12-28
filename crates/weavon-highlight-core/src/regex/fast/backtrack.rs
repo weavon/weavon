@@ -1,4 +1,5 @@
 use super::{BailReason, MAX_DEPTH, MAX_TRIES, Node, Pred, Slots};
+use crate::regex::Limit;
 use crate::regex::characters::is_word_char;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -23,7 +24,7 @@ pub(super) struct Run<'i> {
     pub(super) slots: Slots,
     pub(super) tries: usize,
     pub(super) steps: usize,
-    pub(super) max_steps: usize,
+    pub(super) limit: Limit,
     pub(super) depth: usize,
 }
 
@@ -41,11 +42,12 @@ impl Run<'_> {
     }
 
     #[inline(always)]
-    fn charge(&mut self) -> Result<(), BailReason> {
-        if self.steps >= self.max_steps {
+    fn charge(&mut self, steps: usize) -> Result<(), BailReason> {
+        self.steps += steps;
+        if self.limit.is_over(self.steps) {
+            self.steps = self.steps.min(self.limit.max_steps);
             return Err(BailReason::Budget);
         }
-        self.steps += 1;
         Ok(())
     }
 
@@ -64,7 +66,7 @@ impl Run<'_> {
         pos: usize,
         k: &Cont<'_, '_>,
     ) -> Result<Option<usize>, BailReason> {
-        self.charge()?;
+        self.charge(1)?;
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             self.depth -= 1;
@@ -88,11 +90,7 @@ impl Run<'_> {
             },
             Node::Lit(lit) => {
                 let n = lit.len();
-                if self.steps.saturating_add(n.saturating_sub(1)) >= self.max_steps {
-                    self.steps = self.max_steps;
-                    return Err(BailReason::Budget);
-                }
-                self.steps += n.saturating_sub(1);
+                self.charge(n.saturating_sub(1))?;
                 if self
                     .input
                     .as_bytes()
@@ -196,7 +194,7 @@ impl Run<'_> {
                     break;
                 }
                 end = after;
-                self.charge()?;
+                self.charge(1)?;
                 self.try_choice()?;
                 if let Some(found) = self.proceed(end, k)? {
                     return Ok(Some(found));
@@ -205,35 +203,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let bytes = self.input.as_bytes();
-        let ascii = pred.ascii;
-        let mut end = pos;
-        let mut budget_left = self.max_steps.saturating_sub(self.steps);
-        while end < bytes.len() {
-            let b = bytes[end];
-            if b < 128 {
-                if (ascii >> b) & 1 == 0 {
-                    break;
-                }
-                if budget_left == 0 {
-                    self.steps = self.max_steps;
-                    return Err(BailReason::Budget);
-                }
-                budget_left -= 1;
-                end += 1;
-            } else {
-                self.steps = self.max_steps - budget_left;
-                let Some((c, after)) = self.next_char(end) else {
-                    break;
-                };
-                if !pred.matches(c) {
-                    break;
-                }
-                self.charge()?;
-                budget_left = self.max_steps.saturating_sub(self.steps);
-                end = after;
-            }
-        }
-        self.steps = self.max_steps - budget_left;
+        let mut end = pred.run_end(self.input, pos, &mut self.steps, &mut self.limit)?;
         // The longest run first, then one character less each time.
         while end > pos {
             self.try_choice()?;
@@ -262,7 +232,7 @@ impl Run<'_> {
                 while let Some((first, rest)) = items.split_first() {
                     match first {
                         Node::Char(pred) => {
-                            self.charge()?;
+                            self.charge(1)?;
                             match self.next_char(pos) {
                                 Some((c, after)) if pred.matches(c) => {
                                     pos = after;
@@ -273,11 +243,7 @@ impl Run<'_> {
                         }
                         Node::Lit(lit) => {
                             let n = lit.len();
-                            if self.steps.saturating_add(n) > self.max_steps {
-                                self.steps = self.max_steps;
-                                return Err(BailReason::Budget);
-                            }
-                            self.steps += n;
+                            self.charge(n)?;
                             if self
                                 .input
                                 .as_bytes()
@@ -291,28 +257,28 @@ impl Run<'_> {
                             }
                         }
                         Node::Begin => {
-                            self.charge()?;
+                            self.charge(1)?;
                             if pos != 0 {
                                 return Ok(None);
                             }
                             items = rest;
                         }
                         Node::End => {
-                            self.charge()?;
+                            self.charge(1)?;
                             if pos != self.input.len() {
                                 return Ok(None);
                             }
                             items = rest;
                         }
                         Node::Boundary => {
-                            self.charge()?;
+                            self.charge(1)?;
                             if !self.at_word_boundary(pos) {
                                 return Ok(None);
                             }
                             items = rest;
                         }
                         Node::Null => {
-                            self.charge()?;
+                            self.charge(1)?;
                             items = rest;
                         }
                         _ => {

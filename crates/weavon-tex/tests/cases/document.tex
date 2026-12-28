@@ -1,0 +1,17 @@
+\input fonts.inc
+\rm \mag=1200 \hsize=150pt \vsize=110pt \topskip=10pt \skip100=6pt \dimen100=40pt \count100=1000 \count0=1
+\output={\shipout\vbox{\hbox to\hsize{\it Page \number\count0\hfil\special{mark}}\vskip3pt \hrule \vskip4pt
+  \vbox to\vsize{\unvbox255 \ifvoid100\else\vskip\skip100 \hrule width 40pt \kern3pt \unvbox100 \fi}}\global\advance\count0 1 }
+\def\foot#1{\insert100{\seven \baselineskip=8pt \noindent #1\par}}
+\def\T{The quick brown fox jumps over the lazy dog and runs into the forest where nobody can find it. }
+\def\table{$$\vbox{\offinterlineskip \hrule
+  \halign{\vrule\strut\quad$##$\hfil&\vrule\quad\hfil##\quad\vrule\cr
+    a_1+b^2&office\cr \noalign{\hrule} \sqrt{x\over y}&difficult\cr \noalign{\hrule} \multispan2\vrule\strut\hfil one\hfil\vrule\cr}
+  \hrule}$$}
+\def\quad{\hskip10pt}
+\T\foot{A note with $x^2$.}\T
+$$\sum_{n=1}^{m} \frac{a_n}{b+\sqrt{c}} = \left(\int f\right)^2 \eqno(1)$$
+\T\table \T\par\penalty10000 \hbox to\hsize{a\leaders\hbox to 5pt{\hss.\hss}\hfil b}
+\hbox{\vrule height 8pt depth 2pt \kern3pt \it italic\/ \raise3pt\hbox{\five up}\lower2pt\hbox{\five down}}
+\T\T\foot{\T}\table
+\end

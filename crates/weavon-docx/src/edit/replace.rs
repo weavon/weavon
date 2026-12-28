@@ -8,9 +8,9 @@ use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::Sha256Digest;
 
 use super::attribution::Attribution;
-use super::error::{DocxEditError, StaleAddress};
+use super::error::{DocxEditError, EditResult, StaleAddress};
 use super::index::{FreshIds, Package, PackagePart, ParaIdMatch, PartKind, block_locator};
-use super::output::{Budget, Sink};
+use super::output::{Budget, Sink, concat_parts};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
 use super::runs::{Cuts, Markup, Runs, groups};
 
@@ -139,6 +139,15 @@ pub fn edit_docx_text(
     edit: &TextEdit,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
+    edit_docx_text_inner(bytes, source_id, edit, limits).map_err(|err| *err)
+}
+
+fn edit_docx_text_inner(
+    bytes: &[u8],
+    source_id: &str,
+    edit: &TextEdit,
+    limits: ArchiveLimits,
+) -> EditResult<DocxEditOutput> {
     check_texts(edit)?;
     let mut package = Package::open(bytes, source_id, limits)?;
     let actual = package.index.revision.digest;
@@ -181,38 +190,39 @@ pub fn edit_docx_text(
 pub(super) fn find_matches<'p, 'e>(
     package: &'p Package<'_>,
     edit: &'e TextEdit,
-) -> Result<MatchedParts<'p, 'e>, DocxEditError> {
+) -> EditResult<MatchedParts<'p, 'e>> {
     let mut found = Found::default();
     for target in resolve(package, &edit.target)? {
         find(package, target, edit, &mut found)?;
     }
     match found.count {
-        0 => Err(DocxEditError::NoMatch),
-        count if found.refused(edit) => Err(DocxEditError::ManyMatches {
+        0 => Err(Box::new(DocxEditError::NoMatch)),
+        count if found.refused(edit) => Err(Box::new(DocxEditError::ManyMatches {
             count,
             candidates: found.candidates,
-        }),
+        })),
         _ => Ok(found.parts),
     }
 }
 
-fn check_texts(edit: &TextEdit) -> Result<(), DocxEditError> {
+fn check_texts(edit: &TextEdit) -> EditResult<()> {
     if edit.old.is_empty() {
-        return Err(DocxEditError::Replace(ReplaceError::EmptyOld));
+        return Err(DocxEditError::replace_err(ReplaceError::EmptyOld));
     }
     check_new_text(&edit.new)
 }
 
 /// Refuses text that a `w:t` cannot hold, and a CR, which a `w:t` holds
 /// only as a reference.
-pub(super) fn check_new_text(text: &str) -> Result<(), DocxEditError> {
-    let invalid = first_invalid_xml_char(text)
-        .map(|(offset, _)| offset)
-        .into_iter()
-        .chain(text.find('\r'))
-        .min();
+pub(super) fn check_new_text(text: &str) -> EditResult<()> {
+    let mut invalid = first_invalid_xml_char(text).map(|(offset, _)| offset);
+    if let Some(cr) = text.find('\r') {
+        invalid = Some(invalid.map_or(cr, |at| at.min(cr)));
+    }
     match invalid {
-        Some(offset) => Err(DocxEditError::Replace(ReplaceError::InvalidChar { offset })),
+        Some(offset) => Err(DocxEditError::replace_err(ReplaceError::InvalidChar {
+            offset,
+        })),
         None => Ok(()),
     }
 }
@@ -251,7 +261,7 @@ fn target_loc(package: &Package<'_>, target: &EditTarget) -> Loc {
             block_locator(source_id, None, *block).map_or_else(|_| source(), Loc::Locator)
         }
         EditTarget::Part(path) => {
-            PlainPath::new(format!("{source_id}/{path}")).map_or_else(source, Loc::Path)
+            PlainPath::new(concat_parts(&[source_id, "/", path])).map_or_else(source, Loc::Path)
         }
         EditTarget::WholeDocument(_) | EditTarget::ParaId { .. } => source(),
     }
@@ -260,25 +270,29 @@ fn target_loc(package: &Package<'_>, target: &EditTarget) -> Loc {
 pub(super) fn resolve<'p>(
     package: &'p Package<'_>,
     target: &EditTarget,
-) -> Result<Vec<Target<'p>>, DocxEditError> {
+) -> EditResult<Vec<Target<'p>>> {
     let whole = |part: &'p PackagePart| Target {
         part,
         paragraphs: 0..package.paragraphs(part).len(),
     };
     match target {
-        EditTarget::WholeDocument(scope) => Ok(package
-            .parts
-            .iter()
-            .filter(|part| match scope {
-                EditScope::Body => part.kind == PartKind::Document,
-                EditScope::BodyHeadersFooters => matches!(
-                    part.kind,
-                    PartKind::Document | PartKind::Header | PartKind::Footer
-                ),
-                EditScope::AllParts => part.kind != PartKind::Other,
-            })
-            .map(whole)
-            .collect()),
+        EditTarget::WholeDocument(scope) => {
+            let mut out = Vec::new();
+            for part in &package.parts {
+                let keep = match scope {
+                    EditScope::Body => part.kind == PartKind::Document,
+                    EditScope::BodyHeadersFooters => matches!(
+                        part.kind,
+                        PartKind::Document | PartKind::Header | PartKind::Footer
+                    ),
+                    EditScope::AllParts => part.kind != PartKind::Other,
+                };
+                if keep {
+                    out.push(whole(part));
+                }
+            }
+            Ok(out)
+        }
         EditTarget::Part(path) => Ok(vec![whole(part(package, path)?)]),
         EditTarget::Block(block) => {
             let main = package.main_part()?;
@@ -340,14 +354,12 @@ pub(super) fn resolve<'p>(
     }
 }
 
-fn part<'p>(package: &'p Package<'_>, path: &str) -> Result<&'p PackagePart, DocxEditError> {
+fn part<'p>(package: &'p Package<'_>, path: &str) -> EditResult<&'p PackagePart> {
     package
         .parts
         .iter()
         .find(|part| part.path == path)
-        .ok_or_else(|| DocxEditError::MissingPart {
-            part: path.to_owned(),
-        })
+        .ok_or_else(|| DocxEditError::missing_part(path))
 }
 
 fn find<'p, 'e>(
@@ -355,7 +367,7 @@ fn find<'p, 'e>(
     target: Target<'p>,
     edit: &'e TextEdit,
     found: &mut Found<'p, 'e>,
-) -> Result<(), DocxEditError> {
+) -> EditResult<()> {
     let part = target.part;
     let paragraphs = package.paragraphs(part);
     let ranges: Vec<_> = paragraphs
@@ -400,7 +412,10 @@ fn find<'p, 'e>(
                     let cut = runs
                         .cut(own, start..start + matched.len(), &edit.new)
                         .ok_or_else(|| {
-                            DocxEditError::verify(Some(&part.path), "a match is not in one segment")
+                            DocxEditError::verify_box(
+                                Some(&part.path),
+                                "a match is not in one segment",
+                            )
                         })?;
                     cuts.push(cut);
                 }
@@ -432,7 +447,7 @@ pub(super) fn write_part<'p>(
     markup: Option<Markup<'_>>,
     ids: &mut FreshIds,
     budget: &mut Budget,
-) -> Result<PartEdit<'p>, DocxEditError> {
+) -> EditResult<PartEdit<'p>> {
     let base = package.paragraphs(part);
     let mut origins: Vec<Origin> = base
         .iter()

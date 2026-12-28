@@ -2,6 +2,7 @@
 //! replaces them in place. One canvas holds the drawing of the program on
 //! standard error.
 
+use crate::lists::CollectVec as _;
 use std::io::{self, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -86,7 +87,7 @@ impl Canvas {
             out.push_str("\x1b[K");
         }
         out.push_str("\x1b[J");
-        self.widths = rows.iter().map(|row| visible_columns(row)).collect();
+        self.widths = rows.iter().map(|row| visible_columns(row)).collect_vec();
     }
 
     /// Removes the last frame and leaves the cursor where it started.

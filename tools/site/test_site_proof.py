@@ -83,7 +83,8 @@ class PublishedPageTest(unittest.TestCase):
             self.assertIn(path, command)
 
     def test_the_test_suite_row_shows_the_unsupported_tests(self) -> None:
-        self.assertIn('data-receipt="spec/pandoc-testsuite.json" data-pointer="/totals/unsupported">1,939</a> unsupported', PAGE)
+        unsupported = json.loads((ROOT / "spec/pandoc-testsuite.json").read_text(encoding="utf-8"))["totals"]["unsupported"]
+        self.assertIn(f'data-receipt="spec/pandoc-testsuite.json" data-pointer="/totals/unsupported">{unsupported:,}</a> unsupported', PAGE)
 
 
 class PlantedFaultTest(unittest.TestCase):

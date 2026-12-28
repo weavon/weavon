@@ -1,0 +1,22 @@
+% mathrsfs.sty: the script alphabet \mathscr, for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The command follows the public documentation of the rsfs fonts. The file has
+% no text of the package mathrsfs or of its font definition file.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{mathrsfs}[2026/12/22 Weavon replacement for mathrsfs]
+
+\DeclareMathAlphabet\mathscr{U}{rsfs}{m}{n}
+\DeclareFontFamily{U}{rsfs}{\skewchar\font=127 }
+
+\def\weavon@declare#1{%
+  \DeclareFontShape{U}{rsfs}{m}{n}{%
+    <5><6>#15<7>#17<8><9><10><10.95><12><14.4><17.28><20.74><24.88>#110}{}}
+% The script letters of the Euler fonts replace the rsfs fonts when the
+% installation does not have them.
+\IfFileExists{rsfs10.tfm}{\weavon@declare{rsfs}}{\weavon@declare{eusm}}
+
+\endinput

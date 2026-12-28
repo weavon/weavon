@@ -13,9 +13,11 @@ import json
 import os
 import platform
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 
+from ._diagnostics import _Diagnostic, _diagnostic, _ProgressCallback, _text
 from ._errors import (
     WeavonCancelledError,
     WeavonConvertError,
@@ -26,6 +28,7 @@ from ._errors import (
     WeavonTimeoutError,
     WeavonUtf8Error,
 )
+from ._host import _DATA, _PROGRESS, HostCalls
 from .ast import Document
 
 __all__ = [
@@ -86,11 +89,34 @@ class CompatMode(enum.IntEnum):
     NATIVE = 0
     """The Weavon behaviour, with the native extensions and steps."""
     PANDOC_3_14 = 1
-    """Output that is byte-identical to Pandoc 3.14."""
+    """Output that is byte-identical to Pandoc 3.15. ``PANDOC`` is the same mode."""
     PANDOC = 1
-    """Alias for the default Pandoc compatibility mode (Pandoc 3.14)."""
+    """The Pandoc compatibility mode, without a version in the name."""
+    PANDOC_3_15 = 1
+    """Alias for ``PANDOC``."""
     PANDOC_3_13 = 1
-    """Backward-compatible alias for ``PANDOC_3_14``."""
+    """Backward-compatible alias for ``PANDOC``."""
+
+
+_OLD_PANDOC_ALIASES = ("pandoc-3.14", "pandoc-3.13")
+
+
+def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatMode:
+    if compat is None:
+        return CompatMode(mode)
+    if isinstance(compat, int) and not isinstance(compat, bool):
+        if compat in (0, 1):
+            return CompatMode(compat)
+        raise WeavonInvalidArgError(f"unknown mode {compat}. The modes are 0 (native) and 1 (Pandoc 3.15).", 1)
+    if compat == "native":
+        return CompatMode.NATIVE
+    if compat in ("pandoc", "pandoc-3.15", *_OLD_PANDOC_ALIASES):
+        return CompatMode.PANDOC
+    raise WeavonInvalidArgError('compat must be "native", "pandoc", or "pandoc-3.15".', 1)
+
+
+def mode_name(mode: CompatMode) -> str:
+    return "native" if mode == CompatMode.NATIVE else "pandoc-3.15"
 
 
 class _ConvertOptions(ctypes.Structure):
@@ -128,12 +154,15 @@ class _CtypesCancelToken:
         self._lock = threading.Lock()
         self._cancelled = False
         self._handles: Dict[int, tuple] = {}
+        self._call_handles: Dict[int, ctypes.CDLL] = {}
 
     def cancel(self) -> None:
         """Signals cancellation across every in-flight conversion sharing this token."""
         with self._lock:
             self._cancelled = True
             for lib, ptr in self._handles.values():
+                lib.weavon_cancel_token_cancel(ptr)
+            for ptr, lib in self._call_handles.items():
                 lib.weavon_cancel_token_cancel(ptr)
 
     def is_cancelled(self) -> bool:
@@ -156,6 +185,23 @@ class _CtypesCancelToken:
                 lib.weavon_cancel_token_cancel(ptr)
             self._handles[key] = (lib, ptr)
             return ptr
+
+    @contextmanager
+    def _call_handle(self, lib: ctypes.CDLL) -> Iterator[int]:
+        """Gives a C token for one call. ``cancel()`` cancels the C token too.
+        A failed ``progress`` callback cancels only the C token, so the caller
+        can use this token again."""
+        ptr = lib.weavon_cancel_token_new()
+        with self._lock:
+            if self._cancelled:
+                lib.weavon_cancel_token_cancel(ptr)
+            self._call_handles[ptr] = lib
+        try:
+            yield ptr
+        finally:
+            with self._lock:
+                del self._call_handles[ptr]
+            lib.weavon_cancel_token_free(ptr)
 
     def __copy__(self) -> "_CtypesCancelToken":
         raise TypeError("_CtypesCancelToken cannot be copied.")
@@ -301,6 +347,19 @@ def _bind(lib: ctypes.CDLL) -> None:
     if hasattr(lib, "weavon_convert_with_reference_doc"):
         lib.weavon_convert_with_reference_doc.argtypes = [buf, size, text, text, ctypes.POINTER(_ConvertOptions), buf, size]
         lib.weavon_convert_with_reference_doc.restype = _Result
+    if hasattr(lib, "weavon_convert_with_diagnostics"):
+        handle = ctypes.c_void_p
+        lib.weavon_convert_with_diagnostics.argtypes = [
+            buf, size, text, text, ctypes.POINTER(_ConvertOptions), buf, size,
+            _ProgressCallback, ctypes.c_void_p, ctypes.POINTER(handle),
+        ]
+        lib.weavon_convert_with_diagnostics.restype = _Result
+        lib.weavon_diagnostics_count.argtypes = [handle]
+        lib.weavon_diagnostics_count.restype = size
+        lib.weavon_diagnostics_get.argtypes = [handle, size]
+        lib.weavon_diagnostics_get.restype = ctypes.POINTER(_Diagnostic)
+        lib.weavon_diagnostics_free.argtypes = [handle]
+        lib.weavon_diagnostics_free.restype = None
     lib.weavon_result_free.argtypes = [ctypes.POINTER(_Result)]
     lib.weavon_result_free.restype = None
 
@@ -421,10 +480,10 @@ class WeavonClient:
         get_handle = getattr(cancel_token, "_c_handle", None)
         return get_handle(self._lib) if callable(get_handle) else None
 
-    def _require(self, symbol: str, what: str) -> None:
+    def _require(self, symbol: str, what: str, version: str = "0.3.2") -> None:
         if not hasattr(self._lib, symbol):
             raise WeavonInvalidArgError(
-                f"libweavon_c 0.3.2 or newer is necessary for {what} ({symbol}).",
+                f"libweavon_c {version} or newer is necessary for {what} ({symbol}).",
                 _ERR_INVALID_ARG,
             )
 
@@ -453,7 +512,7 @@ class WeavonClient:
         return self._call(symbol, data, len(data), *args, ctypes.byref(options))
 
     def version(self) -> str:
-        """Returns the Weavon version, for example ``"0.3.2"``."""
+        """Returns the Weavon version, for example ``"0.3.3"``."""
         return self._lib.weavon_version().decode("utf-8")
 
     def input_formats(self, mode: CompatMode = CompatMode.NATIVE) -> List[str]:
@@ -492,14 +551,23 @@ class WeavonClient:
         timeout_ms: int = 0,
         cancel_token: Any = None,
         reference_doc: Optional[bytes] = None,
+        progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> bytes:
         """Converts a document and returns the output bytes.
 
         With no ``from_format``, native mode sniffs the input and compat mode
         uses ``markdown``. ``main_content``, ``clean`` and ``base_url`` have
         an effect only in native mode. Pass DOCX, ODT, or PPTX style data
-        as bytes in ``reference_doc``.
+        as bytes in ``reference_doc``. ``progress`` gets a dict with
+        ``stage`` at the start of each stage.
         """
+        if progress is not None:
+            return self.convert_with_diagnostics(
+                source, to_format, from_format,
+                mode=mode, main_content=main_content, clean=clean, base_url=base_url,
+                standalone=standalone, math=math, toc=toc, timeout_ms=timeout_ms,
+                cancel_token=cancel_token, reference_doc=reference_doc, progress=progress,
+            )["output"]
         data = _source_bytes(source)
         to_c = _c_string(to_format, "to_format")
         if to_c is None:
@@ -547,6 +615,81 @@ class WeavonClient:
             )
         return self._call("weavon_convert", data, len(data), from_c, to_c, mode_value)
 
+    def convert_with_diagnostics(
+        self,
+        source: Source,
+        to_format: str,
+        from_format: Optional[str] = None,
+        *,
+        mode: CompatMode = CompatMode.NATIVE,
+        main_content: bool = False,
+        clean: bool = False,
+        base_url: Optional[str] = None,
+        standalone: bool = False,
+        math: Optional[str] = None,
+        toc: bool = False,
+        timeout_ms: int = 0,
+        cancel_token: Any = None,
+        reference_doc: Optional[bytes] = None,
+        progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
+        """Converts a document and returns the ``output`` bytes and the ``diagnostics``.
+
+        Each diagnostic is a dict with ``code``, ``severity``, ``message``,
+        ``location``, ``secondary``, ``help`` and ``suggestion``, as in
+        ``lint``. ``progress`` runs on the thread of the caller. An ``Exception``
+        in ``progress`` stops the conversion and raises ``WeavonConvertError``.
+        ``KeyboardInterrupt`` and ``SystemExit`` reach the caller unchanged.
+        """
+        self._require("weavon_convert_with_diagnostics", "progress and diagnostics", "0.3.3")
+        data = _source_bytes(source)
+        to_c = _c_string(to_format, "to_format")
+        if to_c is None:
+            raise WeavonInvalidArgError("to_format must not be None.", _ERR_INVALID_ARG)
+        from_c = _c_string(from_format, "from_format")
+        reference = None if reference_doc is None else _source_bytes(reference_doc, "reference_doc")
+        options = _ConvertOptions(
+            struct_size=ctypes.sizeof(_ConvertOptions),
+            mode=int(mode),
+            main_content=int(bool(main_content)),
+            clean=int(bool(clean)),
+            base_url=_c_string(base_url, "base_url"),
+            timeout_ms=_timeout_ms(timeout_ms),
+            standalone=int(bool(standalone)),
+            math_method=_c_string(math, "math"),
+            table_of_contents=int(bool(toc)),
+        )
+        host = HostCalls(progress=progress)
+        if cancel_token is not None and cancel_token.is_cancelled():
+            raise WeavonCancelledError("The conversion was cancelled.", _ERR_CANCELLED)
+        token = getattr(cancel_token, "_ctypes", cancel_token)
+        if not isinstance(token, _CtypesCancelToken):
+            token = _CtypesCancelToken()
+        diagnostics = ctypes.c_void_p()
+        with host.errors(), token._call_handle(self._lib) as stop:
+            options.cancel_token = stop
+
+            def on_progress(event: Any, _user_data: Any) -> None:
+                if self._lib.weavon_cancel_token_is_cancelled(stop):
+                    return
+                payload = json.dumps({"stage": _text(event[0].stage), "message": _text(event[0].message)})
+                status, _, _ = host.ask(_PROGRESS, 0, payload)
+                if status != _DATA:
+                    self._lib.weavon_cancel_token_cancel(stop)
+
+            callback = _ProgressCallback() if progress is None else _ProgressCallback(on_progress)
+            try:
+                output = self._call(
+                    "weavon_convert_with_diagnostics",
+                    data, len(data), from_c, to_c, ctypes.byref(options),
+                    reference, len(reference or b""), callback, None, ctypes.byref(diagnostics),
+                )
+                count = self._lib.weavon_diagnostics_count(diagnostics)
+                items = [self._lib.weavon_diagnostics_get(diagnostics, index)[0] for index in range(count)]
+                return {"output": output, "diagnostics": [_diagnostic(item) for item in items]}
+            finally:
+                self._lib.weavon_diagnostics_free(diagnostics)
+
     def convert(
         self,
         source: Source,
@@ -562,6 +705,7 @@ class WeavonClient:
         toc: bool = False,
         timeout_ms: int = 0,
         cancel_token: Any = None,
+        progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> str:
         """Converts a document and returns the output text.
 
@@ -571,7 +715,7 @@ class WeavonClient:
             source, to_format, from_format,
             mode=mode, main_content=main_content, clean=clean, base_url=base_url,
             standalone=standalone, math=math, toc=toc, timeout_ms=timeout_ms,
-            cancel_token=cancel_token,
+            cancel_token=cancel_token, progress=progress,
         )
         return _decode_text(data, to_format)
 
@@ -773,12 +917,13 @@ class WeavonClient:
         base_url: Optional[str] = None,
         standalone: bool = False,
         cancel_token: Any = None,
+        progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Document:
         """Reads a document into a typed ``Document`` in the process."""
         raw = self.convert_bytes(
             source, "json", from_format,
             mode=mode, main_content=main_content, clean=clean, base_url=base_url,
-            standalone=standalone, cancel_token=cancel_token,
+            standalone=standalone, cancel_token=cancel_token, progress=progress,
         )
         return Document.from_json(raw)
 
@@ -792,6 +937,7 @@ class WeavonClient:
         math: Optional[str] = None,
         toc: bool = False,
         cancel_token: Any = None,
+        progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> bytes:
         """Writes a ``Document`` in a format and returns the output bytes."""
         if not isinstance(doc, Document):
@@ -801,7 +947,7 @@ class WeavonClient:
         return self.convert_bytes(
             doc.to_json(), to_format, "json",
             mode=mode, standalone=standalone, math=math, toc=toc,
-            cancel_token=cancel_token,
+            cancel_token=cancel_token, progress=progress,
         )
 
     def render(
@@ -814,6 +960,7 @@ class WeavonClient:
         math: Optional[str] = None,
         toc: bool = False,
         cancel_token: Any = None,
+        progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> str:
         """Writes a ``Document`` in a format and returns the output text.
 
@@ -822,7 +969,7 @@ class WeavonClient:
         return _decode_text(
             self.render_bytes(
                 doc, to_format, mode=mode, standalone=standalone, math=math, toc=toc,
-                cancel_token=cancel_token,
+                cancel_token=cancel_token, progress=progress,
             ),
             to_format,
             "render_bytes",

@@ -2,11 +2,9 @@ use std::fmt::Write as _;
 
 use crate::edit::markup;
 use crate::edit::tree::{Tree, Vocab};
-use crate::edit::types::{EditResult, invalid_value};
-
-const MAIN: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
-const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+use crate::edit::types::EditResult;
+use crate::gather::Gather as _;
+use crate::package::{A, P, R};
 
 const TITLES: &[&str] = &["title", "ctrTitle"];
 /// A placeholder with no type has the type `obj`.
@@ -33,7 +31,7 @@ struct TextBox<'a> {
 }
 
 pub(super) fn slide_xml(
-    layout: &Tree<'_>,
+    layout: &Tree,
     (cx, cy): (u64, u64),
     title: &str,
     body: &[String],
@@ -41,7 +39,7 @@ pub(super) fn slide_xml(
     for text in std::iter::once(title).chain(body.iter().map(String::as_str)) {
         markup::check_text(text)?;
         if text.contains('\r') {
-            return Err(invalid_value("The text has a carriage return"));
+            return Err(edit_err!(InvalidValue, "The text has a carriage return"));
         }
     }
     let mut shapes = vec![TextShape {
@@ -73,20 +71,25 @@ pub(super) fn slide_xml(
                 }),
                 Frame::Placeholder,
             ),
-            paragraphs: body.iter().map(String::as_str).collect(),
+            paragraphs: body.iter().map(String::as_str).gather(),
         });
     }
-    let mut out = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="{DRAWING}" xmlns:r="{RELATIONSHIPS}" xmlns:p="{MAIN}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#
+    let mut out = filled!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="{}" xmlns:r="{}" xmlns:p="{}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+        A,
+        R,
+        P
     );
     for text_shape in &shapes {
         shape(&mut out, text_shape);
     }
-    out.push_str("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>");
+    out.push_str(xml!(
+        "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+    ));
     Ok(out)
 }
 
-fn placeholder(layout: &Tree<'_>, kinds: &[&str]) -> Option<String> {
+fn placeholder(layout: &Tree, kinds: &[&str]) -> Option<String> {
     layout
         .find(Vocab::Presentation, "ph")
         .filter(|&ph| {
@@ -109,12 +112,18 @@ fn placeholder(layout: &Tree<'_>, kinds: &[&str]) -> Option<String> {
 
 fn shape(out: &mut String, text_shape: &TextShape<'_>) {
     let TextShape { id, name, .. } = text_shape;
-    let _ = write!(out, r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/>"#);
+    fill!(
+        out,
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" name="{}"/>"#,
+        id,
+        name
+    );
     let props = match &text_shape.frame {
         Frame::Placeholder(ph) => {
-            let _ = write!(
+            fill!(
                 out,
-                r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/>"#
+                r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>{}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/>"#,
+                ph
             );
             ""
         }
@@ -125,9 +134,13 @@ fn shape(out: &mut String, text_shape: &TextShape<'_>) {
             height,
             run_props,
         }) => {
-            let _ = write!(
+            fill!(
                 out,
-                r#"<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr>"#
+                r#"<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr>"#,
+                x,
+                y,
+                width,
+                height
             );
             run_props
         }
@@ -140,10 +153,10 @@ fn shape(out: &mut String, text_shape: &TextShape<'_>) {
                 out.push_str("<a:br/>");
             }
             if !line.is_empty() {
-                let _ = write!(out, "<a:r>{props}<a:t>{}</a:t></a:r>", markup::text(line));
+                fill!(out, "<a:r>{}<a:t>{}</a:t></a:r>", props, markup::text(line));
             }
         }
         out.push_str("</a:p>");
     }
-    out.push_str("</p:txBody></p:sp>");
+    out.push_str(xml!("</p:txBody></p:sp>"));
 }

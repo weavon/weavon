@@ -31,7 +31,7 @@ impl PdfPages<'_> {
             return Ok(None);
         }
         if pixels > (max_bytes / 4) as u64 {
-            return Err(pdf_err("The page images exceed the size limit.".to_owned()));
+            return Err(pdf_err(say!("The page images exceed the size limit.")));
         }
         let Object::Stream(stream) = self.document.get(id)? else {
             return Ok(None);

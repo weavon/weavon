@@ -1,0 +1,7 @@
+[{"id":"m1","type":"book","language":"zh-CN","title":"中国古代桥梁","author":[{"family":"茅","given":"以升"}],"edition":"2","publisher":"科学出版社","publisher-place":"北京","issued":{"date-parts":[[1986]]},"page":"12-15"},
+{"id":"j1","type":"article-journal","language":"zh-CN","title":"城市水系的变化","author":[{"family":"李","given":"明"},{"family":"王","given":"芳"},{"family":"张","given":"伟"},{"family":"赵","given":"静"}],"container-title":"地理研究","issued":{"date-parts":[[2010,4]]},"volume":"29","issue":"4","page":"601-610","DOI":"10.1234/abc"},
+{"id":"j2","type":"article-journal","language":"en-US","title":"River patterns in delta cities","author":[{"family":"Reed","given":"Alex B."},{"family":"von Berg","given":"Marie-Luise"},{"family":"Diaz","given":"Jose"},{"family":"Kim","given":"Ana"}],"container-title":"Journal of Maps","issued":{"date-parts":[[2015]]},"volume":"8","issue":"2","page":"33-40"},
+{"id":"w1","type":"webpage","title":"图书馆的开放时间","issued":{"date-parts":[[2020,3,5]]},"accessed":{"date-parts":[[2021,11,9]]},"URL":"https://example.org/hours"},
+{"id":"n1","type":"article-newspaper","title":"新桥通车","author":[{"literal":"本报记者"}],"container-title":"晨报","issued":{"date-parts":[[2001,1,2]]},"page":"3"},
+{"id":"t1","type":"thesis","title":"湿地的模型","author":[{"family":"周","given":"平"}],"publisher":"某大学","publisher-place":"上海","translator":[{"family":"陈","given":"红"}]},
+{"id":"c1","type":"paper-conference","title":"Lamp networks","editor":[{"family":"Moss","given":"Kay"}],"publisher":"Lamp Press","issued":{"literal":"2012_2013"},"edition":"rev. ed."}]

@@ -1,3 +1,4 @@
+use super::super::DEFLATED;
 use super::*;
 
 const TIME: Option<i64> = Some(1_700_000_000);
@@ -427,5 +428,90 @@ fn an_entry_with_no_exact_name_is_kept_and_has_no_part() {
         let output = package.write().unwrap();
         assert_eq!(&output.bytes, source);
         assert_eq!(output.kept_count, 1);
+    }
+}
+
+fn package_with_a_zip64_locator_in_a_comment() -> Vec<u8> {
+    use super::super::{CENTRAL_LEN, EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_LOCATOR_SIG, put32, put64};
+    const CENTRAL_COMMENT_LEN: usize = 32;
+    const END_DIRECTORY_SIZE: usize = 12;
+    let mut end_record = Vec::new();
+    put32(&mut end_record, ZIP64_EOCD_SIG);
+    end_record.extend_from_slice(&[0; 20]);
+    for value in [5, 5, 0, 0] {
+        put64(&mut end_record, value);
+    }
+    let mut writer = ArchiveWriter::new();
+    writer.write_stored("a", &end_record).unwrap();
+    let end_record_at = writer.written_len() - (CENTRAL_LEN + 1) - end_record.len();
+    writer.write_stored("separator", b"").unwrap();
+    let mut bytes = writer.finish().unwrap();
+
+    let mut locator = Vec::new();
+    put32(&mut locator, ZIP64_LOCATOR_SIG);
+    put32(&mut locator, 0);
+    put64(&mut locator, end_record_at as u64);
+    put32(&mut locator, 1);
+    let end = bytes.len() - EOCD_LEN;
+    let central = end - (CENTRAL_LEN + "separator".len()) - (CENTRAL_LEN + 1);
+    bytes[central + CENTRAL_COMMENT_LEN] = locator.len() as u8;
+    bytes[end + END_DIRECTORY_SIZE] += locator.len() as u8;
+    let comment = central + CENTRAL_LEN + 1;
+    bytes.splice(comment..comment, locator);
+    bytes
+}
+
+#[test]
+fn a_zip64_locator_in_the_last_comment_does_not_describe_the_copy() {
+    let source = package_with_a_zip64_locator_in_a_comment();
+    let mut package = overlay(&source);
+    package.remove("separator").unwrap();
+    let output = package.write().unwrap();
+    assert_eq!(open(&output.bytes).entry_names(), ["a"]);
+    assert_eq!(records(&output.bytes)[0], records(&source)[0]);
+}
+
+#[test]
+fn a_new_part_above_the_ratio_limit_is_stored() {
+    const FOUR_MIB: usize = 4 << 20;
+    let source = package();
+    let zeros = vec![0; FOUR_MIB];
+    let text = b"<w:p/>".repeat(FOUR_MIB / 6);
+    let mut package = overlay(&source);
+    package.replace(DOCUMENT, zeros.clone()).unwrap();
+    package.add("zeros.bin", zeros.clone()).unwrap();
+    package.add("small.bin", vec![0; 1 << 20]).unwrap();
+    let output = package.write().unwrap();
+    let mut written = open(&output.bytes);
+    for (name, bytes, method) in [
+        (DOCUMENT, &zeros[..], STORED),
+        ("zeros.bin", &zeros, STORED),
+        ("small.bin", &zeros[..1 << 20], DEFLATED),
+    ] {
+        assert_eq!(
+            written.read(name).unwrap().as_deref(),
+            Some(bytes),
+            "{name}"
+        );
+        let idx = written.position(name).unwrap();
+        assert_eq!(written.raw_entry(idx).unwrap().method(), method, "{name}");
+    }
+
+    let ratio_limits = [
+        (None, DEFLATED),
+        (Some(2_000), DEFLATED),
+        (Some(10), STORED),
+    ];
+    for (max_ratio, method) in ratio_limits {
+        let limits = ArchiveLimits {
+            max_ratio,
+            ..ArchiveLimits::default()
+        };
+        let mut package = limited(&source, limits);
+        package.replace(DOCUMENT, text.clone()).unwrap();
+        let output = package.write().unwrap();
+        let mut written = Archive::open(&output.bytes, limits).unwrap();
+        assert_eq!(written.read(DOCUMENT).unwrap().as_ref(), Some(&text));
+        assert_eq!(written.raw_entry(3).unwrap().method(), method);
     }
 }

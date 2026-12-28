@@ -37,10 +37,15 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 CRATE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WT = os.path.dirname(os.path.dirname(CRATE))
 ORACLE = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(ORACLE)
 BASE = os.path.join(os.environ["TMPDIR"], "cli-s4b", "yaml")
 OUT = os.path.join(CRATE, "tests", "data", "yaml-texts.json")
 DOC = '{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}'
@@ -127,18 +132,19 @@ def run(index, kind, name, files, env):
     os.makedirs(root)
     try:
         for path, content in files.items():
-            full = os.path.join(root, path)
+            full = os.path.join(root, path.replace("{root}", root.lstrip("/")))
             os.makedirs(os.path.dirname(full), exist_ok=True)
             if os.path.basename(path) != "keep":
                 with open(full, "wb") as handle:
                     handle.write(content)
         flag = "--defaults=" if kind == "defaults" else "--metadata-file="
         args = ["-f", "json", flag + name, "-t", "native", "-s", "-o", "-"]
+        command = [ORACLE] + [arg.replace("{root}", root) for arg in args]
         environment = {"PATH": os.environ["PATH"], "HOME": home, "XDG_DATA_HOME": os.path.join(home, "share"),
                        "GHCRTS": os.environ.get("GHCRTS", "-M3g")}
         environment.update({k: v.replace("{root}", root) for k, v in env.items()})
         try:
-            done = subprocess.run([ORACLE] + args, cwd=root, env=environment, input=DOC.encode(),
+            done = subprocess.run(command, cwd=root, env=environment, input=DOC.encode(),
                                   capture_output=True, timeout=LIMIT_SECONDS)
         except subprocess.TimeoutExpired:
             return None

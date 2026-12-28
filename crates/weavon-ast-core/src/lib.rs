@@ -1,5 +1,9 @@
 //! Hot Pandoc AST types, traversal, Unicode categories, and fast JSON codec
 //! compiled at `opt-level = "s"` for `weavon-ast`.
+//!
+//! The document types are part of the stable Rust API. Weavon reserves
+//! `case_fold`, `keyword`, `pairs`, `slicing` and `_anchor_shared_generics`
+//! for use between its crates. They can change in a patch release.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
@@ -7,9 +11,17 @@
 #[doc(hidden)]
 pub mod case_fold;
 pub mod json;
+#[doc(hidden)]
+pub mod keyword;
+pub mod ordered_map;
+#[doc(hidden)]
+pub mod pairs;
+#[doc(hidden)]
+pub mod slicing;
 mod types;
 pub mod ucd;
 
+pub use ordered_map::OrderedMap;
 pub use types::*;
 
 /// Anchors shared `std` / `hashbrown` / `compact_str` / AST monomorphizations
@@ -20,6 +32,7 @@ pub use types::*;
 #[doc(hidden)]
 #[inline(never)]
 pub fn _anchor_shared_generics(s: &str, needle: &str, ch: char) -> usize {
+    use slicing::SliceExt as _;
     use std::collections::HashMap;
     let mut map: HashMap<Text, usize> = HashMap::new();
     let mut str_map: HashMap<&str, usize> = HashMap::new();
@@ -65,7 +78,11 @@ pub fn _anchor_shared_generics(s: &str, needle: &str, ch: char) -> usize {
         .trim_start_matches([' ', '\t', '\n', '\r'])
         .trim_end_matches(char::is_whitespace)
         .trim_end_matches(ch);
-    acc = acc.wrapping_add(trimmed.len());
+    acc = acc
+        .wrapping_add(trimmed.len())
+        .wrapping_add(s.at(acc..).len())
+        .wrapping_add(s.at(..acc).len())
+        .wrapping_add(s.at(acc..s.len()).len());
     for part in s.split(ch) {
         acc = acc.wrapping_add(part.len());
     }

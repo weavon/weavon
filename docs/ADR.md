@@ -40,17 +40,21 @@ They were written afterwards from the merge records of that time (now in the Git
   untrusted input, and a check that the WebAssembly build still works.
   Pandoc itself and `texmath` stay excluded (GPL).
 
-## ADR 2: The document model follows `pandoc-types` 1.23.1.2
+## ADR 2: The document model follows `pandoc-types` 1.24
 
 - **Context.** Filters and the JSON format need the same tree as Pandoc.
-- **Decision.** `weavon-ast` defines the types of `pandoc-types` 1.23.1.2
+- **Decision.** `weavon-ast` defines the types of `pandoc-types` 1.24
   with the same names and the same JSON form. The code is new Rust code.
 - **Why.** The JSON form is a documented interface, and byte-identical JSON
   needs the same type shapes. No Rust crate gives this exact model and JSON
   text.
 - **Licence.** BSD-3-Clause; `third_party/licences/`.
 - **Consequences.** A new Pandoc version can change the model version
-  (`[1,23,1,2]`).
+  (`[1,24]`). The JSON reader also accepts each version 1.23.
+- **Metadata order.** A metadata map keeps the order of its keys, as in
+  Pandoc 3.15. `Meta`, `MetaValue::MetaMap` and the template `Context` hold an
+  `OrderedMap`. The earlier `BTreeMap` lost that order, so no writer could give
+  it back.
 
 ## ADR 3: The layout engine is a port of `doclayout` 0.6
 
@@ -116,6 +120,8 @@ They were written afterwards from the merge records of that time (now in the Git
   version of the NFC tables that it applies after the mapping.
   `weavon-pdf` holds the compatibility decompositions of 18.0.0 for the
   NFKC of PDF passwords, for the same reason.
+  `weavon-font` holds the grapheme cluster break classes of 16.0.0 and the
+  NFC tables of the Basic Multilingual Plane for the text of PDF files.
 - **Why.** The oracle uses different Unicode versions for different rules
   (15.1 for letter classes, 18.0 for normalization). A Rust crate has one
   Unicode version, so its results differ for new characters.
@@ -239,7 +245,7 @@ This entry records the previous parser.
   oracle expands the entities of an internal DTD subset in text and in
   attribute values; a replacement text with `<emphasis>em</emphasis>` gives
   `Emph [ Str "em" ]`. It knows `&eacute;` without a DTD. It does not load
-  a `SYSTEM` entity (`Unresolved entity &x;`, exit code 44).
+  a `SYSTEM` entity (`reference to external entity 'x' (external entities are not loaded)`, exit code 44).
 - **Decision.** Use `quick-xml` 0.42.0, pinned as `=0.42.0`, with
   `default-features = false`. The reader applies these rules:
   1. It decodes the input to UTF-8 before the XML reader.
@@ -632,7 +638,7 @@ replaced `quick-xml` (matching ADR 10).
   only as an `unsafe` function. The C
   function `clock` of Windows gives the time since the start of the
   process, not the processor time, so it is not a fallback. Other systems
-  return `Unsupported`. Pandoc 3.14 permits each of
+  return `Unsupported`. Pandoc 3.15 permits each of
   these Lua functions under `--sandbox` (probed); a refusal in Weavon is a
   difference that needs a decision for the command-line program.
 
@@ -712,12 +718,11 @@ replaced `quick-xml` (matching ADR 10).
   of `Collation.hs`, `Collator.hs`, `Normalize.hs` and `Trie.hs`.
   `crates/weavon-citeproc/tools/collation_tables.py` writes `src/collate/ducet.bin` from
   `allkeys.txt` and `UnicodeData.txt` 13.0.0 of unicode.org (SHA-256 pinned
-  in the tool). Spanish (`es`), Swedish (`sv`), Danish (`da`), Norwegian Bokmål
-  (`nb`), and Norwegian Nynorsk (`nn`) tailorings are implemented (verified by
-  `spanish_sorts_enye_after_n` and `nordic_sorts_match_pandoc_bibliographies`
-  in `crates/weavon-citeproc/src/collate/mod.rs`). Weavon uses root order for
-  the remaining language-specific tailorings and excludes CJK tailoring data.
-  See I-CITE-17 in `docs/ISSUES.md`.
+  in the tool). `crates/weavon-citeproc/tools/collation_tailorings.py` writes
+  the tailorings of 70 languages from `common/collation` of CLDR 38.1 and from
+  the differences in `crates/weavon-citeproc/tools/collation_rules.txt`, which
+  black-box probes gave. The Chinese orders are large, so they need the Cargo
+  feature `cjk-collations`. See I-CITE-17 in `docs/ISSUES.md`.
   The program takes the decompositions and the combining classes from the NFC
   tables of `weavon-core`, without the characters that Unicode added after
   13.0.0. A test compares each code point with `ducet.bin`.
@@ -728,10 +733,10 @@ replaced `quick-xml` (matching ADR 10).
 - **Licence.** BSD-2-Clause for the code (`third_party/licences/unicode-collation.txt`)
   and the Unicode License for the data (`third_party/licences/Unicode.txt`),
   both in `THIRD_PARTY_NOTICES.md` and `crates/weavon-citeproc/NOTICE.md`.
-- **Consequences.** The sort order equals the oracle for each language
-  without a tailoring. A later unit can build tailorings from CLDR
-  `common/collation/*.xml` (Unicode License) and test each against the
-  oracle.
+- **Consequences.** `crates/weavon-citeproc/tests/fixtures/collation-orders.tsv`
+  records the order of the oracle for each tailoring.
+  `crates/weavon-citeproc/tools/collation_orders.py` writes it again after a
+  change of the oracle version.
 
 ## ADR 22: Use W3C entity mappings for DocBook
 
@@ -782,10 +787,11 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   rules and for the permissively licensed definitions in the crate.
 - **Licence.** `MIT OR Apache-2.0` for the original Rust definitions.
 - **Consequences.** Check token output against the oracle. The crate has
-  132 original Rust definitions embedded in `clean-syntaxes.zlib`. With the
-  62 KDE language definitions (plus the shared Alerts helper), all 194 of 194
-  Pandoc 3.14 built-in languages highlight, the registry has 0 unresolved
-  embedded targets, and the replay has 0 differences across 13,986 cases. The
+  132 original Rust definitions embedded in the program. `build.rs` packs
+  all definitions in groups, with zlib for the common languages and LZMA for
+  the others. The Rust definitions, the 62 KDE definitions, and Alerts
+  cover all 195 built-in languages of Pandoc 3.15. The registry has no
+  unresolved embedded targets. The replay has no differences in 13,986 cases. The
   local licence scan found zero reportable matches in the original definition
   files against the six available index parts. A separate check against KDE
   copyleft definitions requires an index of those files.
@@ -819,7 +825,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Decision.** Embed the
   [Weavon Author-Date style and locale tables](../crates/weavon-data/data/csl/)
   in `weavon-data`. The tables cover 60 tags, with full citation data
-  for seven locales and page labels for all 60. Use the CSL 1.0.2
+  for seven locales and page labels for all 60. The Cargo feature
+  `full-csl-locales` adds the citation data of the other 53 locales, which
+  needs 59 kB of compressed data. Use the CSL 1.0.2
   specification for term names and syntax. Use linguistic knowledge and
   bibliographic conventions for locale data. Record observed values and
   style behaviour from synthetic Pandoc runs in the
@@ -830,7 +838,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   and locale files.
 - **Licence.** `MIT OR Apache-2.0` for the embedded data. Unicode Common
   Locale Data Repository (CLDR) data is an eligible reference under
-  Unicode-3.0. The current tables record linguistic and observed sources.
+  Unicode-3.0. The tables record linguistic, observed and CLDR sources.
   Keep upstream CC BY-SA styles and locales outside the repository.
 - **Consequences.** Keep the source field on each locale table row and
   record the probes for observed values. Maintain the precedence and
@@ -838,15 +846,13 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 28: Dual conversion modes, compat and native
 
-- **Status.** Implemented (v0.1.0 to v0.3.0; updated to Pandoc 3.14 in v0.3.0).
-- **Context.** Strict Pandoc 3.14 byte-for-byte parity reproduces long-standing
-  Pandoc limitations such as lossy DOCX round-trips, limited PPTX layout
-  fidelity, and source positions restricted to CommonMark. Users want both
-  zero-regression drop-in parity for existing pipelines and better fidelity on
-  modern workflows.
-- **Decision.** Introduce `--compat=pandoc-3.14` (keeping `--compat=pandoc-3.13`
-  as a compatibility alias) for strict Pandoc 3.14 compatibility and make an
-  improved native mode the default when invoked as `weavon`. Invoking the
+- **Status.** Implemented.
+- **Context.** Some workflows need the exact output of Pandoc 3.15. Others
+  need to keep more DOCX content, preserve the layout of PPTX slides, or
+  report source positions in formats other than CommonMark.
+- **Decision.** Use `--compat=pandoc` for Pandoc 3.15 compatibility.
+  Keep `--compat=pandoc-3.14` and `--compat=pandoc-3.13` as aliases.
+  Use native mode by default for `weavon`. Invoking the
   binary through a `pandoc` symlink or `argv[0] == "pandoc"` defaults to
   compatibility mode unless the caller passes `--compat=native`.
 - **Why.** Separating strict compatibility from default native behaviour lets
@@ -881,10 +887,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   `unsafe` code is only at the linear-memory ABI boundary in
   `crates/weavon-wasm/src/abi.rs`. The API logic in `src/api.rs` and
   `src/base64.rs` has `#![forbid(unsafe_code)]`.
-- **Status in v0.1.0.** The Python package (`bindings/python`) calls the C ABI
-  through `ctypes`, not PyO3. The Node package (`bindings/node`) runs the
-  WASM module, not N-API. So both packages use code that the C ABI and WASM
-  tests already check, and neither needs a native build step of its own.
+- **Bindings.** The Python wheels include the native PyO3 extension.
+  The Python package also supports the C ABI through `ctypes`.
+  The Node package supports WebAssembly and a native extension.
   Both run in the process with no subprocess. Both give a typed Pandoc AST
   and a bottom-up `walk` for filters in the host language. Each error is a
   `WeavonError`, also for an AST that nests too deeply. The Node package
@@ -1033,17 +1038,18 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   project settings, and third-party filters for includes, cross-references,
   diagrams, and DOI citations. They get errors with no source position, noisy
   Markdown output, and no PDF input. Each new feature must keep
-  `--compat=pandoc-3.14` byte-identical with Pandoc 3.14.
+  `--compat=pandoc` byte-identical with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 - **Decision.** Build each wishlist feature in native mode on two shared
   parts, one pipeline with one mode value and one source-span side table.
   The parts and the features follow.
   1. **Shared pipeline and mode.** `weavon::Pipeline` is the one conversion
      path for the command line, the server, and the language bindings. It
-     takes a `CompatMode` value, `CompatMode::Pandoc3_14` or
+     takes a `CompatMode` value, `CompatMode::Pandoc` or
      `CompatMode::Native`. The command line resolves the value one time,
-     before it reads a defaults file. `argv[0] == "pandoc"` and
-     `--compat=pandoc-3.14` (with `--compat=pandoc-3.13` as an alias) select
-     compat mode. `--compat=native` overrides
+     before it reads a defaults file. `argv[0] == "pandoc"`, `--compat=pandoc`,
+     and `--compat=pandoc-3.15`
+     select compat mode. `--compat=pandoc-3.14` and `--compat=pandoc-3.13`
+     remain aliases. `--compat=native` overrides
      the program name (ADR 28). Readers and writers get plain options and do
      not read the mode.
   2. **Native names.** Each native-only extension has the `x_` prefix, for
@@ -1059,7 +1065,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      the existing unknown-extension, unknown-option, or input-file path. Thus
      the error text and the exit code stay equal to Pandoc.
   3. **`SpanTable` and `SourceMap`.** A reader records source spans in a
-     side table, `SpanTable` (`weavon_ast::source::SourceMap`), only when the
+     side table, `SpanTable` (`weavon_ast::source::SpanTable`), only when the
      caller calls `Context::set_track_source_spans(true)`. `weavon lint` and
      `weavon lsp` do this. The key of a span is the `NodePath` of its node:
      one child index for each level from the document root. A
@@ -1178,7 +1184,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
       In a tracked change, the whole field is in the change element. With
       `x_criticmarkup`, the Markdown writer escapes literal CriticMarkup
       marks, and the reader skips escaped closers and closers in code.
-      Compat mode reads citation fields with the rules of Pandoc 3.14,
+      Compat mode reads citation fields with the rules of Pandoc 3.15,
       also for integer `id` values larger than 2^53.
   13. **Embedding controls and determinism.** `CancelToken` is an atomic flag
       that the pipeline checks at each `Context::check_deadline()` point.
@@ -1215,7 +1221,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   The reader treats each file as hostile. Budgets for each document bound
   the memory and the CPU work, also on the surfaces that set no deadline. A
   used budget gives `W_PDF_PAGE_TRUNCATED`. In compat mode, `-f pdf`,
-  `-f PDF`, and `-f pdf+smart` give the two-line Pandoc 3.14 error on each
+  `-f PDF`, and `-f pdf+smart` give the two-line Pandoc 3.15 error on each
   surface. `docs/ISSUES.md` gets a deliberate row for the native
   subcommand words, because in native mode an input file named `lint` needs
   the form `./lint`. The features land across releases, and
@@ -1238,7 +1244,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   2. Box the six large variants of `Inline` (`Cite`, `Code`, `RawInline`, `Link`,
      `Image`, `Span`) and the six large variants of `Block` (`CodeBlock`,
      `RawBlock`, `OrderedList`, `Header`, `Figure`, `Div`), matching the
-     existing `Block::Table(Box<Table>)` representation. Provide ergonomic
+     existing `Block::Table(Box<Table>)` representation. Provide
      constructors (`Inline::link`, `Block::header`, and the other ten) while
      keeping `Attr`, `Target`, `Caption`, `Format`, `Citation`, and `Table`
      fields unchanged.
@@ -1292,8 +1298,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   4. The workspace pins each split crate with an exact version requirement,
      for example `version = "=0.3.0"`. A parent crate and its split crate are
      always released together, so a crates.io install cannot mix versions.
-  5. The crate descriptions say "internal crate of Weavon; no semver
-     stability guarantee". Other projects must not depend on them.
+  5. The public API of `weavon-ast-core` has the same version policy as
+     `weavon-ast`. The other split crates are internal.
 - **Consequences.** The split saved about 710 KB of stripped binary size and
   kept the speed of the hot paths. Together with other size work, the
   stripped macOS ARM64 binary went from 9.26 MB in v0.2.0 to 9.00 MB. The
@@ -1444,10 +1450,23 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   (MIT) has a safe interface for them, but it panics on some results of the
   system (`expect` in `Acl::len`, `Acl::get_ace` and `Acl::revision_level`),
   and its last release is from 2021.
-- **Why.** `exacl` on macOS and `rustix` on Linux give each fact through a
-  safe interface, so the workspace keeps `#![forbid(unsafe_code)]`. The
+- **Why.** `exacl` on macOS and `rustix` on Linux give each fact of a path
+  through a safe interface, so `weavon-core` keeps `#![forbid(unsafe_code)]`. The
   Linux format of the extended attribute is small and stable (version 2,
-  8-byte entries), and its parser has a unit test.
+  8-byte entries), and its parser has a unit test. All facts of an entry on
+  Linux come from one open file, and Weavon reads its list through
+  `/proc/self/fd`. For an entry of an open folder on macOS, `getattrlistat`
+  gives the list, the device and the inode number in one call that starts at
+  the open folder. A second file that takes the place of the entry during the
+  check then gives no mix of the facts of two files. The path
+  `/.vol/DEVICE/INODE` does not have this property. macOS 15 finds the path of
+  the inode first and then opens that path, so the list can come from a
+  different file. `exacl` reads only a path, and `acl_get_fd_np` needs an open
+  file, which an entry without the read permission does not give. So
+  `crates/weavon-alloc/src/macos_acl.rs` declares `getattrlistat` and
+  `mbr_uuid_to_id`, and `weavon-core` reads the buffer with safe code. The
+  tests compare each result with `exacl`, which still reads the list for
+  `NativeHost`.
 - **Licence.** `exacl` is MIT and brings `uuid` (Apache-2.0 OR MIT) on
   macOS. `rustix` and `linux-raw-sys` are Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT; Weavon uses them under MIT. No code is copied.
@@ -1470,8 +1489,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   1. The crate `weavon-alloc` (`crates/weavon-alloc/src/lib.rs`) is the
      global allocator of the `weavon` program
      (`crates/weavon-cli/src/memory.rs`). It gives each request to the
-     system allocator. Before the first limit it does one relaxed atomic
-     load for each request and counts nothing. After the first limit it
+     system allocator or to the arena of decision 6. Before the first limit
+     it counts nothing. After the first limit it
      counts the bytes that were allocated and not released since that
      limit, with a compare-and-swap loop, and it refuses a request that
      takes the count above the ceiling. A child of a command-line
@@ -1495,13 +1514,25 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      allocation that is faster than the watcher, and the child aborts. The
      parent gives the same error for the mark and for the abort.
   5. The limit is 32 times the input limit, or the value of `--max-memory`.
+  6. When the command line can only be one conversion that ends the process,
+     `crates/weavon-cli/src/main.rs` opens the arena of
+     `crates/weavon-alloc/src/arena.rs`. Without a limit, a small request
+     (`LARGEST`) then gets a block from one region of a fixed size
+     (`REGION`), and each thread keeps its free blocks. When the region is
+     full, the system allocator serves the next requests. The region stays
+     until the process ends. So a server, a watcher, a worker, a batch and a
+     Lua script on the command line never open it, and a limit stops its
+     use. A batch or a Lua filter that only a settings file names can run
+     with an open arena, and the fixed size of the region bounds its memory.
 - **Why.** A limit in the server process stops the whole process, because
   an allocation failure aborts a Rust program. The memory limits of the
   operating system do not work on macOS (`RLIMIT_AS`, `RLIMIT_DATA` and
   `RLIMIT_RSS` give `EINVAL`). A counting allocator needs
   `unsafe impl GlobalAlloc`. `weavon-alloc` keeps that code in one small
-  file with a `SAFETY` comment on each `unsafe` block, and each method only
-  gives its layout and pointer to the system allocator without a change.
+  crate with a `SAFETY` comment on each `unsafe` block. A request that the
+  arena does not serve goes to the system allocator without a change. A pair
+  of a request and a release takes about 400 instructions in the system
+  allocator of macOS, and most requests of a conversion are small.
 - **Rejected option.** The crate `cap` 0.1.2 is a counting allocator, and
   the first version of this record used it. It counts each allocation with
   two atomic writes also when no limit is set, and when it refuses a
@@ -1541,7 +1572,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
     `package.loadlib`, no binary chunk and no open metatable of a userdata.
     Each document gets a new Lua state.
   - In `Mode::Full` a script has the access of Weavon itself, as in Pandoc
-    3.14. Full mode serves the command line, a `weavon.yaml` after
+    3.15. Full mode serves the command line, a `weavon.yaml` after
     `weavon trust`, the user data folder, and `--sandbox` in compat mode.
     Weavon makes no promise
     against a script in this mode. The `debug` library is that of Lua, with
@@ -1550,14 +1581,19 @@ and the [local licence](../third_party/licences/typst-codex.txt).
     script sets a hook, so the limits hold under a debugger.
   - Corrections at the cause, in each mode:
     1. The Lua garbage collector owns the compiled code of an LPeg pattern.
-       The code is a userdata in user value 2 of the pattern, with a private
-       metatable. A pattern has no finalizer.
+       The code is a userdata in user value 2 of the pattern. A tag in the
+       first field of the block names its owner, and the C code checks the
+       tag before each use. A pattern has no finalizer.
     2. An internal userdata of Weavon has a metatable with
        `__metatable = false`, and its finalizer works only when the garbage
        collector calls it.
     3. The hook chain reads its record again after each call into Lua.
     4. In the promise modes, the C code of Lua refuses a finalizer for a
        table. The file metatable of the sandbox is the one exception.
+    5. The run limits, the hook of the host and the list of running LPeg
+       matches are fields of `global_State` (`src/weavon_state.c`). No Lua
+       value holds them, so a script with the `debug` library cannot
+       replace them.
   - The pool of Lua states serves only full mode. Each document runs the
     script again. The reset after a document restores the default input
     and output, closes the files of the document, restores each category
@@ -1593,13 +1629,20 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   the promise modes, `tests/lpeg.rs` and `tests/debug.rs` for each mode,
   and `tests/pool.rs` for the pool. A change to the C code of `weavon-lua`
   or to a patch of its `build.rs` needs a run of the crate tests with the
-  C address sanitizer. On macOS, set
-  `CFLAGS_aarch64_apple_darwin="-fsanitize=address"`, give `RUSTFLAGS` and
-  `RUSTDOCFLAGS` the link arguments `-fsanitize=address`, the path of
+  C address sanitizer and the undefined behaviour sanitizer. On macOS, set
+  `CFLAGS_aarch64_apple_darwin` to
+  `-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all`,
+  give `RUSTFLAGS` and `RUSTDOCFLAGS` the link arguments
+  `-fsanitize=address`, the path of
   `libclang_rt.asan_osx_dynamic.dylib` and an rpath to its folder, set
   `RUST_MIN_STACK=67108864`, and run
   `cargo test --target aarch64-apple-darwin -p weavon-lua`. The `--target`
   option keeps the runtime out of build scripts and procedural macros.
+  The tests of `tests/lpeg.rs` for a small stack run alone. Run
+  `deep_substitutions_give_a_lua_error_on_a_small_stack` with no
+  `RUST_MIN_STACK`, and run
+  `a_pattern_nested_too_deep_gives_a_lua_error_on_a_small_stack` with
+  `RUST_MIN_STACK=1048576`.
 
 ## ADR 42: Art and progress on the terminal of the native program (2026-12-11)
 
@@ -1670,12 +1713,14 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   pinned by URL and SHA-256. Liberation and Selawik exist only as release
   archives, so the installer reads one file from a `.tar.gz` or `.zip`
   archive, and follows one redirect from `github.com` to the release file
-  host of GitHub. A Word to PDF conversion uses the Regular and Bold faces
-  of the open font of the body font as `mainfont` when they are installed.
-  A matching open font causes no warning. Other substitutions give
-  `W_FONT_SUBSTITUTED`. If the page count differs from the value in
-  `docProps/app.xml`, Weavon gives `W_PAGE_COUNT_DRIFT` as information.
-  Aptos has no entry.
+  host of GitHub. In a Word to PDF conversion, each paragraph takes the font
+  that the file names when it is installed, then the open font. Without
+  both, the core font takes the size that gives the text the width of the
+  named font, from a table of 16 rows in `weavon-typeset`. `mainfont` and a
+  style sheet come first. A matching open font causes no warning. Other
+  substitutions give `W_FONT_SUBSTITUTED`. If the page count differs from
+  the value in `docProps/app.xml`, Weavon gives `W_PAGE_COUNT_DRIFT` as
+  information. Aptos has no entry.
 - **Rejected options.** The compatifont, Intos and open-metric-fonts
   projects have equal widths for more fonts, but two of them copy layout
   values from the Microsoft font files, so Weavon only measures them
@@ -1728,3 +1773,114 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   copied.
 - **Consequences.** `NativeHost::random_bytes` gives random bytes only on
   Unix and Windows.
+
+## ADR 46: Byte scans of a whole input use `memchr` (2026-12-22)
+
+- **Context.** A conversion looks for a tab, a carriage return or a NUL byte
+  in its whole input before it parses the input. The search of the standard
+  library reads two machine words in each step.
+- **Decision.** `has_byte` of `weavon_core::shared` calls `memchr::memchr` of
+  `memchr` 2.8.3, without the default features. The scans of a whole input
+  use `has_byte`. A scan of a short text stays with the standard library.
+- **Why.** `memchr` uses the vector instructions of the processor. It retired
+  0.27 million instructions for each megabyte on Apple silicon, and the
+  search of the standard library retired 0.90 million. `Cargo.lock` already
+  has `memchr` 2.8.3 through `serde_json`, `bstr` and `zip`.
+- **Licence.** Unlicense OR MIT, used under MIT. No code is copied.
+  `cargo-about` puts the licence text in `THIRD_PARTY_LICENSES.html` of
+  each release archive.
+- **Consequences.** `weavon-core` has one more direct dependency. It has no
+  dependencies of its own and builds for each target of Weavon.
+
+## ADR 47: `weavon-font` shapes complex scripts with `harfrust` behind a feature (2026-12-22)
+
+- **Context.** `shape` of `weavon-font` maps characters to glyphs, joins
+  Arabic letters and applies kerning. It does not reorder Indic vowels,
+  build conjuncts, place marks on their bases, or apply features such as
+  `smcp`. These scripts need all lookups of `GSUB` and `GPOS`.
+- **Candidates.** Each crate is on crates.io. The dependencies are the
+  crates of `cargo tree -e normal`.
+
+  | Option | Minimum Rust | Licences that are not MIT or Apache-2.0 |
+  | --- | --- | --- |
+  | `harfrust` 0.13.3 | 1.85 | none |
+  | `harfrust` 0.14.0 to 0.16.2 | 1.85 | Unicode-3.0 (`yoke`, `zerofrom`), Zlib (`foldhash`) |
+
+  `unicode-ident`, a build dependency of all versions, has the licence
+  (MIT OR Apache-2.0) AND Unicode-3.0. Weavon already builds with it.
+- **Decision.** `weavon-font` has the optional feature `shaper-harfrust`,
+  and `weavon-typeset` and `weavon-pdf` pass it on. It is off by default,
+  and no Weavon program uses it. The feature adds
+  `shape_harfrust`, which selects a font for each grapheme cluster, splits
+  the run at each change of font or script, and shapes each part with
+  `harfrust` 0.16.2. No type of `harfrust` is in the public interface.
+- **Why.** `harfrust` is a Rust port of HarfBuzz, so a test can compare it
+  with `hb-shape`. Weavon needs no `unsafe` code to call it. `harfrust`
+  0.13.3 is the last release whose dependencies all have the licence MIT or
+  Apache-2.0, but it does not build some conjuncts of the current Noto Sans
+  Bengali and Noto Sans Oriya. `deny.toml` permits the licences of the other
+  dependencies.
+- **Licence.** MIT. No code is copied. The licence texts are in
+  `harfrust.txt`, `foldhash.txt` and `icu4x.txt` of `third_party/licences/`.
+- **Consequences.** `tests/harfbuzz_parity.rs` compares the glyphs, the
+  clusters and the distances with `hb-shape` on the fonts of the system.
+  `harfrust` 0.16.2 has these differences from HarfBuzz:
+  - A font with the Apple tables `morx` or `kerx` can place glyphs at other
+    positions.
+  - A distance of a variable font can differ by one unit.
+
+  `harfrust` can store data for each subtable of a font, so `shape_harfrust`
+  returns an error for a font with too many subtables.
+
+  A program must not use the feature by default before these differences
+  are gone or accepted.
+
+## ADR 48: The program for Apple silicon finds macOS functions at their first call (2026-12-22)
+
+- **Context.** At the start of a program, dyld looks up each function that the
+  program imports. The current program format of macOS has no lazy binding.
+  The `weavon` program imports 267 symbols, and `weavon --version` calls few
+  of them.
+- **Decision.** The `dist` recipe links the program for Apple silicon with
+  `tools/measure/lazy_link.py`. The linker step reads the imports of the
+  program and links it again with a stub for each function that can wait. The
+  first call of a stub finds the function with `dlsym` and keeps its address.
+  These imports do not get a stub:
+  - A data symbol, because the program reads it without a call.
+  - A weak import, because the program tests its address.
+  - A function that each conversion calls many times, such as `memcpy` and
+    `malloc`.
+  - A function that `lazy_imports.c` calls to find a function or to report a
+    missing one.
+  - A function that uses the stack frame or the registers of its caller, such
+    as `setjmp`.
+  - A function that a signal handler or the check of the stack can call, such
+    as `sigaction`, `_exit`, and `__stack_chk_fail`. A signal can stop a thread
+    that holds the lock of dyld, and `dlopen` in the handler then stops the
+    program.
+  - A function that the Rust standard library calls between `fork` and the start
+    of the new program, such as `execvp` and `chdir`. POSIX permits only
+    async-signal-safe functions there, and `dlopen` is not one of them.
+- **Programs.** The linker step reads the output path and the image type from
+  the linker command that `cc -###` prints. It gives stubs only to the `weavon`
+  program, and not to a library or a build script. It links into a temporary
+  folder next to the program, and moves the program into place after both links
+  pass.
+- **Lookup.** The table has the library in `/usr/lib/system` of each function.
+  The first lookup in a library opens it with
+  `RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST`. When macOS does not have the library,
+  or the library does not have the function, the lookup uses
+  `/usr/lib/libSystem.B.dylib`, which includes each library of
+  `/usr/lib/system`. So a macOS version can move a function to a different
+  library, and a different library of the process cannot replace a function.
+- **Security.** The stubs are constant code in `__TEXT`, and the addresses are
+  data in `__DATA`. The program writes no code and needs no entitlement. The
+  library paths are constants in `/usr/lib`, and `RTLD_NOLOAD` loads no file.
+- **Check.** An import that is missing stops a program at its start. A stub
+  whose function is missing stops the program at the first call, with the name
+  of the function. `weavon selftest` looks up each function and names each
+  missing one. The recipe and `scripts/gate.py` run it on each program that they
+  build for the build machine.
+- **Consequences.** A build without the recipe, a debug build, and the program
+  of each other platform do not change. `weavon-alloc` has `unsafe` code for
+  the call of the check from Rust.

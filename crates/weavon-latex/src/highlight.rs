@@ -23,8 +23,8 @@ pub(super) enum HighlightOutcome {
 
 impl LatexWriter<'_> {
     /// Formats highlighted code into `self.highlight_buf`. Returns `None` when
-    /// options and classes do not select highlighting. Reports tokenizer errors
-    /// before falling back to plain LaTeX code.
+    /// the options select `listings` or the classes do not select highlighting.
+    /// Reports tokenizer errors before falling back to plain LaTeX code.
     pub(super) fn highlight_into(
         &mut self,
         attr: &Attr,
@@ -34,7 +34,6 @@ impl LatexWriter<'_> {
         if self.options.listings {
             return None;
         }
-        self.options.highlight_style.as_ref()?;
         let embedded_syntax = if self.registry.is_none() {
             match attr.classes.as_slice() {
                 [] => None,
@@ -44,12 +43,12 @@ impl LatexWriter<'_> {
                     {
                         *syntax
                     } else {
-                        let found = Registry::embedded().lookup_classes(&attr.classes);
+                        let found = Registry::embedded().lookup_classes_lazy(&attr.classes);
                         self.last_embedded_syntax = Some((single.clone(), found));
                         found
                     }
                 }
-                _ => Registry::embedded().lookup_classes(&attr.classes),
+                _ => Registry::embedded().lookup_classes_lazy(&attr.classes),
             }
         } else {
             None
@@ -57,7 +56,7 @@ impl LatexWriter<'_> {
         let custom_syntax = self
             .registry
             .as_ref()
-            .and_then(|r| r.lookup_classes(&attr.classes));
+            .and_then(|r| r.lookup_classes_lazy(&attr.classes));
         let has_syntax = embedded_syntax.is_some() || custom_syntax.is_some();
         let number_lines = has_number_lines(attr);
         if !has_syntax && !number_lines {

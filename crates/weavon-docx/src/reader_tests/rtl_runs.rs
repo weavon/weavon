@@ -35,7 +35,7 @@ fn right_to_left_runs_preserve_direction_and_style_overrides() {
         );
         expected.push(Inline::Space);
         expected.extend(text("confirmed"));
-        for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        for mode in [CompatMode::Pandoc, CompatMode::Native] {
             let mut context = Context::pure().with_compat(mode);
             let doc =
                 crate::oracle_dump::read_docx(&bytes, &ReaderOptions::default(), &mut context)

@@ -1,7 +1,7 @@
 //! Collaboration markup (ADR 34 items 7 and 12): tracked changes, comment
 //! spans and callout boxes.
 //!
-//! Compat mode writes each `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+//! Compat mode writes each `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
 //! does: one `w:ins` or `w:del` element around the span content, a `w:id`
 //! count for each kind that starts at 1, and the `date` pair as it is.
 //!
@@ -12,7 +12,6 @@
 //! `mark` span as the comment range). Callout boxes need native mode.
 
 use std::collections::HashSet;
-use std::fmt::Write;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
@@ -25,9 +24,9 @@ use weavon_core::Diagnostic;
 use super::Renderer;
 use super::blocks::Flow;
 use super::inlines::Run;
-use super::xml::{Xml, bookmark_end};
+use super::xml::{Arg, Xml, bookmark_end};
 
-/// The author of a tracked change with no `author` pair, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// The author of a tracked change with no `author` pair, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 const DEFAULT_AUTHOR: &str = "unknown";
 
 /// The changes that make the runs of a deletion deleted text, as Word
@@ -102,7 +101,7 @@ impl Renderer<'_> {
     /// comment. With native tracked changes, the value must be an
     /// `xsd:dateTime` or a date. A date gets the time `T00:00:00Z`. For
     /// another value, the result is `None` and the context gets a warning.
-    /// Compat mode keeps the value as it is, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+    /// Compat mode keeps the value as it is, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
     pub(super) fn date_of(&mut self, attr: &Attr) -> Option<String> {
         let date = attr.get("date")?;
         if !self.collab.tracking {
@@ -113,12 +112,13 @@ impl Renderer<'_> {
             self.context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_DOCX_INVALID_DATE",
-                    format!(
-                        "The date \"{date}\" is not an ISO 8601 date or date and time. \
-                         The DOCX output has no date for this change or comment."
+                    weavon_data::concat3(
+                        "The date \"",
+                        date,
+                        crate::cold::get(crate::cold::WARN_INVALID_DATE_TAIL),
                     ),
                 )
-                .with_help("Use a value such as 2026-11-30 or 2026-11-30T12:00:00Z."),
+                .with_help(crate::cold::get(crate::cold::WARN_INVALID_DATE_HELP)),
             );
         }
         checked
@@ -126,7 +126,7 @@ impl Renderer<'_> {
 
     /// Returns the `w:author` value of a comment. A comment with no `author`
     /// pair gets the author `unknown` with native tracked changes, because
-    /// OOXML requires the attribute. Compat mode omits it, as Pandoc 3.14
+    /// OOXML requires the attribute. Compat mode omits it, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// does.
     pub(super) fn comment_author<'a>(&self, attr: &'a Attr) -> Option<&'a str> {
         attr.get("author")
@@ -179,7 +179,7 @@ impl Renderer<'_> {
         if self.collab.last_close == Some((place.0, out.len(), place.1)) && out.ends_with(close) {
             out.truncate_suffix(close);
         } else {
-            let _ = write!(out, "<{tag}");
+            out.fill("<\0", &[Arg::Raw(tag)]);
             self.change_attributes(out, &change.author, change.date.as_deref());
             out.raw(">");
         }
@@ -209,10 +209,47 @@ impl Renderer<'_> {
         let Some(change) = self.collab.change.take() else {
             return;
         };
-        let _ = write!(out, "<w:rPr><{}", change.kind.tag());
+        out.fill("<w:rPr><\0", &[Arg::Raw(change.kind.tag())]);
         self.change_attributes(out, &change.author, change.date.as_deref());
         out.raw(" /></w:rPr>");
         self.collab.change = Some(change);
+    }
+
+    pub(super) fn write_tr_pr(&mut self, out: &mut Xml, header: bool, row: &weavon_ast::Row) {
+        let row_mark = self.table_row_change(row);
+        if !header && row_mark.is_none() {
+            return;
+        }
+        out.raw("<w:trPr>");
+        if header {
+            out.raw(r#"<w:tblHeader w:val="on" />"#);
+        }
+        if let Some((kind, author, date)) = row_mark {
+            out.fill("<\0", &[Arg::Raw(kind.tag())]);
+            self.change_attributes(out, &author, date.as_deref());
+            out.raw(" />");
+        }
+        out.raw("</w:trPr>");
+    }
+
+    fn table_row_change(
+        &mut self,
+        row: &weavon_ast::Row,
+    ) -> Option<(ChangeKind, String, Option<String>)> {
+        if !self.collab.tracking {
+            return None;
+        }
+        if let Some(change) = &self.collab.change {
+            return Some((change.kind, change.author.clone(), change.date.clone()));
+        }
+        let kind = ChangeKind::of(&row.attr)?;
+        let author = row.attr.get("author").unwrap_or(DEFAULT_AUTHOR).to_owned();
+        let date = if row.attr.get("date").is_some() {
+            self.date_of(&row.attr)
+        } else {
+            self.collab.date.clone()
+        };
+        Some((kind, author, date))
     }
 
     /// Writes an `insertion` or `deletion` span as a tracked change.
@@ -236,7 +273,7 @@ impl Renderer<'_> {
         result.map(|()| true)
     }
 
-    /// Writes an `insertion` or `deletion` span as Pandoc 3.14 does: the
+    /// Writes an `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does: the
     /// span bookmark around one `w:ins` or `w:del` element with the span
     /// content. The text of a deletion and of its notes becomes
     /// `w:delText`. Returns `false`, and writes nothing, for another span.
@@ -255,7 +292,7 @@ impl Renderer<'_> {
         let date = self.date_of(attr);
         let bookmark = self.bookmark(out, &attr.id);
         let tag = kind.tag();
-        let _ = write!(out, "<{tag}");
+        out.fill("<\0", &[Arg::Raw(tag)]);
         write_change_attributes(
             out,
             id,
@@ -330,7 +367,7 @@ impl Renderer<'_> {
     /// `false`, and writes nothing, when neither native mode nor
     /// `x_criticmarkup` is active or the span has no `comment` class. Without
     /// native mode or `x_criticmarkup`, the span text stays in the body, as in
-    /// Pandoc 3.14.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub(super) fn comment_span(
         &mut self,
         out: &mut Xml,
@@ -344,9 +381,9 @@ impl Renderer<'_> {
         }
         let id = self.word_id();
         self.comment_text(id, attr, children, depth)?;
-        let _ = write!(
-            out,
-            "<w:commentRangeStart w:id=\"{id}\" /><w:commentRangeEnd w:id=\"{id}\" />"
+        out.fill(
+            "<w:commentRangeStart w:id=\"\0\" /><w:commentRangeEnd w:id=\"\0\" />",
+            &[Arg::U64(id), Arg::U64(id)],
         );
         self.comment_reference(out, id, run);
         Ok(true)
@@ -370,9 +407,9 @@ impl Renderer<'_> {
         }
         let id = self.word_id();
         self.comment_text(id, &note.0, &note.1, depth)?;
-        let _ = write!(out, "<w:commentRangeStart w:id=\"{id}\" />");
+        out.fill("<w:commentRangeStart w:id=\"\0\" />", &[Arg::U64(id)]);
         self.span(out, &mark.0, &mark.1, run, depth)?;
-        let _ = write!(out, "<w:commentRangeEnd w:id=\"{id}\" />");
+        out.fill("<w:commentRangeEnd w:id=\"\0\" />", &[Arg::U64(id)]);
         self.comment_reference(out, id, run);
         Ok(true)
     }
@@ -398,21 +435,9 @@ impl Renderer<'_> {
         let bookmark = self.block_bookmark(out, &attr.id);
         let mut table = out.fragment();
         table.element();
-        let _ = write!(
-            table,
-            concat!(
-                r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct" />"#,
-                r#"<w:tblBorders><w:left w:val="single" w:sz="18" w:space="0" w:color="{accent}" /></w:tblBorders>"#,
-                r#"<w:shd w:val="clear" w:color="auto" w:fill="{fill}" />"#,
-                r#"<w:tblCellMar><w:top w:w="80" w:type="dxa" /><w:left w:w="160" w:type="dxa" />"#,
-                r#"<w:bottom w:w="80" w:type="dxa" /><w:right w:w="160" w:type="dxa" /></w:tblCellMar>"#,
-                r#"<w:tblLook w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="1" w:val="0000" />"#,
-                r#"</w:tblPr><w:tblGrid><w:gridCol w:w="7920" /></w:tblGrid><w:tr><w:tc><w:tcPr>"#,
-                r#"<w:tcW w:w="5000" w:type="pct" /><w:shd w:val="clear" w:color="auto" w:fill="{fill}" />"#,
-                r#"</w:tcPr>"#,
-            ),
-            accent = accent,
-            fill = fill,
+        table.fill_cold(
+            crate::cold::CALLOUT_OPEN,
+            &[Arg::Raw(accent), Arg::Raw(fill), Arg::Raw(fill)],
         );
         let mut cell = table.fragment();
         let mut title_flow = Flow {
@@ -473,7 +498,7 @@ pub(super) struct Collab {
     /// The change in effect.
     change: Option<Change>,
     /// The last `w:id` of a compat insertion span and deletion span.
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> counts each kind from 1, apart from the other IDs.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> counts each kind from 1, apart from the other IDs.
     span_ids: (u64, u64),
     /// The invalid `date` values that already have a warning.
     invalid_dates: HashSet<String>,
@@ -521,13 +546,12 @@ impl Collab {
 /// Writes the attributes of a change element: `w:id`, `w:author` and the
 /// optional `w:date`.
 fn write_change_attributes(out: &mut Xml, id: u64, author: &str, date: Option<&str>) {
-    let _ = write!(out, " w:id=\"{id}\" w:author=\"");
-    out.escaped(author);
-    out.raw("\"");
+    out.fill(
+        " w:id=\"\0\" w:author=\"\0\"",
+        &[Arg::U64(id), Arg::Esc(author)],
+    );
     if let Some(date) = date {
-        out.raw(" w:date=\"");
-        out.escaped(date);
-        out.raw("\"");
+        out.fill(" w:date=\"\0\"", &[Arg::Esc(date)]);
     }
 }
 

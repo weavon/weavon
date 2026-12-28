@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bytes;
 mod date;
 mod html;
 mod maildir;
@@ -37,10 +38,10 @@ mod tnef;
 use std::io::Write;
 
 use weavon_core::byte_source::ByteSource;
+use weavon_plugin_kit::doc::DocumentWriter;
+use weavon_plugin_kit::source::PluginSource;
+use weavon_plugin_kit::work::Kept;
 use weavon_plugin_sdk::{Failure, Input, Output};
-
-use render::DocumentWriter;
-use source::PluginSource;
 
 const MAX_MSG_BYTES: u64 = 64 << 20;
 const MAX_VALUE_BYTES: u64 = 4 << 20;
@@ -61,28 +62,7 @@ weavon_plugin_sdk::export_plugin!(run);
 /// [`Failure::Input`] or [`Failure::Output`] when the host refuses a read or
 /// a write.
 pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    convert(&PluginSource(input), output).map_err(MailError::failure)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MailError {
-    Unknown,
-    Malformed,
-    Limit,
-    Input,
-    Output,
-}
-
-impl MailError {
-    fn failure(self) -> Failure {
-        match self {
-            MailError::Unknown => Failure::UnknownFormat,
-            MailError::Malformed => Failure::Malformed,
-            MailError::Limit => Failure::Limit,
-            MailError::Input => Failure::Input,
-            MailError::Output => Failure::Output,
-        }
-    }
+    convert(&PluginSource::new(input), output)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,13 +77,11 @@ enum Container {
 impl Container {
     const SNIFF_BYTES: usize = 512;
 
-    fn detect(source: &dyn ByteSource) -> Result<Container, MailError> {
+    fn detect(source: &dyn ByteSource) -> Result<Container, Failure> {
         let mut head = [0; Self::SNIFF_BYTES];
         let len = usize::try_from(source.len()).map_or(head.len(), |len| len.min(head.len()));
         let head = head.get_mut(..len).unwrap_or_default();
-        source
-            .read_exact_at(0, head)
-            .map_err(|_| MailError::Input)?;
+        source::read_exact(source, 0, head)?;
         if head.starts_with(&msg::SIGNATURE) {
             Ok(Container::Msg)
         } else if head.starts_with(&tnef::SIGNATURE) {
@@ -115,24 +93,24 @@ impl Container {
         } else if head.starts_with(mbox::SEPARATOR) {
             Ok(Container::Mbox)
         } else {
-            Err(MailError::Unknown)
+            Err(Failure::UnknownFormat)
         }
     }
 }
 
-fn convert(source: &dyn ByteSource, out: &mut dyn Write) -> Result<(), MailError> {
+fn convert(source: &PluginSource<'_>, out: &mut dyn Write) -> Result<(), Failure> {
     match Container::detect(source)? {
-        Container::Msg => render::single(out, &msg::read(source)?),
-        Container::Tnef => render::single(out, &tnef::read(source)?),
-        Container::Message => render::single(out, &rfc5322::read(source)?),
+        Container::Msg => render::single(out, msg::read(source)?),
+        Container::Tnef => render::single(out, tnef::read(source)?),
+        Container::Message => render::single(out, rfc5322::read(source)?),
         Container::Mbox => {
-            let mut doc = DocumentWriter::archive(out)?;
-            mbox::for_each_message(source, &mut |mail| render::archive_entry(&mut doc, &mail))?;
+            let mut doc = DocumentWriter::start(out, Kept::default())?;
+            mbox::for_each_message(source, &mut |mail| render::archive_entry(&mut doc, mail))?;
             doc.finish()
         }
         Container::MaildirTar => {
-            let mut doc = DocumentWriter::archive(out)?;
-            maildir::for_each_message(source, &mut |mail| render::archive_entry(&mut doc, &mail))?;
+            let mut doc = DocumentWriter::start(out, Kept::default())?;
+            maildir::for_each_message(source, &mut |mail| render::archive_entry(&mut doc, mail))?;
             doc.finish()
         }
     }

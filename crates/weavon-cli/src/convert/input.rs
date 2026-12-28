@@ -1,19 +1,24 @@
-use std::io::Read;
+use std::borrow::Cow;
+
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 
 use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Pandoc};
 use weavon::byte_source::SliceSource;
 use weavon::{
-    Context, DecodeTextError, Diagnostic, Error, Extension, FormatId, FormatSpec, LogMessage,
-    Reader, ReaderOptions, Result, Source, Sources, Text, formats,
+    CompatMode, Context, DecodeTextError, Diagnostic, Error, Extension, FormatId, FormatSpec,
+    LocalResource, LogMessage, Reader, ReaderOptions, Source, Sources, Text, formats,
 };
 
 use super::format_from_extension;
+use super::join::JoinReader;
 use crate::lua::ScriptKind;
 use crate::pack_loader::Plugin;
 use crate::settings::Settings;
-use weavon::shared::percent_decode;
+use weavon::shared::{has_byte, percent_decode};
 
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -29,14 +34,17 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
     if inputs.is_empty() || inputs == ["-"] {
         return default.to_owned();
     }
-    let native = context.compat_mode().is_native();
-    let by_extension = inputs.iter().find_map(|path| {
-        if native {
-            weavon::formats::native_extension_format(path)
-        } else {
-            format_from_extension(path)
-        }
-    });
+    let mode = context.compat_mode();
+    let native = mode.is_native();
+    let by_extension =
+        inputs
+            .iter()
+            .find_map(|input| match file_uri_path(input).unwrap_or(input) {
+                path if native => weavon::formats::native_extension_format(path),
+                // Pandoc reads a URI with no file name as HTML.
+                "" | "/" if file_uri_path(input).is_some() => Some("html"),
+                path => format_from_extension(path),
+            });
     if let Some(format) = by_extension {
         if native
             && let Some(other) = inputs
@@ -47,25 +55,19 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_MIXED_INPUT_FORMATS",
-                    weavon::ast::join_text!(
-                        "Weavon reads each input file as ",
-                        format,
-                        ", but the extension of an input file names ",
-                        other,
-                        "."
-                    ),
+                    say!("Weavon reads each input file as {}, but the extension of an input file names {}.", format, other),
                 )
                 .with_help(
-                    "Use -f FORMAT to name the input format, or convert each file separately (or combine them in a weavon.yaml project with weavon build).",
+                    cold!("Use -f FORMAT to name the input format, or convert each file separately (or combine them in a weavon.yaml project with weavon build)."),
                 ),
             );
         }
         return format.to_owned();
     }
     if native
-        && inputs
-            .iter()
-            .all(|path| path != "-" && !std::path::Path::new(path).exists())
+        && inputs.iter().all(|input| {
+            input != "-" && !weavon::os_path::decode(&input_path(input, mode)).exists()
+        })
     {
         return default.to_owned();
     }
@@ -73,7 +75,7 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
         inputs
             .iter()
             .map(|path| extension_of(path).into_text())
-            .collect(),
+            .collect_vec(),
         default.into_text(),
     ));
     default.to_owned()
@@ -85,7 +87,7 @@ pub(super) fn guess_output_format(path: Option<&str>, context: &mut Context) -> 
     let Some(path) = path.filter(|p| *p != "-") else {
         return "html".to_owned();
     };
-    if let Some(format) = format_from_extension(path) {
+    if let Some(format) = formats::format_from_extension_with_mode(path, context.compat_mode()) {
         return format.to_owned();
     }
     let message =
@@ -108,19 +110,19 @@ pub(super) fn format_spec(spec: &str) -> Result<FormatSpec> {
     };
     if let Some(unexpected) = unexpected {
         return Err(Error::Format(
-            weavon::ast::join_text!(
-                "Error parsing format '",
+            say!(
+                "Error parsing format '{}': (line 1, column 1):\nunexpected {}",
                 spec,
-                "': (line 1, column 1):\nunexpected ",
                 unexpected
             )
             .into_text(),
-        ));
+        )
+        .into());
     }
     Ok(FormatSpec::parse(spec))
 }
 
-/// Parses a format specification in a mode. A native format name has a
+/// Parses a format specification in a mode. A native format name can have a
 /// `-` (`llm-markdown`), so native mode reads such a name before the
 /// extension changes.
 pub(crate) fn format_spec_with_mode(spec: &str, mode: weavon::CompatMode) -> Result<FormatSpec> {
@@ -143,7 +145,7 @@ pub(crate) fn native_format_spec(spec: &str) -> Option<FormatSpec> {
 /// Returns `None` when the result would be longer than `max_len` bytes. Pandoc
 /// runs out of memory for such a tab stop.
 pub fn expand_tabs(text: &str, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !text.contains('\t') {
+    if tab_stop == 0 || !has_byte(text, b'\t') {
         return Some(text.to_owned());
     }
     expand_tab_stops(text, tab_stop, max_len)
@@ -151,7 +153,7 @@ pub fn expand_tabs(text: &str, tab_stop: usize, max_len: usize) -> Option<String
 
 /// Expands the tabs as [`expand_tabs`] does. Text without a tab needs no copy.
 fn expand_tabs_owned(text: String, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !text.contains('\t') {
+    if tab_stop == 0 || !has_byte(&text, b'\t') {
         return Some(text);
     }
     expand_tab_stops(&text, tab_stop, max_len)
@@ -190,8 +192,8 @@ fn expand_tab_stops(text: &str, tab_stop: usize, max_len: usize) -> Option<Strin
 /// Decodes the bytes of a text input. Compat mode reads UTF-8, else rejects
 /// binary data with [`Error::InputNotText`] or falls back to Latin-1. Native
 /// mode detects the encoding with [`weavon::decode_text`].
-pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> Result<String> {
-    decode_owned(name, bytes.to_vec(), context)
+pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> weavon::Result<String> {
+    Ok(decode_owned(name, bytes.to_vec(), context)?)
 }
 
 /// Decodes a text input as [`decode`] does. Valid UTF-8 needs no copy.
@@ -199,8 +201,8 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
     let source = if name.is_empty() { "input" } else { name };
     let mut text = if context.compat_mode().is_native() {
         let decoded = weavon::decode_text(bytes).map_err(|error| match error {
-            DecodeTextError::Binary => weavon::input_not_text_error(name),
-            error => Error::Parse(weavon::ast::join_text!(source, ": ", error).into_text()),
+            DecodeTextError::Binary => weavon::input_not_text_error(name).into(),
+            error => crate::parse_err(&weavon::ast::join_text!(source, ": ", error)),
         })?;
         if let Some(warning) = decoded.warning(source) {
             context.emit_diagnostic(warning);
@@ -220,14 +222,14 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
             }
             Err(error) => {
                 if weavon::is_binary_input(error.as_bytes()) {
-                    return Err(weavon::input_not_text_error(name));
+                    return Err(weavon::input_not_text_error(name).into());
                 }
                 context.report(LogMessage::NotUtf8Encoded(source.into_text()));
                 error.as_bytes().iter().map(|&b| char::from(b)).collect()
             }
         }
     };
-    if text.contains('\r') {
+    if has_byte(&text, b'\r') {
         text.retain(|c| c != '\r');
     }
     Ok(text)
@@ -236,26 +238,26 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
 /// Reads up to `max_bytes` from `reader`, reading at most `max_bytes + 1` bytes
 /// before rejecting oversized inputs without buffering the entire stream.
 pub(crate) fn read_reader_limited(
-    reader: impl std::io::Read,
+    reader: &mut dyn std::io::Read,
     max_bytes: u64,
     label: &str,
 ) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
+    crate::read_at_most(reader, max_bytes.saturating_add(1), &mut bytes)
         .map_err(|error| crate::io_err_fmt(format_args!("{label}: {error}")))?;
     if bytes.len() as u64 > max_bytes {
-        return Err(crate::io_err_fmt(format_args!(
-            "{label}: the input is larger than {max_bytes} bytes"
-        )));
+        return Err(io_err!(
+            "{}: the input is larger than {} bytes",
+            display: label,
+            max_bytes
+        ));
     }
     Ok(bytes)
 }
 
 /// Reads standard input up to `max_bytes` bytes.
 pub(crate) fn read_stdin_limited(max_bytes: u64) -> Result<Vec<u8>> {
-    read_reader_limited(std::io::stdin(), max_bytes, "<stdin>")
+    read_reader_limited(&mut std::io::stdin(), max_bytes, "<stdin>")
 }
 
 /// One raw input read from a local file, standard input, or an HTTP(S) URL.
@@ -272,7 +274,7 @@ pub(super) const MAX_HTTP_INPUT_BYTES: u64 = 64 << 20;
 
 /// Extracts the `charset` parameter value from an HTTP `Content-Type` header.
 ///
-/// Compatibility mode keeps surrounding quotes verbatim (matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
+/// Compatibility mode keeps surrounding quotes verbatim (matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
 /// which rejects `charset="utf-8"` with exit 94 `Unsupported charset '"UTF-8"'`).
 /// Native mode strips surrounding double quotes.
 fn parse_charset(content_type: &str, strip_quotes: bool) -> Option<&str> {
@@ -327,9 +329,10 @@ pub(crate) fn decode_input(
     } else {
         return Err(Error::UnsupportedCharset(
             weavon::ast::join_text!("'", charset.to_ascii_uppercase(), "'").into_text(),
-        ));
+        )
+        .into());
     };
-    if text.contains('\r') {
+    if has_byte(&text, b'\r') {
         text.retain(|c| c != '\r');
     }
     Ok(text)
@@ -345,8 +348,9 @@ pub(super) fn fetch_input_url(
     if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
         return Err(Error::Http {
             url: url.into_text(),
-            message: "URL contains whitespace or control characters".into_text(),
-        });
+            message: cold!("URL contains whitespace or control characters").into_text(),
+        }
+        .into());
     }
     context.report(LogMessage::Fetching(url.into_text()));
     let wire_url = url.split('#').next().unwrap_or(url);
@@ -373,7 +377,7 @@ pub(super) fn fetch_input_url(
     if let Some(deadline) = context.deadline() {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            return Err(Error::Timeout);
+            return Err(Error::Timeout.into());
         }
         request.timeout = Some(remaining);
     }
@@ -390,10 +394,54 @@ pub(super) fn fetch_input_url(
     if !response.is_success() {
         return Err(Error::Http {
             url: url.into_text(),
-            message: weavon::ast::join_text!("HTTP status ", response.status).into_text(),
-        });
+            message: say!("HTTP status {}", display: response.status).into_text(),
+        }
+        .into());
     }
     Ok((response.body, response.content_type.map(Text::into_string)))
+}
+
+/// Returns `true` when `text` holds only the characters and the escapes that
+/// RFC 3986 permits after the scheme.
+fn is_uri_text(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().all(|(index, byte)| match byte {
+        b'%' => bytes
+            .get(index + 1..index + 3)
+            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)),
+        _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?#".contains(byte),
+    })
+}
+
+/// Returns the path part of a `file:` URI, with its escapes. It has no
+/// authority, no query and no fragment.
+fn file_uri_path(name: &str) -> Option<&str> {
+    let (scheme, rest) = name.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("file") || !is_uri_text(rest) {
+        return None;
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    Some(match path.strip_prefix("//") {
+        Some(after) => after
+            .find('/')
+            .and_then(|slash| after.get(slash..))
+            .unwrap_or_default(),
+        None => path,
+    })
+}
+
+/// Returns the path of an input: the decoded path of a `file:` URI, else the
+/// name as it is. The name of the input stays the URI in the document, in
+/// the variables and in the Lua state.
+pub(super) fn input_path(name: &str, mode: CompatMode) -> Cow<'_, str> {
+    if file_uri_path(name).is_none() {
+        return Cow::Borrowed(name);
+    }
+    match weavon::local_resource(name, mode) {
+        LocalResource::FileUri { path, .. } => Cow::Owned(path),
+        _ if mode.is_compat() => Cow::Borrowed(""),
+        _ => Cow::Borrowed(name),
+    }
 }
 
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
@@ -411,8 +459,8 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
     for path in names {
         if path == "-" {
             if stdin_used {
-                return Err(crate::io_err(
-                    "<stdin>: hGetBuf: illegal operation (handle is closed)",
+                return Err(io_err!(
+                    "<stdin>: hGetBuf: illegal operation (handle is closed)"
                 ));
             }
             stdin_used = true;
@@ -430,11 +478,17 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
             });
         } else {
             let mode = context.compat_mode();
+            let file = input_path(&path, mode);
             let bytes = context
                 .host()
-                .read_file_limited(&path, max_file_bytes)
+                .read_file_limited(&file, max_file_bytes)
                 .map_err(|error| {
-                    crate::native::hints::io_error_for_mode(mode, &path, "withBinaryFile", &error)
+                    crate::native::hints::io_error_for_mode(
+                        mode,
+                        &crate::display_path(&file),
+                        "withBinaryFile",
+                        &error,
+                    )
                 })?;
             out.push(RawInput {
                 name: path,
@@ -450,7 +504,7 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
 pub(super) fn keeps_tabs(reader: &str) -> bool {
     matches!(
         FormatId::from_name(reader),
-        Some(FormatId::T2t | FormatId::Man | FormatId::Tsv | FormatId::Mdoc)
+        Some(FormatId::T2t | FormatId::Man | FormatId::Tsv)
     )
 }
 
@@ -478,7 +532,7 @@ pub(super) fn reader_options(
         .indented_code_classes
         .iter()
         .map(|s| s.as_str().into_text())
-        .collect();
+        .collect_vec();
     options.default_image_extension = settings.default_image_extension.as_str().into_text();
     options.track_changes = settings.track_changes;
     options.strip_comments = settings.strip_comments;
@@ -486,7 +540,7 @@ pub(super) fn reader_options(
         .typst_inputs
         .iter()
         .map(|(k, v)| (k.as_str().into_text(), v.as_str().into_text()))
-        .collect();
+        .collect_vec();
     options.ipynb_output = settings.ipynb_output;
     options
 }
@@ -499,13 +553,18 @@ pub(crate) fn check_utf8(name: &str, bytes: &[u8]) -> Result<()> {
     Err(utf8_decoding_error(name, bytes, error))
 }
 
-pub(crate) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
+pub(crate) fn utf8_decoding_error(
+    name: &str,
+    bytes: &[u8],
+    error: std::str::Utf8Error,
+) -> BoxError {
     let offset = utf8_error_offset(bytes, error.valid_up_to());
     Error::Utf8Decoding {
         source: weavon::ast::join_text!("'", name, "'").into_text(),
         offset: offset as u64,
         byte: bytes.get(offset).copied().unwrap_or(0),
     }
+    .into()
 }
 
 /// Returns the offset that Pandoc names in a UTF-8 error: the first byte that
@@ -620,9 +679,26 @@ impl VisitorMut for FileScope<'_> {
     }
 }
 
+/// The name and the identifier prefix of each input of `--file-scope`.
+pub(super) fn file_scope_paths<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(Text, Text)> {
+    names
+        .map(|name| (name.into_text(), file_scope_prefix(name)))
+        .collect_vec()
+}
+
+/// The identifiers of a document tree in JSON or native format stay.
+pub(super) fn scope_file(part: &mut Pandoc, format: &str, prefix: &str, paths: &[(Text, Text)]) {
+    if !matches!(
+        FormatId::from_name(format),
+        Some(FormatId::Json | FormatId::Native)
+    ) {
+        walk_mut(part, &mut FileScope { prefix, paths });
+    }
+}
+
 /// Returns the input files: the files of the defaults files first, then the
 /// files of the command line, as Pandoc reads them.
-pub(super) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
+pub(crate) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
     let mut inputs = settings.input_files.clone().unwrap_or_default();
     if !settings.ignore_args {
         inputs.extend(positional);
@@ -634,11 +710,21 @@ pub(super) enum InputReader {
     Text(ReaderSource<dyn weavon::TextReader>),
     Binary(ReaderSource<dyn weavon::BinaryReader>),
     Plugin(Plugin),
+    Join(JoinReader),
 }
 
 pub(super) enum ReaderSource<R: ?Sized> {
     Builtin(std::sync::Arc<R>),
     Script(crate::lua::CustomScript, Vec<Text>),
+}
+
+pub(super) fn warn_deprecated_reader(from: &Text, to: &str, context: &mut Context) {
+    if from == FormatId::MarkdownGithub && to != FormatId::MarkdownGithub {
+        context.report(LogMessage::Deprecated(
+            from.clone(),
+            "Use gfm instead.".into_text(),
+        ));
+    }
 }
 
 impl ReaderSource<dyn weavon::TextReader> {
@@ -649,9 +735,37 @@ impl ReaderSource<dyn weavon::TextReader> {
         context: &mut Context,
     ) -> Result<Pandoc> {
         match self {
-            Self::Builtin(reader) => reader.read(sources, options, context),
+            Self::Builtin(reader) => Ok(reader.read(sources, options, context)?),
             Self::Script(script, names) => script.read_text(sources, options, names, context),
         }
+    }
+
+    fn read_text_dedup_deprecated(
+        &mut self,
+        format: &str,
+        sources: &Sources,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        if format != FormatId::MarkdownGithub {
+            return self.read_text(sources, options, context);
+        }
+        context.hold_messages();
+        let result = self.read_text(sources, options, context);
+        let mut skipped = false;
+        for message in context.release_messages() {
+            if !skipped
+                && matches!(
+                    &message,
+                    LogMessage::Deprecated(name, _) if name == FormatId::MarkdownGithub
+                )
+            {
+                skipped = true;
+                continue;
+            }
+            context.report(message);
+        }
+        result
     }
 }
 
@@ -662,6 +776,14 @@ impl InputReader {
             InputReader::Text(ReaderSource::Builtin(_))
                 | InputReader::Binary(ReaderSource::Builtin(_))
         )
+    }
+
+    /// The format that reads `input`. `format` is the format of the run.
+    pub(super) fn format_of(&self, input: &RawInput, format: &Text) -> Result<Text> {
+        match self {
+            InputReader::Join(reader) => reader.format_of(input, format),
+            _ => Ok(format.clone()),
+        }
     }
 
     pub(super) fn plugin_for_files(&self, inputs: &[String]) -> Option<&Plugin> {
@@ -731,6 +853,7 @@ impl InputReader {
         context: &mut Context,
     ) -> Result<Pandoc> {
         Ok(match self {
+            InputReader::Join(reader) => reader.read(format, settings, raw, options, context)?,
             InputReader::Plugin(plugin) => {
                 let mut combined = Pandoc::default();
                 for input in raw {
@@ -782,11 +905,16 @@ impl InputReader {
                         text.push('\n');
                     }
                     let text = expand_tabs_owned(text, tab_stop, max_len).ok_or_else(|| {
-                        crate::app_err_fmt(format_args!(
-                                "The tab expansion of {} with --tab-stop={} is larger than {max_len} bytes.",
-                                if name.is_empty() { "<stdin>" } else { name.as_str() },
-                                settings.tab_stop
-                            ))
+                        app_err!(
+                            "The tab expansion of {} with --tab-stop={} is larger than {} bytes.",
+                            display: if name.is_empty() {
+                                "<stdin>"
+                            } else {
+                                name.as_str()
+                            },
+                            settings.tab_stop,
+                            max_len
+                        )
                     })?;
                     sources.push(Source {
                         name: name.into_text(),
@@ -799,30 +927,17 @@ impl InputReader {
                 }
                 let sources = sources.0;
                 if settings.file_scope && sources.len() > 1 {
-                    let paths: Vec<(Text, Text)> = sources
-                        .iter()
-                        .map(|source| (source.name.clone(), file_scope_prefix(&source.name)))
-                        .collect();
+                    let paths = file_scope_paths(sources.iter().map(|source| source.name.as_str()));
                     let mut combined = Pandoc::default();
                     for (source, (_, prefix)) in sources.into_iter().zip(&paths) {
-                        let mut part =
-                            reader.read_text(&Sources(vec![source]), reader_options, context)?;
-                        if !matches!(
-                            FormatId::from_name(format),
-                            Some(FormatId::Json | FormatId::Native)
-                        ) {
-                            walk_mut(
-                                &mut part,
-                                &mut FileScope {
-                                    prefix,
-                                    paths: &paths,
-                                },
-                            );
-                        }
-                        for (key, value) in part.meta.0 {
-                            combined.meta.0.entry(key).or_insert(value);
-                        }
-                        combined.blocks.extend(part.blocks);
+                        let mut part = reader.read_text_dedup_deprecated(
+                            format,
+                            &Sources(vec![source]),
+                            reader_options,
+                            context,
+                        )?;
+                        scope_file(&mut part, format, prefix, &paths);
+                        append(&mut combined, part);
                     }
                     // Each read replaces the span table with the spans of one
                     // file, relative to that file. The spans do not fit the
@@ -830,7 +945,12 @@ impl InputReader {
                     *context.span_table_mut() = weavon::SpanTable::default();
                     combined
                 } else {
-                    reader.read_text(&Sources(sources), reader_options, context)?
+                    reader.read_text_dedup_deprecated(
+                        format,
+                        &Sources(sources),
+                        reader_options,
+                        context,
+                    )?
                 }
             }
             InputReader::Binary(reader) => {
@@ -844,7 +964,7 @@ impl InputReader {
                             reader.read(&input.bytes, options, context)
                         }
                         ReaderSource::Script(script, names) => {
-                            script.read_binary(&input.bytes, options, names, context)
+                            Ok(script.read_binary(&input.bytes, options, names, context)?)
                         }
                     }?;
                     append(&mut combined, part);
@@ -863,7 +983,7 @@ pub(super) fn append(combined: &mut Pandoc, part: Pandoc) {
 #[cfg(test)]
 mod limit_tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Read as _};
 
     #[test]
     fn read_reader_limited_rejects_oversized_stream_without_buffering_all() {

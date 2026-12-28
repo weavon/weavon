@@ -1,118 +1,204 @@
-use std::sync::Arc;
-use weavon_ast::slicing::SliceExt as _;
+use super::dom::{Node, named};
 
-use super::Node;
-
-/// CSS rule parsed from `<style>` blocks.
-pub(super) struct CssRule {
-    pub(super) selector: Selector,
-    pub(super) decls: Arc<[(String, String)]>,
+named! {
+    enum Prop {
+        BaselineShift = "baseline-shift",
+        ClipPath = "clip-path",
+        ClipRule = "clip-rule",
+        Color = "color",
+        ColorInterpolationFilters = "color-interpolation-filters",
+        Display = "display",
+        DominantBaseline = "dominant-baseline",
+        Fill = "fill",
+        FillOpacity = "fill-opacity",
+        FillRule = "fill-rule",
+        Filter = "filter",
+        FloodColor = "flood-color",
+        FloodOpacity = "flood-opacity",
+        FontFamily = "font-family",
+        FontSize = "font-size",
+        FontStyle = "font-style",
+        FontWeight = "font-weight",
+        MarkerEnd = "marker-end",
+        MarkerStart = "marker-start",
+        Mask = "mask",
+        MaskType = "mask-type",
+        Offset = "offset",
+        Opacity = "opacity",
+        StopColor = "stop-color",
+        StopOpacity = "stop-opacity",
+        Stroke = "stroke",
+        StrokeDasharray = "stroke-dasharray",
+        StrokeDashoffset = "stroke-dashoffset",
+        StrokeLinecap = "stroke-linecap",
+        StrokeLinejoin = "stroke-linejoin",
+        StrokeMiterlimit = "stroke-miterlimit",
+        StrokeOpacity = "stroke-opacity",
+        StrokeWidth = "stroke-width",
+        TextAnchor = "text-anchor",
+        VerticalAlign = "vertical-align",
+        Visibility = "visibility",
+        WhiteSpace = "white-space",
+        XmlSpace = "xml:space",
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Combinator {
-    Descendant,
-    Child,
-}
+/// `XmlSpace` must stay the last property.
+const PROPS: usize = Prop::XmlSpace as usize + 1;
 
-enum SimpleSelector {
-    Tag(String),
-    Class(String),
-    TagClass(String, String),
-    Id(String),
-}
+pub(super) struct Props<'a>(Box<[Option<&'a str>; PROPS]>);
 
-impl SimpleSelector {
-    fn specificity(&self) -> (u16, u16, u16) {
-        match self {
-            SimpleSelector::Tag(_) => (0, 0, 1),
-            SimpleSelector::Class(_) => (0, 1, 0),
-            SimpleSelector::TagClass(_, _) => (0, 1, 1),
-            SimpleSelector::Id(_) => (1, 0, 0),
-        }
+impl<'a> Props<'a> {
+    pub(super) fn new() -> Self {
+        Self(Box::new([None; PROPS]))
     }
 
-    fn matches(&self, node: &Node) -> bool {
-        match self {
-            SimpleSelector::Tag(t) => node.tag.eq_ignore_ascii_case(t),
-            SimpleSelector::Class(c) => node
-                .attr("class")
-                .is_some_and(|classes| classes.split_ascii_whitespace().any(|tok| tok == c)),
-            SimpleSelector::TagClass(t, c) => {
-                node.tag.eq_ignore_ascii_case(t)
-                    && node
-                        .attr("class")
-                        .is_some_and(|classes| classes.split_ascii_whitespace().any(|tok| tok == c))
+    pub(super) fn get(&self, prop: Prop) -> Option<&'a str> {
+        self.0[prop as usize]
+    }
+
+    pub(super) fn set(&mut self, prop: Prop, value: &'a str) {
+        self.0[prop as usize] = Some(value);
+    }
+
+    pub(super) fn is_none(&self, prop: Prop) -> bool {
+        self.get(prop)
+            .is_some_and(|v| v.eq_ignore_ascii_case("none"))
+    }
+
+    pub(super) fn keyword<'w>(&self, prop: Prop, word: &'w mut String) -> &'w str {
+        word.clear();
+        word.push_str(self.get(prop).unwrap_or_default());
+        word.make_ascii_lowercase();
+        word
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Stylesheet<'a> {
+    rules: Vec<Rule<'a>>,
+    decls: Vec<(Prop, &'a str)>,
+}
+
+struct Rule<'a> {
+    specificity: [u16; 3],
+    parts: Vec<Compound<'a>>,
+    decls: std::ops::Range<usize>,
+}
+
+/// One part of a selector. An empty name matches each element.
+struct Compound<'a> {
+    is_child: bool,
+    tag: &'a str,
+    class: &'a str,
+    id: &'a str,
+}
+
+const MAX_RULES: usize = 16_384;
+
+impl<'a> Stylesheet<'a> {
+    /// Adds the rules of `css`, which has no comments. Returns the number of
+    /// `@font-face` rules, which the parser ignores.
+    pub(super) fn add(&mut self, css: &'a str) -> usize {
+        let mut font_faces = 0;
+        let mut rest = css;
+        loop {
+            rest = rest.trim_start();
+            if rest.starts_with('@') {
+                let name = rest.get(..10);
+                if name.is_some_and(|s| s.eq_ignore_ascii_case("@font-face")) {
+                    font_faces += 1;
+                }
+                rest = skip_css_at_rule(rest);
+                continue;
             }
-            SimpleSelector::Id(id) => node.attr("id").is_some_and(|nid| nid == id),
+            let Some((selectors, after)) = rest.split_once('{') else {
+                break;
+            };
+            let Some((body, tail)) = after.split_once('}') else {
+                break;
+            };
+            rest = tail;
+            let start = self.decls.len();
+            let mut is_empty = true;
+            for (name, value) in style_decls(body) {
+                is_empty = false;
+                self.decls
+                    .extend(Prop::from_name(name).map(|prop| (prop, value)));
+            }
+            if is_empty {
+                continue;
+            }
+            let decls = start..self.decls.len();
+            for selector in selectors.split(',') {
+                if self.rules.len() >= MAX_RULES {
+                    break;
+                }
+                if let Some((specificity, parts)) = parse_selector(selector) {
+                    self.rules.push(Rule {
+                        specificity,
+                        parts,
+                        decls: decls.clone(),
+                    });
+                }
+            }
+        }
+        font_faces
+    }
+
+    /// Orders the rules by specificity, then by their place in the document.
+    pub(super) fn sort(&mut self) {
+        use weavon_ast::sort::SortCold as _;
+        self.rules.sort_cold_by_key(|rule| rule.specificity);
+    }
+
+    pub(super) fn apply(&self, node: &Node<'_>, ancestors: &[&Node<'_>], props: &mut Props<'a>) {
+        for rule in &self.rules {
+            if rule.matches(node, ancestors) {
+                for &(prop, value) in self.decls.get(rule.decls.clone()).unwrap_or_default() {
+                    props.set(prop, value);
+                }
+            }
         }
     }
 }
 
-pub(super) struct Selector {
-    /// Ordered from leftmost to rightmost; `parts[i].0` is the combinator
-    /// connecting `parts[i - 1]` to `parts[i]`.
-    parts: Vec<(Option<Combinator>, SimpleSelector)>,
+impl Compound<'_> {
+    fn matches(&self, node: &Node<'_>) -> bool {
+        (self.tag.is_empty() || node.name.eq_ignore_ascii_case(self.tag))
+            && (self.class.is_empty()
+                || node.attr("class").is_some_and(|classes| {
+                    classes
+                        .split_ascii_whitespace()
+                        .any(|name| name == self.class)
+                }))
+            && (self.id.is_empty() || node.attr("id") == Some(self.id))
+    }
 }
 
-impl Selector {
-    pub(super) fn specificity(&self) -> (u16, u16, u16) {
-        let mut ids = 0u16;
-        let mut classes = 0u16;
-        let mut tags = 0u16;
-        for (_, part) in &self.parts {
-            let (i, c, t) = part.specificity();
-            ids = ids.saturating_add(i);
-            classes = classes.saturating_add(c);
-            tags = tags.saturating_add(t);
-        }
-        (ids, classes, tags)
-    }
-
-    pub(super) fn matches(&self, node: &Node, nodes: &[Node], ancestors: &[usize]) -> bool {
-        let Some((last_comb, last_sel)) = self.parts.last() else {
+impl Rule<'_> {
+    fn matches(&self, node: &Node<'_>, mut ancestors: &[&Node<'_>]) -> bool {
+        let Some((last, parts)) = self.parts.split_last() else {
             return false;
         };
-        if !last_sel.matches(node) {
+        if !last.matches(node) {
             return false;
         }
-        if self.parts.len() == 1 {
-            return true;
-        }
-        let mut anc_end = ancestors.len();
-        let mut comb = *last_comb;
-        for idx in (0..self.parts.len() - 1).rev() {
-            let (prev_comb, sel) = &self.parts[idx];
-            match comb {
-                Some(Combinator::Child) => {
-                    if anc_end == 0 {
-                        return false;
-                    }
-                    anc_end -= 1;
-                    let Some(anc) = nodes.get(ancestors.copy_at(anc_end)) else {
-                        return false;
-                    };
-                    if !sel.matches(anc) {
-                        return false;
-                    }
+        let mut is_child = last.is_child;
+        for part in parts.iter().rev() {
+            loop {
+                let Some((ancestor, above)) = ancestors.split_last() else {
+                    return false;
+                };
+                ancestors = above;
+                if part.matches(ancestor) {
+                    break;
                 }
-                Some(Combinator::Descendant) | None => {
-                    let mut found = None;
-                    for pos in (0..anc_end).rev() {
-                        if let Some(anc) = nodes.get(ancestors.copy_at(pos))
-                            && sel.matches(anc)
-                        {
-                            found = Some(pos);
-                            break;
-                        }
-                    }
-                    let Some(pos) = found else {
-                        return false;
-                    };
-                    anc_end = pos;
+                if is_child {
+                    return false;
                 }
             }
-            comb = *prev_comb;
+            is_child = part.is_child;
         }
         true
     }
@@ -133,7 +219,7 @@ pub(super) fn strip_css_comments(css: &str) -> String {
     out
 }
 
-pub(super) fn skip_css_at_rule(rest: &str) -> &str {
+fn skip_css_at_rule(rest: &str) -> &str {
     let mut depth = 0usize;
     for (i, &b) in rest.as_bytes().iter().enumerate() {
         match b {
@@ -151,92 +237,57 @@ pub(super) fn skip_css_at_rule(rest: &str) -> &str {
     ""
 }
 
-pub(super) fn parse_style_decls(input: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for decl in input.split(';') {
-        let Some((k, v)) = decl.split_once(':') else {
-            continue;
-        };
-        let key = k.trim().to_ascii_lowercase();
-        let val = v.trim();
-        let val = val
-            .strip_suffix("!important")
-            .map_or(val, str::trim)
-            .to_owned();
-        if !key.is_empty() && !val.is_empty() {
-            out.push((key, val));
-        }
-    }
-    out
+pub(super) fn style_decls(input: &str) -> impl Iterator<Item = (&str, &str)> {
+    input.split(';').filter_map(|decl| {
+        let (name, value) = decl.split_once(':')?;
+        let (name, value) = (name.trim(), value.trim());
+        let value = value.strip_suffix("!important").map_or(value, str::trim);
+        (!name.is_empty() && !value.is_empty()).then_some((name, value))
+    })
 }
 
-fn parse_atom_selector(raw: &str) -> Option<SimpleSelector> {
+fn parse_compound(raw: &str, is_child: bool) -> Option<Compound<'_>> {
     let sel = raw.trim();
-    if sel.is_empty()
-        || sel
-            .contains(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '+' | '~' | '[' | ':'))
-    {
-        return None;
-    }
-    if let Some(id) = sel.strip_prefix('#') {
-        return (!id.is_empty()).then(|| SimpleSelector::Id(id.to_owned()));
-    }
-    if let Some(cls) = sel.strip_prefix('.') {
-        return (!cls.is_empty()).then(|| SimpleSelector::Class(cls.to_owned()));
-    }
-    if let Some((tag, cls)) = sel.split_once('.') {
-        if !tag.is_empty() && !cls.is_empty() && !cls.contains('.') {
-            return Some(SimpleSelector::TagClass(tag.to_owned(), cls.to_owned()));
+    let (tag, class, id) = if let Some(id) = sel.strip_prefix('#') {
+        ("", "", id)
+    } else if let Some(class) = sel.strip_prefix('.') {
+        ("", class, "")
+    } else if let Some((tag, class)) = sel.split_once('.') {
+        if class.is_empty() || class.contains('.') {
+            return None;
         }
-        return None;
-    }
-    Some(SimpleSelector::Tag(sel.to_owned()))
-}
-
-pub(super) fn parse_simple_selector(raw: &str) -> Option<Selector> {
-    let sel = raw.trim();
-    if sel.is_empty() || sel.contains(['+', '~', '[', ':']) {
-        return None;
-    }
-    let mut parts: Vec<(Option<Combinator>, SimpleSelector)> = Vec::new();
-    let mut pending_comb: Option<Combinator> = None;
-    let mut token = String::new();
-    let flush = |token: &mut String,
-                 pending_comb: &mut Option<Combinator>,
-                 parts: &mut Vec<(Option<Combinator>, SimpleSelector)>|
-     -> Option<()> {
-        if token.is_empty() {
-            return Some(());
-        }
-        let atom = parse_atom_selector(token)?;
-        token.clear();
-        let comb = if parts.is_empty() {
-            None
-        } else {
-            Some(pending_comb.take().unwrap_or(Combinator::Descendant))
-        };
-        parts.push((comb, atom));
-        Some(())
+        (tag, class, "")
+    } else {
+        (sel, "", "")
     };
-    for ch in sel.chars() {
-        if ch == '>' {
-            flush(&mut token, &mut pending_comb, &mut parts)?;
-            if parts.is_empty() || pending_comb == Some(Combinator::Child) {
-                return None;
-            }
-            pending_comb = Some(Combinator::Child);
-        } else if ch.is_ascii_whitespace() {
-            flush(&mut token, &mut pending_comb, &mut parts)?;
-            if !parts.is_empty() && pending_comb.is_none() {
-                pending_comb = Some(Combinator::Descendant);
-            }
-        } else {
-            token.push(ch);
-        }
-    }
-    flush(&mut token, &mut pending_comb, &mut parts)?;
-    if parts.is_empty() || pending_comb == Some(Combinator::Child) {
+    let is_empty = tag.is_empty() && class.is_empty() && id.is_empty();
+    (!is_empty).then_some(Compound {
+        is_child,
+        tag,
+        class,
+        id,
+    })
+}
+
+fn parse_selector(raw: &str) -> Option<([u16; 3], Vec<Compound<'_>>)> {
+    let sel = raw.trim();
+    if sel.contains(['+', '~', '[', ':']) {
         return None;
     }
-    Some(Selector { parts })
+    let mut specificity = [0_u16; 3];
+    let mut parts = Vec::new();
+    for (index, group) in sel.split('>').enumerate() {
+        let mut is_child = index > 0;
+        let mut words = group.split_ascii_whitespace().peekable();
+        words.peek()?;
+        for word in words {
+            let part = parse_compound(word, is_child)?;
+            is_child = false;
+            for (count, name) in specificity.iter_mut().zip([part.id, part.class, part.tag]) {
+                *count = count.saturating_add(u16::from(!name.is_empty()));
+            }
+            parts.push(part);
+        }
+    }
+    Some((specificity, parts))
 }

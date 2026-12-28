@@ -232,7 +232,8 @@ fn diagnostic_loc_needs_a_source_name_and_keeps_a_hash() {
         finding.and_then(|finding| finding.locator.as_deref()),
         Some("p1")
     );
-    for entry in anonymous.to_diagnostic_entries() {
+    let file = weavon_core::SourceMap::new().add_file("q#3.pdf", "");
+    for entry in anonymous.to_diagnostic_entries(file) {
         assert!(entry.loc().is_none());
     }
     let named = scan(
@@ -240,7 +241,7 @@ fn diagnostic_loc_needs_a_source_name_and_keeps_a_hash() {
         &ShieldOptions::default(),
     );
     let locs: Vec<String> = named
-        .to_diagnostic_entries()
+        .to_diagnostic_entries(file)
         .iter()
         .filter_map(|entry| match entry.loc() {
             Some(Loc::Locator(locator)) => Some(locator.path().to_owned()),
@@ -253,7 +254,8 @@ fn diagnostic_loc_needs_a_source_name_and_keeps_a_hash() {
 #[test]
 fn incomplete_diagnostic_has_no_fix_and_each_rule_has_a_subject_and_a_one_sentence_fix() {
     let report = report(&[0, 1, 2, 3, 0, 9, 8], None);
-    let entries = report.to_diagnostic_entries();
+    let file = weavon_core::SourceMap::new().add_file("input", "");
+    let entries = report.to_diagnostic_entries(file);
     assert!(!entries.is_empty());
     assert!(entries.iter().all(|entry| entry.fix().is_none()));
     let unread = &report.findings()[0];

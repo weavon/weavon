@@ -1,5 +1,6 @@
 //! Expands the include directives of a document, one file at a time.
 
+use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Meta};
 use weavon_core::{
@@ -11,10 +12,13 @@ use crate::formats;
 use crate::util::{child_block_lists_mut, is_absolute_path, join_path, parent_dir};
 
 use super::data::{self, DataFormat, JsonOutcome};
+use super::spans::FileSpans;
 use super::{
-    Directive, IncludeOptions, MAX_INCLUDE_BYTES, decode_file, fail, format_for_path, is_within,
-    select_text, shift_headings,
+    Directive, IncludeOptions, Key, MAX_INCLUDE_BYTES, bad_directive, decode_file, fail,
+    format_for_path, is_within, select_text, shift_headings,
 };
+
+type Content = (Vec<Block>, Meta, Option<Arc<FileSpans>>);
 
 pub(super) struct State<'a> {
     options: &'a IncludeOptions,
@@ -34,31 +38,10 @@ pub(super) struct State<'a> {
     deepest: usize,
     /// The path of each expansion, in order, with repeats.
     visits: Vec<String>,
-    /// The expanded content of each file selection.
-    cache: Vec<(CacheKey, Expanded)>,
+    cache: Vec<(Directive, Expanded)>,
     /// The chain of open files, the root first.
     stack: Vec<String>,
     pub(super) included: Vec<String>,
-}
-
-/// A file and the directive attributes that select and parse its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CacheKey {
-    id: String,
-    path: String,
-    lines: Option<String>,
-    start: Option<String>,
-    end: Option<String>,
-    code: Option<String>,
-    dedent: bool,
-    format: Option<String>,
-    header: Option<String>,
-    limit: Option<String>,
-    columns: Option<String>,
-    caption: Option<String>,
-    sheet: Option<String>,
-    range: Option<String>,
-    pointer: Option<String>,
 }
 
 /// The content of one expansion, with its nested expansions, and the cost
@@ -67,6 +50,7 @@ struct CacheKey {
 struct Expanded {
     blocks: Vec<Block>,
     meta: Meta,
+    spans: Option<Arc<FileSpans>>,
     /// The number of expansions, the first one included.
     expansions: usize,
     /// The size of the included text, in bytes.
@@ -111,24 +95,43 @@ impl<'a> State<'a> {
 impl State<'_> {
     /// Expands the directives of a list of blocks, and the directives in
     /// each nested list.
-    pub(super) fn expand_list(
+    pub(super) fn expand_document(
         &mut self,
         blocks: &mut Vec<Block>,
         dir: &str,
         meta: &mut Meta,
         context: &mut Context,
+    ) -> Result<Option<FileSpans>> {
+        let mut file = (context.track_source_spans() && !context.source_map().is_empty())
+            .then(|| FileSpans::record(blocks, context.span_table()));
+        self.expand_list(blocks, dir, meta, context, &mut file)?;
+        Ok(file)
+    }
+
+    fn expand_list(
+        &mut self,
+        blocks: &mut Vec<Block>,
+        dir: &str,
+        meta: &mut Meta,
+        context: &mut Context,
+        file: &mut Option<FileSpans>,
     ) -> Result<()> {
         let mut index = 0;
         while index < blocks.len() {
             if let Some(directive) = Directive::from_block(blocks.at(index)) {
-                let replacement = self.include(&directive, dir, meta, context)?;
+                let (replacement, spans) = self.include(&directive, dir, meta, context)?;
+                if let Some(file) = file {
+                    file.children.push(
+                        spans.unwrap_or_else(|| Arc::new(FileSpans::generated(&replacement))),
+                    );
+                }
                 let count = replacement.len();
                 blocks.splice(index..=index, replacement);
                 index += count;
                 continue;
             }
             for list in child_block_lists_mut(blocks.at_mut(index)) {
-                self.expand_list(list, dir, meta, context)?;
+                self.expand_list(list, dir, meta, context, file)?;
             }
             index += 1;
         }
@@ -143,7 +146,7 @@ impl State<'_> {
         dir: &str,
         meta: &mut Meta,
         context: &mut Context,
-    ) -> Result<Vec<Block>> {
+    ) -> Result<(Vec<Block>, Option<Arc<FileSpans>>)> {
         context.check_deadline()?;
         if directive.file.is_empty() {
             return Err(fail(
@@ -169,23 +172,9 @@ impl State<'_> {
             ));
         }
         self.check_depth(1, &path, context)?;
-        let key = CacheKey {
-            id: directive.id.clone(),
-            path: path.clone(),
-            lines: directive.lines.clone(),
-            start: directive.start.clone(),
-            end: directive.end.clone(),
-            code: directive.code.clone(),
-            dedent: directive.dedent,
-            format: directive.format.clone(),
-            header: directive.header.clone(),
-            limit: directive.limit.clone(),
-            columns: directive.columns.clone(),
-            caption: directive.caption.clone(),
-            sheet: directive.sheet.clone(),
-            range: directive.range.clone(),
-            pointer: directive.pointer.clone(),
-        };
+        let mut key = directive.clone();
+        key.file.clone_from(&path);
+        key.values[Key::ShiftHeadings as usize] = None;
         let expanded = match self.cache.iter().find(|(k, _)| k == &key) {
             Some((_, hit)) => {
                 let hit = hit.clone();
@@ -207,12 +196,12 @@ impl State<'_> {
             }
         };
         let mut blocks = expanded.blocks;
-        if let Some(shift) = &directive.shift_headings {
+        if let Some(shift) = directive.get(Key::ShiftHeadings) {
             let shift: i64 = shift.trim().parse().map_err(|_| {
-                fail(
+                bad_directive(
                     context,
-                    "E_INCLUDE_DIRECTIVE",
-                    weavon_ast::join_text!(path, ": `shift-headings` is not a number: ", shift),
+                    &path,
+                    &weavon_ast::join_text!("`shift-headings` is not a number: ", shift),
                     "use a whole number, for example `shift-headings=1`",
                 )
             })?;
@@ -221,7 +210,7 @@ impl State<'_> {
         for (key, value) in expanded.meta.0 {
             meta.0.entry(key).or_insert(value);
         }
-        Ok(blocks)
+        Ok((blocks, expanded.spans))
     }
 
     /// Reads, selects and parses one file, and expands its own directives.
@@ -248,130 +237,25 @@ impl State<'_> {
                 ));
             }
         };
-        let data_format = if directive.code.is_none() {
-            DataFormat::detect(&path, directive.format.as_deref())
-        } else {
-            None
+        if !self.included.contains(&path) {
+            self.included.push(path.clone());
+        }
+        self.deepest = self.deepest.max(stack_len + 1);
+        let table = match directive.get(Key::Code) {
+            Some(_) => None,
+            None => DataFormat::detect(&path, directive.get(Key::Format)),
         };
-        let (blocks, meta) = if let Some(data_fmt) = data_format {
-            if !self.included.contains(&path) {
-                self.included.push(path.clone());
-            }
-            self.deepest = self.deepest.max(stack_len + 1);
-            let spec = directive.table_spec();
-            let has_text_select = directive.lines.is_some()
-                || directive.start.is_some()
-                || directive.end.is_some()
-                || directive.dedent;
-            if data_fmt.is_binary() {
-                self.spend(0, bytes_read.len(), &path, context)?;
-                let blocks = data::parse_xlsx(&bytes_read, &spec, &path, context)?;
-                (blocks, Meta::default())
-            } else if data_fmt == DataFormat::Json {
-                let text = decode_file(bytes_read, &path, context)?;
-                let has_json_table_attrs = directive.format.is_some() || spec.has_table_attrs();
-                if !has_json_table_attrs {
-                    let selected = if has_text_select {
-                        std::borrow::Cow::Owned(select_text(&text, directive).map_err(
-                            |message| {
-                                fail(
-                                    context,
-                                    "E_INCLUDE_DIRECTIVE",
-                                    weavon_ast::join_text!(path, ": ", message),
-                                    "check the `lines`, `start` and `end` attributes",
-                                )
-                            },
-                        )?)
-                    } else {
-                        std::borrow::Cow::Borrowed(text.as_str())
-                    };
-                    self.spend(0, selected.len(), &path, context)?;
-                    // A JSON table without `pointer` must be a top-level array `[...]`.
-                    // Objects (including deeply nested Pandoc AST JSON) and text-selected
-                    // non-arrays go straight to the regular Pandoc JSON reader so the
-                    // table depth/value cap never rejects valid Pandoc AST JSON.
-                    if selected.trim_start().starts_with('[') {
-                        match data::parse_json(selected.as_bytes(), &spec, &path, context)? {
-                            JsonOutcome::Blocks(blocks) => (blocks, Meta::default()),
-                            JsonOutcome::PandocAst => self.parse_text_document(
-                                selected.into_owned(),
-                                "json",
-                                &path,
-                                context,
-                            )?,
-                        }
-                    } else {
-                        self.parse_text_document(selected.into_owned(), "json", &path, context)?
-                    }
-                } else {
-                    self.spend(0, text.len(), &path, context)?;
-                    match data::parse_json(text.as_bytes(), &spec, &path, context)? {
-                        JsonOutcome::Blocks(blocks) => (blocks, Meta::default()),
-                        JsonOutcome::PandocAst => {
-                            self.parse_text_document(text, "json", &path, context)?
-                        }
-                    }
-                }
-            } else {
-                let decoded = data::decode_delimited(bytes_read, &path, context)?;
-                let selected = if has_text_select {
-                    std::borrow::Cow::Owned(select_text(&decoded, directive).map_err(
-                        |message| {
-                            fail(
-                                context,
-                                "E_INCLUDE_DIRECTIVE",
-                                weavon_ast::join_text!(path, ": ", message),
-                                "check the `lines`, `start` and `end` attributes",
-                            )
-                        },
-                    )?)
-                } else {
-                    std::borrow::Cow::Borrowed(decoded.as_str())
-                };
-                self.spend(0, selected.len(), &path, context)?;
-                let blocks = data::parse_delimited(&selected, data_fmt, &spec, &path, context)?;
-                (blocks, Meta::default())
-            }
+        let (blocks, meta, spans) = if table == Some(DataFormat::Xlsx) {
+            self.spend(0, bytes_read.len(), &path, context)?;
+            let blocks = data::parse_xlsx(&bytes_read, directive, &path, context)?;
+            (blocks, Meta::default(), None)
         } else {
-            let text = decode_file(bytes_read, &path, context)?;
-            let selected = select_text(&text, directive).map_err(|message| {
-                fail(
-                    context,
-                    "E_INCLUDE_DIRECTIVE",
-                    weavon_ast::join_text!(path, ": ", message),
-                    "check the `lines`, `start` and `end` attributes",
-                )
-            })?;
-            self.spend(0, selected.len(), &path, context)?;
-            if !self.included.contains(&path) {
-                self.included.push(path.clone());
-            }
-            self.deepest = self.deepest.max(stack_len + 1);
-            if let Some(language) = &directive.code {
-                let classes = if language.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![weavon_core::shared::text_from(language)]
-                };
-                let code = selected.trim_end_matches('\n');
-                (
-                    vec![Block::code_block(
-                        Attr::new("", classes, vec![]),
-                        weavon_core::shared::text_from(code),
-                    )],
-                    Meta::default(),
-                )
-            } else {
-                let format = directive
-                    .format
-                    .clone()
-                    .unwrap_or_else(|| format_for_path(&path).to_owned());
-                self.parse_text_document(selected, &format, &path, context)?
-            }
+            self.expand_text(directive, table, bytes_read, &path, context)?
         };
         Ok(Expanded {
             blocks,
             meta,
+            spans,
             expansions: self.expansions - expansions,
             bytes: self.total_bytes - bytes,
             visits: self.visits.get(visits..).unwrap_or_default().to_vec(),
@@ -379,13 +263,74 @@ impl State<'_> {
         })
     }
 
+    fn expand_text(
+        &mut self,
+        directive: &Directive,
+        table: Option<DataFormat>,
+        bytes: Vec<u8>,
+        path: &str,
+        context: &mut Context,
+    ) -> Result<Content> {
+        let mut text = decode_file(bytes, path, context)?;
+        let mut skipped = 0;
+        let json = table == Some(DataFormat::Json);
+        if table.is_some() && !json {
+            data::check_delimited(&text, path, context)?;
+        }
+        let json_table =
+            json && (directive.get(Key::Format).is_some() || directive.has_table_attrs());
+        if table.is_none() || (directive.selects_text() && !json_table) {
+            (text, skipped) = select_text(&text, directive).map_err(|message| {
+                bad_directive(
+                    context,
+                    path,
+                    &message,
+                    "check the `lines`, `start` and `end` attributes",
+                )
+            })?;
+        }
+        self.spend(0, text.len(), path, context)?;
+        if json {
+            // A JSON table without `pointer` must be a top-level array `[...]`.
+            // Objects (including deeply nested Pandoc AST JSON) and text-selected
+            // non-arrays go straight to the regular Pandoc JSON reader so the
+            // table depth/value cap never rejects valid Pandoc AST JSON.
+            if (json_table || text.trim_start().starts_with('['))
+                && let JsonOutcome::Blocks(blocks) =
+                    data::parse_json(text.as_bytes(), directive, path, context)?
+            {
+                return Ok((blocks, Meta::default(), None));
+            }
+            return self.parse_text_document(text, skipped, "json", path, context);
+        }
+        if let Some(format) = table {
+            let blocks = data::parse_delimited(&text, format, directive, path, context)?;
+            return Ok((blocks, Meta::default(), None));
+        }
+        if let Some(language) = directive.get(Key::Code) {
+            let classes = if language.is_empty() {
+                Vec::new()
+            } else {
+                vec![weavon_core::shared::text_from(language)]
+            };
+            let code = weavon_core::shared::text_from(text.trim_end_matches('\n'));
+            let block = Block::code_block(Attr::new("", classes, vec![]), code);
+            return Ok((vec![block], Meta::default(), None));
+        }
+        let format = directive
+            .get(Key::Format)
+            .unwrap_or_else(|| format_for_path(path));
+        self.parse_text_document(text, skipped, format, path, context)
+    }
+
     fn parse_text_document(
         &mut self,
         selected: String,
+        skipped: u32,
         format: &str,
         path: &str,
         context: &mut Context,
-    ) -> Result<(Vec<Block>, Meta)> {
+    ) -> Result<Content> {
         let reader = formats::text_reader_with_mode(format, CompatMode::Native)
             .ok_or_else(|| Error::UnknownReader(weavon_core::shared::text_from(format)))?;
         let mut options = self.reader_options.clone();
@@ -396,19 +341,34 @@ impl State<'_> {
             name: weavon_core::shared::text_from(path),
             text: weavon_core::shared::text_owned(selected),
         }]);
-        // The span table holds the spans of the parent file. An included
-        // file has other offsets, so its read records no spans.
-        let track = context.track_source_spans();
-        context.set_track_source_spans(false);
-        let included = reader.read(&sources, &options, context);
-        context.set_track_source_spans(track);
-        let mut included = included?;
-        self.stack.push(path.to_owned());
-        let mut blocks = std::mem::take(&mut included.blocks);
-        let result = self.expand_list(&mut blocks, &parent_dir(path), &mut included.meta, context);
-        self.stack.pop();
-        result?;
-        Ok((blocks, included.meta))
+        let parent = std::mem::take(context.span_table_mut());
+        let result = reader
+            .read(&sources, &options, context)
+            .map_err(crate::BoxError::from)
+            .and_then(|mut included| {
+                self.stack.push(path.to_owned());
+                let result = self.expand_document(
+                    &mut included.blocks,
+                    &parent_dir(path),
+                    &mut included.meta,
+                    context,
+                );
+                self.stack.pop();
+                let spans = result?.map(|mut file| {
+                    file.name = path.to_owned();
+                    file.text = sources
+                        .0
+                        .into_iter()
+                        .next()
+                        .map(|source| source.text.into_string())
+                        .unwrap_or_default();
+                    file.skipped = skipped;
+                    Arc::new(file)
+                });
+                Ok((included.blocks, included.meta, spans))
+            });
+        *context.span_table_mut() = parent;
+        result
     }
 
     /// Checks that a file is in the root folder. A host with real files

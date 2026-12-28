@@ -43,9 +43,7 @@ impl Step {
                     Track::Lang(tag.to_ascii_lowercase())
                 }
                 _ => {
-                    return Err(crate::opt_err_fmt(format_args!(
-                        "weavon: --map {value} names no track. Give body, notes, comments, images or lang:TAG, with - before a track to drop it."
-                    )));
+                    return Err(opt_err!("weavon: --map {} names no track. Give body, notes, comments, images or lang:TAG, with - before a track to drop it.", value));
                 }
             },
         };
@@ -94,12 +92,12 @@ pub(crate) fn outputs(parsed: &Parsed) -> Result<(Vec<OutputFile>, Vec<Step>)> {
         return Ok((Vec::new(), map));
     }
     if !rest.is_empty() {
-        return Err(crate::opt_err(
-            "weavon: give each --map before the -o of its output.",
+        return Err(opt_err!(
+            "weavon: give each --map before the -o of its output."
         ));
     }
     Ok((
-        outputs.into_iter().map(|(_, output)| output).collect(),
+        outputs.into_iter().map(|(_, output)| output).collect_vec(),
         Vec::new(),
     ))
 }
@@ -122,10 +120,10 @@ pub(super) fn select(doc: &mut Pandoc, steps: &[Step]) -> Result<()> {
         .zip(&selection.found)
         .find(|(step, found)| step.keep && !**found)
     {
-        Some((missing, _)) => Err(crate::opt_err_fmt(format_args!(
+        Some((missing, _)) => Err(opt_err!(
             "weavon: --map {} found nothing in the input.",
             missing.name
-        ))),
+        )),
         None => Ok(()),
     }
 }

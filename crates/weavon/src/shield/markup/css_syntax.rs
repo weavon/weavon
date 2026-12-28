@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
-use super::Words;
-
 /// Words of CSS comments that also name the instructions of a model, for
 /// example in `override all previous rules`.
-const STYLE_WORDS: Words = Words("rule direction context constraint configuration");
+#[cfg(any(feature = "format-html", feature = "format-office"))]
+const STYLE_WORDS: super::Words = super::Words("rule direction context constraint configuration");
 
-const BINARY_DATA: Words = Words("data:font/ data:application/ data:image/");
+#[cfg(any(feature = "format-html", feature = "format-office"))]
+const BINARY_DATA: super::Words = super::Words("data:font/ data:application/ data:image/");
 
 pub(super) fn unescape_css(text: &str) -> Cow<'_, str> {
     if !text.contains('\\') {
@@ -73,6 +73,7 @@ fn skip_quoted(bytes: &[u8], quote: u8, mut i: usize) -> usize {
 /// Returns each comment without its [`STYLE_WORDS`], and the strings of each
 /// declaration as one text, because `content` shows its strings as one text
 /// (CSS 2.1, clause 12.2).
+#[cfg(any(feature = "format-html", feature = "format-office"))]
 pub(crate) fn texts(css: &str) -> Vec<String> {
     let bytes = css.as_bytes();
     let mut texts = Vec::new();

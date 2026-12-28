@@ -46,7 +46,7 @@ mod tests {
     }
 
     #[test]
-    fn fast_list_mismatched_end_does_not_reparse_warnings_or_footnotes() {
+    fn fast_list_mismatched_end_gives_the_messages_and_numbers_of_pandoc() {
         let input = concat!(
             "\\begin{enumerate}\n",
             "\\tightlist \n",
@@ -61,16 +61,15 @@ mod tests {
         let doc = parse_latex(input, &mut context);
         let messages = context.release_messages();
 
-        // `\tightlist ` must be reported once, never duplicated by a fallback re-parse.
+        // Pandoc reads the environment as a list, and then as an unknown environment.
         let tightlist_msgs: Vec<_> = messages
             .iter()
             .filter(|m| {
                 matches!(m, LogMessage::SkippedContent(raw, _) if raw.as_str() == "\\tightlist ")
             })
             .collect();
-        assert_eq!(tightlist_msgs.len(), 1, "messages: {messages:?}");
+        assert_eq!(tightlist_msgs.len(), 2, "messages: {messages:?}");
 
-        // The footnote reference after the failed list must match single-pass numbering (2, not 3).
         let Some(Block::Para(inlines)) = doc.blocks.last() else {
             panic!("expected trailing paragraph, got: {:?}", doc.blocks);
         };
@@ -78,7 +77,7 @@ mod tests {
             Inline::Link(b) if b.2.url.as_str() == "#fn2" => Some(b.1.as_slice()),
             _ => None,
         });
-        assert_eq!(ref_text, Some([Inline::Str("2".into())].as_slice()));
+        assert_eq!(ref_text, Some([Inline::Str("1".into())].as_slice()));
     }
 
     #[test]

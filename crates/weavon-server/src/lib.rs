@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use weavon::memory::MemoryLimit;
 use worker::Isolation;
 
+#[macro_use]
+mod cold_text;
 mod cgi;
 mod channel;
 mod citations;
 mod cli;
-mod cold_text;
 mod convert;
 mod http;
 pub mod lsp;
@@ -56,8 +57,8 @@ pub struct ServerConfig {
     pub bind_addr: String,
     /// Directory for the optional native web interface.
     pub ui: Option<std::path::PathBuf>,
-    /// The server mode. [`CompatMode::Pandoc3_14`], the default, serves only
-    /// the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
+    /// The server mode. [`CompatMode::Pandoc`], the default, serves only
+    /// the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
     /// `/metrics` and the `/v1/` routes.
     pub compat: CompatMode,
     /// Lua source by filter name. Native `/v1/convert` selects a filter
@@ -124,7 +125,7 @@ impl Default for ServerConfig {
             ui: None,
             timeout_secs: 2,
             bind_addr: "0.0.0.0".into(),
-            compat: CompatMode::Pandoc3_14,
+            compat: CompatMode::Pandoc,
             lua_filters: BTreeMap::new(),
             allow_inline_lua_filters: false,
             max_memory: None,
@@ -164,7 +165,7 @@ impl Default for ServerLimits {
     }
 }
 
-pub(crate) use weavon_core::error::{app_err, app_err_fmt};
+pub(crate) use weavon_core::error::app_err;
 
 /// Spawns a thread with an erased closure so `std::thread::Builder::spawn` and
 /// `___rust_begin_short_backtrace` are monomorphized once across the crate.

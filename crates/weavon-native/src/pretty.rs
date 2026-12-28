@@ -25,6 +25,7 @@ fn measure(value: &Value, table: &mut Vec<usize>) -> usize {
         Value::Rec(name, fields) => {
             let fields = fields
                 .iter()
+                .filter_map(Value::field)
                 .map(|(field, value)| field.len() + 3 + measure(value, table));
             name.len() + 1 + block_width(fields)
         }
@@ -158,21 +159,17 @@ impl Renderer {
                 self.newline(base + 2);
                 let width = width - name.len() - 1;
                 if fields.is_empty() || self.fits(width + following_width) {
-                    self.flat_sequence('{', '}', fields, |renderer, (field, value)| {
-                        renderer.flat_field(field, value)
-                    });
+                    self.flat_sequence('{', '}', fields, Self::flat_field);
                     self.column += width;
                 } else {
-                    self.block('{', '}', fields, |renderer, (field, value)| {
-                        renderer.field(field, value)
-                    });
+                    self.block('{', '}', fields, Self::field);
                 }
             }
             Value::List(items) => {
-                self.block('[', ']', items, |renderer, item| renderer.emit(item, 0))
+                self.block('[', ']', items, |renderer, item| renderer.emit(item, 0));
             }
             Value::Tuple(items) => {
-                self.block('(', ')', items, |renderer, item| renderer.emit(item, 0))
+                self.block('(', ')', items, |renderer, item| renderer.emit(item, 0));
             }
             Value::Str(_) | Value::Char(_) | Value::Num { .. } => {}
         }
@@ -188,10 +185,13 @@ impl Renderer {
         }
     }
 
-    fn field(&mut self, field: &str, value: &Value) {
+    fn field(&mut self, part: &Value) {
+        let Some((field, value)) = part.field() else {
+            return;
+        };
         let width = field.len() + 3 + self.widths.copy_at(self.next);
         if self.fits(width) {
-            self.flat_field(field, value);
+            self.flat_field(part);
             self.column += width;
             return;
         }
@@ -202,13 +202,7 @@ impl Renderer {
         self.emit(value, 0);
     }
 
-    fn block<T>(
-        &mut self,
-        open: char,
-        close: char,
-        items: &[T],
-        mut item: impl FnMut(&mut Self, &T),
-    ) {
+    fn block(&mut self, open: char, close: char, items: &[Value], item: fn(&mut Self, &Value)) {
         let base = self.column;
         for (index, value) in items.iter().enumerate() {
             if index > 0 {
@@ -237,9 +231,7 @@ impl Renderer {
             Value::Rec(name, fields) => {
                 self.out.push_str(name);
                 self.out.push(' ');
-                self.flat_sequence('{', '}', fields, |renderer, (field, value)| {
-                    renderer.flat_field(field, value)
-                });
+                self.flat_sequence('{', '}', fields, Self::flat_field);
             }
             Value::List(items) => self.flat_sequence('[', ']', items, Self::flat),
             Value::Tuple(items) => self.flat_sequence('(', ')', items, Self::flat),
@@ -254,7 +246,10 @@ impl Renderer {
         }
     }
 
-    fn flat_field(&mut self, field: &str, value: &Value) {
+    fn flat_field(&mut self, part: &Value) {
+        let Some((field, value)) = part.field() else {
+            return;
+        };
         self.out.push_str(field);
         self.out.push_str(" = ");
         self.flat(value);
@@ -270,12 +265,12 @@ impl Renderer {
         }
     }
 
-    fn flat_sequence<T>(
+    fn flat_sequence(
         &mut self,
         open: char,
         close: char,
-        items: &[T],
-        mut item: impl FnMut(&mut Self, &T),
+        items: &[Value],
+        item: fn(&mut Self, &Value),
     ) {
         self.out.push(open);
         for (index, value) in items.iter().enumerate() {
@@ -295,7 +290,7 @@ impl Renderer {
 /// Pandoc counts the final newline of standalone output as a character of
 /// the last line.
 pub(crate) fn render(
-    builder: &Builder,
+    builder: &mut Builder,
     doc: &Pandoc,
     standalone: bool,
     columns: usize,
@@ -304,9 +299,9 @@ pub(crate) fn render(
     let mut renderer = Renderer::new(columns);
     if !blocks_wider_than(builder, doc, columns)? {
         let value = if standalone {
-            builder.pandoc(doc)?
+            builder.build(doc, Builder::pandoc)?
         } else {
-            builder.blocks(&doc.blocks, 0)?
+            builder.build(doc.blocks.as_slice(), Builder::blocks)?
         };
         renderer.value(&value, following_width);
         return Ok(renderer.out);
@@ -314,7 +309,7 @@ pub(crate) fn render(
     if standalone {
         renderer.text("Pandoc");
         renderer.newline(2);
-        renderer.value(&builder.meta(&doc.meta)?, 0);
+        renderer.value(&builder.build(&doc.meta, Builder::meta)?, 0);
         renderer.newline(2);
     }
     let base = renderer.column;
@@ -323,19 +318,19 @@ pub(crate) fn render(
             renderer.newline(base);
         }
         renderer.text(if index == 0 { "[ " } else { ", " });
-        renderer.value(&builder.block(block, 0)?, 0);
+        renderer.value(&builder.build(block, Builder::block)?, 0);
     }
     renderer.newline(base);
     renderer.text("]");
     Ok(renderer.out)
 }
 
-fn blocks_wider_than(builder: &Builder, doc: &Pandoc, columns: usize) -> Result<bool, TooDeep> {
+fn blocks_wider_than(builder: &mut Builder, doc: &Pandoc, columns: usize) -> Result<bool, TooDeep> {
     let mut table = Vec::new();
     let mut width = 1;
     for block in &doc.blocks {
         table.clear();
-        width += measure(&builder.block(block, 0)?, &mut table) + 3;
+        width += measure(&builder.build(block, Builder::block)?, &mut table) + 3;
         if width > columns {
             return Ok(true);
         }

@@ -1,6 +1,6 @@
 //! Checks that the ANSI writer keeps the empty lines inside a code block.
 //! The expected values are the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Inline, Meta, Pandoc};
 use weavon_core::{Context, Output, WriterOptions};

@@ -1,61 +1,12 @@
-use crate::lexer::{hex_digit, is_number_start, is_regular, is_whitespace};
 use crate::redact::pattern::{self, Pattern};
-
-/// The words of a CMap file (Adobe Technical Note #5014 and ISO 32000-1,
-/// 9.7.5.4 and 9.10.3). A redaction that takes a word of this list for text
-/// breaks the font that uses the CMap.
-const SYNTAX: [&[u8]; 47] = [
-    b"Adobe",
-    b"Adobe-Identity-UCS",
-    b"CIDInit",
-    b"CIDSystemInfo",
-    b"CMap",
-    b"CMapName",
-    b"CMapType",
-    b"CMapVersion",
-    b"Identity",
-    b"Identity-H",
-    b"Identity-V",
-    b"Ordering",
-    b"ProcSet",
-    b"Registry",
-    b"Supplement",
-    b"UCS",
-    b"UIDOffset",
-    b"WMode",
-    b"XUID",
-    b"begin",
-    b"beginbfchar",
-    b"beginbfrange",
-    b"begincidchar",
-    b"begincidrange",
-    b"begincmap",
-    b"begincodespacerange",
-    b"beginnotdefchar",
-    b"beginnotdefrange",
-    b"currentdict",
-    b"def",
-    b"defineresource",
-    b"dict",
-    b"dup",
-    b"end",
-    b"endbfchar",
-    b"endbfrange",
-    b"endcidchar",
-    b"endcidrange",
-    b"endcmap",
-    b"endcodespacerange",
-    b"endnotdefchar",
-    b"endnotdefrange",
-    b"exch",
-    b"findresource",
-    b"pop",
-    b"put",
-    b"usecmap",
-];
+use crate::syntax::{hex_digit, is_number_start, is_one_of, is_regular, is_whitespace};
+use crate::tables;
 
 /// A longer number can be an account number and not a count or a version.
 const MAX_NUMBER_LEN: usize = 4;
+
+/// This byte stands for a word of the syntax, so that no match goes over it.
+const SYNTAX_MARK: u8 = 1;
 
 enum Part<'d> {
     Syntax,
@@ -68,14 +19,29 @@ enum Part<'d> {
 }
 
 pub(crate) fn holds(pattern: &Pattern, data: &[u8]) -> bool {
+    pattern::in_bytes(pattern, &text(data))
+}
+
+pub(crate) fn texts(data: &[u8]) -> Vec<String> {
+    let text = text(data);
+    let parts = text.split(|&byte| byte == SYNTAX_MARK);
+    let parts = parts.map(<[u8]>::trim_ascii);
+    let parts = parts.filter(|part| !part.is_empty());
+    parts
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
+}
+
+fn text(data: &[u8]) -> Vec<u8> {
     let mut text = Vec::with_capacity(data.len());
-    for (part, _) in parts(data) {
+    let mut rest = data;
+    while let Some((part, _)) = next_part(&mut rest) {
         text.extend_from_slice(part.text());
         if let Part::Mapping(_) = part {
-            text.push(1);
+            text.push(SYNTAX_MARK);
         }
     }
-    pattern::in_bytes(pattern, &text)
+    text
 }
 
 pub(crate) fn scrub(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
@@ -84,7 +50,8 @@ pub(crate) fn scrub(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut clean = Vec::with_capacity(data.len());
-    for (part, raw) in parts(data) {
+    let mut rest = data;
+    while let Some((part, raw)) = next_part(&mut rest) {
         let gone = patterns
             .iter()
             .any(|pattern| pattern::in_bytes(pattern, part.text()));
@@ -105,7 +72,7 @@ pub(crate) fn scrub(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
 impl Part<'_> {
     fn text(&self) -> &[u8] {
         match self {
-            Part::Syntax => b"\x01",
+            Part::Syntax => &[SYNTAX_MARK],
             Part::Mapping(text) => text.as_bytes(),
             Part::Space(raw)
             | Part::Comment(raw)
@@ -116,39 +83,38 @@ impl Part<'_> {
     }
 }
 
-fn parts(data: &[u8]) -> impl Iterator<Item = (Part<'_>, &[u8])> {
-    let mut rest = data;
-    std::iter::from_fn(move || {
-        let first = *rest.first()?;
-        let run = |test: fn(u8) -> bool| {
-            let tail = rest[1..].iter().take_while(|&&byte| test(byte)).count();
-            &rest[..tail + 1]
-        };
-        let part = match first {
-            b'%' => Part::Comment(run(|byte| !matches!(byte, b'\r' | b'\n'))),
-            b'(' => Part::Literal(literal(rest)),
-            b'/' => word(run(is_regular), Part::Name),
-            b'<' if !rest.starts_with(b"<<") => return Some(hexadecimal(&mut rest)),
-            _ if is_whitespace(first) => Part::Space(run(is_whitespace)),
-            _ if is_regular(first) => word(run(is_regular), Part::Word),
-            _ => Part::Syntax,
-        };
-        let len = match &part {
-            Part::Syntax if is_regular(first) || first == b'/' => run(is_regular).len(),
-            Part::Syntax if first == b'<' => 2,
-            Part::Syntax => 1,
-            other => other.text().len(),
-        };
-        let (raw, tail) = rest.split_at(len);
-        rest = tail;
-        Some((part, raw))
-    })
+#[inline(never)]
+fn next_part<'d>(rest: &mut &'d [u8]) -> Option<(Part<'d>, &'d [u8])> {
+    let data = *rest;
+    let first = *data.first()?;
+    let run = |test: fn(u8) -> bool| {
+        let tail = data.iter().skip(1).take_while(|&&byte| test(byte));
+        data.get(..=tail.count()).unwrap_or(data)
+    };
+    let part = match first {
+        b'%' => Part::Comment(run(|byte| !matches!(byte, b'\r' | b'\n'))),
+        b'(' => Part::Literal(literal(data)),
+        b'/' => word(run(is_regular), Part::Name),
+        b'<' if !data.starts_with(b"<<") => return Some(hexadecimal(rest)),
+        _ if is_whitespace(first) => Part::Space(run(is_whitespace)),
+        _ if is_regular(first) => word(run(is_regular), Part::Word),
+        _ => Part::Syntax,
+    };
+    let len = match &part {
+        Part::Syntax if is_regular(first) || first == b'/' => run(is_regular).len(),
+        Part::Syntax if first == b'<' => 2,
+        Part::Syntax => 1,
+        other => other.text().len(),
+    };
+    let (raw, tail) = data.split_at(len);
+    *rest = tail;
+    Some((part, raw))
 }
 
 fn word<'d>(raw: &'d [u8], other: fn(&'d [u8]) -> Part<'d>) -> Part<'d> {
     let name = raw.strip_prefix(b"/").unwrap_or(raw);
     let number = raw.len() <= MAX_NUMBER_LEN && raw.iter().all(|&byte| is_number_start(byte));
-    match number || SYNTAX.binary_search(&name).is_ok() {
+    match number || is_one_of(name, tables::get(tables::CMAP_SYNTAX)) {
         true => Part::Syntax,
         false => other(raw),
     }
@@ -174,7 +140,8 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
     let end = rest.iter().position(|&byte| byte == b'>');
     let (raw, tail) = rest.split_at(end.map_or(rest.len(), |end| end + 1));
     *rest = tail;
-    let inner = raw[1..].strip_suffix(b">").unwrap_or(&raw[1..]);
+    let inner = raw.strip_prefix(b"<").unwrap_or(raw);
+    let inner = inner.strip_suffix(b">").unwrap_or(inner);
     let digits: Vec<u8> = inner.iter().filter_map(|&byte| hex_digit(byte)).collect();
     if digits.len() < inner.iter().filter(|&&byte| !is_whitespace(byte)).count() {
         return (Part::Word(raw), raw);
@@ -196,11 +163,6 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_syntax_words_are_in_the_order_of_the_search() {
-        assert!(SYNTAX.is_sorted());
-    }
 
     #[test]
     fn a_scrub_keeps_the_syntax_and_the_other_mappings() {

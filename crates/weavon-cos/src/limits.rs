@@ -4,6 +4,7 @@ use std::time::Instant;
 use weavon_core::{CancelToken, Context};
 
 use crate::error::{CosError, Result};
+use crate::syntax::ParsePolicy;
 
 /// The limits that a read of untrusted PDF bytes keeps.
 ///
@@ -11,11 +12,14 @@ use crate::error::{CosError, Result};
 /// The defaults read each file that a usual PDF writer makes.
 #[derive(Debug, Clone)]
 pub struct CosLimits {
+    /// How a read treats bytes that break the PDF syntax.
+    pub policy: ParsePolicy,
     /// The most nested arrays and dictionaries in one object.
     pub max_depth: usize,
     /// The most array and dictionary entries in one object, at all levels.
     pub max_entries: usize,
-    /// The most bytes in one string.
+    /// The most bytes in one string. A string in a file can have at most four
+    /// times as many source bytes, or 4096 when that is more.
     pub max_string_len: usize,
     /// The most bytes in one name.
     pub max_name_len: usize,
@@ -55,6 +59,7 @@ pub struct CosLimits {
 impl Default for CosLimits {
     fn default() -> Self {
         CosLimits {
+            policy: ParsePolicy::Strict,
             max_depth: 256,
             max_entries: 1 << 20,
             max_string_len: 32 << 20,
@@ -85,6 +90,25 @@ impl CosLimits {
             return Err(CosError::Limit(Limit::FormGlyphs));
         }
         self.check()
+    }
+
+    pub(crate) fn decode_after<T>(
+        &self,
+        used: u64,
+        decode: impl FnOnce(&CosLimits) -> Result<T>,
+    ) -> Result<T> {
+        let left = self.max_total_decoded_len.saturating_sub(used);
+        if left >= self.max_decoded_len {
+            return decode(self);
+        }
+        let limits = CosLimits {
+            max_decoded_len: left,
+            ..self.clone()
+        };
+        decode(&limits).map_err(|error| match error {
+            CosError::Limit(Limit::DecodedLen) => CosError::Limit(Limit::TotalDecodedLen),
+            error => error,
+        })
     }
 
     pub(crate) fn check(&self) -> Result<()> {

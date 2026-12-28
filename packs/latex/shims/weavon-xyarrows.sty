@@ -1,0 +1,730 @@
+% weavon-xyarrows.sty: the connections, frames and arrows of xy.sty.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% xy.sty loads this file and has the positions and the objects.
+
+\ProvidesPackage{weavon-xyarrows}[2026/12/22 Arrows for xy.sty]
+
+% The point of the last connection at t has the first coordinate
+% \wxy@pi+t(\wxy@pii+t(\wxy@piii+t\wxy@piv)), and q gives the second one.
+\newdimen\wxy@pi \newdimen\wxy@pii \newdimen\wxy@piii \newdimen\wxy@piv
+\newdimen\wxy@qi \newdimen\wxy@qii \newdimen\wxy@qiii \newdimen\wxy@qiv
+% The values of t at the edges of both objects.
+\newdimen\wxy@ta \newdimen\wxy@tb
+\newdimen\wxy@cx \newdimen\wxy@cy
+\newif\ifwxy@straight
+
+\def\wxy@straightline{%
+  \wxy@straighttrue
+  \wxy@ends
+  \wxy@pii\dimexpr\wxy@X-\wxy@pi\relax \wxy@piii\z@ \wxy@piv\z@
+  \wxy@qii\dimexpr\wxy@Y-\wxy@qi\relax \wxy@qiii\z@ \wxy@qiv\z@}
+% Sets the start of the connection, and the registers to c.
+\def\wxy@ends{%
+  \wxy@open\wxy@p \wxy@pi\wxy@X \wxy@qi\wxy@Y \wxy@open\wxy@c}
+% A curve with the control point \wxy@x, \wxy@y.
+\def\wxy@quadratic{%
+  \wxy@straightfalse
+  \wxy@ends
+  \wxy@pii\dimexpr(\wxy@x-\wxy@pi)*2\relax \wxy@piv\z@
+  \wxy@piii\dimexpr\wxy@pi-\wxy@x*2+\wxy@X\relax
+  \wxy@qii\dimexpr(\wxy@y-\wxy@qi)*2\relax \wxy@qiv\z@
+  \wxy@qiii\dimexpr\wxy@qi-\wxy@y*2+\wxy@Y\relax}
+% A curve with the control points \wxy@x, \wxy@y and \wxy@cx, \wxy@cy.
+\def\wxy@cubic{%
+  \wxy@straightfalse
+  \wxy@ends
+  \wxy@coefficients\wxy@pi\wxy@pii\wxy@piii\wxy@piv\wxy@x\wxy@cx\wxy@X
+  \wxy@coefficients\wxy@qi\wxy@qii\wxy@qiii\wxy@qiv\wxy@y\wxy@cy\wxy@Y}
+\def\wxy@coefficients#1#2#3#4#5#6#7{%
+  #2\dimexpr(#5-#1)*3\relax
+  #3\dimexpr(#1-#5*2+#6)*3\relax
+  #4\dimexpr#7-#1+(#5-#6)*3\relax}
+
+% Sets \wxy@X, \wxy@Y to the point at #1, \wxy@x, \wxy@y to its derivative, and
+% the direction and \wxy@len to those of the derivative.
+\def\wxy@at#1{%
+  \wxy@t\dimexpr#1\relax
+  \wxy@evaluate\wxy@X\wxy@x\wxy@pi\wxy@pii\wxy@piii\wxy@piv
+  \wxy@evaluate\wxy@Y\wxy@y\wxy@qi\wxy@qii\wxy@qiii\wxy@qiv
+  \wxy@direct\wxy@x\wxy@y}
+\def\wxy@evaluate#1#2#3#4#5#6{%
+  #1\dimexpr#3+\wxy@times\wxy@t
+    {#4+\wxy@times\wxy@t{#5+\wxy@times\wxy@t#6}}\relax
+  #2\dimexpr#4+\wxy@times\wxy@t{#5*2+\wxy@times\wxy@t{#6*3}}\relax}
+% The part of t for the length #1 at the last point.
+\def\wxy@parameterof#1{%
+  \ifdim\wxy@len>\z@\dimexpr(#1)*65536/\number\wxy@len\relax\else\z@\fi}
+
+% Finds the place between #1 and #2 where the test #3 changes.
+\def\wxy@bisect#1#2#3{%
+  \wxy@from#1\relax \wxy@to#2\relax
+  \wxy@k16
+  \loop
+    \wxy@at{.5\dimexpr\wxy@from+\wxy@to\relax}%
+    #3\ifwxy@found\wxy@from\wxy@t\else\wxy@to\wxy@t\fi
+    \advance\wxy@k\m@ne
+  \ifnum\wxy@k>\z@\repeat
+  \wxy@foundfalse}
+% Tests if \wxy@X, \wxy@Y is in the object #1.
+\def\wxy@within#1{%
+  \wxy@x\wxy@X \wxy@y\wxy@Y
+  \wxy@open#1\wxy@direct{\wxy@x-\wxy@X}{\wxy@y-\wxy@Y}%
+  \wxy@distance
+  \ifdim\wxy@len<\wxy@s\wxy@foundtrue\else\wxy@foundfalse\fi}
+
+% Sets \wxy@ta and \wxy@tb.
+\def\wxy@clip{%
+  \wxy@ta\z@ \wxy@tb\p@
+  \ifwxy@straight
+    \wxy@at\z@
+    \ifdim\wxy@len>\z@
+      \wxy@open\wxy@p \wxy@distance
+      \wxy@ta\wxy@parameterof\wxy@s
+      \wxy@dx-\wxy@dx \wxy@dy-\wxy@dy
+      \wxy@open\wxy@c \wxy@distance
+      \wxy@tb\dimexpr\p@-\wxy@parameterof\wxy@s\relax
+      \wxy@dx-\wxy@dx \wxy@dy-\wxy@dy
+    \fi
+  \else
+    \wxy@bisect\z@{.5\p@}{\wxy@within\wxy@p}\wxy@ta\wxy@from
+    \wxy@bisect\p@{.5\p@}{\wxy@within\wxy@c}\wxy@tb\wxy@from
+  \fi
+  \ifdim\wxy@ta>\wxy@tb
+    \wxy@ta\dimexpr(\wxy@ta+\wxy@tb)/2\relax \wxy@tb\wxy@ta
+  \fi}
+% The size of the picture has the middle points of the control points.
+\def\wxy@covercurve{%
+  \wxy@i6 \ifdim\wxy@piv=\z@\ifdim\wxy@qiv=\z@\wxy@i4 \fi\fi
+  \wxy@at\p@
+  \wxy@extend{\wxy@X-\wxy@x/\wxy@i}{\wxy@Y-\wxy@y/\wxy@i}%
+  \wxy@extend{\wxy@pi+\wxy@pii/\wxy@i}{\wxy@qi+\wxy@qii/\wxy@i}%
+  \ifnum\wxy@i=6
+    \wxy@extend{(\wxy@pi+\wxy@pii/3+\wxy@X-\wxy@x/3)/2}%
+      {(\wxy@qi+\wxy@qii/3+\wxy@Y-\wxy@y/3)/2}%
+  \fi}
+
+% ** OBJECT makes a connection from p to c, and then #1 runs.
+\def\wxy@connect#1{%
+  \def\wxy@afterconnect{#1}%
+  \wxy@straightline
+  \wxy@peek\wxy@connect@}
+\def\wxy@connect@{%
+  \wxy@is@at{\wxy@directional\wxy@joined}%
+  \wxy@is\dir{\wxy@directional\wxy@joined}%
+  \wxy@is\crv{\wxy@curved}%
+  \wxy@is\frm{\wxy@frameconnection}%
+  \wxy@starts\bgroup{\wxy@joinedbytext}%
+  \wxy@starts[{\wxy@connectionshape}%
+  \wxy@else{\wxy@fail{a connection}\wxy@afterconnect}}
+\def\wxy@connectionshape[#1]{\wxy@shapecolor{#1}\wxy@peek\wxy@connect@}
+\def\wxy@joined#1#2{%
+  \wxy@stem{#1}{#2}\wxy@clip\wxy@stroke\wxy@ta\wxy@tb\wxy@afterconnect}
+\def\wxy@joinedbytext#1{%
+  \ifx\relax#1\relax\else\wxy@warn{connection with a text}\fi
+  \wxy@clip\wxy@afterconnect}
+\def\wxy@curved#1{%
+  \wxy@controlled{#1}\wxy@covercurve\wxy@joined{}{-}}
+% Reads positions with & between them. They are the control points.
+\def\wxy@controlled#1{%
+  \wxy@i\z@
+  \wxy@control#1&\wxy@stop&%
+  \ifcase\wxy@i\wxy@straightline
+    \or\wxy@quadratic
+    \or\wxy@cubic
+    \else\wxy@cubic\wxy@warn{curve with more than two control points}\fi}
+\def\wxy@control#1&{%
+  \ifx\wxy@stop#1\relax\else
+    \ifx\relax#1\relax\else
+      \advance\wxy@i\@ne
+      \wxy@group{#1}\wxy@open\wxy@inner@c
+      \ifcase\wxy@i\or
+        \wxy@x\wxy@X \wxy@y\wxy@Y
+      \or
+        \wxy@cx\wxy@X \wxy@cy\wxy@Y
+      \fi
+    \fi
+    \expandafter\wxy@control
+  \fi}
+
+% \wxy@stem{VARIANT}{NAME} sets the number of lines and the pattern.
+\def\wxy@stem#1#2{%
+  \wxy@lines\@ne \def\wxy@pattern{-}%
+  \ifcsname wxy@stem@#2\endcsname
+    \csname wxy@stem@#2\endcsname
+  \else
+    \wxy@warn{line #1{#2}}%
+  \fi
+  \ifnum\wxy@lines=\@ne\if2#1\wxy@lines\tw@\fi\if3#1\wxy@lines\thr@@\fi\fi}
+\newcount\wxy@lines
+\@namedef{wxy@stem@}{\wxy@lines\z@}
+\@namedef{wxy@stem@-}{}
+\@namedef{wxy@stem@--}{\def\wxy@pattern{d}}
+\@namedef{wxy@stem@=}{\wxy@lines\tw@}
+\@namedef{wxy@stem@==}{\wxy@lines\tw@\def\wxy@pattern{d}}
+\@namedef{wxy@stem@.}{\def\wxy@pattern{.}}
+\@namedef{wxy@stem@:}{\wxy@lines\tw@\def\wxy@pattern{.}}
+\@namedef{wxy@stem@\string~}{\def\wxy@pattern{w}}
+\@for\wxy@name:=.,:,\string~\do{%
+  \expandafter\let\csname wxy@stem@\wxy@name\wxy@name\expandafter\endcsname
+    \csname wxy@stem@\wxy@name\endcsname}
+
+% Paints the connection from t = #1 to t = #2.
+\def\wxy@stroke#1#2{%
+  \begingroup
+  \wxy@from#1\relax \wxy@to#2\relax
+  \ifdim\wxy@from<\wxy@to\ifnum\wxy@lines>\z@
+    \wxy@measure
+    \if w\wxy@pattern
+      \wxy@waves
+    \else
+      \edef\wxy@dash{\wxy@dashes}%
+      \ifodd\wxy@lines\wxy@line\z@\fi
+      \ifnum\wxy@lines>\@ne
+        \wxy@line{\wxy@lines\p@-\p@}\wxy@line{\p@-\wxy@lines\p@}%
+      \fi
+    \fi
+  \fi\fi
+  \endgroup}
+% Sets \wxy@f to the length of the part, with the rule of Simpson.
+\def\wxy@measure{%
+  \wxy@at\wxy@from \wxy@f\wxy@len
+  \wxy@at\wxy@to \advance\wxy@f\wxy@len
+  \wxy@at{.5\dimexpr\wxy@from+\wxy@to\relax}\advance\wxy@f4\wxy@len
+  \wxy@f\wxy@times{\wxy@f/6}{\wxy@to-\wxy@from}}
+% The dashes and the dots start and end at the ends of the line.
+\def\wxy@dashes{%
+  \if d\wxy@pattern\wxy@dashed{\numexpr(\wxy@f+327680)/655360\relax}\fi
+  \if .\wxy@pattern\wxy@dotted{\numexpr\wxy@f/131072\relax}\fi}
+\def\wxy@dashed#1{%
+  \ifnum#1>\@ne
+    \wxy@sp{\wxy@f/(2*#1-1)}\wxy@sp{\wxy@f/(2*#1-1)}0 d
+  \fi}
+\def\wxy@dotted#1{%
+  \ifnum#1>\z@\wxy@sp{.5\p@}\wxy@sp{(\wxy@f-.5\p@)/#1-.5\p@}0 d \fi}
+\def\wxy@line#1{%
+  \wxy@s\dimexpr#1\relax
+  \wxy@cx\dimexpr(\wxy@to-\wxy@from)/3\relax
+  \let\wxy@text\@empty
+  \wxy@lineend\wxy@from{}m\wxy@lineend\wxy@to-{}%
+  \wxy@special{q \wxy@dash\wxy@text\ifwxy@straight l\else c\fi\space S Q}}
+\def\wxy@lineend#1#2#3{%
+  \wxy@cy\wxy@s \wxy@at#1\wxy@s\wxy@cy
+  \advance\wxy@X-\wxy@times\wxy@s\wxy@dy
+  \advance\wxy@Y\wxy@times\wxy@s\wxy@dx
+  \edef\wxy@point@{\wxy@sp\wxy@X\wxy@sp\wxy@Y#3 }%
+  \edef\wxy@handle{\ifwxy@straight\else
+    \wxy@sp{\wxy@X#2+\wxy@times\wxy@x\wxy@cx}%
+    \wxy@sp{\wxy@Y#2+\wxy@times\wxy@y\wxy@cx}\fi}%
+  \edef\wxy@text{%
+    \wxy@text\ifx\relax#2\relax\wxy@point@\wxy@handle\else
+      \wxy@handle\wxy@point@\fi}}
+\def\wxy@waves{%
+  \wxy@j\numexpr\wxy@f/229376\relax
+  \ifnum\wxy@j<\@ne\wxy@j\@ne\fi
+  \wxy@f\dimexpr(\wxy@to-\wxy@from)/\wxy@j\relax
+  \wxy@at\wxy@from
+  \loop\ifnum\wxy@j>\z@
+    \wxy@cx\wxy@X \wxy@cy\wxy@Y
+    \wxy@at{\wxy@t+\wxy@f}%
+    \wxy@s\ifodd\wxy@j-\fi.95\p@
+    \wxy@x\dimexpr.36\wxy@X-.36\wxy@cx\relax
+    \wxy@y\dimexpr.36\wxy@Y-.36\wxy@cy\relax
+    \wxy@a-\wxy@times\wxy@s\wxy@dy
+    \wxy@b\wxy@times\wxy@s\wxy@dx
+    \wxy@special{\wxy@sp\wxy@cx\wxy@sp\wxy@cy m
+      \wxy@sp{\wxy@cx+\wxy@x+\wxy@a}\wxy@sp{\wxy@cy+\wxy@y+\wxy@b}%
+      \wxy@sp{\wxy@X-\wxy@x+\wxy@a}\wxy@sp{\wxy@Y-\wxy@y+\wxy@b}%
+      \wxy@sp\wxy@X\wxy@sp\wxy@Y c S}%
+    \advance\wxy@j\m@ne
+  \repeat}
+
+% Reads a place, sets the direction and c, and then runs #1. The place - is
+% available for a label only.
+\def\wxy@pick#1{%
+  \def\wxy@afterpick{#1}%
+  \wxy@from\z@ \wxy@to\p@ \wxy@t.5\p@
+  \wxy@shavedfalse\wxy@shavedendfalse
+  \wxy@peek\wxy@pick@}
+\newif\ifwxy@shaved
+\newif\ifwxy@shavedend
+\newif\ifwxy@label
+\def\wxy@pick@{%
+  \wxy@is<{\wxy@shave{}\wxy@from\wxy@ta{}}%
+  \wxy@is>{\wxy@shave{end}\wxy@to\wxy@tb-}%
+  \wxy@starts({\wxy@factor}%
+  \wxy@starts/{\wxy@along}%
+  \wxy@is!{\wxy@crossing}%
+  \ifwxy@label
+    \wxy@is-{\wxy@from\wxy@ta \wxy@to\wxy@tb
+      \wxy@t\dimexpr(\wxy@from+\wxy@to)/2\relax \wxy@peek\wxy@pick@}%
+  \fi
+  \wxy@else\wxy@picked}
+% The first < or > goes to the edge, and each other one \jot from there.
+\def\wxy@shave#1#2#3#4{%
+  \csname ifwxy@shaved#1\endcsname
+    \wxy@at#2#2\dimexpr#2#4+\wxy@parameterof\jot\relax
+  \else
+    \csname wxy@shaved#1true\endcsname #2#3\fi
+  \wxy@t#2\wxy@peek\wxy@pick@}
+\def\wxy@factor(#1){%
+  \wxy@s#1\p@
+  \wxy@t\dimexpr\wxy@from+\wxy@times\wxy@s{\wxy@to-\wxy@from}\relax
+  \wxy@peek\wxy@pick@}
+\def\wxy@along/#1/{%
+  \wxy@at\wxy@t \advance\wxy@t\wxy@parameterof{#1}%
+  \wxy@peek\wxy@pick@}
+% The place where the connection meets the line of the positions in #1.
+\def\wxy@crossing#1{%
+  \wxy@group{#1}%
+  \wxy@open\wxy@inner@p \wxy@cx\wxy@X \wxy@cy\wxy@Y
+  \wxy@open\wxy@inner@c \wxy@direct{\wxy@X-\wxy@cx}{\wxy@Y-\wxy@cy}%
+  \edef\wxy@inner@d{\wxy@m\the\wxy@dx\wxy@n\the\wxy@dy}%
+  \wxy@at\z@ \wxy@sideof \wxy@f\wxy@s
+  \wxy@bisect\z@\p@{%
+    \wxy@sideof
+    \ifdim\wxy@s\ifdim\wxy@f<\z@<\else>\fi\z@\wxy@foundtrue\else
+      \wxy@foundfalse\fi}%
+  \wxy@t\wxy@from \wxy@from\z@ \wxy@to\p@
+  \wxy@peek\wxy@pick@}
+\def\wxy@sideof{%
+  \wxy@inner@d
+  \wxy@s\dimexpr\wxy@times{\wxy@X-\wxy@cx}\wxy@n
+    -\wxy@times{\wxy@Y-\wxy@cy}\wxy@m\relax}
+\def\wxy@picked{%
+  \wxy@at\wxy@t
+  \wxy@point\wxy@X\wxy@Y \wxy@close\wxy@c
+  \wxy@afterpick}
+
+% \wxy@frameobject{FORM}{RADIUS} adds a frame to the object. FORM starts with
+% F and can have a color after a colon.
+\def\wxy@frameobject#1#2{%
+  \setbox\wxy@box\hbox{%
+    \wxy@frame#1::\@nil{#2}\box\wxy@box}}
+\def\wxy@frame F#1:#2:#3\@nil#4{%
+  \setbox\z@\hbox{%
+    \begingroup
+    \ifx\relax#2\relax\else\color{#2}\fi
+    \wxy@r#4\relax
+    \if2\wxy@edge\wxy@drawframe{#1e}\else\wxy@drawframe{#1}\fi
+    \endgroup}%
+  \wd\z@\z@
+  \kern-\wxy@ox\raise-\wxy@oy\box\z@\kern\wxy@ox}
+\def\wxy@drawframe#1{%
+  \ifcsname wxy@frame@\detokenize{#1}\endcsname
+    \csname wxy@frame@\detokenize{#1}\endcsname
+  \else
+    \wxy@warn{frame #1}%
+  \fi}
+\def\wxy@defineframe#1#2{\expandafter\def\csname wxy@frame@#1\endcsname{#2}}
+% \wxy@border{PATH}{PATTERN}{DISTANCE} strokes the path of a frame that is
+% wider than the object.
+\def\wxy@border#1#2#3{%
+  \begingroup
+  \wxy@widen{#3}{#3}%
+  \edef\wxy@dash{\if d#2\wxy@sp{3\p@}\wxy@sp{3\p@}0 d \fi
+    \if .#2\wxy@sp{.5\p@}\wxy@sp{1.5\p@}0 d \fi}%
+  \wxy@special{q \wxy@dash#1S Q}%
+  \endgroup}
+\def\wxy@rectangle{%
+  \ifdim\wxy@r>\z@
+    \wxy@rounded\wxy@r\wxy@r\wxy@L\wxy@D\wxy@R\wxy@U
+  \else
+    \wxy@sp{-\wxy@L}\wxy@sp{-\wxy@D}%
+    \wxy@sp{\wxy@L+\wxy@R}\wxy@sp{\wxy@D+\wxy@U}re
+  \fi}
+\def\wxy@circle{%
+  \wxy@rounded\wxy@r\wxy@r\wxy@r\wxy@r\wxy@r\wxy@r}
+\def\wxy@ellipse{%
+  \wxy@rounded{(\wxy@L+\wxy@R)/2}{(\wxy@D+\wxy@U)/2}%
+    \wxy@L\wxy@D\wxy@R\wxy@U}
+% A rectangle with the corners #1, #2 and the sides #3, #4, #5, #6.
+\def\wxy@rounded#1#2#3#4#5#6{%
+  \wxy@sp{-#3+#1}\wxy@sp{-#4}m \wxy@sp{#5-#1}\wxy@sp{-#4}l
+  \wxy@sp{#5-(#1)*448/1000}\wxy@sp{-#4}\wxy@sp{#5}%
+    \wxy@sp{-#4+(#2)*448/1000}\wxy@sp{#5}\wxy@sp{-#4+#2}c
+  \wxy@sp{#5}\wxy@sp{#6-#2}l
+  \wxy@sp{#5}\wxy@sp{#6-(#2)*448/1000}\wxy@sp{#5-(#1)*448/1000}%
+    \wxy@sp{#6}\wxy@sp{#5-#1}\wxy@sp{#6}c
+  \wxy@sp{-#3+#1}\wxy@sp{#6}l
+  \wxy@sp{-#3+(#1)*448/1000}\wxy@sp{#6}\wxy@sp{-#3}%
+    \wxy@sp{#6-(#2)*448/1000}\wxy@sp{-#3}\wxy@sp{#6-#2}c
+  \wxy@sp{-#3}\wxy@sp{-#4+#2}l
+  \wxy@sp{-#3}\wxy@sp{-#4+(#2)*448/1000}\wxy@sp{-#3+(#1)*448/1000}%
+    \wxy@sp{-#4}\wxy@sp{-#3+#1}\wxy@sp{-#4}c h }
+% The radius of the form is the width of the shadow.
+\def\wxy@shadow{%
+  \ifdim\wxy@r=\z@\wxy@r\p@\fi
+  \wxy@special{q \wxy@sp{\wxy@r}w
+    \wxy@sp{-\wxy@L+\wxy@r}\wxy@sp{-\wxy@D-.5\wxy@r}m
+    \wxy@sp{\wxy@R+.5\wxy@r}\wxy@sp{-\wxy@D-.5\wxy@r}l
+    \wxy@sp{\wxy@R+.5\wxy@r}\wxy@sp{\wxy@U-\wxy@r}l S Q}}
+\wxy@defineframe{}{\wxy@border\wxy@rectangle-\z@}
+\wxy@defineframe{-}{\wxy@border\wxy@rectangle-\z@}
+\wxy@defineframe{=}{%
+  \wxy@border\wxy@rectangle-\z@ \wxy@border\wxy@rectangle-{-2\p@}}
+\wxy@defineframe{--}{\wxy@border\wxy@rectangle d\z@}
+\wxy@defineframe{.}{\wxy@border\wxy@rectangle.\z@}
+\wxy@defineframe{,}{\wxy@shadow}
+\wxy@defineframe{-,}{\wxy@border\wxy@rectangle-\z@\wxy@shadow}
+% A round frame has the radius of the form, or the half width of the object.
+\def\wxy@round#1#2{%
+  \ifdim\wxy@r=\z@\wxy@r\dimexpr(\wxy@L+\wxy@R)/2\relax\fi
+  \advance\wxy@r#2\wxy@border\wxy@circle#1\z@
+  \advance\wxy@r-#2}
+\wxy@defineframe{o}{\wxy@round-\z@}
+\wxy@defineframe{-o}{\wxy@round-\z@}
+\wxy@defineframe{oo}{\wxy@round-\z@\wxy@round-{-2\p@}}
+\wxy@defineframe{--o}{\wxy@round d\z@}
+\wxy@defineframe{.o}{\wxy@round.\z@}
+\wxy@defineframe{e}{\wxy@border\wxy@ellipse-\z@}
+\wxy@defineframe{-e}{\wxy@border\wxy@ellipse-\z@}
+\wxy@defineframe{ee}{%
+  \wxy@border\wxy@ellipse-\z@\wxy@border\wxy@ellipse-{-2\p@}}
+\wxy@defineframe{--e}{\wxy@border\wxy@ellipse d\z@}
+\wxy@defineframe{.e}{\wxy@border\wxy@ellipse.\z@}
+\wxy@defineframe{o-}{\wxy@r5\p@\wxy@border\wxy@rectangle d\z@}
+\wxy@defineframe{*}{\wxy@special{\wxy@rectangle f}}
+\wxy@defineframe{*e}{\wxy@special{\wxy@ellipse f}}
+\wxy@defineframe{**e}{\wxy@special{\wxy@ellipse B}}
+\wxy@defineframe{**}{\wxy@special{\wxy@rectangle B}}
+% \wxy@delimiter{PLACE}{LEFT}{RIGHT} is a delimiter with the height of the
+% object.
+\def\wxy@delimiter#1#2#3{%
+  \setbox\z@\hbox{$\m@th\nulldelimiterspace\z@
+    #2\vcenter{\hrule\@height\dimexpr\wxy@D+\wxy@U\relax\@width\z@}#3$}%
+  \wxy@s\dimexpr(\wxy@U-\wxy@D-\ht\z@+\dp\z@)/2\relax
+  #1{\raise\wxy@s\box\z@}}
+\def\wxy@leftdelimiter#1{%
+  \wxy@defineframe{\detokenize{#1}}{%
+    \wxy@delimiter{\kern-\wxy@L\llap}{\left#1}{\right.}}}
+\def\wxy@rightdelimiter#1{%
+  \wxy@defineframe{\detokenize{#1}}{%
+    \wxy@delimiter{\kern\wxy@R\rlap}{\left.}{\right#1}}}
+\wxy@leftdelimiter\{\wxy@leftdelimiter(\wxy@rightdelimiter\}\wxy@rightdelimiter)
+\def\wxy@fillobject#1{%
+  \setbox\z@\hbox to\dimexpr\wxy@L+\wxy@R\relax{#1}\kern-\wxy@L}
+\wxy@defineframe{\detokenize{^\}}}{%
+  \wxy@fillobject\downbracefill\raise\dimexpr\wxy@U+\dp\z@\relax\box\z@}
+\wxy@defineframe{\detokenize{_\}}}{%
+  \wxy@fillobject\upbracefill\lower\dimexpr\wxy@D+\ht\z@\relax\box\z@}
+
+% \frm{FORM} is an object with the size of c.
+\def\wxy@framed{\wxy@peek\wxy@framed@}
+\def\wxy@framed@{%
+  \wxy@starts<{\wxy@framedradius}%
+  \wxy@else{\wxy@framedradius<\z@>}}
+\def\wxy@framedradius<#1>#2{%
+  \wxy@open\wxy@c
+  \wxy@ox\z@ \wxy@oy\z@
+  \setbox\wxy@box\hbox{}%
+  \wxy@changes
+  \ifx\relax#2\relax\else\wxy@frameobject{F#2}{#1}\fi
+  \wxy@afterobject}
+\def\wxy@frameconnection{\wxy@peek\wxy@frameconnection@}
+\def\wxy@frameconnection@{%
+  \wxy@starts<{\wxy@frameconnected}%
+  \wxy@else{\wxy@frameconnected<\z@>}}
+\def\wxy@frameconnected<#1>#2{%
+  \begingroup
+  \let\wxy@afterobject\relax \let\wxy@new\relax \let\wxy@changes\relax
+  \wxy@open\wxy@p \wxy@union \wxy@close\wxy@c
+  \wxy@framedradius<#1>{#2}\wxy@place
+  \endgroup
+  \wxy@clip\wxy@afterconnect}
+
+% \cir<RADIUS>{} is a circle. Without a radius it has the width of c.
+\def\wxy@circled{\wxy@peek\wxy@circled@}
+\def\wxy@circled@{%
+  \wxy@open\wxy@c
+  \wxy@starts<{\wxy@circledradius}%
+  \wxy@else\wxy@circledobject}
+\def\wxy@circledradius<#1>{%
+  \wxy@R\dimexpr#1\relax \wxy@L\wxy@R \wxy@U\wxy@R \wxy@D\wxy@R
+  \wxy@circledobject}
+\def\wxy@circledobject#1{%
+  \ifx\relax#1\relax\else\wxy@warn{circle with the parts #1}\fi
+  \def\wxy@edge{2}%
+  \wxy@ox\z@ \wxy@oy\z@
+  \setbox\wxy@box\hbox{\wxy@r\wxy@R\wxy@special{\wxy@circle S}}%
+  \wxy@changes
+  \wxy@afterobject}
+
+\def\wxy@shapecolor#1{%
+  \@ifundefined{\string\color @#1}{\wxy@warn{form [#1]}}{\color{#1}}}
+
+\newdimen\wxy@sliding
+\newcommand\ar{\wxy@in\ar{%
+  \begingroup
+  \def\wxy@tail{{}{}}\def\wxy@shaft{{}{-}}\def\wxy@head{{}{>}}%
+  \let\wxy@bending\wxy@straightline
+  \let\wxy@earlylabels\@empty \let\wxy@whole\@empty
+  \wxy@sliding\z@ \wxy@swappedfalse \wxy@dashedfalse
+  \wxy@peek\wxy@form}}
+\newif\ifwxy@swapped
+\newif\ifwxy@dashed
+\def\wxy@form{%
+  \wxy@is@at{\let\wxy@whole\@empty\wxy@peek\wxy@form@}%
+  \wxy@starts^\wxy@earlylabel\wxy@starts_\wxy@earlylabel
+  \wxy@starts|\wxy@earlylabel
+  \wxy@else{\wxy@peek\wxy@path}}
+\def\wxy@again@form{\wxy@peek\wxy@form}
+\def\wxy@form@{%
+  \wxy@starts\bgroup{\wxy@style}%
+  \wxy@starts^\wxy@wholevariant\wxy@starts_\wxy@wholevariant
+  \wxy@starts0\wxy@wholevariant\wxy@starts1\wxy@wholevariant
+  \wxy@starts2\wxy@wholevariant\wxy@starts3\wxy@wholevariant
+  \wxy@starts/{\wxy@bent}%
+  \wxy@starts({\wxy@bentbyangles}%
+  \wxy@is`{\wxy@bentbypoints}\wxy@is'{\wxy@bentbypoints}%
+  \wxy@starts<{\wxy@slid}%
+  \wxy@starts[{\wxy@arrowshape}%
+  \wxy@is!{\wxy@dashedtrue\wxy@again@form}%
+  \wxy@is?{\wxy@swappedtrue\wxy@again@form}%
+  \wxy@starts-\wxy@otherstem\wxy@starts=\wxy@otherstem
+  \wxy@starts.\wxy@otherstem\wxy@starts:\wxy@otherstem
+  \wxy@starts~\wxy@otherstem
+  \wxy@else{\wxy@fail{an arrow}\wxy@again@form}}
+\def\wxy@otherstem#1{%
+  \edef\wxy@shaft{{}{\string#1}}\wxy@again@form}
+\def\wxy@wholevariant#1{%
+  \edef\wxy@whole{\string#1}%
+  \if1\wxy@whole\let\wxy@whole\@empty\fi
+  \if0\wxy@whole\let\wxy@whole\@empty\fi
+  \wxy@peek\wxy@afterwhole}
+\def\wxy@afterwhole{%
+  \wxy@starts\bgroup{\wxy@style}%
+  \wxy@else{%
+    \edef\wxy@head{{\wxy@whole}{>}}%
+    \wxy@again@form}}
+\def\wxy@bent/#1/{\def\wxy@bending{\wxy@bend{#1}}\wxy@again@form}
+\def\wxy@bentbyangles(#1,#2){%
+  \def\wxy@bending{\wxy@bendangles{#1}{#2}}\wxy@again@form}
+\def\wxy@bentbypoints#1{\def\wxy@bending{\wxy@controlled{#1}}\wxy@again@form}
+\def\wxy@slid<#1>{\wxy@sliding\dimexpr#1\relax\wxy@again@form}
+\def\wxy@arrowshape[#1]{\wxy@shapecolor{#1}\wxy@again@form}
+% A label before the target applies to each segment.
+\def\wxy@earlylabel#1{%
+  \expandafter\def\expandafter\wxy@earlylabels\expandafter{\wxy@earlylabels#1}%
+  \wxy@peek\wxy@earlylabel@}
+\def\wxy@earlylabel@{%
+  \wxy@starts-\wxy@earlylabel\wxy@starts<\wxy@earlylabel
+  \wxy@starts>\wxy@earlylabel\wxy@starts({\wxy@earlyfactor}%
+  \wxy@starts*\wxy@earlylabel
+  \wxy@else\wxy@earlytext}
+\def\wxy@earlyfactor(#1){%
+  \expandafter\def\expandafter\wxy@earlylabels\expandafter
+    {\wxy@earlylabels(#1)}%
+  \wxy@peek\wxy@earlylabel@}
+\def\wxy@earlytext#1{%
+  \expandafter\def\expandafter\wxy@earlylabels\expandafter
+    {\wxy@earlylabels{#1}}%
+  \wxy@again@form}
+
+% The style has a tail, a stem and a head. Each part is a name in braces or a
+% row of characters, and it can start with a variant.
+\newcount\wxy@part
+\def\wxy@style#1{%
+  \def\wxy@tail{{}{}}\let\wxy@shaft\wxy@tail \let\wxy@head\wxy@tail
+  \wxy@part\z@ \wxy@newpart
+  \wxy@read#1\wxy@endstyle}
+\def\wxy@newpart{\let\wxy@variant\wxy@whole\let\wxy@name\@empty}
+\def\wxy@read{\futurelet\wxy@next\wxy@read@}
+\def\wxy@read@{%
+  \wxy@starts\wxy@endstyle\wxy@endread
+  \wxy@starts\bgroup\wxy@readname
+  \wxy@starts\@sptoken\wxy@readspace
+  \wxy@else\wxy@readcharacter}
+\def\wxy@readspace{%
+  \edef\wxy@name{\wxy@name\space}\afterassignment\wxy@read\let\wxy@next= }
+\def\wxy@readname#1{%
+  \ifx\wxy@name\@empty\else\wxy@closepart\fi
+  \edef\wxy@name{\detokenize{#1}}\wxy@closepart
+  \wxy@read}
+\def\wxy@isone#1{\edef\wxy@list{\noexpand\in@{\wxy@text}{#1}}\wxy@list}
+\def\wxy@readcharacter#1{%
+  \edef\wxy@text{\string#1}%
+  \wxy@isone{\string^\string_0123}%
+  \ifin@
+    \ifx\wxy@name\@empty\else\wxy@closepart\fi
+    \let\wxy@variant\wxy@text
+  \else
+    \wxy@isone{-.\string~=:}%
+    \ifnum\wxy@part=\ifin@\z@\else\@ne\fi\wxy@closepart\fi
+    \edef\wxy@name{\wxy@name\wxy@text}%
+  \fi
+  \wxy@read}
+\def\wxy@closepart{%
+  \expandafter\edef\csname wxy@\ifcase\wxy@part tail\or shaft\else head\fi
+    \endcsname
+    {{\wxy@variant}{\wxy@name}}%
+  \advance\wxy@part\@ne
+  \wxy@newpart}
+% A style that has only a tip changes the head of the arrow.
+\def\wxy@endread\wxy@endstyle{%
+  \ifnum\wxy@part=\z@\ifx\wxy@name\@empty\else
+    \def\wxy@shaft{{}{-}}\wxy@part\tw@
+  \fi\fi
+  \wxy@closepart
+  \wxy@again@form}
+
+% The path has the targets of the segments. A segment before the last one
+% starts with an apostrophe.
+\def\wxy@path{%
+  \wxy@is'{\wxy@segment{\def\wxy@head{{}{}}}%
+    {\def\wxy@tail{{}{}}\wxy@peek\wxy@path}}%
+  \wxy@is`{\wxy@fail{an arrow with turns}\wxy@endarrow}%
+  \wxy@is~{\wxy@fail{the actions of a path}\wxy@endarrow}%
+  \wxy@else{\wxy@segment{}\wxy@endarrow}}
+\def\wxy@endarrow{\endgroup\ignorespaces}
+% \wxy@segment{BEFORE}{AFTER} reads a position and its labels.
+\def\wxy@segment#1#2{%
+  \def\wxy@paintpart{\begingroup#1\wxy@paintarrow\endgroup
+    \let\wxy@c\wxy@target #2}%
+  \let\wxy@p\wxy@c
+  \wxy@pos{\wxy@peek\wxy@segmentslide}}
+\def\wxy@segmentslide{%
+  \wxy@starts<{\wxy@slidsegment}%
+  \wxy@else\wxy@startlabels}
+\def\wxy@slidsegment<#1>{\wxy@sliding\dimexpr#1\relax\wxy@startlabels}
+\def\wxy@startlabels{%
+  \let\wxy@target\wxy@c
+  \ifdim\wxy@sliding=\z@\else\wxy@slide\fi
+  \wxy@bending
+  \wxy@clip
+  \ifwxy@straight
+    \wxy@at\wxy@ta\wxy@extend\wxy@X\wxy@Y
+    \wxy@at\wxy@tb\wxy@extend\wxy@X\wxy@Y
+  \fi
+  \let\wxy@gaps\@empty
+  \expandafter\wxy@peek\expandafter\wxy@label\wxy@earlylabels}
+% Moves both objects to the left of the line.
+\def\wxy@slide{%
+  \wxy@ends
+  \wxy@direct{\wxy@X-\wxy@pi}{\wxy@Y-\wxy@qi}%
+  \wxy@slideobject\wxy@p\wxy@slideobject\wxy@c}
+\def\wxy@slideobject#1{%
+  \wxy@open#1\advance\wxy@X-\wxy@times\wxy@sliding\wxy@dy
+  \advance\wxy@Y\wxy@times\wxy@sliding\wxy@dx
+  \wxy@close#1}
+% \wxy@bend{DIRECTION DISTANCE} moves the middle of the line.
+\def\wxy@bend#1{%
+  \wxy@ends
+  \wxy@direct{\wxy@X-\wxy@pi}{\wxy@Y-\wxy@qi}%
+  \wxy@coord{%
+    \wxy@x2\wxy@X \wxy@y2\wxy@Y
+    \wxy@open\wxy@c
+    \advance\wxy@x.5\dimexpr\wxy@pi+\wxy@X\relax
+    \advance\wxy@y.5\dimexpr\wxy@qi+\wxy@Y\relax
+    \wxy@quadratic}/#1/}
+\def\wxy@bendangles#1#2{%
+  \wxy@open\wxy@p \wxy@handleto#1\relax \wxy@cx\wxy@X \wxy@cy\wxy@Y
+  \wxy@open\wxy@c \wxy@handleto#2\relax
+  \wxy@x\wxy@cx \wxy@y\wxy@cy \wxy@cx\wxy@X \wxy@cy\wxy@Y
+  \wxy@cubic}
+\def\wxy@handleto{%
+  \wxy@directed{%
+    \advance\wxy@X\wxy@times{36\p@}\wxy@dx
+    \advance\wxy@Y\wxy@times{36\p@}\wxy@dy}}
+
+\def\wxy@label{%
+  \wxy@is^{\wxy@labelled{\wxy@beside{\ifwxy@swapped-\fi}}}%
+  \wxy@is_{\wxy@labelled{\wxy@beside{\ifwxy@swapped\else-\fi}}}%
+  \wxy@is|{\wxy@labelled\wxy@between}%
+  \wxy@else\wxy@paintpart}
+% Reads the place and the text of a label. #1 gives the position of its center.
+\def\wxy@labelled#1{%
+  \def\wxy@labelposition{#1}%
+  \wxy@labeltrue
+  \wxy@pick{%
+    \wxy@labelfalse
+    \edef\wxy@there{\wxy@t\the\wxy@t\wxy@len\the\wxy@len
+      \wxy@dx\the\wxy@dx\wxy@dy\the\wxy@dy}%
+    \wxy@peek\wxy@item}}
+\def\wxy@item{%
+  \wxy@is*{\wxy@itemobject}%
+  \wxy@is@at{\wxy@itemobject\dir}%
+  \wxy@starts[{\wxy@itemshape}%
+  \wxy@starts\txt{\wxy@itemobject}%
+  \wxy@starts\hole{\wxy@itemobject}%
+  \wxy@else{\wxy@itemtext}}
+\def\wxy@itemtext#1{\wxy@itemobject\labelbox{#1}}
+\def\wxy@itemshape[#1]#2{\wxy@itemobject[#1]\labelbox{#2}}
+\def\wxy@itemobject{%
+  \wxy@object{%
+    \wxy@there
+    \wxy@labelposition
+    \wxy@place
+    \wxy@peek\wxy@alias}}
+\def\wxy@alias{%
+  \wxy@is={\wxy@aliasname}%
+  \wxy@else{\let\wxy@c\wxy@target\wxy@peek\wxy@label}}
+\def\wxy@aliasname"#1"{%
+  \wxy@global{#1}\wxy@c \let\wxy@c\wxy@target \wxy@peek\wxy@label}
+% The distance of the object to the connection is the margin of a label. An
+% empty label stays on the connection.
+\def\wxy@beside#1{%
+  \wxy@m\ifdim\wxy@dx<\z@-\fi\wxy@dx
+  \wxy@n\ifdim\wxy@dy<\z@-\fi\wxy@dy
+  \ifdim\wxy@m<\wxy@n\wxy@m\wxy@n\fi
+  \wxy@s\wxy@labeldistance
+  \ifdim\dimexpr\wxy@L+\wxy@R+\wxy@D+\wxy@U=\z@\wxy@dx\z@\wxy@dy\z@\fi
+  \advance\wxy@L\wxy@s \advance\wxy@R\wxy@s
+  \advance\wxy@D\wxy@s \advance\wxy@U\wxy@s
+  \wxy@a\dimexpr-#1\wxy@dy\relax \wxy@b\dimexpr#1\wxy@dx\relax
+  \wxy@x\dimexpr\wxy@a*\number\ifdim\wxy@a<\z@\wxy@R\else\wxy@L\fi
+    /\number\wxy@m\relax
+  \wxy@y\dimexpr\wxy@b*\number\ifdim\wxy@b<\z@\wxy@U\else\wxy@D\fi
+    /\number\wxy@m\relax
+  \edef\wxy@c{%
+    {\the\dimexpr\expandafter\wxy@Xof\wxy@c+\wxy@x\relax}%
+    {\the\dimexpr\expandafter\wxy@Yof\wxy@c+\wxy@y\relax}{}{}{}{}{}}}
+% An object on the connection makes a gap.
+\def\wxy@between{%
+  \wxy@distance
+  \wxy@to\dimexpr\wxy@t+\wxy@parameterof\wxy@s\relax
+  \wxy@dx-\wxy@dx \wxy@dy-\wxy@dy
+  \wxy@distance
+  \wxy@from\dimexpr\wxy@t-\wxy@parameterof\wxy@s\relax
+  \wxy@dx-\wxy@dx \wxy@dy-\wxy@dy
+  \edef\wxy@gaps{\wxy@gaps{\the\wxy@from}{\the\wxy@to}}}
+
+\def\wxy@paintarrow{%
+  \expandafter\wxy@stem\wxy@shaft
+  \ifwxy@dashed\if-\wxy@pattern\def\wxy@pattern{d}\fi\fi
+  \expandafter\wxy@paintend\wxy@tail\wxy@ta+\wxy@cx
+  \expandafter\wxy@paintend\wxy@head\wxy@tb-\wxy@cy
+  \wxy@paint\wxy@cx\wxy@cy\wxy@gaps}
+% Paints a tip at #3 and sets #5 to the place where the line starts or ends.
+% The tip of a double line is wide, and the lines end in it.
+\def\wxy@paintend#1#2#3#4#5{%
+  \wxy@at#3\wxy@x\wxy@X \wxy@y\wxy@Y
+  \ifnum\wxy@lines>\@ne
+    \wxy@tip{\ifx\relax#1\relax2\else#1\fi}{#2}%
+    \wxy@s\ifcsname wxy@wide@#2\endcsname2.5\p@\else\z@\fi
+  \else
+    \wxy@tip{#1}{#2}\wxy@distance
+  \fi
+  \wd\wxy@box\z@
+  \wxy@a\dimexpr\wxy@x+\wxy@ox\relax \wxy@b\dimexpr\wxy@y+\wxy@oy\relax
+  \kern\wxy@a\raise\wxy@b\box\wxy@box\kern-\wxy@a
+  #5\dimexpr#3#4\wxy@parameterof\wxy@s\relax}
+\@namedef{wxy@wide@>}{}
+\@namedef{wxy@wide@<}{}
+% Paints the connection from #1 to #2 without the gaps #3.
+\def\wxy@paint#1#2#3{%
+  \edef\wxy@text{\noexpand\wxy@cut{\the#1}{\the#2}#3{}{}\noexpand\@nil}%
+  \wxy@text}
+\def\wxy@cut#1#2#3#4#5\@nil{%
+  \ifdim#1<#2\relax
+    \ifx\relax#3\relax
+      \wxy@stroke{#1}{#2}%
+    \else
+      \wxy@cut{#1}{\ifdim#2<#3#2\else#3\fi}#5\@nil
+      \wxy@cut{\ifdim#1>#4#1\else#4\fi}{#2}#5\@nil
+    \fi
+  \fi}
+
+\endinput

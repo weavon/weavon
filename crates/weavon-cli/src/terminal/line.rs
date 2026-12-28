@@ -1,6 +1,7 @@
 //! The status line: a glyph, a label, a bar, a count, the time and the item
 //! in work, cut to the width of the terminal.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
 pub(super) const BOLD: &str = "\x1b[1m";
@@ -48,7 +49,7 @@ fn fitting<'a>(clusters: impl Iterator<Item = &'a str>, room: usize) -> Vec<&'a 
             used += columns(cluster);
             used <= room
         })
-        .collect()
+        .collect_vec()
 }
 
 /// Returns the start of `text` that fits in `room` columns, with `…` at

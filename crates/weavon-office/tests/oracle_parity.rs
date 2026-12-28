@@ -1,4 +1,4 @@
-//! Differential checks against an external <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> installation.
+//! Differential checks against an external <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> installation.
 
 #![allow(
     clippy::expect_used,
@@ -375,11 +375,6 @@ fn pptx_adjacent_runs() {
         serde_json::from_slice(&oracle(&["-f", "pptx", "-t", "json"], &deck)).unwrap();
     let actual = actual_reader("pptx", &deck).0;
     compare("adjacent text runs", &actual, &expected);
-    assert_eq!(
-        actual["blocks"][1]["c"][0]["c"],
-        "See  site  and  bold  text."
-    );
-    assert_eq!(actual["blocks"][2]["c"][0]["c"], "W ord.");
     eprintln!("PASS adjacent runs in oracle deck");
 }
 
@@ -652,7 +647,7 @@ fn pptx_shared_reference_matches_for_metadata_title_slide() {
         ..weavon_core::PureHost::default()
     }));
     for mode in [
-        weavon_core::CompatMode::Pandoc3_14,
+        weavon_core::CompatMode::Pandoc,
         weavon_core::CompatMode::Native,
     ] {
         context.set_compat_mode(mode);

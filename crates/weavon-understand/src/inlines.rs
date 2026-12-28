@@ -44,13 +44,15 @@ pub(crate) struct Lexicon {
 
 impl Lexicon {
     pub(crate) fn new(runs: &[TextRun<'_>]) -> Self {
-        let compounds = runs
-            .iter()
-            .flat_map(|run| run.text.split_whitespace())
-            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-            .filter(|word| word.contains('-') && word.split('-').all(|part| !part.is_empty()))
-            .map(str::to_lowercase)
-            .collect();
+        let mut compounds = BTreeSet::new();
+        for run in runs {
+            for word in run.text.split_whitespace() {
+                let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+                if word.contains('-') && word.split('-').all(|part| !part.is_empty()) {
+                    compounds.insert(word.to_lowercase());
+                }
+            }
+        }
         Self { compounds }
     }
 }
@@ -110,10 +112,8 @@ impl Tokens {
             SOFT_HYPHEN => true,
             _ if HYPHENS.contains(&end) && letters => {
                 let left = &last[..last.len() - end.len_utf8()];
-                let left_word = left
-                    .rsplit(|c: char| !(c.is_alphanumeric() || c == '-'))
-                    .next()
-                    .unwrap_or(left);
+                let before = left.trim_end_matches(|c: char| c.is_alphanumeric() || c == '-');
+                let left_word = &left[before.len()..];
                 let right_word: String = next.chars().take_while(|c| c.is_alphanumeric()).collect();
                 let compound = weavon_ast::join_text!(left_word, "-", right_word).to_lowercase();
                 let keep = next_char.is_some_and(char::is_uppercase)

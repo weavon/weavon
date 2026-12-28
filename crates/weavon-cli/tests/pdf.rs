@@ -84,7 +84,7 @@ impl Fixture {
         let mut command = Command::new(program);
         command
             .current_dir(&self.0)
-            // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`tools/oracle_tests.py pdf`).
+            // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`tools/oracle_tests.py pdf`).
             .env("WEAVON_COMPAT", "pandoc-3.14")
             .env("TMPDIR", &self.0)
             .env("HOME", &self.0)

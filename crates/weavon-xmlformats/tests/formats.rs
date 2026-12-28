@@ -5,6 +5,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use weavon_ast::OrderedMap;
 use weavon_ast::*;
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WrapOption, WriterOptions};
 use weavon_xmlformats::{reader, writer};
@@ -138,12 +139,8 @@ fn native_jats_inline_formula_images_take_a_graphic_and_the_formula_alt_text()
         ]
     );
     let doc = read("jats", input, &mut Context::pure())?;
-    let mut compat = vec![Block::Para(vec![]); 4];
-    compat.push(Block::Para(vec![Inline::Math(
-        MathType::InlineMath,
-        "17+24".into(),
-    )]));
-    assert_eq!(doc.blocks, compat);
+    let math = Inline::Math(MathType::InlineMath, "17+24".into());
+    assert_eq!(doc.blocks, [Block::Para(vec![math])]);
     Ok(())
 }
 
@@ -202,6 +199,60 @@ fn native_jats_uses_figure_alt_text_for_one_unlabelled_graphic() -> weavon_core:
         assert!(image.is_some_and(
             |image| image.2.url == name && weavon_core::shared::stringify(&image.1) == alt
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn jats_keeps_display_equation_alternatives_and_ids() -> weavon_core::Result<()> {
+    let graphic = r#"<graphic xlink:href="total.svg"><alt-text>17 plus 24</alt-text></graphic>"#;
+    for (include_math, nested) in [(false, false), (false, true), (true, true)] {
+        let math = if include_math {
+            "<tex-math>17+24</tex-math>"
+        } else {
+            ""
+        };
+        let equation = format!(
+            r#"<disp-formula id="total"><label>1</label><alternatives>{math}{graphic}</alternatives></disp-formula>"#
+        );
+        let body = if nested {
+            format!("<p>Before. {equation} After.</p>")
+        } else {
+            format!("<p>Before.</p>{equation}<p>After.</p>")
+        };
+        let input = format!(
+            r#"<article xmlns:xlink="http://www.w3.org/1999/xlink"><body>{body}</body></article>"#
+        );
+        for mode in [
+            weavon_core::CompatMode::Native,
+            weavon_core::CompatMode::Pandoc,
+        ] {
+            let doc = read("jats", &input, &mut Context::pure().with_compat(mode))?;
+            let [
+                Block::Para(before),
+                Block::Div(equation),
+                Block::Para(after),
+            ] = doc.blocks.as_slice()
+            else {
+                panic!("expected display formula between the surrounding paragraphs");
+            };
+            assert_eq!(weavon_core::shared::stringify(before), "Before.");
+            assert_eq!(weavon_core::shared::stringify(after), "After.");
+            assert_eq!(equation.0.id, "total");
+            let [Block::Para(content)] = equation.1.as_slice() else {
+                panic!("expected equation content");
+            };
+            if include_math {
+                assert!(
+                    matches!(content.as_slice(), [Inline::Math(MathType::DisplayMath, tex)] if tex == "17+24")
+                );
+            } else {
+                assert!(
+                    matches!(content.as_slice(), [Inline::Image(image)] if image.2.url == "total.svg"
+                    && weavon_core::shared::stringify(&image.1) == "17 plus 24")
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -278,7 +329,39 @@ fn xml_close_tag_span() {
     for format in ["docbook", "jats", "bits", "fb2"] {
         let error = read(format, "<broken><p>X</broken>", &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { file, message }
-            if file.is_empty() && message == "1:13 (12)-1:22 (21): Unexpected close tag broken"));
+            if file.is_empty() && message == "1:15: mismatched end tag: expected </p>, found </broken>"));
+    }
+}
+
+#[test]
+fn xml_mismatched_tag_names_the_open_element_after_wide_characters() {
+    for (format, open, inner, close) in [
+        ("jats", "<article><body><p>", "i", "p"),
+        ("docbook", "<article><para>", "b", "para"),
+        ("fb2", "<FictionBook><body><section><p>", "b", "p"),
+    ] {
+        for text in [
+            "ee",
+            "éé",
+            "😀é",
+            "漢字漢字",
+            "é\né é\n",
+            "<b>é</b>é",
+            "\u{feff}é",
+        ] {
+            let before = format!("{open}{text}<{inner}>x");
+            let error = read(format, &format!("{before}</{close}>"), &mut Context::pure())
+                .unwrap_err()
+                .to_string();
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().unwrap().chars().count() + 3;
+            assert!(
+                error.ends_with(&format!(
+                    "{line}:{column}: mismatched end tag: expected </{inner}>, found </{close}>"
+                )),
+                "{format} {text:?} {error}"
+            );
+        }
     }
 }
 
@@ -287,7 +370,7 @@ fn xml_entity_span() {
     for format in ["jats", "bits"] {
         let error = read(format, "<p>&hellip;</p>", &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { file, message }
-            if file.is_empty() && message == "1:4 (3)-1:12 (11): Unresolved entity &hellip;"));
+            if file.is_empty() && message == "1:12: undeclared entity 'hellip'"));
     }
 }
 
@@ -316,6 +399,158 @@ fn jats_prefers_tex_to_mathml() {
             "x^3".into()
         )])]
     );
+}
+
+#[test]
+fn empty_mathml_formulas_match_the_oracle() {
+    const EMPTY: [&str; 4] = [
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"/>"#,
+        r#"<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"/>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><merror><mi>e</mi></merror></math>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow/></math>"#,
+    ];
+    const UNREAD: [&str; 2] = [
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><none/></math>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><annotation encoding="StarMath 5.0">x</annotation></semantics></math>"#,
+    ];
+    const OTHER_NAMESPACE: [&str; 2] = ["<math/>", r#"<math xmlns="urn:x"><mrow/></math>"#];
+    let empty = |kind| Some(Inline::Math(kind, "".into()));
+    let inline = empty(MathType::InlineMath);
+    let display = empty(MathType::DisplayMath);
+    for (format, before, after, expected, unread) in [
+        (
+            "docbook",
+            "<para>a<inlineequation>",
+            "</inlineequation></para>",
+            &inline,
+            &None,
+        ),
+        (
+            "docbook",
+            "<para>a<equation>",
+            "</equation></para>",
+            &display,
+            &None,
+        ),
+        (
+            "jats",
+            "<p>a<inline-formula>",
+            "</inline-formula></p>",
+            &inline,
+            &inline,
+        ),
+    ] {
+        let cases = (EMPTY.iter().map(|math| (math, expected)))
+            .chain(UNREAD.iter().map(|math| (math, unread)))
+            .chain(OTHER_NAMESPACE.iter().map(|math| (math, &None)));
+        for (math, formula) in cases {
+            let input = format!("{before}{math}{after}");
+            let doc = read(format, &input, &mut Context::pure()).unwrap();
+            let mut inlines = vec![Inline::Str("a".into())];
+            inlines.extend(formula.clone());
+            assert_eq!(doc.blocks, [Block::Para(inlines)], "{format} {input}");
+        }
+    }
+}
+
+#[test]
+fn the_selection_of_an_action_matches_the_oracle() {
+    for (selection, child) in [
+        ("0x2", Some("b")),
+        ("-18446744073709551614", Some("b")),
+        ("(2)", Some("b")),
+        ("-(2)", Some("a")),
+        ("-9223372036854775808", None),
+    ] {
+        let math = format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><maction selection="{selection}"><mi>a</mi><mi>b</mi></maction></math>"#
+        );
+        for (format, input, unread) in [
+            (
+                "docbook",
+                format!("<para>x<inlineequation>{math}</inlineequation></para>"),
+                None,
+            ),
+            (
+                "jats",
+                format!("<p>x<inline-formula>{math}</inline-formula></p>"),
+                Some(""),
+            ),
+        ] {
+            let doc = read(format, &input, &mut Context::pure()).unwrap();
+            let mut inlines = vec![Inline::Str("x".into())];
+            inlines.extend(
+                (child.or(unread)).map(|tex| Inline::Math(MathType::InlineMath, tex.into())),
+            );
+            assert_eq!(doc.blocks, [Block::Para(inlines)], "{format} {selection}");
+        }
+    }
+}
+
+#[test]
+fn a_fence_in_a_script_or_an_index_does_not_stretch_as_in_the_oracle() {
+    for (content, tex) in [
+        ("<msup><mi>x</mi><mfenced/></msup>", "x^{()}"),
+        ("<msub><mi>x</mi><mfenced/></msub>", "x_{()}"),
+        (
+            "<msubsup><mi>x</mi><mfenced/><mfenced/></msubsup>",
+            "x_{()}^{()}",
+        ),
+        (
+            r#"<msup><mi>x</mi><mfenced open="[" close="]"/></msup>"#,
+            "x^{\\lbrack\\rbrack}",
+        ),
+        (
+            "<mroot><mi>a</mi><mrow><mo>|</mo><mi>x</mi><mo>|</mo></mrow></mroot>",
+            "\\sqrt[|x|]{a}",
+        ),
+    ] {
+        let math = format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{content}</math>"#);
+        for (format, input) in [
+            (
+                "docbook",
+                format!("<para><inlineequation>{math}</inlineequation></para>"),
+            ),
+            (
+                "jats",
+                format!("<p><inline-formula>{math}</inline-formula></p>"),
+            ),
+        ] {
+            let doc = read(format, &input, &mut Context::pure()).unwrap();
+            let expected = Inline::Math(MathType::InlineMath, tex.into());
+            assert_eq!(
+                doc.blocks,
+                [Block::Para(vec![expected])],
+                "{format} {content}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_element_of_a_formula_sets_its_math_type_as_in_the_oracle() {
+    let math =
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>x</mi></math>"#;
+    for (format, input, expected) in [
+        (
+            "docbook",
+            format!("<para><inlineequation>{math}</inlineequation></para>"),
+            Inline::Math(MathType::InlineMath, "x".into()),
+        ),
+        (
+            "jats",
+            format!("<p><inline-formula>{math}</inline-formula></p>"),
+            Inline::Math(MathType::InlineMath, "x".into()),
+        ),
+        (
+            "docbook",
+            format!("<para>{math}</para>"),
+            Inline::Str("x".into()),
+        ),
+    ] {
+        let doc = read(format, &input, &mut Context::pure()).unwrap();
+        assert_eq!(doc.blocks, [Block::Para(vec![expected])], "{input}");
+    }
 }
 
 #[test]
@@ -572,7 +807,7 @@ fn native_fb2_keeps_table_rows_and_columns() -> weavon_core::Result<()> {
         [Block::Plain(vec![Inline::Str("24".into())])]
     );
 
-    context.set_compat_mode(weavon_core::CompatMode::Pandoc3_14);
+    context.set_compat_mode(weavon_core::CompatMode::Pandoc);
     let doc = read("fb2", input, &mut context)?;
     assert!(matches!(doc.blocks.as_slice(), [Block::Div(section)] if section.1.is_empty()));
     Ok(())
@@ -852,11 +1087,7 @@ fn xml_link_target_fallbacks() {
 fn docbook_rejected_entities() {
     for entity in ["Ugr", "Uacgr", "Udigr", "b.Upsi"] {
         let input = format!("<para>&{entity};</para>");
-        let expected = format!(
-            "1:7 (6)-1:{} ({}): Unresolved entity &{entity};",
-            9 + entity.len(),
-            8 + entity.len()
-        );
+        let expected = format!("1:{}: undeclared entity '{entity}'", 9 + entity.len());
         let error = read("docbook", &input, &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { message, .. } if message == expected));
     }
@@ -1008,10 +1239,7 @@ fn xml_depth_uses_context_limit() {
             assert!(matches!(&doc.blocks[299], Block::Header(b) if b.0 == 300));
             let info = "<info>".repeat(1_000) + "<title>T</title>" + &"</info>".repeat(1_000);
             let doc = read("docbook", &info, &mut context).unwrap();
-            assert_eq!(
-                doc.meta.get("title"),
-                Some(&MetaValue::MetaInlines(vec![Inline::Str("T".into())]))
-            );
+            assert_eq!(doc, Pandoc::default());
         })
         .unwrap()
         .join()
@@ -1021,7 +1249,7 @@ fn xml_depth_uses_context_limit() {
 #[test]
 fn fb2_writer_budgets_generated_prefixes() {
     let mut context = Context::pure();
-    context.limits.max_input_size = 200;
+    context.limits.max_input_size = 100;
     let nested = |wrap: fn(Vec<Block>) -> Block| {
         (0..12).fold(para("x"), |block, _| wrap(vec![para("x"), block]))
     };
@@ -1074,7 +1302,7 @@ fn tei_code_blocks_use_the_first_language_class() {
 #[test]
 fn jats_element_citations_list_cited_references_in_metadata_order() {
     let reference = |id: &str| {
-        let mut fields = std::collections::BTreeMap::new();
+        let mut fields = OrderedMap::new();
         fields.insert("id".into(), MetaValue::MetaString(id.into()));
         fields.insert(
             "type".into(),
@@ -1225,7 +1453,7 @@ fn prefixes_ids_and_numbers_jats_sections() {
     }
 }
 
-/// The output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for
+/// The output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for
 /// `--id-prefix='p<&>"-' --number-sections`.
 #[test]
 fn escapes_prefixed_ids_and_reads_unnumbered_from_the_heading() {
@@ -1510,7 +1738,7 @@ fn tei_image_lengths_are_never_infinite() {
     };
     let xml = write("tei", &doc, &mut Context::pure()).unwrap();
     assert!(!xml.contains("Infinity"), "{xml}");
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes each digit of a large finite length.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes each digit of a large finite length.
     assert!(
         xml.contains(&format!("height=\"2{}in\"", "0".repeat(300))),
         "{xml}"
@@ -1578,7 +1806,7 @@ fn fb2_nested_small_capitals_take_linear_time() {
 }
 
 /// Regression: FB2 joined the keywords with no separator
-/// (`alphabetagamma`). <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes no keywords, so compat mode now
+/// (`alphabetagamma`). <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes no keywords, so compat mode now
 /// writes none. Native mode joins the items with a comma.
 #[test]
 fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {
@@ -1611,4 +1839,65 @@ fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {
         native.contains("<keywords>alpha, beta, gamma</keywords>"),
         "{native}"
     );
+}
+
+#[test]
+fn docbook_indents_the_body_at_each_place_of_a_template() {
+    let doc = Pandoc {
+        blocks: vec![
+            para("one"),
+            Block::code_block(Attr::default(), "a\n b".into()),
+        ],
+        ..Default::default()
+    };
+    let indented = "  <para>\n    one\n  </para>\n  <programlisting>\na\n b\n</programlisting>\n";
+    let plain = "<para>\n  one\n</para>\n<programlisting>\na\n b\n</programlisting>\n";
+    for (template, expected) in [
+        ("<a>\n  $body$\n</a>\n", format!("<a>\n{indented}</a>\n")),
+        (
+            "<a>\n$if(body)$\n  $body$\n$endif$\n</a>\n",
+            format!("<a>\n{indented}</a>\n"),
+        ),
+        (
+            "<a>\n  $body$\n$body$\n</a>\n",
+            format!("<a>\n{indented}{plain}</a>\n"),
+        ),
+    ] {
+        let mut options = WriterOptions::default();
+        options.template = Some(
+            weavon_templates::Template::compile::<String>("t", template, 8, &mut |path| {
+                Err(path.to_owned())
+            })
+            .unwrap(),
+        );
+        assert_eq!(
+            write_with("docbook5", &doc, &options),
+            expected,
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn a_raw_block_of_an_unknown_format_shows_no_other_block() {
+    let raw = Block::raw_block(Format::new("\u{f8ff}weavon-source-block"), "1".into());
+    for name in ["docbook5", "jats", "tei"] {
+        let mut doc = Pandoc {
+            blocks: vec![Block::div(Attr::default(), Vec::new()), para("one")],
+            ..Default::default()
+        };
+        let expected = write_with(name, &doc, &WriterOptions::default());
+        doc.blocks[0] = Block::div(Attr::default(), vec![raw.clone()]);
+        assert_eq!(
+            write_with(name, &doc, &WriterOptions::default()),
+            expected,
+            "{name}"
+        );
+        doc.blocks[0] = raw.clone();
+        assert_eq!(
+            write_with(name, &doc, &WriterOptions::default()),
+            expected,
+            "{name}"
+        );
+    }
 }

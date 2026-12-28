@@ -2,6 +2,8 @@
 //! that the caller names.
 
 use super::*;
+use crate::convert::input::input_path;
+use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 
 /// The host of `--sandbox`: it reads only the local files and command-line
@@ -31,13 +33,23 @@ pub struct SandboxHost {
     /// a regular file in the font pack folder after all links.
     font_packs: HashSet<String>,
     extract_media: Option<String>,
+    current_folder_only: bool,
+}
+
+pub(crate) fn read_outside_as_missing(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    use crate::subcommands::document::{CurrentFolder, read_beneath_current_folder};
+
+    match read_beneath_current_folder(path, max_bytes as u64)? {
+        CurrentFolder::Inside(bytes) => Ok(bytes),
+        CurrentFolder::Outside => Err(std::io::ErrorKind::NotFound.into()),
+    }
 }
 
 /// Returns the font files that the caller names for the embedded PDF engine:
 /// the `-V` and `-M` values of [`weavon_pdf::EMBEDDED_FONT_FIELDS`] (also
 /// from a defaults file) that name font files. The document metadata is not
 /// in `settings`, so it never adds a file.
-pub(in crate::convert) fn caller_font_files(settings: &Settings) -> HashSet<String> {
+pub(crate) fn caller_font_files(settings: &Settings) -> HashSet<String> {
     fn json_texts(value: &VarJson, out: &mut Vec<String>) {
         match value {
             VarJson::String(text) => out.push(text.clone()),
@@ -59,7 +71,7 @@ pub(in crate::convert) fn caller_font_files(settings: &Settings) -> HashSet<Stri
         if is_font_field(name) {
             match value {
                 MetaValue::MetaList(items) => {
-                    values.extend(items.iter().map(weavon_pdf::embedded_font_meta_text));
+                    values.push_all(items.iter().map(weavon_pdf::embedded_font_meta_text));
                 }
                 MetaValue::MetaBool(_) => {}
                 other => values.push(weavon_pdf::embedded_font_meta_text(other)),
@@ -93,21 +105,20 @@ impl SandboxHost {
     /// named file and a highlighting theme file. Templates are read past
     /// this host (`TemplateFiles`).
     pub fn new(settings: &Settings, inputs: &[String], data_dir: &str) -> Self {
-        let mut permitted: HashSet<String> = inputs
+        let mode = settings.native.mode;
+        let input_paths = inputs
             .iter()
-            .chain(&settings.metadata_files)
+            .map(|input| input_path(input, mode).into_owned());
+        let mut permitted: HashSet<String> = settings
+            .metadata_files
+            .iter()
             .chain(&settings.css)
-            .chain(&settings.bibliography)
             .chain(&settings.syntax_definitions)
-            .chain(&settings.epub_fonts)
             .chain(settings.abbreviations.iter())
-            .chain(settings.reference_doc.iter())
             .chain(settings.epub_metadata.iter())
-            .chain(settings.epub_cover_image.iter())
-            .chain(settings.csl.iter())
-            .chain(settings.citation_abbreviations.iter())
-            .chain(&settings.citation_abbreviations_options)
             .cloned()
+            .chain(sandbox_named_files(settings))
+            .chain(input_paths)
             .collect();
         for include in settings
             .include_in_header
@@ -115,13 +126,17 @@ impl SandboxHost {
             .chain(&settings.include_before_body)
             .chain(&settings.include_after_body)
         {
-            permitted.extend(resource_candidates(include, &settings.resource_path));
+            if let Ok(name) = resource_name(include, mode) {
+                permitted.extend(resource_candidates(&name, &settings.resource_path));
+            }
         }
         if settings.syntax_highlighting.ends_with(".theme") {
             permitted.insert(settings.syntax_highlighting.clone());
         }
-        // The sandbox does not limit the search of the user data folder or PANDOC_DATA_DIRS.
-        let extra_data_dirs = crate::pandoc_data_dirs();
+        let extra_data_dirs = match settings.native.current_folder_only {
+            true => Vec::new(),
+            false => crate::pandoc_data_dirs(),
+        };
         for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
             permitted.extend(
                 settings
@@ -173,11 +188,18 @@ impl SandboxHost {
                 .into_iter()
                 .collect(),
             extract_media: settings.extract_media.clone(),
+            current_folder_only: settings.native.current_folder_only,
         }
     }
 
+    fn is_permitted(&self, path: &str) -> bool {
+        self.permitted.contains(path)
+            && (!self.current_folder_only
+                || crate::subcommands::document::is_in_current_folder(path))
+    }
+
     fn check_read(&self, path: &str) -> std::io::Result<()> {
-        if !self.permitted.contains(path) {
+        if !self.is_permitted(path) {
             return Err(std::io::ErrorKind::NotFound.into());
         }
         if cfg!(windows) && Path::new(path).is_dir() {
@@ -199,6 +221,9 @@ impl weavon::Host for SandboxHost {
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
+        if self.current_folder_only {
+            return read_outside_as_missing(path, max_bytes);
+        }
         weavon::read_real_file_limited(path, max_bytes)
     }
 
@@ -210,6 +235,9 @@ impl weavon::Host for SandboxHost {
         max_bytes: Option<usize>,
     ) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
+        if self.current_folder_only {
+            return read_outside_as_missing(path, max_bytes.unwrap_or(usize::MAX));
+        }
         read_regular_file_nofollow(path, max_bytes)
     }
 
@@ -219,11 +247,16 @@ impl weavon::Host for SandboxHost {
         max_bytes: u64,
     ) -> std::io::Result<Box<dyn weavon::byte_source::ByteSource>> {
         self.check_read(path)?;
+        if self.current_folder_only {
+            let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+            let bytes = read_outside_as_missing(path, max_bytes)?;
+            return Ok(Box::new(weavon::byte_source::SliceSource(bytes)));
+        }
         let source = weavon::byte_source::FileByteSource::open(Path::new(path))?;
         if weavon::byte_source::ByteSource::len(&source) > max_bytes {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::FileTooLarge,
-                format!("{path}: file is larger than {max_bytes} bytes"),
+                say!("{}: file is larger than {} bytes", display: path, max_bytes),
             ));
         }
         Ok(Box::new(source))
@@ -233,7 +266,10 @@ impl weavon::Host for SandboxHost {
     /// data folder. Only regular files read, so a device or a pipe never
     /// opens.
     fn read_font(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
-        if self.fonts.contains(path) {
+        let named = self.fonts.contains(path);
+        if self.current_folder_only && (named || self.font_packs.contains(path)) {
+            read_outside_as_missing(path, max_bytes)
+        } else if named {
             weavon::Host::read_regular_file(&mut weavon::NativeHost, path, Some(max_bytes))
         } else if self.font_packs.contains(path) {
             read_font_pack(path, max_bytes)
@@ -244,20 +280,17 @@ impl weavon::Host for SandboxHost {
 
     /// Only a named regular file exists, so a check never blocks on a device.
     fn file_exists(&mut self, path: &str) -> bool {
-        self.permitted.contains(path) && Path::new(path).is_file()
+        self.is_permitted(path) && Path::new(path).is_file()
     }
 
     /// Gives the kind of a named file only.
     fn path_kind(&mut self, path: &str, follow_links: bool) -> std::io::Result<weavon::PathKind> {
-        if !self.permitted.contains(path) {
+        if !self.is_permitted(path) {
             return Err(std::io::ErrorKind::NotFound.into());
         }
         weavon::Host::path_kind(&mut weavon::NativeHost, path, follow_links)
     }
 
-    /// Confined write path for `--extract-media` under `--sandbox`: writes only
-    /// inside the user-specified `--extract-media` directory without following symlinks,
-    /// while keeping all other filesystem writes and arbitrary reads disabled.
     fn write_media_file(
         &mut self,
         root_dir: &str,
@@ -265,19 +298,25 @@ impl weavon::Host for SandboxHost {
         contents: &[u8],
     ) -> std::io::Result<()> {
         if self.extract_media.as_deref() == Some(root_dir) {
-            weavon::write_real_media_file(root_dir, rel_path, contents)
+            let base = sandbox_media_write_root(root_dir, self.current_folder_only)?;
+            let policy = weavon::CapabilityPolicy::deny_all().allow_write_root(base);
+            let mut host = weavon::PolicyHost::new(weavon::NativeHost, policy);
+            weavon::Host::write_media_file(&mut host, root_dir, rel_path, contents)
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                weavon_data::concat2(
-                    root_dir,
-                    ": media extraction path is not permitted in sandbox",
+                say!(
+                    "{}: media extraction path is not permitted in sandbox",
+                    root_dir
                 ),
             ))
         }
     }
 
-    fn fetch(&mut self, request: &weavon::FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+    fn fetch(
+        &mut self,
+        request: &weavon::FetchRequest<'_>,
+    ) -> weavon::Result<weavon::FetchResponse> {
         weavon::Host::fetch_with_idle(
             self,
             request,
@@ -289,13 +328,13 @@ impl weavon::Host for SandboxHost {
         &mut self,
         request: &weavon::FetchRequest<'_>,
         idle_timeout: Option<std::time::Duration>,
-    ) -> Result<weavon::FetchResponse> {
+    ) -> weavon::Result<weavon::FetchResponse> {
         if self.permitted_urls.contains(request.url) {
             weavon::Host::fetch_with_idle(&mut self.inner, request, idle_timeout)
         } else {
             Err(Error::Http {
                 url: request.url.into_text(),
-                message: "network access is not available in sandbox mode".into_text(),
+                message: cold!("network access is not available in sandbox mode").into_text(),
             })
         }
     }
@@ -317,10 +356,24 @@ impl weavon::Host for SandboxHost {
         weavon::Host::processor_time(&mut weavon::NativeHost)
     }
 
+    /// Gives the time of `SOURCE_DATE_EPOCH`, else the time of the system.
+    fn current_time(&mut self) -> weavon::Timestamp {
+        let fixed = std::env::var("SOURCE_DATE_EPOCH")
+            .ok()
+            .and_then(|value| value.parse().ok());
+        match fixed {
+            Some(unix_seconds) => weavon::Timestamp {
+                unix_seconds,
+                ..weavon::Timestamp::default()
+            },
+            None => weavon::Host::current_time(&mut weavon::NativeHost),
+        }
+    }
+
     /// Gives the filter search and the filter runner their variables, as
     /// without `--sandbox`: Pandoc runs filters outside the sandbox. The
     /// readers and writers see no environment (oracle: `SOURCE_DATE_EPOCH`
-    /// gives no `pdf-trailer-id`, and `\today` is 1970-01-01).
+    /// gives no `pdf-trailer-id`).
     fn environment_variable(&mut self, name: &str) -> Option<weavon::Text> {
         if crate::filter::ENVIRONMENT_VARIABLES.contains(&name) {
             weavon::Host::environment_variable(&mut self.filter_host, name)
@@ -371,6 +424,93 @@ impl weavon::Host for SandboxHost {
     }
 }
 
+pub(super) fn sandbox_media_write_root(
+    root_dir: &str,
+    current_folder_only: bool,
+) -> std::io::Result<String> {
+    let root = Path::new(root_dir);
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    if root.is_relative() || current_folder_only || ancestor_in_dir(root, &cwd) {
+        return Ok(".".to_owned());
+    }
+    verify_absolute_media_root(root)
+}
+
+fn ancestor_in_dir(root: &Path, cwd: &Path) -> bool {
+    root.ancestors().any(|ancestor| {
+        ancestor
+            .canonicalize()
+            .is_ok_and(|real| real.starts_with(cwd))
+    })
+}
+
+fn verify_absolute_media_root(root: &Path) -> std::io::Result<String> {
+    let denied = || {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            say!(
+                "{}: media extraction path is not permitted in sandbox",
+                display: root.display()
+            ),
+        )
+    };
+    let mut current = std::path::PathBuf::new();
+    let mut existing = None;
+    let mut after_root = false;
+    for component in root.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+                existing = Some(current.clone());
+            }
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                existing = Some(current.clone());
+                after_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => return Err(denied()),
+            Component::Normal(segment) => {
+                current.push(segment);
+                let first_after_root = after_root;
+                after_root = false;
+                match std::fs::symlink_metadata(&current) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        if first_after_root && is_macos_system_alias(&current) {
+                            existing = Some(current.clone());
+                        } else {
+                            return Err(denied());
+                        }
+                    }
+                    Ok(meta) if meta.is_dir() => {
+                        existing = Some(current.clone());
+                    }
+                    Ok(_) => return Err(denied()),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+    }
+    existing
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .ok_or_else(denied)
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    matches!(name, "tmp" | "var" | "etc")
+        && std::fs::read_link(path).is_ok_and(|target| target == Path::new("private").join(name))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_path: &Path) -> bool {
+    false
+}
+
 /// Reads `path` strictly as a regular non-symlink file (`O_NOFOLLOW | O_NONBLOCK`
 /// on Unix), bounded by `max_bytes` when given.
 fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::Result<Vec<u8>> {
@@ -408,7 +548,7 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
             Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    weavon_data::concat2(path, ": symbolic links are not permitted"),
+                    say!("{}: symbolic links are not permitted", path),
                 ));
             }
             Err(err) => return Err(err),
@@ -421,19 +561,19 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
         if lmeta.file_type().is_symlink() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                weavon_data::concat2(path, ": symbolic links are not permitted"),
+                say!("{}: symbolic links are not permitted", path),
             ));
         }
         if lmeta.is_dir() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::IsADirectory,
-                weavon_data::concat2(path, ": is a directory"),
+                say!("{}: is a directory", path),
             ));
         }
         if !lmeta.file_type().is_file() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                weavon_data::concat2(path, ": not a regular file"),
+                say!("{}: not a regular file", path),
             ));
         }
         std::fs::File::open(path)?
@@ -443,28 +583,28 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
     if meta.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::IsADirectory,
-            weavon_data::concat2(path, ": is a directory"),
+            say!("{}: is a directory", path),
         ));
     }
     if !meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            weavon_data::concat2(path, ": not a regular file"),
+            say!("{}: not a regular file", path),
         ));
     }
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
             if meta.len() > max as u64 {
-                let mut msg = weavon_data::concat2(path, ": file is larger than ");
+                let mut msg = say!("{}: file is larger than ", path);
                 weavon_data::push_usize(&mut msg, max);
                 msg.push_str(" bytes");
                 return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
             }
             let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            crate::read_at_most(&mut file, limit, &mut bytes)?;
             if bytes.len() > max {
-                let mut msg = weavon_data::concat2(path, ": file is larger than ");
+                let mut msg = say!("{}: file is larger than ", path);
                 weavon_data::push_usize(&mut msg, max);
                 msg.push_str(" bytes");
                 return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
@@ -510,6 +650,27 @@ mod tests {
         assert!(open(&link, 9).is_err());
         assert!(open(&folder, 9).is_err());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_host_of_the_current_folder_reads_no_input_outside_it() {
+        let inputs = ["Cargo.toml", "../weavon/Cargo.toml"].map(str::to_owned);
+        let mut settings = Settings::default();
+        for current_folder_only in [false, true] {
+            settings.native.current_folder_only = current_folder_only;
+            let mut host = SandboxHost::new(&settings, &inputs, "");
+            for path in &inputs {
+                let reads = [
+                    weavon::Host::read_file(&mut host, path).is_ok(),
+                    weavon::Host::read_regular_file(&mut host, path, None).is_ok(),
+                    weavon::Host::open_regular_file(&mut host, path, u64::MAX).is_ok(),
+                    weavon::Host::file_exists(&mut host, path),
+                    weavon::Host::path_kind(&mut host, path, true).is_ok(),
+                ];
+                let readable = !current_folder_only || path == "Cargo.toml";
+                assert_eq!(reads, [readable; 5], "{path}");
+            }
+        }
     }
 
     #[test]

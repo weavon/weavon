@@ -1,12 +1,14 @@
+use std::ops::Range;
+
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result};
-use crate::lexer::{is_number_start, is_regular, is_whitespace, operator, skip_space};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::Parser;
 use crate::serialize::write_object;
+use crate::syntax::{is_number_start, is_regular, is_whitespace};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
@@ -28,14 +30,37 @@ impl Item {
     }
 }
 
+/// The parts of content that no operator uses.
+#[derive(Default)]
+pub(crate) struct Unused {
+    /// The comments and the entries of a dictionary with a key that occurs
+    /// again.
+    places: Vec<Range<usize>>,
+    /// The operands with no operator after them.
+    pub(crate) operands: Vec<Object>,
+}
+
+impl Unused {
+    pub(crate) fn texts<'d>(&self, data: &'d [u8]) -> impl Iterator<Item = &'d [u8]> {
+        self.places
+            .iter()
+            .filter_map(|place| data.get(place.clone()))
+    }
+}
+
 pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
+    parse_all(bytes, limits).map(|(items, _)| items)
+}
+
+pub(crate) fn parse_all(bytes: &[u8], limits: &CosLimits) -> Result<(Vec<Item>, Unused)> {
     let src = SliceSource(bytes);
-    let mut cur = Cursor::new(&src, 0, limits);
+    let mut cur = Cursor::recording(&src, 0, limits, Vec::new());
+    let mut unused = Vec::new();
     let mut items = Vec::new();
     let mut operands = Vec::new();
     let mut entries = 0usize;
     loop {
-        skip_space(&mut cur)?;
+        cur.skip_space()?;
         let Some(byte) = cur.peek()? else {
             break;
         };
@@ -47,13 +72,13 @@ pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
             operands.push(Parser::new(&mut cur).object(0)?);
             continue;
         }
-        let word = operator(&mut cur)?;
+        let word = cur.operator()?;
         match word.as_slice() {
             b"true" => operands.push(Object::Bool(true)),
             b"false" => operands.push(Object::Bool(false)),
             b"null" => operands.push(Object::Null),
             b"BI" => {
-                operands.clear();
+                unused.append(&mut operands);
                 items.push(inline_image(&mut cur, bytes)?);
             }
             _ => items.push(Item::Op {
@@ -62,13 +87,21 @@ pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
             }),
         }
     }
-    Ok(items)
+    unused.append(&mut operands);
+    let at = |place: u64| usize::try_from(place).unwrap_or(usize::MAX);
+    let notes = cur.into_notes().into_iter();
+    let places = notes.map(|note| at(note.span.start)..at(note.span.end));
+    let unused = Unused {
+        places: places.collect(),
+        operands: unused,
+    };
+    Ok((items, unused))
 }
 
 fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
     let mut entries = Vec::new();
     loop {
-        skip_space(cur)?;
+        cur.skip_space()?;
         let start = cur.pos();
         match cur.peek()? {
             None => {
@@ -85,7 +118,7 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
                 entries.push((key, value));
             }
             Some(_) => {
-                if operator(cur)? != b"ID" {
+                if cur.operator()? != b"ID" {
                     return Err(CosError::malformed(
                         start,
                         "an inline image has an operator before ID",
@@ -149,12 +182,22 @@ fn components(space: &Object) -> Option<usize> {
         Object::Array(items) => items.first()?.as_name()?.as_bytes(),
         _ => return None,
     };
-    match name {
-        b"G" | b"DeviceGray" | b"I" | b"Indexed" | b"CalGray" => Some(1),
-        b"RGB" | b"DeviceRGB" | b"CalRGB" | b"Lab" => Some(3),
-        b"CMYK" | b"DeviceCMYK" => Some(4),
-        _ => None,
-    }
+    crate::syntax::named(
+        name,
+        &[
+            (b"G", 1),
+            (b"DeviceGray", 1),
+            (b"I", 1),
+            (b"Indexed", 1),
+            (b"CalGray", 1),
+            (b"RGB", 3),
+            (b"DeviceRGB", 3),
+            (b"CalRGB", 3),
+            (b"Lab", 3),
+            (b"CMYK", 4),
+            (b"DeviceCMYK", 4),
+        ],
+    )
 }
 
 fn ends_at(bytes: &[u8], start: usize, len: usize) -> Option<(usize, usize)> {
@@ -166,7 +209,7 @@ fn ends_at(bytes: &[u8], start: usize, len: usize) -> Option<(usize, usize)> {
         .then_some((end, after))
 }
 
-fn find_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+pub(crate) fn find_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let mut at = start;
     while let Some(found) = bytes.get(at..)?.windows(2).position(|pair| pair == b"EI") {
         let ei = at + found;

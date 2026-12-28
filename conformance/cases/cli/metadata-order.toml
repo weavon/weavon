@@ -1,0 +1,203 @@
+# The order of the metadata fields. Pandoc 3.15 keeps the order of the source,
+# and each reader has an order for the fields that it makes itself.
+to = ["native", "markdown"]
+args = ["-s"]
+
+[[case]]
+id = "markdown-blocks-join"
+from = "markdown"
+input = '''
+---
+z: 1
+m: {y: 1, b: 2}
+---
+
+x
+
+---
+b: 1
+z: 3
+a: 2
+---
+'''
+
+[[case]]
+id = "markdown-title-block"
+from = "markdown"
+input = '''
+% T
+% A; B
+% D
+
+x
+'''
+
+[[case]]
+id = "commonmark-references"
+from = "commonmark_x"
+input = '''
+---
+z: 1
+b: {q: 1, a: 2}
+references:
+- z: 1
+  id: 2
+---
+
+x
+'''
+
+[[case]]
+id = "opml"
+from = "opml"
+input = '''
+<opml version="2.0"><head><title>T</title><ownerName>O</ownerName><dateCreated>dc</dateCreated></head><body><outline text="x"/></body></opml>
+'''
+
+[[case]]
+id = "vimwiki"
+from = "vimwiki"
+input = '''
+%title T
+%date 2001
+
+x
+'''
+
+[[case]]
+id = "fb2"
+from = "fb2"
+input = '''
+<?xml version="1.0"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>g</genre><author><first-name>A</first-name><last-name>B</last-name></author><book-title>T</book-title><annotation><p>an</p></annotation><keywords>k, l</keywords><date>2001</date><lang>en</lang></title-info></description><body><section><p>x</p></section></body></FictionBook>
+'''
+
+[[case]]
+id = "docbook-info"
+from = "docbook"
+input = '''
+<article><articleinfo><abstract><para>abs</para></abstract><title>T</title><date>1</date><author><firstname>A</firstname><surname>B</surname></author></articleinfo><para>x</para></article>
+'''
+
+[[case]]
+id = "docbook-title-outside-info"
+from = "docbook"
+input = '''
+<book><title>T</title><bookinfo><date>d</date><author><firstname>A</firstname><surname>B</surname></author><title>U</title></bookinfo><chapter><title>c</title><para>x</para></chapter></book>
+'''
+
+[[case]]
+id = "jats"
+from = "jats"
+input = '''
+<article><front><article-meta><title-group><article-title>T</article-title><subtitle>S</subtitle></title-group><contrib-group><contrib contrib-type="author"><name><surname>B</surname><given-names>A</given-names></name></contrib></contrib-group><pub-date><year>2001</year><month>2</month><day>3</day></pub-date><abstract><p>abs</p></abstract><kwd-group><kwd>k</kwd></kwd-group></article-meta></front><body><p>x</p></body></article>
+'''
+
+[[case]]
+id = "asciidoc"
+from = "asciidoc"
+input = '''
+= Title Here
+Ann Lee <a@b.c>; Bo Ray
+v1.0, 2020-01-02: remark
+:zeta: q
+:description: Desc
+:lang: de
+
+Text
+'''
+
+[[case]]
+id = "typst"
+from = "typst"
+input = '''
+#set document(keywords: ("k", "l"), title: [T], author: ("A", "B"))
+Hello
+'''
+
+[[case]]
+id = "bibtex"
+from = "bibtex"
+input = '''
+@book{b, title = {T}, author = {Lee, Ann and Ray, Bo}, year = {2001}, publisher = {P}, address = {Q}, note = {n}}
+'''
+
+[[case]]
+id = "ris"
+from = "ris"
+input = '''
+TY  - BOOK
+TI  - T
+AU  - Lee, Ann
+PY  - 2001
+PB  - P
+ID  - r1
+ER  - 
+'''
+
+[[case]]
+id = "csljson"
+from = "csljson"
+input = '''
+[{"type": "book", "title": "T", "id": "i", "author": [{"given": "Ann", "family": "Lee"}], "issued": {"date-parts": [[2001]]}, "abstract": "a"}]
+'''
+
+[[case]]
+id = "files-document-options"
+cmd = ["-f", "markdown", "-t", "json", "--metadata-file", "f.yaml", "-M", "n=1", "-M", "z=2", "d.md"]
+[case.files]
+"f.yaml" = "q: 1\nz: 1\nb: 1\n"
+"d.md" = "---\nk: 1\nb: 2\na: 3\n---\n\nx\n"
+
+[[case]]
+id = "file-scope"
+cmd = ["-f", "markdown", "-t", "json", "--file-scope", "-M", "m=4", "d.md", "e.md"]
+[case.files]
+"d.md" = "---\nz: 1\nb: 1\n---\n\nx\n"
+"e.md" = "---\na: 1\nz: 2\n---\n\ny\n"
+
+[[case]]
+id = "citation-options-last"
+cmd = ["-f", "markdown", "-t", "json", "--csl", "x.csl", "--bibliography", "x.bib", "--citation-abbreviations", "y.json", "-M", "k=1", "d.md"]
+[case.files]
+"d.md" = "---\nz: 1\nb: 1\n---\n\nx\n"
+
+[[case]]
+id = "citation-abbreviations-last-wins"
+cmd = ["-f", "markdown", "-t", "json", "--citation-abbreviations", "x.json", "-M", "citation-abbreviations=q", "-M", "k=1", "--citation-abbreviations", "y.json", "d.md"]
+[case.files]
+"d.md" = "---\nz: 1\n---\n\nx\n"
+
+[[case]]
+id = "citeproc-nocite-last"
+cmd = ["-f", "markdown", "-t", "json", "--citeproc", "d.md"]
+[case.files]
+"d.md" = "---\nnocite: '@a'\nz: 1\nreferences:\n- type: book\n  title: T\n  id: a\nb: 1\n---\n\nx\n"
+
+[[case]]
+id = "lua-new-keys-follow"
+cmd = ["-f", "markdown", "-t", "json", "-L", "f.lua", "d.md"]
+[case.files]
+"f.lua" = "function Meta(m)\n  m.y = 1\n  m.c = 2\n  m.z = 3\n  m.k = nil\n  return m\nend\n"
+"d.md" = "---\nz: 1\nk: 1\nm: {q: 1, a: 2}\nb: 1\n---\n\nx\n"
+
+[[case]]
+id = "lua-new-table-is-sorted"
+cmd = ["-f", "markdown", "-t", "json", "-L", "f.lua", "d.md"]
+[case.files]
+"f.lua" = "function Meta(m)\n  local r = {}\n  for k, v in pairs(m) do r[k] = v end\n  return r\nend\n"
+"d.md" = "---\nz: 1\nm: {q: 1, a: 2}\nb: 1\n---\n\nx\n"
+
+[[case]]
+id = "lua-two-filters"
+cmd = ["-f", "markdown", "-t", "json", "-L", "f.lua", "-L", "g.lua", "d.md"]
+[case.files]
+"f.lua" = "function Meta(m)\n  m.zz = 1\n  m.yy = 2\n  return m\nend\n"
+"g.lua" = "function Meta(m)\n  m.xx = 1\n  return m\nend\n"
+"d.md" = "---\nz: 1\nb: 1\n---\n\nx\n"
+
+[[case]]
+id = "template-pairs"
+cmd = ["-f", "markdown", "-t", "markdown", "--template", "t.md", "-V", "v=1", "d.md"]
+[case.files]
+"t.md" = "$for(m/pairs)$$it.key$ $endfor$\n"
+"d.md" = "---\nm: {z: 1, b: 2, a: 3}\n---\n\nx\n"

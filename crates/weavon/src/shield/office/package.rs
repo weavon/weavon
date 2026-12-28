@@ -288,6 +288,11 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
             return;
         }
     };
+    match archive.has_unlisted_local_header() {
+        Ok(true) => sink.note(&Site::default(), crate::shield::Message::ZipUnlistedEntry),
+        Ok(false) => {}
+        Err(error) => sink.failed(&Site::default(), "check the ZIP records", &error),
+    }
     let names: Vec<String> = archive
         .entry_names()
         .into_iter()

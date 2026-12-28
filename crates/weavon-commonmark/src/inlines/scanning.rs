@@ -1,9 +1,10 @@
-use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
 
+use super::emphasis::{Delim, delim_spec};
 use super::links::{CharClass, classify};
-use super::{Kind, Node, Parser, Run, delim_spec, is_word_char};
+use super::tape::{Event, Gap, Piece, offset};
+use super::{Parser, is_word_char};
 use crate::scan::{
     is_ascii_punct, scan_email_autolink, scan_entity, scan_html_tag, scan_uri_autolink,
 };
@@ -11,243 +12,397 @@ use weavon_commonmark_cold::cold_helpers::{
     format_dashes, scan_emoji_at, scan_math_span, scan_raw_attribute,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Class {
+    Plain,
+    Space,
+    LineEnd,
+    OtherSpace,
+    Ellipsis,
+    Dashes,
+    BeforeLink,
+    Markup,
+}
+
+const HIGH: u64 = 0x8080_8080_8080_8080;
+
+#[inline]
+fn non_letter_bits(bytes: u64) -> u64 {
+    const LOWER: u64 = 0x2020_2020_2020_2020;
+    const FROM_A: u64 = 0x1f1f_1f1f_1f1f_1f1f;
+    const AFTER_Z: u64 = 0x0505_0505_0505_0505;
+    let low = (bytes | LOWER) & !HIGH;
+    (!(low + FROM_A) | (low + AFTER_Z) | bytes) & HIGH
+}
+
+fn may_start_link(s: &[u8], pos: usize) -> bool {
+    matches!(s.get(pos..pos + 3), Some(b"www" | b"htt" | b"ftp"))
+}
+
+pub(super) fn may_have_email(s: &[u8]) -> bool {
+    let part = |b: u8| b.is_ascii_alphanumeric() || b >= 0x80 || matches!(b, b'-' | b'_');
+    s.windows(3)
+        .any(|w| w[1] == b'@' && (part(w[0]) || matches!(w[0], b'.' | b'+')) && part(w[2]))
+}
+
 impl<'a, 'e> Parser<'a, 'e> {
-    pub(super) fn node_depth(&self, index: usize) -> usize {
-        match self.nodes.get(index) {
-            Some(Node {
-                kind: Kind::Inline(_, d) | Kind::Many(_, d),
-                ..
-            }) => *d,
-            _ => 0,
+    pub(super) fn scan(&mut self) {
+        if self.positions.is_some() || self.may_have_emails {
+            self.scan_tokens();
+        } else {
+            self.scan_words();
+        }
+        self.token_start = self.pos;
+        if self.text_start < self.pos {
+            self.push_text(self.text_start, self.pos);
         }
     }
 
-    pub(super) fn run(&mut self) {
-        let fast_plain = self.positions.is_none() && !self.has_dot;
-        let special = &self.env.config.special;
+    fn scan_words(&mut self) {
+        while self.pos < self.s.len() {
+            if self.may_have_links && may_start_link(self.s, self.pos) {
+                self.token_start = self.pos;
+                if self.parse_bare_autolink() {
+                    self.text_start = self.pos;
+                    continue;
+                }
+            }
+            if self.scan_to_markup() {
+                self.token_start = self.pos;
+                if self.parse_one(self.peek()) {
+                    self.text_start = self.pos;
+                } else if self.pos == self.token_start {
+                    self.pos += 1;
+                }
+            }
+        }
+    }
+
+    fn scan_to_markup(&mut self) -> bool {
+        let s = self.s;
+        let class = &self.env.config.class;
+        let no_links = if self.may_have_links { 0 } else { HIGH };
+        let mut word = self.text_start;
+        let mut pos = self.pos;
+        while pos < s.len() {
+            crate::steps::add(8);
+            let mut chunk = [b'a'; 8];
+            match s.get(pos..).and_then(|rest| rest.first_chunk::<8>()) {
+                Some(bytes) => chunk = *bytes,
+                None => {
+                    let rest = s.get(pos..).unwrap_or(&[]);
+                    chunk[..rest.len()].copy_from_slice(rest);
+                }
+            }
+            let bytes = u64::from_le_bytes(chunk);
+            let inside_text = bytes & (bytes >> 8 | no_links) & HIGH;
+            let mut stops = non_letter_bits(bytes) & !inside_text;
+            while stops != 0 {
+                let bit = stops.trailing_zeros() & 0x38;
+                let byte = (bytes >> bit) as u8;
+                let at = pos + (bit >> 3) as usize;
+                stops &= stops - 1;
+                let gap = match class[usize::from(byte)] {
+                    Class::Plain => continue,
+                    Class::Space if word < at => Gap::Space,
+                    Class::Space
+                        if matches!(
+                            self.tape.events.last(),
+                            Some(Event::Word {
+                                gap: Gap::Space,
+                                ..
+                            })
+                        ) =>
+                    {
+                        Gap::None
+                    }
+                    Class::LineEnd if word < at => Gap::SoftBreak,
+                    Class::BeforeLink if !may_start_link(s, at + 1) => continue,
+                    Class::BeforeLink => {
+                        self.text_start = word;
+                        self.pos = at + 1;
+                        return false;
+                    }
+                    Class::Ellipsis
+                        if s.get(at + 1) != Some(&b'.') || s.get(at + 2) != Some(&b'.') =>
+                    {
+                        continue;
+                    }
+                    Class::Dashes if s.get(at + 1) != Some(&b'-') => continue,
+                    _ => {
+                        self.text_start = word;
+                        self.pos = at;
+                        return true;
+                    }
+                };
+                if gap != Gap::None {
+                    self.tape.events.push(Event::Word {
+                        gap,
+                        start: offset(word),
+                        end: offset(at),
+                    });
+                }
+                word = at + 1;
+                if self.may_have_links && may_start_link(s, word) {
+                    self.text_start = word;
+                    self.pos = word;
+                    return false;
+                }
+            }
+            pos += 8;
+        }
+        self.text_start = word;
+        self.pos = s.len();
+        false
+    }
+
+    /// An address can start at each word and at some other characters.
+    fn scan_tokens(&mut self) {
         while self.pos < self.s.len() {
             crate::steps::add(1);
             self.token_start = self.pos;
-            if fast_plain && !special[usize::from(self.s[self.pos])] {
-                let start = self.pos;
-                self.pos += 1;
-                self.plain_run();
-                self.append_slice(start, self.pos);
+            if self.parse_one(self.peek()) {
+                self.text_start = self.pos;
                 continue;
             }
-            if !self.parse_one() {
-                let start = self.pos;
+            if self.pos == self.token_start {
                 self.pos += self.char_at(self.pos).map_or(1, char::len_utf8);
-                if fast_plain {
-                    self.plain_run();
-                } else {
-                    let word = self.char_at(start).is_some_and(is_word_char);
-                    while self.pos < self.s.len()
-                        && !self.is_special(self.pos)
-                        && (self.positions.is_none()
-                            || word && self.char_at(self.pos).is_some_and(is_word_char))
-                    {
-                        crate::steps::add(1);
-                        self.pos += self.char_at(self.pos).map_or(1, char::len_utf8);
-                    }
-                }
-                self.append_slice(start, self.pos);
             }
-        }
-    }
-
-    /// Moves over plain text and over each run of spaces in it that does
-    /// not end the line. `parse_one` makes such a run text of the same
-    /// node, so one slice holds them all. Without `autolink` each special
-    /// character is ASCII, so the byte scan stops at a character boundary.
-    fn plain_run(&mut self) {
-        let s = self.s;
-        let len = s.len();
-        let special = &self.env.config.special;
-        let mut pos = self.pos;
-        loop {
-            let run_start = pos;
-            while pos < len && !special[usize::from(s[pos])] {
-                pos += 1;
+            let word = self.char_at(self.token_start).is_some_and(is_word_char);
+            while self.pos < self.s.len()
+                && !self.is_special(self.pos)
+                && (self.positions.is_none()
+                    || word && self.char_at(self.pos).is_some_and(is_word_char))
+            {
+                crate::steps::add(1);
+                self.pos += self.char_at(self.pos).map_or(1, char::len_utf8);
             }
-            crate::steps::add((pos - run_start) as u64);
-            if pos >= len {
-                self.pos = pos;
-                return;
-            }
-            match s[pos] {
-                b' ' => {
-                    if pos + 1 < len && s[pos + 1] != b' ' && s[pos + 1] != b'\n' {
-                        crate::steps::add(1);
-                        pos += 1;
-                        continue;
-                    }
-                    let sp_start = pos;
-                    while pos < len && s[pos] == b' ' {
-                        pos += 1;
-                    }
-                    if pos < len && s[pos] == b'\n' {
-                        self.pos = sp_start;
-                        return;
-                    }
-                    crate::steps::add((pos - sp_start) as u64);
-                }
-                b'.' if !(pos + 2 < len && s.copy_at(pos + 1) == b'.' && s[pos + 2] == b'.') => {
-                    crate::steps::add(1);
-                    pos += 1;
-                }
-                b'-' if !(pos + 1 < len && s[pos + 1] == b'-') => {
-                    crate::steps::add(1);
-                    pos += 1;
-                }
-                _ => {
-                    self.pos = pos;
-                    return;
-                }
+            if self.positions.is_some() {
+                self.push_text(self.token_start, self.pos);
+                self.text_start = self.pos;
             }
         }
     }
 
     fn is_special(&self, pos: usize) -> bool {
-        let c = self.config();
-        if c.special.get(usize::from(self.byte(pos))) == Some(&true) {
-            return true;
-        }
-        c.autolink && {
-            let here = self.char_at(pos);
-            matches!(here, Some('.' | '-' | '+'))
-                || (here.is_some_and(is_word_char)
-                    && !self.char_before(pos).is_some_and(is_word_char))
+        match self.config().class[usize::from(self.byte(pos))] {
+            Class::Plain | Class::BeforeLink => {
+                self.may_have_links && {
+                    let here = self.char_at(pos);
+                    matches!(here, Some('.' | '-' | '+'))
+                        || (here.is_some_and(is_word_char)
+                            && !self.char_before(pos).is_some_and(is_word_char))
+                }
+            }
+            _ => true,
         }
     }
 
-    /// Tries the parser for the character at the position. Returns `false` when
-    /// the character is plain text.
-    fn parse_one(&mut self) -> bool {
-        let b = self.peek();
-        match b {
-            b'\n' => {
-                self.parse_newline();
+    pub(super) fn flush(&mut self) {
+        self.only_words = false;
+        if self.text_start < self.token_start {
+            self.push_text(self.text_start, self.token_start);
+        }
+        self.text_start = self.token_start;
+    }
+
+    pub(super) fn push_text(&mut self, start: usize, end: usize) {
+        self.tape.events.push(Event::Word {
+            gap: Gap::None,
+            start: offset(start),
+            end: offset(end),
+        });
+    }
+
+    pub(super) fn push(&mut self, event: Event) {
+        self.flush();
+        self.tape.events.push(event);
+    }
+
+    fn push_made(&mut self, piece: Piece, depth: usize) {
+        self.flush();
+        self.tape
+            .push_made(piece, depth, self.token_start..self.pos);
+    }
+
+    pub(super) fn push_inline(&mut self, inline: Inline) {
+        self.push_made(Piece::One(inline), 1);
+    }
+
+    fn push_symbols(&mut self, symbols: Text) {
+        if self.positions.is_some() {
+            self.push_made(Piece::Text(symbols), 0);
+            return;
+        }
+        for c in symbols.chars() {
+            self.push(Event::Char(c));
+        }
+    }
+
+    fn parse_one(&mut self, byte: u8) -> bool {
+        match byte {
+            b' ' | b'\n' | b'\t' | b'\r' => {
+                self.white_space();
                 true
             }
-            b' ' | b'\t' if b == b' ' || self.positions.is_some() => {
-                let start = self.pos;
-                while self.peek() == b' ' || self.positions.is_some() && self.peek() == b'\t' {
-                    self.pos += 1;
-                }
-                if self.peek() == b'\n' {
-                    let hard = self.pos - start >= 2;
-                    self.pos += 1;
-                    self.append_inline(if hard || self.config().hard_line_breaks {
-                        Inline::LineBreak
-                    } else {
-                        Inline::SoftBreak
-                    });
-                } else {
-                    self.append_slice(start, self.pos);
-                }
-                true
-            }
-            b'\\' => {
-                self.parse_backslash();
-                true
-            }
-            b'`' => {
-                self.parse_backticks();
-                true
-            }
+            b'\\' => self.parse_backslash(),
+            b'`' => self.parse_backticks(),
             b'[' => self.parse_open_bracket(),
-            b']' => {
-                self.close_bracket();
-                true
-            }
+            b']' => self.close_bracket(),
             b'!' => {
                 let wiki = self.config().wiki_after || self.config().wiki_before;
-                if self.byte(self.pos + 1) == b'['
-                    && !(wiki && self.byte(self.pos + 2) == b'[')
-                    && !(self.config().footnotes && self.note_label_at(self.pos + 1).is_some())
+                if self.byte(self.pos + 1) != b'['
+                    || (wiki && self.byte(self.pos + 2) == b'[')
+                    || (self.config().footnotes && self.note_label_at(self.pos + 1).is_some())
                 {
-                    self.pos += 2;
-                    let node = self.append(Kind::Bracket("!["));
-                    self.push_bracket(node, true, self.pos);
-                } else {
-                    self.pos += 1;
-                    self.append_text("!");
+                    return false;
                 }
+                self.pos += 2;
+                self.push_bracket(true);
                 true
             }
-            b'<' => {
-                self.parse_lt();
-                true
-            }
+            b'<' => self.parse_lt(),
             b'&' => {
-                match scan_entity(self.s, self.pos) {
-                    Some((end, text)) => {
-                        self.pos = end;
-                        // An entity is one token for attributes.
-                        self.append(Kind::Token(Text::from(text)));
-                    }
-                    None => {
-                        self.pos += 1;
-                        self.append_text("&");
-                    }
-                }
+                let Some((end, text)) = scan_entity(self.s, self.pos) else {
+                    return false;
+                };
+                self.pos = end;
+                self.push_made(Piece::Text(Text::from(text)), 0);
                 true
             }
-            b'_' if self.config().autolink && self.parse_bare_autolink() => true,
-            b'*' | b'_' | b'~' | b'^' | b'\'' | b'"' => self.parse_delims(b),
+            b'_' if self.may_have_links && self.parse_bare_autolink() => true,
+            b'*' | b'_' | b'~' | b'^' | b'\'' | b'"' => self.parse_delims(byte),
             b'.' if self.config().smart => {
-                if self.s.get(self.pos..self.pos + 3) == Some(b"...") {
-                    self.pos += 3;
-                    self.append_text("\u{2026}");
-                    true
-                } else {
-                    false
+                if self.s.get(self.pos..self.pos + 3) != Some(b"...") {
+                    return false;
                 }
+                self.pos += 3;
+                self.push_symbols("\u{2026}".into());
+                true
             }
             b'-' if self.config().smart => self.parse_dashes(),
             b'$' => self.parse_math(),
-            b':' if self.config().emoji => self.parse_emoji() || self.parse_bare_autolink(),
+            b':' if self.config().emoji && self.parse_emoji() => true,
             b'{' if self.config().attributes => {
                 let Some((end, pairs)) = crate::attrs::parse_attributes(self.text, self.pos) else {
                     return false;
                 };
                 self.pos = end;
+                self.flush();
                 self.split_last_token();
-                if self.tail.is_some() {
-                    self.append(Kind::Attrs(Box::new(pairs)));
+                if !self.tape.events.is_empty() {
+                    self.tape
+                        .events
+                        .push(Event::Attrs(offset(self.tape.attrs.len())));
+                    self.tape.attrs.push(pairs);
                 }
                 true
             }
-            _ if self.config().autolink => self.parse_bare_autolink(),
-            _ => false,
+            _ => self.may_have_links && self.parse_bare_autolink(),
         }
     }
 
-    fn parse_newline(&mut self) {
-        self.pos += 1;
-        let hard = self.config().hard_line_breaks;
-        self.append_inline(if hard {
-            Inline::LineBreak
-        } else {
-            Inline::SoftBreak
-        });
+    /// Takes back the white space that `scan_to_markup` read with the last word.
+    fn take_back_gap(&mut self) {
+        if let Some(Event::Word { gap, end, .. }) = self.tape.events.last_mut()
+            && *gap != Gap::None
+        {
+            *gap = Gap::None;
+            self.pos = *end as usize;
+        }
     }
 
-    fn parse_backslash(&mut self) {
+    fn white_space(&mut self) {
+        self.flush();
+        self.take_back_gap();
+        loop {
+            let start = self.pos;
+            let mut line_end = false;
+            match self.peek() {
+                b'\n' => {
+                    self.pos += 1;
+                    line_end = true;
+                }
+                b' ' | b'\t' if self.peek() == b' ' || self.positions.is_some() => {
+                    while self.peek() == b' ' || self.positions.is_some() && self.peek() == b'\t' {
+                        self.pos += 1;
+                    }
+                    if self.peek() == b'\n' {
+                        self.pos += 1;
+                        line_end = true;
+                    }
+                }
+                b'\t' => self.pos += 1,
+                b'\r' => {
+                    self.pos += 1;
+                    self.token_start = start;
+                    self.text_start = start;
+                    self.push_made(Piece::Text("\r".into()), 0);
+                    continue;
+                }
+                _ => return,
+            }
+            self.token_start = start;
+            self.text_start = start;
+            if line_end && (self.pos - start > 2 || self.config().hard_line_breaks) {
+                self.push_inline(Inline::LineBreak);
+                continue;
+            }
+            self.push(Event::Gap {
+                gap: if line_end { Gap::SoftBreak } else { Gap::Space },
+                start: offset(start),
+                end: offset(self.pos),
+            });
+        }
+    }
+
+    /// Splits the last token of the text into its own event, so that attributes apply to
+    /// it only.
+    fn split_last_token(&mut self) {
+        let text = self.text;
+        if self.positions.is_some() {
+            return;
+        }
+        let Some(Event::Word { gap, start, end }) = self.tape.events.last_mut() else {
+            return;
+        };
+        if *gap != Gap::None {
+            let gap = std::mem::replace(gap, Gap::None);
+            self.tape.events.push(Event::Gap {
+                gap,
+                start: 0,
+                end: 0,
+            });
+            return;
+        }
+        let word = text.get(*start as usize..*end as usize).unwrap_or("");
+        let kept = match word.chars().next_back() {
+            Some(last) if is_word_char(last) => word.trim_end_matches(is_word_char).len(),
+            Some(last) => word.len() - last.len_utf8(),
+            None => 0,
+        };
+        if kept > 0 {
+            let split = *start as usize + kept;
+            let token_end = *end as usize;
+            *end = offset(split);
+            self.push_text(split, token_end);
+        }
+    }
+
+    fn parse_backslash(&mut self) -> bool {
         let next = self.byte(self.pos + 1);
         if next == b'\n' {
             self.pos += 2;
-            self.append_inline(Inline::LineBreak);
+            self.push_inline(Inline::LineBreak);
         } else if is_ascii_punct(next) {
             self.pos += 2;
-            let mut s = weavon_ast::Text::default();
+            let mut s = Text::default();
             s.push(next as char);
-            self.append_inline(Inline::Str(s));
+            self.push_inline(Inline::Str(s));
         } else {
-            self.pos += 1;
-            self.append_text("\\");
+            return false;
         }
+        true
     }
 
     fn backtick_closer(&mut self, len: usize, after: usize) -> Option<usize> {
@@ -304,47 +459,48 @@ impl<'a, 'e> Parser<'a, 'e> {
             .map(|&(_, start)| start)
     }
 
-    fn parse_backticks(&mut self) {
+    fn parse_backticks(&mut self) -> bool {
         let start = self.pos;
         while self.peek() == b'`' {
             self.pos += 1;
         }
         let len = self.pos - start;
-        match self.backtick_closer(len, self.pos) {
-            Some(close) => {
-                let raw = self.slice(self.pos, close);
-                self.pos = close + len;
-                if self.config().raw_attribute
-                    && let Some((end, format)) = scan_raw_attribute(self.text, self.pos)
-                {
-                    self.pos = end;
-                    let raw = self.config().raw_text(&format, raw);
-                    self.append_inline(Inline::raw_inline(Format::new(format), raw));
-                    return;
-                }
-                let code = normalize_code(raw);
-                self.append_inline(Inline::code(Attr::default(), code));
-            }
-            None => {
+        let Some(close) = self.backtick_closer(len, self.pos) else {
+            if self.config().attributes {
+                // Attributes take the whole run.
                 let ticks = text_from(self.slice(start, self.pos));
-                self.append(Kind::Token(ticks));
+                self.push_made(Piece::Text(ticks), 0);
+                return true;
             }
+            return false;
+        };
+        let raw = self.slice(self.pos, close);
+        self.pos = close + len;
+        if self.config().raw_attribute
+            && let Some((end, format)) = scan_raw_attribute(self.text, self.pos)
+        {
+            self.pos = end;
+            let raw = self.config().raw_text(&format, raw);
+            self.push_inline(Inline::raw_inline(Format::new(format), raw));
+            return true;
         }
+        self.push_inline(Inline::code(Attr::default(), normalize_code(raw)));
+        true
     }
 
-    fn parse_lt(&mut self) {
+    fn parse_lt(&mut self) -> bool {
         let start = self.pos;
         if let Some(end) = scan_uri_autolink(self.s, start + 1) {
             let url = self.slice(start + 1, end);
             let url_text = text_from(url);
             let target = Target::new(url_text.clone(), "");
             self.pos = end + 1;
-            self.append_inline(Inline::link(
+            self.push_inline(Inline::link(
                 Attr::default(),
                 vec![Inline::Str(url_text)],
                 target,
             ));
-            return;
+            return true;
         }
         if let Some(end) = scan_email_autolink(self.s, start + 1) {
             let email = self.slice(start + 1, end);
@@ -353,21 +509,20 @@ impl<'a, 'e> Parser<'a, 'e> {
             url.push_str("mailto:");
             url.push_str(email);
             self.pos = end + 1;
-            self.append_inline(Inline::link(
+            self.push_inline(Inline::link(
                 Attr::default(),
                 vec![Inline::Str(email_text)],
                 Target::new(url, ""),
             ));
-            return;
+            return true;
         }
         if let Some(end) = scan_html_tag(self.s, start, &mut self.memo) {
             let raw = self.config().raw_text("html", self.slice(start, end));
             self.pos = end;
-            self.append_inline(Inline::raw_inline(Format::new("html"), raw));
-            return;
+            self.push_inline(Inline::raw_inline(Format::new("html"), raw));
+            return true;
         }
-        self.pos += 1;
-        self.append_text("<");
+        false
     }
 
     fn parse_delims(&mut self, ch: u8) -> bool {
@@ -391,15 +546,25 @@ impl<'a, 'e> Parser<'a, 'e> {
             && (spec.intraword || !right || preceded_punct)
             && !(ch == b'\'' && self.bracket_end == Some(start));
         let can_close = right && (spec.intraword || !left || followed_punct);
-        self.has_delims = true;
-        self.append(Kind::Delim(Run {
+        if !can_open && !can_close && !self.config().attributes && self.positions.is_none() {
+            // The run is text, and no attributes can take it as a whole.
+            if char::from(ch) == spec.unmatched {
+                return false;
+            }
+            self.push_symbols(std::iter::repeat_n(spec.unmatched, count).collect());
+            return true;
+        }
+        self.push(Event::Delim(offset(self.tape.delims.len())));
+        self.tape.delims.push(Delim {
             ch,
             count,
             orig: count,
             can_open,
             can_close,
             spec,
-        }));
+            at: self.tape.events.len() - 1,
+            start,
+        });
         true
     }
 
@@ -413,7 +578,7 @@ impl<'a, 'e> Parser<'a, 'e> {
             self.pos = start;
             return false;
         }
-        self.append_owned_text(format_dashes(n));
+        self.push_symbols(format_dashes(n).into());
         true
     }
 
@@ -427,7 +592,7 @@ impl<'a, 'e> Parser<'a, 'e> {
             return false;
         };
         self.pos = end;
-        self.append_inline(Inline::Math(kind, content));
+        self.push_inline(Inline::Math(kind, content));
         true
     }
 
@@ -436,7 +601,7 @@ impl<'a, 'e> Parser<'a, 'e> {
             return false;
         };
         self.pos = end;
-        self.append_inline(Inline::span(
+        self.push_inline(Inline::span(
             Attr::new(
                 "",
                 vec!["emoji".into()],

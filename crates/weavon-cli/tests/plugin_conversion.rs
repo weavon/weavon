@@ -106,8 +106,12 @@ fn module(code: &[u8], pages: usize) -> Vec<u8> {
 }
 
 fn sample_module() -> Vec<u8> {
+    module(&sample_code(), 1)
+}
+
+fn sample_code() -> Vec<u8> {
     let write = [0x10, 2, 0x1a];
-    let code = [
+    [
         i32_const(0),
         i32_const(PREFIX.len() as i64),
         write.to_vec(),
@@ -122,8 +126,35 @@ fn sample_module() -> Vec<u8> {
         write.to_vec(),
         i32_const(0),
     ]
+    .concat()
+}
+
+/// The sample module after `rounds` fills of its memory. The fuel of a fill
+/// grows with the number of its bytes.
+fn busy_module(rounds: i64) -> Vec<u8> {
+    const COUNTER_AT: i64 = 60_000;
+    let count = [i32_const(COUNTER_AT), vec![0x28, 2, 0]].concat();
+    let fill = [
+        i32_const(1 << 16),
+        i32_const(0),
+        i32_const(1 << 20),
+        vec![0xfc, 0x0b, 0],
+    ]
     .concat();
-    module(&code, 1)
+    let code = [
+        vec![0x03, 0x40],
+        fill,
+        i32_const(COUNTER_AT),
+        count.clone(),
+        i32_const(1),
+        vec![0x6a, 0x36, 2, 0],
+        count,
+        i32_const(rounds),
+        vec![0x49, 0x0d, 0, 0x0b],
+        sample_code(),
+    ]
+    .concat();
+    module(&code, 17)
 }
 
 fn install(case: &str, packs: &[(&str, &[u8])]) -> Work {
@@ -385,6 +416,34 @@ fn a_plugin_that_passes_a_limit_stops_the_conversion() {
         );
         assert!(!work.path("out.html").exists(), "{case}");
     }
+}
+
+#[test]
+fn a_plugin_gets_more_fuel_outside_the_sandbox() {
+    let install = |case: &str, rounds: i64| {
+        let pack = plugin_pack("sample", DESCRIPTOR, &busy_module(rounds));
+        install(case, &[("sample", &pack)])
+    };
+    // 6 times the fuel of a WebAssembly filter, and 12 times the fuel of the
+    // sandbox.
+    let work = install("busy", 18_310);
+    assert_eq!(
+        success(&work.weavon(&["doc.sample", "-t", "markdown"])),
+        "# Sample\n\nhello\n"
+    );
+    let stopped = "The plugin sample: the plugin used all of its fuel";
+    assert_refused(
+        &work.weavon(&["--sandbox", "doc.sample", "-t", "markdown"]),
+        stopped,
+    );
+
+    let work = install("sandbox-fuel", 1_600);
+    assert_refused(
+        &work.weavon(&["--sandbox", "doc.sample", "-t", "markdown"]),
+        stopped,
+    );
+    let work = install("sandbox-fit", 1_400);
+    success(&work.weavon(&["--sandbox", "doc.sample", "-t", "markdown"]));
 }
 
 #[cfg(unix)]

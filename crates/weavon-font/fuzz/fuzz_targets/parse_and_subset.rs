@@ -5,8 +5,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use weavon_font::{
-    Collection, Direction, Face, FaceData, FaceStyle, FontLimits, FontStack, GlyphId, GlyphSet,
-    PathSink, SubsetFormat, shape, subset,
+    Collection, Color, Direction, Face, FaceData, FaceStyle, FontLimits, FontStack, GlyphId,
+    GlyphSet, MathCorner, MathStretch, PathSink, SubsetFormat, VariationSetting, shape, subset,
 };
 
 /// A sink that drops all segments.
@@ -32,6 +32,43 @@ const LIMITS: FontLimits = FontLimits {
 
 const TEXT: &str = "Aé Ω∑ אב سلام لا ﬁ 日本";
 
+fn read_optional_tables(face: &Face<'_>) {
+    let _ = face.embedding_rights();
+    if let Ok(Some(math)) = face.math() {
+        let _ = (math.constants(), math.min_connector_overlap());
+        for g in (0..face.num_glyphs().min(256)).map(GlyphId) {
+            let _ = (math.italics_correction(g), math.top_accent_attachment(g));
+            let _ = math.is_extended_shape(g);
+            for corner in [
+                MathCorner::TopRight,
+                MathCorner::TopLeft,
+                MathCorner::BottomRight,
+                MathCorner::BottomLeft,
+            ] {
+                let _ = math.kern(g, corner).map(|kern| kern.value_at(100));
+            }
+            for stretch in [MathStretch::Vertical, MathStretch::Horizontal] {
+                if let Some(construction) = math.construction(g, stretch) {
+                    let _ = construction.variants().count();
+                    let _ = construction.assembly().map(|a| a.parts().count());
+                }
+            }
+        }
+    }
+    if let Ok(Some(variations)) = face.variations() {
+        let settings: Vec<VariationSetting> = variations
+            .axes()
+            .map(|axis| VariationSetting {
+                tag: axis.tag,
+                value: (axis.min + axis.max) / 3.0,
+            })
+            .collect();
+        let _ = variations.normalize(&settings);
+        let _ = variations.instances().count();
+    }
+    let _ = face.color_palettes();
+}
+
 fuzz_target!(|data: &[u8]| {
     if let Ok(collection) = Collection::parse(data, &LIMITS) {
         for index in 0..collection.len() {
@@ -50,6 +87,13 @@ fuzz_target!(|data: &[u8]| {
     let _ = face.metrics();
     let _ = face.family_name();
     let _ = face.postscript_name();
+    read_optional_tables(&face);
+    let black = Color {
+        red: 0,
+        green: 0,
+        blue: 0,
+        alpha: 1.0,
+    };
     let mut used = GlyphSet::new();
     for c in TEXT.chars() {
         if let Some(g) = face.glyph(c) {
@@ -65,6 +109,8 @@ fuzz_target!(|data: &[u8]| {
         let _ = face.gsub_single(*b"fina", g);
         let _ = face.gsub_ligature(*b"rlig", &[g, GlyphId(g.0 ^ 1)]);
         let _ = face.outline(g, &mut Null);
+        let _ = face.color_glyph(g, 0, black);
+        let _ = face.glyph_bitmap(g, 32);
     }
     if let Ok(subset) = subset(&face, &used)
         && subset.format == SubsetFormat::TrueType

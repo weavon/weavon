@@ -19,8 +19,8 @@ from pathlib import Path
 
 import fixtures
 from backend import BY_EXTENSION, BY_MIME, PDF, Backend, format_of
-from core import (Check, Client, Form, HttpError, Reply, Request, Response, Service, Upload, expect, expect_status,
-                  safe_name, status_check)
+from core import (MAX_BODY, Check, Client, Form, HttpError, Reply, Request, Response, Service, Upload, expect,
+                  expect_status, safe_name, status_check)
 
 HEALTH = "/health"
 OFFICE = "/forms/libreoffice/convert"
@@ -86,19 +86,33 @@ def _index(form: Form) -> Upload:
     return page
 
 
-def _inline(text: str, assets: dict[str, Upload]) -> str:
+def _inline(text: str, assets: dict[str, Upload], limit: int = MAX_BODY) -> str:
+    encoded: dict[str, str] = {}
+    total = len(text.encode("utf-8"))
+
     def swap(match: re.Match[str]) -> str:
-        asset = assets.get(match.group(3).removeprefix("./"))
+        nonlocal total
+        key = match.group(3).removeprefix("./")
+        asset = assets.get(key)
         if asset is None:
             return match.group(0)
-        media = mimetypes.guess_type(asset.name)[0] or asset.content_type
-        data = base64.b64encode(asset.data).decode("ascii")
-        return f"{match.group(1)}{match.group(2)}data:{media};base64,{data}{match.group(2)}"
+        uri = encoded.get(key)
+        if uri is None:
+            media = mimetypes.guess_type(asset.name)[0] or asset.content_type
+            data = base64.b64encode(asset.data).decode("ascii")
+            uri = f"data:{media};base64,{data}"
+            encoded[key] = uri
+        replacement = f"{match.group(1)}{match.group(2)}{uri}{match.group(2)}"
+        total += len(replacement) - len(match.group(0))
+        if total > limit:
+            raise HttpError(413, f"the inlined page is larger than {limit} bytes")
+        return replacement
+
     return ASSET_REFERENCE.sub(swap, text)
 
 
 def _page_pdf(request: Request, backend: Backend, page: Upload, text: str, assets: dict[str, Upload]) -> Response:
-    html = Upload(page.field, page.name, HTML.mime, _inline(text, assets).encode("utf-8"))
+    html = Upload(page.field, page.name, HTML.mime, _inline(text, assets, request.body_limit).encode("utf-8"))
     return _attachment(request, backend.convert([html], HTML, "pdf"))
 
 

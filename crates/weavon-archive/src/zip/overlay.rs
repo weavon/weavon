@@ -32,7 +32,7 @@ enum Slot {
 /// Path field, has no part name, and the copy keeps its bytes. The limits of
 /// [`ArchiveOverlay::open`] apply to the copy: `max_entry` to each new part,
 /// `max_entries` to the entry count, and `max_total` to the sum of the
-/// entry sizes.
+/// entry sizes. `max_input` is only a limit of the source.
 pub struct ArchiveOverlay<'a> {
     archive: Archive<'a>,
     limits: ArchiveLimits,
@@ -104,8 +104,9 @@ impl<'a> ArchiveOverlay<'a> {
     }
 
     /// Sets the bytes of part `name`. A source part keeps its position, its
-    /// compression method, and its time. Returns an error when the package
-    /// has no part `name`, or when `bytes` is larger than `max_entry`.
+    /// time, and its compression method, but [`ArchiveOverlay::write`] stores
+    /// a part above `max_ratio`. Returns an error when the package has no part
+    /// `name`, or when `bytes` is larger than `max_entry`.
     pub fn replace(&mut self, name: impl Into<String>, bytes: Vec<u8>) -> Result<(), ArchiveError> {
         let name = name.into();
         self.check_size(&name, &bytes)?;
@@ -182,9 +183,9 @@ impl<'a> ArchiveOverlay<'a> {
 
     /// Writes the package. A replaced source part is stored when its source
     /// entry is stored, and deflated otherwise. Added parts are deflated,
-    /// except `mimetype`. Returns an error when the package has more than
-    /// `max_entries` entries, or when the entry sizes add up to more than
-    /// `max_total`.
+    /// except `mimetype`. A new part whose deflated form is above `max_ratio`
+    /// is stored. Returns an error when the package has more than `max_entries`
+    /// entries, or when the entry sizes add up to more than `max_total`.
     pub fn write(self) -> Result<OverlayOutput, ArchiveError> {
         let kept = self
             .entries
@@ -198,7 +199,7 @@ impl<'a> ArchiveOverlay<'a> {
                 limit: self.limits.max_entries,
             });
         }
-        let mut writer = ArchiveWriter::with_input_limit(self.limits.max_total);
+        let mut writer = ArchiveWriter::for_reader(self.limits);
         let mut output = OverlayOutput {
             bytes: Vec::new(),
             changed_parts: Vec::new(),

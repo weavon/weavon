@@ -5,7 +5,7 @@ use weavon_ast::Text;
 pub(crate) use crate::class::Class;
 
 /// A space command: the MathML width and the text of the inline list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Space {
     pub(crate) width: Text,
     /// `None`: the inline list cannot show the space.
@@ -45,12 +45,14 @@ pub(crate) struct Alphabet {
     /// The inline list holds the characters of the alphabet, not the plain
     /// characters.
     pub(crate) inline_chars: bool,
-    /// The math alphabet uses upright bold in Typst and eqn.
-    pub(crate) upright_bold: bool,
+    /// True for font-family commands (`\mathrm`, `\mathbf`, `\mathsf`, etc.)
+    /// that break out of an enclosing font-family command; false for bold
+    /// modifiers (`\bm`, `\boldsymbol`, `\pmb`).
+    pub(crate) font_command: bool,
 }
 
 /// The column alignment of a table.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Aligns {
     /// Each column has this alignment.
     All(&'static str),
@@ -71,7 +73,7 @@ pub(crate) enum Aligns {
 pub(crate) type Row = Vec<Vec<Exp>>;
 
 /// One expression.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Exp {
     /// A number, for example `3.14`.
     Num(Text),

@@ -36,18 +36,6 @@ pub(crate) use curl::{curl_arguments_for_test, curl_fetch_once, curl_fetch_once_
 pub(crate) use curl::{native_fetch, native_fetch_stream};
 
 /// The network addresses that a fetch can reach.
-///
-/// ```
-/// use std::net::IpAddr;
-/// use weavon_core::{AddressPolicy, check_address};
-///
-/// let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-/// assert!(check_address(ip("93.184.216.34"), AddressPolicy::Public));
-/// assert!(!check_address(ip("169.254.169.254"), AddressPolicy::Public));
-/// assert!(!check_address(ip("::ffff:127.0.0.1"), AddressPolicy::Public));
-/// assert!(check_address(ip("127.0.0.1"), AddressPolicy::PublicOrLoopback));
-/// assert!(!check_address(ip("10.0.0.1"), AddressPolicy::PublicOrLoopback));
-/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AddressPolicy {
     /// Each address, through the proxy of the environment. This is the
@@ -69,7 +57,7 @@ pub enum AddressPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum NetworkGuard {
     /// Permit any address unless a caller requests a stricter [`AddressPolicy`]
-    /// (compatibility mode, matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    /// (compatibility mode, matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     #[default]
     AllowAny,
     /// Native-mode SSRF guard: permit only public addresses on every hop,
@@ -193,38 +181,38 @@ pub(crate) fn check_native_url_guard(guard: &NetworkGuard, url: &str) -> Result<
         return Ok(());
     };
     let Some(rest) = url.split_once("://").map(|(_, rest)| rest) else {
-        return Err(http_error(url, "only http and https URLs can be fetched"));
+        return Err(http_error(
+            url,
+            cold!("only http and https URLs can be fetched"),
+        ));
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.is_empty() {
-        return Err(http_error(url, "URL has an empty host"));
+        return Err(http_error(url, cold!("URL has an empty host")));
     }
     if authority.contains('@') {
-        return Err(http_error(url, "URL must not contain credentials"));
+        return Err(http_error(url, cold!("URL must not contain credentials")));
     }
     if authority.contains(['%', '\\']) {
         return Err(http_error(
             url,
-            "URL host contains a character that is not permitted",
+            cold!("URL host contains a character that is not permitted"),
         ));
     }
     let host = if let Some(bracketed) = authority.strip_prefix('[') {
         bracketed
             .split_once(']')
             .map(|(h, _)| h)
-            .ok_or_else(|| http_error(url, "URL has an invalid host"))?
+            .ok_or_else(|| http_error(url, cold!("URL has an invalid host")))?
     } else {
         authority.split(':').next().unwrap_or(authority)
     };
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
     if normalized.is_empty() {
-        return Err(http_error(url, "URL has an empty host"));
+        return Err(http_error(url, cold!("URL has an empty host")));
     }
     if normalized == "localhost" || normalized.ends_with(".localhost") {
-        return Err(http_error(
-            url,
-            weavon_ast::join_text!("blocked loopback host '", host, "'"),
-        ));
+        return Err(http_error(url, say!("blocked loopback host '{}'", host)));
     }
     if weavon_ast::is_name!(
         normalized.as_str(),
@@ -236,10 +224,7 @@ pub(crate) fn check_native_url_guard(guard: &NetworkGuard, url: &str) -> Result<
     ) || normalized.ends_with(".internal")
         || normalized.ends_with(".local")
     {
-        return Err(http_error(
-            url,
-            weavon_ast::join_text!("blocked metadata host '", host, "'"),
-        ));
+        return Err(http_error(url, say!("blocked metadata host '{}'", host)));
     }
     Ok(())
 }
@@ -298,7 +283,7 @@ impl LocalResource {
     ///
     /// For a plain local reference (`a%2epng`), extension inference reads the
     /// decoded name (`a.png`). For a `file:` URI in compat mode
-    /// (`file:///w/a%20b.png?q#f`), <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// (`file:///w/a%20b.png?q#f`), <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// inspects the raw URI including any query or fragment, while native mode
     /// inspects the decoded path.
     pub fn mime_source<'a>(&'a self, raw: &'a str, mode: CompatMode) -> &'a str {
@@ -326,17 +311,17 @@ pub fn invalid_scheme_message(url: &str) -> String {
 }
 
 /// Classifies a non-web resource reference for local filesystem lookup, as
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and RFC 8089 specify.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and RFC 8089 specify.
 ///
 /// A plain reference has each `%XX` escape decoded so `a%20b/1.png` names
 /// `a b/1.png` and `a%2epng` names `a.png`. Single-letter prefixes such as
 /// `C:/a%20b.png` and colons after a path separator (`sub/a:b.png`) stay plain
 /// local paths.
 ///
-/// A `file:` URI requires valid `%XX` escapes. Compat mode drops the authority
-/// and keeps percent escapes as Pandoc does. Native mode enforces RFC 8089
+/// A `file:` URI requires valid `%XX` escapes, and its path is decoded. Compat
+/// mode drops the authority as Pandoc does. Native mode enforces RFC 8089
 /// authority rules (only an empty authority or `localhost`, case-insensitive,
-/// refers to the local filesystem) and decodes `%XX` escapes.
+/// refers to the local filesystem).
 ///
 /// Any other syntactically valid URI scheme of two or more characters returns
 /// [`LocalResource::InvalidScheme`].
@@ -375,11 +360,7 @@ pub fn local_resource(source: &str, mode: CompatMode) -> LocalResource {
         (path_part, false)
     };
     let raw_path = without_root_before_drive(raw_path);
-    let path = if mode.is_native() {
-        crate::shared::percent_decode(raw_path)
-    } else {
-        raw_path.replace(' ', "%20")
-    };
+    let path = crate::shared::percent_decode(raw_path);
     let absolute =
         has_authority || path.starts_with('/') || std::path::Path::new(&path).is_absolute();
     LocalResource::FileUri { path, absolute }
@@ -418,7 +399,7 @@ fn without_root_before_drive(path: &str) -> &str {
 /// address `169.254.169.254`), documentation, benchmark, multicast and
 /// reserved ranges. An IPv6 address that holds an IPv4 address (mapped,
 /// compatible, NAT64 or 6to4) gets the check of that IPv4 address.
-pub fn check_address(ip: IpAddr, policy: AddressPolicy) -> bool {
+fn check_address(ip: IpAddr, policy: AddressPolicy) -> bool {
     let loopback = policy == AddressPolicy::PublicOrLoopback;
     match policy {
         AddressPolicy::Any => true,
@@ -506,22 +487,21 @@ fn target(url: &str) -> std::result::Result<Target, String> {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host_port = authority.rsplit('@').next().unwrap_or_default();
     if host_port.contains(['%', '\\']) {
-        return Err(weavon_ast::join_text!(
-            "the host of ",
-            url,
-            " has a character that is not permitted"
+        return Err(say!(
+            "the host of {} has a character that is not permitted",
+            url
         ));
     }
     let (host, port) = if let Some(bracketed) = host_port.strip_prefix('[') {
         let (address, after) = bracketed
             .split_once(']')
-            .ok_or_else(|| weavon_ast::join_text!("the host of ", url, " is not valid"))?;
+            .ok_or_else(|| say!("the host of {} is not valid", url))?;
         let port = match after {
             "" => None,
             _ => Some(
                 after
                     .strip_prefix(':')
-                    .ok_or_else(|| weavon_ast::join_text!("the host of ", url, " is not valid"))?,
+                    .ok_or_else(|| say!("the host of {} is not valid", url))?,
             ),
         };
         (address, port)
@@ -543,16 +523,16 @@ fn target(url: &str) -> std::result::Result<Target, String> {
             .parse::<u16>()
             .ok()
             .filter(|port| *port != 0 && digits.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or_else(|| weavon_ast::join_text!("the port of ", url, " is not valid"))?,
+            .ok_or_else(|| say!("the port of {} is not valid", url))?,
     };
     if host.is_empty() || !host.is_ascii() {
-        return Err(weavon_ast::join_text!("the host of ", url, " is not valid"));
+        return Err(say!("the host of {} is not valid", url));
     }
     let host = host.to_ascii_lowercase();
     if host_port.starts_with('[') {
         let ip: Ipv6Addr = host
             .parse()
-            .map_err(|_| weavon_ast::join_text!("the host of ", url, " is not valid"))?;
+            .map_err(|_| say!("the host of {} is not valid", url))?;
         return Ok(Target {
             host,
             port,
@@ -576,10 +556,9 @@ fn target(url: &str) -> std::result::Result<Target, String> {
                 .strip_prefix("0x")
                 .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit())));
     if numeric {
-        return Err(weavon_ast::join_text!(
-            "the host of ",
-            url,
-            " is an IP address in a form that is not permitted"
+        return Err(say!(
+            "the host of {} is an IP address in a form that is not permitted",
+            url
         ));
     }
     Ok(Target {
@@ -602,10 +581,21 @@ impl Pin {
     /// The value of `curl --resolve`: `host:port:address` (used only for DNS
     /// hostnames, never for literal IP addresses).
     fn resolve_argument(&self) -> String {
-        match self.ip {
-            IpAddr::V4(ip) => format!("{}:{}:{ip}", self.host, self.port),
-            IpAddr::V6(ip) => format!("{}:{}:[{ip}]", self.host, self.port),
+        let port = self.port.to_string();
+        let ip = self.ip.to_string();
+        let mut out = String::with_capacity(self.host.len() + port.len() + ip.len() + 4);
+        out.push_str(&self.host);
+        out.push(':');
+        out.push_str(&port);
+        out.push(':');
+        if self.ip.is_ipv6() {
+            out.push('[');
+            out.push_str(&ip);
+            out.push(']');
+        } else {
+            out.push_str(&ip);
         }
+        out
     }
 }
 
@@ -619,6 +609,19 @@ pub(crate) fn pin_address(
     policy: AddressPolicy,
     resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
 ) -> Result<Option<Pin>> {
+    let mut resolve = Some(resolve);
+    pin_address_dyn(url, policy, &mut |h, p| match resolve.take() {
+        Some(f) => f(h, p),
+        None => Ok(Vec::new()),
+    })
+}
+
+#[inline(never)]
+fn pin_address_dyn(
+    url: &str,
+    policy: AddressPolicy,
+    resolve: &mut dyn FnMut(&str, u16) -> io::Result<Vec<IpAddr>>,
+) -> Result<Option<Pin>> {
     if policy == AddressPolicy::Any {
         return Ok(None);
     }
@@ -627,22 +630,18 @@ pub(crate) fn pin_address(
     let addresses = match target.literal {
         Some(ip) => vec![ip],
         None => resolve(target.host.trim_end_matches('.'), target.port).map_err(|error| {
-            http_error(
-                url,
-                weavon_ast::join_text!("cannot resolve the host: ", error),
-            )
+            http_error(url, say!("cannot resolve the host: {}", display: error))
         })?,
     };
     let first = *addresses
         .first()
-        .ok_or_else(|| http_error(url, "the host has no address"))?;
+        .ok_or_else(|| http_error(url, cold!("the host has no address")))?;
     if let Some(blocked) = addresses.iter().find(|ip| !check_address(**ip, policy)) {
         return Err(http_error(
             url,
-            weavon_ast::join_text!(
-                "the address ",
-                blocked,
-                " of the host is not a public address"
+            say!(
+                "the address {} of the host is not a public address",
+                display: blocked
             ),
         ));
     }
@@ -655,6 +654,10 @@ pub(crate) fn pin_address(
 }
 
 /// Resolves a host name with the resolver of the system.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the network policy of the native host checks the real addresses"
+)]
 pub(crate) fn system_resolve(host: &str, port: u16) -> io::Result<Vec<IpAddr>> {
     use std::net::ToSocketAddrs;
     Ok((host, port)
@@ -789,6 +792,15 @@ pub fn follow_redirects(
     mut hop: impl FnMut(&FetchRequest<'_>) -> Result<FetchResponse>,
     mut check: impl FnMut(&str) -> Result<()>,
 ) -> Result<FetchResponse> {
+    follow_redirects_dyn(request, &mut hop, &mut check)
+}
+
+#[inline(never)]
+fn follow_redirects_dyn(
+    request: &FetchRequest<'_>,
+    hop: &mut dyn FnMut(&FetchRequest<'_>) -> Result<FetchResponse>,
+    check: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<FetchResponse> {
     let mut url = request.url.to_owned();
     let mut redirects = 0u32;
     let mut headers = Cow::Borrowed(request.headers);
@@ -803,7 +815,10 @@ pub fn follow_redirects(
                     deadline.saturating_duration_since(now)
                 });
                 if left.is_zero() {
-                    return Err(http_error(request.url, "the fetch exceeded its time limit"));
+                    return Err(http_error(
+                        request.url,
+                        cold!("the fetch exceeded its time limit"),
+                    ));
                 }
                 Some(left)
             }
@@ -827,10 +842,9 @@ pub fn follow_redirects(
         if redirects >= request.max_redirects {
             return Err(http_error(
                 request.url,
-                weavon_ast::join_text!(
-                    "too many redirects (more than ",
-                    request.max_redirects,
-                    ")"
+                say!(
+                    "too many redirects (more than {})",
+                    display: request.max_redirects
                 ),
             ));
         }
@@ -839,7 +853,7 @@ pub fn follow_redirects(
             .ok_or_else(|| {
                 http_error(
                     &url,
-                    weavon_ast::join_text!("the redirect target ", location, " is not valid"),
+                    say!("the redirect target {} is not valid", location.as_str()),
                 )
             })?;
         redirects += 1;
@@ -859,97 +873,8 @@ pub fn follow_redirects(
     }
 }
 
-/// Resolves the redirect target `location` against the absolute URL
-/// `base`, as RFC 3986 section 5.2 resolves a reference. Returns `None`
-/// when `base` has no scheme and authority or when `location` has white
-/// space or a control character.
-///
-/// ```
-/// use weavon_core::resolve_redirect;
-///
-/// let base = "https://example.org/a/b?q";
-/// assert_eq!(resolve_redirect(base, "c").as_deref(), Some("https://example.org/a/c"));
-/// assert_eq!(resolve_redirect(base, "../d").as_deref(), Some("https://example.org/d"));
-/// assert_eq!(resolve_redirect(base, "//other.org/").as_deref(), Some("https://other.org/"));
-/// assert_eq!(resolve_redirect(base, "http://x.org").as_deref(), Some("http://x.org"));
-/// ```
-pub fn resolve_redirect(base: &str, location: &str) -> Option<String> {
-    let location = location.trim_matches(|c: char| c == ' ' || c == '\t');
-    if location.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
-        return None;
-    }
-    let (scheme, after_scheme) = base.split_once("://")?;
-    // A reference with its own scheme is absolute.
-    if let Some((target_scheme, _)) = location.split_once(':')
-        && !target_scheme.is_empty()
-        && target_scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        && target_scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-    {
-        return Some(location.to_owned());
-    }
-    if let Some(rest) = location.strip_prefix("//") {
-        return Some(format!("{scheme}://{rest}"));
-    }
-    let authority_end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
-    let (authority, base_rest) = after_scheme.split_at(authority_end);
-    let base_path_end = base_rest.find(['?', '#']).unwrap_or(base_rest.len());
-    let (base_path, base_tail) = base_rest.split_at(base_path_end);
-    let base_query = base_tail.split('#').next().unwrap_or_default();
-    let origin = format!("{scheme}://{authority}");
-    let (path, tail) = match location.find(['?', '#']) {
-        Some(index) => location.split_at(index),
-        None => (location, ""),
-    };
-    let merged = if path.is_empty() {
-        let tail = if tail.is_empty() || tail.starts_with('#') {
-            weavon_ast::join_text!(base_query, tail)
-        } else {
-            tail.to_owned()
-        };
-        return Some(format!("{origin}{base_path}{tail}"));
-    } else if path.starts_with('/') {
-        path.to_owned()
-    } else if base_path.is_empty() {
-        weavon_ast::join_text!("/", path)
-    } else {
-        let directory = base_path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        weavon_ast::join_text!(directory, "/", path)
-    };
-    Some(format!("{origin}{}{tail}", remove_dot_segments(&merged)))
-}
-
-/// Removes each `.` and `..` segment of an absolute path, as RFC 3986
-/// section 5.2.4 does.
-fn remove_dot_segments(path: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let segments: Vec<&str> = path.split('/').skip(1).collect();
-    let last = segments.len().saturating_sub(1);
-    let mut ends_with_directory = false;
-    for (index, segment) in segments.iter().enumerate() {
-        ends_with_directory = false;
-        match *segment {
-            "." => ends_with_directory = index == last,
-            ".." => {
-                out.pop();
-                ends_with_directory = index == last;
-            }
-            other => out.push(other),
-        }
-    }
-    let mut result = String::with_capacity(path.len());
-    for segment in &out {
-        result.push('/');
-        result.push_str(segment);
-    }
-    if ends_with_directory || result.is_empty() {
-        result.push('/');
-    }
-    result
-}
+mod redirect;
+pub use redirect::resolve_redirect;
 
 /// Returns the header lines for `curl -H @-`, one `Name: value` per line.
 /// A header name must be an HTTP token; a value must not have a line
@@ -980,6 +905,25 @@ mod tests {
     use super::curl::{Metadata, curl_arguments, split_stderr};
     use super::*;
     use crate::context::Host;
+
+    #[test]
+    fn address_policy_distinguishes_public_loopback_and_private_addresses() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        assert!(check_address(ip("93.184.216.34"), AddressPolicy::Public));
+        assert!(!check_address(ip("169.254.169.254"), AddressPolicy::Public));
+        assert!(!check_address(
+            ip("::ffff:127.0.0.1"),
+            AddressPolicy::Public
+        ));
+        assert!(check_address(
+            ip("127.0.0.1"),
+            AddressPolicy::PublicOrLoopback
+        ));
+        assert!(!check_address(
+            ip("10.0.0.1"),
+            AddressPolicy::PublicOrLoopback
+        ));
+    }
 
     fn response(status: u16, location: Option<&str>) -> FetchResponse {
         FetchResponse {
@@ -1228,7 +1172,7 @@ mod tests {
 
     #[test]
     fn local_resource_classifies_plain_file_uri_and_invalid_schemes() {
-        let compat = CompatMode::Pandoc3_14;
+        let compat = CompatMode::Pandoc;
         let native = CompatMode::Native;
         for (source, expected_compat, expected_native) in [
             (
@@ -1269,7 +1213,7 @@ mod tests {
             (
                 "file:///w/a%20b/1.png",
                 LocalResource::FileUri {
-                    path: "/w/a%20b/1.png".into(),
+                    path: "/w/a b/1.png".into(),
                     absolute: true,
                 },
                 LocalResource::FileUri {
@@ -1280,7 +1224,7 @@ mod tests {
             (
                 "FILE://LOCALHOST/w/a b.png?q#f",
                 LocalResource::FileUri {
-                    path: "/w/a%20b.png".into(),
+                    path: "/w/a b.png".into(),
                     absolute: true,
                 },
                 LocalResource::FileUri {
@@ -1291,7 +1235,7 @@ mod tests {
             (
                 "file://server.example/w/a%20b.png",
                 LocalResource::FileUri {
-                    path: "/w/a%20b.png".into(),
+                    path: "/w/a b.png".into(),
                     absolute: true,
                 },
                 LocalResource::InvalidFileUri,
@@ -1319,7 +1263,7 @@ mod tests {
             (
                 "file:a%20b.png",
                 LocalResource::FileUri {
-                    path: "a%20b.png".into(),
+                    path: "a b.png".into(),
                     absolute: false,
                 },
                 LocalResource::FileUri {
@@ -1341,11 +1285,7 @@ mod tests {
             assert_eq!(local_resource(source, compat), expected_compat, "{source}");
             assert_eq!(local_resource(source, native), expected_native, "{source}");
         }
-        let drive = if cfg!(windows) {
-            "C:/a%20b"
-        } else {
-            "/C:/a%20b"
-        };
+        let drive = if cfg!(windows) { "C:/a b" } else { "/C:/a b" };
         assert_eq!(
             local_resource("file:///C:/a%20b", compat),
             LocalResource::FileUri {

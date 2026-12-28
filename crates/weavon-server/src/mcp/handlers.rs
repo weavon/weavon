@@ -47,20 +47,21 @@ impl McpServer {
         let input = a.str("input");
         if let Some(path) = path {
             if input.is_some() {
-                return Err(ToolError::option(
-                    "provide either `input` or `path`, not both",
-                ));
+                return Err(ToolError::option(cold!(
+                    "provide either `input` or `path`, not both"
+                )));
             }
             return Ok((self.read_file(path, cx)?, Some(path.to_owned())));
         }
         let Some(input) = input else {
-            return Err(ToolError::option(
-                "missing required argument: provide `input` or `path`",
-            ));
+            return Err(ToolError::option(cold!(
+                "missing required argument: provide `input` or `path`"
+            )));
         };
         let bytes = if binary_input(a) {
-            base64_decode(input)
-                .ok_or_else(|| ToolError::option("`input` of a binary format must be Base64"))?
+            base64_decode(input).ok_or_else(|| {
+                ToolError::option(cold!("`input` of a binary format must be Base64"))
+            })?
         } else {
             input.as_bytes().to_vec()
         };
@@ -104,22 +105,23 @@ impl McpServer {
             self.config.allow_write,
             self.config.allow_network,
         ) {
-            (None, ..) => Err(ToolError::option("mode update is off in sandbox mode")),
+            (None, ..) => Err(ToolError::option(cold!(
+                "mode update is off in sandbox mode"
+            ))),
             (Some(root), true, true) => Ok(Path::new(root)
                 .join(DEFAULT_LOCKFILE)
                 .to_string_lossy()
                 .into_owned()),
-            _ => Err(ToolError::option(
-                "mode update needs --allow-write and --allow-network",
-            )),
+            _ => Err(ToolError::option(cold!(
+                "mode update needs --allow-write and --allow-network"
+            ))),
         }
     }
 
     pub(super) fn full_path(&self, path: &str) -> Result<String, ToolError> {
-        let root = self
-            .root
-            .as_deref()
-            .ok_or_else(|| ToolError::option("file paths are off in sandbox mode; give `input`"))?;
+        let root = self.root.as_deref().ok_or_else(|| {
+            ToolError::option(cold!("file paths are off in sandbox mode; give `input`"))
+        })?;
         Ok(Path::new(root).join(path).to_string_lossy().into_owned())
     }
 
@@ -188,9 +190,9 @@ impl McpServer {
     pub(super) fn extract(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         for candidate in [a.str("path"), a.str("input")].into_iter().flatten() {
             if is_http_url(candidate) {
-                return Err(ToolError::option(
-                    "MCP `extract` does not fetch remote URLs; provide document text in `input` or a local file path in `path`",
-                ));
+                return Err(ToolError::option(cold!(
+                    "MCP `extract` does not fetch remote URLs; provide document text in `input` or a local file path in `path`"
+                )));
             }
         }
         let format = a.str("format").unwrap_or("markdown");
@@ -252,12 +254,14 @@ impl McpServer {
         };
         if let Some(path) = a.str("path") {
             if is_http_url(path) {
-                return Err(ToolError::option(
-                    "MCP `resolve_citations` does not fetch remote URLs; provide document text in `input` or a local file path in `path`",
-                ));
+                return Err(ToolError::option(cold!(
+                    "MCP `resolve_citations` does not fetch remote URLs; provide document text in `input` or a local file path in `path`"
+                )));
             }
             if path.is_empty() {
-                return Err(ToolError::option("argument `path` must not be empty"));
+                return Err(ToolError::option(cold!(
+                    "argument `path` must not be empty"
+                )));
             }
         }
         let (bytes, name) = self.source(a, cx)?;
@@ -299,16 +303,19 @@ impl McpServer {
             None => None,
         };
         let counts = stats.map_or_else(String::new, |stats| {
-            format!(
+            say!(
                 r#","fetched":{},"locked":{},"injected":{}"#,
-                stats.fetched, stats.locked, stats.injected
+                &stats.fetched.to_string(),
+                &stats.locked.to_string(),
+                &stats.injected.to_string()
             )
         });
-        Ok(Out::Members(format!(
-            r#""cited":[{}],"missing":[{}],"persistent":[{}]{counts}"#,
-            list(&mut cited.iter()),
-            list(&mut missing.iter().copied()),
-            list(&mut cited.iter().filter(persistent))
+        Ok(Out::Members(say!(
+            r#""cited":[{}],"missing":[{}],"persistent":[{}]{}"#,
+            &list(&mut cited.iter()),
+            &list(&mut missing.iter().copied()),
+            &list(&mut cited.iter().filter(persistent)),
+            &counts
         )))
     }
 }
@@ -437,17 +444,7 @@ fn output_with_standalone(output: Output, to: &str, is_standalone: bool) -> Out 
         }
         Output::Binary(bytes) => Out::Blob {
             bytes,
-            mime_type: match FormatId::from_name(to) {
-                Some(FormatId::Docx) => {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                }
-                Some(FormatId::Pptx) => {
-                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                }
-                Some(FormatId::Odt) => "application/vnd.oasis.opendocument.text",
-                Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => "application/epub+zip",
-                _ => "application/octet-stream",
-            },
+            mime_type: crate::v1::binary_mime(to),
         },
     }
 }

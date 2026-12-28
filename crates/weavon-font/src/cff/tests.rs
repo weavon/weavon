@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::collection::Collection;
 use crate::error::{FontError, FontLimits};
-use crate::face::{Face, GlyphId, tag};
+use crate::face::{Face, GlyphId, PathSink, tag};
 use crate::subset::{GlyphSet, SubsetFont, SubsetFormat, build_sfnt_version, subset};
 
 static CJK: &[u8] = include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-cjk.otf");
@@ -80,6 +80,24 @@ impl ttf_parser::OutlineBuilder for Path {
     }
 }
 
+impl PathSink for Path {
+    fn move_to(&mut self, x: f32, y: f32) {
+        ttf_parser::OutlineBuilder::move_to(self, x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        ttf_parser::OutlineBuilder::line_to(self, x, y);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        ttf_parser::OutlineBuilder::quad_to(self, x1, y1, x, y);
+    }
+    fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        ttf_parser::OutlineBuilder::curve_to(self, x1, y1, x2, y2, x, y);
+    }
+    fn close(&mut self) {
+        ttf_parser::OutlineBuilder::close(self);
+    }
+}
+
 /// Returns the outline of glyph `g`. `ttf-parser` does not close the
 /// last contour of a `CFF2` glyph, so each outline ends with a close.
 fn outline(face: &ttf_parser::Face<'_>, g: u16) -> Vec<String> {
@@ -130,6 +148,9 @@ fn check(data: &[u8], index: Option<u32>, text: &str) -> SubsetFont {
     for (&old, &new) in &sub.gid_map {
         let expected = outline(&src, old.0);
         assert_eq!(outline(&out, new), expected, "glyph {} (new {new})", old.0);
+        let mut own = Path::default();
+        source.outline(old, &mut own).unwrap();
+        assert_eq!(own.0, expected, "the outline of glyph {}", old.0);
         if old.0 != 0 && expected.is_empty() {
             let chars = set.get(&old).unwrap();
             assert!(
@@ -179,6 +200,21 @@ fn a_seac_glyph_becomes_one_outline() {
     // are part of its outline.
     assert_eq!(sub.gid_map.len(), 2);
     assert!(sub.gid_map.get(&agrave).is_some());
+}
+
+#[test]
+fn the_ink_box_follows_the_curve_and_not_its_control_points() {
+    // 100 0 rmoveto, 0 200 100 0 0 -200 rrcurveto, endchar.
+    let glyph = vec![239, 139, 21, 139, 247, 92, 239, 139, 139, 251, 92, 8, 14];
+    let font = font_with_cff(name_keyed(&[simple_glyph(), glyph], &[], &[]), 2);
+    let face = face(&font);
+    assert_eq!(face.bbox(GlyphId(1)), None);
+    let ink = face.ink_box(GlyphId(1)).unwrap();
+    assert_eq!(
+        (ink.x_min, ink.y_min, ink.x_max, ink.y_max),
+        (100, 0, 200, 150)
+    );
+    assert_eq!(face.ink_box(GlyphId(2)), None);
 }
 
 #[test]
@@ -413,7 +449,7 @@ fn an_fd_select_outside_the_fd_array_is_an_error() {
     };
     let names = super::parse::Index::parse(table, 4, kind).unwrap();
     let tops = super::parse::Index::parse(table, names.end, kind).unwrap();
-    let top = super::parse::dict(tops.get(0, kind).unwrap(), kind, &[]).unwrap();
+    let top = super::parse::dict(tops.get(0).unwrap(), kind, &[]).unwrap();
     let at = super::parse::find_usize(&top, super::parse::op::FD_SELECT).unwrap();
     assert_eq!(table[at], 3, "the test font has FDSelect format 3");
     let mut font = CJK.to_vec();
@@ -485,10 +521,10 @@ fn dicts(cff: &[u8]) -> Dicts<'_> {
     use super::parse::{Index, dict, find, find_usize, op, private_range};
     let names = Index::parse(cff, usize::from(cff[2]), CFF_KIND).unwrap();
     let tops = Index::parse(cff, names.end, CFF_KIND).unwrap();
-    let top = dict(tops.get(0, CFF_KIND).unwrap(), CFF_KIND, &[]).unwrap();
+    let top = dict(tops.get(0).unwrap(), CFF_KIND, &[]).unwrap();
     let fd_array = Index::parse(cff, find_usize(&top, op::FD_ARRAY).unwrap(), CFF_KIND).unwrap();
-    let fd0 = dict(fd_array.get(0, CFF_KIND).unwrap(), CFF_KIND, &[]).unwrap();
-    let (size, at) = private_range(&fd0, CFF_KIND).unwrap();
+    let fd0 = dict(fd_array.get(0).unwrap(), CFF_KIND, &[]).unwrap();
+    let (size, at) = private_range(&fd0).unwrap();
     let private0 = dict(&cff[at..at + size], CFF_KIND, &[]).unwrap();
     let char_strings =
         Index::parse(cff, find_usize(&top, op::CHAR_STRINGS).unwrap(), CFF_KIND).unwrap();
@@ -525,7 +561,7 @@ fn subset_width(cff: &[u8], gid: u16) -> i64 {
     let int_of =
         |op| super::parse::find(&d.private0, op).map_or(0, |v| i64::from(v[0].int().unwrap()));
     let (default, nominal) = (int_of(20), int_of(21));
-    let code = d.char_strings.get(usize::from(gid), CFF_KIND).unwrap();
+    let code = d.char_strings.get(usize::from(gid)).unwrap();
     // The test glyphs start with numbers in the forms 32..=246, 247..=254
     // and 28, then `rmoveto` or `endchar`.
     let mut stack = Vec::new();
@@ -691,7 +727,7 @@ fn a_type2_charstring_without_endchar_gets_one() {
         ["M100,100", "L600,100", "L600,600", "L100,600", "Z"]
     );
     let d = dicts(&sub.bytes);
-    assert_eq!(d.char_strings.get(1, CFF_KIND).unwrap().last(), Some(&14));
+    assert_eq!(d.char_strings.get(1).unwrap().last(), Some(&14));
 }
 
 /// Builds a `CFF2` table with one glyph after `.notdef`: `glyph`, with a

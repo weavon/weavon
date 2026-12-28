@@ -1,8 +1,8 @@
-use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Format, Inline, MetaValue, Text};
@@ -109,7 +109,7 @@ fn parameter_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
-            .all(|c| c.is_alphanumeric() || "-_".contains(c))
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
 }
 
 /// Splits text at white space. A word that starts with a quote goes to the
@@ -558,7 +558,14 @@ impl Parser<'_> {
         {
             return Ok(raw());
         }
-        let settings = attributes(&args.collect::<Vec<_>>().join(" "));
+        let mut rest_args = String::new();
+        for (index, arg) in args.enumerate() {
+            if index > 0 {
+                rest_args.push(' ');
+            }
+            rest_args.push_str(arg);
+        }
+        let settings = attributes(&rest_args);
         let field = |name| {
             settings
                 .iter()
@@ -573,7 +580,7 @@ impl Parser<'_> {
             return Ok(Vec::new());
         }
         let limit = usize::try_from(self.remaining()).unwrap_or(usize::MAX);
-        let mut visited = HashSet::new();
+        let mut visited = Vec::new();
         let current = normalized(Path::new(&self.source));
         for path in self.include_paths(Path::new(file)) {
             let path = path
@@ -584,9 +591,10 @@ impl Parser<'_> {
             if self.active_includes.contains(&key) || current == key {
                 return Ok(Vec::new());
             }
-            if !visited.insert(key.clone()) {
+            if visited.contains(&key) {
                 continue;
             }
+            visited.push(key.clone());
             let keep_backslash = file.contains('\\')
                 || self.source.contains('\\')
                 || self
@@ -730,7 +738,9 @@ fn literal(kind: &str, lang: &str, body: String) -> Vec<Block> {
 }
 
 fn select_lines<'a>(slice: &'a str, start: &str, end: &str) -> &'a str {
-    let start = start.parse::<usize>().unwrap_or(1).saturating_sub(1);
+    let start = weavon_data::parse_usize(start)
+        .unwrap_or(1)
+        .saturating_sub(1);
     let end = weavon_data::parse_usize(end).map(|line| line.saturating_sub(1));
     let mut offsets = std::iter::once(0).chain(slice.match_indices('\n').map(|(pos, _)| pos + 1));
     let start_pos = offsets.nth(start).unwrap_or(slice.len());

@@ -1,3 +1,5 @@
+use crate::BoxError;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::io::{self, Read};
 
 use super::fonts::{download, is_list, open_download};
@@ -11,7 +13,9 @@ use weavon::pack::{
 
 const MAX_ROOT_KEY_BYTES: usize = 4096;
 
-const OFFICIAL_PACK_URL: Option<&str> = None;
+/// A `releases/latest/download` address does not work, because it has two
+/// redirects and `open_download` accepts one.
+const OFFICIAL_PACK_URL: &str = "https://github.com/weavon/weavon/releases/download/packs";
 const PACK_URL_VARIABLE: &str = "WEAVON_PACK_URL";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +42,7 @@ impl Packs {
                 .split(',')
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
-                .collect(),
+                .collect_vec(),
             Packs::Ocr => Vec::new(),
         }
     }
@@ -60,7 +64,7 @@ impl Packs {
                     })
                 })
                 .map(|entry| vec![entry])
-                .ok_or_else(|| "the index has no OCR pack for this computer".to_owned());
+                .ok_or_else(|| cold!("the index has no OCR pack for this computer").to_owned());
         }
         let plugins = index
             .packs
@@ -68,14 +72,14 @@ impl Packs {
             .filter(|pack| pack.kind == PackKind::Wasm && !ocr::is_reserved_name(&pack.name));
         let names = self.names();
         if self.is_list() || names == ["all"] {
-            return Ok(plugins.collect());
+            return Ok(plugins.collect_vec());
         }
         let mut selected: Vec<&IndexPackEntry> = Vec::new();
         for name in names {
             let entry = plugins
                 .clone()
                 .find(|pack| pack.name.as_str() == name)
-                .ok_or_else(|| format!("the index has no plugin {name}"))?;
+                .ok_or_else(|| say!("the index has no plugin {}", name))?;
             if !selected.contains(&entry) {
                 selected.push(entry);
             }
@@ -106,26 +110,17 @@ impl PackSource<'_> {
     }
 }
 
-const NO_ADDRESS: &str = "this build has no download address for packs. Use --from DIR, or set WEAVON_PACK_URL to an https URL";
-
-/// Returns the pack address, or `None` when the build and the environment
-/// give none.
-fn network_url() -> Result<Option<String>> {
-    let Some(url) = std::env::var(PACK_URL_VARIABLE)
-        .ok()
-        .or_else(|| OFFICIAL_PACK_URL.map(str::to_owned))
-    else {
-        return Ok(None);
-    };
+fn network_url() -> Result<String> {
+    let url = std::env::var(PACK_URL_VARIABLE).unwrap_or_else(|_| OFFICIAL_PACK_URL.to_owned());
     let has_host = url.strip_prefix("https://").is_some_and(|rest| {
         let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
         let host = authority.rsplit('@').next().unwrap_or_default();
         !host.is_empty() && !host.starts_with(':')
     });
     if !has_host {
-        return Err(failed(&url, &"a pack download needs an https URL"));
+        return Err(failed(&url, &cold!("a pack download needs an https URL")));
     }
-    Ok(Some(url.trim_end_matches('/').to_owned()))
+    Ok(url.trim_end_matches('/').to_owned())
 }
 
 struct PackReader<'r, 's> {
@@ -144,7 +139,7 @@ impl PackReader<'_, '_> {
             PackSource::Network(_, host) => {
                 let name = entry.name.as_str();
                 open_download(&entry.url, name, entry.size, &mut **host)
-                    .map_err(io::Error::other)?
+                    .map_err(|error| io::Error::other(weavon::Error::from(error)))?
             }
         })
     }
@@ -173,29 +168,35 @@ pub(super) fn run(
     dir: Option<PathBuf>,
 ) -> Result<String> {
     if packs.has_no_name() {
-        return Err(usage_error(
-            "expected list, all, or plugin names after plugin or --plugins",
-        ));
+        return Err(usage_error(cold!(
+            "expected list, all, or plugin names after plugin or --plugins"
+        )));
     }
     let packs_dir = dir.unwrap_or_else(pack_loader::packs_dir);
     let mut host;
     let source = match from {
         Some(folder) => PackSource::Folder(folder),
-        None => match network_url()? {
-            None if packs.is_list() => {
-                let why = "this build has no download address for packs, so the list shows only the installed plugins. Use --from DIR, or set WEAVON_PACK_URL to an https URL, to list the plugins of an index";
+        None => {
+            let url = network_url()?;
+            let only_installed = if !packs.is_list() {
+                None
+            } else if crate::native::offline_from_env() {
+                Some(cold!(
+                    "WEAVON_OFFLINE is set, so the list shows only the installed plugins"
+                ))
+            } else if root_key.is_none() && !pack_loader::has_root_key() {
+                Some(cold!(
+                    "this build trusts no root key for signed packs, so the list shows only the installed plugins. Use --root-key FILE, or set WEAVON_PACK_ROOT_KEY to the root public key, to list the plugins of the index"
+                ))
+            } else {
+                None
+            };
+            if let Some(why) = only_installed {
                 return Ok(installed_list(packs, &packs_dir, why));
             }
-            None => return Err(usage_error(NO_ADDRESS)),
-            Some(_) if packs.is_list() && crate::native::offline_from_env() => {
-                let why = "WEAVON_OFFLINE is set, so the list shows only the installed plugins";
-                return Ok(installed_list(packs, &packs_dir, why));
-            }
-            Some(url) => {
-                host = network_host();
-                PackSource::Network(url, host.as_dyn())
-            }
-        },
+            host = network_host();
+            PackSource::Network(url, host.as_dyn())
+        }
     };
     let roots = match root_key {
         Some(path) => read_root_keys(path)?,
@@ -277,7 +278,7 @@ fn install(
             let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
                 if *packs == Packs::Ocr {
                     ocr::check_pack(pack)?;
-                    folders.extend(ocr::unpack(packs_dir, pack, source)?);
+                    folders.push_all(ocr::unpack(packs_dir, pack, source)?);
                     Ok(())
                 } else {
                     pack_loader::plugin_descriptor(pack, source).map(drop)
@@ -301,7 +302,7 @@ fn install(
         row(&mut out, entry.name.as_str(), &entry.version, state);
     }
     if selected.is_empty() {
-        out.push_str("  The index has no plugins.\n");
+        out.push_str(cold!("  The index has no plugins.\n"));
     }
     if packs.is_list() {
         return Ok(out);
@@ -326,12 +327,12 @@ fn load_settings_note(packs_dir: &Path) {
         let _ = writeln!(note, "  {PACK_PATH_VARIABLE}={}", quote(packs_dir));
     }
     if pack_loader::trusted_roots().is_err() {
-        let _ = writeln!(note, "  {ROOT_KEY_VARIABLE}=<root public key>");
+        note.push_str(&say!("  {}=<root public key>\n", ROOT_KEY_VARIABLE));
     }
     if !note.is_empty() {
-        let _ = crate::stderr::text(&weavon_data::concat2(
-            "Set these variables before a conversion uses the packs.\n",
-            &note,
+        let _ = crate::stderr::text(&say!(
+            "Set these variables before a conversion uses the packs.\n{}",
+            note
         ));
     }
 }
@@ -352,13 +353,13 @@ pub(super) fn status(out: &mut String) {
             let words: Vec<String> = command
                 .iter()
                 .map(|word| quote(Path::new(word.as_str())))
-                .collect();
+                .collect_vec();
             super::row(out, "OCR", &words.join(" "));
         }
         None if refused.is_empty() => {
             let install = match network_url() {
-                Ok(Some(_)) => "weavon setup ocr",
-                _ => "weavon setup ocr --from DIR",
+                Ok(_) => "weavon setup ocr",
+                Err(_) => cold!("weavon setup ocr --from DIR"),
             };
             super::row(out, "Install OCR", install);
         }
@@ -381,9 +382,9 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
         Packs::Plugins(_) => {
             let names = packs.names();
             if names.is_empty() || packs.is_list() || names == ["all"] {
-                return Err(usage_error(
-                    "--undo needs the names of the plugins to remove",
-                ));
+                return Err(usage_error(cold!(
+                    "--undo needs the names of the plugins to remove"
+                )));
             }
             names
                 .into_iter()
@@ -391,9 +392,9 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
                     PackName::new(name)
                         .ok()
                         .filter(|name| !ocr::is_reserved_name(name))
-                        .ok_or_else(|| usage_error(&format!("{name} is not a plugin name")))
+                        .ok_or_else(|| usage_error(&say!("{} is not a plugin name", name)))
                 })
-                .collect::<Result<_>>()?
+                .try_collect_vec()?
         }
     };
     let mut out = heading(packs, packs_dir);
@@ -406,7 +407,7 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
         row(&mut out, name.as_str(), "", state);
     }
     if names.is_empty() {
-        out.push_str("  No OCR pack is installed.\n");
+        out.push_str(cold!("  No OCR pack is installed.\n"));
     }
     Ok(out)
 }
@@ -420,9 +421,9 @@ fn installed_list(packs: &Packs, packs_dir: &Path, why: &str) -> String {
         row(&mut out, name, version, "present");
     }
     if plugins.is_empty() {
-        out.push_str("  No plugin is installed.\n");
+        out.push_str(cold!("  No plugin is installed.\n"));
     }
-    let mut note = format!("weavon setup: {why}.\n");
+    let mut note = say!("weavon setup: {}.\n", why);
     for error in refused {
         let _ = writeln!(note, "  {error}");
     }
@@ -431,9 +432,9 @@ fn installed_list(packs: &Packs, packs_dir: &Path, why: &str) -> String {
 }
 
 fn heading(packs: &Packs, packs_dir: &Path) -> String {
-    format!(
+    say!(
         "{} pack folder: {}\n",
-        packs.kind_name(),
+        display: packs.kind_name(),
         packs_dir.display()
     )
 }
@@ -449,13 +450,12 @@ fn read_root_keys(path: &Path) -> Result<RootKeyRing> {
 }
 
 fn read(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
-    weavon::read_regular_nofollow_file(path, Some(max_bytes)).map_err(|error| {
-        crate::app_err_fmt(format_args!("weavon setup: {}", at_path(path, &error)))
-    })
+    weavon::read_regular_nofollow_file(path, Some(max_bytes))
+        .map_err(|error| app_err!("weavon setup: {}", at_path(path, &error)))
 }
 
-fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> Error {
-    crate::app_err_fmt(format_args!("weavon setup: {place}: {error}"))
+fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> BoxError {
+    app_err!("weavon setup: {}: {}", display: place, error)
 }
 
 #[cfg(test)]
@@ -480,7 +480,7 @@ mod tests {
             true
         }
 
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<weavon::FetchResponse> {
             self.seen.push(request.url.to_owned());
             let body = self.files.get(request.url);
             Ok(weavon::FetchResponse {
@@ -517,7 +517,7 @@ mod tests {
         fn fetch_stream(
             &mut self,
             request: &FetchRequest<'_>,
-        ) -> Result<(weavon::FetchResponse, Box<dyn Read>)> {
+        ) -> weavon::Result<(weavon::FetchResponse, Box<dyn Read>)> {
             if request.url != PACK_URL {
                 return self.index.fetch_stream(request);
             }

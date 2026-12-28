@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "files-bad-first#cmd": {
       "key": "5f66c54af30499a6",
@@ -23,7 +23,7 @@
       "key": "4870f24dce218d50",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "files-empty-only#cmd": {
       "key": "e95da9c735f60d57",
@@ -41,30 +41,30 @@
       "key": "14717227d94867e5",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24].\n"
     },
     "files-same-twice#cmd": {
       "key": "50ddca4746e510e3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"k\":{\"t\":\"MetaString\",\"c\":\"1\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaBool\",\"c\":true}}}},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"HorizontalRule\"}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"k\":{\"t\":\"MetaString\",\"c\":\"1\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaBool\",\"c\":true}}}},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"HorizontalRule\"}]}\n",
       "stderr": ""
     },
     "files-three#cmd": {
       "key": "e8be38ea0faa4ee1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"b\":{\"t\":\"MetaString\",\"c\":\"2\"},\"k\":{\"t\":\"MetaString\",\"c\":\"3\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"y\":{\"t\":\"MetaBool\",\"c\":true}}}},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Plain\",\"c\":[]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"k\":{\"t\":\"MetaString\",\"c\":\"3\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"y\":{\"t\":\"MetaBool\",\"c\":true}}},\"b\":{\"t\":\"MetaString\",\"c\":\"2\"}},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Plain\",\"c\":[]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
       "stderr": ""
     },
     "files-trailing-second#cmd": {
       "key": "0ec32f36ac6a5a8d",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "files-two#cmd": {
       "key": "af3cb8a83bf3fd2f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"b\":{\"t\":\"MetaString\",\"c\":\"2\"},\"k\":{\"t\":\"MetaString\",\"c\":\"2\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"y\":{\"t\":\"MetaBool\",\"c\":true}}}},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Plain\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"k\":{\"t\":\"MetaString\",\"c\":\"2\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"y\":{\"t\":\"MetaBool\",\"c\":true}}},\"b\":{\"t\":\"MetaString\",\"c\":\"2\"}},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Plain\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "files-two-bad#cmd": {
@@ -77,12 +77,12 @@
       "key": "d73198fe08b96a44",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2].\n"
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24].\n"
     },
     "files-two-reversed#cmd": {
       "key": "4361a4bee5a867ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaString\",\"c\":\"1\"},\"b\":{\"t\":\"MetaString\",\"c\":\"2\"},\"k\":{\"t\":\"MetaString\",\"c\":\"1\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaBool\",\"c\":true}}}},\"blocks\":[{\"t\":\"Plain\",\"c\":[]},{\"t\":\"HorizontalRule\"}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"b\":{\"t\":\"MetaString\",\"c\":\"2\"},\"k\":{\"t\":\"MetaString\",\"c\":\"1\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaBool\",\"c\":true}}},\"a\":{\"t\":\"MetaString\",\"c\":\"1\"}},\"blocks\":[{\"t\":\"Plain\",\"c\":[]},{\"t\":\"HorizontalRule\"}]}\n",
       "stderr": ""
     },
     "files-whitespace-only#cmd": {

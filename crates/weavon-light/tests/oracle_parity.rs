@@ -1,4 +1,4 @@
-//! Compares the lightweight formats with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Compares the lightweight formats with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};

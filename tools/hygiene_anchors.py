@@ -17,6 +17,7 @@ ALLOWED: dict[str, str] = {
     "tools/adr/check_crates.py": "the absence of a deny line in src/lib.rs is the finding that it reports",
     "tools/measure/licence_scan.py": "runs as a lone copy of the file, and stops with exit 2 when fonts.rs has no FontPackSpec",
     "tools/rust_source.py": "names tests.rs to sort test files by path, and reads each Rust file whole to lex it",
+    "tools/same_behaviour/part_api.py": "writes the empty lib.rs of a project, and reads JSON and TOML files",
     "tools/site/build_site.py": "names formats.rs as the source of a fact, and site_data.py reads it",
     "tools/site/check_facts.py": "names formats.rs as the source of a fact, and reads each tracked file as a token source",
 }

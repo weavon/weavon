@@ -1,10 +1,12 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::source::{NodeKind, SourceSpan};
 
 impl<'a> Read<'a, '_> {
     pub(crate) fn inlines(&mut self, nodes: &'a [Node], depth: usize) -> Result<Vec<Inline>> {
         let mut result = self.inline_content(nodes, depth)?;
-        trim(&mut result);
+        if self.dialect != Dialect::Fb2 {
+            trim(&mut result);
+        }
         Ok(result)
     }
 
@@ -13,62 +15,55 @@ impl<'a> Read<'a, '_> {
         nodes: &'a [Node],
         depth: usize,
     ) -> Result<Vec<Inline>> {
-        struct Frame<'a> {
-            nodes: std::slice::Iter<'a, Node>,
-            wrap: Option<fn(Vec<Inline>) -> Inline>,
-            out: Vec<Inline>,
-            depth: usize,
-        }
-        let mut stack = vec![Frame {
-            nodes: nodes.iter(),
-            wrap: None,
-            out: Vec::new(),
-            depth,
-        }];
-        while let Some(frame) = stack.last_mut() {
-            match frame.nodes.next() {
-                Some(node) => {
-                    self.check(frame.depth)?;
-                    match node {
-                        Node::Text(value) if self.literal_layout => {
-                            docbook::layout_text(&mut frame.out, value);
-                        }
-                        Node::Text(value) => {
-                            text(&mut frame.out, value, self.dialect != Dialect::Fb2)
-                        }
-                        Node::Element(el) => {
-                            let depth = frame.depth + 1;
-                            if let Some(wrap) = inline_wrapper(el) {
-                                stack.push(Frame {
-                                    nodes: el.children.iter(),
-                                    wrap: Some(wrap),
-                                    out: Vec::new(),
-                                    depth,
-                                });
-                            } else {
-                                self.inline(el, depth, &mut frame.out)?;
+        let in_link = std::mem::take(&mut self.in_link);
+        self.inline_content_inner(nodes, depth, in_link)
+    }
+
+    fn inline_content_inner(
+        &mut self,
+        nodes: &'a [Node],
+        depth: usize,
+        in_link: bool,
+    ) -> Result<Vec<Inline>> {
+        let mut out = Vec::new();
+        let mut last: Option<(NodeKind, SourceSpan)> = None;
+        for node in nodes {
+            self.check(depth)?;
+            match node {
+                Node::Text(value) if self.literal_layout => {
+                    docbook::layout_text(&mut out, value);
+                }
+                Node::Text(value) => text(&mut out, value),
+                Node::Element(el) if self.skips_fb2_inline(el, in_link) => {}
+                Node::Element(el) => {
+                    let next_depth = depth + 1;
+                    if let Some(wrap) = inline_wrapper(el) {
+                        let inner = self.inline_content_inner(&el.children, next_depth, false)?;
+                        let before = out.len();
+                        let mark = wrap(inner);
+                        let kind = NodeKind::of_inline(&mark);
+                        append(&mut out, [mark]);
+                        if let Some(span) = self.trace.as_ref().and_then(|trace| trace.element(el))
+                        {
+                            let joined = out.len() == before;
+                            let prev = last.replace((kind, span));
+                            match &mut last {
+                                Some((_, mark)) if joined => {
+                                    *mark = prev.map_or(span, |(_, prev)| prev.cover(span));
+                                }
+                                _ => self.mark_nested(prev),
                             }
                         }
-                    }
-                }
-                None => {
-                    let Some(finished) = stack.pop() else {
-                        break;
-                    };
-                    let Some(parent) = stack.last_mut() else {
-                        return Ok(finished.out);
-                    };
-                    if let Some(wrap) = finished.wrap {
-                        let mut content = finished.out;
-                        if self.dialect == Dialect::Fb2 {
-                            trim(&mut content);
-                        }
-                        append(&mut parent.out, [wrap(content)]);
+                    } else {
+                        let prev = last.take();
+                        self.mark_nested(prev);
+                        self.inline(el, next_depth, &mut out)?;
                     }
                 }
             }
         }
-        Ok(Vec::new())
+        self.mark_nested(last);
+        Ok(out)
     }
 
     pub(super) fn inline(
@@ -92,53 +87,39 @@ impl<'a> Read<'a, '_> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
         let item = match tag {
-            "indexterm" if docbook => {
-                let mut fields = Vec::new();
-                for child in el.elements() {
-                    fields.push((
-                        weavon_core::shared::text_from(name(child)),
-                        child.all_text(),
-                    ));
-                }
-                Inline::span(
-                    Attr::new(
-                        "",
-                        vec![weavon_core::shared::text_from("indexterm")],
-                        fields,
-                    ),
-                    Vec::new(),
-                )
-            }
+            "indexterm" if docbook => Inline::span(self.index_term(el), Vec::new()),
             "anchor" if docbook => Inline::span(id(el), Vec::new()),
             "phrase" if docbook && el.attr_local("role").is_some() => {
                 let role = attr(el, "role");
-                Inline::span(
-                    Attr::new(
-                        attr(el, "id"),
-                        vec![weavon_core::shared::text_from(role)],
-                        vec![(
-                            weavon_core::shared::text_from("role"),
-                            weavon_core::shared::text_from(role),
-                        )],
-                    ),
-                    self.inline_content(&el.children, depth)?,
-                )
+                let mut attributes = id(el);
+                add_class(&mut attributes, role);
+                set(&mut attributes, "role", role);
+                Inline::span(attributes, self.inline_content(&el.children, depth)?)
             }
             "email" => {
                 let addr = el.all_text();
                 Inline::link(
-                    Attr::default(),
+                    self.with_role(Attr::default(), el),
                     words(&addr),
                     Target::new(weavon_data::concat2("mailto:", &addr), ""),
                 )
             }
             "equation" | "informalequation" if docbook => {
                 let math = self.docbook_equation(el);
+                if !math.is_empty() {
+                    self.mark(NodeKind::Math, el);
+                }
                 if let Some(role) = el.attr_local("role") {
+                    self.mark(NodeKind::Span, el);
                     out.push(Inline::span(docbook::role_wrapper(role), math));
                 } else {
                     out.extend(math);
                 }
+                return Ok(());
+            }
+            // Pandoc reads a DocBook formula only in an equation.
+            "math" if docbook => {
+                append(out, self.inline_content(&el.children, depth)?);
                 return Ok(());
             }
             "inlineequation" | "informalequation" | "equation" | "inline-formula"
@@ -154,14 +135,11 @@ impl<'a> Read<'a, '_> {
             "imagedata" | "inlinemediaobject" | "mediaobject" | "graphic" | "inline-graphic"
             | "image" => {
                 if self.dialect == Dialect::Fb2 {
+                    self.mark(NodeKind::Image, el);
                     out.push(fb2::image(el, false));
                     return Ok(());
                 }
-                if let Some(image) = self.image(el, depth)? {
-                    image
-                } else {
-                    return Ok(());
-                }
+                self.image(el, depth)?
             }
             "footnote" | "fn" => Inline::Note(self.blocks(&el.children, 1, depth)?),
             "xref" => self.xref(el, depth)?,
@@ -180,22 +158,16 @@ impl<'a> Read<'a, '_> {
                 Inline::Quoted(kind, inlines?)
             }
             "replaceable" if docbook => {
-                append(out, [Inline::Str(weavon_core::shared::text_from("<"))]);
+                append(out, [str("<")]);
                 append(out, self.inlines(&el.children, depth)?);
-                append(out, [Inline::Str(weavon_core::shared::text_from(">"))]);
+                append(out, [str(">")]);
                 return Ok(());
             }
             "simplelist" if docbook && attr(el, "type") == "inline" => {
                 let mut first = true;
                 for member in el.children_local("member") {
                     if !first {
-                        append(
-                            out,
-                            [
-                                Inline::Str(weavon_core::shared::text_from(",")),
-                                Inline::Space,
-                            ],
-                        );
+                        append(out, [str(","), Inline::Space]);
                     }
                     first = false;
                     append(out, self.inlines(&member.children, depth)?);
@@ -203,20 +175,18 @@ impl<'a> Read<'a, '_> {
                 return Ok(());
             }
             "optional" if docbook => {
-                append(out, [Inline::Str(weavon_core::shared::text_from("["))]);
+                append(out, [str("[")]);
                 append(out, self.inline_content(&el.children, depth)?);
-                append(out, [Inline::Str(weavon_core::shared::text_from("]"))]);
+                append(out, [str("]")]);
                 return Ok(());
             }
             "citerefentry" if docbook => {
-                let title = el
-                    .child_local("refentrytitle")
-                    .map(Element::all_text)
-                    .unwrap_or_default();
-                let volume = el
-                    .child_local("manvolnum")
-                    .map(Element::all_text)
-                    .unwrap_or_default();
+                let text = |tag| {
+                    el.child_local(tag)
+                        .map(Element::all_text)
+                        .unwrap_or_default()
+                };
+                let (title, volume) = (text("refentrytitle"), text("manvolnum"));
                 Inline::code(
                     class("citerefentry"),
                     weavon_core::shared::text_owned(weavon_data::concat4(
@@ -228,7 +198,14 @@ impl<'a> Read<'a, '_> {
                 Attr::default(),
                 weavon_core::shared::text_owned(docbook_literal(el)),
             ),
+            "code" if self.dialect == Dialect::Fb2 && self.context.compat_mode().is_compat() => {
+                Inline::code(Attr::default(), el.text())
+            }
             "monospace" | "code" | "literal" => Inline::code(Attr::default(), el.all_text()),
+            "style" if self.dialect == Dialect::Fb2 => Inline::span(
+                class(attr(el, "name")),
+                self.inline_content(&el.children, depth)?,
+            ),
             _ => {
                 if let Some(wrap) = inline_wrapper(el) {
                     wrap(self.inline_content(&el.children, depth)?)
@@ -238,8 +215,38 @@ impl<'a> Read<'a, '_> {
                 }
             }
         };
+        self.mark(NodeKind::of_inline(&item), el);
         append(out, [item]);
         Ok(())
+    }
+
+    fn index_term(&self, el: &Element) -> Attr {
+        let mut result = id(el);
+        add_class(&mut result, "indexterm");
+        if let Some(role) = el.attr_local("role") {
+            add_class(&mut result, role);
+        }
+        if let Some(role) = el.attr_local("role") {
+            set(&mut result, "role", role);
+        }
+        if self.context.compat_mode().is_native() {
+            for child in el.elements() {
+                set(&mut result, name(child), &child.all_text());
+            }
+        } else {
+            // Pandoc finds the terms only in the DocBook 5 namespace.
+            for key in ["primary", "secondary", "tertiary", "see", "seealso"] {
+                if let Some(term) = el.child("http://docbook.org/ns/docbook", key) {
+                    set(&mut result, key, &term.all_text());
+                }
+            }
+        }
+        for key in ["significance", "startref", "scope", "class"] {
+            if let Some(value) = el.attr_local(key) {
+                set(&mut result, key, value);
+            }
+        }
+        result
     }
 
     fn inline_formula_image(&mut self, el: &'a Element, depth: usize) -> Result<Option<Inline>> {
@@ -249,24 +256,35 @@ impl<'a> Read<'a, '_> {
         {
             return Ok(None);
         }
-        let graphic = el
-            .children_local("inline-graphic")
-            .chain(el.child_local("alternatives").into_iter().flat_map(|alt| {
-                alt.children_local("inline-graphic")
-                    .chain(alt.children_local("graphic"))
-            }))
-            .find(|graphic| !attr(graphic, "href").is_empty());
+        let source = |parent: &'a Element, tag: &str| {
+            let mut graphics = parent.children_local(tag);
+            graphics.find(|graphic| !attr(graphic, "href").is_empty())
+        };
+        let graphic = source(el, "inline-graphic").or_else(|| {
+            let alternatives = el.child_local("alternatives")?;
+            source(alternatives, "inline-graphic").or_else(|| source(alternatives, "graphic"))
+        });
         let Some(graphic) = graphic else {
             return Ok(None);
         };
         let mut image = self.image(graphic, depth)?;
-        if let Some(Inline::Image(image)) = &mut image
+        if let Inline::Image(image) = &mut image
             && image.1.is_empty()
             && let Some(alt) = el.child_local("alt-text")
         {
             image.1 = self.inlines(&alt.children, depth)?;
         }
-        Ok(image)
+        Ok(Some(image))
+    }
+
+    /// Pandoc keeps an empty formula of the MathML namespace, and it reads no
+    /// other `math` element (I-XML-03).
+    pub(super) fn mathml(&self, math: &Element) -> Option<String> {
+        let in_mathml = math.name.ns.as_deref() == Some("http://www.w3.org/1998/Math/MathML");
+        match mathml_to_tex(math, self.depth) {
+            None if in_mathml && self.dialect.jats() => Some(String::new()),
+            tex => tex.filter(|tex| in_mathml || !tex.is_empty()),
+        }
     }
 
     pub(super) fn math(&self, el: &Element) -> Option<Inline> {
@@ -277,9 +295,7 @@ impl<'a> Read<'a, '_> {
             formula.child_local("math")
         };
         let kind =
-            if weavon_ast::is_name!(name(el), "disp-formula" | "informalequation" | "equation")
-                || math.is_some_and(|math| attr(math, "display") == "block")
-            {
+            if weavon_ast::is_name!(name(el), "disp-formula" | "informalequation" | "equation") {
                 MathType::DisplayMath
             } else {
                 MathType::InlineMath
@@ -297,7 +313,7 @@ impl<'a> Read<'a, '_> {
                 .trim()
                 .into()
         } else {
-            mathml_to_tex(math?, self.depth)?
+            self.mathml(math?)?
         };
         Some(Inline::Math(kind, value.into()))
     }
@@ -305,11 +321,8 @@ impl<'a> Read<'a, '_> {
     fn link(&mut self, el: &'a Element, depth: usize) -> Result<Inline> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
-        let mut label = if docbook || self.dialect.jats() {
-            self.inline_content(&el.children, depth)?
-        } else {
-            self.inlines(&el.children, depth)?
-        };
+        self.in_link = true;
+        let mut label = self.inline_content(&el.children, depth)?;
         const XLINK: &str = "http://www.w3.org/1999/xlink";
         let destination = match tag {
             "link" if docbook => Some((el.attr_local("href"), attr(el, "linkend"), "")),
@@ -325,7 +338,11 @@ impl<'a> Read<'a, '_> {
             if label.is_empty() {
                 label.push(Inline::Str(target.clone().into()));
             }
-            return Ok(Inline::link(id(el), label, Target::new(target, title)));
+            let mut attributes = self.with_role(id(el), el);
+            if docbook {
+                add_classes(&mut attributes, attr(el, "role"));
+            }
+            return Ok(Inline::link(attributes, label, Target::new(target, title)));
         }
 
         let href = el
@@ -352,10 +369,18 @@ impl<'a> Read<'a, '_> {
             }
         };
         Ok(Inline::link(
-            id(el),
+            self.with_role(id(el), el),
             label,
             Target::new(target, attr(el, "title")),
         ))
+    }
+
+    fn with_role(&self, mut attributes: Attr, el: &Element) -> Attr {
+        let role = attr(el, "role");
+        if self.dialect.docbook() && !role.is_empty() {
+            set(&mut attributes, "role", role);
+        }
+        attributes
     }
 
     fn xref(&mut self, el: &'a Element, depth: usize) -> Result<Inline> {
@@ -365,13 +390,13 @@ impl<'a> Read<'a, '_> {
             .unwrap_or_default();
         if self.dialect.docbook() {
             return Ok(Inline::link(
-                Attr::default(),
+                self.with_role(Attr::default(), el),
                 self.docbook_label(el, key)?,
                 Target::new(weavon_data::concat2("#", key), ""),
             ));
         }
         let typ = attr(el, "ref-type");
-        let mut label = self.inlines(&el.children, depth)?;
+        let mut label = self.inline_content(&el.children, depth)?;
         if typ == "bibr" {
             let citations = key
                 .split_whitespace()
@@ -391,15 +416,12 @@ impl<'a> Read<'a, '_> {
         {
             return Ok(note);
         }
-        if label.is_empty() && self.id_element(key).is_none() {
-            label.push(Inline::Str(weavon_core::shared::text_from("???")));
+        if label.is_empty() && find_named(&mut self.ids, key).is_none() {
+            label.push(str("???"));
         }
         let mut attributes = id(el);
         if !typ.is_empty() {
-            attributes.attributes.push((
-                weavon_core::shared::text_from("ref-type"),
-                weavon_core::shared::text_from(typ),
-            ));
+            set(&mut attributes, "ref-type", typ);
         }
         Ok(Inline::link(
             attributes,
@@ -409,64 +431,21 @@ impl<'a> Read<'a, '_> {
     }
 
     fn docbook_label(&mut self, el: &'a Element, key: &'a str) -> Result<Vec<Inline>> {
-        let label_key = el.attr_local("endterm").unwrap_or(key);
-        let explicit = el.attr_local("endterm").is_some();
-        let idx = if let Some(idx) = self
-            .reference_labels
-            .iter()
-            .position(|&(k, _)| k == (label_key, explicit))
-        {
-            idx
-        } else {
-            let computed = if let Some(target) = self.id_element(label_key) {
-                if explicit {
-                    target.all_text().into_string()
-                } else if let Some(label) = target.attr_local("xreflabel") {
-                    label.into()
-                } else {
-                    let tag = name(target);
-                    weavon_ast::match_name! { tag,
-                        "book" | "chapter" | "part" | "figure" | "table" | "section" | "sect1"
-                        | "sect2" | "sect3" | "sect4" | "sect5" => target
-                            .child_local("title")
-                            .or_else(|| target.child_local("info")?.child_local("title"))
-                            .map_or_else(
-                                || weavon_core::shared::text_from("???"),
-                                Element::all_text,
-                            )
-                            .into_string(),
-                        "cmdsynopsis" => target
-                            .child_local("command")
-                            .map_or_else(
-                                || weavon_core::shared::text_from("???"),
-                                Element::all_text,
-                            )
-                            .into_string(),
-                        "funcsynopsis" => descendant(target, "function")
-                            .map_or_else(
-                                || weavon_core::shared::text_from("???"),
-                                Element::all_text,
-                            )
-                            .into_string(),
-                        _ => weavon_data::concat2(tag, "_title"),
-                    }
-                }
-            } else {
-                "???".into()
-            };
-            self.reference_labels
-                .push(((label_key, explicit), computed));
-            self.reference_labels.len() - 1
+        let endterm = el.attr_local("endterm");
+        let label = match find_named(&mut self.ids, endterm.unwrap_or(key)) {
+            Some(named) if endterm.is_some() => named
+                .text
+                .get_or_insert_with(|| named.el.all_text().into_string()),
+            Some(named) => named.title.get_or_insert_with(|| docbook_title(named.el)),
+            None => "???",
         };
-        let label = self.reference_labels.at(idx).1.as_str();
         consume_expansion(&mut self.expansions_left, label.len())?;
         Ok(words(label))
     }
 
     fn note(&mut self, key: &'a str, depth: usize) -> Result<Option<Inline>> {
-        let Some(el) = self
-            .id_element(key)
-            .filter(|el| matches!(name(el), "fn" | "section"))
+        let Some(named) = find_named(&mut self.ids, key)
+            .filter(|named| matches!(name(named.el), "fn" | "section"))
         else {
             return Ok(None);
         };
@@ -474,20 +453,17 @@ impl<'a> Read<'a, '_> {
             return Ok(None);
         }
         self.active.push(key);
-        let cost = if let Some(&(_, cost)) = self.note_costs.iter().find(|&&(k, _)| k == key) {
-            cost
-        } else {
-            let cost = subtree_cost(&el.children);
-            self.note_costs.push((key, cost));
-            cost
-        };
+        let el = named.el;
+        let cost = *(named.note_cost).get_or_insert_with(|| subtree_cost(&el.children));
         consume_expansion(&mut self.expansions_left, cost)?;
+        let trace = self.trace.take();
         let result = self.blocks_skipping(&el.children, 1, depth, &["label", "title"]);
+        self.trace = trace;
         self.active.pop();
         Ok(Some(Inline::Note(result?)))
     }
 
-    pub(super) fn image(&mut self, el: &'a Element, depth: usize) -> Result<Option<Inline>> {
+    pub(super) fn image(&mut self, el: &'a Element, depth: usize) -> Result<Inline> {
         let docbook = self.dialect.docbook();
         let graphic = if docbook && name(el) != "imagedata" {
             descendant(el, "imagedata").unwrap_or(el)
@@ -516,39 +492,24 @@ impl<'a> Read<'a, '_> {
         };
         let mut attributes = id(graphic);
         if self.dialect.jats() {
-            attributes.classes.extend(
-                attr(graphic, "role")
-                    .split_whitespace()
-                    .map(weavon_ast::Text::new),
-            );
+            add_classes(&mut attributes, attr(graphic, "role"));
         }
-        for (field, key) in [
-            ("width", "width"),
-            (if docbook { "depth" } else { "height" }, "height"),
-        ] {
+        let height = if docbook { "depth" } else { "height" };
+        for (field, key) in [("width", "width"), (height, "height")] {
             if let Some(value) = graphic.attr_local(field) {
-                attributes.attributes.push((
-                    weavon_core::shared::text_from(key),
-                    weavon_core::shared::text_from(value),
-                ));
+                set(&mut attributes, key, value);
             }
         }
-        let title = if docbook {
-            el.child_local("imageobject")
-                .and_then(|image| image.child_local("objectinfo"))
-                .and_then(|info| info.child_local("title"))
-                .map_or_else(
-                    || weavon_core::shared::text_from(attr(graphic, "title")),
-                    Element::all_text,
-                )
-        } else {
-            weavon_core::shared::text_from(attr(graphic, "title"))
-        };
-        Ok(Some(Inline::image(
-            attributes,
-            alt,
-            Target::new(url, title),
-        )))
+        let title = el
+            .child_local("imageobject")
+            .filter(|_| docbook)
+            .and_then(|image| image.child_local("objectinfo"))
+            .and_then(|info| info.child_local("title"))
+            .map_or_else(
+                || weavon_core::shared::text_from(attr(graphic, "title")),
+                Element::all_text,
+            );
+        Ok(Inline::image(attributes, alt, Target::new(url, title)))
     }
 }
 
@@ -568,19 +529,54 @@ fn inline_wrapper(el: &Element) -> Option<fn(Vec<Inline>) -> Inline> {
     }
 }
 
+fn docbook_title(target: &Element) -> String {
+    if let Some(label) = target.attr_local("xreflabel") {
+        return label.into();
+    }
+    let tag = name(target);
+    let title = weavon_ast::match_name! { tag,
+        "book" | "chapter" | "part" | "figure" | "table" | "section" | "sect1"
+        | "sect2" | "sect3" | "sect4" | "sect5" => target
+            .child_local("title")
+            .or_else(|| target.child_local("info")?.child_local("title")),
+        "cmdsynopsis" => target.child_local("command"),
+        "funcsynopsis" => descendant(target, "function"),
+        _ => return weavon_data::concat2(tag, "_title"),
+    };
+    title.map_or_else(|| "???".into(), |title| title.all_text().into_string())
+}
+
 fn docbook_literal(el: &Element) -> String {
     let text = el.all_text();
     if !text.contains(['\r', '\n']) {
         return text.into_string();
     }
-    text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(line.trim());
+    }
+    out
+}
+
+pub(super) fn is_math(el: &Element) -> bool {
+    name(el) == "tex-math" || name(el) == "math" && el.elements().next().is_some()
+}
+
+/// A display formula stays in the paragraph when math is its only element
+/// (oracle).
+fn is_lone_math(formula: &Element) -> bool {
+    let mut children = formula.elements();
+    let (Some(only), None) = (children.next(), children.next()) else {
+        return false;
+    };
+    is_math(only) || name(only) == "alternatives" && only.elements().any(is_math)
 }
 
 pub(super) fn jats_nested_block(el: &Element) -> bool {
-    (name(el) == "disp-formula"
-        && el
-            .elements()
-            .any(|child| matches!(name(child), "abstract" | "graphic")))
+    (name(el) == "disp-formula" && !is_lone_math(el))
         || weavon_ast::is_name!(
             name(el),
             "p" | "disp-quote" | "list" | "def-list" | "table-wrap" | "fig" | "preformat" | "code"

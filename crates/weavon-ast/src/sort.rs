@@ -66,12 +66,19 @@ struct Slice<'a, T, F> {
 
 impl<T, F: FnMut(&T, &T) -> Ordering> Items for Slice<'_, T, F> {
     fn compare(&mut self, a: usize, b: usize) -> Ordering {
-        (self.compare)(self.values.at(a), self.values.at(b))
+        let (a, b) = pair(self.values, a, b);
+        (self.compare)(a, b)
     }
 
     fn swap(&mut self, a: usize, b: usize) {
         self.values.swap(a, b);
     }
+}
+
+/// Item types of one size share one copy of this function.
+#[inline(never)]
+fn pair<T>(values: &[T], a: usize, b: usize) -> (&T, &T) {
+    (values.at(a), values.at(b))
 }
 
 #[inline(never)]
@@ -111,8 +118,10 @@ fn merge_sort(order: &mut [usize], left: &mut Vec<usize>, items: &mut dyn Items)
     let mut right = mid;
     let mut dest = 0;
     for &index in left.iter() {
-        while right < order.len() && items.compare(order.copy_at(right), index) == Ordering::Less {
-            *order.at_mut(dest) = order.copy_at(right);
+        while let Some(&next) = order.get(right)
+            && items.compare(next, index) == Ordering::Less
+        {
+            *order.at_mut(dest) = next;
             dest += 1;
             right += 1;
         }

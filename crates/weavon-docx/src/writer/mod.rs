@@ -20,12 +20,6 @@ pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
     weavon_core::Error::Parse(msg.into_text())
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::Parse(args.to_string().into_text())
-}
-
 #[cfg(test)]
 mod default_styles_tests;
 #[cfg(test)]
@@ -39,13 +33,12 @@ mod tests;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 use std::sync::Arc;
 
 use crate::Result;
 use weavon_archive::media::sha1_hex;
 use weavon_archive::opc::Relationship;
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
 use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
     BinaryWriter, BlockHash, Context, Extension, OfficeFamily, OfficeShadow, WriterOptions,
@@ -53,7 +46,7 @@ use weavon_core::{
 };
 use weavon_highlight::Registry;
 
-use self::xml::{Budget, Xml};
+use self::xml::{Arg, Budget, Xml};
 
 pub(crate) const CORE_PROPERTY_SEPARATORS: &[(&str, &str)] = &[
     ("title", ""),
@@ -81,9 +74,8 @@ impl BinaryWriter for DocxWriter {
         let native = context.compat_mode().is_native();
         let replay = if native {
             context
-                .office_shadow
-                .as_ref()
-                .filter(|shadow| shadow.family == OfficeFamily::Docx)
+                .office_shadow()
+                .filter(|shadow| shadow.family() == OfficeFamily::Docx)
                 .map(|shadow| Replay {
                     shadow: shadow.clone(),
                     used: Vec::new(),
@@ -103,14 +95,14 @@ impl BinaryWriter for DocxWriter {
             && !metadata::meta_truthy(&doc.meta, "lot")
             && replay
                 .shadow
-                .blocks
-                .contains_key(&crate::shadow::document_hash(doc))
+                .block_occurrences(&crate::shadow::document_hash(doc))
+                .is_some()
         {
             let stamp = archive_timestamp(context);
             return package::write_source(&replay.shadow, context, stamp).map_err(Into::into);
         }
         let reference = match &replay {
-            Some(replay) => package::Reference::from_shadow(&replay.shadow.package, context)?,
+            Some(replay) => package::Reference::from_shadow(replay.shadow.package(), context)?,
             None => package::Reference::load(options, context)?,
         };
         let clock = archive_timestamp(context);
@@ -139,7 +131,7 @@ impl BinaryWriter for DocxWriter {
         let citation_items = if live_citations {
             crate::csl::sources(&doc.meta, context)
         } else {
-            HashMap::new()
+            crate::csl::Sources::default()
         };
         let lang = match options.variables.0.get("lang") {
             Some(weavon_templates::Val::Simple(value)) => Some(value.render(None)),
@@ -170,6 +162,7 @@ impl BinaryWriter for DocxWriter {
             relations,
             next_id,
             links: HashMap::new(),
+            link_ids: Vec::new(),
             part_links,
             link_part: LinkPart::Document,
             has_comment_links: false,
@@ -178,8 +171,9 @@ impl BinaryWriter for DocxWriter {
             used_comment_ids: Vec::new(),
             media: Vec::new(),
             media_index: HashMap::new(),
-            fetched: HashMap::new(),
-            svg_copies: HashMap::new(),
+            fetched_index: HashMap::new(),
+            fetched: Vec::new(),
+            svg_copies: Vec::new(),
             inherited_parts: reference.part_names(),
             source_bookmarks: reference.source_bookmarks(),
             source_comments: reference.source_comments(),
@@ -203,7 +197,7 @@ impl BinaryWriter for DocxWriter {
             } else {
                 Vec::new()
             },
-            caption_bookmarks: HashMap::new(),
+            caption_bookmarks: Vec::new(),
             used_bookmarks: HashSet::new(),
             ref_targets: HashSet::new(),
         };
@@ -214,6 +208,26 @@ impl BinaryWriter for DocxWriter {
             renderer.prepare_media(doc);
         }
         let document = renderer.document(doc, &reference.section)?;
+        if !renderer.comment_ids.is_empty() {
+            let mut unclosed: Vec<&str> = renderer
+                .comment_ids
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect();
+            unclosed.sort_cold();
+            for key in unclosed {
+                renderer
+                    .context
+                    .report(weavon_core::LogMessage::MakePdfWarning(
+                        weavon_ast::join_text!(
+                            "comment-start with id '",
+                            key,
+                            "' has no corresponding comment-end."
+                        )
+                        .into_text(),
+                    ));
+            }
+        }
         renderer
             .finish(reference, document, &doc.meta, clock)
             .map_err(Into::into)
@@ -229,7 +243,8 @@ enum LinkPart {
 
 struct PartLinks {
     next_id: u64,
-    ids: HashMap<String, u64>,
+    ids: HashMap<String, usize>,
+    id_vals: Vec<u64>,
     relations: Vec<Relationship>,
 }
 
@@ -238,6 +253,7 @@ impl PartLinks {
         Self {
             next_id,
             ids: HashMap::new(),
+            id_vals: Vec::new(),
             relations: Vec::new(),
         }
     }
@@ -254,7 +270,8 @@ struct Renderer<'a> {
     comments: Xml,
     relations: Vec<Relationship>,
     next_id: u64,
-    links: HashMap<String, u64>,
+    links: HashMap<String, usize>,
+    link_ids: Vec<u64>,
     part_links: Option<[PartLinks; 2]>,
     link_part: LinkPart,
     has_comment_links: bool,
@@ -265,9 +282,10 @@ struct Renderer<'a> {
     /// The index in `media` of the first item with each key.
     media_index: HashMap<String, usize>,
     /// The images that compat mode fetched before it rendered.
-    fetched: HashMap<String, media::Fetched>,
+    fetched_index: HashMap<String, usize>,
+    fetched: Vec<media::Fetched>,
     /// The PNG copy of each SVG image that compat mode converted.
-    svg_copies: HashMap<String, Option<Vec<u8>>>,
+    svg_copies: Vec<(String, Option<Vec<u8>>)>,
     inherited_parts: HashSet<String>,
     source_bookmarks: HashSet<String>,
     source_comments: Vec<(u64, String)>,
@@ -291,7 +309,7 @@ struct Renderer<'a> {
     live_citations: bool,
     /// The CSL JSON and the Zotero URIs of each reference in the metadata,
     /// by `id`, for live citation fields.
-    citation_items: HashMap<String, crate::csl::Source>,
+    citation_items: crate::csl::Sources,
     /// The number of live citation fields so far.
     citation_count: usize,
     /// With live fields: the identifiers that an internal link can refer to
@@ -300,7 +318,7 @@ struct Renderer<'a> {
     /// Native mode: the name of the bookmark around the caption label of
     /// each figure or table, by identifier. A `REF` field to the figure or
     /// table uses this bookmark.
-    caption_bookmarks: HashMap<String, String>,
+    caption_bookmarks: Vec<(String, String)>,
     /// Native mode: the bookmark names of the identifiers of the document
     /// and of the caption labels, so that a new name is not one of them.
     used_bookmarks: HashSet<String>,
@@ -381,8 +399,8 @@ fn cross_refs(blocks: &[Block], options: &WriterOptions) -> Vec<(String, CrossRe
                                 .get(index)
                                 .copied()
                                 .unwrap_or_default();
-                            let _ = write!(number, "{}", value.saturating_add(offset));
-                            let _ = write!(raw, "{value}");
+                            weavon_data::push_i64(&mut number, value.saturating_add(offset));
+                            weavon_data::push_i64(&mut raw, *value);
                         }
                         let raw_number = (raw != number).then_some(raw);
                         (Some(number), raw_number)
@@ -463,8 +481,8 @@ impl Renderer<'_> {
             .as_mut()
             .and_then(|parts| parts.get_mut(self.link_part as usize))
         {
-            if let Some(&id) = links.ids.get(target) {
-                return Ok(id);
+            if let Some(&idx) = links.ids.get(target) {
+                return Ok(links.id_vals[idx]);
             }
             if links.relations.len() >= self.context.limits.max_archive_entries {
                 return Err(parse_err("DOCX relationship limit exceeded.").into());
@@ -477,19 +495,23 @@ impl Renderer<'_> {
             links
                 .relations
                 .push(package::relationship(id, "hyperlink", target, true));
-            links.ids.insert(target.to_owned(), id);
+            let idx = links.id_vals.len();
+            links.id_vals.push(id);
+            links.ids.insert(target.to_owned(), idx);
             return Ok(id);
         }
 
         if matches!(self.link_part, LinkPart::Comments) {
             self.has_comment_links = true;
         }
-        if let Some(&id) = self.links.get(target) {
-            return Ok(id);
+        if let Some(&idx) = self.links.get(target) {
+            return Ok(self.link_ids[idx]);
         }
         let id = self.id();
         self.relation(id, "hyperlink", target, true)?;
-        self.links.insert(target.to_owned(), id);
+        let idx = self.link_ids.len();
+        self.link_ids.push(id);
+        self.links.insert(target.to_owned(), idx);
         Ok(id)
     }
 
@@ -569,7 +591,9 @@ impl Renderer<'_> {
                 Some(anchor) => anchor,
                 None => self.unique_bookmark(&weavon_ast::join_text!("ref_", id)),
             };
-            self.caption_bookmarks.entry(id).or_insert(name);
+            if !self.caption_bookmarks.iter().any(|(k, _)| k == &id) {
+                self.caption_bookmarks.push((id, name));
+            }
         }
         self.ref_targets = plan.ref_targets;
     }
@@ -591,9 +615,10 @@ impl Renderer<'_> {
             return None;
         }
         let id = self.word_id();
-        let _ = write!(out, "<w:bookmarkStart w:id=\"{id}\" w:name=\"");
-        out.escaped(&self.bookmark_target(name));
-        out.raw("\" />");
+        out.fill(
+            "<w:bookmarkStart w:id=\"\0\" w:name=\"\0\" />",
+            &[Arg::U64(id), Arg::Esc(&self.bookmark_target(name))],
+        );
         Some(id)
     }
 }
@@ -649,7 +674,7 @@ impl IdAllocator {
                     .find(|&&((k, old), _)| k == kind && old == id)
             }) {
                 updated.push_str(xml.at(end..value.start));
-                let _ = write!(updated, "{new}");
+                weavon_data::push_u64(&mut updated, *new);
                 end = value.end;
             }
         });
@@ -670,7 +695,7 @@ struct Replay {
 impl Replay {
     fn block(&mut self, block: &Block) -> Option<Arc<str>> {
         let hash = hash_block(block);
-        let originals = self.shadow.blocks.get(&hash)?;
+        let originals = self.shadow.block_occurrences(&hash)?;
         let index = if let Some((_, count)) = self.used.iter_mut().find(|(h, _)| *h == hash) {
             let i = *count;
             *count += 1;

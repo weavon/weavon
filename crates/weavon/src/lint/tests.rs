@@ -44,6 +44,27 @@ fn a_clean_document_has_no_diagnostics() {
 }
 
 #[test]
+fn w006_checks_external_images_and_skips_embedded_images() {
+    let mut context = native(&[]);
+    let text = "![Chart](media/plot%201.png#view) ![Photo](media/missing.png)";
+    let doc = read(text, &mut context);
+    context.media.insert(
+        "media/plot 1.png",
+        weavon_core::MediaItem {
+            mime_type: "image/png".into(),
+            contents: vec![1],
+        },
+    );
+    let options = LintOptions {
+        check_local_files: true,
+        ..LintOptions::default()
+    };
+    let diagnostics = lint_document(&doc, Some(text), &options, &mut context);
+    assert_eq!(codes(&diagnostics), ["W006"]);
+    assert!(diagnostics[0].message.contains("media/missing.png"));
+}
+
+#[test]
 fn w001_skipped_heading_level() {
     let text = "# One\n\n### Three\n\n## Two\n\n#### Four\n";
     let (diagnostics, _) = lint(text, &LintOptions::default());
@@ -562,6 +583,20 @@ fn lint_sarif_populates_rule_descriptions_and_known_rules_reject_unknown() {
             "{rule}"
         );
     }
+}
+
+#[test]
+fn lint_sarif_escapes_each_control_and_writes_backspace_and_form_feed_in_hex() {
+    let message = "q\"b\\/\n\r\t\u{8}\u{c}\u{1f}\u{7f}\u{80}\u{9f}\u{a0}é😀\u{2028}";
+    let sarif = render_lint_sarif(
+        &[Diagnostic::warning("W001", message)],
+        &SourceMap::new(),
+        "0",
+    );
+    let expected = r#""message":{"text":"q\"b\\/\n\r\t\u0008\u000c\u001f\u007f\u0080\u009f"#
+        .to_owned()
+        + "\u{a0}é😀\u{2028}\"}";
+    assert!(sarif.contains(&expected), "{sarif}");
 }
 
 #[test]

@@ -1,0 +1,12 @@
+<tmx version="1.1">
+  <header srclang="*all*" datatype="plaintext"/>
+  <body>
+    <tu tuid="yes">
+      <tuv lang="en"><seg>yes</seg></tuv>
+      <tuv lang="de"><seg>ja</seg></tuv>
+      <tuv lang="fr"><seg>oui</seg></tuv>
+      <tuv lang="es"><seg>sí</seg></tuv>
+      <tuv lang="ja"><seg>はい</seg></tuv>
+    </tu>
+  </body>
+</tmx>

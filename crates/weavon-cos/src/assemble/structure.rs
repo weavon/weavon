@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
+use crate::pdfx::shared_packet;
 use crate::rewrite::{Copier, Source};
 
 #[derive(Default)]
@@ -10,12 +10,12 @@ struct Tree {
     document: Option<ObjRef>,
     kids: Vec<Object>,
     parents: Vec<Object>,
-    ids: BTreeMap<Vec<u8>, ObjRef>,
-    roles: BTreeMap<Name, Object>,
-    reserved_roles: BTreeSet<Name>,
-    classes: BTreeMap<Name, Object>,
-    reserved_classes: BTreeSet<Name>,
-    namespaces: BTreeSet<ObjRef>,
+    ids: CosMap<Vec<u8>, ObjRef>,
+    roles: CosMap<Name, Object>,
+    reserved_roles: CosSet<Name>,
+    classes: CosMap<Name, Object>,
+    reserved_classes: CosSet<Name>,
+    namespaces: CosSet<ObjRef>,
     entries: usize,
 }
 
@@ -64,9 +64,19 @@ fn resolve_with_holder(source: Source<'_, '_>, value: Object) -> Result<(Option<
     }
 }
 
+/// Which source gives the entries of the catalog that a file has one time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lead {
+    First,
+    /// The source with this index, which also gives `/Lang`. It counts as a
+    /// tagged file when it has no `/MarkInfo`.
+    Main(usize),
+}
+
 pub(super) fn assemble<'a, 's>(
     copier: &mut Copier<'a, 's>,
     sources: &[Source<'a, 's>],
+    lead: Lead,
     catalog: &mut Dict,
     limits: &CosLimits,
 ) -> Result<()> {
@@ -75,6 +85,7 @@ pub(super) fn assemble<'a, 's>(
     let mut mark = Dict::new();
     let mut all_marked = true;
     let mut parts = Vec::new();
+    let mut lead_input = None;
     let mut inputs = Vec::with_capacity(sources.len());
     for &source in sources {
         limits.check()?;
@@ -88,22 +99,26 @@ pub(super) fn assemble<'a, 's>(
         };
         inputs.push((source, input, lang));
     }
+    let same_lang =
+        |a: &Option<PdfString>, b: &PdfString| a.as_ref().is_some_and(|a| a.bytes == b.bytes);
+    let at = match lead {
+        Lead::First => 0,
+        Lead::Main(at) => at,
+    };
     let shared = inputs
-        .first()
-        .and_then(|(_, _, lang)| lang.as_ref())
-        .filter(|first| {
-            inputs
-                .iter()
-                .all(|(_, _, lang)| lang.as_ref().is_some_and(|lang| lang.bytes == first.bytes))
-        })
-        .cloned();
+        .get(at)
+        .and_then(|(_, _, lang)| lang.clone())
+        .filter(|shared| {
+            lead != Lead::First || inputs.iter().all(|(_, _, lang)| same_lang(lang, shared))
+        });
     if let Some(lang) = &shared {
         catalog.insert("Lang", Object::String(lang.clone()));
     }
     for (source, mut input, lang) in inputs {
         limits.check()?;
-        let mut marked = false;
-        if let Some(value) = input.remove(b"MarkInfo") {
+        let mark_info = input.remove(b"MarkInfo");
+        let mut marked = mark_info.is_none() && lead == Lead::Main(source.index);
+        if let Some(value) = mark_info {
             let Object::Dict(info) = resolve(source, value)? else {
                 return Err(invalid());
             };
@@ -139,18 +154,30 @@ pub(super) fn assemble<'a, 's>(
         let Object::Dict(dict) = resolve(source, value)? else {
             return Err(invalid());
         };
-        if source.index == 0 {
-            for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
-                if let Some(value) = input.get(key.as_bytes()) {
-                    catalog.insert(key, copier.remap(source, value)?);
-                }
-            }
+        if source.index == at {
+            lead_input = Some((source, input));
         }
-        let lang = lang.filter(|_| shared.is_none());
+        let lang = lang.filter(|lang| !same_lang(&shared, lang));
         parts.push(tree.part(copier, source, dict, to, lang, limits)?);
     }
     for part in parts {
         tree.append(copier, part, limits)?;
+    }
+    if let Some((source, input)) = lead_input {
+        let others = sources.iter().skip(1).map(|other| other.doc);
+        if lead == Lead::First
+            && let Some(packet) = shared_packet(source.doc, others, all_marked)?
+        {
+            let packet = copier.add_metadata(source, packet.into_bytes())?;
+            catalog.insert("Metadata", packet);
+        }
+        for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
+            if catalog.get(key.as_bytes()).is_none()
+                && let Some(value) = input.get(key.as_bytes())
+            {
+                catalog.insert(key, copier.remap(source, value)?);
+            }
+        }
     }
     if !mark.is_empty() {
         mark.insert("Marked", Object::Bool(all_marked));
@@ -211,8 +238,8 @@ impl Tree {
             to,
             lang,
         } = part;
-        let mut seen = BTreeSet::new();
-        let mut ids = BTreeMap::new();
+        let mut seen = CosSet::new();
+        let mut ids = CosMap::new();
         let mut refs = vec![None; nodes.len()];
         if nodes[0].kids.len() > 1 && self.document.is_none() {
             self.document = Some(copier.reserve()?);
@@ -289,7 +316,13 @@ impl Tree {
                         };
                         let key = copier.parent_key(source, owner, name)?;
                         self.bind(key as usize, mcid, target, limits)?;
-                        kids.push(copier.remap(source, &item)?);
+                        let mut item = copier.remap(source, &item)?;
+                        if mcid.is_some()
+                            && let Some(form) = copier.content_form(source, owner)?
+                        {
+                            item = in_form(item, copier.remap(source, &Object::Ref(owner))?, form);
+                        }
+                        kids.push(item);
                     }
                 }
             }
@@ -300,7 +333,7 @@ impl Tree {
             let mut elem = node.dict;
             elem.remove(b"P");
             if self.document.is_some() && node.parent == 0 && elem.has_name(b"S", b"Document") {
-                elem.insert("S", Object::Name("Part".into()));
+                elem.insert_name("S", "Part");
             }
             if node.parent == 0
                 && elem.get(b"Lang").is_none()
@@ -331,11 +364,11 @@ impl Tree {
 
     fn write(self, copier: &mut Copier<'_, '_>, root: ObjRef, limits: &CosLimits) -> Result<()> {
         let mut dict = Dict::new();
-        dict.insert("Type", Object::Name("StructTreeRoot".into()));
+        dict.insert_name("Type", "StructTreeRoot");
         if let Some(document) = self.document {
             let mut elem = Dict::new();
-            elem.insert("Type", Object::Name("StructElem".into()));
-            elem.insert("S", Object::Name("Document".into()));
+            elem.insert_name("Type", "StructElem");
+            elem.insert_name("S", "Document");
             elem.insert("P", Object::Ref(root));
             elem.insert("K", Object::Array(self.kids));
             copier.put(document, &Object::Dict(elem))?;
@@ -356,7 +389,7 @@ impl Tree {
         dict.insert("ParentTree", Object::Ref(parent_ref));
         if !self.ids.is_empty() {
             let mut names = Vec::new();
-            for (id, target) in self.ids {
+            for (id, target) in self.ids.into_sorted_vec() {
                 limits.check()?;
                 names.extend([Object::String(PdfString::literal(id)), Object::Ref(target)]);
             }
@@ -365,12 +398,20 @@ impl Tree {
             dict.insert("IDTree", Object::Dict(ids));
         }
         if !self.namespaces.is_empty() {
-            let namespaces = self.namespaces.into_iter().map(Object::Ref).collect();
+            let namespaces = self
+                .namespaces
+                .into_sorted_vec()
+                .into_iter()
+                .map(Object::Ref)
+                .collect();
             dict.insert("Namespaces", Object::Array(namespaces));
         }
         for (key, map) in [("RoleMap", self.roles), ("ClassMap", self.classes)] {
             if !map.is_empty() {
-                dict.insert(key, Object::Dict(map.into_iter().collect()));
+                dict.insert(
+                    key,
+                    Object::Dict(map.into_sorted_vec().into_iter().collect()),
+                );
             }
         }
         copier.put(root, &Object::Dict(dict))?;
@@ -382,7 +423,7 @@ impl Tree {
         copier: &mut Copier<'a, 's>,
         source: Source<'a, 's>,
         ns: ObjRef,
-        seen: &mut BTreeSet<ObjRef>,
+        seen: &mut CosSet<ObjRef>,
         limits: &CosLimits,
     ) -> Result<()> {
         let mut stack = vec![ns];
@@ -475,7 +516,7 @@ impl Tree {
             kids: Vec::new(),
             keep: true,
         }];
-        let mut seen = BTreeSet::new();
+        let mut seen = CosSet::new();
         let mut at = 0;
         while at < nodes.len() {
             limits.check()?;
@@ -533,6 +574,9 @@ impl Tree {
                                 Some(Object::Ref(stream))
                                     if source.doc.get_object(*stream)?.as_stream().is_some() =>
                                 {
+                                    if copier.omitted(source, *stream) {
+                                        continue;
+                                    }
                                     *stream
                                 }
                                 Some(_) => return Err(invalid()),
@@ -585,6 +629,23 @@ impl Tree {
     }
 }
 
+/// A reference to marked content in a form XObject names the form in `/Stm`
+/// (ISO 32000-1, 14.7.4).
+fn in_form(item: Object, page: Object, form: ObjRef) -> Object {
+    let mut content = match item {
+        Object::Dict(content) => content,
+        mcid => {
+            let mut content = Dict::new();
+            content.insert_name("Type", "MCR");
+            content.insert("Pg", page);
+            content.insert("MCID", mcid);
+            content
+        }
+    };
+    content.insert("Stm", Object::Ref(form));
+    Object::Dict(content)
+}
+
 fn keep_ancestors(nodes: &mut [Element], limits: &CosLimits) -> Result<()> {
     for i in (1..nodes.len()).rev() {
         limits.check()?;
@@ -605,7 +666,7 @@ fn page_of(dict: &Dict, default: Option<ObjRef>) -> Result<Option<ObjRef>> {
     }
 }
 
-type IdChanges = BTreeMap<Vec<u8>, Option<PdfString>>;
+type IdChanges = CosMap<Vec<u8>, Option<PdfString>>;
 
 fn attributes(
     source: Source<'_, '_>,
@@ -661,7 +722,7 @@ fn reserve(
     source: Source<'_, '_>,
     value: &Object,
     map: &Dict,
-    reserved: &mut BTreeSet<Name>,
+    reserved: &mut CosSet<Name>,
     limits: &CosLimits,
 ) -> Result<()> {
     let value = resolve(source, value.clone())?;
@@ -684,15 +745,15 @@ fn merge_map<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
     dict: Dict,
-    map: &mut BTreeMap<Name, Object>,
-    reserved: &BTreeSet<Name>,
+    map: &mut CosMap<Name, Object>,
+    reserved: &CosSet<Name>,
     ids: Option<&IdChanges>,
     limits: &CosLimits,
-) -> Result<BTreeMap<Name, Name>> {
-    let mut changes = BTreeMap::new();
+) -> Result<CosMap<Name, Name>> {
+    let mut changes = CosMap::new();
     let mut entries = Vec::with_capacity(dict.len());
     let mut stale = Vec::new();
-    let mut shared: BTreeMap<Name, Vec<Name>> = BTreeMap::new();
+    let mut shared: CosMap<Name, Vec<Name>> = CosMap::new();
     for (key, value) in dict.iter() {
         limits.check()?;
         let value = if let Some(changes) = ids.filter(|changes| !changes.is_empty()) {
@@ -703,7 +764,7 @@ fn merge_map<'a, 's>(
         match map.get(key) {
             Some(old) if *old == value => {
                 if let Object::Name(target) = &value {
-                    shared.entry(target.clone()).or_default().push(key.clone());
+                    shared.get_or_default(target.clone()).push(key.clone());
                 }
             }
             None if !reserved.contains(key) => {}
@@ -753,7 +814,7 @@ fn rename(
     source: Source<'_, '_>,
     dict: &mut Dict,
     key: &str,
-    changes: &BTreeMap<Name, Name>,
+    changes: &CosMap<Name, Name>,
 ) -> Result<()> {
     if changes.is_empty() {
         return Ok(());

@@ -5,17 +5,21 @@ use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
+use crate::emoji::{is_sequence_part, sequence_glyphs};
 use crate::face::{Face, GlyphId};
 use crate::facedata::FaceData;
 use crate::fallback::{
-    grapheme_clusters, is_extended_pictographic, is_ignorable_char, is_preserved_variation_or_tag,
+    grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, picture_form,
     resolve_cluster_in_faces,
 };
+use crate::grapheme::is_extended_pictographic;
 use crate::nfc::nfc_clusters;
 use crate::otl;
 use crate::text::{Direction, needs_complex_shaper};
 
-/// An ordered list of fonts. A character uses the first font that has it.
+/// An ordered list of fonts. Lookup prefers the first font matching the
+/// character's or cluster's presentation (picture or text) and falls back to
+/// the first covering font.
 #[derive(Clone, Debug, Default)]
 pub struct FontStack {
     /// The fonts in fallback order.
@@ -33,16 +37,39 @@ impl FontStack {
         self.faces.push(face);
     }
 
-    /// Returns the index of the first font that maps `c`, and its glyph.
+    /// Returns the index of the preferred font that maps `c`, and its glyph.
+    ///
+    /// Prefers the first covering font whose picture or text presentation
+    /// matches [`picture_form`], falling back to the first covering font.
+    /// A font of images also maps characters that are only a part of a
+    /// sequence, for example a digit of a keycap. The function ignores a glyph
+    /// without an image, unless `c` is a space.
     pub fn resolve_char(&self, c: char) -> Option<(usize, GlyphId)> {
-        self.faces
-            .iter()
-            .enumerate()
-            .find_map(|(i, f)| f.face().glyph(c).map(|g| (i, g)))
+        let picture = picture_form(c.encode_utf8(&mut [0; 4]));
+        let mut fallback = None;
+        for (i, f) in self.faces.iter().enumerate() {
+            let face = f.face();
+            let Some(glyph) = face.glyph(c) else {
+                continue;
+            };
+            let visible = !face.is_bitmap_only()
+                || c.is_whitespace()
+                || face.glyph_bitmap(glyph, 0).is_some();
+            if !visible {
+                continue;
+            }
+            if picture.is_none_or(|picture| face.has_pictures() == picture) {
+                return Some((i, glyph));
+            }
+            fallback.get_or_insert((i, glyph));
+        }
+        fallback
     }
 
-    /// Returns the index of the first font that covers every visible
-    /// (non-ignorable) code point of the grapheme cluster `cluster`.
+    /// Returns the index of the preferred font that covers every visible
+    /// (non-ignorable) code point of the grapheme cluster `cluster`, matching
+    /// [`picture_form`] when possible and falling back to the first
+    /// covering font.
     pub fn resolve_cluster(&self, cluster: &str) -> Option<usize> {
         resolve_cluster_in_faces(self.faces.iter(), cluster)
     }
@@ -68,54 +95,67 @@ pub struct ShapedGlyph {
     pub mirrored: bool,
 }
 
+/// One glyph of a [`PlacedRun`], pairing [`ShapedGlyph`] with OpenType `GPOS`
+/// pen offsets in font units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlacedGlyph {
+    /// The shaped glyph metrics and cluster range.
+    pub glyph: ShapedGlyph,
+    /// Horizontal offset from the current pen position, in font units.
+    pub x_offset: i16,
+    /// Vertical offset from the baseline, in font units.
+    pub y_offset: i16,
+}
+
+/// The result of [`shape_placed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlacedRun {
+    /// The direction of the run.
+    pub direction: Direction,
+    /// The glyphs with their offsets in visual order (left to right).
+    pub glyphs: Vec<PlacedGlyph>,
+    /// The characters that no font has, each once. They use `.notdef` of
+    /// the first font.
+    pub missing_chars: Vec<char>,
+    /// The scripts in the run that need a complex shaper, each once.
+    pub complex_scripts: Vec<&'static str>,
+}
+
 /// Returns the Unicode `Bidi_Mirroring_Glyph` for common paired brackets,
 /// parentheses, guillemets, and directional math relations in RTL runs
 /// (UAX #9 rule L4).
 pub fn mirror_bidi_char(c: char) -> Option<char> {
-    Some(match c {
-        '(' => ')',
-        ')' => '(',
-        '[' => ']',
-        ']' => '[',
-        '{' => '}',
-        '}' => '{',
-        '<' => '>',
-        '>' => '<',
-        '\u{00AB}' => '\u{00BB}', // « »
-        '\u{00BB}' => '\u{00AB}',
-        '\u{2039}' => '\u{203A}', // ‹ ›
-        '\u{203A}' => '\u{2039}',
-        '\u{2208}' => '\u{220B}', // ∈ ∋
-        '\u{220B}' => '\u{2208}',
-        '\u{2209}' => '\u{220C}', // ∉ ∌
-        '\u{220C}' => '\u{2209}',
-        '\u{2264}' => '\u{2265}', // ≤ ≥
-        '\u{2265}' => '\u{2264}',
-        '\u{226A}' => '\u{226B}', // ≪ ≫
-        '\u{226B}' => '\u{226A}',
-        '\u{2282}' => '\u{2283}', // ⊂ ⊃
-        '\u{2283}' => '\u{2282}',
-        '\u{2286}' => '\u{2287}', // ⊆ ⊇
-        '\u{2287}' => '\u{2286}',
-        '\u{2308}' => '\u{2309}', // ⌈ ⌉
-        '\u{2309}' => '\u{2308}',
-        '\u{230A}' => '\u{230B}', // ⌊ ⌋
-        '\u{230B}' => '\u{230A}',
-        '\u{27E8}' => '\u{27E9}', // ⟨ ⟩
-        '\u{27E9}' => '\u{27E8}',
-        '\u{27EA}' => '\u{27EB}', // ⟪ ⟫
-        '\u{27EB}' => '\u{27EA}',
-        '\u{FF08}' => '\u{FF09}', // （ ）
-        '\u{FF09}' => '\u{FF08}',
-        '\u{FF1C}' => '\u{FF1E}', // ＜ ＞
-        '\u{FF1E}' => '\u{FF1C}',
-        '\u{FF3B}' => '\u{FF3D}', // ［ ］
-        '\u{FF3D}' => '\u{FF3B}',
-        '\u{FF5B}' => '\u{FF5D}', // ｛ ｝
-        '\u{FF5D}' => '\u{FF5B}',
-        _ => return None,
-    })
+    if matches!(c, '\0'..'(' | '\u{BC}'..'\u{2039}') {
+        return None;
+    }
+    let &[a, b] = MIRRORED.iter().find(|&&[a, b]| c == a || c == b)?;
+    Some(if a == c { b } else { a })
 }
+
+const MIRRORED: [[char; 2]; 20] = [
+    ['(', ')'],
+    ['<', '>'],
+    ['[', ']'],
+    ['{', '}'],
+    ['«', '»'],
+    ['‹', '›'],
+    ['∈', '∋'],
+    ['∉', '∌'],
+    ['≤', '≥'],
+    ['≪', '≫'],
+    ['⊂', '⊃'],
+    ['⊆', '⊇'],
+    ['⌈', '⌉'],
+    ['⌊', '⌋'],
+    ['⟨', '⟩'],
+    ['⟪', '⟫'],
+    ['（', '）'],
+    ['＜', '＞'],
+    ['［', '］'],
+    ['｛', '｝'],
+];
 
 /// The result of [`shape`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,83 +310,59 @@ fn presentation_form(c: char, form: Form) -> Option<char> {
 /// Returns `true` when a non-GSUB face has at least one joined presentation
 /// form (or lam-alef ligature) for `c`.
 fn has_presentation_joining(face: &Face<'_>, c: char) -> bool {
-    if [Form::Fina, Form::Init, Form::Medi].into_iter().any(|f| {
-        presentation_form(c, f)
-            .and_then(|pf| face.glyph(pf))
-            .is_some()
-    }) {
-        return true;
-    }
-    if c == '\u{0644}' {
-        return ['\u{0622}', '\u{0623}', '\u{0625}', '\u{0627}']
-            .into_iter()
-            .any(|alef| {
-                lam_alef(alef, false).and_then(|g| face.glyph(g)).is_some()
-                    || lam_alef(alef, true).and_then(|g| face.glyph(g)).is_some()
-            });
-    }
-    if matches!(c, '\u{0622}' | '\u{0623}' | '\u{0625}' | '\u{0627}') {
-        return lam_alef(c, false).and_then(|g| face.glyph(g)).is_some()
-            || lam_alef(c, true).and_then(|g| face.glyph(g)).is_some();
-    }
-    false
+    let has_glyph = |form: Option<char>| form.and_then(|form| face.glyph(form)).is_some();
+    let mut forms = [Form::Fina, Form::Init, Form::Medi].into_iter();
+    let mut alefs = ALEFS
+        .into_iter()
+        .filter(|&(alef, _)| c == LAM || c == alef)
+        .flat_map(|(alef, _)| [lam_alef(alef, false), lam_alef(alef, true)]);
+    forms.any(|form| has_glyph(presentation_form(c, form))) || alefs.any(has_glyph)
 }
+
+const LAM: char = '\u{0644}';
+
+/// Each alef, and its ligature with a lam that does not join the letter
+/// before.
+const ALEFS: [(char, u32); 4] = [
+    ('\u{0622}', 0xFEF5),
+    ('\u{0623}', 0xFEF7),
+    ('\u{0625}', 0xFEF9),
+    ('\u{0627}', 0xFEFB),
+];
 
 /// Returns the lam-alef ligature of the presentation forms for `alef`.
 /// `joined` is true when the lam joins the previous letter.
 fn lam_alef(alef: char, joined: bool) -> Option<char> {
-    let base = match alef {
-        '\u{0622}' => 0xFEF5,
-        '\u{0623}' => 0xFEF7,
-        '\u{0625}' => 0xFEF9,
-        '\u{0627}' => 0xFEFB,
-        _ => return None,
-    };
-    char::from_u32(base + u32::from(joined))
+    let (_, ligature) = ALEFS.into_iter().find(|&(known, _)| known == alef)?;
+    char::from_u32(ligature + u32::from(joined))
 }
 
 /// Computes the positional form of each character from its effective joining
 /// type (logical order).
 fn arabic_forms_from_types(types: &[Joining]) -> Vec<Option<Form>> {
-    let n = types.len();
-    let mut prev = vec![None; n];
-    let mut last = None;
-    for (i, &t) in types.iter().enumerate() {
-        if let Some(slot) = prev.get_mut(i) {
-            *slot = last;
+    let mut joins = vec![(false, false); types.len()];
+    let mut last: Option<(usize, Joining)> = None;
+    for (i, &joining) in types.iter().enumerate() {
+        if joining == Joining::T {
+            continue;
         }
-        if t != Joining::T {
-            last = Some(t);
+        if let Some((last, Joining::D | Joining::C)) = last
+            && matches!(joining, Joining::R | Joining::D | Joining::C)
+        {
+            joins.at_mut(last).1 = true;
+            joins.at_mut(i).0 = true;
         }
+        last = Some((i, joining));
     }
-    let mut next = vec![None; n];
-    last = None;
-    for (i, &t) in types.iter().enumerate().rev() {
-        if let Some(slot) = next.get_mut(i) {
-            *slot = last;
-        }
-        if t != Joining::T {
-            last = Some(t);
-        }
-    }
-    types
-        .iter()
-        .zip(prev.iter().zip(&next))
-        .map(|(&t, (&p, &nx))| {
-            if !matches!(t, Joining::R | Joining::D) {
-                return None;
-            }
-            let join_prev = matches!(p, Some(Joining::D | Joining::C));
-            let join_next =
-                t == Joining::D && matches!(nx, Some(Joining::R | Joining::D | Joining::C));
-            Some(match (join_prev, join_next) {
-                (true, true) => Form::Medi,
-                (true, false) => Form::Fina,
-                (false, true) => Form::Init,
-                (false, false) => Form::Isol,
-            })
-        })
-        .collect()
+    let letter = |&joining: &Joining| matches!(joining, Joining::R | Joining::D);
+    let forms = joins.into_iter().map(|joins| match joins {
+        (true, true) => Form::Medi,
+        (true, false) => Form::Fina,
+        (false, true) => Form::Init,
+        (false, false) => Form::Isol,
+    });
+    let forms = types.iter().zip(forms);
+    forms.map(|(t, form)| letter(t).then_some(form)).collect()
 }
 
 /// A glyph during shaping, in logical order.
@@ -357,6 +373,9 @@ struct Item {
     ch: char,
     form: Option<Form>,
     ligature_group: usize,
+    x_offset: i16,
+    y_offset: i16,
+    zero_advance: bool,
     mirrored: bool,
 }
 
@@ -374,45 +393,40 @@ fn kern_with(face: &Face<'_>, lookups: &[u16], a: GlyphId, b: GlyphId) -> i16 {
 
 /// The Arabic `GSUB` lookups of one face.
 struct ArabicLookups {
-    isol: Vec<u16>,
-    fina: Vec<u16>,
-    init: Vec<u16>,
-    medi: Vec<u16>,
-    rlig: Vec<u16>,
-    liga: Vec<u16>,
+    forms: [Vec<u16>; 4],
+    ligatures: [Vec<u16>; 2],
+    has_joined_forms: bool,
 }
 
 impl ArabicLookups {
-    fn new(face: &Face<'_>) -> Self {
+    fn new(face: &Face<'_>) -> Option<Self> {
         let gsub = face.opt_table(face.idx.gsub);
-        let lookups = |feature: &[u8; 4]| otl::feature_lookups(gsub, *feature);
-        ArabicLookups {
-            isol: lookups(b"isol"),
-            fina: lookups(b"fina"),
-            init: lookups(b"init"),
-            medi: lookups(b"medi"),
-            rlig: lookups(b"rlig"),
-            liga: lookups(b"liga"),
-        }
-    }
-
-    fn uses_gsub(&self) -> bool {
-        !(self.init.is_empty() && self.medi.is_empty() && self.fina.is_empty())
+        let filter = otl::script_feature_filter(gsub, *b"arab");
+        let lookups = |feature: &[u8; 4]| otl::feature_lookups_in(gsub, *feature, &filter);
+        let forms = [b"isol", b"fina", b"init", b"medi"].map(lookups);
+        let ligatures = [b"rlig", b"liga"].map(lookups);
+        let [_, joined @ ..] = &forms;
+        let has_joined_forms = joined.iter().any(|lookups| !lookups.is_empty());
+        forms
+            .iter()
+            .chain(&ligatures)
+            .any(|lookups| !lookups.is_empty())
+            .then_some(Self {
+                forms,
+                ligatures,
+                has_joined_forms,
+            })
     }
 
     fn form(&self, form: Form) -> &[u16] {
-        match form {
-            Form::Isol => &self.isol,
-            Form::Fina => &self.fina,
-            Form::Init => &self.init,
-            Form::Medi => &self.medi,
-        }
+        self.forms.at(form as usize)
     }
 }
 
+const LIGATURE_WINDOW: usize = 8;
+
 /// Returns the ligature that starts at the first item of `window`, and the
-/// number of items that it replaces. `gsub` is `None` for a face that uses
-/// the presentation forms.
+/// number of items that it replaces.
 fn ligature_at(
     face: &Face<'_>,
     gsub: Option<&ArabicLookups>,
@@ -422,29 +436,36 @@ fn ligature_at(
     let first = window.first()?;
     let end = window.partition_point(|item| item.ligature_group == first.ligature_group);
     let window = &window[..end];
-    match gsub {
-        Some(lookups) => {
-            let seq: Vec<u16> = window
-                .iter()
-                .take_while(|x| x.face == first.face && x.form.is_some())
-                .map(|x| x.glyph.0)
-                .collect();
-            let table = face.opt_table(face.idx.gsub);
-            otl::ligature_subst(table, &lookups.rlig, &seq)
-                .or_else(|| otl::ligature_subst(table, &lookups.liga, &seq))
-                .map(|(g, n)| (GlyphId(g), n))
+    if let Some(lookups) = gsub {
+        let joined = window
+            .iter()
+            .take_while(|x| x.face == first.face && x.form.is_some());
+        let mut seq = [0; LIGATURE_WINDOW];
+        let mut len = 0;
+        for (glyph, item) in seq.iter_mut().zip(joined) {
+            *glyph = item.glyph.0;
+            len += 1;
         }
-        None => {
-            let next = window.get(1).filter(|next| next.face == first.face)?;
-            if first.ch != '\u{0644}' {
-                return None;
-            }
-            let joined = matches!(form, Form::Fina | Form::Medi);
-            lam_alef(next.ch, joined)
-                .and_then(|lig| face.glyph(lig))
-                .map(|g| (g, 2))
+        let table = face.opt_table(face.idx.gsub);
+        if let Some((g, n)) = lookups
+            .ligatures
+            .iter()
+            .find_map(|lookups| otl::ligature_subst(table, lookups, &seq[..len]))
+        {
+            return Some((GlyphId(g), n));
+        }
+        if lookups.has_joined_forms {
+            return None;
         }
     }
+    let next = window.get(1).filter(|next| next.face == first.face)?;
+    if first.ch != LAM {
+        return None;
+    }
+    let joined = matches!(form, Form::Fina | Form::Medi);
+    lam_alef(next.ch, joined)
+        .and_then(|lig| face.glyph(lig))
+        .map(|g| (g, 2))
 }
 
 /// Shapes one run of text with one direction.
@@ -453,11 +474,25 @@ fn ligature_at(
 /// each cluster atomically against `stack` so base letters with combining
 /// marks, emoji modifier/ZWJ sequences, and variation sequences stay in one
 /// font. It then gives Arabic letters their joining forms (`isol`, `init`,
-/// `medi`, `fina` from `GSUB`, or Arabic Presentation Forms-B when the font
-/// has no `GSUB`), makes the `rlig` and `liga` ligatures of Arabic text
-/// (lam-alef), and applies the kerning of each font. `run` is in logical
-/// order; the result is in visual order.
+/// `medi`, `fina` from `GSUB`, or Arabic presentation forms when the font has
+/// no Arabic `init`, `medi`, or `fina` lookups in `GSUB`), applies `rlig` and
+/// `liga` ligatures (or presentation lam-alef ligatures when the font has no
+/// Arabic joining lookups), and applies the kerning of each font. `run` is in
+/// logical order; the result is in visual order.
 pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
+    let placed = shape_placed(run, stack, dir);
+    ShapedRun {
+        direction: placed.direction,
+        glyphs: placed.glyphs.into_iter().map(|g| g.glyph).collect(),
+        missing_chars: placed.missing_chars,
+        complex_scripts: placed.complex_scripts,
+    }
+}
+
+/// Shapes one run of text like [`shape`] and preserves OpenType `GPOS` glyph
+/// offsets (`x_offset`, `y_offset`) for callers that position marks or
+/// composite emoji glyphs directly.
+pub fn shape_placed(run: &str, stack: &FontStack, dir: Direction) -> PlacedRun {
     let chars = nfc_clusters(run);
     let faces: Vec<Face<'_>> = stack.faces.iter().map(|f| f.face()).collect();
     let Itemized {
@@ -468,9 +503,10 @@ pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
         has_joining,
     } = itemize(run, &chars, &faces, stack, dir);
 
-    // The `GSUB` lookups of each face, read once for the run. A font uses
-    // `GSUB` for Arabic only when it has the positional features.
-    let arabic: Vec<ArabicLookups> = if has_joining {
+    // Arabic `GSUB` lookups per face, read once for the run. Faces without
+    // `init`, `medi`, or `fina` keep presentation forms and still run `isol`,
+    // `rlig`, and `liga` lookups when present.
+    let arabic: Vec<Option<ArabicLookups>> = if has_joining {
         faces.iter().map(ArabicLookups::new).collect()
     } else {
         Vec::new()
@@ -481,15 +517,9 @@ pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
     let items = merge_arabic_ligatures(items, &faces, &arabic);
     let mut glyphs = position_glyphs(&items, &faces);
     if dir == Direction::Rtl {
-        glyphs.reverse();
-        // The kerning of a logical pair now sits on its right glyph; move it
-        // to the left glyph of the visual pair.
-        let kerns: Vec<i16> = glyphs.iter().map(|g| g.kern).collect();
-        for (j, g) in glyphs.iter_mut().enumerate() {
-            g.kern = kerns.get(j + 1).copied().unwrap_or(0);
-        }
+        reverse_rtl(&items, &mut glyphs);
     }
-    ShapedRun {
+    PlacedRun {
         direction: dir,
         glyphs,
         missing_chars,
@@ -536,16 +566,53 @@ fn itemize(
         // base letter plus combining mark or an emoji sequence), pick the first
         // face in `stack` that covers every visible code point in the cluster.
         let visible_count = group.iter().filter(|(_, c)| !ignorable(*c)).count();
-        let atomic_face = if visible_count > 1 {
-            faces.iter().position(|face| {
-                group
-                    .iter()
-                    .filter(|(_, c)| !ignorable(*c))
-                    .all(|(_, c)| face.glyph(*c).is_some())
-            })
+        let cluster_text = run.get(cluster_range.clone()).unwrap_or_default();
+        let picture = picture_form(cluster_text);
+        let is_emoji = group.len() > 1
+            && (cluster_has_pictograph || group.iter().any(|(_, c)| is_sequence_part(*c)));
+        let atomic_face = if visible_count > 1 || is_emoji {
+            let covers = |face: &Face<'_>| {
+                let mut visible = group.iter().filter(|(_, c)| !ignorable(*c));
+                visible.all(|(_, c)| face.glyph(*c).is_some())
+            };
+            let preferred = |face: &Face<'_>| {
+                covers(face) && picture.is_none_or(|picture| face.has_pictures() == picture)
+            };
+            faces
+                .iter()
+                .position(preferred)
+                .or_else(|| faces.iter().position(covers))
         } else {
             None
         };
+
+        if is_emoji
+            && let Some(face) = atomic_face
+            && let Some(data) = faces.get(face)
+        {
+            let sequence: Vec<char> = group.iter().map(|(_, c)| *c).collect();
+            if let Some(glyphs) = sequence_glyphs(data, &sequence) {
+                char_to_item.push(Some(items.len()));
+                char_to_item.resize(char_cursor, None);
+                for (k, seq) in glyphs.iter().enumerate() {
+                    let next = glyphs.get(k + 1).and_then(|next| group.get(next.index));
+                    let end = next.map_or(cluster_range.end, |(span, _)| span.start);
+                    items.push(Item {
+                        face,
+                        glyph: seq.glyph,
+                        cluster: group.at(seq.index).0.start..end,
+                        ch: group.at(seq.index).1,
+                        ligature_group,
+                        form: None,
+                        x_offset: seq.x_offset,
+                        y_offset: seq.y_offset,
+                        zero_advance: seq.zero_advance,
+                        mirrored: false,
+                    });
+                }
+                continue;
+            }
+        }
 
         let mut last_item_in_cluster: Option<usize> = None;
         for (span, c) in group {
@@ -584,11 +651,8 @@ fn itemize(
                 None
             };
             let (face, glyph, mirrored) = if let Some(f) = atomic_face {
-                if let Some(g) = faces.get(f).and_then(|face| face.glyph(c)) {
-                    (f, g, false)
-                } else {
-                    (f, GlyphId(0), false)
-                }
+                let glyph = faces.get(f).and_then(|face| face.glyph(c));
+                (f, glyph.unwrap_or_default(), false)
             } else {
                 match mirrored_char.and_then(|m| stack.resolve_char(m)) {
                     Some((f, g)) => (f, g, true),
@@ -615,6 +679,9 @@ fn itemize(
                 ch: c,
                 ligature_group,
                 form: None,
+                x_offset: 0,
+                y_offset: 0,
+                zero_advance: false,
                 mirrored,
             });
             last_item_in_cluster = Some(idx);
@@ -630,16 +697,15 @@ fn itemize(
     }
 }
 
-#[inline]
-fn arabic_gsub(arabic: &[ArabicLookups], face: usize) -> Option<&ArabicLookups> {
-    arabic.get(face).filter(|lookups| lookups.uses_gsub())
+fn arabic_gsub(arabic: &[Option<ArabicLookups>], face: usize) -> Option<&ArabicLookups> {
+    arabic.get(face)?.as_ref()
 }
 
 fn apply_arabic_joining(
     chars: &[(Range<usize>, char)],
     char_to_item: &[Option<usize>],
     faces: &[Face<'_>],
-    arabic: &[ArabicLookups],
+    arabic: &[Option<ArabicLookups>],
     items: &mut [Item],
 ) {
     let types: Vec<Joining> = chars
@@ -680,13 +746,17 @@ fn apply_arabic_joining(
         let (Some(form), Some(face)) = (item.form, faces.get(item.face)) else {
             continue;
         };
-        if let Some(lookups) = arabic_gsub(arabic, item.face) {
+        let lookups = arabic_gsub(arabic, item.face);
+        let use_presentation = !lookups.is_some_and(|l| l.has_joined_forms);
+        if use_presentation
+            && let Some(g) = presentation_form(item.ch, form).and_then(|pf| face.glyph(pf))
+        {
+            item.glyph = g;
+        } else if let Some(lookups) = lookups {
             let gsub = face.opt_table(face.idx.gsub);
             if let Some(g) = otl::single_subst(gsub, lookups.form(form), item.glyph.0) {
                 item.glyph = GlyphId(g);
             }
-        } else if let Some(g) = presentation_form(item.ch, form).and_then(|pf| face.glyph(pf)) {
-            item.glyph = g;
         }
     }
 }
@@ -694,13 +764,13 @@ fn apply_arabic_joining(
 fn merge_arabic_ligatures(
     items: Vec<Item>,
     faces: &[Face<'_>],
-    arabic: &[ArabicLookups],
+    arabic: &[Option<ArabicLookups>],
 ) -> Vec<Item> {
     let mut merged: Vec<Item> = Vec::with_capacity(items.len());
     let mut rest = items.into_iter();
-    let mut window: Vec<Item> = Vec::with_capacity(8);
+    let mut window: Vec<Item> = Vec::with_capacity(LIGATURE_WINDOW);
     loop {
-        while window.len() < 8
+        while window.len() < LIGATURE_WINDOW
             && let Some(next) = rest.next()
         {
             window.push(next);
@@ -729,7 +799,7 @@ fn merge_arabic_ligatures(
     merged
 }
 
-fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<ShapedGlyph> {
+fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<PlacedGlyph> {
     let kern_lookups: Vec<Vec<u16>> = faces
         .iter()
         .map(|f| {
@@ -741,26 +811,86 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<ShapedGlyph> {
             }
         })
         .collect();
-    let mut glyphs: Vec<ShapedGlyph> = Vec::with_capacity(items.len());
+    let mut glyphs: Vec<PlacedGlyph> = Vec::with_capacity(items.len());
     for (k, item) in items.iter().enumerate() {
         let Some(face) = faces.get(item.face) else {
             continue;
         };
-        let kern = match items.get(k + 1) {
-            Some(next) if next.face == item.face => {
-                let lookups = kern_lookups.get(item.face).map_or(&[][..], Vec::as_slice);
-                kern_with(face, lookups, item.glyph, next.glyph)
+        let advance = face.advance(item.glyph);
+        let kern = if item.zero_advance {
+            (-i32::from(advance)).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+        } else {
+            match items.get(k + 1) {
+                Some(next) if next.face == item.face && !next.zero_advance => {
+                    let lookups = kern_lookups.get(item.face).map_or(&[][..], Vec::as_slice);
+                    kern_with(face, lookups, item.glyph, next.glyph)
+                }
+                _ => 0,
             }
-            _ => 0,
         };
-        glyphs.push(ShapedGlyph {
-            face: item.face,
-            glyph: item.glyph,
-            cluster: item.cluster.clone(),
-            advance: face.advance(item.glyph),
-            kern,
-            mirrored: item.mirrored,
+        glyphs.push(PlacedGlyph {
+            glyph: ShapedGlyph {
+                face: item.face,
+                glyph: item.glyph,
+                cluster: item.cluster.clone(),
+                advance,
+                kern,
+                mirrored: item.mirrored,
+            },
+            x_offset: item.x_offset,
+            y_offset: item.y_offset,
         });
     }
     glyphs
+}
+
+fn reverse_rtl(items: &[Item], glyphs: &mut Vec<PlacedGlyph>) {
+    if !items.iter().any(|item| item.zero_advance) || items.len() != glyphs.len() {
+        glyphs.reverse();
+        // The kerning of a logical pair now sits on its right glyph; move it
+        // to the left glyph of the visual pair.
+        let kerns: Vec<i16> = glyphs.iter().map(|g| g.glyph.kern).collect();
+        for (j, g) in glyphs.iter_mut().enumerate() {
+            g.glyph.kern = kerns.get(j + 1).copied().unwrap_or(0);
+        }
+        return;
+    }
+    let mut groups: Vec<Range<usize>> = Vec::new();
+    let mut start = 0;
+    for (idx, item) in items.iter().enumerate().skip(1) {
+        if !item.zero_advance {
+            groups.push(start..idx);
+            start = idx;
+        }
+    }
+    if start < glyphs.len() {
+        groups.push(start..glyphs.len());
+    }
+    let pair_kerns: Vec<i16> = groups
+        .iter()
+        .map(|range| {
+            if range.len() == 1 {
+                glyphs[range.start].glyph.kern
+            } else {
+                0
+            }
+        })
+        .collect();
+    let mut visual = Vec::with_capacity(glyphs.len());
+    for rev_idx in (0..groups.len()).rev() {
+        let range = groups[rev_idx].clone();
+        let next_kern = rev_idx
+            .checked_sub(1)
+            .and_then(|prev| pair_kerns.get(prev).copied())
+            .unwrap_or(0);
+        let single = range.len() == 1;
+        for idx in range {
+            let mut glyph = glyphs[idx].clone();
+            if single {
+                glyph.glyph.kern = next_kern;
+            }
+            visual.push(glyph);
+        }
+    }
+    *glyphs = visual;
 }

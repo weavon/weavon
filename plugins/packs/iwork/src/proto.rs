@@ -7,11 +7,14 @@
 
 use std::rc::Rc;
 
+use weavon_plugin_kit::work::{can_hold, check_fuel, push};
 use weavon_plugin_sdk::Failure;
 
 use crate::store::ObjectId;
 
 const MAX_FIELDS: usize = 1 << 20;
+/// The fields that a reader takes between two questions to the host.
+const FIELDS_PER_QUESTION: usize = 256;
 
 pub(crate) fn varint(bytes: &[u8], pos: &mut usize) -> Result<u64, Failure> {
     let mut value: u64 = 0;
@@ -36,6 +39,12 @@ pub(crate) fn take<'a>(bytes: &'a [u8], pos: &mut usize, len: u64) -> Result<&'a
     let slice = bytes.get(*pos..end).ok_or(Failure::Malformed)?;
     *pos = end;
     Ok(slice)
+}
+
+pub(crate) fn text(bytes: &[u8]) -> Result<&str, Failure> {
+    const UNITS_PER_BYTE: u64 = 35;
+    check_fuel(bytes.len() as u64 * UNITS_PER_BYTE)?;
+    std::str::from_utf8(bytes).map_err(|_| Failure::Malformed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,14 +74,15 @@ impl<'a> Value<'a> {
     /// Appends the integers of a repeated integer field, which the message
     /// writes as one packed run or as one value for each integer.
     pub(crate) fn extend_uints(self, values: &mut Vec<u64>) -> Result<(), Failure> {
-        match self {
-            Value::Bytes(packed) => {
-                let mut pos = 0;
-                while pos < packed.len() {
-                    values.push(varint(packed, &mut pos)?);
-                }
+        let Value::Bytes(packed) = self else {
+            return self.uint().map_or(Ok(()), |value| push(values, value));
+        };
+        let mut pos = 0;
+        while pos < packed.len() {
+            if values.len().is_multiple_of(FIELDS_PER_QUESTION) {
+                check_fuel(0)?;
             }
-            other => values.extend(other.uint()),
+            push(values, varint(packed, &mut pos)?)?;
         }
         Ok(())
     }
@@ -93,6 +103,9 @@ pub(crate) struct Fields<'a> {
 
 impl<'a> Fields<'a> {
     fn field(&mut self, bytes: &'a [u8]) -> Result<(u64, Value<'a>), Failure> {
+        if self.count.is_multiple_of(FIELDS_PER_QUESTION) {
+            check_fuel(0)?;
+        }
         self.count += 1;
         if self.count > MAX_FIELDS {
             return Err(Failure::Limit);
@@ -204,21 +217,21 @@ impl<'a> Message<'a> {
                     if parts.is_empty() {
                         parts.push(earlier);
                     }
-                    parts.push(bytes);
+                    push(&mut parts, bytes)?;
                 }
             }
         }
-        Ok(if parts.is_empty() {
-            first.map(Message::One)
-        } else {
-            Some(Message::Merged(parts.into()))
-        })
+        if parts.is_empty() {
+            return Ok(first.map(Message::One));
+        }
+        if !can_hold(2 * size_of_val(parts.as_slice())) {
+            return Err(Failure::Limit);
+        }
+        Ok(Some(Message::Merged(parts.into())))
     }
 
     pub(crate) fn string(&self, number: u64) -> Result<Option<&'a str>, Failure> {
-        self.bytes(number)?
-            .map(|bytes| std::str::from_utf8(bytes).map_err(|_| Failure::Malformed))
-            .transpose()
+        self.bytes(number)?.map(text).transpose()
     }
 
     /// Returns the identifier of the `TSP.Reference` in field `number`.

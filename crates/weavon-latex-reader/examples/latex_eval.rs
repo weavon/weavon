@@ -1,7 +1,7 @@
 //! Batch compatibility evaluator and timing helper for `weavon-latex-reader`.
 //!
 //! Reads JSONL requests from stdin (`--batch`) and writes JSONL results using
-//! `CompatMode::Pandoc3_14` and `weavon-native`, or measures 1 MB and deeply
+//! `CompatMode::Pandoc` and `weavon-native`, or measures 1 MB and deeply
 //! nested parse times (`--bench`).
 
 use std::fmt::Write as _;
@@ -125,7 +125,7 @@ fn eval_one(
         host.files
             .insert(name.as_str().into(), content.as_bytes().to_vec());
     }
-    let mut context = Context::new(Box::new(host)).with_compat(CompatMode::Pandoc3_14);
+    let mut context = Context::new(Box::new(host)).with_compat(CompatMode::Pandoc);
     let verbosity = if verbose {
         Verbosity::Info
     } else {
@@ -242,7 +242,7 @@ fn run_bench() {
     let mut times_large = Vec::new();
     let mut blocks_large = 0usize;
     for _ in 0..3 {
-        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let t0 = Instant::now();
         if let Ok(doc) = reader.read(&sources, &reader_opts, &mut ctx) {
             blocks_large = doc.blocks.len();
@@ -256,7 +256,7 @@ fn run_bench() {
     let sources_ok = Sources::from_text(&deep_ok);
     let mut times_deep_ok = Vec::new();
     for _ in 0..5 {
-        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let t0 = Instant::now();
         let _ = reader.read(&sources_ok, &reader_opts, &mut ctx);
         times_deep_ok.push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -267,7 +267,7 @@ fn run_bench() {
     let sources_limit = Sources::from_text(&deep_limit);
     let mut times_deep_limit = Vec::new();
     for _ in 0..5 {
-        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let t0 = Instant::now();
         let _ = reader.read(&sources_limit, &reader_opts, &mut ctx);
         times_deep_limit.push(t0.elapsed().as_secs_f64() * 1000.0);

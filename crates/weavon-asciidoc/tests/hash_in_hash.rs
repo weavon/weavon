@@ -4,7 +4,7 @@
 //! inside a constrained `#` is unconstrained, and a `#` inside an
 //! unconstrained `##` is constrained. An empty passthrough `pass:[]` keeps
 //! the inner mark apart from the outer mark or a word character.
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the marks
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the marks
 //! next to each other, and compat mode keeps its bytes.
 
 mod support;

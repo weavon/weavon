@@ -41,8 +41,26 @@ pub(crate) fn resolve(dir: &str, path: &str) -> Option<String> {
     (!parts.is_empty() && parts.first() != Some(&"..")).then(|| parts.join("/"))
 }
 
+pub(crate) fn relative(from_file: &str, to_file: &str) -> String {
+    let (mut from, mut to) = (from_file, to_file);
+    while let (Some((folder, from_rest)), Some((other, to_rest))) =
+        (from.split_once('/'), to.split_once('/'))
+        && folder == other
+    {
+        (from, to) = (from_rest, to_rest);
+    }
+    let mut path = "../".repeat(from.matches('/').count());
+    path.push_str(to);
+    path
+}
+
 pub(crate) fn normalize_relative(path: &str) -> String {
     normalize_parts(path.split('/')).join("/")
+}
+
+/// Compares two file names without a look at the file system.
+pub(crate) fn is_same_file(a: &str, b: &str) -> bool {
+    a.starts_with('/') == b.starts_with('/') && normalize_relative(a) == normalize_relative(b)
 }
 
 fn normalize_parts<'a>(parts: impl Iterator<Item = &'a str>) -> Vec<&'a str> {

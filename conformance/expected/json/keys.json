@@ -1,335 +1,329 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "dup-blocks#e2e:json": {
       "key": "695957adf6cc18b0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"}]}\n",
       "stderr": ""
     },
     "dup-blocks#read": {
       "key": "695957adf6cc18b0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"}]}\n",
       "stderr": ""
     },
     "dup-blocks#write:json": {
-      "key": "c2140d2071b44abc",
+      "key": "454efcdaa4b5edea",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"}]}\n",
       "stderr": ""
     },
     "dup-blocks-bad-first#e2e:json": {
       "key": "c8e06d1fd331b28f",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $.blocks: parsing [] failed, expected Array, but encountered Number\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "dup-blocks-bad-first#read": {
       "key": "c8e06d1fd331b28f",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "dup-blocks-bad-first#write:json": {
+      "key": "04d202beb81e343c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "dup-blocks-bad-second#e2e:json": {
+      "key": "baf95e382c896693",
       "exit": 64,
       "stdout": "",
       "stderr": "JSON parse error: Error in $.blocks: parsing [] failed, expected Array, but encountered Number\n"
     },
-    "dup-blocks-bad-second#e2e:json": {
-      "key": "baf95e382c896693",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
-      "stderr": ""
-    },
     "dup-blocks-bad-second#read": {
       "key": "baf95e382c896693",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
-      "stderr": ""
-    },
-    "dup-blocks-bad-second#write:json": {
-      "key": "c2140d2071b44abc",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
-      "stderr": ""
+      "exit": 64,
+      "stdout": "",
+      "stderr": "JSON parse error: Error in $.blocks: parsing [] failed, expected Array, but encountered Number\n"
     },
     "dup-c#e2e:json": {
       "key": "4512c0696664b15c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-c#read": {
       "key": "4512c0696664b15c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-c#write:json": {
-      "key": "3516e1c7af90990c",
+      "key": "87dff51a6872a49c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-c-bad-second#e2e:json": {
       "key": "50ca4a81ff2f14eb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-c-bad-second#read": {
       "key": "50ca4a81ff2f14eb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-c-bad-second#write:json": {
-      "key": "3516e1c7af90990c",
+      "key": "87dff51a6872a49c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-citation-id#e2e:json": {
       "key": "119b745a005bd6d4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
       "stderr": ""
     },
     "dup-citation-id#read": {
       "key": "119b745a005bd6d4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
       "stderr": ""
     },
     "dup-citation-id#write:json": {
-      "key": "b023fc5d32370ab2",
+      "key": "850f45b16a57da72",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
       "stderr": ""
     },
     "dup-citation-mode#e2e:json": {
       "key": "1617c8d7cbf08461",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
       "stderr": ""
     },
     "dup-citation-mode#read": {
       "key": "1617c8d7cbf08461",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
       "stderr": ""
     },
     "dup-citation-mode#write:json": {
-      "key": "b023fc5d32370ab2",
+      "key": "850f45b16a57da72",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"k\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[]]}]}]}\n",
       "stderr": ""
     },
     "dup-meta#e2e:json": {
       "key": "cd32c54ea1116cc0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-meta#read": {
       "key": "cd32c54ea1116cc0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-meta#write:json": {
-      "key": "0b110fffe57306c0",
+      "key": "04d202beb81e343c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-meta-key#e2e:json": {
       "key": "6b6ceaf698b49420",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-meta-key#read": {
       "key": "6b6ceaf698b49420",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-meta-key#write:json": {
-      "key": "0b110fffe57306c0",
+      "key": "a366aa76d6b987a2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-meta-key-bad-second#e2e:json": {
       "key": "d011fc05b89b2805",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
-      "stderr": ""
+      "exit": 64,
+      "stdout": "",
+      "stderr": "JSON parse error: Error in $.meta[1][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "dup-meta-key-bad-second#read": {
       "key": "d011fc05b89b2805",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
-      "stderr": ""
-    },
-    "dup-meta-key-bad-second#write:json": {
-      "key": "0b110fffe57306c0",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
-      "stderr": ""
+      "exit": 64,
+      "stdout": "",
+      "stderr": "JSON parse error: Error in $.meta[1][1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "dup-metamap-key#e2e:json": {
       "key": "3996def4d5c4be46",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaString\",\"c\":\"1\"}}}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaString\",\"c\":\"2\"}}}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-metamap-key#read": {
       "key": "3996def4d5c4be46",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaString\",\"c\":\"1\"}}}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaString\",\"c\":\"2\"}}}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-metamap-key#write:json": {
-      "key": "adc0058f391fd56f",
+      "key": "b98ced41b74ea81c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaString\",\"c\":\"1\"}}}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"m\":{\"t\":\"MetaMap\",\"c\":{\"x\":{\"t\":\"MetaString\",\"c\":\"2\"}}}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "dup-t#e2e:json": {
       "key": "d4bf8a5ead40ff59",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-t#read": {
       "key": "d4bf8a5ead40ff59",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-t#write:json": {
-      "key": "3516e1c7af90990c",
+      "key": "87dff51a6872a49c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-t-unknown-second#e2e:json": {
       "key": "e0d44ce08e56c85e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-t-unknown-second#read": {
       "key": "e0d44ce08e56c85e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-t-unknown-second#write:json": {
-      "key": "3516e1c7af90990c",
+      "key": "87dff51a6872a49c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "dup-version#e2e:json": {
       "key": "9a586009c7e150dd",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
-      "stderr": ""
+      "exit": 64,
+      "stdout": "",
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24].\n"
     },
     "dup-version#read": {
       "key": "9a586009c7e150dd",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
-      "stderr": ""
-    },
-    "dup-version#write:json": {
-      "key": "c2140d2071b44abc",
-      "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
-      "stderr": ""
+      "exit": 64,
+      "stdout": "",
+      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24].\n"
     },
     "dup-version-old-first#e2e:json": {
       "key": "1979aa83d63c0474",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2].\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "dup-version-old-first#read": {
       "key": "1979aa83d63c0474",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2].\n"
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "dup-version-old-first#write:json": {
+      "key": "04d202beb81e343c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
     },
     "key-order-c-first#e2e:json": {
       "key": "3f3c9ad29dece3ce",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}\n",
       "stderr": ""
     },
     "key-order-c-first#read": {
       "key": "3f3c9ad29dece3ce",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}\n",
       "stderr": ""
     },
     "key-order-c-first#write:json": {
-      "key": "c7b54bff864f7f8f",
+      "key": "bf67dc3f687ddb57",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}\n",
       "stderr": ""
     },
     "key-order-reversed#e2e:json": {
       "key": "458f3e2342a6a146",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
       "stderr": ""
     },
     "key-order-reversed#read": {
       "key": "458f3e2342a6a146",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
       "stderr": ""
     },
     "key-order-reversed#write:json": {
-      "key": "b271f1c948b3a801",
+      "key": "9c5cf26d0beb1211",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}\n",
       "stderr": ""
     },
     "path-alnum-key#e2e:json": {
       "key": "9341744bbf26dd7f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.abc123: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-alnum-key#read": {
       "key": "9341744bbf26dd7f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.abc123: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-arabic-digit-key#e2e:json": {
       "key": "b349ed35221a4e56",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.x١: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-arabic-digit-key#read": {
       "key": "b349ed35221a4e56",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.x١: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-backslash-key#e2e:json": {
       "key": "33166ee14f4bac86",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a\\\\b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-backslash-key#read": {
       "key": "33166ee14f4bac86",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a\\\\b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-caption-block#e2e:json": {
       "key": "805250d6cab822df",
@@ -347,37 +341,37 @@
       "key": "4fbab3152b43eac1",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['ⓐ']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-circled-key#read": {
       "key": "4fbab3152b43eac1",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['ⓐ']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-cjk-key#e2e:json": {
       "key": "61f3f16e5afd7acb",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.中文: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-cjk-key#read": {
       "key": "61f3f16e5afd7acb",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.中文: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-dash-key#e2e:json": {
       "key": "aac59ee6e487d678",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a-b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-dash-key#read": {
       "key": "aac59ee6e487d678",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a-b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-deep-blocks#e2e:json": {
       "key": "f4f803aeebee2d4c",
@@ -395,37 +389,37 @@
       "key": "8eac74791d1bf059",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['1a']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-digit-key#read": {
       "key": "8eac74791d1bf059",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['1a']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-dot-key#e2e:json": {
       "key": "d6d2fd0e64afc027",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a.b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-dot-key#read": {
       "key": "d6d2fd0e64afc027",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a.b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-empty-key#e2e:json": {
       "key": "dbd8577fa7fa32f9",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-empty-key#read": {
       "key": "dbd8577fa7fa32f9",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-figure-short#e2e:json": {
       "key": "e4b9cf066a285cb8",
@@ -443,85 +437,85 @@
       "key": "ae292c9d60d55b6f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a⅐: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-fraction-key#read": {
       "key": "ae292c9d60d55b6f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a⅐: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-greek-digit-key#e2e:json": {
       "key": "6cd5f6454817936e",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.αβ٣: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-greek-digit-key#read": {
       "key": "6cd5f6454817936e",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.αβ٣: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-letter-number-key#e2e:json": {
       "key": "5211db8b9c608f46",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['Ⅳ']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-letter-number-key#read": {
       "key": "5211db8b9c608f46",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['Ⅳ']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-letter-then-number-key#e2e:json": {
       "key": "5384dd29f22fb882",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.aⅣ: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-letter-then-number-key#read": {
       "key": "5384dd29f22fb882",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.aⅣ: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-nested-list#e2e:json": {
       "key": "4d054a47ce925b3d",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a[0]['b c'][1]: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0].c[0][1].c[1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "path-nested-list#read": {
       "key": "4d054a47ce925b3d",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.a[0]['b c'][1]: When parsing Text.Pandoc.Definition.MetaValue expected Object but got Number.\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c[0].c[0][1].c[1]: parsing MetaValue failed, expected Object, but encountered Number\n"
     },
     "path-quote-key#e2e:json": {
       "key": "d0dbe46ea52017d6",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a\\'b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-quote-key#read": {
       "key": "d0dbe46ea52017d6",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a\\'b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-space-key#e2e:json": {
       "key": "b7826cba868155d5",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-space-key#read": {
       "key": "b7826cba868155d5",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['a b']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-table-cell#e2e:json": {
       "key": "aa18c69cf0af43ca",
@@ -539,49 +533,49 @@
       "key": "8fbae53c2312274f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['_a1']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-underscore-key#read": {
       "key": "8fbae53c2312274f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['_a1']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-unicode-key#e2e:json": {
       "key": "b38eeeb5f5fcd803",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.é: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-unicode-key#read": {
       "key": "b38eeeb5f5fcd803",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta.é: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-unicode16-key#e2e:json": {
       "key": "97b99963793602a2",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['aᲉ']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-unicode16-key#read": {
       "key": "97b99963793602a2",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['aᲉ']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-vowel-sign-key#e2e:json": {
       "key": "799fe432e69a45f8",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['aअा']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     },
     "path-vowel-sign-key#read": {
       "key": "799fe432e69a45f8",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $.meta['aअा']: expected Bool, but encountered Number\n"
+      "stderr": "JSON parse error: Error in $.meta[0][1].c: expected Bool, but encountered Number\n"
     }
   }
 }

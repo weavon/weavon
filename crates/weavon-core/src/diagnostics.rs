@@ -208,13 +208,13 @@ fn terminal_char(c: char) -> Option<char> {
         '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)),
         '\u{7f}' => Some('\u{2421}'),
         '\u{80}'..='\u{9f}' => Some(char::REPLACEMENT_CHARACTER),
+        _ if bidi_control(c) => Some(char::REPLACEMENT_CHARACTER),
         _ => None,
     }
 }
 
-/// Returns `text` with each control character other than a line break and
-/// a tab replaced by one visible character, so that a message or a file name
-/// from a document cannot control the terminal.
+/// Shows bidi controls and control characters other than line breaks and
+/// tabs as visible characters, so document text cannot control the terminal.
 pub fn terminal_text(text: &str) -> Cow<'_, str> {
     if text.chars().all(|c| terminal_char(c).is_none()) {
         return Cow::Borrowed(text);
@@ -226,6 +226,21 @@ pub fn terminal_text(text: &str) -> Cow<'_, str> {
     )
 }
 
+/// Returns `text` safe to show in one terminal line. A control character
+/// becomes its Unicode picture, also a line break and a tab. A bidi
+/// embedding, override or isolate character becomes U+FFFD, so that the
+/// text keeps its order.
+pub fn terminal_line(text: &str) -> String {
+    terminal_text(text)
+        .chars()
+        .map(|c| match c {
+            '\n' => '\u{240A}',
+            '\t' => '\u{2409}',
+            c => c,
+        })
+        .collect()
+}
+
 /// Returns `bytes` with the same pictures as [`terminal_text`] for each
 /// control character, and each other byte kept. A byte in `0x80..=0x9F`
 /// that is not part of a UTF-8 character becomes U+FFFD, because a terminal
@@ -235,6 +250,12 @@ pub fn terminal_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
     let mut changed = false;
     for chunk in bytes.utf8_chunks() {
         let valid = terminal_text(chunk.valid());
+        if chunk.valid().len() == bytes.len() {
+            return match valid {
+                Cow::Borrowed(_) => Cow::Borrowed(bytes),
+                Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+            };
+        }
         changed |= matches!(valid, Cow::Owned(_));
         out.extend_from_slice(valid.as_bytes());
         for &byte in chunk.invalid() {
@@ -460,11 +481,14 @@ fn snippet_text(c: char) -> Option<Cow<'static, str>> {
     }
 }
 
+fn bidi_control(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn reorders_or_hides_text(c: char) -> bool {
-    let bidi_format = matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     let zero_width = matches!(c, '\u{200B}' | '\u{2060}' | '\u{FEFF}');
     let tag = matches!(c, '\u{E0000}'..='\u{E007F}');
-    bidi_format || zero_width || tag
+    bidi_control(c) || zero_width || tag
 }
 
 #[derive(Clone, Copy)]
@@ -818,6 +842,16 @@ pub fn did_you_mean<'a>(
     input: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
+    let mut iter = candidates.into_iter();
+    did_you_mean_dyn(input, &mut iter)
+}
+
+#[cold]
+#[inline(never)]
+fn did_you_mean_dyn<'a>(
+    input: &str,
+    candidates: &mut dyn Iterator<Item = &'a str>,
+) -> Option<&'a str> {
     let wanted = normalize_name(input);
     if wanted.is_empty() {
         return None;
@@ -845,7 +879,6 @@ pub fn did_you_mean<'a>(
 mod tests {
     use super::*;
     use crate::json::write_json_string;
-    use crate::spans::FileId;
 
     fn sample() -> (SourceMap, Vec<Diagnostic>) {
         let mut map = SourceMap::new();
@@ -880,7 +913,7 @@ mod tests {
 
     #[test]
     fn the_builder_sets_each_field() {
-        let span = ByteSpan::new(FileId(0), 1, 2);
+        let span = ByteSpan::new(SourceMap::new().add_file("a", "abc"), 1, 2);
         let diagnostic = Diagnostic::hint("c", "m")
             .with_span(span)
             .with_secondary(span, "l")
@@ -920,6 +953,22 @@ warning[broken-anchor]: no heading has the id 'nosuch'
 error[io]: cannot read \"a\\b\"\n\u{2401}
 ";
         assert_eq!(render_human(&diagnostics, &map, false), expected);
+    }
+
+    #[test]
+    fn terminal_output_replaces_bidi_controls_and_keeps_rtl_text() {
+        for c in ['\u{61c}', '\u{200e}', '\u{200f}']
+            .into_iter()
+            .chain('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}')
+        {
+            let input = format!("שלום{c}سلام\n\t");
+            assert_eq!(terminal_text(&input), "שלום�سلام\n\t");
+            assert_eq!(
+                &*terminal_bytes(input.as_bytes()),
+                "שלום�سلام\n\t".as_bytes()
+            );
+        }
     }
 
     #[test]
@@ -1054,10 +1103,13 @@ warning[c]: m
     #[test]
     fn escapes_json_strings_as_rfc_8259_requires() {
         let mut out = String::new();
-        write_json_string(&mut out, "q\"b\\n\n\r\t\u{8}\u{c}\u{1f}é\u{2028}");
+        write_json_string(
+            &mut out,
+            "q\"b\\n/\n\r\t\u{8}\u{c}\u{1f}\u{7f}\u{80}\u{9f}\u{a0}é😀\u{2028}",
+        );
         assert_eq!(
             out,
-            r#""q\"b\\n\n\r\t\b\f\u001fé"#.to_owned() + "\u{2028}\""
+            r#""q\"b\\n/\n\r\t\b\f\u001f\u007f\u0080\u009f"#.to_owned() + "\u{a0}é😀\u{2028}\""
         );
     }
 

@@ -1,10 +1,13 @@
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
-use weavon_layout::{Doc, hcat, literal, vcat};
+use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc};
 
-use super::{Write, container, is_letter, meta_items, tagged};
+use super::{Tape, Write, is_letter, meta_items};
 use weavon_core::shared::stringify_meta;
 use weavon_templates::{Context, Val};
+
+pub(super) const fn is_paragraph(block: &Block) -> bool {
+    matches!(block, Block::Plain(_) | Block::Para(_))
+}
 
 pub(super) fn xml_id(id: &str) -> String {
     let mut output = String::new();
@@ -85,40 +88,60 @@ pub(super) fn date_parts(value: &MetaValue) -> Option<Vec<String>> {
     }
     let month = rest
         .first()
-        .map(|month| month.parse::<u8>().ok().filter(|n| (1..=12).contains(n)));
+        .map(|month| weavon_data::parse_usize(month).filter(|n| (1..=12).contains(n)));
     let day = rest
         .get(1)
-        .map(|day| day.parse::<u8>().ok().filter(|n| (1..=31).contains(n)));
+        .map(|day| weavon_data::parse_usize(day).filter(|n| (1..=31).contains(n)));
     if matches!(month, Some(None)) || matches!(day, Some(None)) {
         return None;
     }
     Some(
         std::iter::once(year.clone())
-            .chain(
-                month
-                    .into_iter()
-                    .chain(day)
-                    .flatten()
-                    .map(|n| format!("{n:02}")),
-            )
+            .chain(month.into_iter().chain(day).flatten().map(|n| {
+                let mut buf = String::with_capacity(2);
+                if n < 10 {
+                    buf.push('0');
+                }
+                weavon_data::push_u64(&mut buf, n as u64);
+                buf
+            }))
             .collect(),
     )
 }
 
 impl Write<'_> {
-    pub(super) fn wrapper_paragraphs(&mut self, blocks: &[Block], level: usize) -> Result<Doc> {
-        let mut result = Vec::new();
+    pub(super) fn jats_blocks(
+        &mut self,
+        blocks: &[Block],
+        level: usize,
+        bare: fn(&Block) -> bool,
+    ) -> Result<()> {
+        let start = self.out.mark();
         for block in blocks {
-            let content = self.block(block, level)?;
-            if !content.is_empty() {
-                result.push(if matches!(block, Block::Plain(_) | Block::Para(_)) {
-                    content
+            let bare = bare(block) || self.demote_headers && matches!(block, Block::Header(_));
+            self.line(start, &mut |writer| {
+                if bare {
+                    writer.block(block, level)
                 } else {
-                    container("p", " specific-use=\"wrapper\"", content)
-                });
-            }
+                    writer.container("p", " specific-use=\"wrapper\"", &mut |writer| {
+                        writer.block(block, level)
+                    })
+                }
+            })?;
         }
-        Ok(vcat(result))
+        Ok(())
+    }
+
+    pub(super) fn jats_item(
+        &mut self,
+        blocks: &[Block],
+        level: usize,
+        bare: fn(&Block) -> bool,
+    ) -> Result<()> {
+        let saved = std::mem::replace(&mut self.demote_headers, true);
+        self.jats_blocks(blocks, level, bare)?;
+        self.demote_headers = saved;
+        Ok(())
     }
 
     pub(super) fn jats_section(
@@ -128,66 +151,102 @@ impl Write<'_> {
         title: &[Inline],
         children: &[Block],
         nesting: usize,
-    ) -> Result<Doc> {
-        let attrs = self.id(&a.id);
-        let title = tagged("title", "", self.inlines_with_breaks(title, true)?);
-        let refs_start = self.refs.len();
-        let body = self.blocks(children, nesting + 1)?;
-        if nesting == 0
-            && body.is_empty()
-            && let Some(heading) = self.refs.get_mut(refs_start)
-        {
-            *heading = title;
-            return Ok(Doc::default());
+    ) -> Result<()> {
+        // Pandoc gives the title of a section that has only references to the list.
+        let only_references = nesting == 0
+            && children.iter().any(|block| matches!(block, Block::Div(_)))
+            && children.iter().all(can_be_empty);
+        let mut parts = None;
+        if only_references {
+            self.out.begin();
+            self.title("title", title)?;
+            let title = self.out.end();
+            let refs = self.refs.len();
+            self.out.begin();
+            self.blocks(children, nesting + 1)?;
+            let body = self.out.end();
+            if body.is_empty()
+                && let Some(heading) = self.refs.get_mut(refs)
+            {
+                *heading = title;
+                return Ok(());
+            }
+            parts = Some((title, body));
         }
-        let label = if self.opts.number_sections && !unnumbered {
-            a.get("number")
-                .map_or_else(Doc::default, |number| tagged("label", "", self.esc(number)))
+        self.open_container("sec", &self.id(&a.id));
+        if self.opts.number_sections
+            && !unnumbered
+            && let Some(number) = a.get("number")
+        {
+            self.element("label", "", number);
+            self.out.cr();
+        }
+        if let Some((title, body)) = parts {
+            self.out.append(&title);
+            self.out.cr();
+            self.out.append(&body);
         } else {
-            Doc::default()
-        };
-        Ok(container("sec", &attrs, vcat([label, title, body])))
+            self.title("title", title)?;
+            self.out.cr();
+            self.blocks(children, nesting + 1)?;
+        }
+        self.close_container("sec");
+        Ok(())
     }
 
-    pub(super) fn jats_references(&mut self, children: &[Block], level: usize) -> Result<Doc> {
-        let mut refs = Vec::new();
-        let mut mixed = Vec::new();
+    pub(super) fn jats_references(&mut self, children: &[Block], level: usize) -> Result<()> {
+        let mut entries = Vec::new();
         let mut heading = None;
         // Element citations list the cited references in the
         // order of the metadata, whatever the div holds.
-        for (id, fields) in &self.bibliography {
-            refs.push(container(
-                "ref",
-                &self.id(&weavon_data::concat2("ref-", id)),
-                self.citation(fields),
-            ));
+        let bibliography = std::mem::take(&mut self.bibliography);
+        for (id, fields) in &bibliography {
+            self.out.begin();
+            let id = self.id(&weavon_data::concat2("ref-", id));
+            self.open_container("ref", &id);
+            self.citation(fields);
+            self.close_container("ref");
+            entries.push(self.out.end());
         }
         for reference in children {
             match reference {
-                Block::Div(b) if refs.is_empty() => {
+                Block::Div(b) if bibliography.is_empty() => {
                     let (a, blocks) = &**b;
-                    let citation = tagged("mixed-citation", "", self.caption(blocks)?);
-                    mixed.push(container("ref", &self.id(&a.id), citation));
+                    self.out.begin();
+                    self.open_container("ref", &self.id(&a.id));
+                    self.open("mixed-citation", "");
+                    self.caption(blocks)?;
+                    self.close("mixed-citation");
+                    self.close_container("ref");
+                    entries.push(self.out.end());
                 }
                 Block::Header(b) => {
                     let (_, _, inlines) = &**b;
-                    heading = Some(tagged("title", "", self.inlines(inlines)?));
+                    self.out.begin();
+                    self.open("title", "");
+                    self.inlines(inlines)?;
+                    self.close("title");
+                    heading = Some(self.out.end());
                 }
                 _ => {}
             }
         }
-        let entries = if refs.is_empty() { mixed } else { refs };
-        Ok(if level > 1 {
-            container("ref-list", "", vcat(heading.into_iter().chain(entries)))
+        self.bibliography = bibliography;
+        if level > 1 {
+            entries.splice(..0, heading);
+            self.tapes("ref-list", &entries);
         } else {
-            self.refs
-                .push(heading.unwrap_or_else(|| tagged("title", "", Doc::default())));
+            self.refs.push(heading.unwrap_or_else(|| {
+                let mut title = Tape::default();
+                title.text("<title></title>");
+                title
+            }));
             self.refs.extend(entries);
-            Doc::default()
-        })
+        }
+        Ok(())
     }
 
-    pub(super) fn jats_div(&mut self, a: &Attr, children: &[Block], level: usize) -> Result<Doc> {
+    pub(super) fn jats_div(&mut self, a: &Attr, children: &[Block], level: usize) -> Result<()> {
         let tag = if children
             .iter()
             .all(|block| matches!(block, Block::Plain(_)))
@@ -196,141 +255,136 @@ impl Write<'_> {
         } else {
             "boxed-text"
         };
-        Ok(container(
-            tag,
-            &(self.id(&a.id) + &self.language(a)),
-            self.blocks(children, level)?,
-        ))
+        let attrs = self.id(&a.id) + &self.language(a);
+        self.container(tag, &attrs, &mut |writer| writer.blocks(children, level))
     }
 
-    fn citation(&self, reference: &Fields) -> Doc {
-        let mut fields = Vec::new();
-        fields.extend(self.citation_names(reference, "author"));
-        let book = reference
-            .get("type")
-            .is_some_and(|kind| stringify_meta(kind) == "book");
-        let titles = if book {
+    fn citation_field(&mut self, reference: &Fields, key: &str, tag: &str) {
+        if let Some(value) = reference.get(key) {
+            self.element(tag, "", &stringify_meta(value));
+            self.out.cr();
+        }
+    }
+
+    fn citation(&mut self, reference: &Fields) {
+        let kind = reference.get("type").map(stringify_meta);
+        let attrs = kind
+            .as_ref()
+            .map_or_else(String::new, |kind| self.attr("publication-type", kind));
+        self.open_container("element-citation", &attrs);
+        self.citation_names(reference, "author");
+        let titles = if kind.is_some_and(|kind| kind == "book") {
             [("title", "source"), ("collection-title", "series")]
         } else {
             [("title", "article-title"), ("container-title", "source")]
         };
         for (key, tag) in titles {
-            if let Some(value) = reference.get(key) {
-                fields.push(tagged(tag, "", self.esc(&stringify_meta(value))));
-            }
+            self.citation_field(reference, key, tag);
         }
-        fields.extend(self.citation_names(reference, "editor"));
-        for (key, tag) in [
-            ("publisher", "publisher-name"),
-            ("publisher-place", "publisher-loc"),
-        ] {
-            if let Some(value) = reference.get(key) {
-                fields.push(tagged(tag, "", self.esc(&stringify_meta(value))));
-            }
+        self.citation_names(reference, "editor");
+        self.citation_field(reference, "publisher", "publisher-name");
+        self.citation_field(reference, "publisher-place", "publisher-loc");
+        if let Some(date) = reference.get("issued").and_then(date_parts) {
+            self.citation_date(&date);
+            self.out.cr();
         }
-        if let Some(date) = reference
-            .get("issued")
-            .and_then(|date| self.citation_date(date))
-        {
-            fields.push(date);
+        if let Some(date) = reference.get("accessed").and_then(date_parts) {
+            self.open("date-in-citation", " content-type=\"access-date\"");
+            self.citation_date(&date);
+            self.close("date-in-citation");
+            self.out.cr();
         }
-        if let Some(date) = reference
-            .get("accessed")
-            .and_then(|date| self.citation_date(date))
-        {
-            fields.push(tagged(
-                "date-in-citation",
-                " content-type=\"access-date\"",
-                date,
-            ));
-        }
-        for key in ["volume", "issue"] {
-            if let Some(value) = reference.get(key) {
-                fields.push(tagged(key, "", self.esc(&stringify_meta(value))));
-            }
-        }
-        for (key, kind) in [("DOI", "doi"), ("PMID", "pmid"), ("PMCID", "pmcid")] {
+        self.citation_field(reference, "volume", "volume");
+        self.citation_field(reference, "issue", "issue");
+        for &(key, kind) in &[("DOI", "doi"), ("PMID", "pmid"), ("PMCID", "pmcid")] {
             if let Some(value) = reference.get(key).or_else(|| reference.get(kind)) {
-                fields.push(tagged(
-                    "pub-id",
-                    &self.attr("pub-id-type", kind),
-                    self.esc(&stringify_meta(value)),
-                ));
+                let attrs = self.attr("pub-id-type", kind);
+                self.element("pub-id", &attrs, &stringify_meta(value));
+                self.out.cr();
             }
         }
         if let Some(page) = reference.get("page") {
             let page = stringify_meta(page);
             let (first, last) = page.split_once(['-', '–', '—']).unwrap_or((&page, ""));
-            fields.push(tagged("fpage", "", self.esc(first.trim())));
+            self.element("fpage", "", first.trim());
             if !last.is_empty() {
-                fields.push(tagged("lpage", "", self.esc(last.trim())));
+                self.out.cr();
+                self.element("lpage", "", last.trim());
             }
-        } else if let Some(page) = reference.get("page-first") {
-            fields.push(tagged("fpage", "", self.esc(&stringify_meta(page))));
+        } else {
+            self.citation_field(reference, "page-first", "fpage");
         }
-        let attrs = reference.get("type").map_or_else(String::new, |kind| {
-            self.attr("publication-type", &stringify_meta(kind))
-        });
-        container("element-citation", &attrs, vcat(fields))
+        self.close_container("element-citation");
     }
 
-    fn citation_date(&self, value: &MetaValue) -> Option<Doc> {
-        let parts = date_parts(value)?;
-        let iso = parts.join("-");
-        let mut fields = vec![tagged(
-            "year",
-            &self.attr("iso-8601-date", &iso),
-            self.esc(parts.first()?),
-        )];
-        fields.extend(
-            ["month", "day"]
-                .into_iter()
-                .zip(parts.iter().skip(1))
-                .map(|(tag, value)| tagged(tag, "", self.esc(value))),
-        );
-        Some(hcat(fields))
+    fn citation_date(&mut self, parts: &[String]) {
+        let attrs = self.attr("iso-8601-date", &parts.join("-"));
+        for (index, (tag, value)) in ["year", "month", "day"].into_iter().zip(parts).enumerate() {
+            self.element(tag, if index == 0 { &attrs } else { "" }, value);
+        }
     }
 
-    fn citation_names(&self, reference: &Fields, key: &str) -> Option<Doc> {
-        let names = meta_items(reference.get(key)?).map(|author| {
-            let MetaValue::MetaMap(author) = author else {
-                return tagged("string-name", "", self.esc(&stringify_meta(author)));
-            };
-            if let Some(value) = author.get("literal") {
-                let name = stringify_meta(value);
-                return if name == "others" {
-                    literal("<etal/>")
-                } else {
-                    tagged("string-name", "", self.esc(&name))
-                };
+    fn citation_names(&mut self, reference: &Fields, key: &str) {
+        let Some(names) = reference.get(key) else {
+            return;
+        };
+        let attrs = self.attr("person-group-type", key);
+        self.open_container("person-group", &attrs);
+        for author in meta_items(names) {
+            self.citation_name(author);
+            self.out.cr();
+        }
+        self.close_container("person-group");
+        self.out.cr();
+    }
+
+    fn citation_name(&mut self, author: &MetaValue) {
+        let MetaValue::MetaMap(author) = author else {
+            return self.element("string-name", "", &stringify_meta(author));
+        };
+        if let Some(value) = author.get("literal") {
+            let name = stringify_meta(value);
+            if name == "others" {
+                self.out.text("<etal/>");
+            } else {
+                self.element("string-name", "", &name);
             }
-            let join = |keys: &[&str]| {
-                keys.iter()
-                    .filter_map(|key| author.get(*key))
-                    .map(stringify_meta)
-                    .filter(|value| !value.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            let fields = [
-                ("surname", join(&["non-dropping-particle", "family"])),
-                ("given-names", join(&["given", "dropping-particle"])),
-                ("suffix", join(&["suffix"])),
-            ]
-            .into_iter()
-            .filter(|(_, value)| !value.is_empty())
-            .map(|(tag, value)| tagged(tag, "", self.esc(&value)));
-            tagged("name", "", hcat(fields))
-        });
-        Some(container(
-            "person-group",
-            &self.attr("person-group-type", key),
-            vcat(names),
-        ))
+            return;
+        }
+        self.open("name", "");
+        for (tag, keys) in [
+            ("surname", &["non-dropping-particle", "family"][..]),
+            ("given-names", &["given", "dropping-particle"]),
+            ("suffix", &["suffix"]),
+        ] {
+            let parts: Vec<_> = keys
+                .iter()
+                .filter_map(|key| author.get(key))
+                .map(stringify_meta)
+                .filter(|value| !value.is_empty())
+                .collect();
+            if !parts.is_empty() {
+                self.element(tag, "", &parts.join(" "));
+            }
+        }
+        self.close("name");
     }
 }
 
-pub(super) type Fields = std::collections::BTreeMap<weavon_ast::Text, MetaValue>;
+fn can_be_empty(block: &Block) -> bool {
+    match block {
+        Block::Div(b) => {
+            !(b.0.has_class("section") && matches!(b.1.first(), Some(Block::Header(_))))
+        }
+        Block::HorizontalRule
+        | Block::RawBlock(_)
+        | Block::OrderedList(_)
+        | Block::BulletList(_) => true,
+        _ => false,
+    }
+}
+
+pub(super) type Fields = OrderedMap<MetaValue>;
 
 /// Returns the cited references with their identifiers, in metadata order.
 pub(super) fn reference_index(doc: &Pandoc) -> Vec<(weavon_ast::Text, &Fields)> {

@@ -208,13 +208,46 @@ mod tests {
         assert!(!budget.take_text(MAX_TEXT, usize::MAX));
     }
 
+    fn edges(limit: usize) -> Vec<usize> {
+        let near = |value: usize| [value.saturating_sub(1), value, value.saturating_add(1)];
+        [near(0), near(limit), near(usize::MAX)].concat()
+    }
+
     #[test]
-    fn a_used_up_budget_marks_the_document() {
-        let mut left = 5;
-        let mut exhausted = false;
-        assert!(take(&mut left, 5, &mut exhausted));
-        assert!(!exhausted);
-        assert!(!take(&mut left, 1, &mut exhausted));
-        assert!(exhausted);
+    fn a_budget_gives_at_most_what_it_has() {
+        for left in edges(1000) {
+            for amount in [edges(left), edges(1000)].concat() {
+                for used_up in [false, true] {
+                    let (mut rest, mut exhausted) = (left, used_up);
+                    let taken = take(&mut rest, amount, &mut exhausted);
+                    let case = format!("{amount} of {left}");
+                    assert_eq!(taken, amount <= left, "{case}");
+                    assert_eq!(rest, if taken { left - amount } else { 0 }, "{case}");
+                    assert_eq!(exhausted, used_up || !taken, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kept_text_never_passes_its_limit() {
+        let half = (MAX_TEXT - TEXT_BASE) / TEXT_FACTOR;
+        for source in edges(half) {
+            let wide = TEXT_FACTOR as u128 * source as u128 + TEXT_BASE as u128;
+            let limit = wide.min(MAX_TEXT as u128) as usize;
+            for used in edges(limit).into_iter().filter(|&used| used <= limit) {
+                for count in [edges(limit - used), edges(limit)].concat() {
+                    let mut budget = Budget::new(&Context::pure());
+                    let case = format!("{count} after {used} of {limit}");
+                    assert!(budget.take_text(used, source), "{case}");
+                    assert_eq!(budget.text_left(source), limit - used, "{case}");
+                    let fits = used as u128 + count as u128 <= limit as u128;
+                    assert_eq!(budget.take_text(count, source), fits, "{case}");
+                    assert_eq!(budget.exhausted, !fits, "{case}");
+                    let kept = if fits { used + count } else { used };
+                    assert_eq!(budget.text_left(source), limit - kept, "{case}");
+                }
+            }
+        }
     }
 }

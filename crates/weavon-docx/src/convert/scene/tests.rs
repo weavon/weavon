@@ -46,7 +46,7 @@ fn read(mode: CompatMode, capture: bool) -> (Pandoc, Option<Arc<SceneDoc>>) {
     context.set_compat_mode(mode);
     context.set_capture_scene(capture);
     let doc = read_docx(&two_section_docx(), &ReaderOptions::default(), &mut context).unwrap();
-    (doc, context.scene.take())
+    (doc, context.take_scene())
 }
 
 fn word(scene: &SceneDoc, index: usize) -> &weavon_scene::WordSection {
@@ -157,7 +157,7 @@ fn the_tree_does_not_change_with_the_layout_model() {
     let (without, none) = read(CompatMode::Native, false);
     assert_eq!(with, without);
     assert!(none.is_none());
-    let (compat, scene) = read(CompatMode::Pandoc3_14, true);
+    let (compat, scene) = read(CompatMode::Pandoc, true);
     assert!(scene.is_none(), "compat mode makes no layout model");
     assert_eq!(compat.blocks.len(), 3);
 }
@@ -207,7 +207,7 @@ fn read_word(docx: &[u8]) -> (Pandoc, Arc<SceneDoc>) {
     context.set_compat_mode(CompatMode::Native);
     context.set_capture_scene(true);
     let doc = read_docx(docx, &ReaderOptions::default(), &mut context).unwrap();
-    (doc, context.scene.take().unwrap())
+    (doc, context.take_scene().unwrap())
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> ColorRef {
@@ -476,6 +476,42 @@ fn each_block_of_a_table_cell_gets_the_format_of_its_word_paragraph() {
 }
 
 #[test]
+fn a_paragraph_with_a_bottom_border_is_the_source_of_its_text() {
+    let ruled = |run: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8"/></w:pBdr></w:pPr>{run}</w:p>"#
+        )
+    };
+    let text = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let plain = format!("<w:p>{}</w:p>", text("Plain"));
+    let body = format!(
+        r#"{}{}{plain}<w:tbl><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:tc>{}{plain}</w:tc></w:tr></w:tbl>"#,
+        ruled(&text("Ruled")),
+        ruled(""),
+        ruled(&text("Cell")),
+    );
+    let (doc, scene) = read_word(&word_docx(&body, "", ""));
+    let rule = Block::HorizontalRule;
+    assert_eq!((&doc.blocks[1], &doc.blocks[2]), (&rule, &rule));
+    let source_text = |node: &weavon_scene::SourceNode| {
+        let paras = scene.attach_paras(node.attach.as_ref()?);
+        let texts = paras.flat_map(|para| &scene.para(para).runs);
+        let texts = texts.filter_map(|run| match &run.kind {
+            RunKind::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        Some(texts.collect::<String>())
+    };
+    let sources: Vec<_> = scene
+        .mirror()
+        .iter()
+        .filter(|node| !matches!(node.attach, Some(Attach::Table { .. })))
+        .filter_map(source_text)
+        .collect();
+    assert_eq!(sources, ["Ruled", "", "Plain", "Cell", "Plain"]);
+}
+
+#[test]
 fn a_paragraph_gets_the_keep_rules_of_its_style_and_its_own() {
     let styles =
         r#"<w:style w:type="paragraph" w:styleId="Kept"><w:pPr><w:keepNext/></w:pPr></w:style>"#;
@@ -498,4 +534,38 @@ fn a_paragraph_gets_the_keep_rules_of_its_style_and_its_own() {
         })
         .collect();
     assert_eq!(keeps, [(true, false), (true, true), (false, false)]);
+}
+
+#[test]
+fn a_run_inherits_the_last_definition_of_a_style_through_its_parents() {
+    let styles = concat!(
+        r#"<w:style w:styleId="Base"><w:rPr><w:rFonts w:ascii="OldFont"/></w:rPr></w:style>"#,
+        r#"<w:style w:styleId="Base"><w:rPr><w:rFonts w:ascii="NewFont"/></w:rPr></w:style>"#,
+        r#"<w:style w:styleId="Mid"><w:basedOn w:val="Base"/></w:style>"#,
+        r#"<w:style w:styleId="Leaf"><w:basedOn w:val="Mid"/></w:style>"#,
+    );
+    let body = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Leaf"/></w:pPr><w:r><w:t>x</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:rFonts w:hAnsi="Georgia" w:eastAsia="MS Mincho"/></w:rPr><w:t>y</w:t></w:r></w:p>"#,
+    );
+    let (_, scene) = read_word(&word_docx(body, styles, ""));
+    let runs = &scene.para(source(&scene, 0)).runs;
+    let font = |index: usize| {
+        let id = scene.run_format(runs[index].format).fonts.ascii.unwrap();
+        scene.font(id).name.as_str()
+    };
+    assert_eq!(font(0), "NewFont");
+    assert_eq!(font(1), "Georgia");
+}
+
+#[test]
+fn an_empty_paragraph_has_no_run_or_explicit_font() {
+    let (_, scene) = read_word(&word_docx("<w:p/>", "", ""));
+    let story = scene.story(scene.story_ids().next().unwrap());
+    let Content::Para { para } = story.items()[0] else {
+        panic!("expected a paragraph");
+    };
+    let para = scene.para(para);
+    assert!(para.runs.is_empty());
+    assert!(scene.run_format(para.mark).fonts.ascii.is_none());
 }

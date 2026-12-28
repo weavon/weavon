@@ -13,6 +13,8 @@ unsafe extern "C" {
     fn weavon_read_at(offset: i64, ptr: *mut u8, len: i32) -> i32;
     #[link_name = "write"]
     fn weavon_write(ptr: *const u8, len: i32) -> i32;
+    #[link_name = "remaining_fuel"]
+    fn weavon_remaining_fuel() -> i64;
 }
 
 #[allow(unsafe_code, reason = "calls an import of the module weavon")]
@@ -38,4 +40,10 @@ pub(crate) fn write(chunk: &[u8]) -> i32 {
     // SAFETY: `chunk` is valid for reads of `len` bytes, because `len` is
     // `chunk.len()`, and the host reads at most `len` bytes at the pointer.
     unsafe { weavon_write(chunk.as_ptr(), len) }
+}
+
+#[allow(unsafe_code, reason = "calls an import of the module weavon")]
+pub(crate) fn remaining_fuel() -> i64 {
+    // SAFETY: the import takes no argument and touches no memory.
+    unsafe { weavon_remaining_fuel() }
 }

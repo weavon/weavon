@@ -1,0 +1,32 @@
+\documentclass{article}
+\usepackage[rgb]{xcolor}
+\usepackage{tikz}
+\pagestyle{empty}
+\begin{document}
+\begin{tikzpicture}
+  \fill[red] (0,0) rectangle (1,1);
+  \filldraw[fill=blue!30,draw=green!50!black,line width=2pt] (2,0.5) circle (0.6);
+  \fill[orange] (3,0) -- (4,1) -- (4,0) -- (3,1) -- cycle;
+  \fill[even odd rule,teal] (5,0) rectangle (6.4,1.4) (5.3,0.3) rectangle (6.1,1.1);
+  \fill[teal] (7,0) rectangle (8.4,1.4) (7.3,0.3) rectangle (8.1,1.1);
+  \fill[gray] (9.7,0.7) -- +(90:0.7) -- +(234:0.7) -- +(18:0.7) -- +(162:0.7) -- +(306:0.7)
+    -- cycle;
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \fill[red,opacity=0.5] (0,0) circle (0.8);
+  \fill[green,opacity=0.5] (1,0) circle (0.8);
+  \fill[blue,fill opacity=0.3,draw=black,draw opacity=0.6,line width=4pt] (0.5,0.8) circle (0.8);
+  \begin{scope}
+    \clip (4,0) circle (1);
+    \fill[yellow] (3,-1) rectangle (5,0);
+    \draw[step=0.3] (3,-1) grid (5,1);
+    \clip (4.5,0) circle (1);
+    \fill[purple] (3,-0.2) rectangle (5,0.2);
+  \end{scope}
+  \draw (3,-1) rectangle (5,1);
+\end{tikzpicture}
+
+{\color{violet}Text \tikz \draw (0,0) -- (1,0) node[right,text=cyan] {own}; text}
+\tikz \fill[brown] (0,0) rectangle (0.3,0.3);
+\end{document}

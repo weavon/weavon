@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod haddock;
 mod lists;
 mod metadata;
@@ -56,7 +57,7 @@ pub(crate) fn read(
         lines = spans::join(input, lines, names, options, native)?;
     }
     let start = state
-        .metadata(&lines)
+        .metadata(&lines, native)
         .map_err(|error| error.into_error(input, names, &lines))?;
     lines.drain(..start);
     if format == Format::T2t {
@@ -254,14 +255,18 @@ impl State<'_> {
             } else {
                 paragraph_end(format, lines, i + 1)
             };
-            let text = lines
-                .get(start..i)
-                .unwrap_or_default()
-                .iter()
-                .filter(|line| format != Format::T2t || !t2t_comment(line))
-                .map(|line| muse_indent_mark(format, line))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut text = String::new();
+            let mut first = true;
+            for line in lines.get(start..i).unwrap_or_default() {
+                if format == Format::T2t && t2t_comment(line) {
+                    continue;
+                }
+                if !first {
+                    text.push('\n');
+                }
+                first = false;
+                text.push_str(muse_indent_mark(format, line));
+            }
             let xs = self.muse_text(&text, depth)?;
             if format == Format::Textile {
                 split_textile_html(xs, &mut out);
@@ -345,10 +350,14 @@ fn strip_shared_margin(text: &str) -> String {
         .map(|line| line.len() - line.trim_start_matches(' ').len())
         .min()
         .unwrap_or(0);
-    text.lines()
-        .map(|line| line.get(margin..).unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.get(margin..).unwrap_or(""));
+    }
+    out
 }
 
 fn close_quote(frames: &mut Vec<Vec<Block>>) {
@@ -488,9 +497,11 @@ fn reference(line: &str) -> Option<(&str, &str)> {
     let (id, url) = line.strip_prefix('[')?.split_once(']')?;
     let url = url.trim_end();
     if !id.is_empty()
-        && id.chars().all(|c| c.is_alphanumeric() || "-_".contains(c))
+        && id
+            .chars()
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
         && !url.contains(char::is_whitespace)
-        && url.starts_with(|c: char| c.is_alphanumeric() || "/#".contains(c))
+        && url.starts_with(|c: char| is_haskell_alphanum(c) || "/#".contains(c))
     {
         Some((id, url))
     } else {
@@ -523,7 +534,10 @@ fn heading(format: Format, line: &str) -> Option<(i64, Attr, &str)> {
             }
             let (text, anchor) =
                 if let Some((text, id)) = line.strip_suffix(']').and_then(|s| s.rsplit_once('[')) {
-                    if id.chars().all(|c| c.is_alphanumeric() || "_-".contains(c)) {
+                    if id
+                        .chars()
+                        .all(|c| is_haskell_alphanum(c) || "_-".contains(c))
+                    {
                         (text, id)
                     } else {
                         return None;

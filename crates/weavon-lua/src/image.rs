@@ -4,16 +4,13 @@ use mlua::Value;
 use weavon_archive::image::{ImageType, image_size, image_type};
 
 use crate::construct::Call;
-use crate::peek::{Peek, PeekError, mismatch, retrieving};
+use crate::peek::{Peek, PeekError, retrieving};
 use crate::push;
 
 pub(crate) fn call(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let lua = cx.lua;
-    let bytes = call.required(0, "image", |v| {
-        lua.coerce_string(v.clone())?
-            .ok_or_else(|| mismatch("string", v))
-    })?;
+    let bytes = call.required(0, "image", |v| cx.bytes(v))?;
     if call.name == "format" {
         let name = match image_type(&bytes.as_bytes()) {
             Some(ImageType::Png) => "png",
@@ -27,7 +24,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             Some(ImageType::Webp) => "webp",
             None => return Ok(Value::Nil),
         };
-        return Ok(push::text(lua, name)?);
+        return push::text(lua, name);
     }
     let options = call
         .optional(1, "opts", |v| {

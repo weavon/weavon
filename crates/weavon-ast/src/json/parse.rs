@@ -7,6 +7,7 @@
 use crate::slicing::SliceExt as _;
 use std::sync::OnceLock;
 
+use weavon_ast_core::json::decimal::{ExponentError, check_exponent};
 use weavon_ast_core::json::unescape::{unescape, unescaped_len};
 
 use super::haskell::{show_byte_char, show_byte_string};
@@ -89,7 +90,7 @@ impl<'a> Tape<'a> {
         let initial_cap = (input.len().min(32 * 1024) / 4).min(max_values.min(4096));
         let (tape, end) = parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap)
             .map_err(super::JsonError::from_bounded_parse)?;
-        super::check_rest(text, end)?;
+        super::check_rest(text, end, super::TRAILING_GARBAGE)?;
         Ok(tape)
     }
 
@@ -254,6 +255,12 @@ impl<'t> Value<'t> {
     pub fn lookup(&self, key: &str) -> Option<Value<'t>> {
         self.entries().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
+
+    /// Returns the value of the last entry with the key.
+    pub(super) fn lookup_last(&self, key: &str) -> Option<Value<'t>> {
+        let same_key = self.entries().filter(|(k, _)| *k == key);
+        same_key.last().map(|(_, v)| v)
+    }
 }
 
 /// The items of an array.
@@ -329,6 +336,8 @@ pub(crate) enum ParseError {
     Syntax(String),
     /// A string has a bad escape or an unpaired surrogate.
     BadString,
+    /// A number has an exponent out of the 64-bit range.
+    Exponent(ExponentError),
     /// The text has more levels of arrays and objects than the limit.
     TooDeep,
     /// The text has more JSON values than the configured limit.
@@ -351,7 +360,7 @@ struct Frame {
 /// Parses one JSON value at the start of `text`.
 ///
 /// Returns the tape and the byte offset after the value. The caller checks
-/// the rest of the text, because `aeson` converts the value before it checks the rest.
+/// the rest of the text, because each reader has its own error for it.
 pub(super) fn parse(text: &str, max_depth: usize) -> Result<(Tape<'_>, usize), ParseError> {
     // Pandoc JSON has about one node for each 4.6 bytes.
     parse_with_options(text, max_depth, usize::MAX, text.len() / 4 + 1)
@@ -676,6 +685,7 @@ impl<'a> Parser<'a> {
                 Some(b'0'..=b'9') => self.digits(),
                 other => return Err(number_error(other, true)),
             }
+            check_exponent(self.text.at(start..self.pos)).map_err(ParseError::Exponent)?;
         }
         Ok(self.text.at(start..self.pos))
     }

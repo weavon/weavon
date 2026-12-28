@@ -24,6 +24,10 @@ Some filters give errors: a return value of a wrong type.
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT = os.path.join(HERE, "..", "tests", "replay", "walk.txt")
@@ -251,6 +255,7 @@ def oracle_json(program):
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     if not pandoc or "GHCRTS" not in os.environ:
         sys.exit("set WEAVON_ORACLE_PANDOC and GHCRTS first")
+    checked_oracle(pandoc)
     done = subprocess.run(
         [pandoc, "lua", "-"], input=program.encode(), capture_output=True, timeout=60, check=True
     )

@@ -1,4 +1,4 @@
-use super::{NodeKind, NodePath, NodeRef, Poll, SourceMap, SourceSpan};
+use super::{NodeKind, NodePath, NodeRef, Poll, SourceSpan, SpanTable};
 use crate::slicing::EditExt as _;
 use crate::slicing::SliceExt as _;
 use crate::{Block, Inline, Pandoc};
@@ -17,7 +17,7 @@ struct Record {
 const LOOK_AHEAD: usize = 32;
 
 /// Collects the spans of nodes while a reader parses, and makes a
-/// [`SourceMap`] for the finished tree.
+/// [`SpanTable`] for the finished tree.
 ///
 /// A reader calls [`SpanRecorder::record`] after it makes a node, so a
 /// container comes after its children (post-order). The recorder nests the
@@ -144,7 +144,7 @@ impl SpanRecorder {
 
     /// Matches the records to the nodes of a finished tree and returns the
     /// spans by node path.
-    pub fn finish(self, blocks: &[Block]) -> SourceMap {
+    pub fn finish(self, blocks: &[Block]) -> SpanTable {
         self.finish_with_check(blocks, &mut || true)
             .unwrap_or_default()
     }
@@ -155,8 +155,8 @@ impl SpanRecorder {
         self,
         blocks: &[Block],
         check: &mut dyn FnMut() -> bool,
-    ) -> Option<SourceMap> {
-        let mut map = SourceMap::new();
+    ) -> Option<SpanTable> {
+        let mut map = SpanTable::new();
         let nodes: Vec<NodeRef<'_>> = blocks.iter().map(NodeRef::Block).collect();
         let mut path = NodePath::root();
         let mut poll = Poll::new(usize::MAX, check);
@@ -165,7 +165,7 @@ impl SpanRecorder {
     }
 
     /// Matches the records to a finished document.
-    pub fn finish_document(self, doc: &Pandoc) -> SourceMap {
+    pub fn finish_document(self, doc: &Pandoc) -> SpanTable {
         self.finish(&doc.blocks)
     }
 }
@@ -311,7 +311,7 @@ fn align(
     records: &[Record],
     nodes: &[NodeRef<'_>],
     path: &mut NodePath,
-    map: &mut SourceMap,
+    map: &mut SpanTable,
     poll: &mut Poll<'_>,
 ) {
     if records.is_empty() || nodes.is_empty() {

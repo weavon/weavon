@@ -1,4 +1,4 @@
-//! The names of the data files of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, grouped by shared prefix and
+//! The names of the data files of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, grouped by shared prefix and
 //! suffix so the static table stays compact.
 
 fn group(index: usize) -> &'static str {
@@ -8,7 +8,7 @@ fn group(index: usize) -> &'static str {
         .unwrap_or_default()
 }
 
-/// Returns `true` when `path` is one of the default data files of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns `true` when `path` is one of the default data files of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub(crate) fn contains(path: &str) -> bool {
     if let Some(tag) = path
         .strip_prefix("translations/")

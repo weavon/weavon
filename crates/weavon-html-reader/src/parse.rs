@@ -1,4 +1,4 @@
-//! The tree rules above the tokens. Each rule was found with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as
+//! The tree rules above the tokens. Each rule was found with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> as
 //! a black box.
 //!
 //! The parser is a recursive descent over the token list. An element whose
@@ -9,21 +9,24 @@
 //! way, and a step budget stops input that needs more work than that.
 
 use std::collections::hash_map::Entry;
-use weavon_ast::slicing::SliceExt as _;
+use std::time::Instant;
+use weavon_archive::xml::{DomCharge, XmlBudget, XmlLimits};
 use weavon_core::shared::text_from;
 
-use weavon_archive::mathml::mathml_to_tex;
-use weavon_archive::xml::{XmlBudget, XmlLimits, XmlOptions};
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle,
     MathType, MetaValue, QuoteType, Target, Text,
 };
 use weavon_core::shared::stringify;
-use weavon_core::{ConversionLimits, Extension, Extensions, LogMessage, SourcePos};
+use weavon_core::{
+    CancelToken, Context, ConversionLimits, Extension, Extensions, LogMessage, SourcePos,
+};
 
 mod blocks;
 mod containers;
 mod inlines;
+#[cfg(test)]
+mod limit_tests;
 mod uri;
 
 pub(crate) use containers::fix_plains;
@@ -35,10 +38,11 @@ use uri::{BaseUri, resolve_against, uri_parts};
 
 use crate::iframe::Outcome;
 use crate::table::CellBudget;
+use crate::tag::Tag;
 use crate::text::{
     CleanAttrs, Inlines, TextMode, attribute, clean_attributes_iter, clean_compact_attributes,
-    escape_uri, is_blank, plain_words_trimmed_edges, quoted_text_inlines, read_integer,
-    style_property, text_inlines, to_attr, to_attr_excluding,
+    escape_uri, is_blank, is_plain_word, plain_words_trimmed_edges, quoted_text_inlines,
+    read_integer, style_property, text_inlines, to_attr, to_attr_excluding, to_heading_attr,
 };
 use weavon_tagsoup::{
     AttrRange, CompactKind, CompactTokenView, CompactTokens, escape_into, render_close,
@@ -56,6 +60,9 @@ pub(crate) enum Stop {
     Budget,
     /// The tables need more generated cells than `Limits::max_table_cells`.
     TooLarge,
+    MathMemory,
+    Timeout,
+    Cancelled,
     /// Pandoc stops with an error at the token with this index.
     Fatal(usize),
 }
@@ -65,10 +72,46 @@ pub(crate) type Parse<T> = Result<T, Stop>;
 /// One item of a definition list: the term and the definitions.
 type DefinitionItem = (Vec<Inline>, Vec<Vec<Block>>);
 
-/// The owner of the blocks of an entry of `Parser::notes`.
-pub(crate) enum NoteOwner {
-    Note(Text),
-    DroppedFromNoteList,
+/// The open `script` or `style` element after a token. Its text has no
+/// escapes.
+fn raw_text_element<'a>(open: Option<&'a str>, token: CompactTokenView<'a>) -> Option<&'a str> {
+    match token {
+        CompactTokenView::Open(name @ ("script" | "style"), _) => open.or(Some(name)),
+        CompactTokenView::Close(name) if open == Some(name) => None,
+        _ => open,
+    }
+}
+
+pub(crate) struct Note {
+    pub(crate) id: Text,
+    pub(crate) content: Vec<Block>,
+    pub(crate) has_refs: bool,
+}
+
+pub(crate) struct NoteRefUses {
+    /// Not less than the references of the document. A failed rule does not
+    /// give back its references.
+    pub(crate) count: u32,
+    pub(crate) first_token: usize,
+}
+
+pub(crate) enum HeadingId {
+    Explicit(Text),
+    AutomaticBase(Text),
+    None,
+}
+
+pub(crate) struct MetaField {
+    pub(crate) key: Text,
+    pub(crate) value: MetaValue,
+    /// A second field with the same key makes a list, or replaces the first.
+    pub(crate) replaces: bool,
+}
+
+pub(crate) struct Heading {
+    pub(crate) id: HeadingId,
+    pub(crate) end_token: usize,
+    pub(crate) leading_div_id: Text,
 }
 
 /// The format name of a placeholder for a note reference. Input cannot make
@@ -78,275 +121,111 @@ pub(crate) const NOTE_REF_FORMAT: &str = "\u{0}weavon-noteref";
 /// The steps that the parser can use for each token before it stops.
 const STEPS_PER_TOKEN: u64 = 64;
 
+const STEPS_PER_DEADLINE_CHECK: u64 = 256;
+
 const FAILED_IN_PARA: u8 = 1;
 const FAILED_IN_PLAIN: u8 = 2;
 const FAILED_BLOCK: u8 = 4;
 const FAILED_DEFINITION_PART: u8 = 8;
-
-/// The extended set includes DocBook and EPUB tags and `title`.
-/// Only the HTML set can end a paragraph with a closing tag.
-fn is_html_block_tag(name: &str, extended: bool) -> bool {
-    weavon_ast::match_name! { name,
-        "!DOCTYPE"
-            | "?xml"
-            | "address"
-            | "article"
-            | "aside"
-            | "blockquote"
-            | "body"
-            | "canvas"
-            | "caption"
-            | "center"
-            | "col"
-            | "colgroup"
-            | "dd"
-            | "details"
-            | "dir"
-            | "div"
-            | "dl"
-            | "dt"
-            | "fieldset"
-            | "figcaption"
-            | "figure"
-            | "footer"
-            | "form"
-            | "frameset"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "head"
-            | "header"
-            | "hgroup"
-            | "hr"
-            | "html"
-            | "isindex"
-            | "li"
-            | "main"
-            | "menu"
-            | "meta"
-            | "nav"
-            | "noframes"
-            | "ol"
-            | "output"
-            | "p"
-            | "pre"
-            | "script"
-            | "section"
-            | "style"
-            | "summary"
-            | "table"
-            | "tbody"
-            | "td"
-            | "textarea"
-            | "tfoot"
-            | "th"
-            | "thead"
-            | "tr"
-            | "ul" => true,
-        "bibliolist"
-            | "calloutlist"
-            | "case"
-            | "caution"
-            | "classsynopsis"
-            | "cmdsynopsis"
-            | "default"
-            | "epigraph"
-            | "equation"
-            | "example"
-            | "formalpara"
-            | "funcsynopsis"
-            | "glosslist"
-            | "important"
-            | "informalequation"
-            | "informalexample"
-            | "informalfigure"
-            | "informaltable"
-            | "itemizedlist"
-            | "literallayout"
-            | "mediaobject"
-            | "msgset"
-            | "note"
-            | "orderedlist"
-            | "para"
-            | "procedure"
-            | "programlisting"
-            | "programlistingco"
-            | "qandaset"
-            | "screen"
-            | "screenco"
-            | "screenshot"
-            | "segmentedlist"
-            | "sidebar"
-            | "simpara"
-            | "simplelist"
-            | "switch"
-            | "synopsis"
-            | "task"
-            | "tip"
-            | "title"
-            | "variablelist"
-            | "warning" => extended,
-        _ => false,
-    }
-}
-
-/// The tags that are block-level or inline.
-#[inline]
-fn is_either_name(name: &str) -> bool {
-    name.starts_with(['?', '!'])
-        || weavon_ast::is_name!(
-            name,
-            "applet"
-                | "area"
-                | "audio"
-                | "button"
-                | "del"
-                | "embed"
-                | "iframe"
-                | "ins"
-                | "map"
-                | "noscript"
-                | "object"
-                | "progress"
-                | "source"
-                | "svg"
-                | "track"
-                | "video"
-        )
-}
-
-/// The open tags that end an open `p` element.
-#[inline]
-fn closes_p(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "address"
-            | "article"
-            | "aside"
-            | "blockquote"
-            | "dir"
-            | "div"
-            | "dl"
-            | "fieldset"
-            | "footer"
-            | "form"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "header"
-            | "hr"
-            | "main"
-            | "menu"
-            | "nav"
-            | "ol"
-            | "p"
-            | "pre"
-            | "section"
-            | "table"
-            | "ul"
-    )
-}
+const FAILED_IN_ENDNOTES_SHIFT: u32 = 2;
 
 /// A rule that reads one block element of the parser `P`.
 type BlockRule<P> = fn(&mut P, &mut Vec<Block>) -> Parse<()>;
 
-#[inline]
-fn is_block_name(name: &str) -> bool {
-    is_html_block_tag(name, true)
-}
-
-#[inline]
-fn is_heading(name: &str) -> bool {
-    matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
-}
-
 /// Returns true when the open tag `opening` ends an open element `open`.
-#[inline]
-fn closes(opening: &str, open: &str) -> bool {
-    weavon_ast::match_name! { open,
-        "body" | "html" | "div" | "blockquote" | "ol" | "ul" => return false,
-        "li" => return opening == "li",
-        "p" => return closes_p(opening),
+fn closes(opening: Tag, open: Tag) -> bool {
+    match open {
+        Tag::Body | Tag::Html | Tag::Div | Tag::Blockquote | Tag::Ol | Tag::Ul => return false,
+        Tag::Li => return opening == Tag::Li,
+        Tag::P => return opening.ends_paragraph(),
+        Tag::Meta | Tag::Option | Tag::Style | Tag::Script | Tag::Textarea | Tag::Title => {
+            return true;
+        }
         _ => {}
     }
-    match (opening, open) {
-        // Fast path for the most common inline tags: they never close
-        // normal containers except raw-text/metadata elements.
-        (
-            "em" | "strong" | "code" | "span" | "i" | "b" | "br" | "img" | "small" | "sub" | "sup"
-            | "u" | "s" | "q",
-            _,
-        ) => weavon_ast::is_name!(
-            open,
-            "meta" | "option" | "style" | "script" | "textarea" | "title" | "select"
-        ),
-        ("a", "a") => true,
-        ("a", _) => weavon_ast::is_name!(
-            open,
-            "meta" | "option" | "style" | "script" | "textarea" | "title" | "select"
-        ),
-        ("body", "head") => true,
-        ("th" | "td", "th" | "td") => true,
-        ("tr", "th" | "td" | "tr" | "colgroup") => true,
-        ("dd" | "dt", "dd" | "dt") => true,
-        ("rt", "rb") => true,
-        ("optgroup", "optgroup" | "option") | ("option", "option") => true,
-        (_, "meta") => true,
-        ("form", "form") | ("label", "label") | ("map", "map") | ("object", "object") => true,
-        (_, "option" | "style" | "script" | "textarea" | "title") => true,
-        (_, "select") if opening != "option" => true,
-        ("thead", "colgroup") => true,
-        ("tfoot", "tbody" | "thead" | "colgroup") => true,
-        ("tbody", "tbody" | "tfoot" | "thead" | "colgroup") => true,
-        _ if (is_heading(opening)
-            || weavon_ast::is_name!(
-                opening,
-                "dl" | "ol" | "ul" | "table" | "div" | "main" | "p"
-            ))
-            && is_heading(open) =>
+    match opening {
+        Tag::A | Tag::Form | Tag::Label | Tag::Map | Tag::Object if open == opening => true,
+        Tag::Body if open == Tag::Head => true,
+        Tag::Th | Tag::Td if open.is_cell() => true,
+        Tag::Tr if matches!(open, Tag::Th | Tag::Td | Tag::Tr | Tag::Colgroup) => true,
+        Tag::Dd | Tag::Dt if matches!(open, Tag::Dd | Tag::Dt) => true,
+        Tag::Rt if open == Tag::Rb => true,
+        Tag::Optgroup if open == Tag::Optgroup => true,
+        Tag::Thead if open == Tag::Colgroup => true,
+        Tag::Tfoot | Tag::Tbody
+            if matches!(
+                open,
+                Tag::Tr | Tag::Tbody | Tag::Tfoot | Tag::Thead | Tag::Colgroup
+            ) =>
         {
             true
         }
-        _ => is_block_name(opening) && !is_block_name(open) && !is_either_name(open),
+        _ if open == Tag::Select => opening != Tag::Option,
+        Tag::Dl | Tag::Ol | Tag::Ul | Tag::Table | Tag::Div | Tag::Main | Tag::P
+            if open.is_heading() =>
+        {
+            true
+        }
+        _ if open.is_heading() && opening.is_heading() => true,
+        _ => opening.is_block() && !open.is_block() && !open.is_either(),
     }
 }
 
-/// Returns, for each token, the index of the next `dt` or `dd` open tag or
-/// `dl` close tag at or after it, or the length of the list.
-fn next_definition_parts(input: &str, tokens: &CompactTokens) -> Vec<usize> {
-    let len = tokens.tokens.len();
-    let mut next = vec![len; len];
-    let mut part = len;
-    for index in (0..len).rev() {
-        let tok = tokens.tokens[index];
-        let is_part = match tok.kind() {
-            CompactKind::Open => matches!(tokens.resolve(input, tok.text), "dt" | "dd"),
-            CompactKind::Close => tokens.resolve(input, tok.text) == "dl",
-            _ => false,
-        };
-        if is_part {
-            part = index;
-        }
-        *next.at_mut(index) = part;
-    }
-    next
+#[derive(Clone, Copy)]
+struct Mark {
+    kind: CompactKind,
+    tag: Tag,
+    failed: u8,
 }
+
+fn marks(input: &str, tokens: &CompactTokens) -> Vec<Mark> {
+    let mark = |token: &weavon_tagsoup::CompactToken| Mark {
+        kind: token.kind(),
+        tag: match token.kind() {
+            CompactKind::Open | CompactKind::Close => Tag::of(tokens.resolve(input, token.text)),
+            CompactKind::Text | CompactKind::Comment => Tag::Other,
+        },
+        failed: 0,
+    };
+    tokens.tokens.iter().map(mark).collect()
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Node<'a> {
+    Open(Tag, AttrRange),
+    Close(Tag),
+    Text(&'a str),
+    Comment,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Element {
+    pub(crate) tag: Tag,
+    open: usize,
+}
+
+fn is_definition_part_mark(mark: Mark) -> bool {
+    matches!(
+        (mark.kind, mark.tag),
+        (CompactKind::Open, Tag::Dt | Tag::Dd) | (CompactKind::Close, Tag::Dl)
+    )
+}
+
+const WIDE_SPAN_LEN: usize = u32::MAX as usize;
 
 /// The state that a failed rule restores.
 #[derive(Clone, Copy)]
 struct Snapshot {
     pos: usize,
-    spans: Option<weavon_core::spans::RecorderMark>,
+    spans: Option<weavon_core::RecorderMark>,
     cell_budget: CellBudget,
+    math_memory: DomCharge,
     logs: usize,
     notes: usize,
     headings: usize,
+    meta: usize,
+    in_endnotes: bool,
+    in_note_list: bool,
 }
 
 /// An internal block marker. Input cannot make a raw block with this format.
@@ -359,7 +238,6 @@ pub(crate) struct Parser<'a> {
     input: &'a str,
     line_index: std::cell::OnceCell<weavon_tagsoup::LineIndex>,
     tokens: &'a CompactTokens,
-    xml_budget: XmlBudget,
     pos: usize,
     extensions: Extensions,
     source: Text,
@@ -367,50 +245,48 @@ pub(crate) struct Parser<'a> {
     max_depth: usize,
     pub(crate) steps: u64,
     max_steps: u64,
-    failed: Vec<u8>,
+    marks: Vec<Mark>,
     in_plain: bool,
     mode: TextMode,
     /// The innermost `q` element: a double quotation, or a single one inside it.
     quote_context: Option<QuoteType>,
     in_list_item: bool,
+    /// The content of a note section, where a link back to a note reference
+    /// shows nothing. The end of an inner note section also ends this state.
+    in_endnotes: bool,
+    /// The list of the notes in a note section from its first item. Lists and
+    /// rules in it are usual blocks, and not other lists of notes.
+    in_note_list: bool,
     /// The cells that the tables of the document made without input text
     /// for them. A failed rule gives them back.
     pub(crate) cell_budget: CellBudget,
+    pub(crate) math_memory: DomCharge,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) cancel: Option<CancelToken>,
     /// The number of open code elements.
     code_depth: usize,
     /// True when the last element ended at the end of the input.
     ended_at_eof: bool,
     /// The last token at which an inline rule failed.
     furthest_failure: usize,
-    close_tables: Vec<(&'static str, Vec<u32>)>,
-    /// For each token, the index of the next `dt` or `dd` open tag or `dl`
-    /// close tag at or after it. Empty until the first definition list.
+    close_tables: Vec<(Tag, Vec<u32>)>,
     next_definition_part: Vec<usize>,
-    /// The token after each heading, in parse order, for a duplicate identifier message.
-    pub(crate) heading_ends: Vec<usize>,
+    pub(crate) headings: Vec<Heading>,
     /// True when any heading was parsed inside a nested container (`depth > 0`).
     pub(crate) has_nested_headings: bool,
-    /// True when any parsed `Div` has a non-empty `id`.
-    pub(crate) has_id_div: bool,
     /// True when any parsed `Div` has `role="main"`.
     pub(crate) has_main_div: bool,
     /// The messages, each with the index of the token that it is about.
     pub(crate) logs: Vec<(usize, LogMessage)>,
-    /// The notes of the document: the owner, the content, the indexes in
-    /// `heading_ends` of the headings that the content holds, and whether any
-    /// note reference was parsed inside the note.
-    pub(crate) notes: Vec<(NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)>,
+    pub(crate) notes: Vec<Note>,
     /// The note references that the parse made, with the ones of failed
     /// attempts. With none, no inline of the result is a note reference.
     pub(crate) note_refs: usize,
-    /// Conservative upper-bound reference count per note id (may overcount if
-    /// a speculative rule rolled back, never undercounts).
-    pub(crate) note_ref_counts: std::collections::HashMap<Text, u32>,
+    pub(crate) note_ref_uses: std::collections::HashMap<Text, NoteRefUses>,
     /// Top-level block indices produced by `document()` that may contain note references.
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
-    pub(crate) meta: Vec<(Text, MetaValue)>,
-    meta_index: std::collections::HashMap<Text, usize>,
+    pub(crate) meta: Vec<MetaField>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
@@ -456,7 +332,6 @@ impl<'a> Parser<'a> {
             input,
             line_index: std::cell::OnceCell::new(),
             tokens,
-            xml_budget: XmlBudget::new(XmlLimits::from_conversion_limits(limits)),
             pos: 0,
             extensions,
             source,
@@ -466,31 +341,34 @@ impl<'a> Parser<'a> {
             max_steps: token_count
                 .saturating_add(16)
                 .saturating_mul(STEPS_PER_TOKEN),
-            failed: vec![0; tok_len],
+            marks: marks(input, tokens),
             in_plain: false,
             mode: TextMode::Normal,
             quote_context: None,
             in_list_item: false,
+            in_endnotes: false,
+            in_note_list: false,
             code_depth: 0,
             cell_budget: CellBudget {
                 used: 0,
                 max: limits.limits.max_table_cells,
             },
+            math_memory: DomCharge::new(&XmlBudget::new(XmlLimits::from_conversion_limits(limits))),
+            deadline: None,
+            cancel: None,
             ended_at_eof: false,
             furthest_failure: 0,
             close_tables: Vec::new(),
             next_definition_part: Vec::new(),
-            heading_ends: Vec::new(),
+            headings: Vec::new(),
             has_nested_headings: false,
-            has_id_div: false,
             has_main_div: false,
             logs: Vec::new(),
             notes: Vec::new(),
             note_refs: 0,
-            note_ref_counts: std::collections::HashMap::new(),
+            note_ref_uses: std::collections::HashMap::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
-            meta_index: std::collections::HashMap::new(),
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
@@ -547,8 +425,112 @@ impl<'a> Parser<'a> {
     }
 
     #[inline]
-    pub(crate) fn peek(&self) -> Option<CompactTokenView<'a>> {
-        self.tokens.view(self.input, self.pos)
+    pub(crate) fn peek(&self) -> Option<Node<'a>> {
+        self.node(self.pos)
+    }
+
+    #[inline]
+    fn node(&self, index: usize) -> Option<Node<'a>> {
+        let &mark = self.marks.get(index)?;
+        Some(match mark.kind {
+            CompactKind::Open => Node::Open(mark.tag, self.tokens.tokens.get(index)?.attr_range()),
+            CompactKind::Close => Node::Close(mark.tag),
+            CompactKind::Text => {
+                let token = self.tokens.tokens.get(index)?;
+                Node::Text(self.tokens.resolve(self.input, token.text))
+            }
+            CompactKind::Comment => Node::Comment,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn at_close(&self, tag: Tag) -> bool {
+        self.is_close(self.pos, tag)
+    }
+
+    #[inline]
+    pub(crate) fn is_close_at(&self, index: usize, tag: Tag) -> bool {
+        self.is_close(index, tag)
+    }
+
+    #[inline]
+    pub(crate) fn at_open_at(&self, index: usize, tag: Tag) -> bool {
+        self.marks
+            .get(index)
+            .is_some_and(|mark| mark.kind == CompactKind::Open && mark.tag == tag)
+    }
+
+    #[inline]
+    pub(crate) fn open_attr_range_at(&self, index: usize) -> AttrRange {
+        self.tokens
+            .tokens
+            .get(index)
+            .map_or(AttrRange { start: 0, len: 0 }, |token| token.attr_range())
+    }
+
+    #[inline]
+    fn tag(&self, index: usize) -> Tag {
+        self.marks.get(index).map_or(Tag::Other, |mark| mark.tag)
+    }
+
+    #[inline]
+    fn token_text(&self, index: usize) -> &'a str {
+        let token = self.tokens.tokens.get(index);
+        token.map_or("", |token| self.tokens.resolve(self.input, token.text))
+    }
+
+    #[inline]
+    pub(crate) fn element(&self) -> Element {
+        Element {
+            tag: self.tag(self.pos),
+            open: self.pos,
+        }
+    }
+
+    #[inline]
+    fn is_close(&self, index: usize, tag: Tag) -> bool {
+        self.marks
+            .get(index)
+            .is_some_and(|mark| mark.kind == CompactKind::Close && mark.tag == tag)
+    }
+
+    #[inline]
+    fn is_same_name(&self, tag: Tag, open: usize, close: usize) -> bool {
+        tag.is_one_name() || self.token_text(close) == self.token_text(open)
+    }
+
+    #[inline]
+    pub(crate) fn at_open(&self, tag: Tag) -> bool {
+        self.marks
+            .get(self.pos)
+            .is_some_and(|mark| mark.kind == CompactKind::Open && mark.tag == tag)
+    }
+
+    #[inline]
+    fn only_text(&self) -> Option<&'a str> {
+        let [open, text, close] = self.marks.get(self.pos..self.pos + 3)? else {
+            return None;
+        };
+        let is_match = text.kind == CompactKind::Text
+            && close.kind == CompactKind::Close
+            && close.tag == open.tag
+            && self.is_same_name(open.tag, self.pos, self.pos + 2)
+            && self.depth < self.max_depth;
+        is_match.then(|| self.token_text(self.pos + 1))
+    }
+
+    #[inline]
+    fn skip_text_element(&mut self) -> Parse<()> {
+        self.step()?;
+        self.furthest_failure = self.furthest_failure.max(self.pos + 1);
+        self.ended_at_eof = false;
+        self.pos += 3;
+        Ok(())
+    }
+
+    #[inline]
+    fn plain_words(&self, text: &str) -> Option<(Option<Inline>, Vec<Inline>, Option<Inline>)> {
+        plain_words_trimmed_edges(text, self.mode, self.extensions)
     }
 
     #[inline]
@@ -567,10 +549,13 @@ impl<'a> Parser<'a> {
             return false;
         }
         for a in self.tokens.raw_attrs(range) {
-            if matches!(
-                self.tokens.resolve(self.input, a.key),
-                "epub:type" | "data-epub:type"
-            ) {
+            let klen = a.key.len();
+            if (klen == 9 || klen == 14 || klen == WIDE_SPAN_LEN)
+                && matches!(
+                    self.tokens.resolve(self.input, a.key),
+                    "epub:type" | "data-epub:type"
+                )
+            {
                 return true;
             }
         }
@@ -579,12 +564,30 @@ impl<'a> Parser<'a> {
 
     #[inline]
     pub(crate) fn raw_attr(&self, range: AttrRange, name: &str) -> Option<&'a str> {
+        if range.is_empty() {
+            return None;
+        }
+        let want = name.len();
         for a in self.tokens.raw_attrs(range) {
-            if self.tokens.resolve(self.input, a.key) == name {
+            let klen = a.key.len();
+            if (klen == want || klen == WIDE_SPAN_LEN)
+                && self.tokens.resolve(self.input, a.key) == name
+            {
                 return Some(self.tokens.resolve(self.input, a.value));
             }
         }
         None
+    }
+
+    #[inline]
+    pub(crate) fn skip_blank_and_comments(&mut self) {
+        while let Some(&mark) = self.marks.get(self.pos) {
+            match mark.kind {
+                CompactKind::Text if is_blank(self.token_text(self.pos)) => self.pos += 1,
+                CompactKind::Comment => self.pos += 1,
+                _ => break,
+            }
+        }
     }
 
     #[inline]
@@ -610,7 +613,26 @@ impl<'a> Parser<'a> {
         if self.steps > self.max_steps {
             return Err(Stop::Budget);
         }
+        if self.steps % STEPS_PER_DEADLINE_CHECK == 1 {
+            self.check_deadline()?;
+        }
         Ok(())
+    }
+
+    #[inline]
+    fn check_deadline_at_token(&self, token: usize) -> Parse<()> {
+        if (token as u64).is_multiple_of(STEPS_PER_DEADLINE_CHECK) {
+            self.check_deadline()?;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn check_deadline(&self) -> Parse<()> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return Err(Stop::Cancelled);
+        }
+        Context::check_deadline_at(self.deadline).map_err(|_| Stop::Timeout)
     }
 
     pub(crate) fn nested<T>(&mut self, rule: impl FnOnce(&mut Self) -> Parse<T>) -> Parse<T> {
@@ -628,9 +650,13 @@ impl<'a> Parser<'a> {
             pos: self.pos,
             spans: self.spans.as_ref().map(weavon_core::SpanRecorder::mark),
             cell_budget: self.cell_budget,
+            math_memory: self.math_memory,
             logs: self.logs.len(),
             notes: self.notes.len(),
-            headings: self.heading_ends.len(),
+            headings: self.headings.len(),
+            meta: self.meta.len(),
+            in_endnotes: self.in_endnotes,
+            in_note_list: self.in_note_list,
         }
     }
 
@@ -640,9 +666,21 @@ impl<'a> Parser<'a> {
             recorder.truncate(mark);
         }
         self.cell_budget = snapshot.cell_budget;
+        self.math_memory = snapshot.math_memory;
         self.logs.truncate(snapshot.logs);
         self.notes.truncate(snapshot.notes);
-        self.heading_ends.truncate(snapshot.headings);
+        self.headings.truncate(snapshot.headings);
+        self.meta.truncate(snapshot.meta);
+        self.in_endnotes = snapshot.in_endnotes;
+        self.in_note_list = snapshot.in_note_list;
+    }
+
+    fn block_flag(&self, flag: u8) -> u8 {
+        if self.in_endnotes && !self.in_note_list {
+            flag << FAILED_IN_ENDNOTES_SHIFT
+        } else {
+            flag
+        }
     }
 
     fn position(&self, index: usize) -> SourcePos {
@@ -668,37 +706,31 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Returns the index of the next close tag `name` after the current token.
-    ///
-    /// The first call for a name collects the sorted positions of all matching
-    /// close tags so repeated lookups use binary search without O(N) dense
-    /// tables per tag name.
-    fn next_close(&mut self, name: &'static str) -> Option<usize> {
-        let tokens = &self.tokens.tokens;
-        let scan_start = self.pos.saturating_add(1);
-        let scan_end = scan_start.saturating_add(64).min(tokens.len());
-        for (offset, tok) in tokens.at(scan_start..scan_end).iter().enumerate() {
-            if tok.kind() == CompactKind::Close && self.tokens.resolve(self.input, tok.text) == name
-            {
-                return Some(scan_start + offset);
-            }
+    fn next_close(&mut self, tag: Tag) -> Option<usize> {
+        let len = self.marks.len();
+        let scan_start = self.pos.saturating_add(1).min(len);
+        let scan_end = scan_start.saturating_add(64).min(len);
+        if let Some(rel) = self.marks.get(scan_start..scan_end).and_then(|slice| {
+            slice
+                .iter()
+                .position(|mark| mark.kind == CompactKind::Close && mark.tag == tag)
+        }) {
+            return Some(scan_start + rel);
         }
-        if scan_end == tokens.len() {
+        if scan_end == len {
             return None;
         }
-        let table = match self.close_tables.iter().position(|(key, _)| *key == name) {
+        let table = match self.close_tables.iter().position(|(key, _)| *key == tag) {
             Some(index) => index,
             None => {
-                let mut positions = Vec::new();
-                for (index, tok) in tokens.iter().enumerate() {
-                    if tok.kind() == CompactKind::Close
-                        && self.tokens.resolve(self.input, tok.text) == name
-                        && let Ok(idx) = u32::try_from(index)
-                    {
-                        positions.push(idx);
-                    }
-                }
-                self.close_tables.push((name, positions));
+                let positions = self
+                    .marks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, mark)| mark.kind == CompactKind::Close && mark.tag == tag)
+                    .map_while(|(index, _)| u32::try_from(index).ok())
+                    .collect();
+                self.close_tables.push((tag, positions));
                 self.close_tables.len() - 1
             }
         };
@@ -710,15 +742,15 @@ impl<'a> Parser<'a> {
 
     /// Returns the index after the close tag of the element at the current
     /// token, or the index after the open tag when the element has no close tag.
-    fn raw_element_end(&mut self, name: &'static str) -> usize {
-        self.next_close(name)
+    fn raw_element_end(&mut self) -> usize {
+        self.next_close(self.element().tag)
             .map_or(self.pos + 1, |close| close + 1)
     }
 
     /// Returns the index after the close tag of the element at the current
     /// token, or the end of the input.
-    fn element_end(&mut self, name: &'static str) -> usize {
-        self.next_close(name)
+    fn element_end(&mut self) -> usize {
+        self.next_close(self.element().tag)
             .map_or(self.tokens.tokens.len(), |close| close + 1)
     }
 
@@ -740,15 +772,8 @@ impl<'a> Parser<'a> {
                     escape_into(text, &mut raw);
                     continue;
                 }
-                Some(CompactTokenView::Open(name, _))
-                    if raw_text.is_none() && matches!(name, "script" | "style") =>
-                {
-                    raw_text = Some(name);
-                }
-                Some(CompactTokenView::Close(name)) if raw_text == Some(name) => {
-                    raw_text = None;
-                }
-                _ => {}
+                Some(view) => raw_text = raw_text_element(raw_text, view),
+                None => {}
             }
             self.render(index, &mut raw);
         }
@@ -769,49 +794,47 @@ impl<'a> Parser<'a> {
         Stop::Fail
     }
 
-    /// Returns true when the element `tag` ends at the current token. The
-    /// close tag of the element is consumed.
-    #[inline]
-    pub(crate) fn ends(&mut self, tag: &str) -> bool {
-        let Some(&tok) = self.tokens.tokens.get(self.pos) else {
-            self.ended_at_eof = true;
+    pub(crate) fn ends(&mut self, element: Element) -> bool {
+        let mark = self.marks.get(self.pos);
+        self.ended_at_eof = mark.is_none();
+        let Some(&Mark {
+            kind, tag: close, ..
+        }) = mark
+        else {
             return true;
         };
-        self.ended_at_eof = false;
-        match tok.kind() {
-            CompactKind::Text | CompactKind::Comment => false,
-            CompactKind::Close => {
-                let name = self.tokens.resolve(self.input, tok.text);
-                if name == tag || matches!(name, "td" | "th") && matches!(tag, "td" | "th") {
-                    self.pos += 1;
-                    true
-                } else if matches!(name, "td" | "th") && is_block_name(tag) {
-                    true
-                } else {
-                    weavon_ast::match_name! { tag,
-                        "li" => matches!(name, "ul" | "ol"),
-                        "dd" | "dt" => name == "dl",
-                        "td" | "th" => name == "table",
-                        "tr" => weavon_ast::is_name!(name, "tbody" | "thead" | "tfoot" | "table"),
-                        "thead" | "tbody" | "tfoot" | "caption" | "colgroup" => name == "table",
-                        "p" => is_html_block_tag(name, false),
-                        _ => false,
-                    }
-                }
+        match kind {
+            CompactKind::Text | CompactKind::Comment => return false,
+            CompactKind::Open => return closes(close, element.tag),
+            CompactKind::Close => {}
+        }
+        if close == element.tag && self.is_same_name(close, element.open, self.pos)
+            || close.is_cell() && element.tag.is_cell()
+        {
+            self.pos += 1;
+            return true;
+        }
+        if close.is_cell() && element.tag.is_block() {
+            return true;
+        }
+        match element.tag {
+            Tag::Li => matches!(close, Tag::Ul | Tag::Ol),
+            Tag::Dd | Tag::Dt => close == Tag::Dl,
+            Tag::Td | Tag::Th | Tag::Thead | Tag::Tbody | Tag::Tfoot | Tag::Colgroup => {
+                close == Tag::Table
             }
-            CompactKind::Open => {
-                let name = self.tokens.resolve(self.input, tok.text);
-                closes(name, tag)
-            }
+            Tag::Tr => matches!(close, Tag::Tbody | Tag::Thead | Tag::Tfoot | Tag::Table),
+            Tag::P => close.is_html_block(),
+            _ => false,
         }
     }
 
     fn try_rule(&mut self, flag: u8, rule: impl FnOnce(&mut Self) -> Parse<()>) -> Parse<()> {
         let start = self.pos;
         if self
-            .failed
+            .marks
             .get(start)
-            .is_some_and(|flags| flags & flag != 0)
+            .is_some_and(|mark| mark.failed & flag != 0)
         {
             return Err(Stop::Fail);
         }
@@ -819,8 +842,8 @@ impl<'a> Parser<'a> {
         let result = rule(self);
         if result == Err(Stop::Fail) {
             self.restore(snapshot);
-            if let Some(flags) = self.failed.get_mut(start) {
-                *flags |= flag;
+            if let Some(mark) = self.marks.get_mut(start) {
+                mark.failed |= flag;
             }
         }
         result
@@ -867,36 +890,29 @@ impl<'a> Parser<'a> {
         if self.spans.is_some() || self.depth >= self.max_depth {
             return Ok(None);
         }
-        let Some(&t1) = self.tokens.tokens.get(self.pos + 1) else {
-            return Ok(None);
-        };
-        if t1.kind() == CompactKind::Close
-            && matches!(self.tokens.resolve(self.input, t1.text), "td" | "th")
-        {
+        let is_end = |mark: &Mark| mark.kind == CompactKind::Close && mark.tag.is_cell();
+        let next = self.marks.get(self.pos + 1);
+        if next.is_some_and(is_end) {
             self.ended_at_eof = false;
             self.pos += 2;
             return Ok(Some(Vec::new()));
         }
-        if t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && matches!(self.tokens.resolve(self.input, t2.text), "td" | "th")
+        if next.is_some_and(|mark| mark.kind == CompactKind::Text)
+            && self.marks.get(self.pos + 2).is_some_and(is_end)
+            && let Some((_, items, _)) = self.plain_words(self.token_text(self.pos + 1))
         {
-            let text = self.tokens.resolve(self.input, t1.text);
-            if let Some((_, items, _)) = plain_words_trimmed_edges(text, self.mode, self.extensions)
-            {
-                self.step()?;
-                self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-                self.ended_at_eof = false;
-                self.pos += 3;
-                return Ok(Some(if items.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Block::Plain(items)]
-                }));
-            }
+            self.skip_text_element()?;
+            return Ok(Some(plain_block(items)));
         }
         Ok(None)
+    }
+}
+
+fn plain_block(items: Vec<Inline>) -> Vec<Block> {
+    if items.is_empty() {
+        Vec::new()
+    } else {
+        vec![Block::Plain(items)]
     }
 }
 
@@ -906,6 +922,7 @@ mod tests {
 
     #[test]
     fn a_block_tag_ends_an_inline_element() {
+        let closes = |opening, open| closes(Tag::of(opening), Tag::of(open));
         assert!(closes("script", "b"));
         assert!(closes("div", "span"));
         assert!(!closes("video", "b"));

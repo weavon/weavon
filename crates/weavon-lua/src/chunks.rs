@@ -128,39 +128,19 @@ fn meta_table_part(index: usize) -> &'static str {
     split_meta_table_part(chunk_at(7), index)
 }
 
-/// Packed `Object` type specs table.
-pub(crate) fn type_specs() -> &'static str {
-    meta_table_part(0)
-}
-
-/// Space-separated Pandoc constructor names.
-pub(crate) fn constructors() -> &'static str {
-    meta_table_part(1)
-}
-
-/// Space-separated Pandoc string constant names.
-pub(crate) fn constants() -> &'static str {
-    meta_table_part(2)
-}
-
-/// Space-separated `PANDOC_STATE` field names.
-pub(crate) fn state_keys() -> &'static str {
-    meta_table_part(3)
-}
-
 /// Space-separated filter lookup order names.
 pub(crate) fn lookup_order() -> &'static str {
-    meta_table_part(4)
+    meta_table_part(0)
 }
 
 /// Pipe-separated `pandoc.readers` keys.
 pub(crate) fn reader_names() -> &'static str {
-    meta_table_part(5)
+    meta_table_part(1)
 }
 
 /// Pipe-separated `pandoc.writers` keys.
 pub(crate) fn writer_names() -> &'static str {
-    meta_table_part(6)
+    meta_table_part(2)
 }
 
 #[cfg(test)]
@@ -206,16 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn meta_tables_parse_all_seven_sections_with_crlf() {
-        let embedded = [
-            type_specs(),
-            constructors(),
-            constants(),
-            state_keys(),
-            lookup_order(),
-            reader_names(),
-            writer_names(),
-        ];
+    fn meta_tables_parse_all_sections_with_crlf() {
+        let embedded = [lookup_order(), reader_names(), writer_names()];
         for (i, part) in embedded.iter().enumerate() {
             assert!(!part.is_empty(), "embedded section {i} must not be empty");
             assert!(
@@ -223,17 +195,12 @@ mod tests {
                 "embedded section {i} must not contain CR"
             );
         }
-        assert_eq!(meta_table_part(7), "");
+        assert_eq!(meta_table_part(3), "");
 
         let raw_lf = chunk_at(7);
         let crlf = raw_lf.replace('\n', "\r\n");
-        let parsed: Vec<&str> = (0..7).map(|i| split_meta_table_part(&crlf, i)).collect();
-        assert_eq!(
-            parsed[0].lines().collect::<Vec<_>>(),
-            embedded[0].lines().collect::<Vec<_>>(),
-            "type_specs lines must match under CRLF"
-        );
-        for i in 1..7 {
+        let parsed: Vec<&str> = (0..3).map(|i| split_meta_table_part(&crlf, i)).collect();
+        for i in 0..3 {
             assert_eq!(parsed[i], embedded[i], "section {i} mismatch under CRLF");
             assert!(
                 !parsed[i].contains('\r'),

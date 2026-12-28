@@ -25,6 +25,8 @@ nav#book-toc li.lvl-3{padding-inline-start:1.7rem;font-size:.86rem}
 nav#book-toc a{color:var(--fg);text-decoration:none}
 nav#book-toc a:hover{color:var(--accent)}
 nav#book-toc .toc-section-number{color:var(--muted);margin-inline-end:.25rem}
+.header-section-number{color:var(--muted);margin-inline-end:.25rem}
+span.smallcaps{font-variant:small-caps}
 main.content{max-width:74ch;width:100%;margin:0 auto;padding:2rem 1.75rem 4rem}
 section.chapter{margin-bottom:3rem}
 table{border-collapse:collapse;width:100%;margin:1.25rem 0;font-size:.94rem}

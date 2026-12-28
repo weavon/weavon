@@ -7,6 +7,7 @@ mod ansi;
 mod bbcode;
 mod chunked;
 mod context;
+mod escapes;
 mod highlight;
 mod icml;
 mod resource;
@@ -62,9 +63,7 @@ pub fn writer(format: &str) -> Option<Writer> {
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
             validate(doc, context)?;
             let output = render(doc, options, context).map_err(weavon_core::Error::from)?;
-            if output.len() as u64 > context.limits.max_input_size {
-                return Err(output_limit_error());
-            }
+            check_output(output.len(), output_limit(context))?;
             Ok(weavon_core::shared::text_owned(output))
         },
     ))))
@@ -85,6 +84,11 @@ fn columns(options: &WriterOptions) -> Option<usize> {
         .flatten()
 }
 
+fn output_limit(context: &Context) -> u64 {
+    let limits = &context.limits;
+    limits.max_input_size.min(limits.max_output_size)
+}
+
 fn output_limit_error() -> Error {
     crate::app_err("The output exceeds the size limit.")
 }
@@ -100,39 +104,55 @@ fn check_output(bytes: usize, mut limit: u64) -> Result<()> {
     charge_output(&mut limit, bytes)
 }
 
-fn append_output(output: &mut String, text: &str, limit: u64) -> Result<()> {
-    check_output(output.len().saturating_add(text.len()), limit)?;
-    output.push_str(text);
-    Ok(())
-}
-
-#[inline(never)]
-fn push_joined(
-    output: &mut String,
-    first: &mut bool,
-    part: &str,
-    separator: &str,
-    limit: u64,
-    skip_empty: bool,
-) -> Result<()> {
-    if skip_empty && part.is_empty() {
-        return Ok(());
-    }
-    if !*first {
-        append_output(output, separator, limit)?;
-    }
-    append_output(output, part, limit)?;
-    *first = false;
-    Ok(())
-}
-
-#[inline(never)]
-fn join_two(a: &str, b: &str, separator: &str, limit: u64, skip_empty: bool) -> Result<String> {
+fn fill(pattern: &str, args: &[&str]) -> String {
     let mut out = String::new();
-    let mut first = true;
-    push_joined(&mut out, &mut first, a, separator, limit, skip_empty)?;
-    push_joined(&mut out, &mut first, b, separator, limit, skip_empty)?;
-    Ok(out)
+    fill_into(&mut out, pattern, args);
+    out
+}
+
+fn fill_into(out: &mut String, pattern: &str, args: &[&str]) {
+    debug_assert_eq!(pattern.matches('{').count(), args.len());
+    out.reserve(filled_len(pattern, args));
+    let mut args = args.iter();
+    for (index, part) in pattern.split('{').enumerate() {
+        if index != 0 {
+            out.push_str(args.next().copied().unwrap_or_default());
+        }
+        out.push_str(part.strip_prefix('}').unwrap_or(part));
+    }
+}
+
+fn filled_len(pattern: &str, args: &[&str]) -> usize {
+    let text = pattern.len().saturating_sub(2 * args.len());
+    args.iter()
+        .fold(text, |bytes, arg| bytes.saturating_add(arg.len()))
+}
+
+struct Budget {
+    left: u64,
+    over_limit: bool,
+}
+
+impl Budget {
+    fn new(left: u64) -> Self {
+        Self {
+            left,
+            over_limit: false,
+        }
+    }
+
+    fn fits(&mut self, bytes: usize) -> bool {
+        self.over_limit |= bytes as u64 > self.left;
+        !self.over_limit
+    }
+
+    fn charge(&mut self, bytes: usize) -> bool {
+        let fits = self.fits(bytes);
+        if fits {
+            self.left -= bytes as u64;
+        }
+        fits
+    }
 }
 
 fn check_layout(doc: &Doc, limit: u64) -> Result<()> {
@@ -211,7 +231,7 @@ fn render_template_with(
 fn fragment_stream(context: &Context, width: Option<usize>) -> Stream {
     Stream::limited(
         width,
-        usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX),
+        usize::try_from(output_limit(context)).unwrap_or(usize::MAX),
     )
 }
 
@@ -233,7 +253,7 @@ fn render_template_width(
     width: Option<usize>,
     set_fields: impl FnOnce(&mut weavon_templates::Context),
 ) -> Result<String> {
-    let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
+    let limit = usize::try_from(output_limit(context)).unwrap_or(usize::MAX);
     let Some(template) = &options.template else {
         return if width.is_none() {
             body.render_limited(limit).ok_or_else(output_limit_error)
@@ -249,7 +269,7 @@ fn render_template_width(
         inlines,
     )?;
     set_fields(&mut scope);
-    scope.insert("body", Val::Simple(body));
+    scope.insert("body", Val::from(body));
     context.render_template_owned(template, scope, width)
 }
 

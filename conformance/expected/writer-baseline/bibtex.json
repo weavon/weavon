@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "body-citation#e2e:biblatex": {
       "key": "6ce68c7a4ed01997",
@@ -16,17 +16,17 @@
     "body-citation#read": {
       "key": "879cdbe07a47b306",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"DOI\":{\"t\":\"MetaString\",\"c\":\"10.5555/salt.724\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Journal of Shelf Surveys\"},\"id\":{\"t\":\"MetaString\",\"c\":\"wren-rings\"},\"issue\":{\"t\":\"MetaString\",\"c\":\"2\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2024\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaString\",\"c\":\"9\"}]}]}}},\"page\":{\"t\":\"MetaString\",\"c\":\"17–24\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Salt\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"marks\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"steel\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"article-journal\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"7\"}}},{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Mora\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ivo\"}}}]},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Dock Repairs\"},\"editor\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Vale\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Rina\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"mora-hinges\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2020\"}]}]}}},\"page\":{\"t\":\"MetaString\",\"c\":\"41-53\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Alder Press\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Bath\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Hinges at North Dock\"},\"type\":{\"t\":\"MetaString\",\"c\":\"chapter\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"mora-hinges\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[Mora]\"}]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"wren-rings\"},\"type\":{\"t\":\"MetaString\",\"c\":\"article-journal\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Salt\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"marks\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"steel\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2024\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaString\",\"c\":\"9\"}]}]}}},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Journal of Shelf Surveys\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"7\"},\"issue\":{\"t\":\"MetaString\",\"c\":\"2\"},\"page\":{\"t\":\"MetaString\",\"c\":\"17–24\"},\"DOI\":{\"t\":\"MetaString\",\"c\":\"10.5555/salt.724\"}}},{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"mora-hinges\"},\"type\":{\"t\":\"MetaString\",\"c\":\"chapter\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Hinges at North Dock\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Ivo\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Mora\"}}}]},\"editor\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Rina\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Vale\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2020\"}]}]}}},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Dock Repairs\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Alder Press\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Bath\"},\"page\":{\"t\":\"MetaString\",\"c\":\"41-53\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"mora-hinges\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[Mora]\"}]]}]}]}\n",
       "stderr": ""
     },
     "body-citation#write:biblatex": {
-      "key": "a396868081400a26",
+      "key": "075190a69ebee1c8",
       "exit": 0,
       "stdout": "@article{wren-rings,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Salt \\emph{Marks} and Steel},\n  journal = {Journal of Shelf Surveys},\n  volume = {7},\n  number = {2},\n  pages = {17–24},\n  date = {2024-03-09},\n  doi = {10.5555/salt.724}\n}\n@incollection{mora-hinges,\n  author = {Mora, Ivo},\n  editor = {Vale, Rina},\n  publisher = {Alder Press},\n  title = {Hinges at {North} {Dock}},\n  booktitle = {Dock Repairs},\n  pages = {41-53},\n  date = {2020},\n  address = {Bath}\n}\n",
       "stderr": ""
     },
     "body-citation#write:bibtex": {
-      "key": "a46c46786fa68f23",
+      "key": "bfb76f663e96ba11",
       "exit": 0,
       "stdout": "@article{wren-rings,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Salt \\emph{Marks} and Steel},\n  journal = {Journal of Shelf Surveys},\n  volume = {7},\n  number = {2},\n  pages = {17–24},\n  year = {2024},\n  month = {mar},\n  doi = {10.5555/salt.724}\n}\n@incollection{mora-hinges,\n  author = {Mora, Ivo},\n  editor = {Vale, Rina},\n  publisher = {Alder Press},\n  title = {Hinges at {North} {Dock}},\n  booktitle = {Dock Repairs},\n  pages = {41-53},\n  year = {2020},\n  address = {Bath}\n}\n",
       "stderr": ""
@@ -46,17 +46,17 @@
     "book-chapter#read": {
       "key": "220ca6265469d38d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Mora\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ivo\"}}}]},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Dock Repairs\"},\"editor\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Vale\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Rina\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"mora-hinges\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2020\"}]}]}}},\"page\":{\"t\":\"MetaString\",\"c\":\"41-53\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Alder Press\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Bath\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Hinges at North Dock\"},\"type\":{\"t\":\"MetaString\",\"c\":\"chapter\"}}}]}},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"hinge\",[],[]],[{\"t\":\"Str\",\"c\":\"Pier\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"survey\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"mora-hinges\"},\"type\":{\"t\":\"MetaString\",\"c\":\"chapter\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Hinges at North Dock\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Ivo\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Mora\"}}}]},\"editor\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Rina\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Vale\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2020\"}]}]}}},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Dock Repairs\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Alder Press\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Bath\"},\"page\":{\"t\":\"MetaString\",\"c\":\"41-53\"}}}]}},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"hinge\",[],[]],[{\"t\":\"Str\",\"c\":\"Pier\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"survey\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin.\"}]}]}\n",
       "stderr": ""
     },
     "book-chapter#write:biblatex": {
-      "key": "0ba79f4332c7dbe8",
+      "key": "5288011b4b0796dc",
       "exit": 0,
       "stdout": "@incollection{mora-hinges,\n  author = {Mora, Ivo},\n  editor = {Vale, Rina},\n  publisher = {Alder Press},\n  title = {Hinges at {North} {Dock}},\n  booktitle = {Dock Repairs},\n  pages = {41-53},\n  date = {2020},\n  address = {Bath}\n}\n",
       "stderr": ""
     },
     "book-chapter#write:bibtex": {
-      "key": "81c5de7eacf7ca1b",
+      "key": "2761884ffe28eab3",
       "exit": 0,
       "stdout": "@incollection{mora-hinges,\n  author = {Mora, Ivo},\n  editor = {Vale, Rina},\n  publisher = {Alder Press},\n  title = {Hinges at {North} {Dock}},\n  booktitle = {Dock Repairs},\n  pages = {41-53},\n  year = {2020},\n  address = {Bath}\n}\n",
       "stderr": ""
@@ -76,17 +76,17 @@
     "book-with-name-parts#read": {
       "key": "57ec8a8f791c37e4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"ISBN\":{\"t\":\"MetaString\",\"c\":\"978-0-00-000137-2\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Velásquez\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Inés\"},\"suffix\":{\"t\":\"MetaString\",\"c\":\"Jr.\"}}},{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Dale\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ari\"},\"non-dropping-particle\":{\"t\":\"MetaString\",\"c\":\"van\"}}}]},\"edition\":{\"t\":\"MetaString\",\"c\":\"3\"},\"id\":{\"t\":\"MetaString\",\"c\":\"velasquez-coating\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2019\"}]}]}}},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Spindle Press\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Copper & Cedar\"},\"translator\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Stone\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Eda\"}}}]},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"hinge\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"pin\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"velasquez-coating\"},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Copper & Cedar\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Inés\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Velásquez\"},\"suffix\":{\"t\":\"MetaString\",\"c\":\"Jr.\"}}},{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Ari\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Dale\"},\"non-dropping-particle\":{\"t\":\"MetaString\",\"c\":\"van\"}}}]},\"translator\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Eda\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Stone\"}}}]},\"edition\":{\"t\":\"MetaString\",\"c\":\"3\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2019\"}]}]}}},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Spindle Press\"},\"ISBN\":{\"t\":\"MetaString\",\"c\":\"978-0-00-000137-2\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"hinge\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"pin\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
       "stderr": ""
     },
     "book-with-name-parts#write:biblatex": {
-      "key": "2bbb205e5c5d30c7",
+      "key": "00c1b924d5885b31",
       "exit": 0,
       "stdout": "@book{velasquez-coating,\n  author = {Velásquez Jr., Inés and van Dale, Ari},\n  translator = {Stone, Eda},\n  publisher = {Spindle Press},\n  title = {Copper \\& {Cedar}},\n  edition = {3},\n  date = {2019},\n  isbn = {978-0-00-000137-2}\n}\n",
       "stderr": ""
     },
     "book-with-name-parts#write:bibtex": {
-      "key": "bda01566ea25ef7c",
+      "key": "30d1e27db2262136",
       "exit": 0,
       "stdout": "@book{velasquez-coating,\n  author = {Velásquez Jr., Inés and van Dale, Ari},\n  translator = {Stone, Eda},\n  publisher = {Spindle Press},\n  title = {Copper \\& {Cedar}},\n  edition = {3},\n  year = {2019}\n}\n",
       "stderr": ""
@@ -106,17 +106,17 @@
     "conference-paper#read": {
       "key": "bbee0e342382c5cf",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Pier Engineering Forum\"},\"event-place\":{\"t\":\"MetaString\",\"c\":\"York\"},\"id\":{\"t\":\"MetaString\",\"c\":\"beam-joints\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2018\"},{\"t\":\"MetaString\",\"c\":\"5\"}]}]}}},\"page\":{\"t\":\"MetaString\",\"c\":\"4-8\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Beam Joints\"},\"type\":{\"t\":\"MetaString\",\"c\":\"paper-conference\"}}}]}},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin.\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"beam-joints\"},\"type\":{\"t\":\"MetaString\",\"c\":\"paper-conference\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Beam Joints\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2018\"},{\"t\":\"MetaString\",\"c\":\"5\"}]}]}}},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Pier Engineering Forum\"},\"event-place\":{\"t\":\"MetaString\",\"c\":\"York\"},\"page\":{\"t\":\"MetaString\",\"c\":\"4-8\"}}}]}},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin.\"}]}]]]}]}\n",
       "stderr": ""
     },
     "conference-paper#write:biblatex": {
-      "key": "bdd04369cc97da38",
+      "key": "0aafa794920b26fe",
       "exit": 0,
       "stdout": "@inproceedings{beam-joints,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Beam {Joints}},\n  booktitle = {Pier Engineering Forum},\n  pages = {4-8},\n  date = {2018-05}\n}\n",
       "stderr": ""
     },
     "conference-paper#write:bibtex": {
-      "key": "a8c75913b5209c1f",
+      "key": "cf9e57cc90f1b6d9",
       "exit": 0,
       "stdout": "@inproceedings{beam-joints,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Beam {Joints}},\n  booktitle = {Pier Engineering Forum},\n  pages = {4-8},\n  year = {2018},\n  month = {may}\n}\n",
       "stderr": ""
@@ -136,17 +136,17 @@
     "dataset#read": {
       "key": "5864e0ff66e7434e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"URL\":{\"t\":\"MetaString\",\"c\":\"https://example.invalid/pins\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"South Bench Lab\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"pin-samples\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2023\"}]}]}}},\"title\":{\"t\":\"MetaString\",\"c\":\"Dry Pin Measurements\"},\"type\":{\"t\":\"MetaString\",\"c\":\"dataset\"},\"version\":{\"t\":\"MetaString\",\"c\":\"2\"}}}]}},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 21\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"hinge\\n  pin\\n\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"pin-samples\"},\"type\":{\"t\":\"MetaString\",\"c\":\"dataset\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Dry Pin Measurements\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"South Bench Lab\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2023\"}]}]}}},\"version\":{\"t\":\"MetaString\",\"c\":\"2\"},\"URL\":{\"t\":\"MetaString\",\"c\":\"https://example.invalid/pins\"}}}]}},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 21\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"hinge\\n  pin\\n\"]}]}\n",
       "stderr": ""
     },
     "dataset#write:biblatex": {
-      "key": "3dd035231cf2210d",
+      "key": "039ee2ad996be091",
       "exit": 0,
       "stdout": "@dataset{pin-samples,\n  author = {{South Bench Lab}},\n  title = {Dry {Pin} {Measurements}},\n  version = {2},\n  date = {2023},\n  url = {https://example.invalid/pins}\n}\n",
       "stderr": ""
     },
     "dataset#write:bibtex": {
-      "key": "35cc77cdd8b5bdb2",
+      "key": "4709cc5329e54b22",
       "exit": 0,
       "stdout": "@misc{pin-samples,\n  author = {{South Bench Lab}},\n  title = {Dry {Pin} {Measurements}},\n  year = {2023},\n  url = {https://example.invalid/pins}\n}\n",
       "stderr": ""
@@ -166,17 +166,17 @@
     "empty-references#read": {
       "key": "1d3ae7f06ab6612b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"The\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"has\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"no\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"references.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"The\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"has\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"no\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"references.\"}]}]}\n",
       "stderr": ""
     },
     "empty-references#write:biblatex": {
-      "key": "36960e5ca9bf6f2e",
+      "key": "21bce15ed66bd1ee",
       "exit": 0,
       "stdout": "",
       "stderr": ""
     },
     "empty-references#write:bibtex": {
-      "key": "c9eef1b9c8f4dcd3",
+      "key": "1f99e8c9fd6338a3",
       "exit": 0,
       "stdout": "",
       "stderr": ""
@@ -196,17 +196,17 @@
     "journal-article#read": {
       "key": "76c95cfb67ebe92e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"DOI\":{\"t\":\"MetaString\",\"c\":\"10.5555/salt.724\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Journal of Shelf Surveys\"},\"id\":{\"t\":\"MetaString\",\"c\":\"wren-rings\"},\"issue\":{\"t\":\"MetaString\",\"c\":\"2\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2024\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaString\",\"c\":\"9\"}]}]}}},\"page\":{\"t\":\"MetaString\",\"c\":\"17–24\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Salt\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"marks\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"steel\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"article-journal\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"7\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Pier\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"survey\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"wren-rings\"},\"type\":{\"t\":\"MetaString\",\"c\":\"article-journal\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Salt\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"marks\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"steel\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2024\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaString\",\"c\":\"9\"}]}]}}},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Journal of Shelf Surveys\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"7\"},\"issue\":{\"t\":\"MetaString\",\"c\":\"2\"},\"page\":{\"t\":\"MetaString\",\"c\":\"17–24\"},\"DOI\":{\"t\":\"MetaString\",\"c\":\"10.5555/salt.724\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Pier\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"survey\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
       "stderr": ""
     },
     "journal-article#write:biblatex": {
-      "key": "67eb66a8539174f6",
+      "key": "37771a4e11396d7c",
       "exit": 0,
       "stdout": "@article{wren-rings,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Salt \\emph{Marks} and Steel},\n  journal = {Journal of Shelf Surveys},\n  volume = {7},\n  number = {2},\n  pages = {17–24},\n  date = {2024-03-09},\n  doi = {10.5555/salt.724}\n}\n",
       "stderr": ""
     },
     "journal-article#write:bibtex": {
-      "key": "4d2d8b818295a9d1",
+      "key": "9256cd5a1399c847",
       "exit": 0,
       "stdout": "@article{wren-rings,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Salt \\emph{Marks} and Steel},\n  journal = {Journal of Shelf Surveys},\n  volume = {7},\n  number = {2},\n  pages = {17–24},\n  year = {2024},\n  month = {mar},\n  doi = {10.5555/salt.724}\n}\n",
       "stderr": ""
@@ -226,17 +226,17 @@
     "notes-and-attributes-in-body#read": {
       "key": "89c4ee1889a28975",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"genre\":{\"t\":\"MetaString\",\"c\":\"PhD thesis\"},\"id\":{\"t\":\"MetaString\",\"c\":\"flow-study\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2017\"}]}]}}},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Fen College\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Ely\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Flow Under a Closed Sluice\"},\"type\":{\"t\":\"MetaString\",\"c\":\"thesis\"}}}]}},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"appendix\",[],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"site\",[],[]],[{\"t\":\"Str\",\"c\":\"Pier\"}]]},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"field\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"flow-study\"},\"type\":{\"t\":\"MetaString\",\"c\":\"thesis\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Flow Under a Closed Sluice\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2017\"}]}]}}},\"genre\":{\"t\":\"MetaString\",\"c\":\"PhD thesis\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Fen College\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Ely\"}}}]}},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"appendix\",[],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"site\",[],[]],[{\"t\":\"Str\",\"c\":\"Pier\"}]]},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"field\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]}]}]]}]}\n",
       "stderr": ""
     },
     "notes-and-attributes-in-body#write:biblatex": {
-      "key": "8161464b0e185f15",
+      "key": "35b4b7ddc11f8eb5",
       "exit": 0,
       "stdout": "@phdthesis{flow-study,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Fen College},\n  title = {Flow {Under} a {Closed} {Sluice}},\n  date = {2017},\n  address = {Ely}\n}\n",
       "stderr": ""
     },
     "notes-and-attributes-in-body#write:bibtex": {
-      "key": "2b6c981a6b075146",
+      "key": "1f2e13274c2ae552",
       "exit": 0,
       "stdout": "@phdthesis{flow-study,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Fen College},\n  title = {Flow {Under} a {Closed} {Sluice}},\n  year = {2017},\n  address = {Ely}\n}\n",
       "stderr": ""
@@ -256,17 +256,17 @@
     "reference-order#read": {
       "key": "132a344ebc2d8f20",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"URL\":{\"t\":\"MetaString\",\"c\":\"https://example.invalid/log?bay=4&view=full\"},\"accessed\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2025\"},{\"t\":\"MetaString\",\"c\":\"1\"},{\"t\":\"MetaString\",\"c\":\"6\"}]}]}}},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"Mill Gate Office\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"gate-log\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2022\"},{\"t\":\"MetaString\",\"c\":\"8\"}]}]}}},\"title\":{\"t\":\"MetaString\",\"c\":\"Gate Service Log\"},\"type\":{\"t\":\"MetaString\",\"c\":\"webpage\"}}},{\"t\":\"MetaMap\",\"c\":{\"DOI\":{\"t\":\"MetaString\",\"c\":\"10.5555/salt.724\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Journal of Shelf Surveys\"},\"id\":{\"t\":\"MetaString\",\"c\":\"wren-rings\"},\"issue\":{\"t\":\"MetaString\",\"c\":\"2\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2024\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaString\",\"c\":\"9\"}]}]}}},\"page\":{\"t\":\"MetaString\",\"c\":\"17–24\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Salt\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"marks\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"steel\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"article-journal\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"7\"}}},{\"t\":\"MetaMap\",\"c\":{\"ISBN\":{\"t\":\"MetaString\",\"c\":\"978-0-00-000137-2\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Velásquez\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Inés\"},\"suffix\":{\"t\":\"MetaString\",\"c\":\"Jr.\"}}},{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Dale\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ari\"},\"non-dropping-particle\":{\"t\":\"MetaString\",\"c\":\"van\"}}}]},\"edition\":{\"t\":\"MetaString\",\"c\":\"3\"},\"id\":{\"t\":\"MetaString\",\"c\":\"velasquez-coating\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2019\"}]}]}}},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Spindle Press\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Copper & Cedar\"},\"translator\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Stone\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Eda\"}}}]},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"gate-log\"},\"type\":{\"t\":\"MetaString\",\"c\":\"webpage\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Gate Service Log\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"Mill Gate Office\"}}}]},\"URL\":{\"t\":\"MetaString\",\"c\":\"https://example.invalid/log?bay=4&view=full\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2022\"},{\"t\":\"MetaString\",\"c\":\"8\"}]}]}}},\"accessed\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2025\"},{\"t\":\"MetaString\",\"c\":\"1\"},{\"t\":\"MetaString\",\"c\":\"6\"}]}]}}}}},{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"wren-rings\"},\"type\":{\"t\":\"MetaString\",\"c\":\"article-journal\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Salt\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"marks\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"steel\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2024\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaString\",\"c\":\"9\"}]}]}}},\"container-title\":{\"t\":\"MetaString\",\"c\":\"Journal of Shelf Surveys\"},\"volume\":{\"t\":\"MetaString\",\"c\":\"7\"},\"issue\":{\"t\":\"MetaString\",\"c\":\"2\"},\"page\":{\"t\":\"MetaString\",\"c\":\"17–24\"},\"DOI\":{\"t\":\"MetaString\",\"c\":\"10.5555/salt.724\"}}},{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"velasquez-coating\"},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Copper & Cedar\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Inés\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Velásquez\"},\"suffix\":{\"t\":\"MetaString\",\"c\":\"Jr.\"}}},{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Ari\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Dale\"},\"non-dropping-particle\":{\"t\":\"MetaString\",\"c\":\"van\"}}}]},\"translator\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Eda\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Stone\"}}}]},\"edition\":{\"t\":\"MetaString\",\"c\":\"3\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2019\"}]}]}}},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Spindle Press\"},\"ISBN\":{\"t\":\"MetaString\",\"c\":\"978-0-00-000137-2\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
       "stderr": ""
     },
     "reference-order#write:biblatex": {
-      "key": "46877eedeca9e6f4",
+      "key": "67210a97d8a72fbc",
       "exit": 0,
       "stdout": "@online{gate-log,\n  author = {{Mill Gate Office}},\n  title = {Gate {Service} {Log}},\n  date = {2022-08},\n  urldate = {2025-01-06},\n  url = {https://example.invalid/log?bay=4&view=full}\n}\n@article{wren-rings,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Salt \\emph{Marks} and Steel},\n  journal = {Journal of Shelf Surveys},\n  volume = {7},\n  number = {2},\n  pages = {17–24},\n  date = {2024-03-09},\n  doi = {10.5555/salt.724}\n}\n@book{velasquez-coating,\n  author = {Velásquez Jr., Inés and van Dale, Ari},\n  translator = {Stone, Eda},\n  publisher = {Spindle Press},\n  title = {Copper \\& {Cedar}},\n  edition = {3},\n  date = {2019},\n  isbn = {978-0-00-000137-2}\n}\n",
       "stderr": ""
     },
     "reference-order#write:bibtex": {
-      "key": "ed088ee817a6a7e3",
+      "key": "fb3d50f2cd4e3543",
       "exit": 0,
       "stdout": "@misc{gate-log,\n  author = {{Mill Gate Office}},\n  title = {Gate {Service} {Log}},\n  year = {2022},\n  month = {aug},\n  url = {https://example.invalid/log?bay=4&view=full}\n}\n@article{wren-rings,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Salt \\emph{Marks} and Steel},\n  journal = {Journal of Shelf Surveys},\n  volume = {7},\n  number = {2},\n  pages = {17–24},\n  year = {2024},\n  month = {mar},\n  doi = {10.5555/salt.724}\n}\n@book{velasquez-coating,\n  author = {Velásquez Jr., Inés and van Dale, Ari},\n  translator = {Stone, Eda},\n  publisher = {Spindle Press},\n  title = {Copper \\& {Cedar}},\n  edition = {3},\n  year = {2019}\n}\n",
       "stderr": ""
@@ -286,17 +286,17 @@
     "table-and-image-in-body#read": {
       "key": "d2493eb88681c1af",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"genre\":{\"t\":\"MetaString\",\"c\":\"Inspection report\"},\"id\":{\"t\":\"MetaString\",\"c\":\"clamp-tests\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2021\"},{\"t\":\"MetaString\",\"c\":\"11\"}]}]}}},\"number\":{\"t\":\"MetaString\",\"c\":\"MP-19\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Marsh Lab\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Clamp Tests on Wet Timber\"},\"type\":{\"t\":\"MetaString\",\"c\":\"report\"}}}]}},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"clamps\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Clamp\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"results\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Part\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Load\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Pin\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"9\"}]}]]]]]]],[[\"\",[],[]],[]]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"clamp-tests\"},\"type\":{\"t\":\"MetaString\",\"c\":\"report\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Clamp Tests on Wet Timber\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"number\":{\"t\":\"MetaString\",\"c\":\"MP-19\"},\"genre\":{\"t\":\"MetaString\",\"c\":\"Inspection report\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Marsh Lab\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2021\"},{\"t\":\"MetaString\",\"c\":\"11\"}]}]}}}}}]}},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"clamps\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Clamp\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"results\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Part\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Load\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Pin\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"9\"}]}]]]]]]],[[\"\",[],[]],[]]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"\"]]}]}]}\n",
       "stderr": ""
     },
     "table-and-image-in-body#write:biblatex": {
-      "key": "8c3e24f29194de50",
+      "key": "0514c78fee646290",
       "exit": 0,
       "stdout": "@report{clamp-tests,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Marsh Lab},\n  title = {Clamp {Tests} on {Wet} {Timber}},\n  number = {MP-19},\n  date = {2021-11}\n}\n",
       "stderr": ""
     },
     "table-and-image-in-body#write:bibtex": {
-      "key": "d90cd9c5ecd5c4e9",
+      "key": "e8bc84cb620d3ec5",
       "exit": 0,
       "stdout": "@techreport{clamp-tests,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Marsh Lab},\n  title = {Clamp {Tests} on {Wet} {Timber}},\n  number = {MP-19},\n  year = {2021},\n  month = {nov}\n}\n",
       "stderr": ""
@@ -316,17 +316,17 @@
     "technical-report#read": {
       "key": "1b701fa5882ece32",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"genre\":{\"t\":\"MetaString\",\"c\":\"Inspection report\"},\"id\":{\"t\":\"MetaString\",\"c\":\"clamp-tests\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2021\"},{\"t\":\"MetaString\",\"c\":\"11\"}]}]}}},\"number\":{\"t\":\"MetaString\",\"c\":\"MP-19\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Marsh Lab\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Clamp Tests on Wet Timber\"},\"type\":{\"t\":\"MetaString\",\"c\":\"report\"}}}]}},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"21.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin.\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"clamp-tests\"},\"type\":{\"t\":\"MetaString\",\"c\":\"report\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Clamp Tests on Wet Timber\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"number\":{\"t\":\"MetaString\",\"c\":\"MP-19\"},\"genre\":{\"t\":\"MetaString\",\"c\":\"Inspection report\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Marsh Lab\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2021\"},{\"t\":\"MetaString\",\"c\":\"11\"}]}]}}}}}]}},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"21.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"pin.\"}]}]]}]}\n",
       "stderr": ""
     },
     "technical-report#write:biblatex": {
-      "key": "7b2928178ba702d8",
+      "key": "cb8c1b9d7812467c",
       "exit": 0,
       "stdout": "@report{clamp-tests,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Marsh Lab},\n  title = {Clamp {Tests} on {Wet} {Timber}},\n  number = {MP-19},\n  date = {2021-11}\n}\n",
       "stderr": ""
     },
     "technical-report#write:bibtex": {
-      "key": "c4f8ad3427592eb3",
+      "key": "d218243c7c376b5b",
       "exit": 0,
       "stdout": "@techreport{clamp-tests,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Marsh Lab},\n  title = {Clamp {Tests} on {Wet} {Timber}},\n  number = {MP-19},\n  year = {2021},\n  month = {nov}\n}\n",
       "stderr": ""
@@ -346,17 +346,17 @@
     "thesis#read": {
       "key": "f91590320941af13",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"genre\":{\"t\":\"MetaString\",\"c\":\"PhD thesis\"},\"id\":{\"t\":\"MetaString\",\"c\":\"flow-study\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2017\"}]}]}}},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Fen College\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Ely\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Flow Under a Closed Sluice\"},\"type\":{\"t\":\"MetaString\",\"c\":\"thesis\"}}}]}},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"21.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"flow-study\"},\"type\":{\"t\":\"MetaString\",\"c\":\"thesis\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Flow Under a Closed Sluice\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2017\"}]}]}}},\"genre\":{\"t\":\"MetaString\",\"c\":\"PhD thesis\"},\"publisher\":{\"t\":\"MetaString\",\"c\":\"Fen College\"},\"publisher-place\":{\"t\":\"MetaString\",\"c\":\"Ely\"}}}]}},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"21.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "thesis#write:biblatex": {
-      "key": "5873aad6ba6da072",
+      "key": "07033a4f67d7193e",
       "exit": 0,
       "stdout": "@phdthesis{flow-study,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Fen College},\n  title = {Flow {Under} a {Closed} {Sluice}},\n  date = {2017},\n  address = {Ely}\n}\n",
       "stderr": ""
     },
     "thesis#write:bibtex": {
-      "key": "3a6fbe31dc86eb7d",
+      "key": "b56192e92c5f40bd",
       "exit": 0,
       "stdout": "@phdthesis{flow-study,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  publisher = {Fen College},\n  title = {Flow {Under} a {Closed} {Sluice}},\n  year = {2017},\n  address = {Ely}\n}\n",
       "stderr": ""
@@ -376,17 +376,17 @@
     "unpublished-work#read": {
       "key": "264dad717a53b9bd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"field-memo\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2016\"}]}]}}},\"note\":{\"t\":\"MetaString\",\"c\":\"Working draft\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Valve Inspection Notes\"},\"type\":{\"t\":\"MetaString\",\"c\":\"manuscript\"}}}]}},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"field-memo\"},\"type\":{\"t\":\"MetaString\",\"c\":\"manuscript\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Valve Inspection Notes\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"given\":{\"t\":\"MetaString\",\"c\":\"Nora\"},\"family\":{\"t\":\"MetaString\",\"c\":\"Wren\"}}},{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"West Pier Survey Team\"}}}]},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2016\"}]}]}}},\"note\":{\"t\":\"MetaString\",\"c\":\"Working draft\"}}}]}},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
       "stderr": ""
     },
     "unpublished-work#write:biblatex": {
-      "key": "5b83fb0af370acb8",
+      "key": "bfec1205f733276e",
       "exit": 0,
       "stdout": "@unpublished{field-memo,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Valve {Inspection} {Notes}},\n  date = {2016},\n  note = {Working draft}\n}\n",
       "stderr": ""
     },
     "unpublished-work#write:bibtex": {
-      "key": "31e25f24ecb728a3",
+      "key": "d6ee5cc1ab76c7ed",
       "exit": 0,
       "stdout": "@unpublished{field-memo,\n  author = {Wren, Nora and {West Pier Survey Team}},\n  title = {Valve {Inspection} {Notes}},\n  year = {2016},\n  note = {Working draft}\n}\n",
       "stderr": ""
@@ -406,17 +406,17 @@
     "webpage-with-access-date#read": {
       "key": "670f551e25de14f6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"URL\":{\"t\":\"MetaString\",\"c\":\"https://example.invalid/log?bay=4&view=full\"},\"accessed\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2025\"},{\"t\":\"MetaString\",\"c\":\"1\"},{\"t\":\"MetaString\",\"c\":\"6\"}]}]}}},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"Mill Gate Office\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"gate-log\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2022\"},{\"t\":\"MetaString\",\"c\":\"8\"}]}]}}},\"title\":{\"t\":\"MetaString\",\"c\":\"Gate Service Log\"},\"type\":{\"t\":\"MetaString\",\"c\":\"webpage\"}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#pin\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"pin\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"id\":{\"t\":\"MetaString\",\"c\":\"gate-log\"},\"type\":{\"t\":\"MetaString\",\"c\":\"webpage\"},\"title\":{\"t\":\"MetaString\",\"c\":\"Gate Service Log\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"literal\":{\"t\":\"MetaString\",\"c\":\"Mill Gate Office\"}}}]},\"URL\":{\"t\":\"MetaString\",\"c\":\"https://example.invalid/log?bay=4&view=full\"},\"issued\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2022\"},{\"t\":\"MetaString\",\"c\":\"8\"}]}]}}},\"accessed\":{\"t\":\"MetaMap\",\"c\":{\"date-parts\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"2025\"},{\"t\":\"MetaString\",\"c\":\"1\"},{\"t\":\"MetaString\",\"c\":\"6\"}]}]}}}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"hinge\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#pin\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"pin\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
       "stderr": ""
     },
     "webpage-with-access-date#write:biblatex": {
-      "key": "d8c0472026a9fd27",
+      "key": "2acfbd4c57949153",
       "exit": 0,
       "stdout": "@online{gate-log,\n  author = {{Mill Gate Office}},\n  title = {Gate {Service} {Log}},\n  date = {2022-08},\n  urldate = {2025-01-06},\n  url = {https://example.invalid/log?bay=4&view=full}\n}\n",
       "stderr": ""
     },
     "webpage-with-access-date#write:bibtex": {
-      "key": "b4e8ed10d231f050",
+      "key": "a45b86f907f39e14",
       "exit": 0,
       "stdout": "@misc{gate-log,\n  author = {{Mill Gate Office}},\n  title = {Gate {Service} {Log}},\n  year = {2022},\n  month = {aug},\n  url = {https://example.invalid/log?bay=4&view=full}\n}\n",
       "stderr": ""

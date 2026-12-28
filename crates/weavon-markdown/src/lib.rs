@@ -19,6 +19,8 @@ mod cache_tests;
 #[cfg(test)]
 mod conformance_tests;
 #[cfg(test)]
+mod cut_tests;
+#[cfg(test)]
 mod depth_tests;
 mod inline;
 mod native;
@@ -30,14 +32,16 @@ mod raw_tex;
 #[cfg(test)]
 mod reader_regressions;
 #[cfg(test)]
+mod section_tests;
+#[cfg(test)]
 mod span_tests;
 mod tables;
+pub(crate) mod tokens;
 #[cfg(test)]
 mod wave9_tests;
 mod yaml;
 
 pub(crate) use weavon_markdown_core::step;
-pub(crate) use weavon_markdown_core::tokens;
 #[cfg(test)]
 pub(crate) use weavon_markdown_core::{CACHE_MISMATCHES, STEPS, check_cache};
 
@@ -45,7 +49,8 @@ use std::sync::Arc;
 
 pub use native::{BLOCK_REF_CLASS, EMBED_CLASS, TAG_CLASS, obsidian_extensions, read_obsidian};
 
-use weavon_ast::Pandoc;
+use crate::inline::AbbreviationEnds;
+use weavon_ast::{Pandoc, Text};
 use weavon_core::{
     Context, Extension, FormatId, LogMessage, Reader, ReaderOptions, Result, Sources,
 };
@@ -93,14 +98,11 @@ fn read_sources(
         .first()
         .map(|source| source.name.clone())
         .unwrap_or_default();
-    let mut parser = block::new_parser(options, &name, context.limits.max_nesting_depth);
-    if options
+    let rebase = options
         .extensions
-        .contains(weavon_core::Extension::RebaseRelativePaths)
-    {
-        parser.set_sources(sources);
-    }
-    parse(&sources.as_cow(), parser, context)
+        .contains(weavon_core::Extension::RebaseRelativePaths);
+    let text = sources.as_cow();
+    parse(&text, &name, rebase.then_some(sources), options, context)
 }
 
 /// Reads Markdown text into a document.
@@ -112,31 +114,70 @@ pub fn read_markdown(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    let parser = block::new_parser(options, source_name, context.limits.max_nesting_depth);
-    parse(text, parser, context)
+    parse(text, source_name, None, options, context)
 }
 
-fn parse(text: &str, mut parser: block::Parser, context: &mut Context) -> Result<Pandoc> {
-    parser.expansion_left = context.limits.max_output_size.min(
-        (text.len() as u64)
-            .saturating_mul(32)
-            .saturating_add(4 << 20),
-    );
-    parser.deadline = context.deadline();
-    parser.cancel = context.cancel_token().cloned();
-    parser.max_table_cells = context.limits.max_table_cells;
+/// With `sources`, relative paths get the folder of their file.
+fn parse(
+    text: &str,
+    name: &str,
+    sources: Option<&Sources>,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let limits = context.limits;
+    let deadline = context.deadline();
+    let cancel = context.cancel_token().cloned();
+    let abbreviation_ends = Arc::new(AbbreviationEnds::new(&options.abbreviations));
+    let plain_table = weavon_markdown_core::inline::build_plain_table(options.extensions);
+    let seq_table = weavon_markdown_core::inline::build_seq_table(options.extensions);
+    let new_parser = |source_lines: &[(u32, Text)]| {
+        let ends = Arc::clone(&abbreviation_ends);
+        let mut parser = block::new_parser_with_tables(
+            options,
+            (plain_table, seq_table),
+            ends,
+            name,
+            limits.max_nesting_depth,
+            limits,
+        );
+        parser.source_lines = source_lines.to_vec();
+        parser.expansion_left = limits.max_output_size.min(
+            (text.len() as u64)
+                .saturating_mul(32)
+                .saturating_add(4 << 20),
+        );
+        parser.deadline = deadline;
+        parser.cancel = cancel.clone();
+        parser.max_table_cells = limits.max_table_cells;
+        parser
+    };
+    let mut parser = new_parser(&[]);
+    if let Some(sources) = sources {
+        parser.set_sources(sources);
+    }
     parser.track_spans = context.track_source_spans();
-    let result = parser.parse_document(text);
-    let texts = std::mem::take(&mut block::Cold(&mut parser).cold_state_mut().graphicspath_texts);
-    if !texts.is_empty() {
-        let macros = parser.ext(Extension::LatexMacros);
-        context
-            .state
-            .resource_path
-            .extend(weavon_latex_reader::graphicspath_folders(
-                texts.iter().map(|text| &**text),
-                macros,
-            ));
+    let source_lines = parser.source_lines.clone();
+    let fork = || new_parser(&source_lines);
+    let mut result = parser.parse_document(text, &fork);
+    let texts = std::mem::take(&mut parser.graphicspath_texts);
+    if result.is_ok() && !texts.is_empty() {
+        let folders = weavon_latex_reader::graphicspath_folders_within(
+            texts.iter().map(|(text, kept)| {
+                let raw_use = if *kept {
+                    weavon_latex_reader::RawUse::Kept
+                } else {
+                    weavon_latex_reader::RawUse::Dropped
+                };
+                (&**text, raw_use)
+            }),
+            parser.ext(Extension::LatexMacros),
+            context,
+        );
+        context.state.resource_path.extend(folders);
+        if let Err(error) = context.check_deadline() {
+            result = Err(error);
+        }
     }
     if let Ok(doc) = &result {
         context.store_spans(parser.take_span_recorder(), &doc.blocks);
@@ -151,6 +192,38 @@ fn parse(text: &str, mut parser: block::Parser, context: &mut Context) -> Result
 mod tests {
     use super::*;
     use weavon_core::{Error, Extensions, default_extensions};
+
+    #[test]
+    fn raw_tex_has_the_macro_limit_of_the_caller() {
+        let mut definitions = String::from("\\def\\a{xx}\n");
+        for (inner, outer) in ('a'..'m').zip('b'..='m') {
+            definitions.push_str(&format!("\\def\\{outer}{{\\{inner}\\{inner}}}\n"));
+        }
+        let input = format!(
+            "{definitions}\n$\\m$\n\n\\begin{{center}}\n{definitions}\\m\n\\graphicspath{{{{sub/}}}}\n\\end{{center}}\n"
+        );
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        for (limit, expanded) in [(None, true), (Some(0), false)] {
+            let mut context = Context::pure();
+            if let Some(limit) = limit {
+                context.limits.max_macro_expansions = limit;
+            }
+            let start = context.state.resource_path.len();
+            let doc = read_markdown(&input, "", &options, &mut context).expect("valid input");
+            let json = weavon_ast::json::to_json(&doc);
+            assert_eq!(
+                json.contains(r#"{"t":"InlineMath"},"\\m""#),
+                !expanded,
+                "{limit:?}"
+            );
+            assert_eq!(
+                context.state.resource_path.len() > start,
+                expanded,
+                "{limit:?}"
+            );
+        }
+    }
 
     #[test]
     fn repeated_footnotes_charge_the_read_budget() {
@@ -441,7 +514,7 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(
             weavon_ast::json::to_json(&doc),
-            r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]}]}]}"#
+            r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]}]}]}"#
         );
     }
 
@@ -631,6 +704,37 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_nested_citations_counts_as_expansion() {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        for (open, close) in [
+            ("[@a ", "]"),
+            ("@a [@b ", "]"),
+            ("@a [x; @b ", "]"),
+            ("-@a [@b ", "]"),
+            ("@a [x ", "]"),
+        ] {
+            for (depth, inner) in [(12, 1), (120, 25_000)] {
+                let text = format!(
+                    "{}{}{}",
+                    open.repeat(depth),
+                    "x ".repeat(inner),
+                    close.repeat(depth)
+                );
+                let result = read_markdown(&text, "", &options, &mut Context::pure());
+                if depth == 12 {
+                    assert!(result.is_ok(), "{open:?}: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::App(_))),
+                        "{open:?} has no error"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn list_inside_blockquote_inside_list_item_matches_pandoc() {
         use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
         use weavon_core::CompatMode;
@@ -645,7 +749,7 @@ mod tests {
                 Block::BulletList(vec![vec![Block::Plain(vec![Inline::Str("l".into())])]]),
             ]),
         ]])];
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             let mut context = Context::pure().with_compat(mode);
             let doc = read_markdown(input, "", &options, &mut context).expect("read");
             assert_eq!(doc.blocks, expected, "mode={mode:?}");

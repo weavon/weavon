@@ -1,6 +1,6 @@
 -- The text of `pandoc.utils.documentation`, written for Weavon (MIT).
 --
--- The set of names is the set that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> documents (oracle probe:
+-- The set of names is the set that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> documents (oracle probe:
 -- each `pandoc.*` value for which the function gives a result). A key is
 -- the full name of a value. A function has a signature and a sentence; a
 -- module has a sentence only. In a signature, `?` marks an optional

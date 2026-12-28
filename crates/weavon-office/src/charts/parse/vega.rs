@@ -5,6 +5,7 @@ use crate::charts::model::{
     ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition,
 };
 use crate::charts::value::Val;
+use crate::gather::Gather as _;
 
 const VEGA_UNSUPPORTED: &[&str] = &[
     "transform",
@@ -25,13 +26,7 @@ impl<'v> Channel<'v> {
         self.value
             .get("field")
             .and_then(Val::as_text)
-            .ok_or_else(|| {
-                ChartError::invalid(weavon_ast::join_text!(
-                    "The Vega-Lite encoding ",
-                    name,
-                    " has no field"
-                ))
-            })
+            .ok_or_else(|| chart_err!(InvalidValue, "The Vega-Lite encoding {} has no field", name))
     }
 
     fn kind(&self) -> Option<&'v str> {
@@ -64,34 +59,41 @@ impl<'v> Channel<'v> {
 pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
     for feature in VEGA_UNSUPPORTED {
         if root.get(feature).is_some() {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "The Vega-Lite feature ",
-                feature,
-                " is not supported in a chart block"
-            )));
+            return Err(chart_err!(
+                InvalidValue,
+                "The Vega-Lite feature {} is not supported in a chart block",
+                feature
+            ));
         }
     }
-    let data = root
-        .get("data")
-        .ok_or_else(|| ChartError::invalid("The Vega-Lite specification has no data.values"))?;
+    let data = root.get("data").ok_or_else(|| {
+        chart_err!(
+            InvalidValue,
+            "The Vega-Lite specification has no data.values"
+        )
+    })?;
     if data.get("url").is_some() {
-        return Err(ChartError::invalid(
-            "The Vega-Lite feature data.url is not supported in a chart block",
+        return Err(chart_err!(
+            InvalidValue,
+            "The Vega-Lite feature data.url is not supported in a chart block"
         ));
     }
-    let rows = data
-        .get("values")
-        .ok_or_else(|| ChartError::invalid("The Vega-Lite specification has no data.values"))?;
+    let rows = data.get("values").ok_or_else(|| {
+        chart_err!(
+            InvalidValue,
+            "The Vega-Lite specification has no data.values"
+        )
+    })?;
     let rows = seq(rows, "data.values")?;
     let empty = Val::Map(Vec::new());
     let encoding = root.get("encoding").unwrap_or(&empty);
     for (name, channel) in encoding.as_map().unwrap_or_default() {
         if channel.get("aggregate").is_some() {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "The Vega-Lite feature aggregate in the encoding ",
-                name,
-                " is not supported in a chart block"
-            )));
+            return Err(chart_err!(
+                InvalidValue,
+                "The Vega-Lite feature aggregate in the encoding {} is not supported in a chart block",
+                name
+            ));
         }
     }
     let channel = |name: &str| encoding.get(name).map(|value| Channel { value });
@@ -100,7 +102,7 @@ pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
         .map(|mark| mark.get("type").unwrap_or(mark));
     let mark = match mark {
         Some(mark) => text_of(mark, "Vega-Lite mark")?,
-        None => return Err(ChartError::parse("The Vega-Lite specification has no mark")),
+        None => return Err(chart_err!(Parse, "The Vega-Lite specification has no mark")),
     };
     let (x, y) = (channel("x"), channel("y"));
     let horizontal = x.as_ref().is_some_and(Channel::is_quantitative)
@@ -113,11 +115,11 @@ pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
         "arc" => ChartKind::Pie,
         "point" | "circle" | "square" => ChartKind::Scatter,
         other => {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "The Vega-Lite mark ",
-                other,
-                " is not supported in a chart block"
-            )));
+            return Err(chart_err!(
+                InvalidValue,
+                "The Vega-Lite mark {} is not supported in a chart block",
+                other
+            ));
         }
     };
     let mut spec = ChartSpec::new(kind);
@@ -132,8 +134,9 @@ pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
     };
     let value_channel = if kind == ChartKind::Pie {
         let theta = need(channel("theta"), "theta")?;
-        let categories = color_field
-            .ok_or_else(|| ChartError::invalid("A Vega-Lite arc needs encoding.color.field"))?;
+        let categories = color_field.ok_or_else(|| {
+            chart_err!(InvalidValue, "A Vega-Lite arc needs encoding.color.field")
+        })?;
         let field = theta.field("theta")?;
         let name = theta.title()?.unwrap_or_else(|| field.to_owned());
         let table = categorical(rows, categories, field, None, &name)?;
@@ -202,8 +205,9 @@ fn vega_stack(
             Some("zero" | "true") => ChartGrouping::Stacked,
             Some("false") => unstacked,
             _ => {
-                return Err(ChartError::invalid(
-                    "The Vega-Lite stack is not normalize, zero, true, false or null",
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The Vega-Lite stack is not normalize, zero, true, false or null"
                 ));
             }
         },
@@ -212,10 +216,11 @@ fn vega_stack(
 
 fn need<'v>(found: Option<Channel<'v>>, name: &str) -> Result<Channel<'v>, ChartError> {
     found.ok_or_else(|| {
-        ChartError::invalid(weavon_ast::join_text!(
-            "The Vega-Lite specification has no encoding ",
+        chart_err!(
+            InvalidValue,
+            "The Vega-Lite specification has no encoding {}",
             name
-        ))
+        )
     })
 }
 
@@ -242,14 +247,8 @@ struct Table {
 }
 
 fn field_value<'v>(row: &'v Val, field: &str, at: usize) -> Result<&'v Val, ChartError> {
-    row.get(field).ok_or_else(|| {
-        ChartError::invalid(weavon_ast::join_text!(
-            "The data value ",
-            at,
-            " has no field ",
-            field
-        ))
-    })
+    row.get(field)
+        .ok_or_else(|| chart_err!(InvalidValue, "The data value {} has no field {}", at, field))
 }
 
 #[derive(Default)]
@@ -291,12 +290,12 @@ fn categorical(
         let line = names.position(&series);
         let value = number(field_value(row, field, at)?, &series, at)?;
         if cells.insert((line, column), value).is_some() {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "The data has two values for the series ",
+            return Err(chart_err!(
+                InvalidValue,
+                "The data has two values for the series {} and the category {}",
                 series,
-                " and the category ",
                 label
-            )));
+            ));
         }
     }
     let categories = categories.names;
@@ -305,12 +304,12 @@ fn categorical(
         let mut values = Vec::with_capacity(categories.len());
         for (column, label) in categories.iter().enumerate() {
             let value = cells.get(&(line, column)).copied().ok_or_else(|| {
-                ChartError::invalid(weavon_ast::join_text!(
-                    "The data has no value for the series ",
+                chart_err!(
+                    InvalidValue,
+                    "The data has no value for the series {} and the category {}",
                     name,
-                    " and the category ",
                     label
-                ))
+                )
             })?;
             values.push(value);
         }
@@ -355,5 +354,5 @@ fn scatter(
             series.x_values = Some(xs);
             series
         })
-        .collect())
+        .gather())
 }

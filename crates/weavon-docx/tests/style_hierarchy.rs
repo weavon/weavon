@@ -311,7 +311,7 @@ fn native_styles_show_their_own_font_and_size_or_those_of_the_body_text() {
 #[test]
 #[ignore = "needs WEAVON_ORACLE_PANDOC"]
 fn compat_styles_show_the_font_and_size_of_the_oracle() {
-    let actual = package(&weavon(CompatMode::Pandoc3_14));
+    let actual = package(&weavon(CompatMode::Pandoc));
     let expected = package(&oracle());
     assert!(actual.undefined().is_empty(), "{:?}", actual.undefined());
     let mut ids = expected.paragraph_and_table_styles();

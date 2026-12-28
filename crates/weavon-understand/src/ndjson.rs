@@ -294,10 +294,10 @@ fn table_fields(w: &mut JsonWriter, table: &TableReport, continues: Option<&str>
 
 fn write_box(w: &mut JsonWriter, bbox: Rect) {
     w.object(|w| {
-        w.field_raw("l", &coordinate(bbox.x0()))
-            .field_raw("t", &coordinate(bbox.y0()))
-            .field_raw("r", &coordinate(bbox.x1()))
-            .field_raw("b", &coordinate(bbox.y1()));
+        let sides = [bbox.x0(), bbox.y0(), bbox.x1(), bbox.y1()];
+        for (name, side) in ["l", "t", "r", "b"].into_iter().zip(sides) {
+            w.field_raw(name, &coordinate(side));
+        }
     });
 }
 
@@ -308,16 +308,17 @@ fn coordinate(value: f32) -> String {
 /// The locator of each block of the page, as [`NdjsonWriter`] describes it.
 pub(crate) fn block_locators(source: &str, page: &PageUnderstanding) -> Result<Vec<String>> {
     let mut body = 0;
-    page.blocks
-        .iter()
-        .map(|block| {
-            if is_furniture(block.source.kind) {
-                return locator(source, page.page, None);
-            }
+    let mut locators = Vec::with_capacity(page.blocks.len());
+    for block in &page.blocks {
+        let place = if is_furniture(block.source.kind) {
+            None
+        } else {
             body += 1;
-            locator(source, page.page, Some(body - 1))
-        })
-        .collect()
+            Some(body - 1)
+        };
+        locators.push(locator(source, page.page, place)?);
+    }
+    Ok(locators)
 }
 
 pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {

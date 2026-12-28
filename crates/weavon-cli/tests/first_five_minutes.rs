@@ -300,7 +300,7 @@ fn readme_pandoc_setup_saves_an_old_pandoc_and_undo_puts_it_back() {
         fs::read_link(bin.join("pandoc")).unwrap(),
         Path::new("weavon")
     );
-    assert!(run("pandoc", &["--version"]).starts_with("pandoc 3.14\nWeavon "));
+    assert!(run("pandoc", &["--version"]).starts_with("pandoc 3.15\nWeavon "));
 
     run("weavon", &["setup", "pandoc", "--undo"]);
     assert_eq!(fs::read(bin.join("pandoc")).unwrap(), old);
@@ -966,8 +966,9 @@ fn unknown_compat_value_lists_pandoc_and_native_first() {
     let res = work.run(&["--compat=bogus"]);
     assert_eq!(res.code, 6, "{}", res.stderr);
     assert!(
-        res.stderr
-            .contains("The values are pandoc, native, weavon, pandoc-3.14 and pandoc-3.13."),
+        res.stderr.contains(
+            "The values are pandoc, native, weavon, pandoc-3.15, pandoc-3.14 and pandoc-3.13."
+        ),
         "{}",
         res.stderr
     );
@@ -1041,6 +1042,25 @@ fn build_adopts_legacy_v030_output_folders_once_and_protects_handwritten_files()
         fs::read_to_string(work.0.join("mixed/a.html")).unwrap(),
         "<h1>Hand Written</h1>\n"
     );
+}
+
+#[test]
+fn build_refuses_an_edited_output_when_the_record_is_lost() {
+    let work = Work::new("lost-record");
+    work.write("docs/a.md", "# A\n");
+    assert_eq!(build_docs(&work, &[]).code, 0);
+    fs::remove_file(work.0.join("dist/.weavon-generated")).unwrap();
+    work.write("dist/a.html", "edited\n");
+    let refused = build_docs(&work, &[]);
+    assert_eq!(refused.code, 6, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("no record that it wrote this file"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(read(&work, "dist/a.html"), "edited\n");
+    assert_eq!(build_docs(&work, &["--force"]).code, 0);
+    assert!(read(&work, "dist/a.html").contains(">A<"));
 }
 
 fn read(work: &Work, rel: &str) -> String {
@@ -1307,13 +1327,25 @@ fn build_keeps_outputs_of_parent_inputs_inside_the_output_folder() {
     assert!(!work.0.join("other/o.html").exists());
     assert!(!work.0.join("docs/a.html").exists());
 
-    // '-o' names one file; 'weavon build' says so instead of ignoring it.
-    let res = work.run_with(&["build", "../docs/a.md", "-o", "page.html"], None, |cmd| {
-        cmd.current_dir(work.0.join("p"));
-    });
-    assert_eq!(res.code, 6, "{}", res.stderr);
-    assert!(res.stderr.contains("'--output-dir DIR'"), "{}", res.stderr);
-    assert!(!work.0.join("p/page.html").exists());
+    // '-o' names one file, so it cannot go with a folder option or without an input.
+    for args in [
+        &["build", "-o", "page.html"][..],
+        &[
+            "build",
+            "../docs/a.md",
+            "-o",
+            "page.html",
+            "--output-dir",
+            "out",
+        ][..],
+    ] {
+        let res = work.run_with(args, None, |cmd| {
+            cmd.current_dir(work.0.join("p"));
+        });
+        assert_eq!(res.code, 6, "{}", res.stderr);
+        assert!(res.stderr.contains("'--output-dir DIR'"), "{}", res.stderr);
+        assert!(!work.0.join("p/page.html").exists());
+    }
 }
 
 #[test]

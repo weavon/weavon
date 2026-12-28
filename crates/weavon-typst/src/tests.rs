@@ -211,6 +211,200 @@ fn reader_rejects_unbounded_evaluation() {
 }
 
 #[test]
+fn reader_accepts_a_long_document() -> Result<()> {
+    let words = "a ".repeat(520_000);
+    let doc = read(&words, &options(), &mut Context::pure())?;
+    assert!(matches!(doc.blocks.as_slice(), [Block::Para(text)] if text.len() == 1_039_999));
+
+    let words = "word ".repeat(260_000);
+    let page = format!("#show: doc => [#doc]\n#show: doc => [#doc]\n{words}");
+    let doc = read(&page, &options(), &mut Context::pure())?;
+    assert!(matches!(doc.blocks.as_slice(), [Block::Para(text)] if text.len() == 519_999));
+    Ok(())
+}
+
+#[test]
+fn reader_rejects_unbounded_evaluation_in_a_long_document() {
+    let comment = "x".repeat(1_000_000);
+    for input in [
+        "#while true {}",
+        "#let f(n) = f(n + 1)\n#f(0)",
+        "#let s = \"x\"\n#for i in range(60) { s = s + s }\n#s",
+        "#let c = [xxxxxxxx]\n#for i in range(60) { c = [#c#c] }\n#c",
+        "#{ \"a\" * 1000000000 }",
+    ] {
+        let input = format!("/* {comment} */\n{input}");
+        assert!(
+            matches!(
+                read(&input, &options(), &mut Context::pure()),
+                Err(Error::Parse(message)) if message.contains("evaluation limit")
+            ),
+            "{:.80}",
+            input.get(comment.len()..).unwrap_or_default()
+        );
+    }
+}
+
+/// A long book with the constructs of a Typst template and of its body.
+fn long_book() -> String {
+    let mut book = String::from(
+        "#let conf(title: none, body) = { set text(lang: \"en\"); heading(title); body }\n\
+         #show: doc => conf(title: [The Book], doc)\n\
+         #let note(body) = [*Note:* #body]\n\n",
+    );
+    let mut chapter = 0;
+    while book.len() < 1_500_000 {
+        chapter += 1;
+        let words = "plain words of the chapter ".repeat(30);
+        book.push_str(&format!(
+            "== Chapter {chapter} <ch{chapter}>\n\n\
+             {words}with _emphasis_, *strong text*, `code` and $x^2 + {chapter}$.\n\n\
+             See @ch{chapter} and #link(\"https://example.org/{chapter}\")[the site].\n\n\
+             - first item\n- second item\n\n+ one\n+ two\n\n\
+             #note[a call in the body]\n\n\
+             #table(columns: 2, [a], [b], [{chapter}], [d])\n\n\
+             ```rust\nfn main() {{}}\n```\n\n"
+        ));
+    }
+    book
+}
+
+#[test]
+fn reader_accepts_a_long_book() -> Result<()> {
+    let book = long_book();
+    let doc = read(&book, &options(), &mut Context::pure())?;
+    let count = |kind: fn(&Block) -> bool| doc.blocks.iter().filter(|block| kind(block)).count();
+    let chapters = book.matches("\n== Chapter").count();
+    assert_eq!(
+        count(|b| matches!(b, Block::Header(b) if b.0 == 2)),
+        chapters
+    );
+    assert_eq!(count(|b| matches!(b, Block::Table(_))), chapters);
+    assert_eq!(count(|b| matches!(b, Block::CodeBlock(_))), chapters);
+    assert_eq!(count(|b| matches!(b, Block::OrderedList(_))), chapters);
+    Ok(())
+}
+
+#[test]
+fn reader_stops_an_expansion_bomb_after_a_long_book() {
+    let book = long_book();
+    for bomb in [
+        "#let f(n) = f(n + 1)\n#f(0)",
+        "#let f(n) = [#f(n + 1)#f(n + 1)]\n#f(0)",
+        "#let c = [lol]\n#for i in range(60) { c = [#c#c] }\n#c",
+        "#let s = \"lol\"\n#for i in range(60) { s = s + s }\n#s",
+        "#let a = (1,)\n#for i in range(60) { a = a + a }\n#a.len()",
+        "#while true {}",
+    ] {
+        let result = read(&format!("{book}{bomb}\n"), &options(), &mut Context::pure());
+        assert!(
+            matches!(&result, Err(Error::Parse(message)) if message.contains("evaluation limit")),
+            "{bomb}"
+        );
+    }
+}
+
+#[test]
+fn a_long_source_permits_no_more_copies_of_arrays() {
+    let comment = "x".repeat(1_000_000);
+    let copies = "#let a = range(16000)\n#for i in range(1200) { a.push(i) }\n#a.len()";
+    for input in [copies.to_owned(), format!("/* {comment} */\n{copies}")] {
+        assert!(matches!(
+            read(&input, &options(), &mut Context::pure()),
+            Err(Error::Parse(message)) if message.contains("evaluation limit")
+        ));
+    }
+}
+
+#[test]
+fn comments_permit_no_more_evaluation() {
+    let comment = "x".repeat(6_000_000);
+    for input in [
+        "#let s = \"a\" * 60000000\n#s.len()",
+        "#let a = (1,) * 3000000\n#a.len()",
+        "#let a = range(100000)\n#for i in range(100) { let b = a + (i,) }",
+        "#let d = (a: \"x\" * 500000)\n#let s = \"\"\n#for i in range(80) { s = d.a + str(i) }",
+        "#let i = 0\n#while i < 500000 { i += 1 }",
+        "#let c = [xxxxxxxx]\n#for i in range(23) { c = [#c#c] }",
+    ] {
+        for input in [input.to_owned(), format!("/* {comment} */\n{input}")] {
+            assert!(
+                matches!(
+                    read(&input, &options(), &mut Context::pure()),
+                    Err(Error::Parse(message)) if message.contains("evaluation limit")
+                ),
+                "{:.80}",
+                input.get(comment.len()..).unwrap_or(&input)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_long_text_permits_a_fixed_size_of_other_values() {
+    let words = "word ".repeat(400_000);
+    let input = format!("#let s = \"a\" * 100000000\n#s.len()\n{words}");
+    assert!(matches!(
+        read(&input, &options(), &mut Context::pure()),
+        Err(Error::Parse(message)) if message.contains("evaluation limit")
+    ));
+}
+
+#[test]
+fn each_setting_counts_in_a_copy_of_the_settings() {
+    let names: String = (0..100).map(|index| format!("k{index}: 1, ")).collect();
+    let input = format!("#set text({names})\n#for i in range(12000) {{ set text(z: i) }}");
+    assert!(matches!(
+        read(&input, &options(), &mut Context::pure()),
+        Err(Error::Parse(message)) if message.contains("evaluation limit")
+    ));
+}
+
+#[test]
+fn reader_checks_the_deadline_before_it_repeats_a_text() {
+    let mut context = Context::pure();
+    context.set_deadline(Some(std::time::Instant::now()));
+    let result = read("#let s = \"a\" * 10000000", &options(), &mut context);
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+}
+
+#[test]
+fn writer_stops_at_the_output_limit() -> Result<()> {
+    let doc = Pandoc {
+        blocks: vec![Block::Para(vec![Inline::Str("x".repeat(99).into())])],
+        ..Pandoc::default()
+    };
+    let mut options = WriterOptions::default();
+    for template in [None, Some("$body$")] {
+        options.template = template.map(|text| {
+            weavon_templates::Template::compile("body.typ", text, 8, &mut |_| Err::<String, ()>(()))
+                .expect("template")
+        });
+        let mut context = Context::pure();
+        let length = super::writer::write(&doc, &options, &mut context)?.len();
+        context.limits.max_output_size = length as u64;
+        assert!(super::writer::write(&doc, &options, &mut context).is_ok());
+        context.limits.max_output_size -= 1;
+        assert!(super::writer::write(&doc, &options, &mut context).is_err());
+        context.limits.max_output_size = 10;
+        let result = super::writer::write(&doc, &options, &mut context);
+        assert!(matches!(
+            result.map_err(Error::from),
+            Err(Error::App(text)) if text == "The Typst document exceeds the output limit."
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn reader_stops_a_loop_at_the_deadline() {
+    let mut context = Context::pure();
+    context.set_deadline(Some(std::time::Instant::now()));
+    let result = read("#while true {}", &options(), &mut context);
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+}
+
+#[test]
 fn reader_checks_depth_on_a_two_mib_stack() -> std::io::Result<()> {
     let thread = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
@@ -366,6 +560,30 @@ fn read_text(input: &str) -> Result<String> {
 }
 
 #[test]
+fn reader_accepts_long_loops_over_items_and_many_files() -> Result<()> {
+    use std::fmt::Write as _;
+
+    let input = "#let xs = range(1000)\n#let s = \"abcdefghij\" * 100\n\
+        #for i in xs { if xs.at(i) + xs.len() + s.len() == 2999 { [done] } }";
+    assert_eq!(read_text(input)?, "done");
+
+    let mut input = String::new();
+    let mut files = weavon_core::PureHost::default().files;
+    for i in 0..600 {
+        let _ = write!(input, "#include \"{i}.typ\"");
+        files.insert(format!("{i}.typ").into(), format!("{i}.").into_bytes());
+    }
+    let mut context = Context::new(Box::new(weavon_core::PureHost {
+        files,
+        ..weavon_core::PureHost::default()
+    }));
+    let doc = read(&input, &options(), &mut context)?;
+    let text = weavon_core::shared::stringify_blocks(&doc.blocks).into_string();
+    assert!(text.starts_with("0.1.2.") && text.ends_with("598.599."));
+    Ok(())
+}
+
+#[test]
 fn reader_closures_use_the_bindings_at_definition() -> Result<()> {
     use std::fmt::Write as _;
 
@@ -516,13 +734,16 @@ fn reader_handles_radix_integers_and_reports_division_by_zero() -> Result<()> {
 fn reader_reports_incomplete_equations_and_disallowed_paths() {
     assert!(matches!(read_text("$1/$"), Err(Error::Parse(message))
         if message.contains("equation is incomplete")));
-    for directive in ["#include", "#import", "#read"] {
-        for path in ["/x.typ", "../x.typ", "@local/x:1.0.0"] {
-            let input = if directive == "#read" {
-                format!("{directive}(\"{path}\")")
-            } else {
-                format!("{directive} \"{path}\"")
-            };
+    for path in ["/x.typ", "../x.typ", "sub/../x.typ", "@local/x:1.0.0"] {
+        for input in [
+            format!("#include \"{path}\""),
+            format!("#import \"{path}\""),
+            format!("#import \"{path}\": *"),
+            format!("#import \"{path}\": a, b as c"),
+            format!("#import \"{path}\" as x"),
+            format!("#{{ import \"{path}\": a }}"),
+            format!("#read(\"{path}\")"),
+        ] {
             assert!(
                 matches!(read_text(&input), Err(Error::Parse(message))
                 if message.contains("outside the permitted scope")),
@@ -1298,7 +1519,7 @@ fn writer_propagates_dir_rtl_in_native_mode_and_preserves_compat_mode() -> Resul
         "{native_out}"
     );
 
-    let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+    let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
     let mut compat_opts = WriterOptions::default();
     compat_opts.extensions = default_extensions("typst");
     compat_opts.template =
@@ -1331,7 +1552,7 @@ fn writer_propagates_dir_rtl_in_native_mode_and_preserves_compat_mode() -> Resul
     let compat_frag = super::writer::write(
         &frag_doc,
         &compat_frag_opts,
-        &mut Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14),
+        &mut Context::pure().with_compat(weavon_core::CompatMode::Pandoc),
     )?;
     assert!(!compat_frag.contains("dir: rtl"), "{compat_frag}");
     Ok(())
@@ -1644,5 +1865,70 @@ fn typst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() -> Result<()> {
             "  )\n"
         )
     );
+    Ok(())
+}
+
+#[test]
+fn typst_writer_reports_dropped_citation_prefix_for_normal_valid_labels() -> Result<()> {
+    let run = |citations: Vec<Citation>| -> Result<(String, Vec<String>)> {
+        let doc = Pandoc {
+            meta: weavon_ast::Meta::default(),
+            blocks: vec![Block::Para(vec![Inline::cite(citations, Vec::new())])],
+        };
+        let mut options = WriterOptions::default();
+        options.extensions = default_extensions("typst");
+        let mut context = Context::pure();
+        context.state.verbosity = weavon_core::Verbosity::Info;
+        let out = super::writer::write(&doc, &options, &mut context)?;
+        let logs = context
+            .log()
+            .iter()
+            .map(|msg| msg.render().into_string())
+            .collect();
+        Ok((out, logs))
+    };
+
+    let (out, logs) = run(vec![
+        Citation {
+            id: "a".into(),
+            prefix: vec![Inline::Str("see".into())],
+            suffix: vec![
+                Inline::Str(",".into()),
+                Inline::Space,
+                Inline::Str("p.".into()),
+                Inline::Space,
+                Inline::Str("3".into()),
+            ],
+            mode: CitationMode::NormalCitation,
+            note_num: 1,
+            hash: 0,
+        },
+        Citation {
+            id: "b".into(),
+            prefix: vec![],
+            suffix: vec![],
+            mode: CitationMode::NormalCitation,
+            note_num: 2,
+            hash: 0,
+        },
+    ])?;
+    assert_eq!(out, "@a[p. 3]@b\n");
+    assert_eq!(logs, vec!["[INFO] Not rendering citation prefix: see\n"]);
+
+    for (id, mode) in [
+        ("a", CitationMode::AuthorInText),
+        ("a", CitationMode::SuppressAuthor),
+        ("a/b", CitationMode::NormalCitation),
+    ] {
+        let (_, logs) = run(vec![Citation {
+            id: id.into(),
+            prefix: vec![Inline::Str("see".into())],
+            suffix: vec![],
+            mode,
+            note_num: 1,
+            hash: 0,
+        }])?;
+        assert!(logs.is_empty(), "{id:?} {mode:?}: {logs:?}");
+    }
     Ok(())
 }

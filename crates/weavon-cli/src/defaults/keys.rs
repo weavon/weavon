@@ -1,6 +1,7 @@
 //! The keys of a defaults file and how each key changes the settings.
 
 use super::*;
+use crate::lists::CollectVec as _;
 
 fn filter(
     node: &Node,
@@ -9,9 +10,9 @@ fn filter(
 ) -> std::result::Result<Filter, KeyError> {
     let not_a_filter = || {
         (
-            weavon_data::concat2(
-                "parsing Filter failed, expected String, but encountered ",
-                node.type_name(),
+            say!(
+                "parsing Filter failed, expected String, but encountered {}",
+                node.type_name()
             ),
             node.mark(),
         )
@@ -24,7 +25,7 @@ fn filter(
                     .find(|(k, _)| k.as_str() == Some(name))
                     .map(|(_, v)| v)
             };
-            // A map without `type` is an error in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+            // A map without `type` is an error in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
             let Some(kind) = field("type")
                 .filter(|kind| kind.is_string())
                 .and_then(|kind| kind.as_str())
@@ -86,7 +87,7 @@ pub(super) fn apply_key(
 pub(super) fn paths(decoded: Decoded, path: &mut dyn FnMut(String) -> String) -> Vec<String> {
     match decoded {
         Decoded::Texts(list) | Decoded::OptTexts(Some(list)) => {
-            list.into_iter().map(path).collect()
+            list.into_iter().map(path).collect_vec()
         }
         _ => Vec::new(),
     }
@@ -247,9 +248,7 @@ fn set(
         "cite-method" => s.cite_method = cite_method(&decoded),
         "bibliography" => s.bibliography.extend(paths(decoded, path)),
         "csl" => s.csl = opt_path(decoded, path),
-        "citation-abbreviations" => {
-            s.citation_abbreviations = opt_path(decoded, path);
-        },
+        "citation-abbreviations" => s.citation_abbreviations = opt_path(decoded, path),
         "html-math-method" | "math-method" => {
             s.html_math_method = html_math_method(v, s.native.mode.is_native())?;
         },
@@ -280,13 +279,23 @@ fn set_input_files(
 
 fn set_metadata(s: &mut Settings, v: &Node) {
     // Pandoc ignores a value that is not a mapping. A key replaces the
-    // earlier values of the same key.
+    // earlier values of the same key in the place of the first one.
     if let Kind::Mapping(entries) = &v.kind {
-        let keys: std::collections::HashSet<String> =
+        let new: std::collections::HashSet<String> =
             entries.iter().map(|(k, _)| key_text(k)).collect();
-        s.metadata.retain(|(k, _)| !keys.contains(k));
+        let mut kept = std::collections::HashSet::new();
+        s.metadata
+            .retain(|(key, _)| !new.contains(key) || kept.insert(key.clone()));
+        let keys = s.metadata.iter().map(|(key, _)| key.clone());
+        let mut places: std::collections::HashMap<String, usize> = keys.zip(0..).collect();
         for (k, value) in entries {
-            s.metadata.push((key_text(k), meta_value(value)));
+            let (key, value) = (key_text(k), meta_value(value));
+            if let Some(&place) = places.get(&key) {
+                s.metadata[place].1 = value;
+            } else {
+                places.insert(key.clone(), s.metadata.len());
+                s.metadata.push((key, value));
+            }
         }
     }
 }
@@ -336,9 +345,9 @@ fn set_request_headers(s: &mut Settings, v: &Node) -> std::result::Result<(), Ke
             return Err(at(
                 index,
                 (
-                    weavon_data::concat2(
-                        "parsing (a, b) failed, expected Array, but encountered ",
-                        item.type_name(),
+                    say!(
+                        "parsing (a, b) failed, expected Array, but encountered {}",
+                        item.type_name()
                     ),
                     item.mark(),
                 ),
@@ -403,10 +412,7 @@ fn email_obfuscation(decoded: &Decoded) -> ObfuscationMethod {
 
 fn set_title_prefix(s: &mut Settings, decoded: Decoded) {
     // The key sets standalone output also when the value is null.
-    if let Some(text) = text_value(decoded) {
-        s.variables
-            .push(("title-prefix".to_owned(), VarValue::Text(text)));
-    }
+    s.title_prefix = text_value(decoded);
     s.standalone = true;
 }
 
@@ -436,10 +442,7 @@ fn verbosity(v: &Node) -> std::result::Result<Verbosity, KeyError> {
 }
 
 fn unknown_key(key: &str, v: &Node) -> KeyError {
-    (
-        weavon_data::concat3("Unknown option \"", key, "\""),
-        v.mark(),
-    )
+    (say!("Unknown option \"{}\"", key), v.mark())
 }
 
 /// Decodes `html-math-method`: a method name, or a mapping with `method` and `url`.
@@ -450,10 +453,7 @@ fn html_math_method(v: &Node, native: bool) -> std::result::Result<HtmlMathMetho
             Value::String(name) => weavon_data::concat3("\"", name, "\""),
             _ => json_text(v),
         };
-        (
-            weavon_data::concat2("Unknown HTML math method ", &shown),
-            v.mark(),
-        )
+        (say!("Unknown HTML math method {}", shown), v.mark())
     };
     let (method, url) = match &v.kind {
         Kind::Mapping(fields) => {

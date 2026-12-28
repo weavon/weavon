@@ -51,7 +51,7 @@ fn the_scan_of_rule_crossings_stops_when_the_token_is_cancelled() {
 
     let result = tables::grids(&page, &page.reading_frame(), &cancelled());
 
-    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(result.err().as_deref(), Some(&Error::Cancelled));
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn the_page_number_scan_stops_when_the_token_is_cancelled() {
         &cancelled(),
     );
 
-    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(result.err().as_deref(), Some(&Error::Cancelled));
 }
 
 #[test]
@@ -93,5 +93,5 @@ fn the_list_scan_stops_when_the_token_is_cancelled() {
 
     let result = flow::blocks(elements, &facts);
 
-    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(result.err().as_deref(), Some(&Error::Cancelled));
 }

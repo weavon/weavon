@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 
-use weavon_core::shared::{named_entity, numeric_entity};
+use weavon_core::shared::numeric_entity;
+use weavon_plugin_kit::entity;
+use weavon_plugin_kit::text::{find_byte, position};
+use weavon_plugin_sdk::{fueled, has_room, proceed};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Token<'a> {
@@ -17,26 +20,6 @@ pub(crate) enum Token<'a> {
 
 const RAW_TEXT: [&[u8]; 2] = [b"script", b"style"];
 const MAX_ENTITY_LEN: usize = 32;
-
-pub(crate) fn find_byte(haystack: &[u8], needle: u8) -> Option<usize> {
-    const ONES: u64 = u64::from_le_bytes([0x01; 8]);
-    const HIGHS: u64 = u64::from_le_bytes([0x80; 8]);
-    let pattern = ONES * u64::from(needle);
-    let first = |word: &[u8; 8]| {
-        let diff = u64::from_le_bytes(*word) ^ pattern;
-        let zeros = diff.wrapping_sub(ONES) & !diff & HIGHS;
-        (zeros != 0).then_some(zeros.trailing_zeros() as usize / 8)
-    };
-    let (words, tail) = haystack.as_chunks::<8>();
-    for (index, word) in words.iter().enumerate() {
-        if let Some(at) = first(word) {
-            return Some(8 * index + at);
-        }
-    }
-    let mut last = [!needle; 8];
-    last[..tail.len()].copy_from_slice(tail);
-    first(&last).map(|at| 8 * words.len() + at)
-}
 
 pub(crate) struct Tokens<'a> {
     html: &'a [u8],
@@ -60,13 +43,14 @@ impl<'a> Tokens<'a> {
     fn search(&self, from: usize, needle: &[u8]) -> Option<usize> {
         let (&first, tail) = needle.split_first()?;
         let mut at = from;
-        loop {
+        while proceed(0) {
             at += find_byte(self.html.get(at..)?, first)?;
             if self.html[at + 1..].starts_with(tail) {
                 return Some(at);
             }
             at += 1;
         }
+        None
     }
 
     fn skip_past(&mut self, from: usize, needle: &[u8]) {
@@ -102,29 +86,28 @@ impl<'a> Tokens<'a> {
         let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || b":_-.".contains(byte);
         self.html
             .get(from..)
-            .and_then(|rest| rest.iter().position(|byte| !is_name(byte)))
+            .and_then(|rest| position(rest, |byte| !is_name(byte)))
             .map_or(self.html.len(), |at| from + at)
     }
 
     fn tag_end(&mut self, from: usize) -> usize {
         let html = self.html;
         let mut at = from;
-        while let Some(&byte) = html.get(at) {
+        while proceed(0)
+            && let Some(found) = position(&html[at..], |byte| matches!(byte, b'>' | b'='))
+        {
+            at += found;
+            if html[at] == b'>' {
+                return at;
+            }
             at += 1;
-            match byte {
-                b'>' => return at - 1,
-                b'=' => {
-                    while html.get(at).is_some_and(u8::is_ascii_whitespace) {
-                        at += 1;
-                    }
-                    if let Some(&quote @ (b'"' | b'\'')) = html.get(at) {
-                        match self.quote_end(at + 1, quote) {
-                            Some(end) => at = end + 1,
-                            None => return self.search(at, b">").unwrap_or(html.len()),
-                        }
-                    }
+            let value = position(&html[at..], |byte| !byte.is_ascii_whitespace());
+            at = value.map_or(html.len(), |value| at + value);
+            if let Some(&quote @ (b'"' | b'\'')) = html.get(at) {
+                match self.quote_end(at + 1, quote) {
+                    Some(end) => at = end + 1,
+                    None => return self.search(at, b">").unwrap_or(html.len()),
                 }
-                _ => {}
             }
         }
         html.len()
@@ -155,7 +138,7 @@ impl<'a> Iterator for Tokens<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let html = self.html;
-        loop {
+        while proceed(0) {
             let start = self.pos;
             if start >= html.len() {
                 return None;
@@ -189,7 +172,7 @@ impl<'a> Iterator for Tokens<'a> {
                 let name = self.name(start + 1, name_end);
                 let tag_end = self.tag_end(name_end);
                 let attrs = html.get(name_end..tag_end).unwrap_or_default();
-                let closed = attrs.trim_ascii_end().ends_with(b"/");
+                let closed = ends_with_slash(attrs);
                 self.pos = (tag_end + 1).min(html.len());
                 if !closed {
                     self.raw_end = RAW_TEXT
@@ -209,10 +192,26 @@ impl<'a> Iterator for Tokens<'a> {
                 return Some((start, Token::Text(&rest[..1])));
             }
         }
+        None
     }
 }
 
+/// Whether the attributes of a start tag end with the `/` of an empty element.
+fn ends_with_slash(attrs: &[u8]) -> bool {
+    const UNASKED_LEN: usize = 1 << 12;
+    let mut parts = fueled(attrs.rchunks(UNASKED_LEN));
+    let last = parts.find_map(|part| part.trim_ascii_end().last());
+    last == Some(&b'/')
+}
+
+/// The value of the attribute `wanted`. Without the fuel to read long attributes, this ends
+/// the run as [`proceed`] does.
 pub(crate) fn attr<'a>(attrs: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
+    const UNITS_PER_BYTE: u64 = 70;
+    const LONG_BYTES: usize = 1 << 8;
+    if attrs.len() > LONG_BYTES && !proceed(attrs.len() as u64 * UNITS_PER_BYTE) {
+        return None;
+    }
     let mut rest = attrs;
     loop {
         rest = rest.trim_ascii_start();
@@ -258,14 +257,16 @@ pub(crate) fn attr<'a>(attrs: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
     }
 }
 
-const HTML4_ENTITIES: [(&str, char); 147] = [
+const HTML4_ENTITIES: [(&str, char); 153] = [
     ("AElig", '\u{C6}'),
+    ("AMP", '&'),
     ("Aacute", '\u{C1}'),
     ("Acirc", '\u{C2}'),
     ("Agrave", '\u{C0}'),
     ("Aring", '\u{C5}'),
     ("Atilde", '\u{C3}'),
     ("Auml", '\u{C4}'),
+    ("COPY", '\u{A9}'),
     ("Ccedil", '\u{C7}'),
     ("Dagger", '\u{2021}'),
     ("ETH", '\u{D0}'),
@@ -273,10 +274,12 @@ const HTML4_ENTITIES: [(&str, char); 147] = [
     ("Ecirc", '\u{CA}'),
     ("Egrave", '\u{C8}'),
     ("Euml", '\u{CB}'),
+    ("GT", '>'),
     ("Iacute", '\u{CD}'),
     ("Icirc", '\u{CE}'),
     ("Igrave", '\u{CC}'),
     ("Iuml", '\u{CF}'),
+    ("LT", '<'),
     ("Ntilde", '\u{D1}'),
     ("OElig", '\u{152}'),
     ("Oacute", '\u{D3}'),
@@ -286,6 +289,8 @@ const HTML4_ENTITIES: [(&str, char); 147] = [
     ("Otilde", '\u{D5}'),
     ("Ouml", '\u{D6}'),
     ("Prime", '\u{2033}'),
+    ("QUOT", '"'),
+    ("REG", '\u{AE}'),
     ("Scaron", '\u{160}'),
     ("THORN", '\u{DE}'),
     ("Uacute", '\u{DA}'),
@@ -415,20 +420,31 @@ fn html4_entity(name: &str) -> Option<char> {
     HTML4_ENTITIES.get(index).map(|(_, c)| *c)
 }
 
+/// The character of a name that has no semicolon after it. HTML permits this only for the
+/// old names, which are the names of the characters of Latin-1.
+fn old_entity(name: &str) -> Option<char> {
+    html4_entity(name).filter(|c| *c <= '\u{FF}' && name != "apos")
+}
+
+/// Puts the characters in the place of their references, while the run has the fuel and the
+/// memory for it.
 pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
     let Some(mut at) = find_byte(text.as_bytes(), b'&') else {
         return Cow::Borrowed(text);
     };
-    let mut out = String::with_capacity(text.len());
+    let mut out = String::new();
+    if !has_room(out.try_reserve(text.len())) {
+        return Cow::Owned(out);
+    }
     let mut rest = text;
-    loop {
+    while proceed(0) {
         out.push_str(&rest[..at]);
         let body = &rest[at + 1..];
         let len = body
             .bytes()
+            .take(MAX_ENTITY_LEN)
             .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'#'))
-            .unwrap_or(body.len())
-            .min(MAX_ENTITY_LEN);
+            .unwrap_or(body.len().min(MAX_ENTITY_LEN));
         let name = &body[..len];
         let has_semicolon = body[len..].starts_with(';');
         let mut buffer = [0; 4];
@@ -442,9 +458,9 @@ pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
             }
             None if has_semicolon => match html4_entity(name) {
                 Some(c) => Some(&*c.encode_utf8(&mut buffer)),
-                None => named_entity(&body[..=len]),
+                None => entity::named(&body[..=len]),
             },
-            None => named_entity(name),
+            None => old_entity(name).map(|c| &*c.encode_utf8(&mut buffer)),
         };
         match decoded {
             Some(decoded) if !name.is_empty() => {
@@ -469,7 +485,7 @@ pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
 mod tests {
     use weavon_core::shared::named_entity;
 
-    use super::{HTML4_ENTITIES, Token, Tokens, attr, decode_entities, find_byte};
+    use super::{HTML4_ENTITIES, Token, Tokens, attr, decode_entities, old_entity};
 
     fn names(html: &str) -> Vec<String> {
         Tokens::new(html.as_bytes())
@@ -487,20 +503,6 @@ mod tests {
                 }
             })
             .collect()
-    }
-
-    #[test]
-    fn find_byte_finds_the_first_match_in_each_position() {
-        for len in 0..20 {
-            for at in 0..len {
-                let mut bytes = vec![b'a'; len];
-                bytes[at] = b'<';
-                bytes[len - 1] = b'<';
-                assert_eq!(find_byte(&bytes, b'<'), Some(at), "{len} {at}");
-            }
-            assert_eq!(find_byte(&vec![0xFF; len], 0x7F), None);
-        }
-        assert_eq!(find_byte("é&".as_bytes(), b'&'), Some(2));
     }
 
     #[test]
@@ -542,6 +544,8 @@ mod tests {
                 Some(c.to_string().as_str()),
                 "{name}"
             );
+            let old = old_entity(name).map(|c| c.to_string());
+            assert_eq!(named_entity(name), old.as_deref(), "{name}");
         }
     }
 

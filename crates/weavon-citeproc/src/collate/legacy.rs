@@ -6,6 +6,7 @@ pub(crate) struct Legacy {
     pub(crate) classes: Vec<(u32, u8)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub(crate) code_points: Vec<u32>,
     pub(crate) weights: Vec<(u16, u16, u8)>,

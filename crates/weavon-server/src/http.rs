@@ -8,9 +8,9 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::CompatMode;
 
 pub(crate) const LUA_FILTER_HEADER: &str = "x-weavon-lua-filter";
-const LUA_HEADER_BYTES: usize =
+pub(crate) const LUA_HEADER_BYTES: usize =
     crate::MAX_LUA_FILTER_BYTES.div_ceil(3) * 4 + LUA_FILTER_HEADER.len() + 4;
-const MAX_HEADER_BYTES: usize = 64 << 10;
+pub(crate) const MAX_HEADER_BYTES: usize = 64 << 10;
 const MAX_HEADER_COUNT: usize = 128;
 const MAX_FRAMING_BYTES: usize = 64 << 10;
 const MAX_TRAILER_COUNT: usize = 128;
@@ -160,11 +160,12 @@ impl Response {
         } else {
             "Connection: close\r\n"
         };
-        let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\n{connection}",
-            self.status,
+        let mut head = say!(
+            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\n{}",
+            &self.status.to_string(),
             self.reason(),
-            self.body.len(),
+            &self.body.len().to_string(),
+            connection
         );
         for (name, value) in &self.headers {
             // A CR or LF in a value would start a new header field. No caller
@@ -250,7 +251,7 @@ pub(crate) fn refusal(request: &Request, allowlist: &[String], loopback: bool) -
         && !wildcard
         && request
             .headers("host")
-            .any(|host| !crate::sse::is_loopback_authority(host))
+            .any(|host| !crate::sse::is_loopback_host_header(host))
     {
         return Some(Refusal::Host);
     }
@@ -290,6 +291,7 @@ pub(crate) fn is_valid_cors_origin(origin: &str) -> bool {
     let port_ok = port.is_empty()
         || port.strip_prefix(':').is_some_and(|digits| {
             (1..=5).contains(&digits.len())
+                && !digits.starts_with('0')
                 && digits.bytes().all(|byte| byte.is_ascii_digit())
                 && digits.parse::<u16>().is_ok_and(|value| value > 0)
         });
@@ -1005,10 +1007,10 @@ mod tests {
         let none = with_origins(&[]);
 
         assert_eq!(
-            allowed_origin(&single, CompatMode::Pandoc3_14, &[]),
+            allowed_origin(&single, CompatMode::Pandoc, &[]),
             Some(AllowedOrigin::Wildcard)
         );
-        assert_eq!(allowed_origin(&none, CompatMode::Pandoc3_14, &[]), None);
+        assert_eq!(allowed_origin(&none, CompatMode::Pandoc, &[]), None);
 
         assert_eq!(allowed_origin(&single, CompatMode::Native, &[]), None);
         let allowlist = vec!["https://app.example".to_owned()];

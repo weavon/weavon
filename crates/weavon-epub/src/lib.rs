@@ -1,8 +1,11 @@
-//! Reads and writes EPUB archives.
+//! Reads and writes EPUB archives, and checks their accessibility.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+pub mod accessibility;
+mod book_xml;
+mod gather;
 mod path;
 mod reader;
 mod tree;
@@ -45,6 +48,12 @@ pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
+#[cfg(test)]
+mod accessibility_tests;
+#[cfg(test)]
+mod compat_tests;
+#[cfg(test)]
+mod conform_tests;
 #[cfg(test)]
 mod native_tests;
 #[cfg(test)]

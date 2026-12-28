@@ -9,7 +9,9 @@
 use std::collections::BTreeMap;
 
 use weavon_ast::{Attr, Block};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, check_fuel, push, release, sort_by};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::render::DocumentWriter;
 use crate::store::{Object, ObjectId, Store, types};
@@ -27,17 +29,22 @@ pub(crate) struct SlideFile<'a> {
 }
 
 fn file_number(name: &str) -> u64 {
+    const UNITS_PER_BYTE: u64 = 20;
+    let has_fuel = proceed(name.len() as u64 * UNITS_PER_BYTE);
     name.rsplit('-')
         .next()
+        .filter(|_| has_fuel)
         .and_then(|last| last.strip_suffix(".iwa"))
-        .and_then(|number| number.parse().ok())
+        .and_then(parse_number)
         .unwrap_or(0)
 }
 
+/// `files` are in the order of their names.
 fn order(store: &Store, files: &[SlideFile<'_>]) -> Vec<usize> {
+    const UNITS_PER_COMPARISON: u64 = 40;
     let mut rank = BTreeMap::new();
     for (node, _) in store.of_type(types::KN_SLIDE_NODE) {
-        let slide = store.refs(node).iter().find_map(|id| {
+        let slide = fueled(store.refs(node)).find_map(|id| {
             store
                 .get(*id)
                 .filter(|object| object.kind == types::KN_SLIDE)
@@ -48,15 +55,13 @@ fn order(store: &Store, files: &[SlideFile<'_>]) -> Vec<usize> {
             rank.entry(file).or_insert(next);
         }
     }
-    let mut files = files.to_vec();
-    files.sort_by_key(|slide| {
-        (
-            rank.get(&slide.file).copied().unwrap_or(usize::MAX),
-            file_number(slide.name),
-            slide.name,
-        )
-    });
-    files.into_iter().map(|slide| slide.file).collect()
+    let place = |slide: &SlideFile<'_>| {
+        let rank = rank.get(&slide.file).copied().unwrap_or(usize::MAX);
+        (rank, file_number(slide.name), slide.file)
+    };
+    let mut places: Vec<(usize, u64, usize)> = fueled(files).map(place).collect();
+    sort_by(&mut places, UNITS_PER_COMPARISON, Ord::cmp);
+    places.into_iter().map(|(_, _, file)| file).collect()
 }
 
 #[derive(Default)]
@@ -67,7 +72,8 @@ struct Slide<'s> {
 }
 
 impl<'s> Slide<'s> {
-    fn read(store: &'s Store, file: usize) -> Result<Self, Failure> {
+    fn read(store: &'s Store, file: usize) -> Result<Kept<Self>, Failure> {
+        const UNITS_PER_ID: usize = 8;
         let in_file = |object: &Object| object.file == file;
         let slide = store
             .in_file(file, types::KN_SLIDE)
@@ -93,18 +99,37 @@ impl<'s> Slide<'s> {
         };
         let title = part(TITLE_PLACEHOLDER)?;
         let notes = part(NOTE)?;
-        let mut parts = Slide::default();
+        let mut parts = Kept::new(Slide::default());
         for (id, object) in store.in_file(file, types::TSWP_STORAGE) {
+            check_fuel(((title.len() + notes.len()) * UNITS_PER_ID) as u64)?;
             let storage = Storage::read(object.payload())?;
-            if title.contains(&id) {
-                parts.title.push(storage);
+            let part = if title.contains(&id) {
+                &mut parts.title
             } else if notes.contains(&id) {
-                parts.notes.push(storage);
+                &mut parts.notes
             } else {
-                parts.body.push(storage);
-            }
+                &mut parts.body
+            };
+            push(part, storage)?;
         }
         Ok(parts)
+    }
+
+    fn title(&self) -> String {
+        let mut title = String::new();
+        for (index, storage) in self.title.iter().enumerate() {
+            if index > 0 {
+                title.push(' ');
+            }
+            storage.push_plain(&mut title);
+        }
+        title
+    }
+
+    fn units_to_release(&self) -> u64 {
+        const UNITS_PER_STORAGE: usize = 600;
+        let storages = self.title.len() + self.body.len() + self.notes.len();
+        (storages * UNITS_PER_STORAGE) as u64
     }
 }
 
@@ -126,21 +151,21 @@ pub(crate) fn write(
     files: &[SlideFile<'_>],
 ) -> Result<(), Failure> {
     for (index, file) in order(store, files).into_iter().enumerate() {
+        check_fuel(0)?;
         let number = index + 1;
         let slide = Slide::read(store, file)?;
-        let title: Vec<String> = slide.title.iter().map(Storage::plain).collect();
-        let title = inlines(&title.join(" "))?;
+        let title = inlines(&slide.title())?;
         let attr = Attr::new(format!("slide-{number}"), Vec::new(), Vec::new());
         if title.is_empty() {
             let title = inlines(&format!("Slide {number}"))?;
             doc.placeholder(Block::header(1, attr, title))?;
         } else {
-            doc.block(&Block::header(1, attr, title))?;
+            doc.block(Block::header(1, attr, title))?;
         }
         paragraphs(doc, &slide.body)?;
         for (id, _) in store.in_file(file, types::TST_TABLE_MODEL) {
             if let Some(block) = table(store, id, TableName::Hidden)? {
-                doc.block(&block)?;
+                doc.block(block)?;
             }
         }
         if slide.notes.iter().any(Storage::has_text) {
@@ -148,6 +173,8 @@ pub(crate) fn write(
             paragraphs(doc, &slide.notes)?;
             doc.close_div()?;
         }
+        let units = slide.units_to_release();
+        release(slide, units);
     }
     Ok(())
 }

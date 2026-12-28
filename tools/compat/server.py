@@ -31,19 +31,24 @@ import gotenberg
 import tika
 import unstructured
 from backend import Backend, CliBackend, MockBackend
-from core import MAX_BODY, Running, SuiteResult, run_suite, running
+from core import MAX_BODY, MAX_CONNECTIONS, MAX_OUTPUT, READ_TIMEOUT, Running, SuiteResult, run_suite, running
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = {service.name: service for service in
             (gotenberg.SERVICE, tika.SERVICE, docling_serve.SERVICE, unstructured.SERVICE)}
 
 
-def start(names: list[str], backend: Backend, host: str, port: int | None, limit: int, stack: ExitStack) -> list[Running]:
+def start(names: list[str], backend: Backend, host: str, port: int | None, limit: int, stack: ExitStack,
+          max_output: int = MAX_OUTPUT, max_connections: int = MAX_CONNECTIONS,
+          read_timeout: float = READ_TIMEOUT) -> list[Running]:
     servers = []
     for index, name in enumerate(names):
         service = SERVICES[name]
         chosen = service.default_port if port is None else (port + index if port else 0)
-        servers.append(stack.enter_context(running(service, backend, host, chosen, limit)))
+        servers.append(stack.enter_context(running(
+            service, backend, host, chosen, limit,
+            max_output=max_output, max_connections=max_connections, read_timeout=read_timeout,
+        )))
     return servers
 
 
@@ -92,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int)
     parser.add_argument("--max-body-bytes", type=int, default=MAX_BODY)
+    parser.add_argument("--max-output-bytes", type=int, default=MAX_OUTPUT)
+    parser.add_argument("--max-connections", type=int, default=MAX_CONNECTIONS)
+    parser.add_argument("--read-timeout", type=float, default=READ_TIMEOUT,
+                        help="seconds to finish reading request headers and body")
     parser.add_argument("--timeout", type=float, default=120.0, help="seconds for one weavon run")
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("--url", help="with --selftest, the base URL of a shim that already runs")
@@ -100,13 +109,19 @@ def main(argv: list[str] | None = None) -> int:
     names = list(SERVICES) if args.mode == "all" else [args.mode]
     if args.url and len(names) != 1:
         parser.error("--url needs one --mode")
-    backend: Backend = CliBackend(args.weavon, args.timeout) if args.weavon else MockBackend()
+    if args.max_body_bytes < 1 or args.max_output_bytes < 1 or args.max_connections < 1:
+        parser.error("--max-body-bytes, --max-output-bytes and --max-connections must be at least 1")
+    if args.read_timeout <= 0 or args.timeout <= 0:
+        parser.error("--read-timeout and --timeout must be greater than 0")
+    backend: Backend = CliBackend(args.weavon, args.timeout, max_output=args.max_output_bytes) if args.weavon else MockBackend()
     if args.selftest:
         return selftest(names, backend, args.url, args.report, argv)
     if not args.weavon:
         parser.error("--weavon is required to serve")
     with ExitStack() as stack:
-        for server in start(names, backend, args.host, args.port, args.max_body_bytes, stack):
+        for server in start(names, backend, args.host, args.port, args.max_body_bytes, stack,
+                            max_output=args.max_output_bytes, max_connections=args.max_connections,
+                            read_timeout=args.read_timeout):
             print(f"{server.service.name} {server.url}", flush=True)
         try:
             threading.Event().wait()

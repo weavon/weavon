@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the version and the SHA-256 values of a release into the package manifests.
 
-    python3 packaging/update_manifests.py v0.3.2 SHA256SUMS.txt --source-sha256 SHA256
+    python3 packaging/update_manifests.py v0.3.3 SHA256SUMS.txt --source-sha256 SHA256
 
 Use SHA256SUMS.txt from the GitHub Release to replace the hashes. The file has
 one "<sha256>  <archive name>" line for each archive. The script changes each
@@ -55,6 +55,7 @@ class Release:
     hashes: dict[str, str]
     source_sha256: str | None
     date: str
+    pkgrel: str
 
     @property
     def version(self) -> str:
@@ -146,12 +147,20 @@ def winget(**fields: Callable[[Release], str]) -> Callable[[str, Release], str]:
 def update_pkgbuild(text: str, release: Release) -> str:
     if "-" in release.version:
         raise ManifestError(f"the AUR PKGBUILD cannot take {release.version}, because pkgver allows no hyphen")
-    old = re.search(r"^pkgver=(\S*)$", text, re.M)
     text = set_value(text, r"^pkgver=(?P<value>\S*)$", release.version, "the AUR PKGBUILD")
-    if old is None or old[1] != release.version:
-        text = set_value(text, r"^pkgrel=(?P<value>\S*)$", "1", "the AUR PKGBUILD")
+    text = set_value(text, r"^pkgrel=(?P<value>\S*)$", release.pkgrel, "the AUR PKGBUILD")
     for arch, target in AUR_TARGETS.items():
         text = set_value(text, rf"^sha256sums_{arch}=\('(?P<value>[^']*)'\)$", release.hashes[target], "the AUR PKGBUILD")
+    return text
+
+
+def update_srcinfo(text: str, release: Release) -> str:
+    fields = {"pkgver": release.version, "pkgrel": release.pkgrel}
+    for arch, target in AUR_TARGETS.items():
+        fields[f"source_{arch}"] = release.url(target)
+        fields[f"sha256sums_{arch}"] = release.hashes[target]
+    for key, value in fields.items():
+        text = set_value(text, rf"^\s*{key} = (?P<value>\S+)$", value, "the AUR .SRCINFO")
     return text
 
 
@@ -176,6 +185,7 @@ MANIFESTS: dict[str, Callable[[str, Release], str]] = {
         ReleaseNotesUrl=lambda r: f"{RELEASE_PAGES}/{r.tag}",
     ),
     "aur/PKGBUILD": update_pkgbuild,
+    "aur/.SRCINFO": update_srcinfo,
 }
 
 
@@ -187,14 +197,17 @@ def update(
     date: str | None = None,
 ) -> list[Path]:
     if not TAG.fullmatch(tag):
-        raise ManifestError(f"Use a release tag such as v0.3.2. Received {tag!r}.")
+        raise ManifestError(f"Use a release tag such as v0.3.3. Received {tag!r}.")
     if source_sha256 is not None and not HASH.fullmatch(source_sha256.lower()):
         raise ManifestError(f"--source-sha256 needs 64 hexadecimal digits. Received {source_sha256!r}.")
     date = date or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if not DATE.fullmatch(date):
         raise ManifestError(f"--release-date needs the form YYYY-MM-DD. Received {date!r}.")
     source = source_sha256.lower() if source_sha256 is not None else None
-    release = Release(tag, wanted_hashes(tag, read_sums(sums_text)), source, date)
+    pkgbuild = (packaging / "aur/PKGBUILD").read_text(encoding="utf-8")
+    current = dict(re.findall(r"^(pkgver|pkgrel)=(\S+)$", pkgbuild, re.M))
+    pkgrel = current.get("pkgrel", "1") if current.get("pkgver") == tag[1:] else "1"
+    release = Release(tag, wanted_hashes(tag, read_sums(sums_text)), source, date, pkgrel)
     texts = {}
     for name, rewrite in MANIFESTS.items():
         old = (packaging / name).read_text(encoding="utf-8")
@@ -207,7 +220,7 @@ def update(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write the release hashes into the package manifests.")
-    parser.add_argument("tag", help="the release tag, for example v0.3.2")
+    parser.add_argument("tag", help="the release tag, for example v0.3.3")
     parser.add_argument("sums", type=Path, help="the SHA256SUMS.txt file of the release")
     parser.add_argument("--source-sha256", help="the SHA-256 of the source archive of the tag, for the homebrew-core formula")
     parser.add_argument("--release-date", help="the ReleaseDate of the winget manifest, for example 2026-12-12")

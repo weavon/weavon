@@ -9,34 +9,39 @@ pub(super) fn try_parse_lazy(
     let parsed = try_parse_lazy_borrowed(&source, start_offset, limits);
     match parsed {
         Some(LazyParts::Empty) => Ok(NumberingInner::Empty),
-        Some(LazyParts::Populated {
-            abstract_nums,
-            dense_base,
-            dense_nums,
-            sparse_nums,
-            style_to_num,
-        }) => Ok(NumberingInner::Lazy(Box::new(LazyNumbering {
-            source,
-            abstract_nums,
-            dense_base,
-            dense_nums,
-            sparse_nums,
-            style_to_num,
-            cache: RefCell::new(LazyOverrideCache::default()),
-        }))),
+        Some(LazyParts::Populated(populated)) => {
+            let LazyPopulated {
+                abstract_nums,
+                dense_base,
+                dense_nums,
+                sparse_nums,
+                style_to_num,
+            } = *populated;
+            Ok(NumberingInner::Lazy(Box::new(LazyNumbering {
+                source,
+                abstract_nums,
+                dense_base,
+                dense_nums,
+                sparse_nums,
+                style_to_num,
+                cache: RefCell::new(LazyOverrideCache::default()),
+            })))
+        }
         None => Err(source),
     }
 }
 
+struct LazyPopulated {
+    abstract_nums: TextMap<Vec<(i64, LevelDef)>>,
+    dense_base: u32,
+    dense_nums: Vec<NumIndexEntry>,
+    sparse_nums: TextMap<NumIndexEntry>,
+    style_to_num: TextMap<(Text, i64)>,
+}
+
 enum LazyParts {
     Empty,
-    Populated {
-        abstract_nums: HashMap<Text, Vec<(i64, LevelDef)>>,
-        dense_base: u32,
-        dense_nums: Vec<NumIndexEntry>,
-        sparse_nums: HashMap<Text, NumIndexEntry>,
-        style_to_num: HashMap<Text, (Text, i64)>,
-    },
+    Populated(Box<LazyPopulated>),
 }
 
 fn try_parse_lazy_borrowed(
@@ -69,17 +74,18 @@ fn try_parse_lazy_borrowed(
 
     let mut w_uri: Option<&[u8]> = None;
     let mut other_ns_uris: Vec<&[u8]> = Vec::new();
-    let (after_root, root_empty) = scan_tag_attrs(bytes, after_root_name, true, |key, vs, ve| {
-        if key == b"xmlns:w" {
-            if w_uri.is_some() {
-                return false;
+    let (after_root, root_empty) =
+        scan_tag_attrs(bytes, after_root_name, true, &mut |key, vs, ve| {
+            if key == b"xmlns:w" {
+                if w_uri.is_some() {
+                    return false;
+                }
+                w_uri = Some(bytes.at(vs..ve));
+            } else if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                other_ns_uris.push(bytes.at(vs..ve));
             }
-            w_uri = Some(bytes.at(vs..ve));
-        } else if key == b"xmlns" || key.starts_with(b"xmlns:") {
-            other_ns_uris.push(bytes.at(vs..ve));
-        }
-        true
-    })?;
+            true
+        })?;
     let Some(w_uri) = w_uri else {
         return Some(LazyParts::Empty);
     };
@@ -101,7 +107,7 @@ fn try_parse_lazy_borrowed(
 
 #[derive(Default)]
 struct NumberingScan<'s> {
-    abstract_nums: HashMap<Text, Vec<(i64, LevelDef)>>,
+    abstract_nums: TextMap<Vec<(i64, LevelDef)>>,
     raw_nums: Vec<(&'s str, NumIndexEntry)>,
     any_p_style: bool,
     num_id_range: Option<(u32, u32)>,
@@ -116,8 +122,8 @@ impl<'s> NumberingScan<'s> {
         self.raw_nums.push((num_id, entry));
     }
 
-    fn style_to_num(&self, source: &str) -> HashMap<Text, (Text, i64)> {
-        let mut style_to_num: HashMap<Text, (Text, i64)> = HashMap::new();
+    fn style_to_num(&self, source: &str) -> TextMap<(Text, i64)> {
+        let mut style_to_num: TextMap<(Text, i64)> = TextMap::default();
         if !self.any_p_style {
             return style_to_num;
         }
@@ -126,9 +132,7 @@ impl<'s> NumberingScan<'s> {
             if let Some(levels) = self.abstract_nums.get(abs_id) {
                 for (ilvl, lvl) in levels {
                     if let Some(ps) = &lvl.p_style {
-                        style_to_num
-                            .entry(ps.clone())
-                            .or_insert_with(|| (text_from(num_id), *ilvl));
+                        style_to_num.insert_if_absent(ps.clone(), (text_from(num_id), *ilvl));
                     }
                 }
             }
@@ -145,9 +149,9 @@ impl<'s> NumberingScan<'s> {
             Some((min, max)) => (
                 min,
                 vec![NumIndexEntry::EMPTY; (max - min) as usize + 1],
-                HashMap::new(),
+                TextMap::default(),
             ),
-            None => (0, Vec::new(), HashMap::with_capacity(self.raw_nums.len())),
+            None => (0, Vec::new(), TextMap::with_capacity(self.raw_nums.len())),
         };
         for (num_id, entry) in self.raw_nums {
             if dense_range.is_some()
@@ -160,13 +164,13 @@ impl<'s> NumberingScan<'s> {
             }
             sparse_nums.insert(text_from(num_id), entry);
         }
-        LazyParts::Populated {
+        LazyParts::Populated(Box::new(LazyPopulated {
             abstract_nums: self.abstract_nums,
             dense_base,
             dense_nums,
             sparse_nums,
             style_to_num,
-        }
+        }))
     }
 }
 
@@ -246,11 +250,7 @@ fn scan_numbering_children(
                 scan.push_num(source.at(ns_s..ns_e), entry);
             }
         } else {
-            let (after_open, empty) = scan_tag_attrs(bytes, after_name, false, |_, _, _| true)?;
-            pos = after_open;
-            if !empty {
-                pos = skip_balanced_element(bytes, pos, tag_name, child_max_depth)?;
-            }
+            pos = skip_element_after_name(bytes, after_name, tag_name, child_max_depth)?;
         }
     }
 }

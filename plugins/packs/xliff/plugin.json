@@ -1,0 +1,9 @@
+{
+  "abi": "weavon-plugin-1",
+  "output": "pandoc-json",
+  "formats": [
+    {"name": "xliff", "extensions": ["xlf", "xliff"], "module": "xliff.wasm"},
+    {"name": "po", "extensions": ["po", "pot"], "module": "xliff.wasm"},
+    {"name": "tmx", "extensions": ["tmx"], "module": "xliff.wasm"}
+  ]
+}

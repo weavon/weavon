@@ -1,9 +1,10 @@
 //! Options and block preparation for HTML slide decks.
 
+use crate::Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::shared::sections::prepare_slides;
-use weavon_core::{Context, FormatId, Result};
+use weavon_core::{Context, FormatId};
 
 use crate::Version;
 

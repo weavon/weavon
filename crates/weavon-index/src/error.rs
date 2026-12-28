@@ -171,6 +171,33 @@ impl std::error::Error for IndexError {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct BoxedError(Box<IndexError>);
+
+pub(crate) type Result<T, E = BoxedError> = std::result::Result<T, E>;
+
+impl From<IndexError> for BoxedError {
+    #[cold]
+    #[inline(never)]
+    fn from(error: IndexError) -> Self {
+        BoxedError(Box::new(error))
+    }
+}
+
+impl From<BoxedError> for IndexError {
+    #[cold]
+    #[inline(never)]
+    fn from(error: BoxedError) -> Self {
+        *error.0
+    }
+}
+
+impl From<io::Error> for BoxedError {
+    fn from(error: io::Error) -> Self {
+        IndexError::from(error).into()
+    }
+}
+
 impl From<io::Error> for IndexError {
     fn from(error: io::Error) -> Self {
         IndexError::Io(error)

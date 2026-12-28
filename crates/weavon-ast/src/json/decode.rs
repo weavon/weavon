@@ -3,20 +3,20 @@
 //! Each decoder gives the error text and the error path of the generic
 //! `aeson` instances that `pandoc-types` uses. The fields of a constructor add
 //! no path item. The items of a list and of a tuple add an index. The fields of
-//! a record and the keys of a map add a key.
-
-use std::collections::BTreeMap;
+//! a record add a key. An entry of a map adds an index.
 
 use super::categories::{is_letter, is_number};
-use super::parse::{Items, Kind, Value};
+use super::parse::{Entries, Items, Kind, Value};
 use crate::keyword::{self, Names};
 use crate::slicing::SliceExt as _;
 use crate::{
-    API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
-    Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
+    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
+    OrderedMap, PANDOC_API_VERSION, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead,
+    Target, Text,
 };
 use weavon_ast_core::json::decimal::{Decimal, small_int};
+use weavon_ast_core::json::reads_api_version;
 
 /// One item of an error path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +116,10 @@ pub trait Decode: Sized {
     fn decode_text(_text: &str, _max_depth: usize) -> Option<Self> {
         None
     }
+
+    fn decode_map_text(_text: &str, _max_depth: usize) -> Option<OrderedMap<Self>> {
+        None
+    }
 }
 
 fn at<T>(index: usize, result: Decoded<T>) -> Decoded<T> {
@@ -187,21 +191,24 @@ impl Decode for bool {
     }
 }
 
+fn list(value: Value<'_>) -> Decoded<Items<'_>> {
+    if value.kind() != Kind::Array {
+        return Err(DecodeError::new(crate::join_text!(
+            "parsing [] failed, expected Array, but encountered ",
+            value.type_name()
+        )));
+    }
+    Ok(value.items())
+}
+
 impl<T: Decode> Decode for Vec<T> {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        match value.kind() {
-            Kind::Array => {
-                let mut out = Vec::with_capacity(value.len());
-                for (index, item) in value.items().enumerate() {
-                    out.push(at(index, T::decode(item))?);
-                }
-                Ok(out)
-            }
-            _ => Err(DecodeError::new(crate::join_text!(
-                "parsing [] failed, expected Array, but encountered ",
-                value.type_name()
-            ))),
+        let items = list(value)?;
+        let mut out = Vec::with_capacity(value.len());
+        for (index, item) in items.enumerate() {
+            out.push(at(index, T::decode(item))?);
         }
+        Ok(out)
     }
 }
 
@@ -214,8 +221,16 @@ impl<T: Decode> Decode for Option<T> {
     }
 }
 
+struct Fields<'t>(Items<'t>);
+
+impl Fields<'_> {
+    fn read<T: Decode>(&mut self) -> Decoded<T> {
+        T::decode(self.0.next_item())
+    }
+}
+
 /// Checks a tuple, which `aeson` writes as an array with one item for each part.
-fn tuple(value: Value<'_>, len: usize) -> Decoded<Items<'_>> {
+fn tuple(value: Value<'_>, len: usize) -> Decoded<Fields<'_>> {
     if value.kind() != Kind::Array {
         let parts = ["a", "b", "c", "d", "e", "f"];
         return Err(DecodeError::new(crate::join_text!(
@@ -231,16 +246,13 @@ fn tuple(value: Value<'_>, len: usize) -> Decoded<Items<'_>> {
             value.len()
         )));
     }
-    Ok(value.items())
+    Ok(Fields(value.items()))
 }
 
 impl<A: Decode, B: Decode> Decode for (A, B) {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut items = tuple(value, 2)?;
-        Ok((
-            at(0, A::decode(items.next_item()))?,
-            at(1, B::decode(items.next_item()))?,
-        ))
+        Ok((at(0, items.read())?, at(1, items.read())?))
     }
 }
 
@@ -248,9 +260,9 @@ impl Decode for Attr {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut items = tuple(value, 3)?;
         Ok(Attr {
-            id: at(0, Text::decode(items.next_item()))?,
-            classes: at(1, Vec::decode(items.next_item()))?,
-            attributes: at(2, Vec::decode(items.next_item()))?,
+            id: at(0, items.read())?,
+            classes: at(1, items.read())?,
+            attributes: at(2, items.read())?,
         })
     }
 }
@@ -266,9 +278,9 @@ impl Decode for ListAttributes {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut items = tuple(value, 3)?;
         Ok(ListAttributes {
-            start: at(0, i64::decode(items.next_item()))?,
-            style: at(1, ListNumberStyle::decode(items.next_item()))?,
-            delim: at(2, ListNumberDelim::decode(items.next_item()))?,
+            start: at(0, items.read())?,
+            style: at(1, items.read())?,
+            delim: at(2, items.read())?,
         })
     }
 }
@@ -293,7 +305,7 @@ fn fields<'t>(
     constructor: &str,
     type_name: &str,
     len: usize,
-) -> Decoded<Items<'t>> {
+) -> Decoded<Fields<'t>> {
     if value.kind() != Kind::Array {
         return Err(DecodeError::new(format!(
             "When parsing the constructor {constructor} of type Text.Pandoc.Definition.{type_name} expected Array but got {}.",
@@ -306,7 +318,7 @@ fn fields<'t>(
             value.len()
         )));
     }
-    Ok(value.items())
+    Ok(Fields(value.items()))
 }
 
 /// An object with a `t` field, as `aeson` writes a constructor of a sum type.
@@ -325,7 +337,7 @@ impl<'t> Tagged<'t> {
         T::decode(self.content()?)
     }
 
-    fn fields(&self, type_name: &str, len: usize) -> Decoded<Items<'t>> {
+    fn fields(&self, type_name: &str, len: usize) -> Decoded<Fields<'t>> {
         fields(self.content()?, self.tag, type_name, len)
     }
 }
@@ -453,52 +465,32 @@ const BLOCKS: Constructors<Block> = constructors![
     ("LineBlock", |t| t.one().map(Block::LineBlock)),
     ("CodeBlock", |t| {
         let mut f = t.fields(BLOCK, 2)?;
-        Ok(Block::code_block(
-            Attr::decode(f.next_item())?,
-            Text::decode(f.next_item())?,
-        ))
+        Ok(Block::code_block(f.read()?, f.read()?))
     }),
     ("RawBlock", |t| {
         let mut f = t.fields(BLOCK, 2)?;
-        Ok(Block::raw_block(
-            Format::decode(f.next_item())?,
-            Text::decode(f.next_item())?,
-        ))
+        Ok(Block::raw_block(f.read()?, f.read()?))
     }),
     ("BlockQuote", |t| t.one().map(Block::BlockQuote)),
     ("OrderedList", |t| {
         let mut f = t.fields(BLOCK, 2)?;
-        Ok(Block::ordered_list(
-            ListAttributes::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Block::ordered_list(f.read()?, f.read()?))
     }),
     ("BulletList", |t| t.one().map(Block::BulletList)),
     ("DefinitionList", |t| t.one().map(Block::DefinitionList)),
     ("Header", |t| {
         let mut f = t.fields(BLOCK, 3)?;
-        Ok(Block::header(
-            i64::decode(f.next_item())?,
-            Attr::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Block::header(f.read()?, f.read()?, f.read()?))
     }),
     ("HorizontalRule", |_| Ok(Block::HorizontalRule)),
     ("Table", |t| decode_table(t.content()?).map(Block::Table)),
     ("Figure", |t| {
         let mut f = t.fields(BLOCK, 3)?;
-        Ok(Block::figure(
-            Attr::decode(f.next_item())?,
-            Caption::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Block::figure(f.read()?, f.read()?, f.read()?))
     }),
     ("Div", |t| {
         let mut f = t.fields(BLOCK, 2)?;
-        Ok(Block::div(
-            Attr::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Block::div(f.read()?, f.read()?))
     }),
 ];
 
@@ -521,65 +513,39 @@ const INLINES: Constructors<Inline> = constructors![
     ("SmallCaps", |t| t.one().map(Inline::SmallCaps)),
     ("Quoted", |t| {
         let mut f = t.fields(INLINE, 2)?;
-        Ok(Inline::Quoted(
-            QuoteType::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Inline::Quoted(f.read()?, f.read()?))
     }),
     ("Cite", |t| {
         let mut f = t.fields(INLINE, 2)?;
-        Ok(Inline::cite(
-            Vec::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Inline::cite(f.read()?, f.read()?))
     }),
     ("Code", |t| {
         let mut f = t.fields(INLINE, 2)?;
-        Ok(Inline::code(
-            Attr::decode(f.next_item())?,
-            Text::decode(f.next_item())?,
-        ))
+        Ok(Inline::code(f.read()?, f.read()?))
     }),
     ("Space", |_| Ok(Inline::Space)),
     ("SoftBreak", |_| Ok(Inline::SoftBreak)),
     ("LineBreak", |_| Ok(Inline::LineBreak)),
     ("Math", |t| {
         let mut f = t.fields(INLINE, 2)?;
-        Ok(Inline::Math(
-            MathType::decode(f.next_item())?,
-            Text::decode(f.next_item())?,
-        ))
+        Ok(Inline::Math(f.read()?, f.read()?))
     }),
     ("RawInline", |t| {
         let mut f = t.fields(INLINE, 2)?;
-        Ok(Inline::raw_inline(
-            Format::decode(f.next_item())?,
-            Text::decode(f.next_item())?,
-        ))
+        Ok(Inline::raw_inline(f.read()?, f.read()?))
     }),
     ("Link", |t| {
         let mut f = t.fields(INLINE, 3)?;
-        Ok(Inline::link(
-            Attr::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-            Target::decode(f.next_item())?,
-        ))
+        Ok(Inline::link(f.read()?, f.read()?, f.read()?))
     }),
     ("Image", |t| {
         let mut f = t.fields(INLINE, 3)?;
-        Ok(Inline::image(
-            Attr::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-            Target::decode(f.next_item())?,
-        ))
+        Ok(Inline::image(f.read()?, f.read()?, f.read()?))
     }),
     ("Note", |t| t.one().map(Inline::Note)),
     ("Span", |t| {
         let mut f = t.fields(INLINE, 2)?;
-        Ok(Inline::span(
-            Attr::decode(f.next_item())?,
-            Vec::decode(f.next_item())?,
-        ))
+        Ok(Inline::span(f.read()?, f.read()?))
     }),
 ];
 
@@ -590,9 +556,7 @@ impl Decode for Inline {
 }
 
 const METAS: Constructors<MetaValue> = constructors![
-    ("MetaMap", |t| {
-        decode_map(t.content()?).map(MetaValue::MetaMap)
-    }),
+    ("MetaMap", |t| t.one().map(MetaValue::MetaMap)),
     ("MetaList", |t| t.one().map(MetaValue::MetaList)),
     ("MetaBool", |t| t.one().map(MetaValue::MetaBool)),
     ("MetaString", |t| t.one().map(MetaValue::MetaString)),
@@ -600,31 +564,75 @@ const METAS: Constructors<MetaValue> = constructors![
     ("MetaBlocks", |t| t.one().map(MetaValue::MetaBlocks)),
 ];
 
+/// The last `t` and the last `c` win, and the errors have texts of their own.
 impl Decode for MetaValue {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        decode_sum(value, "MetaValue", METAS)
+        if value.kind() != Kind::Object {
+            return Err(DecodeError::new(crate::join_text!(
+                "parsing MetaValue failed, expected Object, but encountered ",
+                value.type_name()
+            )));
+        }
+        let tag = value
+            .lookup_last("t")
+            .ok_or_else(|| DecodeError::new("key \"t\" not found"))?;
+        let tag: Text = at_key("t", Decode::decode(tag))?;
+        let ((names, _), read) = METAS;
+        let index = match names.lookup(&tag) {
+            u8::MAX => {
+                return Err(DecodeError::new(crate::join_text!(
+                    "Unknown MetaValue constructor ",
+                    tag
+                )));
+            }
+            index => usize::from(index),
+        };
+        let tagged = Tagged {
+            tag: &tag,
+            content: value.lookup_last("c"),
+        };
+        tagged.content()?;
+        at_key("c", read.at(index)(&tagged))
+    }
+
+    fn decode_map_text(text: &str, max_depth: usize) -> Option<OrderedMap<Self>> {
+        super::fast::decode_meta_map(text, max_depth)
     }
 }
 
-/// Reads a map. The first of two equal keys wins, and the keys are read in sorted order.
-fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
+fn object(value: Value<'_>) -> Decoded<Entries<'_>> {
     if value.kind() != Kind::Object {
         return Err(DecodeError::new(crate::join_text!(
             "parsing Map ~Text failed, expected Object, but encountered ",
             value.type_name()
         )));
     }
-    let mut first: BTreeMap<&str, Value<'_>> = BTreeMap::new();
-    for (key, item) in value.entries() {
-        first.entry(key).or_insert(item);
+    Ok(value.entries())
+}
+
+/// Reads an object, or an array of pairs of a key and a value. The last of two
+/// equal keys wins, at the position of the first one, and each value must be
+/// valid. An error path gives an entry of an object as a pair: `[index][1]`.
+impl<V: Decode> Decode for OrderedMap<V> {
+    fn decode(value: Value<'_>) -> Decoded<Self> {
+        let mut out = OrderedMap::new();
+        if value.kind() == Kind::Array {
+            for (index, pair) in value.items().enumerate() {
+                let (key, value) = at(index, Decode::decode(pair))?;
+                out.insert(key, value);
+            }
+            return Ok(out);
+        }
+        for (index, (key, item)) in object(value)?.enumerate() {
+            let value = at(index, at(1, V::decode(item)))?;
+            out.insert(Text::new(key), value);
+        }
+        Ok(out)
     }
-    // A plain loop: an iterator chain here uses a large stack frame at each level.
-    let mut out = BTreeMap::new();
-    for (key, item) in first {
-        let value = at_key(key, MetaValue::decode(item))?;
-        out.insert(Text::new(key), value);
+
+    fn decode_text(text: &str, max_depth: usize) -> Option<Self> {
+        V::decode_map_text(text, max_depth)
     }
-    Ok(out)
 }
 
 /// The content of the constructor `Table` of `Block`. The errors name that constructor.
@@ -639,24 +647,18 @@ impl Decode for Table {
 fn decode_table(value: Value<'_>) -> Decoded<Box<Table>> {
     let mut f = fields(value, "Table", BLOCK, 6)?;
     let mut table = Box::<Table>::default();
-    table.attr = Attr::decode(f.next_item())?;
-    table.caption = Caption::decode(f.next_item())?;
-    table.col_specs = Vec::decode(f.next_item())?;
-    table.head = TableHead::decode(f.next_item())?;
-    table.bodies = Vec::decode(f.next_item())?;
-    table.foot = TableFoot::decode(f.next_item())?;
+    table.attr = f.read()?;
+    table.caption = f.read()?;
+    table.col_specs = f.read()?;
+    table.head = f.read()?;
+    table.bodies = f.read()?;
+    table.foot = f.read()?;
     Ok(table)
-}
-
-impl Decode for BTreeMap<Text, MetaValue> {
-    fn decode(value: Value<'_>) -> Decoded<Self> {
-        decode_map(value)
-    }
 }
 
 impl Decode for Meta {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        decode_map(value).map(Meta)
+        Decode::decode(value).map(Meta)
     }
 }
 
@@ -691,8 +693,8 @@ impl Decode for Caption {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut f = fields(value, "Caption", "Caption", 2)?;
         Ok(Caption {
-            short: Option::decode(f.next_item())?,
-            long: Vec::decode(f.next_item())?,
+            short: f.read()?,
+            long: f.read()?,
         })
     }
 }
@@ -701,8 +703,8 @@ impl Decode for TableHead {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut f = fields(value, "TableHead", "TableHead", 2)?;
         Ok(TableHead {
-            attr: Attr::decode(f.next_item())?,
-            rows: Vec::decode(f.next_item())?,
+            attr: f.read()?,
+            rows: f.read()?,
         })
     }
 }
@@ -711,10 +713,10 @@ impl Decode for TableBody {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut f = fields(value, "TableBody", "TableBody", 4)?;
         Ok(TableBody {
-            attr: Attr::decode(f.next_item())?,
-            row_head_columns: i64::decode(f.next_item())?,
-            head: Vec::decode(f.next_item())?,
-            body: Vec::decode(f.next_item())?,
+            attr: f.read()?,
+            row_head_columns: f.read()?,
+            head: f.read()?,
+            body: f.read()?,
         })
     }
 }
@@ -723,8 +725,8 @@ impl Decode for TableFoot {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut f = fields(value, "TableFoot", "TableFoot", 2)?;
         Ok(TableFoot {
-            attr: Attr::decode(f.next_item())?,
-            rows: Vec::decode(f.next_item())?,
+            attr: f.read()?,
+            rows: f.read()?,
         })
     }
 }
@@ -733,8 +735,8 @@ impl Decode for Row {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut f = fields(value, "Row", "Row", 2)?;
         Ok(Row {
-            attr: Attr::decode(f.next_item())?,
-            cells: Vec::decode(f.next_item())?,
+            attr: f.read()?,
+            cells: f.read()?,
         })
     }
 }
@@ -743,11 +745,11 @@ impl Decode for Cell {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         let mut f = fields(value, "Cell", "Cell", 5)?;
         Ok(Cell {
-            attr: Attr::decode(f.next_item())?,
-            align: Alignment::decode(f.next_item())?,
-            row_span: i64::decode(f.next_item())?,
-            col_span: i64::decode(f.next_item())?,
-            content: Vec::decode(f.next_item())?,
+            attr: f.read()?,
+            align: f.read()?,
+            row_span: f.read()?,
+            col_span: f.read()?,
+            content: f.read()?,
         })
     }
 }
@@ -762,7 +764,7 @@ impl Decode for Pandoc {
             return Err(DecodeError::new("mempty"));
         }
         const VERSION_KEY: &str = "pandoc-api-version";
-        let version = match value.lookup(VERSION_KEY) {
+        let version = match value.lookup_last(VERSION_KEY) {
             None => {
                 return Err(DecodeError::new("JSON missing pandoc-api-version."));
             }
@@ -771,21 +773,21 @@ impl Decode for Pandoc {
             }
             Some(found) => at_key(VERSION_KEY, Vec::<i64>::decode(found))?,
         };
-        if version.len() < 2 || version[..2] != API_VERSION[..2] {
+        if !reads_api_version(&version) {
             return Err(DecodeError::new(crate::join_text!(
                 "Incompatible API versions: encoded with ",
                 show_int_list(&version),
                 " but attempted to decode with ",
-                show_int_list(&API_VERSION),
+                show_int_list(PANDOC_API_VERSION),
                 "."
             )));
         }
         let meta = value
-            .lookup("meta")
+            .lookup_last("meta")
             .ok_or_else(|| DecodeError::new("key \"meta\" not found"))?;
         let meta = at_key("meta", Meta::decode(meta))?;
         let blocks = value
-            .lookup("blocks")
+            .lookup_last("blocks")
             .ok_or_else(|| DecodeError::new("key \"blocks\" not found"))?;
         let blocks = at_key("blocks", Vec::decode(blocks))?;
         Ok(Pandoc { meta, blocks })
@@ -803,7 +805,7 @@ mod tests {
 
     #[test]
     fn decimals_follow_the_scientific_rules() {
-        // Each expected text is from a <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> error message for a Header level.
+        // Each expected text is from a <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> error message for a Header level.
         let shown = [
             ("1.5", "1.5"),
             ("9223372036854775808", "9.223372036854775808e18"),
@@ -818,8 +820,9 @@ mod tests {
             ("1234567.5", "1234567.5"),
             ("99999999999999999999", "9.9999999999999999999e19"),
             ("0.09", "9.0e-2"),
-            ("1e99999999999999999999", "1.0e7766279631452241919"),
-            ("1e-99999999999999999999", "1.0e-7766279631452241919"),
+            ("1e9223372036854775807", "1.0e9223372036854775807"),
+            ("1.5e9223372036854775807", "1.5e9223372036854775807"),
+            ("1e-9223372036854775807", "1.0e-9223372036854775807"),
         ];
         for (text, expected) in shown {
             let number = Decimal::parse(text);
@@ -851,7 +854,6 @@ mod tests {
         let cases = [
             ("1e400", f64::INFINITY),
             ("-1e400", f64::NEG_INFINITY),
-            ("1e18446744073709551615", 0.1),
             ("0.5", 0.5),
             ("1e23", 1e23),
             ("5e-324", 5e-324),
@@ -861,13 +863,13 @@ mod tests {
             assert_eq!(Decimal::parse(text).to_f64(), expected, "{text}");
         }
         assert!(Decimal::parse("-0.0").to_f64().is_sign_positive());
-        // Trailing zeros of the coefficient must not wrap the exponent of `aeson` again.
+        // Trailing zeros of the coefficient must not wrap the exponent.
         let limits = [
             ("10e9223372036854775807", f64::INFINITY),
             ("-100e9223372036854775807", f64::NEG_INFINITY),
             ("1.50e9223372036854775807", f64::INFINITY),
             ("100e-9223372036854775808", 0.0),
-            ("10.0e-9223372036854775808", f64::INFINITY),
+            ("15e-9223372036854775808", 0.0),
         ];
         for (text, expected) in limits {
             assert_eq!(Decimal::parse(text).to_f64(), expected, "{text}");
@@ -907,23 +909,5 @@ mod tests {
         assert!(is_letter('z') && is_letter('a') && is_letter('\u{4e2d}'));
         assert!(is_number('9') && is_number('0') && is_number('\u{2163}'));
         assert!(!is_letter('{') && !is_letter('`') && !is_letter('\u{1c89}'));
-    }
-
-    #[test]
-    fn trailing_zeros_keep_the_aeson_exponent() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes these column widths as "+inf" and "-inf".
-        assert_eq!(
-            Decimal::parse("1.0e-9223372036854775808").to_f64(),
-            f64::INFINITY
-        );
-        assert_eq!(
-            Decimal::parse("-1.0e-9223372036854775808").to_f64(),
-            f64::NEG_INFINITY
-        );
-        assert_eq!(
-            Decimal::parse("2.50e-9223372036854775807").to_f64(),
-            f64::INFINITY
-        );
-        assert_eq!(Decimal::parse("0.10e-9223372036854775806").to_f64(), 0.0);
     }
 }

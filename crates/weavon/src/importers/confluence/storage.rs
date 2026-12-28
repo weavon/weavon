@@ -325,19 +325,15 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
         }
     }
 
+    let title = params
+        .get("title")
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty());
     weavon_ast::match_name! { macro_name.as_str(),
         "info" | "note" | "warning" | "tip" | "caution" | "important" | "error" => {
             let kind = confluence_macro_to_callout_kind(&macro_name);
-            let title = params
-                .get("title")
-                .map(|t| t.trim())
-                .filter(|t| !t.is_empty());
             push_callout_open(out, kind.as_str(), title);
-            if let Some(body) = rich_body {
-                render_storage_children(&body.children, depth + 1, out);
-            } else if let Some(text) = plain_body {
-                crate::util::push_parts(out, &["<p>", &escape_html_text(&text), "</p>"]);
-            }
+            render_macro_body(rich_body, plain_body, depth, out);
             out.push_str("</div>");
         },
         "code" | "noformat" => {
@@ -353,11 +349,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
             crate::util::push_parts(out, &[&escape_html_text(&code_text), "</code></pre>"]);
         },
         "expand" => {
-            let title = params
-                .get("title")
-                .map(|t| t.trim())
-                .filter(|t| !t.is_empty())
-                .unwrap_or("Details");
+            let title = title.unwrap_or("Details");
             crate::util::push_parts(
                 out,
                 &[
@@ -366,11 +358,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                     r#"">"#,
                 ],
             );
-            if let Some(body) = rich_body {
-                render_storage_children(&body.children, depth + 1, out);
-            } else if let Some(text) = plain_body {
-                crate::util::push_parts(out, &["<p>", &escape_html_text(&text), "</p>"]);
-            }
+            render_macro_body(rich_body, plain_body, depth, out);
             out.push_str("</div>");
         },
         "toc" | "children" | "pagetree" | "recently-updated" => {
@@ -378,11 +366,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
         },
         "panel" => {
             out.push_str(r#"<div class="panel""#);
-            if let Some(t) = params
-                .get("title")
-                .map(|t| t.trim())
-                .filter(|t| !t.is_empty())
-            {
+            if let Some(t) = title {
                 crate::util::push_parts(out, &[r#" title=""#, &escape_html_attr(t), "\""]);
             }
             out.push('>');
@@ -401,11 +385,7 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
             }
         },
         "status" => {
-            if let Some(label) = params
-                .get("title")
-                .map(|t| t.trim())
-                .filter(|t| !t.is_empty())
-            {
+            if let Some(label) = title {
                 let colour = params
                     .get("colour")
                     .or_else(|| params.get("color"))
@@ -423,6 +403,19 @@ fn render_structured_macro(el: &XmlElement, depth: usize, out: &mut String) {
                 out.push_str("</code></pre>");
             }
         }
+    }
+}
+
+fn render_macro_body(
+    rich: Option<&XmlElement>,
+    plain: Option<String>,
+    depth: usize,
+    out: &mut String,
+) {
+    if let Some(body) = rich {
+        render_storage_children(&body.children, depth + 1, out);
+    } else if let Some(text) = plain {
+        crate::util::push_parts(out, &["<p>", &escape_html_text(&text), "</p>"]);
     }
 }
 

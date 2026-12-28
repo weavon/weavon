@@ -1,7 +1,7 @@
-//! Built-in structural compliance validation for PDF/A-2u (ISO 19005-2) and
+//! Built-in structural compliance validation for PDF/A-2 (ISO 19005-2) and
 //! PDF/UA-1 (ISO 14289-1), plus PDF redaction audit extraction.
 //!
-//! All parsing reuses the bounded [`crate::reader`] parser and stream decoder
+//! All parsing uses the counted COS cursor and the reader stream decoder
 //! so hostile or malformed PDFs cannot cause unbounded memory or CPU use.
 
 use std::collections::HashSet;
@@ -10,12 +10,16 @@ use std::rc::Rc;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
+use weavon_cos::{
+    Token,
+    read::{Counted, ReadFault},
+};
 
 use crate::reader::budget::Budget;
 use crate::reader::cmap;
 use crate::reader::content::{self, ResourceCache, TextRun};
 use crate::reader::document::{Document, Page};
-use crate::reader::parser::{Dict, Lexer, Object, Parser, Token, is_delimiter, is_white};
+use crate::reader::parser::{Dict, Object, Stream, read_error};
 use crate::reader::text::text_string;
 
 mod audit;
@@ -23,25 +27,38 @@ mod catalog;
 mod color;
 mod figures;
 mod fonts;
+mod graphics;
+mod private_use;
 mod structure;
+mod tables;
 mod xmp;
 
 pub use audit::{PdfAuditSurface, extract_pdf_audit_surface, pdf_page_count};
+pub(crate) use catalog::is_language;
 use catalog::{
-    check_catalog_lang, check_link_annotations, check_mark_info, check_no_forbidden_actions,
-    check_page_tabs, check_viewer_preferences,
+    check_annotations, check_archive_lang, check_archive_mark_info, check_catalog_lang,
+    check_mark_info, check_no_forbidden_actions, check_page_tabs, check_tagged_annotations,
+    check_viewer_preferences,
 };
 use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
 use fonts::check_fonts;
+use graphics::check_graphics;
 use structure::{
-    check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
-    page_content_bytes, resolve_role, skip_inline_image_data,
+    RoleMap, check_archive_content, check_archive_structure, check_balanced_marked_content,
+    check_contents_lists, check_heading_hierarchy, check_struct_tree_root, page_content_bytes,
 };
-use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, extract_xmp};
+use tables::check_table_regularity;
+use xmp::{
+    check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, decode_xmp_text, extract_stream_xmp,
+    extract_xmp,
+};
 
 /// Maximum number of structure-tree nodes traversed during compliance checks.
-const MAX_STRUCT_NODES: usize = 100_000;
+pub(crate) const MAX_STRUCT_NODES: usize = 100_000;
+
+/// Maximum number of tokens in one content stream that a check reads.
+pub(crate) const MAX_CONTENT_TOKENS: usize = 2_000_000;
 
 /// Maximum number of action/outline nodes visited when checking forbidden actions.
 const MAX_ACTION_NODES: usize = 200_000;
@@ -105,7 +122,7 @@ impl ComplianceStandard {
 pub struct ComplianceCheck {
     /// Stable check identifier (for example `pdfa.output_intents` or `pdfua.lang`).
     pub id: String,
-    /// Standard the check belongs to (`pdfa-2u` or `pdfua-1`).
+    /// Standard the check belongs to (`pdfa-2b`, `pdfa-2u`, `pdfa-2a` or `pdfua-1`).
     pub standard: &'static str,
     /// `true` when the PDF satisfies this requirement.
     pub passed: bool,
@@ -174,6 +191,45 @@ impl ComplianceReport {
     }
 }
 
+/// Reads for the checks. An object that cannot be read is null.
+impl Document<'_> {
+    #[inline(never)]
+    fn value(&mut self, object: &Object) -> Object {
+        self.resolve(object).unwrap_or(Object::Null)
+    }
+
+    #[inline(never)]
+    fn entry(&mut self, dict: &Dict, key: &str) -> Object {
+        self.lookup(dict, key).unwrap_or(Object::Null)
+    }
+
+    #[inline(never)]
+    fn entry_dict(&mut self, dict: &Dict, key: &str) -> Option<Rc<Dict>> {
+        self.entry(dict, key).shared_dict().cloned()
+    }
+
+    #[inline(never)]
+    fn has_name(&mut self, dict: &Dict, key: &str, name: &str) -> bool {
+        self.entry(dict, key).as_name() == Some(name)
+    }
+
+    #[inline(never)]
+    fn is_true(&mut self, dict: &Dict, key: &str) -> bool {
+        matches!(self.entry(dict, key), Object::Bool(true))
+    }
+
+    /// The decoded data. The error starts with `what`.
+    #[inline(never)]
+    fn data(&mut self, stream: &Stream, what: &str) -> std::result::Result<Vec<u8>, String> {
+        let (problem, reason) = match self.decode_stream(stream) {
+            Ok(Ok(data)) => return Ok(data),
+            Ok(Err(reason)) => ("decode failed: ", reason),
+            Err(error) => ("budget error: ", error.to_string()),
+        };
+        Err([what, problem, &reason].concat())
+    }
+}
+
 #[inline(never)]
 fn list(names: &mut Vec<String>, name: String) {
     if names.len() < MAX_LISTED {
@@ -186,31 +242,24 @@ fn shown(names: &[String], separator: &str) -> String {
     names.get(..6).unwrap_or(names).join(separator)
 }
 
-#[inline(never)]
-fn push_check(
-    checks: &mut Vec<ComplianceCheck>,
-    id: &str,
+/// Whether a check passes, and why.
+type Verdict = (bool, String);
+
+struct Checks {
     standard: &'static str,
-    passed: bool,
-    message: String,
-) {
-    checks.push(ComplianceCheck {
-        id: id.to_owned(),
-        standard,
-        passed,
-        message,
-    });
+    list: Vec<ComplianceCheck>,
 }
 
-#[inline(never)]
-fn push_check_str(
-    checks: &mut Vec<ComplianceCheck>,
-    id: &str,
-    standard: &'static str,
-    passed: bool,
-    message: &str,
-) {
-    push_check(checks, id, standard, passed, message.to_owned());
+impl Checks {
+    #[inline(never)]
+    fn push(&mut self, id: &str, (passed, message): Verdict) {
+        self.list.push(ComplianceCheck {
+            id: id.to_owned(),
+            standard: self.standard,
+            passed,
+            message,
+        });
+    }
 }
 
 /// Validates PDF bytes against PDF/A-2u, PDF/UA-1, or both.
@@ -218,7 +267,7 @@ fn push_check_str(
 /// Never panics on malformed, truncated, or encrypted input; parse failures
 /// are recorded as failed checks in the returned [`ComplianceReport`].
 pub fn check_pdf_compliance(bytes: &[u8], standard: ComplianceStandard) -> ComplianceReport {
-    run_checks(bytes, standard, &Context::pure())
+    report(bytes, standard, &Context::pure())
 }
 
 pub(crate) fn check_pdf_compliance_in(
@@ -226,327 +275,284 @@ pub(crate) fn check_pdf_compliance_in(
     standard: ComplianceStandard,
     context: &Context,
 ) -> Result<ComplianceReport> {
-    let report = run_checks(bytes, standard, context);
+    let report = report(bytes, standard, context);
     context.check_deadline().map(|()| report)
 }
 
-fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> ComplianceReport {
-    let run_pdfa = matches!(
-        standard,
-        ComplianceStandard::PdfA2b | ComplianceStandard::PdfA2u | ComplianceStandard::All
-    );
-    let pdfa_level = if standard == ComplianceStandard::PdfA2b {
-        'B'
-    } else {
-        'U'
-    };
-    let pdfa_label = if standard == ComplianceStandard::PdfA2b {
-        "pdfa-2b"
-    } else {
-        "pdfa-2u"
-    };
-    let run_ua1 = matches!(
-        standard,
-        ComplianceStandard::PdfUa1 | ComplianceStandard::All
-    );
-    let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
-    let mut checks = Vec::new();
+/// Validates PDF bytes against PDF/A-2a (ISO 19005-2, level A). The checks are
+/// the checks of PDF/A-2u and the checks that only level A has. The `standard`
+/// of each check is `pdfa-2a`. The file passes when each check passes.
+///
+/// PDF/UA-1 has stricter structure rules than level A. Level A permits a file
+/// with no `/Lang` or an empty `/Lang`, an empty structure tree,
+/// `/Suspects true`, a role for an unused structure type, and content with no
+/// tag. So the `pdfua.` checks of [`ComplianceStandard::All`] do not settle a
+/// claim of level A.
+///
+/// Never panics on malformed, truncated, or encrypted input. A parse failure is
+/// a failed check.
+pub fn check_pdfa_2a(bytes: &[u8]) -> Vec<ComplianceCheck> {
+    run_checks(bytes, Some(ArchiveLevel::A), false, &Context::pure())
+}
 
-    if run_pdfa {
-        let (ok, msg) = check_header_and_binary_comment(bytes);
-        push_check(&mut checks, "pdfa.header", pdfa_label, ok, msg);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArchiveLevel {
+    B,
+    U,
+    A,
+}
+
+impl ArchiveLevel {
+    fn label(self) -> &'static str {
+        match self {
+            Self::B => "pdfa-2b",
+            Self::U => "pdfa-2u",
+            Self::A => "pdfa-2a",
+        }
     }
 
-    let mut doc = match Document::open_raw(bytes, context) {
-        Ok(doc) => doc,
-        Err(err) => {
-            push_check(
-                &mut checks,
-                "pdf.parse",
-                std_label,
-                false,
-                weavon_ast::join_text!("PDF structure could not be parsed: ", err),
-            );
-            return ComplianceReport {
-                standard,
-                passed: false,
-                checks,
-            };
+    /// The values of `pdfaid:conformance` that claim this level or a level
+    /// that contains it.
+    fn conformances(self) -> &'static [&'static str] {
+        match self {
+            Self::B => &["B", "U", "A"],
+            Self::U => &["U", "A"],
+            Self::A => &["A"],
         }
-    };
+    }
+}
 
+fn report(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> ComplianceReport {
+    let (level, run_ua1) = match standard {
+        ComplianceStandard::PdfA2b => (Some(ArchiveLevel::B), false),
+        ComplianceStandard::PdfA2u => (Some(ArchiveLevel::U), false),
+        ComplianceStandard::PdfUa1 => (None, true),
+        ComplianceStandard::All => (Some(ArchiveLevel::U), true),
+    };
+    let checks = run_checks(bytes, level, run_ua1, context);
+    ComplianceReport {
+        standard,
+        passed: checks.iter().all(|check| check.passed),
+        checks,
+    }
+}
+
+const UA_LABEL: &str = "pdfua-1";
+
+type DocumentCheck = fn(&mut Document<'_>, &Dict, &[Page]) -> Verdict;
+
+fn run_checks(
+    bytes: &[u8],
+    level: Option<ArchiveLevel>,
+    run_ua1: bool,
+    context: &Context,
+) -> Vec<ComplianceCheck> {
+    let mut checks = Checks {
+        standard: level.map_or(UA_LABEL, ArchiveLevel::label),
+        list: Vec::new(),
+    };
+    if level.is_some() {
+        checks.push("pdfa.header", check_header_and_binary_comment(bytes));
+    }
+    match Document::open_raw(bytes, context) {
+        Ok(mut doc) => check_document(&mut checks, &mut doc, level, run_ua1),
+        Err(err) => {
+            let message = say!("PDF structure could not be parsed: {}", err);
+            checks.push("pdf.parse", (false, message));
+        }
+    }
+    checks.list
+}
+
+fn check_document(
+    checks: &mut Checks,
+    doc: &mut Document<'_>,
+    level: Option<ArchiveLevel>,
+    run_ua1: bool,
+) {
     doc.part_tokens = MAX_CHECK_TOKENS;
     doc.start_part();
 
     let encrypted = doc.is_encrypted();
-    if run_pdfa {
-        push_check_str(
-            &mut checks,
-            "pdfa.no_encryption",
-            pdfa_label,
-            !encrypted,
-            if encrypted {
-                "Trailer contains /Encrypt; PDF/A-2 forbids encryption."
-            } else {
-                "No /Encrypt dictionary present."
-            },
-        );
-        let (id_ok, id_msg) = check_trailer_id(&mut doc);
-        push_check(&mut checks, "pdfa.trailer_id", pdfa_label, id_ok, id_msg);
+    if level.is_some() {
+        let message = if encrypted {
+            note!("Trailer contains /Encrypt; PDF/A-2 forbids encryption.")
+        } else {
+            note!("No /Encrypt dictionary present.")
+        };
+        checks.push("pdfa.no_encryption", (!encrypted, message.into()));
+        checks.push("pdfa.trailer_id", check_trailer_id(doc));
     }
 
     if encrypted {
-        return encrypted_report(standard, checks, run_pdfa, run_ua1, pdfa_level, pdfa_label);
+        push_encrypted_checks(checks, level, run_ua1);
+        return;
     }
 
     let catalog = match doc.catalog() {
-        Ok(cat) => cat,
+        Ok(catalog) => catalog,
         Err(err) => {
-            push_check(
-                &mut checks,
-                "pdf.catalog",
-                std_label,
-                false,
-                weavon_ast::join_text!("Document catalog is invalid: ", err),
-            );
-            return ComplianceReport {
-                standard,
-                passed: false,
-                checks,
-            };
+            let message = say!("Document catalog is invalid: {}", err);
+            checks.push("pdf.catalog", (false, message));
+            return;
         }
     };
 
     let pages = match doc.pages() {
         Ok(pages) => pages,
         Err(err) => {
-            push_check(
-                &mut checks,
-                "pdf.pages",
-                std_label,
-                false,
-                weavon_ast::join_text!("Page tree is invalid: ", err),
-            );
-            return ComplianceReport {
-                standard,
-                passed: false,
-                checks,
-            };
+            let message = say!("Page tree is invalid: {}", err);
+            checks.push("pdf.pages", (false, message));
+            return;
         }
     };
 
     doc.part_tokens = doc.tokens_left;
     doc.start_part();
-    let xmp_xml = extract_xmp(&mut doc, &catalog);
-    let font_check = (run_pdfa || run_ua1).then(|| check_fonts(&mut doc, &pages));
+    let xmp = extract_xmp(doc, &catalog);
+    let fonts = (level.is_some() || run_ua1).then(|| check_fonts(doc, &pages));
 
-    if run_pdfa {
-        let (xmp_ok, xmp_msg) = check_pdfa_xmp(xmp_xml.as_deref(), pdfa_level);
-        push_check(
-            &mut checks,
-            "pdfa.xmp_metadata",
-            pdfa_label,
-            xmp_ok,
-            xmp_msg,
-        );
-
+    if let Some(level) = level {
+        checks.push("pdfa.xmp_metadata", check_pdfa_xmp(&xmp, level));
         doc.start_part();
-        let (oi_ok, oi_msg) = check_output_intents(&mut doc, &catalog, &pages);
-        push_check(
-            &mut checks,
+        checks.push(
             "pdfa.output_intents",
-            pdfa_label,
-            oi_ok,
-            oi_msg,
+            check_output_intents(doc, &catalog, &pages),
         );
-
-        if let Some((embed_ok, ref embed_msg, tounicode_ok, ref tounicode_msg)) = font_check {
-            push_check(
-                &mut checks,
-                "pdfa.fonts_embedded",
-                pdfa_label,
-                embed_ok,
-                embed_msg.clone(),
-            );
-            if pdfa_level == 'U' {
-                push_check(
-                    &mut checks,
-                    "pdfa.fonts_to_unicode",
-                    pdfa_label,
-                    tounicode_ok,
-                    tounicode_msg.clone(),
-                );
+        if let Some([embedded, to_unicode]) = fonts.clone() {
+            checks.push("pdfa.fonts_embedded", embedded);
+            if level != ArchiveLevel::B {
+                checks.push("pdfa.fonts_to_unicode", to_unicode);
             }
         }
-
-        doc.start_part();
-        let (act_ok, act_msg) = check_no_forbidden_actions(&mut doc, &catalog, &pages);
-        push_check(
-            &mut checks,
-            "pdfa.no_forbidden_actions",
-            pdfa_label,
-            act_ok,
-            act_msg,
-        );
+        let last = if level == ArchiveLevel::A {
+            LEVEL_A_CHECKS.len()
+        } else {
+            0
+        };
+        for (id, check) in LEVEL_B_CHECKS.iter().chain(&LEVEL_A_CHECKS[..last]) {
+            doc.start_part();
+            checks.push(id, check(doc, &catalog, &pages));
+        }
     }
 
-    if run_ua1
-        && let Err(err) = run_pdfua_checks(
-            &mut checks,
-            &mut doc,
-            &catalog,
-            &pages,
-            xmp_xml.as_deref(),
-            font_check,
-        )
-    {
-        push_check(
-            &mut checks,
-            "pdfua.stopped",
-            "pdfua-1",
-            false,
-            weavon_ast::join_text!("The PDF/UA-1 checks stopped: ", err),
-        );
+    if run_ua1 {
+        let standard = std::mem::replace(&mut checks.standard, UA_LABEL);
+        if let Err(err) = run_pdfua_checks(checks, doc, &catalog, &pages, &xmp, fonts) {
+            let message = say!("The PDF/UA-1 checks stopped: {}", err);
+            checks.push("pdfua.stopped", (false, message));
+        }
+        checks.standard = standard;
     }
 
     if doc.limited {
-        push_check_str(
-            &mut checks,
-            "pdf.limits",
-            std_label,
-            false,
-            "A limit stopped a part of the work, so the checks are not complete.",
-        );
-    }
-
-    let passed = checks.iter().all(|c| c.passed);
-    ComplianceReport {
-        standard,
-        passed,
-        checks,
+        let message = say!("A limit stopped a part of the work, so the checks are not complete.");
+        checks.push("pdf.limits", (false, message));
     }
 }
 
-fn encrypted_report(
-    standard: ComplianceStandard,
-    mut checks: Vec<ComplianceCheck>,
-    run_pdfa: bool,
-    run_ua1: bool,
-    pdfa_level: char,
-    pdfa_label: &'static str,
-) -> ComplianceReport {
-    if run_pdfa {
-        for id in [
+fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_ua1: bool) {
+    if let Some(level) = level {
+        let level_a = LEVEL_A_CHECKS.iter().map(|(id, _)| *id);
+        let level_a = level_a.filter(|_| level == ArchiveLevel::A);
+        let ids = [
             "pdfa.xmp_metadata",
             "pdfa.output_intents",
             "pdfa.fonts_embedded",
             "pdfa.fonts_to_unicode",
-            "pdfa.no_forbidden_actions",
-        ] {
-            if id == "pdfa.fonts_to_unicode" && pdfa_level == 'B' {
+        ];
+        let level_b = LEVEL_B_CHECKS.iter().map(|(id, _)| *id);
+        for id in ids.into_iter().chain(level_b).chain(level_a) {
+            if id == "pdfa.fonts_to_unicode" && level == ArchiveLevel::B {
                 continue;
             }
-            push_check_str(
-                &mut checks,
-                id,
-                pdfa_label,
-                false,
-                "Skipped because the PDF is encrypted.",
-            );
+            checks.push(id, (false, say!("Skipped because the PDF is encrypted.")));
         }
     }
     if run_ua1 {
-        push_check_str(
-            &mut checks,
-            "pdfua.no_encryption",
-            "pdfua-1",
-            false,
-            "PDF is encrypted and cannot be validated for PDF/UA-1.",
-        );
-    }
-    ComplianceReport {
-        standard,
-        passed: false,
-        checks,
+        let message = say!("PDF is encrypted and cannot be validated for PDF/UA-1.");
+        checks.standard = UA_LABEL;
+        checks.push("pdfua.no_encryption", (false, message));
     }
 }
 
-type DocumentCheck = fn(&mut Document<'_>, &Dict, &[Page]) -> (bool, String);
+const LEVEL_B_CHECKS: [(&str, DocumentCheck); 3] = [
+    ("pdfa.no_forbidden_actions", check_no_forbidden_actions),
+    ("pdfa.annotations", |doc, _, pages| {
+        check_annotations(doc, pages)
+    }),
+    ("pdfa.graphics", |doc, _, pages| check_graphics(doc, pages)),
+];
+
+const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
+    ("pdfa.mark_info", |doc, catalog, _| {
+        check_archive_mark_info(doc, catalog)
+    }),
+    ("pdfa.struct_tree_root", |doc, catalog, _| {
+        check_archive_structure(doc, catalog)
+    }),
+    ("pdfa.lang", |doc, catalog, _| {
+        check_archive_lang(doc, catalog)
+    }),
+    ("pdfa.marked_content", |doc, _, pages| {
+        check_archive_content(doc, pages)
+    }),
+];
+
+const UA_CHECKS: [(&str, DocumentCheck); 8] = [
+    ("pdfua.struct_tree_root", |doc, catalog, _| {
+        check_struct_tree_root(doc, catalog)
+    }),
+    ("pdfua.heading_hierarchy", |doc, catalog, _| {
+        check_heading_hierarchy(doc, catalog)
+    }),
+    ("pdfua.table_regularity", |doc, catalog, _| {
+        check_table_regularity(doc, catalog)
+    }),
+    ("pdfua.contents_list", |doc, catalog, _| {
+        check_contents_lists(doc, catalog)
+    }),
+    ("pdfua.figure_alt", check_figure_alt),
+    ("pdfua.link_annotations", |doc, _, pages| {
+        check_tagged_annotations(doc, pages)
+    }),
+    ("pdfua.page_tabs", |doc, _, pages| {
+        check_page_tabs(doc, pages)
+    }),
+    ("pdfua.balanced_marked_content", |doc, _, pages| {
+        check_balanced_marked_content(doc, pages)
+    }),
+];
 
 fn run_pdfua_checks(
-    checks: &mut Vec<ComplianceCheck>,
+    checks: &mut Checks,
     doc: &mut Document<'_>,
     catalog: &Dict,
     pages: &[Page],
-    xmp_xml: Option<&str>,
-    font_check: Option<(bool, String, bool, String)>,
+    xmp: &xmp::Packet,
+    fonts: Option<[Verdict; 2]>,
 ) -> Result<()> {
-    let (ua_xmp_ok, ua_xmp_msg) = check_pdfua_xmp(xmp_xml);
-    push_check(
-        checks,
-        "pdfua.xmp_metadata",
-        "pdfua-1",
-        ua_xmp_ok,
-        ua_xmp_msg,
+    checks.push("pdfua.xmp_metadata", check_pdfua_xmp(xmp));
+    checks.push("pdfua.mark_info", check_mark_info(doc, catalog));
+    checks.push(
+        "pdfua.viewer_preferences",
+        check_viewer_preferences(doc, catalog),
     );
-
-    let (mark_ok, mark_msg) = check_mark_info(doc, catalog);
-    push_check(checks, "pdfua.mark_info", "pdfua-1", mark_ok, mark_msg);
-
-    let (vp_ok, vp_msg) = check_viewer_preferences(doc, catalog);
-    push_check(checks, "pdfua.viewer_preferences", "pdfua-1", vp_ok, vp_msg);
-
-    let (lang_ok, lang_msg) = check_catalog_lang(doc, catalog);
-    push_check(checks, "pdfua.lang", "pdfua-1", lang_ok, lang_msg);
-
-    let (title_ok, title_msg) = check_xmp_title(xmp_xml);
-    push_check(checks, "pdfua.xmp_title", "pdfua-1", title_ok, title_msg);
-
-    if let Some((embed_ok, embed_msg, tounicode_ok, tounicode_msg)) = font_check {
-        push_check(
-            checks,
-            "pdfua.fonts_embedded",
-            "pdfua-1",
-            embed_ok,
-            embed_msg,
-        );
-        push_check(
-            checks,
-            "pdfua.fonts_to_unicode",
-            "pdfua-1",
-            tounicode_ok,
-            tounicode_msg,
-        );
+    checks.push("pdfua.lang", check_catalog_lang(doc, catalog));
+    checks.push("pdfua.xmp_title", check_xmp_title(xmp));
+    if let Some([embedded, to_unicode]) = fonts {
+        checks.push("pdfua.fonts_embedded", embedded);
+        checks.push("pdfua.fonts_to_unicode", to_unicode);
     }
-
-    let document_checks: [(&str, DocumentCheck); 6] = [
-        ("pdfua.struct_tree_root", |doc, catalog, _| {
-            check_struct_tree_root(doc, catalog)
-        }),
-        ("pdfua.heading_hierarchy", |doc, catalog, _| {
-            check_heading_hierarchy(doc, catalog)
-        }),
-        ("pdfua.figure_alt", check_figure_alt),
-        ("pdfua.link_annotations", |doc, _, pages| {
-            check_link_annotations(doc, pages)
-        }),
-        ("pdfua.page_tabs", |doc, _, pages| {
-            check_page_tabs(doc, pages)
-        }),
-        ("pdfua.balanced_marked_content", |doc, _, pages| {
-            check_balanced_marked_content(doc, pages)
-        }),
-    ];
-    for (id, check) in document_checks {
+    for (id, check) in UA_CHECKS {
         doc.check_deadline()?;
         doc.start_part();
-        let (passed, message) = check(doc, catalog, pages);
-        push_check(checks, id, "pdfua-1", passed, message);
+        checks.push(id, check(doc, catalog, pages));
     }
     Ok(())
 }
 
-fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
+fn check_header_and_binary_comment(bytes: &[u8]) -> Verdict {
     let valid_version = bytes.len() >= 8
         && bytes.starts_with(b"%PDF-1.")
         && matches!(bytes[7], b'4'..=b'7')
@@ -555,10 +561,9 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
         let preview = std::str::from_utf8(&bytes[..bytes.len().min(12)]).unwrap_or("<binary>");
         return (
             false,
-            weavon_ast::join_text!(
-                "Expected %PDF-1.4 through %PDF-1.7 header at byte 0, found '",
-                preview,
-                "'."
+            say!(
+                "Expected %PDF-1.4 through %PDF-1.7 header at byte 0, found '{}'.",
+                preview
             ),
         );
     }
@@ -567,10 +572,7 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
         .iter()
         .position(|&b| b == b'\n' || b == b'\r')
     else {
-        return (
-            false,
-            weavon_ast::join_text!("Missing newline after ", version, " header."),
-        );
+        return (false, say!("Missing newline after {} header.", version));
     };
     let mut pos = nl;
     while matches!(bytes.get(pos), Some(b'\n' | b'\r')) {
@@ -579,10 +581,9 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
     if bytes.get(pos) != Some(&b'%') {
         return (
             false,
-            weavon_ast::join_text!(
-                "Missing binary comment line (%...) immediately after ",
-                version,
-                " header."
+            say!(
+                "Missing binary comment line (%...) immediately after {} header.",
+                version
             ),
         );
     }
@@ -599,69 +600,56 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
     if high_bytes < 4 {
         return (
             false,
-            weavon_ast::join_text!(
-                "Binary comment line has only ",
-                high_bytes,
-                " high-bit byte(s); PDF/A-2u requires at least 4 bytes >= 0x80."
+            say!(
+                "Binary comment line has only {} high-bit byte(s); PDF/A-2u requires at least 4 bytes >= 0x80.",
+                high_bytes
             ),
         );
     }
     (
         true,
-        weavon_ast::join_text!(
-            "Header is ",
-            version,
-            " followed by a 4-byte binary comment."
-        ),
+        say!("Header is {} followed by a 4-byte binary comment.", version),
     )
 }
 
-fn check_trailer_id(doc: &mut Document<'_>) -> (bool, String) {
+fn check_trailer_id(doc: &mut Document<'_>) -> Verdict {
     let Some(id_obj) = doc.trailer.get("ID").cloned() else {
-        return (false, "Trailer is missing required /ID array.".to_owned());
+        return (false, say!("Trailer is missing required /ID array."));
     };
     let resolved = match doc.resolve(&id_obj) {
         Ok(obj) => obj,
         Err(err) => {
-            return (
-                false,
-                weavon_ast::join_text!("Trailer /ID could not be resolved: ", err),
-            );
+            return (false, say!("Trailer /ID could not be resolved: {}", err));
         }
     };
     let Some(items) = resolved.as_array() else {
-        return (false, "Trailer /ID is not an array.".to_owned());
+        return (false, say!("Trailer /ID is not an array."));
     };
     if items.len() != 2 {
         return (
             false,
-            weavon_ast::join_text!("Trailer /ID has ", items.len(), " element(s); expected 2."),
+            say!("Trailer /ID has {} element(s); expected 2.", items.len()),
         );
     }
     for (idx, item) in items.iter().enumerate() {
         let Ok(val) = doc.resolve(item) else {
-            return (
-                false,
-                weavon_ast::join_text!("Trailer /ID[", idx, "] could not be resolved."),
-            );
+            return (false, say!("Trailer /ID[{}] could not be resolved.", idx));
         };
         if val.as_bytes().is_none_or(|b| b.is_empty()) {
             return (
                 false,
-                weavon_ast::join_text!("Trailer /ID[", idx, "] is not a non-empty byte string."),
+                say!("Trailer /ID[{}] is not a non-empty byte string.", idx),
             );
         }
     }
-    (
-        true,
-        "Trailer contains a valid 2-element /ID array.".to_owned(),
-    )
+    (true, say!("Trailer contains a valid 2-element /ID array."))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
+    use super::xmp::parse_xmp;
     use super::*;
     use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
     use weavon_core::Context;
@@ -721,6 +709,47 @@ mod tests {
     }
 
     #[test]
+    fn selective_read_rewinds_and_keeps_stream_parameters_after_a_large_array() {
+        let body = format!(
+            "<< /Unused [{}] \
+            /Filter [/Crypt 1 /Fl] /DP << /Predictor 99 >> \
+            /DecodeParms [null << /Predictor 12.5 >>] /Length 7 >>",
+            "null ".repeat(1 << 17)
+        );
+        let bytes = build_minimal_pdf(&["<< /Type /Catalog >>", &body], "", false);
+        let context = Context::pure();
+        let mut doc = Document::open_raw(&bytes, &context).unwrap();
+        let parts = doc.object_parts(2, 3).unwrap();
+        let dict = parts.last().unwrap().as_dict().unwrap();
+        assert!(!dict.contains_key("Unused"));
+        assert_eq!(dict["Length"], Object::Int(7));
+        let filters = doc.stream_filters(dict).unwrap();
+        assert_eq!(filters.crypt.as_deref(), Some("Identity"));
+        assert_eq!(filters.names, [Rc::<str>::from("Fl")]);
+        assert_eq!(
+            filters.parms[0].as_ref().unwrap()["Predictor"].as_i64(),
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn audit_skips_image_bytes_and_reports_the_first_broken_operand() {
+        let pdf = build_minimal_pdf(&["<< /Type /Catalog >>"], "", false);
+        let context = Context::pure();
+        let mut doc = Document::open_raw(&pdf, &context).unwrap();
+        let mut surface = PdfAuditSurface::default();
+        let text = audit::scan_audit_content_stream(
+            &mut doc,
+            b"(A) Tj BI /W 1 /H 1 ID (hidden) Tj EI [(B) -200 (C)] TJ << /Foo [",
+            "page",
+            &mut surface,
+        );
+        assert_eq!(text, "AB C");
+        assert_eq!(surface.incomplete_reasons.len(), 1);
+        assert!(surface.incomplete_reasons[0].contains("unterminated array"));
+    }
+
+    #[test]
     fn a_cancel_stops_the_pdfua_checks_of_an_open_document() {
         let pdf = write_embedded_pdf(
             &sample_doc(),
@@ -734,16 +763,21 @@ mod tests {
         let mut doc = Document::open_raw(&pdf, &context).unwrap();
         let catalog = doc.catalog().unwrap();
         let pages = doc.pages().unwrap();
-        let mut checks = Vec::new();
-        let done = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, None, None);
+        let mut checks = Checks {
+            standard: UA_LABEL,
+            list: Vec::new(),
+        };
+        let xmp = Err(String::new());
+        let done = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, None);
         assert!(done.is_ok());
-        assert!(checks.iter().any(|check| check.id == "pdfua.figure_alt"));
+        let has_figures = |checks: &Checks| checks.list.iter().any(|c| c.id == "pdfua.figure_alt");
+        assert!(has_figures(&checks));
 
         token.cancel();
-        checks.clear();
-        let stopped = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, None, None);
+        checks.list.clear();
+        let stopped = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, None);
         assert!(matches!(stopped, Err(weavon_core::Error::Cancelled)));
-        assert!(checks.iter().all(|check| check.id != "pdfua.figure_alt"));
+        assert!(!has_figures(&checks));
     }
 
     #[test]
@@ -880,6 +914,71 @@ mod tests {
                 .iter()
                 .any(|c| c.id == "pdfa.no_encryption" && !c.passed)
         );
+    }
+
+    #[test]
+    fn the_font_checks_read_the_appearances_of_the_annotations() {
+        for normal in ["5 0 R", "<< /On 5 0 R /Off 6 0 R >>"] {
+            let widget = format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [0 0 50 20] /AP << /N {normal} >> >>"
+            );
+            let pdf = build_minimal_pdf(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+                    &widget,
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 50 20] /Resources << /Font << /F1 7 0 R >> >> /Length 0 >>\nstream\n\nendstream",
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 50 20] /Length 0 >>\nstream\n\nendstream",
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                ],
+                "",
+                true,
+            );
+            let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfA2u);
+            let fonts = report
+                .checks
+                .iter()
+                .find(|check| check.id == "pdfa.fonts_embedded")
+                .unwrap();
+            assert!(
+                !fonts.passed && fonts.message.contains("Helvetica"),
+                "{normal} {fonts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_marked_content_check_reads_the_forms_that_a_page_draws() {
+        for (content, tagged) in [
+            ("/P << /MCID 0 >> BDC 0 0 9 9 re f EMC", true),
+            ("/Artifact BMC 0 0 9 9 re f EMC /Fm1 Do", true),
+            ("0 0 9 9 re f", false),
+            ("/P << /MCID 0 >> BDC 0 0 9 9 re f", false),
+        ] {
+            let form = format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /Fm1 5 0 R >> >> /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            );
+            let pdf = build_minimal_pdf(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Fm1 5 0 R >> >> /Contents 4 0 R >>",
+                    "<< /Length 7 >>\nstream\n/Fm1 Do\nendstream",
+                    &form,
+                ],
+                "",
+                true,
+            );
+            let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1);
+            let marks = report
+                .checks
+                .iter()
+                .find(|check| check.id == "pdfua.balanced_marked_content")
+                .unwrap();
+            assert_eq!(marks.passed, tagged, "{content}: {}", marks.message);
+        }
     }
 
     #[test]
@@ -1184,6 +1283,142 @@ mod tests {
     }
 
     #[test]
+    fn pdf_reader_and_audit_surface_expand_ligatures_and_unicode_equivalents() {
+        let cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+            5 beginbfchar\n<41><0047>\n<42><0072>\n<43><0069>\n<44><FB03>\n<45><006E>\n\
+            endbfchar endcmap";
+        let lig_stream = "BT /F2 12 Tf 72 700 Td (ABCDE) Tj ET";
+        let lig_obj = format!(
+            "<< /Length {} >>\nstream\n{lig_stream}\nendstream",
+            lig_stream.len()
+        );
+        let lig_pdf = build_minimal_pdf(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F2 5 0 R >> >> >>",
+                &lig_obj,
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /G /r /i /x /n] >> /ToUnicode 6 0 R >>",
+                &format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+            ],
+            "",
+            true,
+        );
+        let mut ctx = Context::pure();
+        let doc = crate::read_pdf(&lig_pdf, &weavon_core::ReaderOptions::default(), &mut ctx)
+            .expect("read ligature PDF");
+        let ast_text = weavon_core::shared::stringify_blocks(&doc.blocks);
+        assert!(
+            ast_text.contains("Griffin"),
+            "read_pdf must expand U+FB03 ligature to Griffin, got {ast_text:?}"
+        );
+        let surface = extract_pdf_audit_surface(&lig_pdf).unwrap();
+        assert!(
+            surface
+                .page_texts
+                .iter()
+                .any(|(_, t)| t.contains("Griffin")),
+            "audit surface page_texts must expand U+FB03 ligature: {:?}",
+            surface.page_texts
+        );
+
+        let f3_cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+            7 beginbfchar\n\
+            <41><004F>\n<42><2019>\n<43><004E>\n<44><00AD>\n<45><2013>\n<46><00DF>\n<47><0065>\n\
+            endbfchar endcmap";
+        let f3_stream = "BT /F2 12 Tf 72 700 Td (ABCD EFG) Tj ET";
+        let f3_obj = format!(
+            "<< /Length {} >>\nstream\n{f3_stream}\nendstream",
+            f3_stream.len()
+        );
+        let f3_pdf = build_minimal_pdf(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F2 5 0 R >> >> >>",
+                &f3_obj,
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+                &format!(
+                    "<< /Length {} >>\nstream\n{f3_cmap}\nendstream",
+                    f3_cmap.len()
+                ),
+            ],
+            "",
+            true,
+        );
+        let f3_surface = extract_pdf_audit_surface(&f3_pdf).unwrap();
+        assert!(
+            f3_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("O'N") && t.contains("-\u{00DF}e")),
+            "audit surface hidden_texts must expose normalized Unicode forms: {:?}",
+            f3_surface.hidden_texts
+        );
+    }
+
+    #[test]
+    fn audit_surface_preserves_case_sensitive_sharp_s_and_compound_hyphens() {
+        let make_pdf = |ops: &str| {
+            let stream = format!("<< /Length {} >>\nstream\n{ops}\nendstream", ops.len());
+            build_minimal_pdf(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                    &stream,
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+                ],
+                "",
+                true,
+            )
+        };
+        let sizes_surface =
+            extract_pdf_audit_surface(&make_pdf("BT /F1 12 Tf 20 160 Td (Ma\\337e) Tj ET"))
+                .unwrap();
+        assert!(
+            !sizes_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("Masse")),
+            "audit surface must not fabricate 'Masse' from 'Maße': {:?}",
+            sizes_surface.hidden_texts
+        );
+
+        let compound_surface = extract_pdf_audit_surface(&make_pdf(
+            "BT /F1 12 Tf 14 TL 20 160 Td (well-) Tj T* (known) Tj ET",
+        ))
+        .unwrap();
+        assert!(
+            !compound_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("wellknown")),
+            "audit surface must not collapse compound 'well-known' to 'wellknown': {:?}",
+            compound_surface.hidden_texts
+        );
+
+        let range_surface = extract_pdf_audit_surface(&make_pdf(
+            "BT /F1 12 Tf 14 TL 20 160 Td (2024-) Tj T* (2025) Tj ET",
+        ))
+        .unwrap();
+        assert!(
+            !range_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("20242025")),
+            "audit surface must not collapse numeric range '2024-2025' to '20242025': {:?}",
+            range_surface.hidden_texts
+        );
+    }
+
+    fn with_invalid_heading_tag(mut pdf: Vec<u8>, from: &[u8; 6], to: &[u8; 6]) -> Vec<u8> {
+        let at = pdf.windows(6).position(|window| window == from).unwrap();
+        pdf[at..at + 6].copy_from_slice(to);
+        pdf
+    }
+
+    #[test]
     fn pdfua_rejects_skipped_headings_and_untagged_or_altless_images_and_supports_a2b_and_a2u_title()
      {
         // 1. Standard parser accepts both short and long forms.
@@ -1198,19 +1433,18 @@ mod tests {
             assert_eq!(ComplianceStandard::parse(raw), Some(expected), "{raw}");
         }
 
-        // 2. Skipped heading levels (H1 -> H3 and H1 -> H4) fail pdfua.heading_hierarchy.
+        // 2. A skipped heading level (H1 -> H3) fails pdfua.heading_hierarchy.
         let skipped_doc = Pandoc {
             meta: sample_doc().meta,
             blocks: vec![
                 Block::header(1, Attr::default(), vec![Inline::Str("Top".into())]),
-                Block::header(3, Attr::default(), vec![Inline::Str("Skipped H3".into())]),
-                Block::header(1, Attr::default(), vec![Inline::Str("Again".into())]),
-                Block::header(4, Attr::default(), vec![Inline::Str("Skipped H4".into())]),
+                Block::header(2, Attr::default(), vec![Inline::Str("Skipped H3".into())]),
             ],
         };
         let mut ctx = Context::pure();
         let skipped_pdf =
             write_embedded_pdf(&skipped_doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+        let skipped_pdf = with_invalid_heading_tag(skipped_pdf, b"/S /H2", b"/S /H3");
         let ua_rep = check_pdf_compliance(&skipped_pdf, ComplianceStandard::PdfUa1);
         assert!(!ua_rep.passed, "{}", ua_rep.format_human());
         assert!(
@@ -1335,13 +1569,21 @@ mod tests {
     fn pdfua1_hardening_rejects_unembedded_fonts_h2_first_form_reuse_unreferenced_figure_and_commented_xmp()
      {
         // 1. PDF/UA-1 must check embedded fonts and /ToUnicode even without PdfA2u.
+        let metadata = packet(
+            "",
+            "<pdfuaid:part>1</pdfuaid:part><dc:title><rdf:Alt><rdf:li>T</rdf:li></rdf:Alt></dc:title>",
+        );
+        let metadata = format!(
+            "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{metadata}\nendstream",
+            metadata.len()
+        );
         let unembedded_font_pdf = build_minimal_pdf(
             &[
                 "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /ViewerPreferences << /DisplayDocTitle true >> /Lang (en) /Metadata 5 0 R /StructTreeRoot 6 0 R >>",
                 "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Tabs /S /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
                 "<< /Length 34 >>\nstream\n/P <</MCID 0>> BDC BT /F1 11 Tf (Hi) Tj ET EMC\nendstream",
-                "<< /Type /Metadata /Subtype /XML /Length 137 >>\nstream\n<x:xmpmeta><rdf:RDF><rdf:Description><pdfuaid:part>1</pdfuaid:part><dc:title><rdf:Alt><rdf:li>T</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>\nendstream",
+                &metadata,
                 "<< /Type /StructTreeRoot /ParentTree << /Nums [] >> /K [8 0 R] >>",
                 "<< /Type /Font /Subtype /Type1 /BaseFont /CustomUnembedded >>",
                 "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [0] >>",
@@ -1397,6 +1639,7 @@ mod tests {
         let mut h2_ctx = Context::pure();
         let h2_pdf =
             write_embedded_pdf(&h2_first_doc, &EmbeddedPdfOptions::default(), &mut h2_ctx).unwrap();
+        let h2_pdf = with_invalid_heading_tag(h2_pdf, b"/S /H1", b"/S /H2");
         let h2_rep = check_pdf_compliance(&h2_pdf, ComplianceStandard::PdfUa1);
         assert!(
             h2_rep
@@ -1548,57 +1791,69 @@ mod tests {
         );
 
         // 5. XML comments in XMP must not spoof <dc:title> or <pdfuaid:part>.
-        for bogus_xmp in [
-            "<x:xmpmeta><!-- <dc:title>Fake</dc:title> --><pdfuaid:part>1</pdfuaid:part></x:xmpmeta>",
-            "<x:xmpmeta><dc:title><!-- Fake --></dc:title><pdfuaid:part>1</pdfuaid:part></x:xmpmeta>",
-            "<x:xmpmeta><dc:title/><pdfuaid:part>1</pdfuaid:part></x:xmpmeta>",
+        for bogus in [
+            "<!-- <dc:title>Fake</dc:title> -->",
+            "<dc:title><!-- Fake --></dc:title>",
+            "<dc:title/>",
         ] {
-            let (ok, msg) = check_xmp_title(Some(bogus_xmp));
-            assert!(
-                !ok,
-                "commented/empty XMP title must fail: {bogus_xmp} -> {msg}"
-            );
+            let (ok, msg) = check_xmp_title(&parse_xmp(&packet(" pdfuaid:part='1'", bogus)));
+            assert!(!ok, "commented/empty XMP title must fail: {bogus} -> {msg}");
         }
-        let (comment_ua_ok, _) = check_pdfua_xmp(Some(
-            "<x:xmpmeta><!-- <pdfuaid:part>1</pdfuaid:part> --></x:xmpmeta>",
-        ));
+        let commented = packet("", "<!-- <pdfuaid:part>1</pdfuaid:part> -->");
+        let (comment_ua_ok, _) = check_pdfua_xmp(&parse_xmp(&commented));
         assert!(!comment_ua_ok, "commented pdfuaid:part must fail");
 
         // Paired positive: XML comment before real <dc:title> still passes.
-        let (real_ok, _) = check_xmp_title(Some(
-            "<x:xmpmeta><!-- <dc:title>Fake</dc:title> --><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Real &amp; Valid</rdf:li></rdf:Alt></dc:title></x:xmpmeta>",
-        ));
+        let real = "<!-- <dc:title>Fake</dc:title> --><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Real &amp; Valid</rdf:li></rdf:Alt></dc:title>";
+        let (real_ok, msg) = check_xmp_title(&parse_xmp(&packet("", real)));
         assert!(real_ok, "real dc:title after XML comment must pass");
+        assert!(msg.contains("(Real & Valid)"), "{msg}");
+    }
+
+    fn packet(attributes: &str, properties: &str) -> String {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+             xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \
+             xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
+             xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"{attributes}>{properties}</rdf:Description>\
+             </rdf:RDF></x:xmpmeta>"
+        )
     }
 
     #[test]
-    fn xmp_scanner_handles_utf8_bom_and_rejects_plain_text_false_positives() {
-        // UTF-8 BOM prefix must not panic and must recognize real attributes and elements.
-        let bom_pdfa = "\u{feff}<x:xmpmeta><rdf:RDF><rdf:Description pdfaid:part=\"2\" pdfaid:conformance=\"B\"/></rdf:RDF></x:xmpmeta>";
-        let (pdfa_ok, pdfa_msg) = check_pdfa_xmp(Some(bom_pdfa), 'B');
-        assert!(pdfa_ok, "BOM-prefixed PDF/A XMP must pass: {pdfa_msg}");
+    fn xmp_reader_handles_utf8_bom_and_rejects_plain_text_false_positives() {
+        let pdfa = packet(" pdfaid:part=\"2\" pdfaid:conformance=\"B\"", "");
+        let pdfua = packet(" pdfuaid:part='1'", "");
+        let begin = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>";
+        for start in ["", "\u{feff}", begin, &format!("\u{feff}{begin}")] {
+            let (pdfa_ok, pdfa_msg) =
+                check_pdfa_xmp(&parse_xmp(&format!("{start}{pdfa}")), ArchiveLevel::B);
+            assert!(pdfa_ok, "{start:?} PDF/A XMP must pass: {pdfa_msg}");
+            let (pdfua_ok, pdfua_msg) = check_pdfua_xmp(&parse_xmp(&format!("{start}{pdfua}")));
+            assert!(pdfua_ok, "{start:?} PDF/UA XMP must pass: {pdfua_msg}");
+        }
 
-        let bom_pdfua = "\u{feff}<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta><rdf:RDF><rdf:Description pdfuaid:part='1'/></rdf:RDF></x:xmpmeta>";
-        let (pdfua_ok, pdfua_msg) = check_pdfua_xmp(Some(bom_pdfua));
-        assert!(pdfua_ok, "BOM-prefixed PDF/UA XMP must pass: {pdfua_msg}");
-
-        // Non-ASCII text between tags must advance by UTF-8 char length without panicking.
-        let non_ascii_xmp = "\u{feff}caf\u{00e9}<x:xmpmeta><rdf:RDF><rdf:Description pdfuaid:part=\"1\"/></rdf:RDF></x:xmpmeta>";
-        let (non_ascii_ok, _) = check_pdfua_xmp(Some(non_ascii_xmp));
-        assert!(non_ascii_ok);
+        for not_xmp in [
+            format!("caf\u{00e9}{pdfua}"),
+            pdfua.replace(" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"", ""),
+            pdfua.replace("/pdfua/ns/id/", "/other/ns/id/"),
+        ] {
+            assert!(!check_pdfua_xmp(&parse_xmp(&not_xmp)).0, "{not_xmp}");
+        }
 
         // Plain body text mentioning identification substrings outside XML attributes must fail.
-        let text_only_pdfa = "<x:xmpmeta><rdf:RDF><rdf:Description><dc:description>Example pdfaid:part=\"2\" pdfaid:conformance=\"B\" text</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
-        let (text_pdfa_ok, _) = check_pdfa_xmp(Some(text_only_pdfa), 'B');
+        let text = packet(
+            " dc:source=\"pdfuaid:part='1'\"",
+            "<dc:description>Example pdfaid:part=\"2\" pdfaid:conformance=\"B\" pdfuaid:part=\"1\"</dc:description>",
+        );
+        let text = parse_xmp(&text);
         assert!(
-            !text_pdfa_ok,
+            !check_pdfa_xmp(&text, ArchiveLevel::B).0,
             "plain text mentioning pdfaid attributes must not satisfy PDF/A check"
         );
-
-        let text_only_pdfua = "<x:xmpmeta><rdf:RDF><rdf:Description dc:title=\"pdfuaid:part='1'\"><dc:description>pdfuaid:part=\"1\"</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
-        let (text_pdfua_ok, _) = check_pdfua_xmp(Some(text_only_pdfua));
         assert!(
-            !text_pdfua_ok,
+            !check_pdfua_xmp(&text).0,
             "plain text or another attribute value mentioning pdfuaid:part must not satisfy PDF/UA check"
         );
     }

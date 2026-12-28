@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::map::CosSet;
 use std::sync::Arc;
 
 use crate::doc::CosDoc;
@@ -111,7 +111,7 @@ impl CosDoc<'_> {
             doc: self,
             walk_limits,
             path: Vec::new(),
-            seen: BTreeSet::new(),
+            seen: CosSet::new(),
             nodes: Vec::new(),
             leaves: Vec::new(),
         };
@@ -144,7 +144,7 @@ struct Walk<'d, 's> {
     doc: &'d CosDoc<'s>,
     walk_limits: &'d CosLimits,
     path: Vec<ObjRef>,
-    seen: BTreeSet<ObjRef>,
+    seen: CosSet<ObjRef>,
     nodes: Vec<Node>,
     leaves: Vec<Leaf>,
 }

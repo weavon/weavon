@@ -21,8 +21,9 @@ Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of 
 | `weavon-understand` | From P3 to P1 | Positioned pages (P3) | The document tree (P1) | `weavon-ast`, `weavon-core`, `weavon-pages` |
 | `weavon-align` | P1 and P2 | The document tree (P1) and the typed layers (P2) | The links between the tree and each layer, for example the draw order of `link` | `weavon-ast`, `weavon-core`, `weavon-scene` |
 | `weavon-trust` | P6 | PDF objects | Signatures of PDF objects | `weavon-core`, `weavon-cos` |
+| `weavon-tex` | P3, as its producer | TeX files and font metrics, which it reads through `Host` | Pages of its own type, with the position of each character, rule and drawing. A conversion to the pages of P3 is not built yet | `weavon-core` |
 
-`weavon-typeset` does not fetch a resource. An image or a file that a document names is in the media bag of `Context` before the tree reaches `weavon-typeset`. It can still read the size of an image with `weavon-archive`. The table of disallowed methods below makes Clippy enforce this rule.
+`weavon-typeset` does not fetch a resource. It asks its caller for each image that a document names through its trait `Graphics`, and the caller gives the size of the image. `weavon-tex` does not fetch a resource. A TeX file names files only. The table of disallowed methods below makes Clippy enforce this rule. The output of `weavon-typeset` is a typed display list for each page today. It has no dependency on `weavon-pages` yet.
 
 ### Layers
 
@@ -47,6 +48,7 @@ These rules also apply.
 6. A link is a normal dependency, a build dependency or a dev dependency. A test that builds a higher crate makes the lower crate pull in that crate too.
 7. Each planned crate has a row in the table below before its folder exists.
 8. Each entry of the allowlist below is an exception to rules 1, 2, 3 and 5, to the direction rule and to the plane rule of [0005](0005-four-planes.md). The check fails on an entry whose dependency no longer exists, so a temporary entry goes away with its last use.
+9. The table of barred paths below names pairs of crates where the first crate must never reach the second one. A path through other crates counts, and so does a dev dependency.
 
 This table has one row for each crate, and the check reads it. In each table that the check reads, a second row for the same key is an input error.
 
@@ -55,10 +57,12 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-alloc` | 0 |  |
 | `weavon-ast` | 0 |  |
 | `weavon-ast-core` | 0 |  |
+| `weavon-base` | 0 |  |
 | `weavon-buildutil` | 0 |  |
 | `weavon-data` | 0 |  |
 | `weavon-layout` | 0 |  |
 | `weavon-layout-core` | 0 |  |
+| `weavon-opc-kernel` | 0 |  |
 | `weavon-pages` | 0 |  |
 | `weavon-yaml` | 0 |  |
 | `weavon-align` | 1 |  |
@@ -77,6 +81,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-tagsoup` | 1 |  |
 | `weavon-tagsoup-core` | 1 |  |
 | `weavon-templates` | 1 |  |
+| `weavon-tex` | 1 |  |
 | `weavon-trust` | 1 |  |
 | `weavon-typeset` | 1 |  |
 | `weavon-understand` | 1 |  |
@@ -127,12 +132,22 @@ This table has one row for each crate, and the check reads it. In each table tha
 
 | From | To | Reason |
 | --- | --- | --- |
-| `weavon-latex-core` | `weavon-layout-core` | The hot LaTeX writer loops use the hot layout sink directly. [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md#internal-hot-and-cold-crates) names this one exception to the parent rule of split crates. |
+| `weavon-latex-core` | `weavon-layout-core` | The hot LaTeX writer loops use the hot layout sink directly. [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md#hot-and-cold-crates) names this one exception to the parent rule of split crates. |
 | `weavon-lua` | `weavon` | Temporary. A dev dependency only. It goes away when the replay test and the example program of `weavon-lua` move to `weavon-cli`, and the unit tests use a reader list of their own. |
 | `weavon-docx` | `weavon-markdown` | Temporary. A dev dependency only. It goes away when the style hierarchy test and the CriticMarkup round trip move to the tests of `weavon`. |
 | `weavon-docx` | `weavon-markdown-writer` | Temporary. A dev dependency only. It goes away with the entry above. |
 | `weavon-pdf` | `weavon-ast` | Temporary. The present PDF writer reads the tree. The entry goes away when the writer reads positioned pages from `weavon-typeset`. |
-| `weavon-pdf` | `weavon-scene` | Temporary. The embedded PDF writer reads the page setup and the paragraph formats of a Word source from its `SceneDoc`. The entry goes away with the entry above. |
+| `weavon-pdf` | `weavon-scene` | Temporary. The PDF writer takes the `SceneDoc` of the source from the context and gives it to `weavon-typeset`, and its tests make a `SceneDoc`. The entry goes away when `weavon-typeset` reads the `SceneDoc` from the context for each page format and the tests move there. |
+
+### Barred paths
+
+`Context` of `weavon-core` stores the layout model of the source without its type. `weavon-scene` depends on `weavon-core` and gives the typed access with the trait `SceneContext`. A crate that uses only `Context` does not build the layout model.
+
+The two columns with numbers count the crates that reach the second crate. The column "Dependents" leaves out dev dependencies. The check fails when a number is wrong, so a new dependent needs a change of this table.
+
+| From | Must not reach | Dependents | Dependents with dev links | Reason |
+| --- | --- | --- | --- | --- |
+| `weavon-core` | `weavon-scene` | 10 | 11 | Nearly every crate uses `weavon-core`, so with this path a change of the layout model would rebuild all of them. `weavon-lua` is the one dependent that needs a dev link, through its allowlist entry for `weavon`. |
 
 ### Disallowed methods
 
@@ -142,7 +157,9 @@ When the folder of a crate in this table exists, its `clippy.toml` has a `disall
 | --- | --- | --- |
 | `weavon-typeset` | `weavon_core::Host::fetch` | A typesetter that fetches a URL waits on the network in the middle of a page, and it cannot run in the WebAssembly module. |
 | `weavon-typeset` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
-| `weavon-typeset` | `weavon_archive::fetch::fetch_resource` | It reads a file or a URL that a document names. Such a resource is in the media bag before the tree reaches `weavon-typeset`. |
+| `weavon-typeset` | `weavon_archive::fetch::fetch_resource` | It reads a file or a URL that a document names. The caller of `weavon-typeset` gets each such resource. |
+| `weavon-tex` | `weavon_core::Host::fetch` | The input of a TeX run is files. A fetch of a URL would let a document choose a network address. |
+| `weavon-tex` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
 
 ## Reasons
 

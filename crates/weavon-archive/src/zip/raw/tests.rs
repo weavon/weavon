@@ -1,11 +1,16 @@
 use weavon_core::CompatMode;
 
-use super::super::writer::deflate_into;
+use super::super::deflater::Deflater;
+use super::super::directory::{EndRecord, parse_directory};
 use super::super::{
-    ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_SIG, DEFLATED, EOCD_SIG, HOST_UNIX,
-    LOCAL_SIG, Malformed, crc32_bytes, put16, put32, put64,
+    ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_LEN, CENTRAL_SIG, DEFLATED, EOCD_LEN,
+    EOCD_SIG, HOST_UNIX, LOCAL_SIG, Malformed, crc32_bytes, put16, put32, put64,
 };
 use super::*;
+
+const VERSION_NEEDED_AT: usize = 6;
+const LOCAL_HEADER_OFFSET_AT: usize = 42;
+const ZIP64_VERSION: u16 = 45;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Descriptor {
@@ -47,7 +52,9 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
     for entry in entries {
         let mut data = Vec::new();
         if entry.deflate {
-            deflate_into(&mut data, entry.payload, &mut || false).unwrap();
+            Deflater::new()
+                .append(&mut data, entry.payload, &mut || false)
+                .unwrap();
         } else {
             data.extend_from_slice(entry.payload);
         }
@@ -179,6 +186,7 @@ fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
     for (before, after) in pairs {
         let (before, after) = (before.unwrap(), after.unwrap());
         assert_eq!(after.local_record(), before.local_record());
+        assert!(before.is_copied_by(&after));
         assert_eq!(
             after.central_header_at(0).unwrap(),
             before.central_header_at(0).unwrap()
@@ -188,6 +196,45 @@ fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
         assert_eq!(copied.read_index(idx), source.read_index(idx));
     }
     copy
+}
+
+#[test]
+fn an_entry_with_a_changed_byte_is_not_a_copy() {
+    let entry = Spec {
+        descriptor: Descriptor::Signed,
+        local_zip64: true,
+        ..spec("a.bin", b"payload")
+    };
+    let bytes = build(b"", &[entry]);
+    let archive = open(&bytes);
+    let source = archive.raw_entry(0).unwrap();
+    let [header, data, descriptor] = source.local_record().map(<[u8]>::len);
+    let central = header + data + descriptor;
+    let mut changed_parts = [false; 3];
+    for at in 0..bytes.len() - EOCD_LEN {
+        let mut changed = bytes.clone();
+        changed[at] ^= 1;
+        let Ok(archive) = Archive::open(&changed, ArchiveLimits::default()) else {
+            continue;
+        };
+        let Ok(entry) = archive.raw_entry(0) else {
+            continue;
+        };
+        assert!(!source.is_copied_by(&entry), "byte {at}");
+        let part = [header, central].partition_point(|&end| end <= at);
+        changed_parts[part] = true;
+    }
+    assert_eq!(changed_parts, [true; 3]);
+}
+
+#[test]
+fn local_signatures_in_listed_data_are_not_extra_entries() {
+    for descriptor in [Descriptor::None, Descriptor::Signed, Descriptor::Unsigned] {
+        let mut entry = spec("part", b"inside PK\x03\x04 stored data");
+        entry.descriptor = descriptor;
+        let bytes = build(b"", &[entry]);
+        assert!(!open(&bytes).has_unlisted_local_header().unwrap());
+    }
 }
 
 #[test]
@@ -303,8 +350,7 @@ fn only_native_mode_reads_a_local_header_offset_from_the_zip64_extra_field() {
         open(&bytes).read("second.txt").unwrap().as_deref(),
         Some(&b"second"[..])
     );
-    let compat =
-        Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+    let compat = Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc).err();
     assert_eq!(
         compat,
         Some(ArchiveOpenError::Malformed(Malformed::NoDataAtOffset(
@@ -322,7 +368,8 @@ fn read_central(header: &[u8]) -> (u64, u64, Vec<u8>) {
     put32(&mut bytes, header.len() as u32);
     put32(&mut bytes, 0);
     put16(&mut bytes, 0);
-    let directory = super::super::directory::parse_directory(&bytes, header.len()).unwrap();
+    let record = EndRecord::read(&bytes, header.len()).unwrap();
+    let directory = parse_directory(&bytes, &record).unwrap();
     let entry = directory.entries[0];
     (entry.header_start, entry.uncompressed, entry.raw.to_vec())
 }
@@ -473,7 +520,7 @@ fn raw_entries_with_a_bad_record_or_layout_are_corrupt() {
         }),
     );
     let compat =
-        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc3_14).unwrap();
+        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc).unwrap();
     assert!(matches!(
         compat.raw_entry(0),
         Err(ArchiveError::Corrupt { .. })

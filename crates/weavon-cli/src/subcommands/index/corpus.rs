@@ -1,14 +1,18 @@
 //! Block locators follow ADR 0002 rules 9, 10 and 19 to 22.
 
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use weavon::parts::SceneContext as _;
 
 use weavon::ast::Pandoc;
 use weavon::locator::Part;
 use weavon::parts::sheets::{self, MAX_PART_BYTES, Sheet};
 use weavon::parts::{self, PartError, PartText, Pieces, block_parts, is_ods_file};
 use weavon::shared::stringify_meta;
-use weavon::{FormatId, Result, formats};
+use weavon::{FormatId, formats};
 use weavon_index::{
     BlockKind, BlockLocator, Corpus, CorpusEntry, CorpusIndex, DocPath, DocumentText, FileStamp,
     IndexBuilder, IndexConfig, IndexError, IndexLimits, IndexStore, Interrupt, TextBlock,
@@ -25,7 +29,7 @@ pub(super) fn store(root: &Path) -> IndexStore {
     IndexStore::new(root.join(STORE))
 }
 
-pub(super) fn index_error(error: IndexError) -> weavon::Error {
+pub(super) fn index_error(error: IndexError) -> BoxError {
     crate::app_err_fmt(format_args!("{error}"))
 }
 
@@ -122,6 +126,13 @@ impl Corpus for Folder {
 }
 
 fn indexed(name: &str) -> bool {
+    if name.strip_suffix(".json").is_some_and(|stem| {
+        Path::new(stem)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    }) {
+        return false;
+    }
     formats::native_extension_format(name).is_some()
         || is_ods_file(name)
         || Path::new(name)
@@ -214,11 +225,7 @@ impl Source {
                 ids: ids(&loaded.doc),
                 ..about(&loaded.format)
             },
-            body: Body::Pieces(Pieces::of_document(
-                &loaded.doc,
-                &parts,
-                context.scene.as_deref(),
-            )),
+            body: Body::Pieces(Pieces::of_document(&loaded.doc, &parts, context.scene())),
         })
     }
 
@@ -255,10 +262,10 @@ impl Source {
     }
 }
 
-fn read_error(error: PartError) -> weavon::Error {
+fn read_error(error: PartError) -> BoxError {
     match error {
-        PartError::Address(text) => crate::opt_err_fmt(format_args!("weavon read: {text}")),
-        PartError::TooLarge(text) => crate::app_err_fmt(format_args!("weavon read: {text}")),
+        PartError::Address(text) => opt_err!("weavon read: {}", text),
+        PartError::TooLarge(text) => app_err!("weavon read: {}", text),
     }
 }
 
@@ -270,7 +277,7 @@ fn about(format: &str) -> DocumentText {
 }
 
 fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
-    let block = |text: PartText| {
+    let block = |text: PartText| -> Result<_> {
         Ok(TextBlock {
             kind: if text.heading {
                 BlockKind::Heading
@@ -283,7 +290,7 @@ fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
         })
     };
     Ok(DocumentText {
-        blocks: texts.into_iter().map(block).collect::<Result<_>>()?,
+        blocks: texts.into_iter().map(block).try_collect_vec()?,
         ..about
     })
 }

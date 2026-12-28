@@ -2,13 +2,14 @@
 //!
 //! ```text
 //! cargo run --release -p weavon-pdf --example pdf_stream -- write PAGES OUT.pdf
-//! cargo run --release -p weavon-pdf --example pdf_stream -- typeset PAGES OUT.pdf
+//! cargo run --release -p weavon-pdf --example pdf_stream -- typeset PAGES OUT.pdf [THREADS]
 //! cargo run --release -p weavon-pdf --example pdf_stream -- read IN.pdf [RANGES]
 //! ```
 //!
 //! `write` makes a PDF with headings, paragraphs, a ruled table and a page
 //! number on each page. `typeset` makes a PDF with the same parts on each
-//! page through the embedded PDF engine, with embedded fonts. `read`
+//! page through the embedded PDF engine, with embedded fonts, and prints the
+//! time. The number of threads does not change the bytes of the file. `read`
 //! streams the pages of the file with `stream_pdf_pages`, or only the pages
 //! of `RANGES` such as `1,500,1999-2000`. It prints one line for each page
 //! and a last line with the totals. Run `read` under `/usr/bin/time -l` to
@@ -55,11 +56,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["write", pages, path] => write(pages, path),
-        ["typeset", pages, path] => typeset(pages, path),
+        ["typeset", pages, path] => typeset(pages, path, None),
+        ["typeset", pages, path, threads] => typeset(pages, path, Some(threads)),
         ["read", path] => read(path, None),
         ["read", path, ranges] => read(path, Some(ranges)),
         _ => Err(
-            "usage: pdf_stream write PAGES OUT.pdf | typeset PAGES OUT.pdf | read IN.pdf [RANGES]"
+            "usage: pdf_stream write PAGES OUT.pdf | typeset PAGES OUT.pdf [THREADS] | read IN.pdf [RANGES]"
                 .into(),
         ),
     };
@@ -113,7 +115,7 @@ fn read(path: &str, ranges: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn typeset(pages: &str, path: &str) -> Result<()> {
+fn typeset(pages: &str, path: &str, threads: Option<&str>) -> Result<()> {
     use weavon_ast::{
         Attr, Block, Caption, Cell, ColSpec, Format, Inline, Pandoc, Row, Table, TableBody,
         TableFoot, TableHead,
@@ -189,10 +191,13 @@ fn typeset(pages: &str, path: &str) -> Result<()> {
     };
     let options = weavon_pdf::EmbeddedPdfOptions {
         max_pages: weavon_pdf::MAX_EMBEDDED_MAX_PAGES,
+        threads: threads.map(str::parse).transpose()?,
         ..weavon_pdf::EmbeddedPdfOptions::default()
     };
     let mut context = weavon_core::Context::pure();
+    let start = std::time::Instant::now();
     let pdf = weavon_pdf::write_embedded_pdf(&doc, &options, &mut context)?;
+    println!("{:.1} ms", start.elapsed().as_secs_f64() * 1e3);
     std::fs::write(path, pdf)?;
     Ok(())
 }

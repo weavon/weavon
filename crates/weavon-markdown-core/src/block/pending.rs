@@ -2,8 +2,12 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
-/// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
+/// The format name of a placeholder inline that indexes the [`Pending`] texts.
 pub const PLACEHOLDER: &str = "\u{0}markdown";
+
+/// A text with more bytes than this gets its own look at the time. `can_read`
+/// looks at each 256th call only, and 256 long texts take too long.
+const LONG_TEXT: usize = 1 << 14;
 
 /// Encodes a pending inline index as a compact ASCII decimal `Text` (inline in
 /// `CompactString`, zero heap allocation).
@@ -19,10 +23,10 @@ pub fn encode_placeholder_index(mut idx: usize) -> Text {
             break;
         }
     }
-    text_from(std::str::from_utf8(&buf[start..]).unwrap_or("0"))
+    Text::new(std::str::from_utf8(&buf[start..]).unwrap_or("0"))
 }
 
-/// Decodes a phase-1 placeholder inline into its `Parser::pending_inlines` index.
+/// Decodes the index of a phase-1 placeholder inline.
 #[inline]
 pub fn placeholder_index(format: &Format, text: &Text) -> Option<usize> {
     if format.as_str() != PLACEHOLDER {
@@ -47,7 +51,7 @@ pub fn placeholder_index(format: &Format, text: &Text) -> Option<usize> {
 /// buffer when contiguous lines allow zero-copy slicing.
 #[derive(Clone)]
 pub enum PendingText {
-    Shared(Rc<str>, usize, usize),
+    Shared(Arc<str>, usize, usize),
     Owned(Text),
 }
 
@@ -61,7 +65,7 @@ impl PendingText {
     }
 }
 
-/// Typed phase-1 deferred inline work item stored in `Parser::pending_inlines`.
+/// Typed phase-1 deferred inline work item stored in [`Pending::inlines`].
 #[derive(Clone)]
 pub struct PendingInline {
     pub text: PendingText,
@@ -70,6 +74,8 @@ pub struct PendingInline {
     pub skip_plain: bool,
     pub no_trailing_newline: bool,
     pub trailing_space_break: bool,
+    /// A pipe table cell keeps the space before the block tag that ends it.
+    pub space_after: bool,
 }
 
 impl Parser {
@@ -80,14 +86,15 @@ impl Parser {
         } else {
             None
         };
-        let idx = self.pending_inlines.len();
-        self.pending_inlines.push(PendingInline {
+        let idx = self.pending_base + self.pending.inlines.len();
+        self.pending.inlines.push(PendingInline {
             text,
             source_line: self.source_line,
             directory,
             skip_plain,
             no_trailing_newline: self.no_trailing_newline,
             trailing_space_break: self.trailing_space_break,
+            space_after: false,
         });
         Inline::raw_inline(Format::new(PLACEHOLDER), encode_placeholder_index(idx))
     }
@@ -105,7 +112,7 @@ impl Parser {
     /// Makes a zero-copy placeholder inline borrowing `src[start..end]`.
     pub fn placeholder_shared(
         &mut self,
-        src: Rc<str>,
+        src: Arc<str>,
         start: usize,
         end: usize,
         skip_plain: bool,
@@ -126,7 +133,7 @@ impl Parser {
             .any(|&b| matches!(b, b'[' | b'@' | b'\\' | b'$' | b'<' | b'^' | b'{'))
     }
 
-    /// Fast byte-level trim of Markdown `SPACE` (`' '`, `'\t'`, `'\n'`, `'\r'`).
+    /// Trims leading Markdown `SPACE` (`' '`, `'\t'`, `'\n'`, `'\r'`).
     #[inline]
     pub fn trim_start_space(s: &str) -> &str {
         let bytes = s.as_bytes();
@@ -137,7 +144,7 @@ impl Parser {
         s.get(i..).unwrap_or("")
     }
 
-    /// Fast byte-level trim of leading and trailing Markdown `SPACE`.
+    /// Trims leading and trailing Markdown `SPACE`.
     #[inline]
     pub fn trim_space(s: &str) -> &str {
         let bytes = s.as_bytes();
@@ -152,10 +159,44 @@ impl Parser {
         s.get(start..end).unwrap_or("")
     }
 
+    /// Trims trailing Markdown `SPACE`.
+    #[inline]
+    pub fn trim_end_space(s: &str) -> &str {
+        let bytes = s.as_bytes();
+        let mut end = bytes.len();
+        while end > 0 && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
+            end -= 1;
+        }
+        s.get(..end).unwrap_or("")
+    }
+
     /// Parses `text` eagerly when safe, otherwise returns a single-element
     /// placeholder list for phase 2.
     pub fn inline_or_placeholder(&mut self, text: &str) -> Vec<Inline> {
-        self.resolve_or_defer_text(text, None, true)
+        self.resolve_or_defer_text(text, None, true, true)
+    }
+
+    /// Returns `text` up to its first block tag or raw TeX block. Where no
+    /// block can follow, as in a table cell, the text after it is lost.
+    pub fn before_block_tag<'t>(&mut self, text: &'t str) -> &'t str {
+        (self.cold.line_cut)(self, text)
+            .and_then(|end| text.get(..end))
+            .unwrap_or(text)
+    }
+
+    /// Parses the inlines of a text that ends with its line and that no
+    /// block can follow. A backslash at its end is text and not an escaped
+    /// line break.
+    pub fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        let text = trim_end_unescaped_space(self.before_block_tag(text));
+        let text = Self::trim_start_space(text);
+        if text.is_empty() {
+            Vec::new()
+        } else if ends_with_escape(text) {
+            vec![self.placeholder(&weavon_ast::join_text!(text, "\\"))]
+        } else {
+            self.inline_or_placeholder(text)
+        }
     }
 
     /// Unified eager/deferred inline decision for both paragraphs and cells.
@@ -164,16 +205,31 @@ impl Parser {
     pub(super) fn resolve_or_defer_text(
         &mut self,
         text: &str,
-        shared: Option<(&Rc<str>, usize, usize)>,
+        shared: Option<(&Arc<str>, usize, usize)>,
         may_block_eager: bool,
+        may_be_plain: bool,
     ) -> Vec<Inline> {
+        if text.len() > LONG_TEXT && !self.can_read_now() {
+            return Vec::new();
+        }
         if self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths) {
+            if !may_be_plain {
+                if !may_block_eager || !has_eager_blocker(text.as_bytes()) {
+                    return self.parse_inlines_skip_plain(text);
+                }
+                return vec![match shared {
+                    Some((src, start, end)) => {
+                        self.placeholder_shared(Arc::clone(src), start, end, true)
+                    }
+                    None => self.placeholder_non_plain(text),
+                }];
+            }
             // When the line-scanner already flagged a potential eager blocker
             // (`[@\$<^{`) on a contiguous paragraph slice, check for it first
             // to skip a doomed `try_parse_plain_inlines` scan.
             if may_block_eager && let Some((src, start, end)) = shared {
                 if has_eager_blocker(text.as_bytes()) {
-                    return vec![self.placeholder_shared(Rc::clone(src), start, end, true)];
+                    return vec![self.placeholder_shared(Arc::clone(src), start, end, true)];
                 }
                 if let Some(fast) = self.try_parse_plain_inlines(text) {
                     return fast;
@@ -188,13 +244,16 @@ impl Parser {
             }
             return vec![match shared {
                 Some((src, start, end)) => {
-                    self.placeholder_shared(Rc::clone(src), start, end, true)
+                    self.placeholder_shared(Arc::clone(src), start, end, true)
                 }
                 None => self.placeholder_non_plain(text),
             }];
         }
         vec![match shared {
-            Some((src, start, end)) => self.placeholder_shared(Rc::clone(src), start, end, false),
+            Some((src, start, end)) => {
+                self.placeholder_shared(Arc::clone(src), start, end, !may_be_plain)
+            }
+            None if !may_be_plain => self.placeholder_non_plain(text),
             None => self.placeholder(text),
         }]
     }

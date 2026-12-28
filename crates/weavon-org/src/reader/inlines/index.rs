@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{is_citation_alphanum, is_haskell_alphanum};
 
 use weavon_ast::MathType;
 
@@ -28,7 +29,7 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub(super) fn new(text: &str, following: Option<char>) -> Self {
+    pub(super) fn new(text: &str, following: Option<char>, native: bool) -> Self {
         let mut result = Self {
             markup: Vec::new(),
             quotes: Vec::new(),
@@ -44,17 +45,23 @@ impl Index {
         let mut closing = [(); 6].map(|()| Vec::new());
         let mut quote_end = [None; 2];
         let mut math_end = None;
-        let mut next = following;
+        let bytes = text.as_bytes();
         let mut stacks = [Vec::new(), Vec::new(), Vec::new()];
         let mut macros = Vec::new();
         let mut line = 0usize;
         let mut citation_at = None;
         let mut invalid_at = None;
         let mut separator = text.len();
-        let mut chars = text.char_indices().rev().peekable();
-        while let Some((pos, c)) = chars.next() {
-            let before = chars.peek().map(|(_, c)| *c);
-            let tail = weavon_core::shared::str_from(text, pos);
+        let mut end = bytes.len();
+        while let Some(pos) = bytes
+            .get(..end)
+            .and_then(|head| head.iter().rposition(|&byte| indexed(byte)))
+        {
+            end = pos;
+            let (head, tail) = text.split_at(pos);
+            let c = char::from(bytes[pos]);
+            let before = head.chars().next_back();
+            let next = tail.chars().nth(1).or(following);
             if c == '\n' {
                 line += 1;
             }
@@ -103,7 +110,7 @@ impl Index {
             }
             // Each citation part uses only its first at sign.
             if c == '@' {
-                citation_at = Some((pos, next.is_some_and(citation_key_char)));
+                citation_at = Some((pos, next.is_some_and(|c| citation_key_char(c, native))));
             }
             if c == ';' {
                 if let Some((at, false)) = citation_at.filter(|(at, _)| *at < separator) {
@@ -160,7 +167,6 @@ impl Index {
                     matches.push(pos);
                 }
             }
-            next = Some(c);
         }
         result.markup.reverse();
         result.quotes.reverse();
@@ -236,7 +242,7 @@ impl Index {
         }
         let end = start
             + weavon_core::shared::str_from(text, start)
-                .find(|c: char| !(c.is_alphanumeric() || "-_".contains(c)))
+                .find(|c: char| !(is_haskell_alphanum(c) || "-_".contains(c)))
                 .unwrap_or(text.len() - start);
         self.word.set((start, end));
         end
@@ -310,7 +316,7 @@ impl Index {
         let offset = usize::from(matches!(first, '+' | '-'));
         let signed = weavon_core::shared::str_from(tail, offset);
         let len = signed
-            .find(|c: char| !c.is_alphanumeric())
+            .find(|c: char| !is_haskell_alphanum(c))
             .unwrap_or(signed.len());
         (len > 0).then(|| {
             (
@@ -346,6 +352,33 @@ impl Index {
     }
 }
 
+/// Returns `true` for a byte that [`Index::new`] can record or count.
+fn indexed(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'\n'
+            | b'*'
+            | b'/'
+            | b'_'
+            | b'+'
+            | b'='
+            | b'~'
+            | b'\''
+            | b'"'
+            | b'$'
+            | b'@'
+            | b';'
+            | b'\\'
+            | b'>'
+            | b'['
+            | b']'
+            | b'{'
+            | b'}'
+            | b'('
+            | b')'
+    )
+}
+
 pub(super) fn pre_char(c: char) -> bool {
     c.is_whitespace() || "(\"'-{\u{200b}".contains(c)
 }
@@ -354,6 +387,6 @@ fn post_char(c: char) -> bool {
     c.is_whitespace() || "!\"'),-.:;?[}\u{200b}".contains(c)
 }
 
-pub(super) fn citation_key_char(c: char) -> bool {
-    c.is_alphanumeric() || "_-.:/#$%&+?<>~".contains(c)
+pub(super) fn citation_key_char(c: char, native: bool) -> bool {
+    is_citation_alphanum(c, native) || "_-.:/#$%&+?<>~".contains(c)
 }

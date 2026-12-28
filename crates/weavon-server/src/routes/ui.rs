@@ -5,7 +5,11 @@ use weavon_ast::slicing::SliceExt as _;
 
 use crate::http::{Cors, Request, Response};
 
-const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+fn ui_csp() -> &'static str {
+    cold!(
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    )
+}
 
 const TYPES: &[(&str, &str)] = &[
     (".html", "text/html; charset=utf-8"),
@@ -109,7 +113,7 @@ impl Directory {
             .push(("Referrer-Policy".into(), "no-referrer".into()));
         response
             .headers
-            .push(("Content-Security-Policy".into(), CSP.into()));
+            .push(("Content-Security-Policy".into(), ui_csp().into()));
         response.cors(cors);
         Some(response)
     }

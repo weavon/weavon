@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::Document;
-use super::lex::{Dict, Object, get};
+use super::object::{Dict, Object, get};
 
 #[derive(Default)]
 pub(super) struct Layers {

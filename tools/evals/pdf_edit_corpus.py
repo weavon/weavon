@@ -498,7 +498,7 @@ def parent_entries(document: ps.Document, root: object) -> dict[int, list]:
     return entries
 
 
-def structure_faults(document: ps.Document, pages: list[Ref], expected: int) -> list[str]:
+def structure_faults(document: ps.Document, pages: list[Ref], expected: int, fields: set[str]) -> list[str]:
     root = document.root().get("StructTreeRoot")
     tree = document.get(root)
     if not isinstance(tree, dict):
@@ -509,6 +509,8 @@ def structure_faults(document: ps.Document, pages: list[Ref], expected: int) -> 
         return [f"invalid /ParentTree: {error}"]
 
     owners = {}
+    expected_mcids = expected + len(fields)
+    remaining = fields.copy()
     for ref in pages:
         page = document.get(ref)
         key = document.get(page.get("StructParents"))
@@ -517,13 +519,25 @@ def structure_faults(document: ps.Document, pages: list[Ref], expected: int) -> 
         slots = parents.pop(key)
         before = len(owners)
         tokens = ps.content_tokens(ps.page_content(document, page))
-        for props, op in zip(tokens, tokens[1:]):
+        for tag, props, op in zip(tokens, tokens[1:], tokens[2:]):
             if op != "BDC" or not isinstance(props, dict) or "MCID" not in props:
                 continue
             mcid = props["MCID"]
             if type(mcid) is not int or not 0 <= mcid < len(slots) or (ref, mcid) in owners:
                 return [f"page object {ref.num}: missing or duplicate /ParentTree slot for MCID {mcid}"]
             owners[ref, mcid] = slots[mcid]
+            if fields and tag == "Form":
+                element = document.get(slots[mcid])
+                if ref != pages[0] or not isinstance(element, dict) or element.get("S") != "Form":
+                    return ["a flattened field has no matching Form element on its page"]
+                attrs = document.get(element.get("A"))
+                if not isinstance(attrs, dict) or attrs.get("O") != "PrintField" or attrs.get("Role") != "tv":
+                    return ["a Form element lacks the text field role"]
+                desc = document.get(attrs.get("Desc"))
+                name = ps.text_forms(desc)[-1] if isinstance(desc, bytes) else None
+                if name not in remaining:
+                    return ["a Form element has a missing, unknown or duplicate field name"]
+                remaining.remove(name)
         if len(owners) == before:
             return [f"page object {ref.num}: the content has no MCID"]
         if any(item is not None and (ref, i) not in owners for i, item in enumerate(slots)):
@@ -531,8 +545,10 @@ def structure_faults(document: ps.Document, pages: list[Ref], expected: int) -> 
     if parents:
         return ["the /ParentTree has entries for missing pages"]
 
-    if len(owners) != expected:
-        return [f"the tagged pages have {len(owners)} MCID entries, expected {expected}"]
+    if remaining:
+        return [f"missing Form tags for {sorted(remaining)}"]
+    if len(owners) != expected_mcids:
+        return [f"the tagged pages have {len(owners)} MCID entries, expected {expected_mcids}"]
     stack = [(tree.get("K"), root, None)]
     seen = set()
     marked = 0
@@ -553,7 +569,7 @@ def structure_faults(document: ps.Document, pages: list[Ref], expected: int) -> 
             if "S" in node and node.get("Type", "StructElem") == "StructElem":
                 if not isinstance(ref, Ref) or node.get("P") != parent:
                     return ["a structure element has an invalid parent"]
-                marked += "Pg" in node
+                marked += "Pg" in node and not (fields and node["S"] == "Form")
                 stack.append((node.get("K"), ref, page))
                 continue
             node = node.get("MCID") if node.get("Type") == "MCR" else None
@@ -658,7 +674,8 @@ def check(case, inputs: tuple[bytes, ...], output: bytes) -> list[str]:
             want = {**want, "redacted": expect["redacted"]}
         faults += page_faults(index, document, document.get(ref), source, source_page, want)
     if expect.get("struct_elements") is not None:
-        faults += structure_faults(document, refs, expect["struct_elements"])
+        fields = set(field_values(sources[0])) if case.op == "flatten" else set()
+        faults += structure_faults(document, refs, expect["struct_elements"], fields)
     if "fields" in expect and field_values(document) != expect["fields"]:
         faults.append(f"form values {field_values(document)}, expected {expect['fields']}")
     if expect.get("no_widgets"):

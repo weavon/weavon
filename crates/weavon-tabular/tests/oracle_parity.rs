@@ -1,4 +1,4 @@
-//! Black-box comparisons with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. These tests run the reader in process.
+//! Black-box comparisons with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. These tests run the reader in process.
 
 #![allow(
     clippy::panic,

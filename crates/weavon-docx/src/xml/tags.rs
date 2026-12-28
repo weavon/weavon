@@ -60,7 +60,7 @@ impl ParserState {
             self.pos = pos;
             empty = true;
         } else {
-            while pos < len && is_xml_ws_byte(bytes[pos]) {
+            while pos < len && is_space(bytes[pos]) {
                 pos += 1;
             }
             if pos < len && bytes[pos] == b'>' {
@@ -218,7 +218,7 @@ impl ParserState {
 
         let empty;
         loop {
-            while pos < len && is_xml_ws_byte(bytes[pos]) {
+            while pos < len && is_space(bytes[pos]) {
                 pos += 1;
             }
             if pos >= len {
@@ -400,7 +400,7 @@ impl ParserState {
     ) -> Result<(usize, usize, bool, usize), XmlError> {
         let bytes = source.as_bytes();
         let len = bytes.len();
-        while pos < len && is_xml_ws_byte(bytes[pos]) {
+        while pos < len && is_space(bytes[pos]) {
             pos += 1;
         }
         if pos >= len || bytes[pos] != b'=' {
@@ -408,7 +408,7 @@ impl ParserState {
             return Err(self.syntax(source, tag_start, pos, "expected '=' after attribute name"));
         }
         pos += 1;
-        while pos < len && is_xml_ws_byte(bytes[pos]) {
+        while pos < len && is_space(bytes[pos]) {
             pos += 1;
         }
         if pos >= len {

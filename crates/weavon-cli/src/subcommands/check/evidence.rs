@@ -1,10 +1,11 @@
+use crate::Result;
 use std::io;
 use std::path::Path;
 
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pack::{PublicKey, Signature, SigningKey};
 use weavon::revision::Sha256Digest;
-use weavon::{Diagnostic, DiagnosticFormat, Host, Result, Severity, SourceMap};
+use weavon::{Diagnostic, DiagnosticFormat, Host, Severity, SourceMap};
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::ArchiveWriter;
 
@@ -16,6 +17,7 @@ const SCHEMA: &str = "weavon.check.evidence";
 const MAX_SOURCE: usize = 64 << 20;
 const MAX_RECORD: usize = 8 << 20;
 const MAX_BUNDLE: usize = MAX_SOURCE + MAX_RECORD + 1024;
+const MAX_KEY: usize = 66;
 const MAX_VALUES: usize = 1 << 20;
 
 fn safe_name(name: &str) -> bool {
@@ -65,9 +67,12 @@ fn archive(
     zip.finish().ok()
 }
 
-fn key_bytes(path: &str) -> Result<[u8; 32]> {
-    let mut data = weavon::read_regular_nofollow_file(Path::new(path), Some(66))
-        .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
+fn key_bytes(path: &str, sandbox: bool) -> Result<[u8; 32]> {
+    let mut data = match sandbox {
+        true => super::read_in_folder(path, MAX_KEY as u64)?,
+        false => weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_KEY))
+            .map_err(|e| crate::io_error(path, "readFile", &e))?,
+    };
     let key = data.as_slice().try_into().ok().or_else(|| {
         let hex = std::str::from_utf8(&data).ok()?.trim_end();
         Some(
@@ -79,13 +84,27 @@ fn key_bytes(path: &str) -> Result<[u8; 32]> {
     });
     data.fill(0);
     std::hint::black_box(&data);
-    key.ok_or_else(|| {
-        crate::opt_err("Give an Ed25519 key file with 32 bytes or 64 hexadecimal digits.")
-    })
+    key.ok_or_else(|| opt_err!("Give an Ed25519 key file with 32 bytes or 64 hexadecimal digits."))
+}
+
+/// Returns the seconds since 1970 of `SOURCE_DATE_EPOCH` or of the clock.
+pub(in crate::subcommands) fn current_time() -> Result<i64> {
+    match std::env::var_os("SOURCE_DATE_EPOCH") {
+        Some(value) => value
+            .to_str()
+            .and_then(|value| value.trim().parse().ok())
+            .ok_or_else(|| {
+                opt_err!("SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.")
+            }),
+        None => Ok(weavon::NativeHost.current_time().unix_seconds),
+    }
 }
 
 /// Reads the input of a bundle, up to the size that a bundle can hold.
-pub(super) fn snapshot(input: &str) -> Result<Vec<u8>> {
+pub(super) fn snapshot(input: &str, sandbox: bool) -> Result<Vec<u8>> {
+    if sandbox && !super::is_stdin(Some(input)) {
+        return super::read_in_folder(input, MAX_SOURCE as u64);
+    }
     let mut context = super::native_context();
     context.limits.max_input_size = MAX_SOURCE as u64;
     super::read_bytes(Some(input), &mut context)
@@ -93,8 +112,8 @@ pub(super) fn snapshot(input: &str) -> Result<Vec<u8>> {
 
 pub(super) fn bundle(path: &str) -> Result<&str> {
     if path == "-" {
-        return Err(crate::opt_err(
-            "--evidence needs the path of a bundle file, not - for standard input.",
+        return Err(opt_err!(
+            "--evidence needs the path of a bundle file, not - for standard input."
         ));
     }
     Ok(path)
@@ -104,6 +123,7 @@ pub(super) fn bundle(path: &str) -> Result<&str> {
 pub(super) fn write(
     path: &str,
     key: Option<&str>,
+    sandbox: bool,
     input: &str,
     source: &[u8],
     report: &Report,
@@ -114,31 +134,18 @@ pub(super) fn write(
         .and_then(|n| n.to_str())
         .filter(|n| *n != "-" && safe_name(n))
         .unwrap_or("input");
-    let timestamp = match std::env::var_os("SOURCE_DATE_EPOCH") {
-        Some(value) => value
-            .to_str()
-            .and_then(|value| value.trim().parse().ok())
-            .ok_or_else(|| {
-                crate::opt_err(
-                    "SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.",
-                )
-            })?,
-        None => weavon::NativeHost.current_time().unix_seconds,
-    };
-    let record = record(name, source, report, checks, timestamp);
+    let record = record(name, source, report, checks, current_time()?);
     if record.len() > MAX_RECORD
         || JsonTape::parse_with_max_values(record.as_bytes(), MAX_VALUES).is_err()
     {
-        return Err(crate::io_err(
-            "The findings exceed the evidence record limits.",
-        ));
+        return Err(io_err!("The findings exceed the evidence record limits."));
     }
     let mut seed = [0; 32];
     if let Some(file) = key {
-        seed = key_bytes(file)?;
+        seed = key_bytes(file, sandbox)?;
     } else {
         getrandom::fill(&mut seed)
-            .map_err(|_| crate::io_err("Cannot generate an Ed25519 signing key."))?;
+            .map_err(|_| io_err!("Cannot generate an Ed25519 signing key."))?;
     }
     let key = SigningKey::from_seed(seed);
     seed.fill(0);
@@ -151,9 +158,8 @@ pub(super) fn write(
         key.public_key(),
         &signature,
     )
-    .ok_or_else(|| crate::io_err("Cannot create the evidence bundle."))?;
-    publish(Path::new(path), &bytes)
-        .map_err(|e| weavon::error::io_error(path, "write evidence", &e))
+    .ok_or_else(|| io_err!("Cannot create the evidence bundle."))?;
+    publish(Path::new(path), &bytes).map_err(|e| crate::io_error(path, "write evidence", &e))
 }
 
 fn member<'a>(bytes: &mut &'a [u8], max: usize) -> Option<(&'a str, &'a [u8])> {
@@ -222,25 +228,29 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
                 .symlink_metadata()
                 .is_ok_and(|meta| meta.is_symlink())
             {
-                crate::io_err_fmt(format_args!(
-                    "{path} is a symbolic link. Give the path of the evidence bundle itself."
-                ))
+                io_err!(
+                    "{} is a symbolic link. Give the path of the evidence bundle itself.",
+                    path
+                )
             } else {
-                weavon::error::io_error(path, "readFile", &e)
+                crate::io_error(path, "readFile", &e)
             }
         })?;
     let (severity, message) = match (verify_bytes(&bytes), pin) {
         (None, _) => (
             Severity::Error,
-            "The evidence bundle is invalid or has changed.".to_owned(),
+            cold!("The evidence bundle is invalid or has changed.").to_owned(),
         ),
-        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file)? => (
+        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file, false)? => (
             Severity::Error,
-            "The evidence signer does not match --verify-key.".to_owned(),
+            cold!("The evidence signer does not match --verify-key.").to_owned(),
         ),
         (Some(signer), _) => (
             Severity::Info,
-            format!("The evidence bundle is intact. Ed25519 public key {signer}"),
+            say!(
+                "The evidence bundle is intact. Ed25519 public key {}",
+                display: signer
+            ),
         ),
     };
     if format == DiagnosticFormat::Human {

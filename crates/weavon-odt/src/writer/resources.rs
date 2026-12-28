@@ -10,7 +10,7 @@ use weavon_archive::mime;
 use weavon_archive::xml::{self, XmlLimits, XmlOptions};
 use weavon_ast::json::show_double;
 use weavon_ast::{Attr, Inline, MathType, Target};
-use weavon_core::shared::{Dimension, Unit, show_fixed};
+use weavon_core::shared::{Dimension, Unit, png_dpi_from_ppm, show_fixed, stringify};
 use weavon_core::{Context, LogMessage};
 use weavon_layout::{Doc, text};
 
@@ -146,7 +146,7 @@ impl Renderer<'_> {
                     };
                     let size = size.filter(|&(w, h)| w > 0 && h > 0);
                     let native = self.context.compat_mode().is_native();
-                    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the stored type, or the extension of
+                    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the stored type, or the extension of
                     // a local file, and never the bytes.
                     let mime = if native { detected } else { None }
                         .map(str::to_owned)
@@ -159,7 +159,7 @@ impl Renderer<'_> {
                         })
                         .unwrap_or_else(|| OCTET_STREAM.into());
                     if let Some((w, h)) = size {
-                        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> measures an SVG image at `--dpi`.
+                        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> measures an SVG image at `--dpi`.
                         let (x_dpi, y_dpi) = if svg {
                             (dpi as f64, dpi as f64)
                         } else {
@@ -251,13 +251,22 @@ impl Renderer<'_> {
                 }
             }
         }
-        let image = embedded.unwrap_or_else(|| {
+        let mut image = embedded.unwrap_or_else(|| {
             weavon_data::concat3(
                 "<draw:image xlink:href=\"",
                 &(escaped(&reference)),
                 "\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" />",
             )
         });
+        let description = stringify(alt);
+        if self.context.compat_mode().is_native() && crate::has_visible_text(&description) {
+            let description = escaped(&description);
+            image.push_str(&weavon_data::concat3(
+                "<svg:desc>",
+                &description,
+                "</svg:desc>",
+            ));
+        }
         let mut attrs = weavon_data::wrap_u64(
             "draw:name=\"img",
             (self.image_count) as u64,
@@ -293,7 +302,7 @@ enum Length {
 }
 
 impl Length {
-    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. A number without a unit counts
+    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does. A number without a unit counts
     /// whole pixels. Returns None for other text, for example `.5in`,
     /// `1e8in` or `5ex`, and for a length that is not a finite number of
     /// inches.
@@ -326,14 +335,14 @@ impl Length {
 
 /// The text width in inches of the default reference document: a letter
 /// page of 8.5 inches with margins of 1 inch.
-const DEFAULT_TEXT_WIDTH: f64 = 6.5;
+pub(super) const DEFAULT_TEXT_WIDTH: f64 = 6.5;
 
 /// The text width of a reference `styles.xml` without a valid page width:
-/// 420 points, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.
+/// 420 points, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives.
 const FALLBACK_TEXT_WIDTH: f64 = 420.0 / 72.0;
 
 /// The text width in inches of the first page layout of a reference
-/// `styles.xml`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> computes it: `fo:page-width` less
+/// `styles.xml`, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> computes it: `fo:page-width` less
 /// `fo:margin-left` and `fo:margin-right`. A missing margin counts as 0.
 pub(super) fn text_width(styles: &[u8], context: &Context) -> f64 {
     let inches = |element: &xml::XmlElement, name: &str| {
@@ -379,7 +388,7 @@ pub(super) fn text_width(styles: &[u8], context: &Context) -> f64 {
 
 /// Computes the `svg:width`, `svg:height` and the optional `style:rel-width`
 /// and `style:rel-height` of an image frame from the `width` and `height`
-/// attributes and the natural size of the image in points, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+/// attributes and the natural size of the image in points, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 /// A given length shows at most 5 decimals; a length that the other dimension
 /// and the aspect ratio give shows in full precision.
 fn frame_size(
@@ -423,7 +432,7 @@ fn frame_size(
         ),
         (Some(Length::Inches(w)), Some(Length::Inches(h))) => (given(w), given(h), None),
         (Some(w), _) => {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the height for a percentage width with at
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the height for a percentage width with at
             // most 5 decimals too.
             let percent = matches!(w, Length::Percent(_));
             let w = w.inches(text_width);
@@ -542,7 +551,7 @@ pub(super) fn valid_uri_component(value: &str, extra: &[u8]) -> bool {
 }
 
 fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
-    let (x, y, scale) = match bytes {
+    match bytes {
         [
             0xff,
             0xd8,
@@ -564,16 +573,14 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
             y2,
             ..,
         ] => {
-            let scale = match unit {
+            let (numerator, denominator) = match unit {
                 1 => (1, 1),
                 2 => (254, 100),
                 _ => return None,
             };
-            (
-                u32::from(u16::from_be_bytes([*x1, *x2])),
-                u32::from(u16::from_be_bytes([*y1, *y2])),
-                scale,
-            )
+            let x = u64::from(u16::from_be_bytes([*x1, *x2])) * numerator / denominator;
+            let y = u64::from(u16::from_be_bytes([*y1, *y2])) * numerator / denominator;
+            (x > 0 && y > 0).then_some((x as f64, y as f64))
         }
         [137, b'P', b'N', b'G', 13, 10, 26, 10, chunks @ ..] => {
             let mut chunks = chunks;
@@ -600,11 +607,9 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
                 ] = kind
                     && length == 9
                 {
-                    break (
-                        u32::from_be_bytes([*x1, *x2, *x3, *x4]),
-                        u32::from_be_bytes([*y1, *y2, *y3, *y4]),
-                        (254, 10_000),
-                    );
+                    let x = png_dpi_from_ppm(u32::from_be_bytes([*x1, *x2, *x3, *x4]));
+                    let y = png_dpi_from_ppm(u32::from_be_bytes([*y1, *y2, *y3, *y4]));
+                    return (x > 0 && y > 0).then_some((x as f64, y as f64));
                 }
                 if kind.starts_with(b"IDAT") {
                     return None;
@@ -612,13 +617,8 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
                 chunks = chunks.get(length.checked_add(12)?..)?;
             }
         }
-        _ => return None,
-    };
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops the fraction of the dots per inch: 3780 dots per metre give 96, not 96.012.
-    let (numerator, denominator) = scale;
-    let dpi = |dots: u32| u64::from(dots) * numerator / denominator;
-    let (x, y) = (dpi(x), dpi(y));
-    (x > 0 && y > 0).then_some((x as f64, y as f64))
+        _ => None,
+    }
 }
 
 enum FetchOutcome {

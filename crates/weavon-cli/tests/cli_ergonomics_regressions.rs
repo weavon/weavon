@@ -658,13 +658,13 @@ fn preview_serves_local_images_blocks_traversal_and_escapes_and_injects_css() {
         "source-line attributes missing: {ctext}"
     );
 
-    // 4. Shell HTML uses WebSocket with EventSource fallback only (no duplicate subscriptions).
+    // 4. The page asks for patches on the WebSocket and on its EventSource fallback.
     let (sst, _, sbody) = http_get("/");
     assert_eq!(sst, 200);
     let stext = String::from_utf8_lossy(&sbody);
     assert!(
-        stext.contains("const startSse=") && stext.contains("ws.onerror=()=>{if(!opened)"),
-        "preview shell should isolate EventSource as WebSocket fallback: {stext}"
+        stext.contains("/ws?patch") && stext.contains("EventSource('/events?patch')"),
+        "{stext}"
     );
 
     let _ = child.kill();
@@ -823,6 +823,26 @@ fn merge_ergonomics_dry_run_standalone_strict_dotfile_conflict_and_keep_going() 
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn json_output_to_a_closed_or_read_only_stdout_exits_0() {
+    let work = Work::new("json-stdout");
+    work.write("big.md", &"# Heading\n\n".repeat(4000));
+    let (reader, closed) = std::io::pipe().unwrap();
+    drop(reader);
+    let read_only = std::fs::File::open("/dev/null").unwrap();
+    for stdout in [Stdio::from(closed), Stdio::from(read_only)] {
+        let output = Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(["big.md", "-t", "json"])
+            .stdout(stdout)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    }
+}
+
 #[test]
 fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup_git_diff() {
     let work = Work::new("cli-polish");
@@ -923,12 +943,12 @@ fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup
         );
     }
 
-    // 7. Doctor reports 194 highlighting languages (excluding internal helper).
+    // 7. Doctor reports 195 highlighting languages (excluding internal helper).
     let doc = run_in(&work.0, &["doctor"]);
     assert_eq!(doc.code, 0, "{}", doc.stderr);
     assert!(
-        doc.stdout.contains("highlight syntaxes: 194"),
-        "doctor should report 194 languages:\n{}",
+        doc.stdout.contains("highlight syntaxes: 195"),
+        "doctor should report 195 languages:\n{}",
         doc.stdout
     );
 

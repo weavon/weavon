@@ -1,6 +1,6 @@
 //! Automatic identifiers of headings, and the sets that make them unique.
 //!
-//! The rules come from the oracle. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses the Unicode 15.1 tables
+//! The rules come from the oracle. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the Unicode 15.1 tables
 //! of GHC for the character classes, so a character that Unicode 16.0 or
 //! later added is not a letter here.
 //!
@@ -10,13 +10,17 @@
 //! has different rules ([`commonmark_auto_identifier`],
 //! [`CommonmarkIdentifierSet`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use weavon_ast::slicing::EditExt as _;
 
 use weavon_ast::ucd::{self, GeneralCategory};
 use weavon_ast::{Attr, Inline, Text};
 
 use super::emoji::replace_emoji_with_aliases;
+use std::sync::OnceLock;
+
+use super::packed::Reader;
+#[cfg(test)]
 use super::tables::PANDOC_ASCII;
 use super::text::{Purpose, identifier_text, is_html_break};
 use crate::{Extension, Extensions};
@@ -50,7 +54,7 @@ fn class(c: char) -> Option<Class> {
     class_of_category(ucd::general_category_15_1(c))
 }
 
-/// The class of a general category of Unicode 15.1, the version of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// The class of a general category of Unicode 15.1, the version of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 fn class_of_category(category: GeneralCategory) -> Option<Class> {
     if category.is_letter() {
         Some(Class::Letter)
@@ -74,6 +78,7 @@ pub fn is_haskell_space(c: char) -> bool {
 
 /// The `isAlphaNum` function of GHC: Unicode General Categories L* and N*
 /// (excluding `Other_Alphabetic` combining marks such as U+0345).
+#[inline]
 pub fn is_haskell_alphanum(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphanumeric()
@@ -92,8 +97,19 @@ fn is_space(c: char) -> bool {
     }
 }
 
+/// Native citation keys keep the marks attached to letters in the source.
 #[inline]
-fn is_letter(c: char) -> bool {
+pub fn is_citation_alphanum(c: char, native: bool) -> bool {
+    if !native || c.is_ascii() {
+        return is_haskell_alphanum(c);
+    }
+    let category = ucd::general_category(c);
+    category.is_alphanumeric() || category.is_mark()
+}
+
+/// Returns whether GHC classifies the character as a letter (Unicode category L).
+#[inline]
+pub fn is_haskell_alpha(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphabetic()
     } else {
@@ -108,15 +124,46 @@ enum AsciiFold {
     Commonmark,
 }
 
+fn pandoc_ascii() -> &'static [(u16, u8)] {
+    static TABLE: OnceLock<Vec<(u16, u8)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let Some(raw) = crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/pandoc_ascii.lzma")),
+            usize::MAX,
+        ) else {
+            return Vec::new();
+        };
+        let mut reader = Reader(&raw);
+        let Some(count) = reader.count() else {
+            return Vec::new();
+        };
+        let mut cps = Vec::with_capacity(count);
+        let mut prev = 0u32;
+        for _ in 0..count {
+            let Some(delta) = reader.varint() else {
+                return Vec::new();
+            };
+            prev = prev.saturating_add(delta);
+            let Ok(cp) = u16::try_from(prev) else {
+                return Vec::new();
+            };
+            cps.push(cp);
+        }
+        let Some(values) = reader.bytes(count) else {
+            return Vec::new();
+        };
+        cps.into_iter().zip(values.iter().copied()).collect()
+    })
+}
+
 fn ascii_form(mode: AsciiFold, c: char) -> Option<char> {
     if mode == AsciiFold::None || c.is_ascii() {
         return Some(c);
     }
     let cp = u16::try_from(u32::from(c)).ok()?;
-    let index = PANDOC_ASCII
-        .binary_search_by_key(&cp, |&[lo, hi, _]| u16::from_le_bytes([lo, hi]))
-        .ok()?;
-    let byte = PANDOC_ASCII.get(index)?[2];
+    let table = pandoc_ascii();
+    let index = table.binary_search_by_key(&cp, |&(code, _)| code).ok()?;
+    let byte = table.get(index)?.1;
     if mode == AsciiFold::Commonmark && (byte & 0x80) == 0 {
         return None;
     }
@@ -271,7 +318,7 @@ impl PandocSink {
         if let Some(fc) = ascii_form(self.fold, c) {
             if self.seen_letter {
                 self.out.push(fc);
-            } else if is_letter(fc) {
+            } else if is_haskell_alpha(fc) {
                 self.seen_letter = true;
                 self.out.push(fc);
             }
@@ -643,7 +690,7 @@ pub fn commonmark_auto_identifier(inlines: &[Inline], extensions: Extensions) ->
     sink.finish()
 }
 
-fn push_usize(out: &mut String, mut n: usize) {
+pub(super) fn push_usize(out: &mut String, mut n: usize) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     loop {
@@ -674,8 +721,7 @@ fn push_usize(out: &mut String, mut n: usize) {
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct IdentifierSet {
-    used: HashSet<Text>,
-    next_suffix: HashMap<Text, usize>,
+    used: HashMap<Text, usize>,
     #[cfg(test)]
     probes: usize,
 }
@@ -703,10 +749,11 @@ impl IdentifierSet {
     /// assert!(!ids.register("a-1"));
     /// ```
     pub fn register(&mut self, id: &str) -> bool {
-        if self.used.contains(id) {
+        if self.used.contains_key(id) {
             return false;
         }
-        self.used.insert(super::text_from(id))
+        self.used.insert(super::text_from(id), 1);
+        true
     }
 
     /// Returns a unique identifier for `base` and records it.
@@ -722,15 +769,14 @@ impl IdentifierSet {
     /// ```
     pub fn unique(&mut self, base: &str) -> Text {
         let base = if base.is_empty() { "section" } else { base };
-        if !self.used.contains(base) {
+        let Some(next_slot) = self.used.get_mut(base) else {
             let text = super::text_from(base);
-            self.used.insert(text.clone());
+            self.used.insert(text.clone(), 1);
             return text;
-        }
-        let next = match self.next_suffix.get_mut(base) {
-            Some(next) => next,
-            None => self.next_suffix.entry(super::text_from(base)).or_insert(1),
         };
+        let initial_next = *next_slot;
+        *next_slot = initial_next + 1;
+        let mut next = initial_next;
         let mut candidate = String::with_capacity(base.len() + 12);
         candidate.push_str(base);
         candidate.push('-');
@@ -741,11 +787,16 @@ impl IdentifierSet {
                 self.probes += 1;
             }
             candidate.truncate_at(prefix_len);
-            push_usize(&mut candidate, *next);
-            *next += 1;
-            if !self.used.contains(candidate.as_str()) {
+            push_usize(&mut candidate, next);
+            next += 1;
+            if !self.used.contains_key(candidate.as_str()) {
+                if next != initial_next + 1
+                    && let Some(slot) = self.used.get_mut(base)
+                {
+                    *slot = next;
+                }
                 let text = super::text_from(&candidate);
-                self.used.insert(text.clone());
+                self.used.insert(text.clone(), 1);
                 return text;
             }
         }
@@ -768,7 +819,7 @@ impl IdentifierSet {
 /// ```
 /// use weavon_core::shared::CommonmarkIdentifierSet;
 ///
-/// // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f commonmark_x`: `# x`, `# x`, `# y {#x}`, `# z {#x-1}`, `# x`
+/// // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f commonmark_x`: `# x`, `# x`, `# y {#x}`, `# z {#x-1}`, `# x`
 /// // gives `x-1`, `x-2`, `x`, `x-1`, `x-3`.
 /// let mut ids = CommonmarkIdentifierSet::with_explicit(["x", "x-1"]);
 /// assert_eq!(ids.unique("x"), "x-1");
@@ -868,9 +919,15 @@ mod tests {
             PANDOC_ASCII.iter().filter(|e| (e[2] & 0x80) != 0).count(),
             381
         );
+        let unpacked = pandoc_ascii();
+        assert_eq!(unpacked.len(), PANDOC_ASCII.len());
+        for (&(cp, byte), &[lo, hi, expected]) in unpacked.iter().zip(PANDOC_ASCII.iter()) {
+            assert_eq!(cp, u16::from_le_bytes([lo, hi]));
+            assert_eq!(byte, expected);
+        }
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: U+1C89 is new in Unicode 16.0 and goes; U+0131 gives `i`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown`: U+1C89 is new in Unicode 16.0 and goes; U+0131 gives `i`.
     #[test]
     fn classes_follow_unicode_15_1() {
         let plain = Extensions::default();
@@ -919,7 +976,7 @@ mod tests {
         )
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f gfm`: `# :satisfied:` gives `satisfied`, `# :thumbsup: z` gives
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f gfm`: `# :satisfied:` gives `satisfied`, `# :thumbsup: z` gives
     // `thumbsup-z`, and `# 👍 r` gives `1-r`. `-f markdown+emoji` gives `z`.
     #[test]
     fn an_emoji_span_gives_the_alias_of_the_source() {
@@ -946,7 +1003,7 @@ mod tests {
         assert_eq!(commonmark_auto_identifier(&raw, gfm), "1-r");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: "# Use `👍` $👍$ r👍" and "# [x]{.emoji data-emoji=😆} f".
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: "# Use `👍` $👍$ r👍" and "# [x]{.emoji data-emoji=😆} f".
     #[test]
     fn the_pandoc_rules_change_emoji_only_in_str() {
         let gfm = Extensions::from_list(&[Extension::GfmAutoIdentifiers]);
@@ -971,7 +1028,7 @@ mod tests {
         assert_eq!(auto_identifier(&span, gfm), "-f");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: `# x`, `# x`, `# y {#x}` warns `Duplicate identifier 'x'`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown`: `# x`, `# x`, `# y {#x}` warns `Duplicate identifier 'x'`.
     #[test]
     fn register_reports_a_duplicate() {
         let mut ids = IdentifierSet::new();
@@ -992,9 +1049,9 @@ mod tests {
                 "is_space byte {byte:#x}"
             );
             assert_eq!(
-                is_letter(c),
+                is_haskell_alpha(c),
                 from_table == Some(Class::Letter),
-                "is_letter byte {byte:#x}"
+                "is_haskell_alpha byte {byte:#x}"
             );
         }
         for quote in ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'] {

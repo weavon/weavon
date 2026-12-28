@@ -3,7 +3,7 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::scene::{GradientUnits, PathSeg, Transform};
-use crate::{SvgLimits, VectorError};
+use crate::{SvgLimits, VecResult, limit_err};
 
 /// Cubic Bézier approximation constant for a quarter circle: `4/3 * tan(pi/8)`.
 pub(crate) const KAPPA: f64 = 0.552_284_749_830_793_6;
@@ -123,10 +123,10 @@ pub(crate) fn charge_segments(
     total: &mut usize,
     limits: &SvgLimits,
     count: usize,
-) -> Result<(), VectorError> {
+) -> VecResult<()> {
     *total = total.saturating_add(count);
     if *total > limits.max_path_segments {
-        return Err(VectorError::LimitExceeded("max_path_segments"));
+        return Err(limit_err("max_path_segments"));
     }
     Ok(())
 }
@@ -137,7 +137,7 @@ pub(crate) fn parse_path_data(
     d: &str,
     limits: &SvgLimits,
     total_segments: &mut usize,
-) -> Result<Vec<PathSeg>, VectorError> {
+) -> VecResult<Vec<PathSeg>> {
     let mut cur = Cursor::new(d);
     let mut path = PathState {
         segs: Vec::new(),
@@ -204,7 +204,7 @@ struct Arc {
 }
 
 impl PathState<'_> {
-    fn push(&mut self, seg: PathSeg) -> Result<(), VectorError> {
+    fn push(&mut self, seg: PathSeg) -> VecResult<()> {
         charge_segments(self.total, self.limits, 1)?;
         self.segs.push(seg);
         (self.cubic_ctrl, self.quad_ctrl) = (None, None);
@@ -227,7 +227,7 @@ impl PathState<'_> {
         Ok(())
     }
 
-    fn push_arc(&mut self, arc: Arc) -> Result<(), VectorError> {
+    fn push_arc(&mut self, arc: Arc) -> VecResult<()> {
         let end = arc.end;
         arc_to_cubics(self.pos, &arc, &mut |seg| self.push(seg))?;
         self.pos = end;
@@ -313,8 +313,8 @@ impl PathState<'_> {
 fn arc_to_cubics(
     (x1, y1): (f64, f64),
     arc: &Arc,
-    emit: &mut impl FnMut(PathSeg) -> Result<(), VectorError>,
-) -> Result<(), VectorError> {
+    emit: &mut impl FnMut(PathSeg) -> VecResult<()>,
+) -> VecResult<()> {
     let (x2, y2) = arc.end;
     if (x1 - x2).abs() <= 1e-12 && (y1 - y2).abs() <= 1e-12 {
         return Ok(());
@@ -474,7 +474,7 @@ pub(crate) fn parse_points(
     closed: bool,
     limits: &SvgLimits,
     total_segments: &mut usize,
-) -> Result<Vec<PathSeg>, VectorError> {
+) -> VecResult<Vec<PathSeg>> {
     let mut cur = Cursor::new(points);
     let mut segs = Vec::new();
     while let Some((x, y)) = cur.next_pair() {

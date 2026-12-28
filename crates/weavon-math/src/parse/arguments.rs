@@ -22,7 +22,7 @@ pub(super) enum Gap {
 /// before an argument.
 pub(super) const SYMBOL_TOKENS: &str = "!'*+,-./:;<=>?@~";
 
-impl Parser {
+impl Parser<'_> {
     /// One argument of a command: a group, one digit, one character or one
     /// control sequence that takes no argument.
     pub(super) fn argument(&mut self) -> Parsed<Exp> {
@@ -32,9 +32,14 @@ impl Parser {
     pub(super) fn argument_with(&mut self, text_command: bool) -> Parsed<Exp> {
         self.first_argument(Slot::Math)?;
         let start = self.pos;
-        // The oracle reads a line break as an argument and fails after it.
+        // The oracle reads a line break or `\right` as an argument and fails after it.
         if let Some(len) = self.row_end_len() {
             self.pos += len;
+            self.skip_space()?;
+            return self.fail_at_cursor(Expect::Space);
+        }
+        if self.at_word("right") {
+            self.pos += "\\right".len();
             self.skip_space()?;
             return self.fail_at_cursor(Expect::Space);
         }

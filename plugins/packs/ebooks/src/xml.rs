@@ -1,19 +1,14 @@
 use std::borrow::Cow;
 
-use weavon_archive::xml::{self, XmlDoc, XmlElement, XmlError, XmlLimits, XmlOptions};
+use weavon_archive::xml::XmlElement;
+use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::xml;
 use weavon_plugin_sdk::Failure;
 
-use crate::{MAX_DEPTH, MAX_XML_BYTES};
+use crate::MAX_DEPTH;
 
-pub(crate) const SNIFF_BYTES: u64 = 64 << 10;
-
-pub(crate) const LIMITS: XmlLimits = XmlLimits {
-    max_depth: MAX_DEPTH,
-    max_entity_bytes: 1 << 20,
-    max_entities: 1_024,
-    max_attr_bytes: 1 << 20,
-    max_nodes: 1 << 20,
-    max_dom_bytes: 2 * MAX_XML_BYTES as usize,
+pub(crate) use weavon_plugin_kit::xml::{
+    Document, SNIFF_BYTES, all_text, attr, child, children, elements, text,
 };
 
 fn utf16_unit(bytes: &[u8]) -> Option<fn([u8; 2]) -> u16> {
@@ -24,31 +19,15 @@ fn utf16_unit(bytes: &[u8]) -> Option<fn([u8; 2]) -> u16> {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Failure> {
-    let Some(unit) = utf16_unit(bytes) else {
-        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        return std::str::from_utf8(bytes)
-            .map(Cow::Borrowed)
-            .map_err(|_| Failure::Malformed);
-    };
-    let (units, []) = bytes.get(2..).unwrap_or_default().as_chunks() else {
-        return Err(Failure::Malformed);
-    };
-    char::decode_utf16(units.iter().copied().map(unit))
-        .collect::<Result<String, _>>()
-        .map(Cow::Owned)
-        .map_err(|_| Failure::Malformed)
+pub(crate) fn parse(bytes: &[u8]) -> Result<Document, Failure> {
+    xml::parse_with_depth(bytes, false, MAX_DEPTH)
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Result<XmlDoc, Failure> {
-    let text = decode(bytes)?;
-    xml::parse(&text, &LIMITS, XmlOptions::default()).map_err(|error| match error {
-        XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget => Failure::Limit,
-        _ => Failure::Malformed,
-    })
-}
-
-pub(crate) fn has_start_tag(head: &[u8], root: &str) -> bool {
+/// Tells whether the first bytes of a document have the start tag `root`.
+pub(crate) fn has_start_tag(head: &[u8], root: &str) -> Result<bool, Failure> {
+    const UNITS_PER_BYTE: u64 = 180;
+    let head = head.get(..SNIFF_BYTES as usize).unwrap_or(head);
+    check_fuel(head.len() as u64 * UNITS_PER_BYTE)?;
     let text = match utf16_unit(head) {
         Some(unit) => {
             let (units, _) = head.get(2..).unwrap_or_default().as_chunks();
@@ -61,16 +40,13 @@ pub(crate) fn has_start_tag(head: &[u8], root: &str) -> bool {
         }
         None => String::from_utf8_lossy(head),
     };
-    text.match_indices('<').any(|(at, _)| {
+    let has_tag = text.match_indices('<').any(|(at, _)| {
         let name = text.get(at + 1..).unwrap_or_default();
         name.strip_prefix(root).is_some_and(|rest| {
             rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
         })
-    })
-}
-
-pub(crate) fn attr<'e>(element: &'e XmlElement, local: &str) -> Option<&'e str> {
-    element.attr_unqualified(local)
+    });
+    Ok(has_tag)
 }
 
 pub(crate) fn is(element: &XmlElement, namespaces: &[&str], local: &str) -> bool {

@@ -92,6 +92,7 @@ An empty value or a value that is not a valid Ed25519 public key is an error. No
     | `input_size` | `() -> i64` | Gives the size of the input in bytes |
     | `read_at` | `(offset: i64, ptr: i32, len: i32) -> i32` | Copies up to `len` bytes of the input, from `offset`, into linear memory at `ptr`. Gives the count of bytes, or a negative error code |
     | `write` | `(ptr: i32, len: i32) -> i32` | Adds `len` bytes from linear memory to the output. Gives 0, or a negative error code |
+    | `remaining_fuel` | `() -> i64` | Gives the fuel that the run can still use, at most `i64::MAX`. A version of Weavon without this function refuses a module that imports it |
 
 15. The module exports `memory` and `weavon_plugin_run() -> i32`. Weavon calls `weavon_plugin_run` once. The result 0 is success.
 16. The plugin reads the input in pieces and writes the output while it runs. So its memory does not depend on the size of the input.

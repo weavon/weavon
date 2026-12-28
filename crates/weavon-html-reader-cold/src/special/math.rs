@@ -43,19 +43,35 @@ pub(super) const MATH_ENVIRONMENTS: &[&str] = &[
     "subequations",
 ];
 
-/// Removes the white space at both ends of math content. A space that a
-/// backslash escapes stays.
+/// Trims outer ASCII spaces, tabs and newlines from math content, keeping a
+/// single outer newline when one was present and padding a trailing backslash
+/// with one space when no trailing newline was present.
 fn trim_math(body: &str) -> Text {
-    let body = body.trim_start();
-    let mut end = body.len();
-    while let Some(c) = body.at(..end).chars().next_back() {
-        let before = body.at(..end - c.len_utf8()).chars().next_back();
-        if !c.is_whitespace() || before == Some('\\') {
-            break;
-        }
-        end -= c.len_utf8();
+    let is_trim = |c: char| matches!(c, ' ' | '\t' | '\n');
+    let trimmed_start = body.trim_start_matches(is_trim);
+    let lead_nl = body.at(..body.len() - trimmed_start.len()).contains('\n');
+    if trimmed_start.is_empty() {
+        return text_from(if lead_nl { "\n" } else { "" });
     }
-    text_from(body.at(..end))
+    let middle = trimmed_start.trim_end_matches(is_trim);
+    let trail_nl = trimmed_start.at(middle.len()..).contains('\n');
+    let pad_backslash = !trail_nl && middle.ends_with('\\');
+    if !lead_nl && !trail_nl && !pad_backslash {
+        return text_from(middle);
+    }
+    let mut out = String::with_capacity(
+        middle.len() + usize::from(lead_nl) + usize::from(trail_nl || pad_backslash),
+    );
+    if lead_nl {
+        out.push('\n');
+    }
+    out.push_str(middle);
+    if trail_nl {
+        out.push('\n');
+    } else if pad_backslash {
+        out.push(' ');
+    }
+    out.into()
 }
 
 impl Special {
@@ -70,7 +86,7 @@ impl Special {
             return None;
         }
         let (body, next) = self.math_content(chars, index + 1, &['$'], 0)?;
-        Some((Inline::Math(MathType::InlineMath, body), next))
+        Some((Inline::Math(MathType::InlineMath, trim_math(&body)), next))
     }
 
     /// `\(x\)` and `\[x\]`, with `slashes` backslashes before each bracket.

@@ -230,6 +230,42 @@ fn docbook_comment_with_dbfo_marker_preserves_table_widths() {
 }
 
 #[test]
+fn native_jats_keeps_references_from_separate_lists() {
+    let source = r#"<article><back>
+<ref-list><title>References</title><ref id="survey"><element-citation publication-type="journal">
+<article-title>Shoreline survey results</article-title></element-citation></ref></ref-list>
+<ref-list><title>Further reading</title><ref id="handbook"><element-citation publication-type="book">
+<source>Estuary field handbook</source></element-citation></ref></ref-list>
+</back></article>"#;
+    let Reader::Text(reader) = crate::reader("jats").unwrap() else {
+        unreachable!();
+    };
+    let parsed = reader
+        .read(
+            &Sources::from_text(source),
+            &ReaderOptions::default(),
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap();
+    let Some(MetaValue::MetaList(references)) = parsed.meta.get("references") else {
+        panic!("expected references");
+    };
+    let ids = references
+        .iter()
+        .map(|reference| {
+            let MetaValue::MetaMap(fields) = reference else {
+                panic!("expected reference metadata");
+            };
+            let Some(MetaValue::MetaString(id)) = fields.get("id") else {
+                panic!("expected reference ID");
+            };
+            id.as_str()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["survey", "handbook"]);
+}
+
+#[test]
 fn jats_reference_id_removes_one_prefix() {
     let parsed = read(
         "jats",
@@ -362,16 +398,16 @@ fn jats_article_meta_root_reads_permissions() {
         parsed.meta.get("copyright"),
         Some(&map(&[
             ("holder", "A"),
-            ("year", "2025"),
-            ("statement", "© A")
+            ("statement", "© A"),
+            ("year", "2025")
         ]))
     );
     assert_eq!(
         parsed.meta.get("license"),
         Some(&map(&[
-            ("type", "open"),
             ("link", "https://example.org/license"),
-            ("text", "Free to share.")
+            ("text", "Free to share."),
+            ("type", "open")
         ]))
     );
 }
@@ -765,6 +801,6 @@ fn jats_native_keeps_linked_supplements() {
     assert!(matches!(&native.blocks[4], Block::Div(block)
         if matches!(&block.1[0], Block::Para(inlines)
             if matches!(inlines.as_slice(), [Inline::Link(link)] if link.2.url == "protocol.pdf"))));
-    let compat = parse(weavon_core::CompatMode::Pandoc3_14);
+    let compat = parse(weavon_core::CompatMode::Pandoc);
     assert!(matches!(&compat.blocks[2], Block::Div(caption) if caption.0.id.is_empty()));
 }

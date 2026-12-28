@@ -1,14 +1,14 @@
 //! Office Math Markup Language output for the DOCX writer.
 
 use crate::{
-    render::{Unsupported, accent_char, column_alignment, has_limits},
+    render::{Unsupported, accent_char, column_alignment, compose_style, has_limits},
     tree::{Aligns, Alphabet, Class, Exp, Row},
 };
 use weavon_ast::slicing::SliceExt as _;
 
 pub(crate) fn render(items: &[Exp], display: bool) -> Result<String, Unsupported> {
     let mut writer = Omml {
-        output: String::new(),
+        output: String::with_capacity(1024),
         display,
         style: None,
     };
@@ -50,19 +50,21 @@ impl Omml {
     }
 
     fn escaped(&mut self, text: &str) {
-        for c in text.chars() {
-            self.output.push_str(match c {
-                '&' => "&amp;",
-                '<' => "&lt;",
-                '>' => "&gt;",
-                '"' => "&quot;",
-                '\'' => "&#39;",
-                _ => {
-                    self.output.push(c);
-                    continue;
-                }
-            });
+        let mut start = 0;
+        for (end, byte) in text.bytes().enumerate() {
+            let escape = match byte {
+                b'&' => "&amp;",
+                b'<' => "&lt;",
+                b'>' => "&gt;",
+                b'"' => "&quot;",
+                b'\'' => "&#39;",
+                _ => continue,
+            };
+            self.output.push_str(text.at(start..end));
+            self.output.push_str(escape);
+            start = end + 1;
         }
+        self.output.push_str(text.at(start..));
     }
 
     fn container(&mut self, name: &str, items: &[Exp]) {
@@ -123,6 +125,13 @@ impl Omml {
     }
 
     fn expression(&mut self, exp: &Exp) {
+        if let Some((operator, sub, sup, stacked)) = nary(exp) {
+            self.open_nary(operator, sub, sup, stacked);
+            self.unstyled_run("\u{200b}");
+            self.close("e");
+            self.close("nary");
+            return;
+        }
         match exp {
             Exp::Num(text) => self.run(text, self.style.map(|style| style.other), false, false),
             Exp::Sym(class, text) => self.symbol(*class, text),
@@ -134,28 +143,14 @@ impl Omml {
                 sup,
                 limits,
             } => {
-                if let Some((operator, sub, sup, stacked)) = nary(exp) {
-                    self.open_nary(operator, sub, sup, stacked);
-                    self.unstyled_run("\u{200b}");
-                    self.close("e");
-                    self.close("nary");
-                } else {
-                    let stacked = limits.unwrap_or_else(|| {
-                        matches!(base.as_ref(), Exp::Accent { mark, .. } if matches!(mark.mathml, "⏞" | "⏟"))
-                            || (self.display && has_limits(base))
-                    });
-                    self.scripts(base, sub.as_deref(), sup.as_deref(), stacked);
-                }
+                let stacked = limits.unwrap_or_else(|| {
+                    matches!(base.as_ref(), Exp::Accent { mark, .. } if matches!(mark.mathml, "⏞" | "⏟"))
+                        || (self.display && has_limits(base))
+                });
+                self.scripts(base, sub.as_deref(), sup.as_deref(), stacked);
             }
             Exp::Stack { base, under, over } => {
-                if let Some((operator, sub, sup, stacked)) = nary(exp) {
-                    self.open_nary(operator, sub, sup, stacked);
-                    self.unstyled_run("\u{200b}");
-                    self.close("e");
-                    self.close("nary");
-                } else {
-                    self.scripts(base, under.as_deref(), over.as_deref(), true);
-                }
+                self.scripts(base, under.as_deref(), over.as_deref(), true);
             }
             Exp::Frac { num, den, line } => {
                 self.fraction(num, den, if *line { "bar" } else { "noBar" })
@@ -186,7 +181,7 @@ impl Omml {
             Exp::Fenced { open, body, close } => {
                 self.delimiter(open.as_deref(), body, close.as_deref())
             }
-            Exp::Middle(text) => self.symbol(Class::Ord, text),
+            Exp::Middle(text) => self.unstyled_run(text),
             Exp::Accent { body, mark } => self.accent(body, mark.mathml),
             Exp::Space(space) => {
                 let text = weavon_ast::match_name! { space.width.as_str(),
@@ -205,7 +200,10 @@ impl Omml {
                 self.run(text, style.map(|style| style.other), style.is_none(), false)
             }
             Exp::Styled(style, items) => {
-                let previous = self.style.replace(style);
+                let effective = self
+                    .style
+                    .map_or(*style, |outer| compose_style(outer, style));
+                let previous = self.style.replace(effective);
                 if items.is_empty() {
                     self.unstyled_run("\u{200b}");
                 } else {
@@ -236,7 +234,7 @@ impl Omml {
             if normal_text {
                 self.empty("nor");
             }
-            if function {
+            if function && style.is_none() {
                 self.property("sty", "p");
             }
             if let Some(style) = style {
@@ -247,6 +245,8 @@ impl Omml {
                     "bold-script" => (Some("script"), "b"),
                     "bold-fraktur" => (Some("fraktur"), "b"),
                     "sans-serif-italic" => (Some("sans-serif"), "i"),
+                    "bold-sans-serif" => (Some("sans-serif"), "b"),
+                    "sans-serif-bold-italic" => (Some("sans-serif"), "bi"),
                     "normal" => (None, "p"),
                     alphabet => (Some(alphabet), "p"),
                 };
@@ -349,6 +349,8 @@ impl Omml {
     }
 
     fn open_nary(&mut self, operator: &str, sub: Option<&Exp>, sup: Option<&Exp>, stacked: bool) {
+        let sub = sub.filter(|exp| !exp.is_empty_base());
+        let sup = sup.filter(|exp| !exp.is_empty_base());
         self.open("nary");
         self.open("naryPr");
         self.property("chr", operator);
@@ -356,8 +358,16 @@ impl Omml {
         self.property("subHide", if sub.is_some() { "off" } else { "on" });
         self.property("supHide", if sup.is_some() { "off" } else { "on" });
         self.close("naryPr");
-        self.argument("sub", sub);
-        self.argument("sup", sup);
+        if let Some(sub) = sub {
+            self.argument("sub", Some(sub));
+        } else {
+            self.empty("sub");
+        }
+        if let Some(sup) = sup {
+            self.argument("sup", Some(sup));
+        } else {
+            self.empty("sup");
+        }
         self.open("e");
     }
 
@@ -370,23 +380,15 @@ impl Omml {
                 self.close("barPr");
                 "bar"
             },
-            "⏞" | "⎴" | "⏜" => {
+            "⏞" | "⎴" | "⏜" | "⏟" | "⎵" | "⏝" => {
+                let under = weavon_ast::is_name!(mark, "⏟" | "⎵" | "⏝");
                 self.open("groupChr");
                 self.open("groupChrPr");
                 self.property("chr", mark);
-                self.property("pos", "top");
-                self.property("vertJc", "bot");
+                self.property("pos", if under { "bot" } else { "top" });
+                self.property("vertJc", if under { "top" } else { "bot" });
                 self.close("groupChrPr");
                 "groupChr"
-            },
-            "⏟" | "⎵" | "⏝" => {
-                self.open("limLow");
-                self.argument("e", Some(body));
-                self.open("lim");
-                self.symbol(Class::Ord, mark);
-                self.close("lim");
-                self.close("limLow");
-                return;
             },
             _ => {
                 self.open("acc");
@@ -411,17 +413,23 @@ impl Omml {
     }
 
     fn delimiter(&mut self, open: Option<&str>, body: &[Exp], close: Option<&str>) {
-        let middle = body.iter().find_map(|item| match item {
+        let mut middles = body.iter().filter_map(|item| match item {
             Exp::Middle(text) => Some(text.as_str()),
             _ => None,
         });
+        let first = middles.next();
+        let uniform = first.filter(|&first| middles.all(|other| other == first));
         self.open_delimiter(
             open.unwrap_or_default(),
-            middle.unwrap_or_default(),
+            uniform.unwrap_or_default(),
             close.unwrap_or_default(),
         );
-        for part in body.split(|item| matches!(item, Exp::Middle(_))) {
-            self.container("e", part);
+        if uniform.is_some() {
+            for part in body.split(|item| matches!(item, Exp::Middle(_))) {
+                self.container("e", part);
+            }
+        } else {
+            self.container("e", body);
         }
         self.close("d");
     }

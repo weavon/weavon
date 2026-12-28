@@ -51,7 +51,8 @@ pub(super) fn read(
         blocks.extend(parser.blocks(&mut lines)?);
     }
     Ok(Pandoc {
-        meta: parser.meta,
+        // Pandoc puts the last directive first.
+        meta: Meta(parser.meta.0.into_iter().rev().collect()),
         blocks,
     })
 }
@@ -344,10 +345,12 @@ impl Parser {
             .and_then(|s| s.split_once(char::is_whitespace))
             && matches!(key, "title" | "date")
         {
-            if self.meta.get(key).is_none() {
-                let items = self.inlines(value, depth, false)?;
-                self.meta.insert(key, MetaValue::MetaInlines(items));
-            }
+            // The first value of a key wins, and its last line gives the place.
+            let value = match self.meta.0.remove(key) {
+                Some(value) => value,
+                None => MetaValue::MetaInlines(self.inlines(value, depth, false)?),
+            };
+            self.meta.insert(key, value);
             return Ok(true);
         }
         Ok(line == "%nohtml" || line.starts_with("%template "))
@@ -464,23 +467,6 @@ impl Parser {
                     )
                     .map(Some);
             }
-        }
-        if line.starts_with("::") && line.ends_with("::") && line.len() > 4 {
-            *at += 1;
-            let mut items = vec![Inline::Str(weavon_core::shared::text_owned(
-                weavon_data::concat3(" NOT SUPPORTED: :: (centered) BEGIN: ", line, " :END "),
-            ))];
-            let next_line = source.line(*at);
-            let next = if next_line.trim().is_empty() || self.block_start(next_line) {
-                Vec::new()
-            } else {
-                self.paragraph(source, at, depth)?
-            };
-            if !next.is_empty() {
-                items.push(Inline::Space);
-                items.extend(next);
-            }
-            return Ok(Some(Block::Para(items)));
         }
         Ok(None)
     }
@@ -771,11 +757,14 @@ fn indent(line: &str) -> usize {
 }
 
 fn join_lines(lines: &[&str]) -> String {
-    lines
-        .iter()
-        .map(|line| line.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.trim());
+    }
+    out
 }
 
 fn tiki_table_start(line: &str) -> Option<&str> {

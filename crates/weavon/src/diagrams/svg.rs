@@ -4,29 +4,31 @@
 //! holds each shape. The numbers have at most one decimal place, so the
 //! output bytes are the same on each platform.
 
+mod area;
 mod text;
 
 use crate::util::{cat3, push_parts, push_u64};
 use weavon_ast::slicing::SliceExt as _;
 
-use text::BOLD_WIDTH_SCALE;
-pub(crate) use text::{bold_text_width, label_lines, label_size, text_width};
+pub(crate) use text::{
+    BOLD_WIDTH_SCALE, bold_text_width, label_lines, label_size, mono_text_width, text_width,
+};
 
 use super::theme::Theme;
+use area::Area;
+pub(crate) use area::MAX_CANVAS;
 
 /// The font size of the text, in pixels.
 pub(crate) const FONT_SIZE: f64 = 14.0;
 /// The height of one line of text, in pixels.
 pub(crate) const LINE_HEIGHT: f64 = 18.0;
-/// The space around the drawing, in pixels.
-const MARGIN: f64 = 16.0;
-/// The largest width and height of a drawing, in pixels.
-const MAX_CANVAS: f64 = 16_384.0;
 /// The font size of a diagram title, in pixels.
 const TITLE_FONT: f64 = 16.0;
 /// The distance from the top of the content to the middle of a diagram
 /// title, in pixels.
-const TITLE_GAP: f64 = 12.0;
+const TITLE_GAP: f64 = 18.0;
+/// The size of a round corner of a line, in pixels.
+const CORNER: f64 = 10.0;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint<'a> {
@@ -57,7 +59,10 @@ pub(crate) struct TextPaint<'a> {
     pub(crate) font_size: Option<f64>,
     pub(crate) bold: bool,
     pub(crate) italic: bool,
+    pub(crate) mono: bool,
     pub(crate) opacity: Option<&'a str>,
+    /// An angle in degrees, clockwise, and the center of the turn.
+    pub(crate) turn: Option<(f64, (f64, f64))>,
 }
 
 /// Appends XML-escaped text (including braces for MDX safety) without `core::fmt`.
@@ -238,8 +243,7 @@ impl Marker {
 /// An SVG drawing in progress.
 pub(crate) struct Svg {
     body: String,
-    min: (f64, f64),
-    max: (f64, f64),
+    area: Area,
     markers: [bool; Marker::COUNT],
     /// The identifier prefix of the drawing.
     ids: String,
@@ -253,8 +257,7 @@ impl Svg {
     pub(crate) fn new(ids: &str, theme: Theme) -> Svg {
         Svg {
             body: String::new(),
-            min: (f64::INFINITY, f64::INFINITY),
-            max: (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            area: Area::Empty,
             markers: [false; Marker::COUNT],
             ids: ids.to_owned(),
             theme,
@@ -270,14 +273,18 @@ impl Svg {
         cat3("rd-", &self.ids, &cat3("-", marker.name(), ""))
     }
 
-    fn include(&mut self, x: f64, y: f64) {
-        self.min = (self.min.0.min(x), self.min.1.min(y));
-        self.max = (self.max.0.max(x), self.max.1.max(y));
+    pub(crate) fn include_box(&mut self, x: f64, y: f64, width: f64, height: f64) {
+        self.area.include(x, y);
+        self.area.include(x + width, y + height);
     }
 
-    fn include_box(&mut self, x: f64, y: f64, width: f64, height: f64) {
-        self.include(x, y);
-        self.include(x + width, y + height);
+    pub(crate) fn require_in_range(&mut self, number: f64) {
+        self.area.require_in_range(number);
+    }
+
+    /// Adds free space to the left, the top, the right and the bottom.
+    pub(crate) fn pad(&mut self, sides: [f64; 4]) {
+        self.area.pad(sides);
     }
 
     /// Adds a rectangle. `dashed` gives a dashed border.
@@ -424,7 +431,7 @@ impl Svg {
     #[inline(never)]
     pub(crate) fn polygon_painted(&mut self, points: &[(f64, f64)], fill: &str, paint: Paint<'_>) {
         for &(x, y) in points {
-            self.include(x, y);
+            self.area.include(x, y);
         }
         self.body.push_str("<polygon points=\"");
         push_point_list(&mut self.body, points);
@@ -471,43 +478,60 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
+        self.bent_line(points, 0.0, paint, stroke, (start, end));
+    }
+
+    /// Adds an open polyline with a round corner at each bend.
+    pub(crate) fn polyline_rounded(
+        &mut self,
+        points: &[(f64, f64)],
+        paint: Paint<'_>,
+        stroke: Stroke,
+        start: Option<Marker>,
+        end: Option<Marker>,
+    ) {
+        self.bent_line(points, CORNER, paint, stroke, (start, end));
+    }
+
+    fn bent_line(
+        &mut self,
+        points: &[(f64, f64)],
+        corner: f64,
+        paint: Paint<'_>,
+        stroke: Stroke,
+        ends: (Option<Marker>, Option<Marker>),
+    ) {
         if points.len() < 2 {
             return;
         }
         for &(x, y) in points {
-            self.include(x, y);
+            self.area.include(x, y);
         }
-        self.body.push_str("<path d=\"");
-        for (index, &(x, y)) in points.iter().enumerate() {
-            if index > 0 {
-                self.body.push(' ');
-            }
-            self.body.push(if index == 0 { 'M' } else { 'L' });
-            push_num(&mut self.body, x);
-            self.body.push(' ');
-            push_num(&mut self.body, y);
-        }
-        self.body.push_str("\" fill=\"none\"");
+        let mut data = String::new();
+        push_polyline(&mut data, points, corner);
+        self.open_path(&data, paint, stroke, ends);
+    }
+
+    /// Adds an open path with optional markers at the start and the end.
+    /// The caller adds the box of the path.
+    fn open_path(
+        &mut self,
+        data: &str,
+        paint: Paint<'_>,
+        stroke: Stroke,
+        (start, end): (Option<Marker>, Option<Marker>),
+    ) {
+        push_parts(&mut self.body, &["<path d=\"", data, "\" fill=\"none\""]);
         paint.push(&mut self.body, self.theme.ink);
-        match stroke {
-            Stroke::Solid => {
-                if paint.stroke_width.is_none() {
-                    self.body.push_str(" stroke-width=\"1.5\"");
-                }
-            }
-            Stroke::Dashed => {
-                if paint.stroke_width.is_none() {
-                    self.body.push_str(" stroke-width=\"1.5\"");
-                }
-                if paint.dasharray.is_none() {
-                    self.body.push_str(" stroke-dasharray=\"5 4\"");
-                }
-            }
-            Stroke::Thick => {
-                if paint.stroke_width.is_none() {
-                    self.body.push_str(" stroke-width=\"3\"");
-                }
-            }
+        if paint.stroke_width.is_none() {
+            self.body.push_str(if stroke == Stroke::Thick {
+                " stroke-width=\"3\""
+            } else {
+                " stroke-width=\"1.5\""
+            });
+        }
+        if stroke == Stroke::Dashed && paint.dasharray.is_none() {
+            self.body.push_str(" stroke-dasharray=\"5 4\"");
         }
         for (marker, attribute) in [(start, "marker-start"), (end, "marker-end")] {
             if let Some(marker) = marker {
@@ -533,8 +557,8 @@ impl Svg {
         stroke: &str,
         dashed: bool,
     ) {
-        self.include(from.0, from.1);
-        self.include(to.0, to.1);
+        self.area.include(from.0, from.1);
+        self.area.include(to.0, to.1);
         self.body.push_str("<line");
         push_attr_num(&mut self.body, "x1", from.0);
         push_attr_num(&mut self.body, "y1", from.1);
@@ -570,7 +594,14 @@ impl Svg {
         anchor: Anchor,
         paint: TextPaint<'_>,
     ) {
-        let scale = self.start_text(x, y, label_size(lines), anchor, paint);
+        let mut size = label_size(lines);
+        if paint.mono {
+            size.0 = lines
+                .iter()
+                .map(|line| mono_text_width(line))
+                .fold(0.0, f64::max);
+        }
+        let scale = self.start_text(x, y, size, anchor, paint);
         if lines.len() <= 1 {
             push_esc(&mut self.body, lines.first().map_or("", String::as_str));
         } else {
@@ -614,7 +645,7 @@ impl Svg {
                 fill: Some(fill),
                 bold,
                 italic,
-                opacity: None,
+                ..TextPaint::default()
             },
         );
         push_esc(&mut self.body, text);
@@ -638,12 +669,19 @@ impl Svg {
             Anchor::Middle => x - width / 2.0,
             Anchor::End => x - width,
         };
-        self.include_box(left, y - height / 2.0, width, height);
-        let first = if size.1 == LINE_HEIGHT {
-            y
-        } else {
-            y - height / 2.0 + LINE_HEIGHT * scale / 2.0
-        };
+        let top = y - height / 2.0;
+        match paint.turn {
+            None => self.include_box(left, top, width, height),
+            Some((angle, (cx, cy))) => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                for (x, y) in [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)] {
+                    let (dx, dy) = (left + x - cx, top + y - cy);
+                    self.area
+                        .include(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+                }
+            }
+        }
+        let first = y - (height - LINE_HEIGHT * scale) / 2.0;
         let anchor = match anchor {
             Anchor::Start => "start",
             Anchor::Middle => "middle",
@@ -666,8 +704,20 @@ impl Svg {
         if paint.italic {
             self.body.push_str(" font-style=\"italic\"");
         }
+        if paint.mono {
+            self.body.push_str(" font-family=\"monospace\"");
+        }
         if let Some(opacity) = paint.opacity {
             push_attr_str(&mut self.body, "opacity", opacity);
+        }
+        if let Some((angle, (x, y))) = paint.turn {
+            self.body.push_str(" transform=\"rotate(");
+            push_num(&mut self.body, angle);
+            for value in [x, y] {
+                self.body.push(' ');
+                push_num(&mut self.body, value);
+            }
+            self.body.push_str(")\"");
         }
         self.body.push('>');
         scale
@@ -676,18 +726,14 @@ impl Svg {
     /// Adds the shapes of another drawing after the shapes of this one.
     pub(crate) fn append(&mut self, other: Svg) {
         self.body.push_str(&other.body);
-        if other.min.0.is_finite() {
-            self.include(other.min.0, other.min.1);
-            self.include(other.max.0, other.max.1);
-        }
+        self.area.include_area(other.area);
         for (used, other) in self.markers.iter_mut().zip(other.markers) {
             *used |= other;
         }
     }
 
-    /// Returns the SVG document, with `title` drawn above the content when
-    /// it is given. `title` is also the accessible name; `label` is used
-    /// when there is no title.
+    /// Ends the drawing with a title above it, when there is one. The title
+    /// is also the accessible name.
     pub(crate) fn finish_titled(
         mut self,
         label: &str,
@@ -697,42 +743,33 @@ impl Svg {
             return self.finish(label);
         };
         let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        let (min, max) = if self.min.0.is_finite() {
-            (self.min, self.max)
-        } else {
-            ((0.0, 0.0), (0.0, 0.0))
-        };
+        self.title(&title);
+        self.finish(&title)
+    }
+
+    /// Draws a title above the drawing.
+    pub(crate) fn title(&mut self, title: &str) {
+        let (x, y) = self.area.top_middle();
         let ink = self.theme.ink;
         self.text_styled(
-            (min.0 + max.0) / 2.0,
-            min.1 - TITLE_GAP,
-            &title,
+            x,
+            y - TITLE_GAP,
+            title,
             Anchor::Middle,
             TITLE_FONT,
             ink,
             true,
             false,
         );
-        self.finish(&title)
     }
 
     /// Returns the SVG document. `label` is the accessible name.
     ///
     /// A drawing that is wider or higher than 16,384 pixels gives an error,
-    /// because a browser can run out of memory when it draws it.
+    /// because a browser can run out of memory when it draws it. A shape that
+    /// is too far from the origin also gives an error.
     pub(crate) fn finish(self, label: &str) -> crate::StrResult<String> {
-        let (min, max) = if self.min.0.is_finite() {
-            (self.min, self.max)
-        } else {
-            ((0.0, 0.0), (0.0, 0.0))
-        };
-        let x = (min.0 - MARGIN).floor();
-        let y = (min.1 - MARGIN).floor();
-        let width = (max.0 + MARGIN).ceil() - x;
-        let height = (max.1 + MARGIN).ceil() - y;
-        if !(width <= MAX_CANVAS && height <= MAX_CANVAS) {
-            return Err("the drawing is larger than 16384 pixels (the size limit)".into());
-        }
+        let [x, y, width, height] = self.area.view_box()?;
         let mut out = String::with_capacity(self.body.len() + 1024);
         push_svg_header(&mut out, x, y, width, height, label, Some(self.theme.ink));
         if self.markers.iter().any(|used| *used) {
@@ -889,6 +926,45 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
     out
 }
 
+/// Appends a path command with its points, for example `M1 2` or `Q1 2 3 4`.
+pub(crate) fn push_command(out: &mut String, command: char, points: &[(f64, f64)]) {
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out.push(command);
+    for (index, &(x, y)) in points.iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        push_num(out, x);
+        out.push(' ');
+        push_num(out, y);
+    }
+}
+
+/// Appends a polyline whose bends are curves of the size `corner`.
+pub(crate) fn push_polyline(out: &mut String, points: &[(f64, f64)], corner: f64) {
+    for (index, &point) in points.iter().enumerate() {
+        let neighbours = index
+            .checked_sub(1)
+            .map(|i| points[i])
+            .zip(points.get(index + 1));
+        match neighbours.filter(|_| corner > 0.0) {
+            Some((before, &after)) => {
+                let toward = |other: (f64, f64)| {
+                    let (dx, dy) = (other.0 - point.0, other.1 - point.1);
+                    let length = dx.hypot(dy).max(1e-9);
+                    let part = (corner / length).min(0.5);
+                    (point.0 + dx * part, point.1 + dy * part)
+                };
+                push_command(out, 'L', &[toward(before)]);
+                push_command(out, 'Q', &[point, toward(after)]);
+            }
+            None => push_command(out, if index == 0 { 'M' } else { 'L' }, &[point]),
+        }
+    }
+}
+
 fn push_point_list(out: &mut String, points: &[(f64, f64)]) {
     for (i, &(x, y)) in points.iter().enumerate() {
         if i > 0 {
@@ -897,17 +973,5 @@ fn push_point_list(out: &mut String, points: &[(f64, f64)]) {
         push_num(out, x);
         out.push(',');
         push_num(out, y);
-    }
-}
-
-#[cfg(test)]
-mod width_tests {
-    use super::*;
-
-    #[test]
-    fn text_width_uses_the_measured_table() {
-        assert_eq!(text_width(""), 0.0);
-        assert!(text_width("中") > text_width("a"));
-        assert_eq!(text_width("a\u{0301}"), text_width("a"));
     }
 }

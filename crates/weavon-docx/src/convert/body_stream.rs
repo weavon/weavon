@@ -20,7 +20,7 @@ impl BodySink for BodyStream<'_, '_, '_> {
     fn root(&mut self, root: ElemRef<'_>, arena: &Arena) -> Result<SymId> {
         let main_ns = DocxNs::from_arena(arena);
         if main_ns.w_uri == 0 || !main_ns.is_w(root, "document") || root.prefix() != Some("w") {
-            return Err(Error::Some(DOC_ERROR.into_text()).into());
+            return Err(Error::Some(doc_error().into_text()).into());
         }
         self.ns = main_ns;
         Ok(main_ns.w_uri)
@@ -87,6 +87,7 @@ impl BodySink for BodyStream<'_, '_, '_> {
             ns,
             self.rels_part,
             PartRels::Loaded(self.doc_rels),
+            false,
             raw_items,
         );
         self.conv.depth = 0;
@@ -106,7 +107,8 @@ impl BodySink for BodyStream<'_, '_, '_> {
         }
         if let Some(scene) = self.scene.as_mut() {
             let added = raw_items.get(start..).unwrap_or_default();
-            scene.body_child(ns, child, added, self.doc_rels, self.rels_part);
+            let images = std::mem::take(&mut self.conv.body_images);
+            scene.body_child(ns, child, added, images, self.doc_rels, self.rels_part);
         }
         res
     }

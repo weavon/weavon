@@ -1,12 +1,12 @@
 # Working on Weavon
 
-Weavon is an independent Rust document converter licensed under `MIT OR Apache-2.0`. It is a drop-in replacement for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with a native mode that adds features. This file tells an AI coding tool or a new contributor how to set up, where things are, which rules apply, and how to prove a change.
+Weavon is an independent Rust document converter licensed under `MIT OR Apache-2.0`. It is a drop-in replacement for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with a native mode that adds features. This file tells an AI coding tool or a new contributor how to set up, where things are, which rules apply, and how to prove a change.
 
 Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) has the full merge gate, and [`docs/README.md`](docs/README.md) is the index of all documents and tools.
 
 ## Setup
 
-- **Toolchain.** `rust-toolchain.toml` pins Rust <!-- fact:rust_toolchain -->1.99.1<!-- /fact --> with `rustfmt`, `clippy`, and `llvm-tools` (the minimum supported Rust version is <!-- fact:msrv -->1.88<!-- /fact -->, checked by the CI job `msrv`). Source builds also need a C compiler. On Unix the harness starts each program through `perl` from the `PATH` that `WEAVON_HARNESS_PATH` sets. By default that `PATH` is the standard `PATH` of the system (`getconf PATH`), or the `PATH` of the harness when the standard `PATH` has no `perl`. Repository scripts and checks require Python 3.11 or later.
+- **Toolchain.** `rust-toolchain.toml` pins Rust <!-- fact:rust_toolchain -->1.99.1<!-- /fact --> with `rustfmt`, `clippy`, `llvm-tools`, and `rust-src` (the minimum supported Rust version is <!-- fact:msrv -->1.88<!-- /fact -->, checked by the CI job `msrv`). Source builds also need a C compiler. On Unix the harness starts each program through `perl` from the `PATH` that `WEAVON_HARNESS_PATH` sets. By default that `PATH` is the standard `PATH` of the system (`getconf PATH`), or the `PATH` of the harness when the standard `PATH` has no `perl`. Repository scripts and checks require Python 3.11 or later.
 - **First build.** Run `./init.sh --quick`. It installs the `commit-msg` hook when Git `core.hooksPath` is unset, and builds the workspace. When `core.hooksPath` is set, copy `scripts/hooks/commit-msg` into that directory and make it executable. `./init.sh` without an option also runs the tests and the conformance baseline.
 - **Machine settings.** `init.sh` reads the file that `WEAVON_ENV_FILE` names, or `.local/env.sh` when it exists. Put settings such as `CARGO_HOME` there. Git ignores `.local/`.
 - **Limited memory.** A full build and test run needs much memory. On a machine with 16 GB, set `CARGO_BUILD_JOBS=2` and `RUST_TEST_THREADS=3`. On macOS, run a heavy or hostile input through `tools/measure/bin/limit-run MAX_MB SECONDS COMMAND`.
@@ -15,11 +15,11 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 | Path | Content |
 | --- | --- |
-| `crates/` | The <!-- fact:crates -->68<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
+| `crates/` | The <!-- fact:crates -->73<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
 | `crates/CRATE/tools/` | Generators and checks that belong to one crate |
 | `crates/CRATE/fuzz/` | Fuzz targets of one crate. They are not workspace members. |
 | `conformance/` | Differential test cases (`cases/`), stored oracle results (`expected/`), and input files (`fixtures/`). See [`conformance/README.md`](conformance/README.md). |
-| `spec/` | `baseline.json` (each conformance unit that must pass), `capabilities.json`, the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> feature inventory in `inventory/`, the size limits of the release binaries in `size-budgets.json`, and harness settings |
+| `spec/` | `baseline.json` (each conformance unit that must pass), `capabilities.json`, the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> feature inventory in `inventory/`, the size limits of the release binaries in `size-budgets.json`, and harness settings |
 | `scripts/` | `gate.sh` (the workspace gate that CI runs), `fuzz.sh`, and the `commit-msg` hook |
 | `tools/` | Measurement, verification, and site tools for the whole workspace |
 | `bindings/` | The Python package and the Node.js package |
@@ -28,6 +28,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `plugins/vim-weavon/` | The Vim plugin |
 | `plugins/ocr/` | The offline optical character recognition (OCR) program for scanned pages |
 | `plugins/packs/` | The WebAssembly plugin packs, in a Cargo workspace that the root `Cargo.toml` excludes |
+| `packs/latex/` | The PGF driver and the LaTeX packages for the TeX engine `weavon-tex`. See [`packs/latex/README.md`](packs/latex/README.md). |
 | `docker/` | The [sandbox Dockerfiles](docker/sandbox/README.md) for agents and runners |
 | `devcontainer-feature/` | The [Weavon Dev Container Feature](devcontainer-feature/weavon/README.md) |
 | `skills/` | The [Weavon agent skill](skills/weavon/SKILL.md) |
@@ -50,18 +51,18 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 ## Repository boundaries
 
-- **Strict black-box provenance.** No person and no agent reads, translates, or copies Pandoc's Haskell source code, Pandoc test files, or copyleft data to write Weavon code or tests. Verify compatibility by running the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary as a black box, alongside format specifications and permissively licensed companion libraries. Local black-box runners read a local `$WEAVON_PANDOC_SRC/test` directory at run time without copying any text into the repository. `tools/pandoc-testsuite/` discovers and runs command, golden, and reader cases from `test/`, `crates/weavon-data/tests/check_csl.py` replays citation commands from `test/command/*.md` under `--upstream` and `--upstream-locales`, and ignored crate parity tests run fixtures from `test/` and `data/default.csl` against Weavon and the oracle. Maintainer merges must pass `python3 -I tools/measure/licence_scan.py scan` with exit 0. Exit 1 is a hit, and exit 2 is a tool error, for example a missing index. The scan reads a hash index that is not in the repository, from `$WEAVON_ENV/licence-index`, or from `env/licence-index` next to the main clone when `WEAVON_ENV` is not set. So only maintainers can run it.
-- **No unsafe Rust.** The workspace sets `#![forbid(unsafe_code)]`. Only audited FFI and ABI boundary files in `weavon-lua`, `weavon-c`, and `weavon-wasm`, and the global allocator in `weavon-alloc`, override that lint to `deny`, and every unsafe block requires a `SAFETY` comment.
+- **Strict black-box provenance.** No person and no agent reads, translates, or copies Pandoc's Haskell source code, Pandoc test files, or copyleft data to write Weavon code or tests. Verify compatibility by running the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> binary as a black box, alongside format specifications and permissively licensed companion libraries. Local black-box runners read a local `$WEAVON_PANDOC_SRC/test` directory at run time without copying any text into the repository. `tools/pandoc-testsuite/` discovers and runs command, golden, and reader cases from `test/`, `crates/weavon-data/tests/check_csl.py` replays citation commands from `test/command/*.md` under `--upstream` and `--upstream-locales`, and ignored crate parity tests run fixtures from `test/` and `data/default.csl` against Weavon and the oracle. Maintainer merges must pass `python3 -I tools/measure/licence_scan.py scan` with exit 0. Exit 1 is a hit, and exit 2 is a tool error, for example a missing index. The scan reads a hash index that is not in the repository, from `$WEAVON_ENV/licence-index`, or from `env/licence-index` next to the main clone when `WEAVON_ENV` is not set. So only maintainers can run it.
+- **No unsafe Rust.** The workspace sets `#![forbid(unsafe_code)]`. Only audited FFI and ABI boundary files in `weavon-lua`, `weavon-c`, `weavon-wasm`, and `weavon-alloc`, and the global allocator in `weavon-alloc`, override that lint to `deny`, and every unsafe block requires a `SAFETY` comment.
 - **Untrusted input safety.** Never use `unwrap()`, `expect()`, `panic!()`, `todo!()`, or `unimplemented!()` on reachable input paths. Enforce `context.limits`, archive caps, recursion depth limits, and deadlines before allocating.
 - **System access through `Context` and `Host`.** Readers and writers never call `std::fs`, `std::env`, `std::time`, or `std::process` directly so `--sandbox`, `weavon-c`, `weavon-server`, and WebAssembly stay intact.
-- **Keep compat mode and native mode separate.** Never change `--compat=pandoc` (or `argv[0] == pandoc`) output without verifying byte parity against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Native-only extensions use the `x_` prefix and stay off in compat mode.
+- **Keep compat mode and native mode separate.** Never change `--compat=pandoc` (or `argv[0] == pandoc`) output without verifying byte parity against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Native-only extensions use the `x_` prefix and stay off in compat mode.
 
 ## The Pandoc oracle
 
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> is only the test oracle. The tests compare the output of Weavon with the output of Pandoc, and the `weavon` program never calls Pandoc.
+<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> is only the test oracle. The tests compare the output of Weavon with the output of Pandoc, and the `weavon` program never calls Pandoc.
 
 - **You do not need Pandoc for the tests.** `conformance/expected/` stores the oracle results, so `cargo test` and CI run without a Pandoc binary.
-- **You need Pandoc to add or record a case.** Download the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> release binary and set `WEAVON_ORACLE_PANDOC` to its path. The harness finds the oracle only through this variable or `--oracle`, so a `pandoc` link on the `PATH` never replaces it. `spec/inventory/oracle.json` records the version and the SHA-256 of the binary behind the stored results.
+- **You need Pandoc to add or record a case.** Download the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> release binary and set `WEAVON_ORACLE_PANDOC` to its path. The harness finds the oracle only through this variable or `--oracle`, so a `pandoc` link on the `PATH` never replaces it. `spec/inventory/oracle.json` records the version and the SHA-256 of the binary behind the stored results.
 - **Cap the oracle heap.** Set `GHCRTS="-M3g"`. When Pandoc exits with code 251 (`Heap exhausted`), the oracle reached its own limit and the result is not a Weavon failure.
 - **The oracle defines compat behaviour.** When the output of the oracle surprises you, keep the case.
 
@@ -92,6 +93,13 @@ scripts/gate.sh
 - When you change `site/`, `tools/site/`, `README.md`, `install.sh`, or `install.ps1`, also run `python3 -B -m unittest tools/measure/test_facts.py tools/measure/test_site_seo.py`.
 - When you change an installer, the GitHub Action, the `Dockerfile`, `packaging/`, or `plugins/`, also run `python3 -m unittest tools/measure/test_installers.py tools/measure/test_ecosystem.py`.
 - To prove a change against the compiled program, the servers, the C ABI, or the bindings, use [`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md). Its driver is `.claude/skills/verify/scripts/verify-weavon`, and any tool can run it.
+- When you change the PDF layout, compare the pages of the base program and of your program with `tools/validate/visual_gate.py`. The check needs `pdftoppm` and `pdftotext` from Poppler. It fails on a missing glyph, and on a page whose structural similarity (SSIM) to the base page is below its limit. When your change moves something on purpose, open each page that the check names and confirm the new layout.
+
+  ```sh
+  python3 -B tools/validate/corpus.py --weavon BASE_PROGRAM --out target/visual/base
+  python3 -B tools/validate/corpus.py --weavon YOUR_PROGRAM --out target/visual/head
+  python3 -B tools/validate/visual_gate.py --manifest target/visual/head/manifest.json --baseline target/visual/base/manifest.json --out target/visual/result.json
+  ```
 - To prove that a refactor keeps the behaviour, run `scripts/same-behaviour.sh BASE HEAD`. Add `--parts` or `--crates` to limit the run. The last line is `same-behaviour: 0 differences` when the behaviour is the same.
 - To count the cleanup rules, run `python3 tools/check_repo_hygiene.py --count`. Add `--rule NAME` or `--crate NAME` to limit the output. When a change lowers a count, run the same script with `--tighten` and commit the lower baseline.
 
@@ -116,7 +124,7 @@ Group related cases in one TOML file in `conformance/cases/`. Take edge cases fr
 ## Records to update with a change
 
 - **`CHANGELOG.md`.** For each change that a user can see, add one fragment file to `changelog.d/`. [`changelog.d/README.md`](changelog.d/README.md) tells how to write it. Do not edit the `[Unreleased]` section in a pull request, because the gate check `changelog-fragments` fails on that edit.
-- **`docs/ISSUES.md`.** Add a row for each difference from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> that stays. Close the row when you correct the difference, then run `python3 -I tools/issues_tidy.py --check`. Do not change a row identifier, because code comments and tests name it.
+- **`docs/ISSUES.md`.** Add a row for each difference from <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> that stays. Close the row when you correct the difference, then run `python3 -I tools/issues_tidy.py --check`. Do not change a row identifier, because code comments and tests name it.
 - **Reused work.** Before you reuse a crate, a library, or a data file, check the licence, add a row to `docs/PRIOR_ART.md`, add a record to `docs/ADR.md`, add the attribution to `THIRD_PARTY_NOTICES.md`, and store the licence text in `third_party/licences/`.
 - **A new crate.** Add it to the workspace members in the root `Cargo.toml` and to the crate list in `docs/ARCHITECTURE.md`. Add a new fuzz crate to the `exclude` list.
 - **A moved file.** Search for the old path in `THIRD_PARTY_NOTICES.md`, `docs/`, and the `NOTICE.md` file of the crate, and correct each hit.
@@ -124,7 +132,7 @@ Group related cases in one TOML file in `conformance/cases/`. Take edge cases fr
 
 ## Git and pull requests
 
-- Make a branch from `main` and keep each pull request small and focused. Do not push to `main` directly unless you are a maintainer.
+- Make a branch from `main` and keep each pull request small and focused. Do not push to `main`. Each change needs a pull request, also from a maintainer.
 - Use conventional commit messages, for example `fix(pdf): clamp table column widths`.
 - Keep commit messages free of AI co-author trailers and tool attribution lines. The `commit-msg` hook removes them from the trailer block.
 - See [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md#ai-assisted-and-ai-generated-contributions) for AI model disclosure in pull request descriptions.
@@ -146,23 +154,25 @@ Group related cases in one TOML file in `conformance/cases/`. Take edge cases fr
 ## Verification and performance discipline
 
 - **Sequence work into verifiable units.** Land small, focused changes and verify each unit before building on top of it.
-- **Prove changes against the real artifact.** Never stop at "it compiles". Run the real CLI, binding, or test against real inputs and inspect the actual output, diagnostics, and exit code.
+- **Prove changes against the real artifact.** Never stop at "it compiles". Run the real CLI, binding, or test against real inputs and inspect the actual output, diagnostics, and exit code. For a layout change, render the page with `pdftoppm -r 100 -png`, open the PNG file, and describe what you see. A valid PDF file can still have clipped or overlapping text.
 - **Test behavior, not implementation.** Write regression tests that fail before the fix and assert what callers observe, including absence, ordering, and error boundaries.
 - **Explain every performance number.** Before claiming a speedup or size win, measure on a stripped `dist` build with repeated interleaved runs against the frozen baseline, verify identical output and zero errors, and identify what limits the result.
 - **Build reusable checks and encode lessons.** Turn non-trivial checks into scripts, and encode recurring mistakes into types, lints, or tests instead of adding more prose rules.
 
 ## Structural enforcement
 
-| Invariant | Enforcement rule |
+Each check in this table fails when a change breaks its rule. A name such as `docs-fmt` is a check of `scripts/gate.py`, and `scripts/gate.sh --check NAME` runs it alone. Where the check covers only a part of the rule, the row says so, and you check the rest yourself.
+
+| Rule | Check |
 | --- | --- |
-| `-o` vs `weavon.yaml` | Command-line `-o` and `-t` override project config (`weavon.yaml`) and never silently inherit stale config outputs. |
-| Native DOCX comments | Round-trip Word comments and tracked changes through native `<w:comment*>` and `<w:ins>`/`<w:del>` XML parts, never prose fallbacks. |
-| macOS `@rpath` | Set `@rpath/libweavon_c.dylib` install name on macOS artifacts so wheels and release archives stay relocatable. |
-| Compliance and redaction tests | Pair every `--pdf-check` and `weavon redact --verify` test with a positive passing case and a negative failing fixture. |
-| `weavon fmt` on repo docs | Keep Markdown formatting clean and verify round-trip AST preservation before committing doc changes. |
-| Cargo feature isolation | Test minimal `--no-default-features` combinations so optional readers, writers, and `weavon-pdf` never leak unconditional deps. |
-| Shared regular-file opens | Open user-supplied local files through `weavon-core` regular-file helpers to reject FIFOs, device nodes, and symlink escapes. |
-| Release and publish C ABI flags | Keep `weavon-c` feature flags and linker profiles aligned across `release.yml`, `publish.yml`, and wheel builds. |
+| Command-line `-o` and `-t` override `weavon.yaml`. | `init_and_parent_config_do_not_hijack_explicit_output_extensions` tests `-o`, and `weavon_yaml_profiles_and_print_config` tests `-t`. Both are in `crates/weavon-cli/tests/`. |
+| Native DOCX output keeps comments and tracked changes as `<w:comment*>`, `<w:ins>`, and `<w:del>` XML, not as text. | `comment_spans_write_word_comments_in_native_mode_and_stay_text_in_compat` and `diff_writes_word_redlines_that_read_back_as_tracked_changes` in `crates/weavon-docx/src/collab_tests.rs` |
+| The macOS C library has the install name `@rpath/libweavon_c.dylib`. | `c-abi-rpath` for a local build, and `c-abi-library` for a release build |
+| Each `--pdf-check` and `weavon redact --verify` test has a passing case and a failing case. | `cli_pdf_check_passes_valid_and_fails_non_compliant_pdfs` and `cli_redact_verify_markdown_docx_and_pdf_and_catches_injected_leaks` have both cases. No check finds a new test that has only one case. |
+| `weavon fmt` keeps the document tree of each repository document. | `docs-fmt` covers the Markdown files in the root folder and in `docs/`. No check covers the Markdown files in other folders. |
+| Optional readers, writers, and `weavon-pdf` add no dependency to a build without them. | `cargo-features` builds `weavon` with no default features and with each feature alone, and builds `weavon-cli` with each feature alone. It tests for an unwanted dependency only between the `server` feature and `weavon-lua`. |
+| The program opens a local file that a user names through a helper that refuses a FIFO, a device, and a symbolic link out of the permitted folder. | `a_file_source_refuses_a_fifo_with_no_writer_at_once_and_a_device`, `a_read_refuses_a_fifo_and_a_folder_without_waiting`, and `sandbox_host_read_regular_file_rejects_symlinks_and_fifos_and_bounds_size` test the helpers. No check finds a new open in `weavon-cli` that does not use a helper. |
+| `release.yml` and `publish.yml` build `weavon-c` with the same features, profile, and flags. | `CAbiFlagsTest` in `tools/measure/test_ecosystem.py`, which `ecosystem-tests` runs |
 
 ## Text style
 

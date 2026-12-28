@@ -3,46 +3,38 @@
 use std::cell::Cell;
 use weavon_core::shared::IntoText;
 
-use mlua::{Lua, Table, UserData, UserDataFields, Value};
+use mlua::{Lua, Value};
 use weavon_core::{Source, Sources};
 
 use crate::construct::Call;
-use crate::object::typed_fields;
 use crate::peek::{Cx, Peek, PeekError, described_type, mismatch};
 use crate::push;
+use crate::typed::{HostType, host, new_host};
 
 /// Registry key for the `Sources` list metatable from the prelude.
 pub(crate) const SOURCES_MT: &str = "weavon.sources_mt";
 
 struct LuaSource(Source);
 
-impl UserData for LuaSource {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, "Source", &[]);
-    }
+impl HostType for LuaSource {
+    const NAME: &'static str = "Source";
 }
 
 /// Converts a `Sources` collection into the Lua `Sources` value (a `List`
 /// with `__name = "Sources"` whose elements are `Source` userdata).
-pub(crate) fn push_sources(lua: &Lua, sources: &Sources) -> mlua::Result<Value> {
+pub(crate) fn push_sources(lua: &Lua, sources: &Sources) -> Peek<Value> {
     let table = lua.create_table_with_capacity(sources.0.len(), 0)?;
     for (index, source) in sources.0.iter().enumerate() {
-        push::raw_set_index(
-            &table,
-            index + 1,
-            Value::UserData(lua.create_userdata(LuaSource(source.clone()))?),
-        )?;
+        push::raw_set_index(&table, index + 1, new_host(lua, LuaSource(source.clone()))?)?;
     }
-    let mt: Table = lua.named_registry_value(SOURCES_MT)?;
+    let mt = push::registry_table(lua, SOURCES_MT)?;
     table.set_metatable(Some(mt))?;
     Ok(Value::Table(table))
 }
 
 fn source(cx: &Cx, value: &Value) -> Peek<Source> {
-    if let Value::UserData(data) = value
-        && let Ok(source) = data.borrow::<LuaSource>()
-    {
-        return Ok(source.0.clone());
+    if let Some(source) = read(cx.lua, value) {
+        return Ok(source);
     }
     if let Ok(text) = cx.text(value) {
         return Ok(Source {
@@ -74,13 +66,8 @@ fn source(cx: &Cx, value: &Value) -> Peek<Source> {
     })
 }
 
-pub(crate) fn read(value: &Value) -> Peek<Option<Source>> {
-    match value {
-        Value::UserData(data) if data.is::<LuaSource>() => {
-            Ok(Some(data.borrow::<LuaSource>()?.0.clone()))
-        }
-        _ => Ok(None),
-    }
+pub(crate) fn read(lua: &Lua, value: &Value) -> Option<Source> {
+    host::<LuaSource>(lua, value).map(|source| source.0.clone())
 }
 
 fn charge(remaining: &Cell<usize>, source: &Source) -> Peek<()> {
@@ -111,7 +98,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 let source = source(cx, &value).map_err(|_| {
                     PeekError::throw(weavon_ast::join_text!(
                         "table expected, got ",
-                        described_type(&value)
+                        described_type(cx.lua, &value)
                     ))
                 })?;
                 charge(&remaining, &source)?;
@@ -119,18 +106,15 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             };
             let table = cx.lua.create_table_with_capacity(sources.len(), 0)?;
             for (index, source) in sources.into_iter().enumerate() {
-                push::raw_set_index(
-                    &table,
-                    index + 1,
-                    Value::UserData(cx.lua.create_userdata(LuaSource(source))?),
-                )?;
+                push::raw_set_index(&table, index + 1, new_host(cx.lua, LuaSource(source))?)?;
             }
             return Ok(Value::Table(table));
         }
         "concat" => {
             let parts = cx
                 .list(&value, |item| {
-                    let source = read(item)?.ok_or_else(|| mismatch("Source", item))?;
+                    let source =
+                        read(cx.lua, item).ok_or_else(|| mismatch(cx.lua, "Source", item))?;
                     charge(&remaining, &source)?;
                     Ok(source)
                 })
@@ -139,13 +123,13 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             for part in parts {
                 text.push_str(&part.text);
             }
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         _ => {}
     }
-    let source = read(&value)?.ok_or_else(|| mismatch("Source", &value))?;
+    let source = read(cx.lua, &value).ok_or_else(|| mismatch(cx.lua, "Source", &value))?;
     if call.name == "tostring" {
-        return Ok(push::text(cx.lua, &source.text)?);
+        return push::text(cx.lua, &source.text);
     }
     let name = cx.text(&call.argument(1)).unwrap_or_default();
     let text = match name.as_str() {
@@ -165,5 +149,5 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             "' is a read-only property."
         )));
     }
-    Ok(push::text(cx.lua, &text)?)
+    push::text(cx.lua, &text)
 }

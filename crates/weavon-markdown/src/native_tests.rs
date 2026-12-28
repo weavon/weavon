@@ -114,6 +114,34 @@ fn has_native_node(doc: &Pandoc) -> bool {
 // x_alerts
 
 #[test]
+fn citation_keys_use_the_letter_classes_of_the_reader_mode() {
+    for (input, compat, native) in [
+        ("हिन्दी", "ह", "हिन्दी"),
+        ("বাংলা", "ব", "বাংলা"),
+        ("தமிழ்", "தம", "தமிழ்"),
+        ("عَرَبِيّ", "ع", "عَرَبِيّ"),
+        ("שָׁלוֹם", "ש", "שָׁלוֹם"),
+        ("a\u{11f04}", "a\u{11f04}", "a\u{11f04}"),
+        ("a\u{1c89}", "a", "a\u{1c89}"),
+        ("a\u{16ea0}", "a", "a"),
+        ("a\u{a7dd}", "a", "a"),
+    ] {
+        for (native_features, expected) in [(false, compat), (true, native)] {
+            let mut options = ReaderOptions::default();
+            options.extensions = default_extensions("markdown");
+            options.native_features = native_features;
+            for text in [format!("[@{input}]"), format!("@{input}")] {
+                let doc = read_markdown(&text, "", &options, &mut Context::pure()).unwrap();
+                let Some(Inline::Cite(cite)) = first_para(&doc).first() else {
+                    panic!("no citation in {text}");
+                };
+                assert_eq!(cite.0[0].id, expected, "{text}, native {native_features}");
+            }
+        }
+    }
+}
+
+#[test]
 fn x_alerts_reads_the_five_github_alerts() {
     for (marker, kind) in [
         ("[!NOTE]", CalloutKind::Note),
@@ -843,4 +871,33 @@ fn obsidian_keeps_a_nested_quote_in_a_callout() {
 
 fn strip_comments_for_test(text: &str) -> String {
     crate::native::strip_comments(text).into_owned()
+}
+
+#[test]
+fn obsidian_keeps_abbreviation_nbsp_with_autolinks() {
+    let simple = obsidian("See e.g. Mr. Smith.");
+    assert_eq!(
+        simple.blocks,
+        [Block::Para(vec![
+            Inline::Str("See".into()),
+            Inline::Space,
+            Inline::Str("e.g.\u{00a0}Mr.\u{00a0}Smith.".into()),
+        ])]
+    );
+
+    let mixed = obsidian("Visit https://example.com e.g. Dr. Jones.");
+    assert_eq!(
+        mixed.blocks,
+        [Block::Para(vec![
+            Inline::Str("Visit".into()),
+            Inline::Space,
+            Inline::link(
+                Attr::new("", vec!["uri".into()], vec![]),
+                vec![Inline::Str("https://example.com".into())],
+                Target::new("https://example.com", ""),
+            ),
+            Inline::Space,
+            Inline::Str("e.g.\u{00a0}Dr.\u{00a0}Jones.".into()),
+        ])]
+    );
 }

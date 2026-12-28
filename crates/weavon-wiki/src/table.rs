@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::reader::{Parser, append_paragraph, is_code_block_tag};
 use crate::scan::{Scan, attrs, char_len, line_end};
@@ -84,6 +85,9 @@ impl Parser<'_> {
                     }
                 }
             }
+        }
+        if rows.is_empty() {
+            rows.push((false, Row::default()));
         }
         let Some((_, first)) = rows.first() else {
             return Ok(None);
@@ -169,20 +173,13 @@ impl Parser<'_> {
         let mut at = (opener_end + 1).min(close);
         while at < close {
             let rescan = at < region_end;
-            let mut stop = at;
-            while stop < close && scan.text.as_bytes().get(stop).copied().unwrap_or(0) != b'\n' {
-                let next = scan.table_skip(stop, close);
-                if let Some(region) = scan.region(stop, close)
-                    && region.end > next
-                {
-                    region_end = region_end.max(region.end);
-                }
-                stop = next;
-            }
+            let mut stop = row_line_end(scan, at, close, &mut region_end);
             let line = weavon_core::shared::str_range(scan.text, at, stop);
             let trim = line.trim_start_matches([' ', '\t']);
             let first = stop - trim.len();
+            let row_start = explicit_row && cells.is_empty();
             if trim.starts_with("{|")
+                && !(self.compat && row_start)
                 && let Some(&nested_close) = scan
                     .tables
                     .get(&first)
@@ -198,72 +195,48 @@ impl Parser<'_> {
                 if !cells.is_empty() || explicit_row {
                     sources.rows.push((heading, std::mem::take(&mut cells)));
                 }
+                heading = false;
                 explicit_row = true;
+                let mut mark = first;
+                while let Some(offset) =
+                    weavon_core::shared::str_range(scan.text, mark, stop).find("<!--")
+                    && let Some(comment) = scan.comment_region(mark + offset, close)
+                {
+                    mark = comment.end;
+                    if mark > stop {
+                        stop = row_line_end(scan, mark, close, &mut region_end);
+                    }
+                }
             } else if trim.starts_with("|+") {
                 sources.caption = Some((first + 2, stop));
             } else if trim.starts_with(['|', '!']) {
-                let field = weavon_core::shared::str_from(trim, 1);
-                if !field.contains('|')
-                    && let Some(rest) = after_cell_attribute(field)
-                {
-                    if cells.is_empty() {
-                        let offset = stop - rest.len();
-                        let token = weavon_core::shared::str_from(scan.text, offset)
-                            .chars()
-                            .next()
-                            .unwrap_or('\n');
-                        return Err(crate::BoxError::from(self.unexpected(
-                            scan.text,
-                            offset,
-                            &format!("{token:?}"),
-                        )));
-                    }
-                    extend_cell(&mut cells, stop);
-                    at = stop.saturating_add(1).min(close);
-                    continue;
-                }
                 if cells.is_empty() {
                     heading = trim.starts_with('!');
                 }
-                let mut physical_end = line_end(scan.text, first).min(stop);
-                let mut at = first + 1;
-                let mut cell_at = at;
-                while at < stop {
-                    if at == cell_at
-                        && let Some(prefix) =
-                            cell_attributes(weavon_core::shared::str_range(scan.text, at, stop))
-                    {
-                        at += prefix.len() + 1;
-                    } else if weavon_core::shared::str_from(scan.text, at).starts_with("{{")
-                        && let Some(r) = scan.region(at, stop)
-                        && r.end > physical_end
-                    {
-                        at = r.end;
-                        physical_end = line_end(scan.text, at).min(stop);
-                    } else if weavon_core::shared::str_range(scan.text, at, stop).starts_with("||")
-                        || trim.starts_with('!')
-                            && weavon_core::shared::str_range(scan.text, at, stop).starts_with("!!")
-                    {
-                        cells.push(CellSource {
-                            start: cell_at,
-                            first_end: at,
-                            end: at,
-                            rescan,
-                        });
-                        at += 2;
-                        cell_at = at;
-                    } else {
-                        at += char_len(weavon_core::shared::str_range(scan.text, at, stop));
-                    }
-                }
-                cells.push(CellSource {
-                    start: cell_at,
-                    first_end: stop,
-                    end: stop,
+                push_inline_cells(
+                    scan,
+                    first + 1,
+                    stop,
+                    trim.starts_with('!'),
                     rescan,
-                });
+                    &mut cells,
+                );
             } else if !trim.trim().is_empty() {
-                extend_cell(&mut cells, stop);
+                if row_start {
+                    let mut refusal = Some(Refusal::Char(first));
+                    if first == at {
+                        (stop, refusal) =
+                            media_row_start(scan, at..stop, close, &mut region_end, &mut cells);
+                    }
+                    if let Some(refusal) = refusal {
+                        if self.compat {
+                            return Err(self.row_start_error(scan.text, refusal));
+                        }
+                        cells.clear();
+                    }
+                } else {
+                    extend_cell(&mut cells, stop);
+                }
             }
             at = stop.saturating_add(1).min(close);
         }
@@ -272,6 +245,19 @@ impl Parser<'_> {
         }
         sources.multiline = multiline;
         Ok(sources)
+    }
+
+    fn row_start_error(&self, text: &str, refusal: Refusal) -> crate::BoxError {
+        let (offset, token) = match refusal {
+            Refusal::Char(at) => {
+                let rest = weavon_core::shared::str_from(text, at);
+                (at, rest.chars().next().unwrap_or('\n'))
+            }
+            Refusal::Argument(at) => (at + 3, '{'),
+            Refusal::EndOfInput => return self.unexpected_end().into(),
+        };
+        let token = weavon_ast::json::show_char(token);
+        self.unexpected(text, offset, &token).into()
     }
 
     fn media_row(&mut self, scan: &Scan<'_>, sources: &[CellSource], depth: usize) -> Result<Row> {
@@ -358,7 +344,7 @@ impl Parser<'_> {
             };
             self.block_range(scan, allowance, stop, depth)
         } else if closed_block
-            || (line.starts_with("{{")
+            || ((line.starts_with("{{") && !line.starts_with("{{{"))
                 || scan.tags.get(&first).is_some_and(|tag| {
                     is_code_block_tag(tag.name)
                         || tag.name.eq_ignore_ascii_case("blockquote")
@@ -636,12 +622,138 @@ fn cell_attributes(text: &str) -> Option<&str> {
 }
 
 fn percent_width(value: Option<&str>) -> Option<f64> {
-    value?
-        .strip_suffix('%')?
-        .parse::<f64>()
-        .ok()
+    weavon_data::parse_f64(value?.strip_suffix('%')?)
         .filter(|width| width.is_finite() && *width >= 0.0)
         .map(|width| width / 100.0)
+}
+
+/// Returns the end of the line at `at`. A template can continue it on the next lines.
+fn row_line_end(scan: &Scan<'_>, at: usize, close: usize, region_end: &mut usize) -> usize {
+    let mut stop = at;
+    while stop < close && scan.text.as_bytes().get(stop) != Some(&b'\n') {
+        let next = scan.table_skip(stop, close);
+        if let Some(region) = scan.region(stop, close)
+            && region.end > next
+        {
+            *region_end = region.end.max(*region_end);
+        }
+        stop = next;
+    }
+    stop
+}
+
+/// What <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not accept at the start of a row.
+enum Refusal {
+    Char(usize),
+    /// A template argument such as `{{{x}}}`.
+    Argument(usize),
+    EndOfInput,
+}
+
+/// Reads comments, then templates, then inline cells from the start of a row.
+///
+/// Each template is a cell. Returns the end of the last line read. Without inline cells, only
+/// empty lines can come before the end of the table.
+fn media_row_start(
+    scan: &Scan<'_>,
+    line: std::ops::Range<usize>,
+    close: usize,
+    region_end: &mut usize,
+    cells: &mut Vec<CellSource>,
+) -> (usize, Option<Refusal>) {
+    let (mut at, mut stop) = (line.start, line.end);
+    let text = |from: usize, to: usize| weavon_core::shared::str_range(scan.text, from, to);
+    while text(at, stop).starts_with("<!--") {
+        let Some(comment) = scan.comment_region(at, close) else {
+            return (stop, Some(Refusal::EndOfInput));
+        };
+        at = comment.end;
+        if at > stop {
+            stop = row_line_end(scan, at, close, region_end);
+        }
+    }
+    let rescan = at < *region_end;
+    while text(at, stop).starts_with('{') {
+        let braces = text(at, stop).bytes().take_while(|&b| b == b'{').count();
+        if braces > 2 {
+            return (stop, Some(Refusal::Argument(at)));
+        }
+        let name = at + braces;
+        if braces < 2
+            || !text(name, close).starts_with(|c: char| is_haskell_alphanum(c) || c == ':')
+        {
+            return (stop, Some(Refusal::Char(name)));
+        }
+        let Some(template) = scan.region(at, close) else {
+            return (stop, Some(Refusal::EndOfInput));
+        };
+        cells.push(CellSource {
+            start: at,
+            first_end: template.end,
+            end: template.end,
+            rescan,
+        });
+        at = template.end;
+    }
+    let rest = text(at, stop).trim_start_matches([' ', '\t']);
+    at = stop - rest.len();
+    if rest.starts_with("||") || rest.starts_with("!!") {
+        push_inline_cells(scan, at + 2, stop, rest.starts_with("!!"), rescan, cells);
+        return (stop, None);
+    }
+    if rest.is_empty() {
+        let next = text(stop, close).trim_start_matches([' ', '\t', '\r', '\n']);
+        if next.is_empty() {
+            return (close, None);
+        }
+        let mark = usize::from(next.starts_with('|'));
+        return (stop, Some(Refusal::Char(close - next.len() + mark)));
+    }
+    let mark = usize::from(rest.starts_with(['|', '!']));
+    (stop, Some(Refusal::Char(at + mark)))
+}
+
+fn push_inline_cells(
+    scan: &Scan<'_>,
+    start_at: usize,
+    stop: usize,
+    allow_bang: bool,
+    rescan: bool,
+    cells: &mut Vec<CellSource>,
+) {
+    let mut at = start_at;
+    let mut cell_at = at;
+    while at < stop {
+        if at == cell_at
+            && let Some(prefix) =
+                cell_attributes(weavon_core::shared::str_range(scan.text, at, stop))
+        {
+            at += prefix.len() + 1;
+        } else if weavon_core::shared::str_from(scan.text, at).starts_with("{{")
+            && let Some(template) = scan.region(at, stop)
+        {
+            at = template.end;
+        } else if weavon_core::shared::str_range(scan.text, at, stop).starts_with("||")
+            || allow_bang && weavon_core::shared::str_range(scan.text, at, stop).starts_with("!!")
+        {
+            cells.push(CellSource {
+                start: cell_at,
+                first_end: at,
+                end: at,
+                rescan,
+            });
+            at += 2;
+            cell_at = at;
+        } else {
+            at += char_len(weavon_core::shared::str_range(scan.text, at, stop));
+        }
+    }
+    cells.push(CellSource {
+        start: cell_at,
+        first_end: stop,
+        end: stop,
+        rescan,
+    });
 }
 
 fn extend_cell(sources: &mut [CellSource], stop: usize) {
@@ -676,5 +788,7 @@ fn span(value: Option<&str>) -> Result<usize> {
     else {
         return Ok(1);
     };
-    Ok(value.parse::<usize>().map_err(|_| cell_error())?.max(1))
+    Ok(weavon_data::parse_usize(value)
+        .ok_or_else(cell_error)?
+        .max(1))
 }

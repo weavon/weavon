@@ -6,7 +6,6 @@
 //! not the shortest form that reads back as the same number: `1e23` gives
 //! `9.999999999999999e22`.
 
-use std::cmp::Ordering;
 use std::fmt::Write as _;
 
 /// The names that `show` uses for the ASCII control characters.
@@ -96,7 +95,7 @@ pub fn show_byte_char(byte: u8) -> String {
 ///
 /// The value is `0.d1d2d3... * 10^exponent`. Each digit is a number from 0 to 9.
 pub fn show_digits(negative: bool, digits: &[u8], exponent: i64) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(digits.len() + "-0.0e-308".len());
     if negative {
         out.push('-');
     }
@@ -143,233 +142,157 @@ pub fn show_double(value: f64) -> String {
     show_digits(negative, &digits, exponent)
 }
 
+const MANTISSA_TOP: u64 = 1 << 52;
+const MIN_EXP: i64 = -1074;
+
 /// Returns the digits and the exponent of a finite, non-negative number, as
 /// `floatToDigits 10` does: the value is `0.d1d2d3... * 10^exponent`.
 pub fn float_to_digits(value: f64) -> (Vec<u8>, i64) {
     if value == 0.0 {
         return (vec![0], 0);
     }
-    const MANTISSA_TOP: u64 = 1 << 52;
-    const MIN_EXP: i64 = -1074;
+    digits_in_128_bits(value).unwrap_or_else(|| digits_in_wide_numbers(value))
+}
+
+/// Returns `f` and `e` of a finite, positive number `f * 2^e`.
+fn mantissa_and_exponent(value: f64) -> (u64, i64) {
     let bits = value.to_bits();
     let exp_bits = ((bits >> 52) & 0x7ff) as i64;
     let fraction = bits & (MANTISSA_TOP - 1);
-    let (f, e) = if exp_bits == 0 {
+    if exp_bits == 0 {
         (fraction, MIN_EXP)
     } else {
         (fraction | MANTISSA_TOP, exp_bits - 1075)
-    };
-    let f_big = Big::from_u64(f);
-    let (r, s, m_up, m_dn) = if e >= 0 {
-        let be = Big::from_u64(1).shl(e as u32);
-        if f == MANTISSA_TOP {
-            (f_big.mul(&be).shl(2), Big::from_u64(4), be.shl(1), be)
-        } else {
-            (f_big.mul(&be).shl(1), Big::from_u64(2), be.clone(), be)
-        }
-    } else if e > MIN_EXP && f == MANTISSA_TOP {
-        (
-            f_big.shl(2),
-            Big::from_u64(1).shl((1 - e) as u32 + 1),
-            Big::from_u64(2),
-            Big::from_u64(1),
-        )
-    } else {
-        (
-            f_big.shl(1),
-            Big::from_u64(1).shl((-e) as u32 + 1),
-            Big::from_u64(1),
-            Big::from_u64(1),
-        )
-    };
-
-    // The estimate is lower than or equal to the correct exponent. The loop raises it.
-    let high = r.add(&m_up);
-    let mut k = value.log10().floor() as i64 - 1;
-    loop {
-        let fits = if k >= 0 {
-            high.cmp(&s.mul_pow10(k as u32)) != Ordering::Greater
-        } else {
-            high.mul_pow10((-k) as u32).cmp(&s) != Ordering::Greater
-        };
-        if fits {
-            break;
-        }
-        k += 1;
     }
-
-    let (mut rn, s_n, mut m_up_n, mut m_dn_n) = if k >= 0 {
-        (r, s.mul_pow10(k as u32), m_up, m_dn)
-    } else {
-        let scale = (-k) as u32;
-        (
-            r.mul_pow10(scale),
-            s,
-            m_up.mul_pow10(scale),
-            m_dn.mul_pow10(scale),
-        )
-    };
-    let mut digits = Vec::new();
-    loop {
-        rn = rn.mul_small(10);
-        m_up_n = m_up_n.mul_small(10);
-        m_dn_n = m_dn_n.mul_small(10);
-        let mut dn = 0u8;
-        while rn.cmp(&s_n) != Ordering::Less {
-            rn = rn.sub(&s_n);
-            dn += 1;
-        }
-        let low = rn.cmp(&m_dn_n) == Ordering::Less;
-        let high = rn.add(&m_up_n).cmp(&s_n) == Ordering::Greater;
-        match (low, high) {
-            (true, false) => {
-                digits.push(dn);
-                break;
-            }
-            (false, true) => {
-                digits.push(dn + 1);
-                break;
-            }
-            (true, true) => {
-                let round_up = rn.shl(1).cmp(&s_n) != Ordering::Less;
-                digits.push(if round_up { dn + 1 } else { dn });
-                break;
-            }
-            (false, false) => digits.push(dn),
-        }
-    }
-    (digits, k)
 }
 
-/// A small unsigned big integer, with 32-bit limbs in little-endian order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Big(Vec<u32>);
+/// Runs the steps of [`digits_in_wide_numbers`] on fixed-point numbers. Each
+/// step is exact from about 1.4e-20 up to 2^52, and the result is `None`
+/// outside that range.
+fn digits_in_128_bits(value: f64) -> Option<(Vec<u8>, i64)> {
+    const EXACT: std::ops::Range<i64> = -118..0;
+    const POINT: u32 = 120;
+    const ONE: u128 = 1 << POINT;
+    let (f, e) = mantissa_and_exponent(value);
+    if !EXACT.contains(&e) {
+        return None;
+    }
+    let below_point = e.unsigned_abs() as u32;
+    let whole = f.checked_shr(below_point).unwrap_or(0);
+    let mut digits = Vec::with_capacity(20);
+    let (exponent, rest, scale) = if whole == 0 {
+        // `1233 / 4096` is `log10(2)`, so `power` is correct or 1 too high.
+        let power = (-1 - (((e + 52) * 1233) >> 12)) as u32;
+        let above = u128::from(2 * f + 1);
+        let fits = above * u128::from(10u64.pow(power)) <= 2 << below_point;
+        let power = if fits { power } else { power - 1 };
+        (-i64::from(power), f, 10u64.pow(power))
+    } else {
+        let mut left = whole;
+        while left > 0 {
+            digits.push((left % 10) as u8);
+            left /= 10;
+        }
+        digits.reverse();
+        (digits.len() as i64, f - (whole << below_point), 1)
+    };
+    if rest == 0 {
+        while digits.last() == Some(&0) {
+            digits.pop();
+        }
+        return Some((digits, exponent));
+    }
+    let half_unit = u128::from(scale) << (POINT - 1 - below_point);
+    let mut rest = u128::from(rest) * half_unit * 2;
+    let mut up = half_unit;
+    // The next lower number is nearer when `f * 2^e` is a power of 2.
+    let mut down = half_unit >> u32::from(f == MANTISSA_TOP);
+    loop {
+        rest *= 10;
+        up *= 10;
+        down *= 10;
+        let digit = (rest >> POINT) as u8;
+        rest &= ONE - 1;
+        let (low, high) = (rest < down, rest + up > ONE);
+        if low || high {
+            let round_up = high && (!low || rest * 2 >= ONE);
+            digits.push(digit + u8::from(round_up));
+            return Some((digits, exponent));
+        }
+        digits.push(digit);
+    }
+}
 
-impl Big {
-    fn from_u64(value: u64) -> Big {
-        let mut big = Big(vec![value as u32, (value >> 32) as u32]);
-        big.trim();
-        big
+#[cold]
+#[inline(never)]
+fn digits_in_wide_numbers(value: f64) -> (Vec<u8>, i64) {
+    let (f, e) = mantissa_and_exponent(value);
+    // The next lower number is nearer when `f * 2^e` is a power of 2.
+    let near = u32::from(f == MANTISSA_TOP && e > MIN_EXP);
+    let mut down = Wide::power_of_2(e.max(0) as u32);
+    let mut up = down.times(1 << near);
+    let mut rest = up.times(2 * f);
+    let mut scale = Wide::power_of_2(e.min(0).unsigned_abs() as u32 + 1 + near);
+    let mut exponent = 0;
+    while scale < up.times_plus(1, &rest) {
+        scale = scale.times(10);
+        exponent += 1;
+    }
+    let minus_scale = Wide(scale.0.map(|limb| !limb)).times_plus(1, &Wide::power_of_2(0));
+    let mut digits = Vec::new();
+    loop {
+        rest = rest.times(10);
+        up = up.times(10);
+        down = down.times(10);
+        let mut digit = 0;
+        while rest >= scale {
+            rest = minus_scale.times_plus(1, &rest);
+            digit += 1;
+        }
+        let (low, high) = (rest < down, up.times_plus(1, &rest) > scale);
+        if low || high {
+            let round_up = high && (!low || rest.times(2) >= scale);
+            digits.push(digit + u8::from(round_up));
+            return (digits, exponent);
+        }
+        if digit == 0 && digits.is_empty() {
+            exponent -= 1;
+        } else {
+            digits.push(digit);
+        }
+    }
+}
+
+/// An unsigned number with the highest limb first, so that `<` compares the
+/// values. The largest number of `digits_in_wide_numbers` has 1,081 bits.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Wide([u64; 17]);
+
+impl Wide {
+    fn power_of_2(power: u32) -> Wide {
+        let mut limbs = [0; 17];
+        if let Some(limb) = limbs.iter_mut().rev().nth(power as usize / 64) {
+            *limb = 1 << (power % 64);
+        }
+        Wide(limbs)
     }
 
-    fn trim(&mut self) {
-        while self.0.last() == Some(&0) {
-            self.0.pop();
-        }
+    /// Returns `self * factor` for a factor above zero.
+    fn times(&self, factor: u64) -> Wide {
+        self.times_plus(factor - 1, self)
     }
 
-    fn shl(&self, bits: u32) -> Big {
-        let words = (bits / 32) as usize;
-        let shift = bits % 32;
-        let mut out = vec![0u32; words];
-        let mut carry = 0u32;
-        for &limb in &self.0 {
-            if shift == 0 {
-                out.push(limb);
-            } else {
-                out.push((limb << shift) | carry);
-                carry = limb >> (32 - shift);
-            }
+    /// Returns the low 1,088 bits of `self * factor + other`.
+    #[inline(never)]
+    fn times_plus(&self, factor: u64, other: &Wide) -> Wide {
+        let mut out = *other;
+        let mut carry = 0;
+        for (out, &limb) in out.0.iter_mut().zip(&self.0).rev() {
+            let sum = u128::from(limb) * u128::from(factor) + u128::from(*out) + carry;
+            *out = sum as u64;
+            carry = sum >> 64;
         }
-        if carry != 0 {
-            out.push(carry);
-        }
-        let mut big = Big(out);
-        big.trim();
-        big
-    }
-
-    fn mul_small(&self, factor: u32) -> Big {
-        let mut out = Vec::with_capacity(self.0.len() + 1);
-        let mut carry = 0u64;
-        for &limb in &self.0 {
-            let product = u64::from(limb) * u64::from(factor) + carry;
-            out.push(product as u32);
-            carry = product >> 32;
-        }
-        if carry != 0 {
-            out.push(carry as u32);
-        }
-        let mut big = Big(out);
-        big.trim();
-        big
-    }
-
-    fn mul_pow10(&self, mut power: u32) -> Big {
-        let mut out = self.clone();
-        while power >= 9 {
-            out = out.mul_small(1_000_000_000);
-            power -= 9;
-        }
-        out.mul_small(10u32.pow(power))
-    }
-
-    fn mul(&self, other: &Big) -> Big {
-        let mut out = vec![0u32; self.0.len() + other.0.len()];
-        for (i, &a) in self.0.iter().enumerate() {
-            let mut carry = 0u64;
-            for (j, &b) in other.0.iter().enumerate() {
-                let sum = u64::from(a) * u64::from(b) + u64::from(out[i + j]) + carry;
-                out[i + j] = sum as u32;
-                carry = sum >> 32;
-            }
-            out[i + other.0.len()] = carry as u32;
-        }
-        let mut big = Big(out);
-        big.trim();
-        big
-    }
-
-    fn add(&self, other: &Big) -> Big {
-        let len = self.0.len().max(other.0.len());
-        let mut out = Vec::with_capacity(len + 1);
-        let mut carry = 0u64;
-        for index in 0..len {
-            let sum = u64::from(self.0.get(index).copied().unwrap_or(0))
-                + u64::from(other.0.get(index).copied().unwrap_or(0))
-                + carry;
-            out.push(sum as u32);
-            carry = sum >> 32;
-        }
-        if carry != 0 {
-            out.push(carry as u32);
-        }
-        Big(out)
-    }
-
-    /// Subtracts a smaller or equal number.
-    fn sub(&self, other: &Big) -> Big {
-        let mut out = Vec::with_capacity(self.0.len());
-        let mut borrow = 0i64;
-        for (index, &limb) in self.0.iter().enumerate() {
-            let mut diff =
-                i64::from(limb) - i64::from(other.0.get(index).copied().unwrap_or(0)) - borrow;
-            borrow = 0;
-            if diff < 0 {
-                diff += 1 << 32;
-                borrow = 1;
-            }
-            out.push(diff as u32);
-        }
-        let mut big = Big(out);
-        big.trim();
-        big
-    }
-
-    fn cmp(&self, other: &Big) -> Ordering {
-        let a = self.significant();
-        let b = other.significant();
-        a.len()
-            .cmp(&b.len())
-            .then_with(|| a.iter().rev().cmp(b.iter().rev()))
-    }
-
-    fn significant(&self) -> &[u32] {
-        let mut len = self.0.len();
-        while len > 0 && self.0[len - 1] == 0 {
-            len -= 1;
-        }
-        &self.0[..len]
+        out
     }
 }
 
@@ -416,6 +339,74 @@ mod tests {
         assert_eq!(show_double(f64::NEG_INFINITY), "-Infinity");
     }
 
+    fn number(f: u64, e: i64) -> f64 {
+        f64::from_bits(((e + 1075) as u64) << 52 | (f & (MANTISSA_TOP - 1)))
+    }
+
+    fn assert_exact_digits(value: f64) {
+        assert_eq!(
+            float_to_digits(value),
+            digits_in_wide_numbers(value),
+            "{value:e} with the bits {:#x}",
+            value.to_bits()
+        );
+    }
+
+    #[test]
+    fn each_exponent_of_the_fast_path_and_its_edges_give_exact_digits() {
+        for e in -120..=1 {
+            for near in 0..4 {
+                assert_exact_digits(number(MANTISSA_TOP + near, e));
+                assert_exact_digits(number(2 * MANTISSA_TOP - 1 - near, e));
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_at_a_boundary_give_exact_digits() {
+        let powers_of_10 = (-323..=308).map(|power| format!("1e{power}").parse().unwrap());
+        let powers_of_2 = (1..=2046).map(|exponent| f64::from_bits(exponent << 52));
+        let subnormal = (0..52).map(|bit| f64::from_bits(1 << bit));
+        let halves = (0..200).map(|half| f64::from(half) + 0.5);
+        let shares = (1..=200).flat_map(|part| [f64::from(part) / 200.0, 1.0 / f64::from(part)]);
+        let limits = [
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::EPSILON,
+            9_007_199_254_740_991.0,
+        ];
+        for value in powers_of_10
+            .chain(powers_of_2)
+            .chain(subnormal)
+            .chain(halves)
+            .chain(shares)
+            .chain(limits)
+        {
+            assert_exact_digits(value.next_down().max(5e-324));
+            assert_exact_digits(value);
+            assert_exact_digits(value.next_up().min(f64::MAX));
+        }
+    }
+
+    #[test]
+    fn random_numbers_give_exact_digits() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..1_500 {
+            let bits = random() >> 1;
+            if f64::from_bits(bits).is_finite() {
+                assert_exact_digits(f64::from_bits(bits));
+            }
+            assert_exact_digits(number(random(), -1 - (random() % 118) as i64));
+            assert_exact_digits((random() % 10_000_000 + 1) as f64 / 100_000.0);
+        }
+    }
+
     #[test]
     fn show_digits_places_the_point_as_show_does() {
         assert_eq!(show_digits(false, &[1, 2, 3], 1), "1.23");
@@ -448,21 +439,5 @@ mod tests {
         assert_eq!(show_byte_char(b'\n'), r"'\n'");
         assert_eq!(show_byte_char(b'"'), "'\"'");
         assert_eq!(show_byte_char(0xc3), r"'\195'");
-    }
-
-    #[test]
-    fn big_integer_arithmetic_is_exact() {
-        let a = Big::from_u64(u64::MAX);
-        assert_eq!(a.add(&Big::from_u64(1)), Big::from_u64(1).shl(64));
-        assert_eq!(a.mul(&a).sub(&a.mul(&a)).significant(), &[] as &[u32]);
-        assert_eq!(
-            Big::from_u64(3).mul_pow10(10),
-            Big::from_u64(30_000_000_000)
-        );
-        assert_eq!(
-            Big::from_u64(1).shl(33).cmp(&Big::from_u64(1 << 33)),
-            Ordering::Equal
-        );
-        assert_eq!(Big::from_u64(5).cmp(&Big::from_u64(6)), Ordering::Less);
     }
 }

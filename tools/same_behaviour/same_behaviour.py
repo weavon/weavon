@@ -5,8 +5,9 @@
 
 BASE and HEAD are Git references. LIST is comma-separated. The kit builds each
 commit in a temporary worktree and compares the two builds. The parts are
-`tests`, `conformance`, `bytes`, `api`, `size` and `speed`. The default is all
-parts. `--crates` limits `tests` and `api`. See tools/same_behaviour/README.md.
+`tests`, `conformance`, `bytes`, `native`, `api`, `size` and `speed`. The
+default is all parts. `--crates` limits `tests` and `api`. See
+tools/same_behaviour/README.md.
 
 The last line is `same-behaviour: 0 differences` and the exit code is 0 when
 the sides are the same. Else the kit lists the differences and the exit code is
@@ -26,6 +27,7 @@ import time
 import part_api
 import part_bytes
 import part_conformance
+import part_native
 import part_size
 import part_speed
 import part_tests
@@ -41,7 +43,7 @@ from sides import (
     target_folder,
 )
 
-PARTS = {part.NAME: part for part in (part_tests, part_conformance, part_bytes, part_api, part_size, part_speed)}
+PARTS = {part.NAME: part for part in (part_tests, part_conformance, part_bytes, part_native, part_api, part_size, part_speed)}
 
 
 def names(text):

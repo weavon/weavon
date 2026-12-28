@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Target};
@@ -5,6 +7,7 @@ use weavon_core::{
     CancelToken, Context, Error, LogMessage, MediaItem, PureHost, ReaderOptions, Result, Sources,
     WriterOptions,
 };
+use weavon_templates::Template;
 
 use super::package::{
     MANIFEST_FILE, MIME, Resources, write_fodt, write_odt, write_package, zip_error,
@@ -25,6 +28,25 @@ fn keeps_lone_percent_literal_in_flat_documents() -> Result<()> {
     assert!(xml.contains(">$$%$$</text:p>"));
     assert!(!xml.contains("<annotation"));
     assert!(context.log().is_empty());
+    Ok(())
+}
+
+#[test]
+fn flat_documents_declare_the_math_namespace_before_the_attributes() -> Result<()> {
+    let doc = Pandoc {
+        blocks: vec![Block::Para(vec![Inline::Math(
+            MathType::InlineMath,
+            "a".into(),
+        )])],
+        ..Pandoc::default()
+    };
+    let xml = write_fodt(&doc, &WriterOptions::default(), &mut Context::pure())?;
+    assert!(
+        xml.contains(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics>"#
+        ),
+        "{xml}"
+    );
     Ok(())
 }
 
@@ -139,8 +161,18 @@ fn packaged_formula_and_image_round_trip() -> Result<()> {
     let fodt = write_fodt(&doc, &options, &mut context)?;
     assert!(fodt.contains("office:binary-data"));
     let reader_options = ReaderOptions::default();
-    let odt = crate::reader::read_odt(&odt, &reader_options, &mut context)?;
-    let fodt = crate::reader::read_fodt(&Sources::from_text(fodt), &reader_options, &mut context)?;
+    let odt = crate::reader::read_package(
+        crate::reader::Body::Text,
+        &odt,
+        &reader_options,
+        &mut context,
+    )?;
+    let fodt = crate::reader::read_flat(
+        crate::reader::Body::Text,
+        &Sources::from_text(fodt),
+        &reader_options,
+        &mut context,
+    )?;
     for (doc, path) in [(odt, "Pictures/2.gif"), (fodt, "Pictures/image1.gif")] {
         assert_eq!(
             doc.blocks,
@@ -261,6 +293,75 @@ fn data_uri_images_use_intrinsic_size_without_description() -> Result<()> {
         assert!(xml.contains("svg:width=\"20.0pt\" svg:height=\"10.0pt\""));
         assert!(!xml.contains("<svg:desc"));
     }
+    Ok(())
+}
+
+#[test]
+fn native_images_keep_their_alternate_text() -> Result<()> {
+    use weavon_core::CompatMode;
+
+    let image = |alt: Vec<Inline>| {
+        Block::Para(vec![Inline::image(
+            Attr::default(),
+            alt,
+            Target::new("data:image/gif;base64,R0lGODlhAQABAA==", ""),
+        )])
+    };
+    let alt = vec![
+        Inline::Str("Costs".into()),
+        Inline::Space,
+        Inline::Emph(vec![Inline::Str("<&>".into())]),
+    ];
+    let doc = Pandoc {
+        blocks: vec![
+            image(alt),
+            image(Vec::new()),
+            image(vec![Inline::Space, Inline::Str("\t\n ".into())]),
+        ],
+        ..Pandoc::default()
+    };
+    let options = WriterOptions::default();
+    for (mode, descriptions) in [
+        (
+            CompatMode::Native,
+            &["</draw:image><svg:desc>Costs &lt;&amp;&gt;</svg:desc></draw:frame>"][..],
+        ),
+        (CompatMode::Pandoc, &[]),
+    ] {
+        let mut context = Context::pure().with_compat(mode);
+        let fodt = write_fodt(&doc, &options, &mut context)?;
+        assert_eq!(fodt.matches("<svg:desc").count(), descriptions.len());
+        for description in descriptions {
+            assert!(fodt.contains(description), "{fodt}");
+        }
+        let odt = write_odt(&doc, &options, &mut context)?;
+        let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
+        let content = xml_part(&mut zip, "content.xml")?;
+        assert_eq!(content.matches("<svg:desc").count(), descriptions.len());
+    }
+    Ok(())
+}
+
+#[test]
+fn native_images_with_invisible_alternate_text_get_no_description() -> Result<()> {
+    let image = |alt: &str| {
+        Block::Para(vec![Inline::image(
+            Attr::default(),
+            vec![Inline::Str(alt.into())],
+            Target::new("data:image/gif;base64,R0lGODlhAQABAA==", ""),
+        )])
+    };
+    let mut blocks: Vec<Block> = crate::INVISIBLE_TEXTS.into_iter().map(image).collect();
+    blocks.push(image("\u{7}"));
+    blocks.push(image("a\u{200b}"));
+    let doc = Pandoc {
+        blocks,
+        ..Pandoc::default()
+    };
+    let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let fodt = write_fodt(&doc, &WriterOptions::default(), &mut context)?;
+    assert_eq!(fodt.matches("<svg:desc").count(), 1);
+    assert!(fodt.contains("<svg:desc>a\u{200b}</svg:desc>"));
     Ok(())
 }
 
@@ -401,11 +502,79 @@ fn flat_document_sorts_root_attributes_and_merges_font_faces() -> Result<()> {
         "office:version=\"1.3\" xmlns:chart="
     )));
     assert!(fodt.contains("xmlns:grddl="), "{fodt}");
-    assert_eq!(fodt.matches("<style:font-face ").count(), 1, "{fodt}");
+    let face = r#"<style:font-face style:name="Courier New""#;
+    assert_eq!(fodt.matches(face).count(), 1, "{fodt}");
     assert!(
         fodt.contains("</office:meta><office:font-face-decls>"),
         "{fodt}"
     );
+    Ok(())
+}
+
+fn font_faces(names: impl IntoIterator<Item = String>) -> String {
+    let faces: String = names
+        .into_iter()
+        .map(|name| format!(r#"<style:font-face style:name="{name}"/>"#))
+        .collect();
+    format!("<office:font-face-decls>{faces}</office:font-face-decls>")
+}
+
+fn flat_document_with_sections(generated: &str, inherited: &str) -> Result<String> {
+    let mut options = WriterOptions::default();
+    let template = format!(
+        r#"<office:document-content xmlns:office="{OFFICE}" xmlns:style="{STYLE}">{generated}</office:document-content>"#
+    );
+    options.template = Some(
+        Template::compile("unit", &template, 128, &mut |path| {
+            Err(Error::App(
+                format!("Missing test template partial {path}.").into(),
+            ))
+        })
+        .map_err(|error| Error::App(error.to_string().into()))?,
+    );
+    options.reference_doc = Some("reference.odt".into());
+    let mut context = context_with_reference_styles(inherited)?;
+    Ok(write_fodt(&Pandoc::default(), &options, &mut context)?.to_string())
+}
+
+#[test]
+fn flat_document_keeps_only_the_new_font_faces_of_the_reference() -> Result<()> {
+    let names = |list: &[&str]| font_faces(list.iter().map(|name| (*name).to_owned()));
+    let unnamed = r#"<style:font-face style:font-pitch="fixed"/>"#;
+    let end = "</office:font-face-decls>";
+    let generated = names(&["Zeta", "Alpha", "Mid", "Alpha"]);
+    let inherited = names(&["New", "Alpha", "Zeta", "alpha", "Mid", "New"])
+        .replace(end, &[unnamed, end].concat());
+    let fodt = flat_document_with_sections(&generated, &inherited)?;
+    let merged = names(&["Zeta", "Alpha", "Mid", "Alpha", "New", "alpha", "New"])
+        .replace(end, &[unnamed, end].concat());
+    let spaceless = fodt.replace(" />", "/>");
+    assert!(spaceless.contains(&merged), "{fodt}");
+
+    let styles = r#"<office:styles><style:style style:name="Same"/></office:styles>"#;
+    let fodt = flat_document_with_sections(styles, styles)?;
+    assert_eq!(fodt.matches(r#"style:name="Same""#).count(), 2, "{fodt}");
+    Ok(())
+}
+
+#[test]
+fn many_font_faces_take_linear_time() -> Result<()> {
+    let faces = |count: usize| font_faces((0..count).map(|index| format!("Font {index}")));
+    let count = |fodt: &str| fodt.matches("<style:font-face ").count();
+    let (small, large) = (faces(2_000), faces(8_000));
+    let started = Instant::now();
+    let few = flat_document_with_sections(&small, &small)?;
+    let small_time = started.elapsed();
+    let started = Instant::now();
+    let many = flat_document_with_sections(&large, &large)?;
+    let large_time = started.elapsed();
+    assert_eq!((count(&few), count(&many)), (2_000, 8_000));
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            large_time < small_time * 8 + Duration::from_millis(20),
+            "2,000 font faces took {small_time:?} and 8,000 took {large_time:?}"
+        );
+    }
     Ok(())
 }
 
@@ -539,8 +708,8 @@ fn compat_mode_reads_source_date_epoch_as_before() -> Result<()> {
 
     let doc = Pandoc::default();
     let options = WriterOptions::default();
-    let mut first = clock_context(CompatMode::Pandoc3_14, 1, Some("86400"));
-    let mut second = clock_context(CompatMode::Pandoc3_14, 2, Some("86400"));
+    let mut first = clock_context(CompatMode::Pandoc, 1, Some("86400"));
+    let mut second = clock_context(CompatMode::Pandoc, 2, Some("86400"));
     let odt = write_odt(&doc, &options, &mut first)?;
     assert_eq!(write_odt(&doc, &options, &mut second)?, odt);
     let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
@@ -639,6 +808,9 @@ fn frames_in(
         ("c.png", Some((5000, 5000))),
         ("d.png", Some((3770, 3770))),
         ("e.png", Some((3780, 7560))),
+        ("f.png", Some((2834, 2834))),
+        ("g.png", Some((3937, 3937))),
+        ("h.png", Some((2500, 7500))),
     ] {
         context.media.insert(
             name,
@@ -784,12 +956,15 @@ fn image_frame_sizes_match_pandoc() -> Result<()> {
             &[],
             r#"svg:width="56.69291338582677pt" svg:height="28.346456692913385pt""#,
         ),
-        (
-            "d.png",
-            &[],
-            r#"svg:width="75.78947368421052pt" svg:height="37.89473684210526pt""#,
-        ),
+        ("d.png", &[], r#"svg:width="75.0pt" svg:height="37.5pt""#),
         ("e.png", &[], r#"svg:width="75.0pt" svg:height="18.75pt""#),
+        ("f.png", &[], r#"svg:width="100.0pt" svg:height="50.0pt""#),
+        ("g.png", &[], r#"svg:width="72.0pt" svg:height="36.0pt""#),
+        (
+            "h.png",
+            &[],
+            r#"svg:width="112.5pt" svg:height="18.94736842105263pt""#,
+        ),
         (
             "e.png",
             &[("width", "1in")],
@@ -821,7 +996,7 @@ fn image_frame_sizes_match_pandoc() -> Result<()> {
 
 #[test]
 fn svg_frames_use_the_writer_dots_per_inch() -> Result<()> {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> measures an SVG image at `--dpi`: a 100px image at 150
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> measures an SVG image at `--dpi`: a 100px image at 150
     // dots per inch is 48pt wide, and a 1in image stays 72pt wide.
     let cases: &[(&str, &[(&str, &str)])] = &[("px.svg", &[]), ("in.svg", &[])];
     assert_eq!(
@@ -841,11 +1016,9 @@ fn svg_frames_use_the_writer_dots_per_inch() -> Result<()> {
     Ok(())
 }
 
-/// A context with a reference document whose page layout has the
-/// attributes `layout`.
-fn context_with_reference(layout: &str) -> Result<Context> {
+fn context_with_reference_styles(styles: &str) -> Result<Context> {
     let styles = format!(
-        r#"<office:document-styles xmlns:office="{OFFICE}" xmlns:style="{STYLE}" xmlns:fo="{}"><office:automatic-styles><style:page-layout style:name="Mpm1"><style:page-layout-properties {layout} /></style:page-layout></office:automatic-styles></office:document-styles>"#,
+        r#"<office:document-styles xmlns:office="{OFFICE}" xmlns:style="{STYLE}" xmlns:fo="{}">{styles}</office:document-styles>"#,
         ns::FO
     );
     let mut zip = ArchiveWriter::new();
@@ -855,6 +1028,46 @@ fn context_with_reference(layout: &str) -> Result<Context> {
     host.files
         .insert("reference.odt".into(), zip.finish().map_err(zip_error)?);
     Ok(Context::new(Box::new(host)))
+}
+
+fn context_with_page_layout(layout: &str) -> Result<Context> {
+    context_with_reference_styles(&format!(
+        r#"<office:automatic-styles><style:page-layout style:name="Mpm1"><style:page-layout-properties {layout} /></style:page-layout></office:automatic-styles>"#
+    ))
+}
+
+#[test]
+fn a_reference_country_goes_away_for_a_language_without_a_region_in_native_mode() -> Result<()> {
+    use weavon_core::CompatMode;
+
+    let mut options = WriterOptions::default();
+    options.reference_doc = Some("reference.odt".into());
+    for (mode, lang, attributes) in [
+        (CompatMode::Native, "ja", r#"fo:language="ja" />"#),
+        (
+            CompatMode::Native,
+            "de-DE",
+            r#"fo:language="de" fo:country="DE" />"#,
+        ),
+        (
+            CompatMode::Pandoc,
+            "ja",
+            r#"fo:language="ja" fo:country="" />"#,
+        ),
+    ] {
+        let mut context = context_with_reference_styles(
+            r#"<office:styles><style:default-style style:family="paragraph"><style:text-properties fo:language="fr" fo:country="CA" /></style:default-style></office:styles>"#,
+        )?;
+        context.set_compat_mode(mode);
+        let mut doc = Pandoc::default();
+        let value = MetaValue::MetaString(lang.into());
+        doc.meta.0.insert("lang".into(), value);
+        let odt = write_odt(&doc, &options, &mut context)?;
+        let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
+        let styles = xml_part(&mut zip, "styles.xml")?;
+        assert!(styles.contains(attributes), "{lang}: {styles}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -888,7 +1101,7 @@ fn percentages_use_the_text_width_of_the_reference() -> Result<()> {
             r#"svg:width="2.91667in" svg:height="1.45833in""#,
         ),
     ] {
-        let found = frames_in(context_with_reference(layout)?, cases, &options)?;
+        let found = frames_in(context_with_page_layout(layout)?, cases, &options)?;
         assert_eq!(found, [expected], "{layout}");
     }
     // Without a reference document: 6.5in.
@@ -949,7 +1162,7 @@ fn empty_span_with_an_id_is_a_point_bookmark() -> Result<()> {
         ..Pandoc::default()
     };
     let xml = write_fodt(&doc, &WriterOptions::default(), &mut Context::pure())?;
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output.
     assert!(xml.contains(
         r#"<text:p text:style-name="Text_20_body"><text:bookmark text:name="x" /></text:p>"#
     ));
@@ -997,5 +1210,63 @@ fn a_cancel_stops_the_package_in_the_zip_writer() -> Result<()> {
     assert!(package(&context)? == expected.finish().map_err(zip_error)?);
     token.cancel();
     assert_eq!(package(&context).err(), Some(Error::Cancelled));
+    Ok(())
+}
+
+#[test]
+fn nested_super_and_subscript_emit_well_formed_odt_and_fodt() -> Result<()> {
+    let cases = [
+        vec![
+            Inline::Str("x".into()),
+            Inline::Superscript(vec![
+                Inline::Str("a".into()),
+                Inline::Subscript(vec![Inline::Str("b".into())]),
+            ]),
+        ],
+        vec![
+            Inline::Str("x".into()),
+            Inline::Subscript(vec![
+                Inline::Str("a".into()),
+                Inline::Superscript(vec![Inline::Str("b".into())]),
+            ]),
+        ],
+        vec![Inline::Superscript(vec![
+            Inline::Str("a".into()),
+            Inline::Subscript(vec![Inline::Emph(vec![Inline::Str("i".into())])]),
+        ])],
+    ];
+    for inlines in cases {
+        let doc = Pandoc {
+            blocks: vec![Block::Para(inlines)],
+            ..Pandoc::default()
+        };
+        let odt = write_odt(&doc, &WriterOptions::default(), &mut Context::pure())?;
+        let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
+        let content = xml_part(&mut zip, "content.xml")?;
+        assert!(
+            content.contains(r#"style:text-position="super 58%""#),
+            "{content}"
+        );
+        assert!(
+            !content.contains(r#"style:text-position="super 58%" style:text-position="sub 58%""#),
+            "{content}"
+        );
+        let parsed = crate::reader::read_package(
+            crate::reader::Body::Text,
+            &odt,
+            &weavon_core::ReaderOptions::default(),
+            &mut Context::pure(),
+        )?;
+        assert_eq!(parsed.blocks.len(), 1);
+
+        let fodt = write_fodt(&doc, &WriterOptions::default(), &mut Context::pure())?;
+        let flat = crate::reader::read_flat(
+            crate::reader::Body::Text,
+            &weavon_core::Sources::from_text(fodt),
+            &weavon_core::ReaderOptions::default(),
+            &mut Context::pure(),
+        )?;
+        assert_eq!(flat.blocks.len(), 1);
+    }
     Ok(())
 }

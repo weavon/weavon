@@ -35,6 +35,19 @@ pub(crate) fn char_class(c: char) -> CharClass {
     }
 }
 
+pub(crate) fn ascii_words(text: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at + text[at..].iter().position(u8::is_ascii_alphanumeric)?;
+        let is_gap = |byte: &u8| !byte.is_ascii_alphanumeric();
+        at = text[start..]
+            .iter()
+            .position(is_gap)
+            .map_or(text.len(), |len| start + len);
+        Some(start..at)
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct Analyzer {
     segmenter: Arc<dyn CjkSegmenter>,
@@ -59,6 +72,12 @@ impl Analyzer {
         mode: SegmentMode,
         token: &mut dyn FnMut(&str, Range<usize>),
     ) {
+        if folded.is_ascii() {
+            for word in ascii_words(folded.as_bytes()) {
+                self.run(folded, word, false, mode, token);
+            }
+            return;
+        }
         let mut run: Option<(usize, bool)> = None;
         for (offset, c) in folded.char_indices() {
             let class = char_class(c);
@@ -118,11 +137,11 @@ fn pairs_or_chars(
     max: usize,
     token: &mut dyn FnMut(&str, Range<usize>),
 ) {
-    let bounds: Vec<usize> = folded[span.clone()]
-        .char_indices()
-        .map(|(offset, _)| span.start + offset)
-        .chain([span.end])
-        .collect();
+    let mut bounds = Vec::new();
+    for (offset, _) in folded[span.clone()].char_indices() {
+        bounds.push(span.start + offset);
+    }
+    bounds.push(span.end);
     let width = if bounds.windows(3).all(|pair| pair[2] - pair[0] <= max) {
         2
     } else {

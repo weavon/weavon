@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # A small image with the weavon program. The pandoc command in the image runs
-# weavon in Pandoc 3.14 mode.
+# weavon in Pandoc 3.15 mode.
 #
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/weavon/weavon notes.md -o notes.pdf
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" --entrypoint pandoc ghcr.io/weavon/weavon notes.md -o notes.html
@@ -14,13 +14,13 @@
 # The default build copies the static musl binary of a GitHub Release. It runs
 # no program of the target platform, so a multi-platform build needs no emulator.
 #
-#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg WEAVON_VERSION=v0.3.2 .
+#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg WEAVON_VERSION=v0.3.3 .
 #
 # WEAVON_SOURCE=source compiles the binary from this checkout instead.
 #
 #   docker build --build-arg WEAVON_SOURCE=source -t weavon:dev .
 
-ARG WEAVON_VERSION=v0.3.2
+ARG WEAVON_VERSION=v0.3.3
 ARG WEAVON_SOURCE=release
 # Keep this value equal to the channel in rust-toolchain.toml. Docker uses the
 # digest of the binary-source image, not its tag, so change that digest with it.
@@ -83,7 +83,7 @@ FROM scratch
 ARG WEAVON_VERSION
 LABEL io.modelcontextprotocol.server.name="io.github.weavon/weavon" \
       org.opencontainers.image.title="Weavon" \
-      org.opencontainers.image.description="Convert documents between formats. The pandoc command runs Weavon in Pandoc 3.14 mode." \
+      org.opencontainers.image.description="Convert documents between formats. The pandoc command runs Weavon in Pandoc 3.15 mode." \
       org.opencontainers.image.source="https://github.com/weavon/weavon" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.version="${WEAVON_VERSION}"

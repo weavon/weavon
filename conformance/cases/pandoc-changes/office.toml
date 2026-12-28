@@ -1,0 +1,57 @@
+[[case]]
+id = "docx-first-row-has-fewer-columns"
+cmd = ["-f", "docx", "-t", "native", "conformance/fixtures/pandoc-changes/first-row-has-fewer-columns.docx"]
+
+[[case]]
+id = "docx-w-dir-and-w-bdo"
+cmd = ["-f", "docx", "-t", "native", "conformance/fixtures/pandoc-changes/w-dir-and-w-bdo.docx"]
+
+[[case]]
+id = "docx-w-ruby"
+cmd = ["-f", "docx", "-t", "native", "conformance/fixtures/pandoc-changes/w-ruby.docx"]
+
+[[case]]
+id = "docx-skipped-content-warning"
+cmd = ["--verbose", "-f", "docx", "-t", "native", "conformance/fixtures/pandoc-changes/skippedcontent-warning.docx"]
+
+[[case]]
+id = "odt-spaces-in-inline-code-and-code-blocks"
+cmd = ["-f", "odt", "-t", "native", "conformance/fixtures/pandoc-changes/spaces-in-inline-code-and-code-blocks.odt"]
+
+[[case]]
+id = "docx-unclosed-comment"
+cmd = ["-f", "markdown", "-t", "docx", "-o", "result.docx"]
+input = '''
+a [c]{.comment-start id="1" author="x" date="2020-01-01T00:00:00Z"} b
+'''
+oracle_data = ["reference.docx"]
+capture_files = { zip = ["result.docx"] }
+
+[[case]]
+id = "pptx-marker-before-code"
+cmd = ["-f", "markdown", "-t", "pptx", "-o", "result.pptx"]
+input = '''
+# S
+
+- `code` a
+- b
+
+1. `x`
+'''
+oracle_data = ["reference.pptx"]
+capture_files = { zip = ["result.pptx"] }
+
+[[case]]
+id = "pptx-hidden-heading-class"
+cmd = ["-f", "markdown", "-t", "pptx", "-o", "result.pptx"]
+input = '''
+# S {.hidden}
+
+a
+
+# T
+
+b
+'''
+oracle_data = ["reference.pptx"]
+capture_files = { zip = ["result.pptx"] }

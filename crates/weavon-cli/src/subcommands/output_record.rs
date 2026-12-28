@@ -7,30 +7,48 @@
 //! the file with its current hash, or when the user passes `--force`.
 //!
 //! Before a build writes its first output, it lists its planned outputs in
-//! `.weavon-generated.pending`. Directly after it writes an output, it adds a
-//! line with the hash of the output to that file and syncs it. It removes the
-//! pending file after it writes the record. When a build stops before its
-//! end, the next build records each hash of the pending file, so a file that
-//! the user changes after the stop is refused. A planned output with no hash
-//! line (the build stopped between the write and the line) is refused with
-//! its own reason until the user removes or replaces it.
+//! `.weavon-generated.pending`. Around the write of an output, it adds two lines
+//! with the hash of the output to that file: an intent line before the rename,
+//! which it syncs, and a hash line after the rename. It removes the pending file
+//! after it writes the record.
+//!
+//! When a build stops before its end, the next build records each hash line,
+//! and each intent line whose output has that hash. So the point at which a
+//! build stops never makes its own output look like a change of the user, and a
+//! file that the user changes after the stop is refused. A planned output that
+//! has only an intent line, or no line, and that has a content that no line
+//! names is refused with its own reason until the user removes or replaces it.
+//!
+//! One build at a time uses these files, because each build holds the lock of
+//! its output folder.
 
-use crate::CliResult;
+use crate::BoxError;
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use weavon::ast::slicing::SliceExt as _;
+use weavon::os_path::{decode, encode};
 
 use weavon::ast::SortCold as _;
 
-use super::batch::{resolve_real_path, write_bytes_atomic};
+use super::batch::{
+    LockState, publish, remove_temporary_files, resolve_real_path, stage_output, stop_for_test,
+    write_state,
+};
 use super::document::note;
 
 pub(super) const RECORD_FILE: &str = ".weavon-generated";
 const PENDING_FILE: &str = ".weavon-generated.pending";
-const LEGACY_MARKER: &str = ".weavon-output";
+/// Starts an intent line, and stands between its fields in place of the tab of a
+/// hash line. [`escape`] never gives this text. Earlier versions skip the line.
+const INTENT: &str = "%=";
+pub(super) const MARKER_FILE: &str = ".weavon-output";
+pub(super) const MARKER_TEXT: &str = "weavon-output .weavon-generated\n";
+const OLD_MARKER_TEXT: &str = "weavon-output\n";
 const MAX_RECORD_BYTES: u64 = 16 << 20;
 const LISTED_NAMES: usize = 5;
 
@@ -65,6 +83,17 @@ struct Entry {
     path: String,
     hash: String,
     source: Option<String>,
+}
+
+impl Entry {
+    fn line(&self) -> String {
+        format!(
+            "{}\t{}\t{}\n",
+            self.hash,
+            escape(&self.path),
+            escape(self.source.as_deref().unwrap_or_default())
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -124,24 +153,25 @@ impl OutputRecord {
         self.found
     }
 
-    /// True when the folder has the marker of Weavon 0.3.0 and no record.
-    fn is_legacy_folder(&self) -> bool {
+    /// The last versions with the old marker also wrote a record. So this is
+    /// true for a folder of these versions that lost its record.
+    fn has_old_marker_and_no_record(&self) -> bool {
+        let marker = self.root.join(MARKER_FILE);
         !self.found
-            && std::fs::symlink_metadata(self.root.join(LEGACY_MARKER))
-                .is_ok_and(|meta| meta.is_file())
+            && std::fs::symlink_metadata(&marker)
+                .is_ok_and(|meta| meta.is_file() && meta.len() == OLD_MARKER_TEXT.len() as u64)
+            && std::fs::read_to_string(&marker).is_ok_and(|text| text == OLD_MARKER_TEXT)
     }
 
     /// Returns the state of `path`, which must be in the output folder.
-    pub(super) fn state_of(&self, path: &Path) -> CliResult<Existing> {
+    pub(super) fn state_of(&self, path: &Path) -> Result<Existing> {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Existing::Missing);
             }
             Err(error) => {
-                return Err(
-                    weavon::error::io_error(&path.to_string_lossy(), "metadata", &error).into(),
-                );
+                return Err(crate::io_error(&path.to_string_lossy(), "metadata", &error));
             }
         };
         if meta.file_type().is_symlink() {
@@ -174,24 +204,23 @@ impl OutputRecord {
         planned: &[PathBuf],
         protected_inputs: &[PathBuf],
         force: bool,
-    ) -> CliResult<()> {
+    ) -> Result<()> {
         let holds_source = protected_inputs.iter().any(|input| {
             resolve_real_path(input)
                 .unwrap_or_else(|_| input.clone())
                 .starts_with(&self.root)
         });
-        let can_adopt_legacy = !holds_source && self.is_legacy_folder();
+        let can_adopt_legacy = !holds_source && self.has_old_marker_and_no_record();
         let mut adopted = false;
         let mut refused: Vec<(&Path, Existing)> = Vec::new();
         for path in planned {
             match self.state_of(path)? {
                 Existing::Missing | Existing::Unchanged => {}
                 Existing::Folder => {
-                    return Err(crate::opt_err_fmt(format_args!(
+                    return Err(opt_err!(
                         "weavon build: cannot overwrite directory '{}'",
-                        path.display()
-                    ))
-                    .into());
+                        display: path.display()
+                    ));
                 }
                 Existing::Untracked | Existing::Changed | Existing::Interrupted if force => {}
                 Existing::Untracked if can_adopt_legacy => adopted = true,
@@ -199,15 +228,13 @@ impl OutputRecord {
             }
         }
         if !refused.is_empty() {
-            return Err(self.refusal(&refused).into());
+            return Err(self.refusal(&refused));
         }
         if self.damaged_lines > 0 {
-            note(&weavon::ast::join_text!(
-                "[WARNING] weavon build: ignoring ",
-                self.damaged_lines,
-                " line(s) of '",
-                self.root.join(RECORD_FILE).display(),
-                "' that Weavon cannot read"
+            note(&say!(
+                "[WARNING] weavon build: ignoring {} line(s) of '{}' that Weavon cannot read",
+                display: self.damaged_lines,
+                self.root.join(RECORD_FILE).display()
             ));
         }
         if adopted {
@@ -219,8 +246,8 @@ impl OutputRecord {
         Ok(())
     }
 
-    fn refusal(&self, refused: &[(&Path, Existing)]) -> weavon::Error {
-        let mut text = String::from("weavon build: refusing to overwrite ");
+    fn refusal(&self, refused: &[(&Path, Existing)]) -> BoxError {
+        let mut text = String::from(cold!("weavon build: refusing to overwrite "));
         if let [(path, state)] = refused {
             let _ = write!(text, "'{}': {}.", path.display(), reason(*state));
         } else {
@@ -240,22 +267,22 @@ impl OutputRecord {
         }
         if refused.iter().any(|(_, s)| *s == Existing::Changed) {
             text.push_str(
-                "\nhint: copy your changes into the source file, then delete the output file or pass '--force' to replace it.",
+                cold!("\nhint: copy your changes into the source file, then delete the output file or pass '--force' to replace it."),
             );
         }
         if refused.iter().any(|(_, s)| *s == Existing::Interrupted) {
-            text.push_str(
-                "\nhint: check the file, then delete it or pass '--force' to replace it.",
-            );
+            text.push_str(cold!(
+                "\nhint: check the file, then delete it or pass '--force' to replace it."
+            ));
         }
         if refused.iter().any(|(_, s)| *s == Existing::SymbolicLink) {
             text.push_str(
-                "\nhint: remove the link or choose another '--output-dir'. Weavon does not write through a link, also with '--force'.",
+                cold!("\nhint: remove the link or choose another '--output-dir'. Weavon does not write through a link, also with '--force'."),
             );
         }
         if refused.iter().any(|(_, s)| *s == Existing::Untracked) {
             text.push_str(
-                "\nhint: move the file away, choose another '--output-dir', or pass '--force' to replace it.",
+                cold!("\nhint: move the file away, choose another '--output-dir', or pass '--force' to replace it."),
             );
         }
         crate::opt_err(&text)
@@ -265,7 +292,7 @@ impl OutputRecord {
     /// that `rule` selects. A file that changed after Weavon wrote it stays,
     /// and the record stops listing it. A folder that the removal empties is
     /// removed.
-    pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> CliResult<()> {
+    pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> Result<()> {
         let planned: HashSet<String> = planned
             .iter()
             .filter_map(|path| self.relative(path))
@@ -276,7 +303,7 @@ impl OutputRecord {
             .keys()
             .filter(|key| !planned.contains(*key))
             .cloned()
-            .collect();
+            .collect_vec();
         keys.sort_cold();
         let mut removed = Vec::new();
         let mut kept = Vec::new();
@@ -289,13 +316,13 @@ impl OutputRecord {
             {
                 continue;
             }
-            let path = self.root.join(&entry.path);
+            let path = self.root.join(decode(&entry.path));
             let inside = resolve_real_path(&path).is_ok_and(|real| real.starts_with(&self.root));
             let is_file = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
             if inside && is_file {
                 if hash_output(&path).as_deref() == Some(entry.hash.as_str()) {
                     std::fs::remove_file(&path).map_err(|error| {
-                        weavon::error::io_error(&path.to_string_lossy(), "removeFile", &error)
+                        crate::io_error(&path.to_string_lossy(), "removeFile", &error)
                     })?;
                     self.remove_empty_parents(&path);
                     removed.push(entry.path.clone());
@@ -309,32 +336,31 @@ impl OutputRecord {
         if !removed.is_empty() {
             let one = removed.len() == 1;
             let why = match (rule, one) {
-                (Prune::SourceGone, true) => "its source file is gone",
-                (Prune::SourceGone, false) => "their source files are gone",
-                (Prune::NotPlanned, true) => "this build does not make it",
-                (Prune::NotPlanned, false) => "this build does not make them",
+                (Prune::SourceGone, true) => cold!("its source file is gone"),
+                (Prune::SourceGone, false) => cold!("their source files are gone"),
+                (Prune::NotPlanned, true) => cold!("this build does not make it"),
+                (Prune::NotPlanned, false) => cold!("this build does not make them"),
             };
-            note(&format!(
-                "removed {} from '{}' because {why}: {}",
-                count_files(removed.len()),
+            note(&say!(
+                "removed {} from '{}' because {}: {}",
+                display: count_files(removed.len()),
                 self.root.display(),
+                why,
                 list_names(&removed)
             ));
         }
         for path in kept {
-            note(&weavon::ast::join_text!(
-                "kept '",
-                self.root.join(path).display(),
-                "' because it changed after Weavon wrote it; Weavon no longer tracks this file"
+            note(&say!(
+                "kept '{}' because it changed after Weavon wrote it; Weavon no longer tracks this file",
+                display: self.root.join(decode(&path)).display()
             ));
         }
         Ok(())
     }
 
-    /// Lists the planned outputs in the pending file before the first write.
     /// Lists the planned outputs in the pending file before the first write,
     /// and opens the file for the hash lines of the writes.
-    pub(super) fn begin(&self, planned: &[PathBuf]) -> CliResult<Journal> {
+    pub(super) fn begin(&self, planned: &[PathBuf]) -> Result<Journal> {
         let mut body = String::new();
         for path in planned {
             if let Some(rel) = self.relative(path) {
@@ -343,13 +369,11 @@ impl OutputRecord {
             }
         }
         let pending = self.root.join(PENDING_FILE);
-        write_bytes_atomic(&pending, body.as_bytes())?;
+        write_state(&pending, body.as_bytes())?;
         let file = std::fs::OpenOptions::new()
             .append(true)
             .open(&pending)
-            .map_err(|error| {
-                weavon::error::io_error(&pending.to_string_lossy(), "withFile", &error)
-            })?;
+            .map_err(|error| crate::io_error(&pending.to_string_lossy(), "withFile", &error))?;
         Ok(Journal {
             root: self.root.clone(),
             writes: Mutex::new((file, Vec::new())),
@@ -364,9 +388,10 @@ impl OutputRecord {
         let pending = self.root.join(PENDING_FILE);
         if self.dirty {
             if let Err(error) = self.save() {
-                note(&format!(
-                    "[WARNING] weavon build: cannot write '{}': {error}",
-                    self.root.join(RECORD_FILE).display()
+                note(&say!(
+                    "[WARNING] weavon build: cannot write '{}': {}",
+                    display: self.root.join(RECORD_FILE).display(),
+                    error
                 ));
                 return;
             }
@@ -376,39 +401,30 @@ impl OutputRecord {
             let _ = std::fs::remove_file(pending);
             return;
         }
-        let mut paths: Vec<&String> = self.interrupted.iter().collect();
+        let mut paths: Vec<&String> = self.interrupted.iter().collect_vec();
         paths.sort_cold();
         let body: String = paths
             .iter()
             .map(|rel| weavon::ast::join_text!(escape(rel), "\n"))
             .collect();
-        let _ = write_bytes_atomic(&pending, body.as_bytes());
+        let _ = write_state(&pending, body.as_bytes());
     }
 
-    fn save(&self) -> CliResult<()> {
+    fn save(&self) -> Result<()> {
         let record = self.root.join(RECORD_FILE);
         if std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(crate::opt_err("the record is a symbolic link").into());
+            return Err(opt_err!("the record is a symbolic link"));
         }
-        let mut entries: Vec<&Entry> = self.entries.values().collect();
+        let mut entries: Vec<&Entry> = self.entries.values().collect_vec();
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
-        let mut body = String::new();
-        for entry in entries {
-            let _ = writeln!(
-                body,
-                "{}\t{}\t{}",
-                entry.hash,
-                escape(&entry.path),
-                entry.source.as_deref().map(escape).unwrap_or_default()
-            );
-        }
-        write_bytes_atomic(&record, body.as_bytes()).map_err(Into::into)
+        let body: String = entries.into_iter().map(Entry::line).collect();
+        write_state(&record, body.as_bytes())
     }
 
     fn source_is_gone(&self, entry: &Entry) -> bool {
         entry.source.as_ref().is_some_and(|source| {
             matches!(
-                std::fs::symlink_metadata(self.root.join(source)),
+                std::fs::symlink_metadata(self.root.join(decode(source))),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             )
         })
@@ -432,45 +448,52 @@ impl OutputRecord {
     }
 }
 
-/// Adds one hash line to the pending file for each output that a build
-/// writes, while the build runs.
+/// Writes the outputs of a build, with their lines in the pending file.
 pub(super) struct Journal {
     root: PathBuf,
     writes: Mutex<(std::fs::File, Vec<Entry>)>,
 }
 
 impl Journal {
-    /// Records the hash of `path` directly after its write. The line is
-    /// synced before the build continues.
-    pub(super) fn written(&self, path: &Path, source: Option<&Path>, hash: Option<String>) {
-        if hash.is_some() && !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
-            return;
+    pub(super) fn write(&self, path: &Path, source: Option<&Path>, bytes: &[u8]) -> Result<()> {
+        let staged = stage_output(path, bytes)?;
+        let entry = relative_in(&self.root, path).map(|rel| Entry {
+            path: rel,
+            hash: weavon::shared::sha256_hex(bytes),
+            source: source_field(&self.root, source),
+        });
+        if let Some(entry) = &entry {
+            let intent = weavon::ast::join_text!(INTENT, entry.line().replace('\t', INTENT));
+            self.add(&intent, None, sync)?;
         }
-        let Some(rel) = relative_in(&self.root, path) else {
-            return;
-        };
-        let Some(hash) = hash.or_else(|| hash_output(path)) else {
-            return;
-        };
-        let source = source_field(&self.root, source);
-        let line = format!(
-            "{hash}\t{}\t{}\n",
-            escape(&rel),
-            escape(source.as_deref().unwrap_or_default())
-        );
+        stop_for_test("WEAVON_TEST_STOP_BEFORE_RENAME");
+        publish(staged)?;
+        stop_for_test("WEAVON_TEST_STOP_BEFORE_HASH_LINE");
+        entry.map_or(Ok(()), |entry| self.written(entry))
+    }
+
+    fn written(&self, entry: Entry) -> Result<()> {
+        self.add(&entry.line(), Some(entry), |_| Ok(()))
+    }
+
+    fn add(
+        &self,
+        line: &str,
+        entry: Option<Entry>,
+        sync: fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> Result<()> {
         let mut writes = self
             .writes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (file, entries) = &mut *writes;
-        let _ = file
-            .write_all(line.as_bytes())
-            .and_then(|()| file.sync_data());
-        entries.push(Entry {
-            path: rel,
-            hash,
-            source,
-        });
+        entries.extend(entry);
+        file.write_all(line.as_bytes())
+            .and_then(|()| sync(file))
+            .map_err(|error| {
+                let pending = self.root.join(PENDING_FILE);
+                crate::io_error(&pending.to_string_lossy(), "withFile", &error)
+            })
     }
 
     pub(super) fn finish(self, record: &mut OutputRecord) {
@@ -488,6 +511,27 @@ impl Journal {
     }
 }
 
+fn sync(file: &std::fs::File) -> std::io::Result<()> {
+    match file.sync_data() {
+        Err(error) if has_no_sync(&error) => Ok(()),
+        result => result,
+    }
+}
+
+/// Some network folders have no sync operation. macOS then gives `ENOTSUP`,
+/// which has no [`std::io::ErrorKind`].
+fn has_no_sync(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(nix::errno::Errno::ENOTSUP as i32) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        ErrorKind::Unsupported | ErrorKind::InvalidInput
+    )
+}
+
 /// Returns the path of `path` below `root`, with `/` between the parts, or
 /// `None` when the real path is outside `root`.
 fn relative_in(root: &Path, path: &Path) -> Option<String> {
@@ -496,7 +540,7 @@ fn relative_in(root: &Path, path: &Path) -> Option<String> {
     let parts: Vec<String> = rel
         .components()
         .map(|part| match part {
-            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            Component::Normal(name) => Some(encode(name).into_owned()),
             _ => None,
         })
         .collect::<Option<_>>()?;
@@ -519,30 +563,38 @@ fn read_pending(root: &Path) -> String {
     }
 }
 
-/// Takes over the files of a build that stopped before it wrote its record.
-/// Each hash line of the pending file goes into the record, so a file that
-/// the user changed after the stop is refused as a changed file. A planned
-/// output with no hash line stays in the pending file as interrupted.
-pub(super) fn recover_interrupted_build(root: &Path) {
-    if std::fs::symlink_metadata(root.join(PENDING_FILE)).is_err() {
+/// Takes over the files of a build that stopped before it wrote its record, and
+/// removes its temporary files. Each hash line of the pending file goes into the
+/// record, so a file that the user changed after the stop is refused as a
+/// changed file. An intent line goes into the record when the output has its
+/// hash. Each other planned output stays in the pending file as interrupted.
+pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
+    let is_stopped = std::fs::symlink_metadata(root.join(PENDING_FILE)).is_ok();
+    remove_temporary_files(root, is_stopped, lock);
+    if !is_stopped {
         return;
     }
     let text = read_pending(root);
     let mut record = OutputRecord::load(root);
-    let mut written = HashSet::new();
-    let mut recovered = 0usize;
-    for line in text.lines().filter(|line| line.contains('\t')) {
-        let Some(entry) = parse_line(line) else {
-            continue;
+    let mut written: HashMap<String, (Entry, bool)> = HashMap::new();
+    for line in text.lines() {
+        let (entry, is_written) = match line.strip_prefix(INTENT) {
+            Some(intent) => (parse_line(&intent.replace(INTENT, "\t")), false),
+            None if line.contains('\t') => (parse_line(line), true),
+            None => continue,
         };
-        let key = lookup_key(&entry.path);
-        if hash_output(&root.join(&entry.path)).as_deref() == Some(entry.hash.as_str()) {
-            recovered += 1;
+        if let Some(entry) = entry {
+            written.insert(lookup_key(&entry.path), (entry, is_written));
         }
-        written.insert(key.clone());
-        record.entries.insert(key, entry);
-        record.dirty = true;
     }
+    let mut recovered = 0usize;
+    written.retain(|_, (entry, is_written)| {
+        let is_current =
+            hash_output(&root.join(decode(&entry.path))).as_deref() == Some(entry.hash.as_str());
+        recovered += usize::from(is_current);
+        is_current || *is_written
+    });
+    record.dirty |= !written.is_empty();
     let planned: HashMap<String, String> = text
         .lines()
         .filter(|line| !line.contains('\t'))
@@ -552,9 +604,9 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     record.interrupted.clear();
     let mut interrupted = HashSet::new();
     for (key, rel) in planned {
-        if !written.contains(&key)
+        if !written.contains_key(&key)
             && matches!(
-                record.state_of(&root.join(&rel)),
+                record.state_of(&root.join(decode(&rel))),
                 Ok(Existing::Untracked | Existing::Changed)
             )
         {
@@ -562,26 +614,28 @@ pub(super) fn recover_interrupted_build(root: &Path) {
         }
     }
     record.interrupted = interrupted;
+    let written = written.into_iter().map(|(key, (entry, _))| (key, entry));
+    record.entries.extend(written);
     record.finish();
     if recovered > 0 {
-        note(&weavon::ast::join_text!(
-            "recorded ",
-            count_files(recovered),
-            " in '",
-            root.display(),
-            "' that an interrupted build wrote"
+        note(&say!(
+            "recorded {} in '{}' that an interrupted build wrote",
+            display: count_files(recovered),
+            root.display()
         ));
     }
 }
 
 fn reason(state: Existing) -> &'static str {
     match state {
-        Existing::Changed => "the file changed after Weavon wrote it",
-        Existing::SymbolicLink => "the path is a symbolic link",
+        Existing::Changed => cold!("the file changed after Weavon wrote it"),
+        Existing::SymbolicLink => cold!("the path is a symbolic link"),
         Existing::Interrupted => {
-            "a build stopped while it wrote this file, so Weavon cannot tell if you changed it"
+            cold!(
+                "a build stopped while it wrote this file, so Weavon cannot tell if you changed it"
+            )
         }
-        _ => "Weavon has no record that it wrote this file",
+        _ => cold!("Weavon has no record that it wrote this file"),
     }
 }
 
@@ -598,7 +652,7 @@ fn list_names(names: &[String]) -> String {
         .iter()
         .take(LISTED_NAMES)
         .map(String::as_str)
-        .collect::<Vec<_>>()
+        .collect_vec()
         .join(", ");
     if names.len() > LISTED_NAMES {
         let _ = write!(text, " and {} more", names.len() - LISTED_NAMES);
@@ -658,8 +712,8 @@ fn lookup_key(path: &str) -> String {
 
 /// Gives the path of `target` from `root`, for example `../docs/a.md`.
 pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
-    let root_parts: Vec<Component<'_>> = root.components().collect();
-    let target_parts: Vec<Component<'_>> = target.components().collect();
+    let root_parts: Vec<Component<'_>> = root.components().collect_vec();
+    let target_parts: Vec<Component<'_>> = target.components().collect_vec();
     let common = root_parts
         .iter()
         .zip(&target_parts)
@@ -669,11 +723,11 @@ pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
         return target.to_string_lossy().replace('\\', "/");
     }
     let mut parts: Vec<String> = vec!["..".to_owned(); root_parts.len() - common];
-    parts.extend(
+    parts.push_all(
         target_parts
             .at(common..)
             .iter()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+            .map(|part| encode(part.as_os_str()).into_owned()),
     );
     parts.join("/")
 }
@@ -683,6 +737,7 @@ fn escape(text: &str) -> String {
     for ch in text.chars() {
         match ch {
             '%' => out.push_str("%25"),
+            '\0' => out.push_str("%00"),
             '\t' => out.push_str("%09"),
             '\n' => out.push_str("%0A"),
             '\r' => out.push_str("%0D"),
@@ -700,6 +755,7 @@ fn unescape(text: &str) -> Option<String> {
         let code = rest.get(at + 1..at + 3)?;
         out.push(weavon::ast::match_name! { code,
             "25" => '%',
+            "00" => '\0',
             "09" => '\t',
             "0A" => '\n',
             "0D" => '\r',
@@ -730,9 +786,10 @@ mod tests {
         let bytes = b"output";
         let hash = weavon::shared::sha256_hex(bytes);
         let line = format!("{hash}\tpage.html\t\n");
+        let entry = parse_line(line.trim_end_matches('\n')).unwrap();
         std::fs::write(&path, bytes).unwrap();
         std::fs::write(&path, b"edit before journal").unwrap();
-        journal.written(&path, None, Some(hash));
+        journal.written(entry).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join(PENDING_FILE)).unwrap(),
             format!("page.html\n{line}")
@@ -746,6 +803,40 @@ mod tests {
         assert_eq!(
             OutputRecord::load(&root).state_of(&path).unwrap(),
             Existing::Changed
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_no_sync_operation_is_no_error() {
+        use nix::errno::Errno;
+        let is_ignored = |code: Errno| super::has_no_sync(&std::io::Error::from(code));
+        assert!([Errno::ENOTSUP, Errno::EINVAL].into_iter().all(is_ignored));
+        assert!(![Errno::EIO, Errno::ENOSPC].into_iter().any(is_ignored));
+    }
+
+    #[test]
+    fn a_hash_line_that_cannot_be_written_is_an_error_and_the_record_keeps_the_hash() {
+        use super::{Existing, OutputRecord, PENDING_FILE};
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("weavon-hash-line-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("page.html");
+        let mut record = OutputRecord::load(&root);
+        let journal = record.begin(std::slice::from_ref(&path)).unwrap();
+        journal.writes.lock().unwrap().0 = std::fs::File::open(root.join(PENDING_FILE)).unwrap();
+        std::fs::write(&path, b"output").unwrap();
+        let hash = weavon::shared::sha256_hex(b"output");
+        let entry = parse_line(&format!("{hash}\tpage.html\t")).unwrap();
+        let error = journal.written(entry).unwrap_err();
+        assert!(error.to_string().contains(PENDING_FILE), "{error}");
+        journal.finish(&mut record);
+        assert_eq!(
+            OutputRecord::load(&root).state_of(&path).unwrap(),
+            Existing::Unchanged
         );
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -778,6 +869,24 @@ mod tests {
         let name = "a\tb\nc%d.html";
         assert_eq!(unescape(&escape(name)).as_deref(), Some(name));
         assert!(unescape("bad%zz").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn record_lines_distinguish_raw_bytes_from_literal_escapes() {
+        use super::{Entry, decode, encode};
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let name = std::ffi::OsStr::from_bytes(b"x-\xff%00fe.html");
+        let entry = Entry {
+            path: encode(name).into_owned(),
+            hash: "b".repeat(64),
+            source: None,
+        };
+        let line = entry.line();
+        assert!(!line.contains('\0'));
+        let read = parse_line(line.trim_end_matches('\n')).unwrap();
+        assert_eq!(decode(&read.path).as_os_str(), name);
     }
 
     #[test]

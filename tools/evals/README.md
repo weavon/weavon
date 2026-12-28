@@ -89,6 +89,7 @@ A PDF case passes when each item of this list is true.
 - The output gives the expected pages, page boxes, rotation, text, and form values.
 - Each kept page has the same content stream after decoding.
 - A tagged input keeps its structure tree.
+- When a tagged form is flattened, each text field has a `Form` tag with its name, role and a link to its content on the page.
 - An incremental edit keeps the input as a byte prefix and changes no object outside the address.
 - An optimized file is smaller than its input.
 - A redacted term is not in the file bytes, a decoded stream, a string of any revision, or the text that a page shows. A stream that the check cannot decode, or a font with no Unicode map, gives an inconclusive result and not a pass.

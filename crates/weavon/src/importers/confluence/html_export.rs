@@ -436,21 +436,10 @@ fn clean_confluence_html_attrs(
 }
 
 fn collect_elem_text(tokens: &BorrowedTokens<'_>, start: usize, tag_lower: &str) -> String {
-    let mut out = String::new();
-    let mut depth = 1usize;
-    let mut i = start + 1;
-    while depth > 0
-        && let Some(tok) = tokens.tokens.get(i)
-    {
-        match &tok.kind {
-            BorrowedTokenKind::Open(n, _) if n.eq_ignore_ascii_case(tag_lower) => depth += 1,
-            BorrowedTokenKind::Close(n) if n.eq_ignore_ascii_case(tag_lower) => depth -= 1,
-            BorrowedTokenKind::Text(t) => out.push_str(t),
-            _ => {}
-        }
-        i += 1;
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    super::super::element_text(tokens, start, tag_lower)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn peek_child_with_class_text(

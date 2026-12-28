@@ -22,10 +22,13 @@ pub struct Located {
 pub struct YamlError {
     /// The error.
     pub error: Box<Located>,
-    /// A second position that the error refers to, for example the first key
-    /// of a duplicate key.
-    pub note: Option<Box<Located>>,
+    /// The positions and the errors that Pandoc shows after the error, for
+    /// example the first key of a duplicate key.
+    pub more: Vec<Located>,
 }
+
+pub(crate) type Fault = Box<YamlError>;
+pub(crate) type Result<T> = std::result::Result<T, Fault>;
 
 /// The place where the YAML text comes from. It decides the first line of the
 /// error text, the file name in front of each position and the line numbers.
@@ -57,7 +60,7 @@ impl YamlError {
     pub(crate) fn new(error: Located) -> Self {
         YamlError {
             error: Box::new(error),
-            note: None,
+            more: Vec::new(),
         }
     }
 
@@ -105,9 +108,9 @@ impl YamlError {
     fn display(&self, name: &str, offset: usize) -> String {
         let mut out = String::new();
         render(&mut out, &self.error, name, offset);
-        if let Some(note) = &self.note {
+        for located in &self.more {
             out.push('\n');
-            render(&mut out, note, name, offset);
+            render(&mut out, located, name, offset);
         }
         out
     }
@@ -175,6 +178,16 @@ impl fmt::Display for YamlError {
 
 impl std::error::Error for YamlError {}
 
+/// Returns `true` for a character that Pandoc shows in an error text. It shows
+/// the code of each other character.
+pub(crate) fn is_printable(c: char) -> bool {
+    weavon_ast::ucd::general_category_15_1(c).is_printable()
+}
+
+pub(crate) fn first_line(text: &str) -> &str {
+    text.split('\n').next().unwrap_or("")
+}
+
 /// Finds the line and the column of a byte position. Positions mostly come
 /// in increasing order, so the index keeps the last answer and counts on from
 /// it on the same line.
@@ -195,14 +208,15 @@ impl<'a> LineIndex<'a> {
         }
     }
 
+    fn line_start(&self, line: usize) -> usize {
+        let start = line.checked_sub(1).and_then(|i| self.starts.get(i));
+        start.copied().unwrap_or(0)
+    }
+
     pub(crate) fn mark(&self, pos: usize) -> Mark {
         let pos = pos.min(self.text.len());
         let line = self.starts.partition_point(|start| *start <= pos);
-        let start = line
-            .checked_sub(1)
-            .and_then(|i| self.starts.get(i))
-            .copied()
-            .unwrap_or(0);
+        let start = self.line_start(line);
         let (last_pos, last_mark) = self.last.get();
         let (from, column) = if last_mark.line == line && last_pos <= pos && last_pos >= start {
             (last_pos, last_mark.column)
@@ -219,12 +233,7 @@ impl<'a> LineIndex<'a> {
 
     /// Returns the byte position of a mark.
     pub(crate) fn position(&self, mark: Mark) -> usize {
-        let start = mark
-            .line
-            .checked_sub(1)
-            .and_then(|i| self.starts.get(i))
-            .copied()
-            .unwrap_or(0);
+        let start = self.line_start(mark.line);
         let rest = self.text.get(start..).unwrap_or("");
         let offset = rest
             .char_indices()
@@ -233,28 +242,43 @@ impl<'a> LineIndex<'a> {
         start + offset
     }
 
-    /// Returns the text of the line of a position.
-    pub(crate) fn source(&self, pos: usize) -> String {
-        let pos = pos.min(self.text.len());
-        let line = self.starts.partition_point(|start| *start <= pos);
-        let start = line
-            .checked_sub(1)
-            .and_then(|i| self.starts.get(i))
-            .copied()
-            .unwrap_or(0);
-        let rest = self.text.get(start..).unwrap_or("");
-        rest.split('\n').next().unwrap_or("").to_string()
+    pub(crate) fn after(&self, pos: usize) -> &'a str {
+        self.text.get(pos..).unwrap_or("")
     }
 
     pub(crate) fn located(&self, pos: usize, message: impl Into<String>) -> Located {
+        let mark = self.mark(pos);
+        let rest = self.text.get(self.line_start(mark.line)..).unwrap_or("");
         Located {
-            mark: self.mark(pos),
+            mark,
             message: message.into(),
-            source: self.source(pos),
+            source: first_line(rest).to_string(),
         }
     }
 
-    pub(crate) fn error(&self, pos: usize, message: impl Into<String>) -> YamlError {
-        YamlError::new(self.located(pos, message))
+    pub(crate) fn error(&self, pos: usize, message: impl Into<String>) -> Fault {
+        Box::new(YamlError::new(self.located(pos, message)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unexpected_characters_use_the_pinned_printable_categories() {
+        for (character, shown) in [
+            ('\u{301}', "'\u{301}'"),
+            ('\u{93f}', "'\u{93f}'"),
+            ('\u{11f04}', "'\u{11f04}'"),
+            ('\u{1c89}', "U+1C89"),
+            ('\u{200b}', "U+200B"),
+            ('\u{16ea0}', "U+16EA0"),
+        ] {
+            let text = format!("a: [a]{character}\n");
+            let error = crate::parse(&text, crate::Limits::default()).unwrap_err();
+            assert_eq!(
+                error.error.message,
+                format!("unexpected {shown} after the end of a flow collection")
+            );
+        }
     }
 }

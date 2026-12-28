@@ -6,6 +6,8 @@ use weavon_ast::Text;
 
 use crate::NonEmpty;
 use crate::ids::{ParaFormatId, RunFormatId, StoryId};
+use crate::sheet::SheetSection;
+use crate::slide::SlideSection;
 use crate::units::{Length, PositiveLength, SignedLength};
 
 /// A section of a source document.
@@ -68,22 +70,35 @@ pub struct WordSection {
     pub vertical_align: VerticalAlign,
     /// Where the footnotes and endnotes of the section go.
     pub notes: NotePlacement,
+    /// The direction of the lines (`w:textDirection`).
+    pub writing_mode: WritingMode,
 }
 
-/// The properties of a slide.
+/// The direction of the lines and of the characters in them.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SlideSection {
-    /// The slide size.
-    pub size: Option<PageSize>,
-}
-
-/// The properties of a sheet.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SheetSection {
-    /// The sheet name.
-    pub name: Text,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WritingMode {
+    /// Horizontal lines from top to bottom.
+    #[default]
+    Horizontal,
+    /// Vertical lines from right to left, with upright East Asian characters
+    /// (`tbRl`, `eaVert`).
+    VerticalRl,
+    /// Vertical lines from left to right, with upright East Asian characters
+    /// (`mongolianVert`).
+    VerticalLr,
+    /// Horizontal lines, turned 90 degrees clockwise with each character
+    /// (`vert`).
+    TurnedRight,
+    /// Horizontal lines, turned 90 degrees counterclockwise with each
+    /// character (`btLr`, `vert270`).
+    TurnedLeft,
+    /// Upright characters below each other, in columns from left to right
+    /// (`wordArtVert`).
+    Stacked,
+    /// Upright characters below each other, in columns from right to left
+    /// (`wordArtVertRtl`).
+    StackedRl,
 }
 
 /// The header or footer stories of a section.
@@ -187,6 +202,19 @@ pub struct LineGrid {
     pub line_pitch: Length,
     /// The pitch of a character, when the grid snaps characters.
     pub char_pitch: Option<Length>,
+    /// How the characters follow `char_pitch`.
+    pub char_snap: CharSnap,
+}
+
+/// How the characters follow the document grid (`w:docGrid/@w:type`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CharSnap {
+    /// Each character gets the same added space (`linesAndChars`).
+    #[default]
+    Spread,
+    /// Each character is in the centre of its grid cells (`snapToChars`).
+    Cell,
 }
 
 /// The vertical alignment of the text on a page.

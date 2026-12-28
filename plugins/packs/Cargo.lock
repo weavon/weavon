@@ -170,6 +170,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "memchr"
+version = "2.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
 name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -326,57 +332,87 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-alloc"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-archive"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
 name = "weavon-ast"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast-core",
 ]
 
 [[package]]
 name = "weavon-ast-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "compact_str",
 ]
 
 [[package]]
+name = "weavon-base"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-buildutil"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "zopfli",
 ]
 
 [[package]]
+name = "weavon-commonmark"
+version = "0.3.3"
+dependencies = [
+ "weavon-ast",
+ "weavon-commonmark-cold",
+ "weavon-core",
+]
+
+[[package]]
+name = "weavon-commonmark-cold"
+version = "0.3.3"
+dependencies = [
+ "weavon-ast",
+ "weavon-core",
+ "weavon-yaml",
+]
+
+[[package]]
 name = "weavon-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "cpu-time",
  "exacl",
  "getrandom",
+ "memchr",
  "nix",
  "rustix",
+ "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
- "weavon-scene",
  "weavon-templates",
 ]
 
 [[package]]
 name = "weavon-data"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-buildutil",
@@ -384,14 +420,35 @@ dependencies = [
 
 [[package]]
 name = "weavon-layout"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-layout-core",
 ]
 
 [[package]]
 name = "weavon-layout-core"
-version = "0.3.2"
+version = "0.3.3"
+
+[[package]]
+name = "weavon-opc-kernel"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
+
+[[package]]
+name = "weavon-plugin-apiref"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-commonmark",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "weavon-yaml",
+]
 
 [[package]]
 name = "weavon-plugin-ebooks"
@@ -424,6 +481,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -433,9 +491,23 @@ name = "weavon-plugin-kit"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "zlib-rs",
+]
+
+[[package]]
+name = "weavon-plugin-legacy-office"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -447,6 +519,35 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
+name = "weavon-plugin-provenance"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "weavon-alloc",
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
+name = "weavon-plugin-regional"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "weavon-alloc",
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -454,6 +555,33 @@ dependencies = [
 [[package]]
 name = "weavon-plugin-sdk"
 version = "0.1.0"
+
+[[package]]
+name = "weavon-plugin-study"
+version = "0.1.0"
+dependencies = [
+ "weavon-alloc",
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-commonmark",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "weavon-yaml",
+]
+
+[[package]]
+name = "weavon-plugin-xliff"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
 
 [[package]]
 name = "weavon-plugin-xml"
@@ -466,15 +594,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "weavon-scene"
-version = "0.3.2"
-dependencies = [
- "weavon-ast",
-]
-
-[[package]]
 name = "weavon-templates"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-layout",
@@ -482,10 +603,17 @@ dependencies = [
 
 [[package]]
 name = "weavon-wasm-filter"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-core",
+]
+
+[[package]]
+name = "weavon-yaml"
+version = "0.3.3"
+dependencies = [
+ "weavon-ast",
 ]
 
 [[package]]

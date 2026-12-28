@@ -1,0 +1,11 @@
+{
+  "abi": "weavon-plugin-1",
+  "output": "pandoc-json",
+  "formats": [
+    {"name": "openapi", "extensions": ["yaml", "yml"], "module": "apiref.wasm"},
+    {"name": "asyncapi", "extensions": [], "module": "apiref.wasm"},
+    {"name": "graphql", "extensions": ["graphql", "graphqls", "gql"], "module": "apiref.wasm"},
+    {"name": "protobuf", "extensions": ["proto"], "module": "apiref.wasm"},
+    {"name": "sql", "extensions": ["sql", "ddl"], "module": "apiref.wasm"}
+  ]
+}

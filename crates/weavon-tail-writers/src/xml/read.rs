@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use weavon_ast::slicing::EditExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
-use weavon_ast::SortCold as _;
+use weavon_ast::OrderedMap;
 use weavon_ast::*;
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
@@ -157,7 +156,7 @@ fn decode(nodes: &[XmlNode], max_depth: usize, budget: &mut usize) -> Result<Vec
                 }
                 let children = child_kind(kind, name, cat, entry.map_or(b'0', |(_, c)| c))?;
                 if matches!(name, "Str" | "MetaBool") {
-                    values.extend(build(element, Vec::new(), budget)?);
+                    build(element, Vec::new(), budget, &mut values)?;
                     continue;
                 }
                 tasks.push(Task::Finish(element, values.len()));
@@ -171,7 +170,7 @@ fn decode(nodes: &[XmlNode], max_depth: usize, budget: &mut usize) -> Result<Vec
             }
             Task::Finish(element, index) => {
                 let children = values.split_from(index);
-                values.extend(build(element, children, budget)?);
+                build(element, children, budget, &mut values)?;
             }
         }
     }
@@ -327,23 +326,35 @@ fn attrs(element: &XmlElement, fields: &[&str]) -> Attr {
                 !matches!(name.local.as_str(), "id" | "class")
                     && !fields.contains(&name.local.as_str())
             })
-            .map(|(name, value)| {
-                (
-                    name.prefix.as_ref().map_or_else(
-                        || name.local.clone(),
-                        |p| {
-                            weavon_core::shared::text_owned(weavon_data::concat3(
-                                p,
-                                ":",
-                                &(name.local),
-                            ))
-                        },
-                    ),
-                    value.clone(),
-                )
-            })
+            .map(|(name, value)| (unescape_attr_name(&name.local), value.clone()))
             .collect(),
     )
+}
+
+fn unescape_attr_name(name: &str) -> Text {
+    if !name.contains("_x") {
+        return weavon_core::shared::text_from(name);
+    }
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(pos) = rest.find("_x") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 2..];
+        if let Some(end) = after.find('_')
+            && (4..=6).contains(&end)
+            && after[..end].bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(code) = u32::from_str_radix(&after[..end], 16)
+            && let Some(ch) = char::from_u32(code)
+        {
+            out.push(ch);
+            rest = &after[end + 1..];
+        } else {
+            out.push_str("_x");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    weavon_core::shared::text_owned(out)
 }
 
 fn get<'a>(element: &'a XmlElement, key: &str) -> &'a str {
@@ -437,7 +448,7 @@ fn text(values: Vec<Value>) -> Result<Text> {
     Ok(out)
 }
 
-fn entries_map(values: Vec<Value>) -> Result<BTreeMap<Text, MetaValue>> {
+fn entries_map(values: Vec<Value>) -> Result<OrderedMap<MetaValue>> {
     let pairs = collect(values, "metadata entries", |value| {
         if let Value::Entry(pair) = value {
             Some(*pair)
@@ -445,11 +456,7 @@ fn entries_map(values: Vec<Value>) -> Result<BTreeMap<Text, MetaValue>> {
             None
         }
     })?;
-    let mut map = BTreeMap::new();
-    for (key, meta) in pairs {
-        map.insert(key, meta);
-    }
-    Ok(map)
+    Ok(pairs.into_iter().collect())
 }
 
 fn part(value: Value, name: &str) -> Result<Vec<Value>> {
@@ -472,13 +479,24 @@ fn rows(values: Vec<Value>) -> Result<Vec<Row>> {
     })
 }
 
-fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> Result<Vec<Value>> {
+fn build(
+    element: &XmlElement,
+    mut children: Vec<Value>,
+    budget: &mut usize,
+    values: &mut Vec<Value>,
+) -> Result<()> {
     let name = element.name.local.as_str();
     let raw = || Format::new(get(element, "format"));
     charge(budget, 1)?;
     let value = weavon_ast::match_name! { name,
-        "Plain" => Value::Block(Block::Plain(inlines(children)?)),
-        "Para" => Value::Block(Block::Para(inlines(children)?)),
+        "Plain" | "Para" => {
+            let content = inlines(children)?;
+            Value::Block(if name == "Plain" {
+                Block::Plain(content)
+            } else {
+                Block::Para(content)
+            })
+        },
         "Header" => Value::Block(Block::header(
             number(element, "level", 1),
             attrs(element, &["level"]),
@@ -583,18 +601,25 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
                 1
             };
             charge(budget, count)?;
-            return Ok((0..count).map(|_| Value::Inline(inline.clone())).collect());
+            values.extend((0..count).map(|_| Value::Inline(inline.clone())));
+            return Ok(());
         },
         "Str" => Value::Inline(Inline::Str(weavon_core::shared::text_from(get(
             element, "content",
         )))),
-        "Emph" => Value::Inline(Inline::Emph(inlines(children)?)),
-        "Strong" => Value::Inline(Inline::Strong(inlines(children)?)),
-        "Underline" => Value::Inline(Inline::Underline(inlines(children)?)),
-        "Strikeout" => Value::Inline(Inline::Strikeout(inlines(children)?)),
-        "Superscript" => Value::Inline(Inline::Superscript(inlines(children)?)),
-        "Subscript" => Value::Inline(Inline::Subscript(inlines(children)?)),
-        "SmallCaps" => Value::Inline(Inline::SmallCaps(inlines(children)?)),
+        "Emph" | "Strong" | "Underline" | "Strikeout" | "Superscript" | "Subscript"
+        | "SmallCaps" => {
+            let style: fn(Vec<Inline>) -> Inline = match name {
+                "Emph" => Inline::Emph,
+                "Strong" => Inline::Strong,
+                "Underline" => Inline::Underline,
+                "Strikeout" => Inline::Strikeout,
+                "Superscript" => Inline::Superscript,
+                "Subscript" => Inline::Subscript,
+                _ => Inline::SmallCaps,
+            };
+            Value::Inline(style(inlines(children)?))
+        },
         "Quoted" => Value::Inline(Inline::Quoted(
             if get(element, "quote-type") == "SingleQuote" {
                 QuoteType::SingleQuote
@@ -629,7 +654,8 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
         "Cite" => cite(children)?,
         _ => Value::Part(Box::new((name.into(), children))),
     };
-    Ok(vec![value])
+    values.push(value);
+    Ok(())
 }
 
 fn definition_list(children: Vec<Value>) -> Result<Value> {
@@ -817,5 +843,50 @@ mod tests {
         let sources = Sources::from_text(xml);
         let doc = read(&sources, &ReaderOptions::default(), &mut context).unwrap();
         assert_eq!(doc.blocks.len(), 10_000);
+    }
+
+    #[test]
+    fn unescapes_four_to_six_hex_digits_and_prefixed_attribute_local_names() {
+        let cases = [
+            ("_x41_", "_x41_"),
+            ("_x041_", "_x041_"),
+            ("_x0041_", "A"),
+            ("_x00041_", "A"),
+            ("_x000041_", "A"),
+            ("_x0000041_", "_x0000041_"),
+            ("_x004a_", "J"),
+            ("_x00004a_", "J"),
+            ("_x000004a_", "_x000004a_"),
+            ("_X0041_", "_X0041_"),
+            ("_x10FFFF_", "\u{10FFFF}"),
+            ("_x110000_", "_x110000_"),
+            ("_xD800_", "_xD800_"),
+            ("xml:lang", "lang"),
+            ("xml:_x0041_", "A"),
+            ("xml:_x0000041_", "_x0000041_"),
+        ];
+        let mut context = Context::pure();
+        for (raw_key, expected_key) in cases {
+            let xml = format!(
+                r#"<Pandoc api-version="1,24"><meta/><blocks><Para><Span {raw_key}="v">x</Span></Para></blocks></Pandoc>"#
+            );
+            let doc = read(
+                &Sources::from_text(xml),
+                &ReaderOptions::default(),
+                &mut context,
+            )
+            .unwrap_or_else(|err| panic!("failed to read {raw_key}: {err}"));
+            let [Block::Para(inlines)] = doc.blocks.as_slice() else {
+                panic!("expected one paragraph for {raw_key}");
+            };
+            let [Inline::Span(span)] = inlines.as_slice() else {
+                panic!("expected one span for {raw_key}");
+            };
+            assert_eq!(
+                span.0.attributes.as_slice(),
+                [(Text::from(expected_key), Text::from("v"))],
+                "key {raw_key}"
+            );
+        }
     }
 }

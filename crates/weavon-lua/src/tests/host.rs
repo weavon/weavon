@@ -794,7 +794,10 @@ fn pandoc_read_keeps_the_outer_office_shadow() {
         .write(&nested, &WriterOptions::default(), &mut context)
         .unwrap()
         .into_bytes();
-    context.office_shadow = Some(OfficeShadow::new(OfficeFamily::Docx, Arc::clone(&package)));
+    context.set_office_shadow(Some(OfficeShadow::new(
+        OfficeFamily::Docx,
+        Arc::clone(&package),
+    )));
 
     let mut source = String::from("function Pandoc(d) local nested = pandoc.read('");
     for byte in bytes {
@@ -816,7 +819,7 @@ fn pandoc_read_keeps_the_outer_office_shadow() {
     apply_filter(&mut Pandoc::default(), &filter, &environment, &mut context).unwrap();
     assert!(context.preserve_office_shadow());
     assert!(Arc::ptr_eq(
-        &context.office_shadow.unwrap().package,
+        context.office_shadow().unwrap().package(),
         &package
     ));
 }

@@ -59,7 +59,7 @@ fn open_tag<'a>(text: &'a str, out: &mut Text) -> &'a str {
         .map_or(text.len(), |end| end + 1);
     let name = text.at(1..name_end);
     let html = name.starts_with(|c: char| c.is_ascii_lowercase()) && !name.contains('.');
-    let void = html && VOID_ELEMENTS.contains(&name);
+    let void = html && weavon_ast::is_name!(name, in VOID_ELEMENTS);
     out.push_str(text.at(..name_end));
     let mut rest = text.at(name_end..);
     let mut self_closed = false;

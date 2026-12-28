@@ -42,6 +42,36 @@ For standalone templates, table of contents, HTML math methods, timeouts, or
 cooperative cancellation, initialize `WeavonConvertOptions` with
 `weavon_convert_options_default()` and call `weavon_convert_ex()`.
 
+## Warnings and progress
+
+`weavon_convert_with_diagnostics()` also gives the warnings of a conversion
+and calls a function at the start of each stage. A conversion with warnings
+returns `WEAVON_OK`.
+
+```c
+static void on_progress(const WeavonProgressEvent *event, void *user_data) {
+    (void)user_data;
+    fprintf(stderr, "%s\n", event->stage);
+}
+
+WeavonDiagnostics *list = NULL;
+WeavonResult r = weavon_convert_with_diagnostics(
+    input, input_len, "markdown+x_crossref", "html", NULL, NULL, 0,
+    on_progress, NULL, &list);
+for (size_t i = 0; i < weavon_diagnostics_count(list); i++) {
+    const WeavonDiagnostic *d = weavon_diagnostics_get(list, i);
+    fprintf(stderr, "%s: %s\n", d->code, d->message);
+    if (d->span != NULL) {
+        fprintf(stderr, "  line %u\n", (unsigned)d->span->start_line);
+    }
+}
+weavon_diagnostics_free(list);
+weavon_result_free(&r);
+```
+
+The callback runs on the thread that made the call. To stop the conversion
+from the callback, cancel the token in `WeavonConvertOptions.cancel_token`.
+
 ## Document calls
 
 These calls return JSON with the same addresses as the Rust library and the

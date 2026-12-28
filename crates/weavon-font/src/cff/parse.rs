@@ -7,6 +7,7 @@
 //! are known to exist.
 
 use crate::error::FontError;
+use crate::face::tag;
 use crate::reader::{slice, u8_at, u16_at, u32_at};
 use weavon_ast::slicing::SliceExt as _;
 
@@ -18,16 +19,23 @@ pub(super) struct Kind {
     pub(super) cff2: bool,
 }
 
-impl Kind {
-    pub(super) fn bad(self, reason: &'static str) -> FontError {
-        FontError::BadTable {
-            tag: self.tag,
-            reason,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fault {
+    Truncated,
+    Overflow,
+    Bad(&'static str),
+}
 
-    pub(super) fn truncated(self) -> FontError {
-        FontError::Truncated(self.tag)
+pub(super) type Result<T> = std::result::Result<T, Fault>;
+
+impl Kind {
+    pub(super) fn error(self, fault: Fault) -> FontError {
+        let tag = self.tag;
+        match fault {
+            Fault::Truncated => FontError::Truncated(tag),
+            Fault::Overflow => FontError::Overflow(tag::CFF),
+            Fault::Bad(reason) => FontError::BadTable { tag, reason },
+        }
     }
 }
 
@@ -47,14 +55,14 @@ pub(super) struct Index<'a> {
 
 impl<'a> Index<'a> {
     /// Reads the INDEX at `pos`. A `CFF2` INDEX has a 32-bit count.
-    pub(super) fn parse(table: &'a [u8], pos: usize, kind: Kind) -> Result<Self, FontError> {
+    pub(super) fn parse(table: &'a [u8], pos: usize, kind: Kind) -> Result<Self> {
         let (count, header) = if kind.cff2 {
             (u32_at(table, pos).map(|c| c as usize), 4)
         } else {
             (u16_at(table, pos).map(usize::from), 2)
         };
-        let count = count.ok_or(kind.truncated())?;
-        let start = pos.checked_add(header).ok_or(kind.truncated())?;
+        let count = count.ok_or(Fault::Truncated)?;
+        let start = pos.checked_add(header).ok_or(Fault::Truncated)?;
         if count == 0 {
             return Ok(Self {
                 table,
@@ -65,9 +73,9 @@ impl<'a> Index<'a> {
                 end: start,
             });
         }
-        let off_size = usize::from(u8_at(table, start).ok_or(kind.truncated())?);
+        let off_size = usize::from(u8_at(table, start).ok_or(Fault::Truncated)?);
         if !(1..=4).contains(&off_size) {
-            return Err(kind.bad("an INDEX has an offset size outside 1 to 4"));
+            return Err(Fault::Bad("an INDEX has an offset size outside 1 to 4"));
         }
         let offsets = start + 1;
         // The offset array must exist before any offset is read, so a huge
@@ -75,8 +83,8 @@ impl<'a> Index<'a> {
         let array = count
             .checked_add(1)
             .and_then(|n| n.checked_mul(off_size))
-            .ok_or(kind.truncated())?;
-        slice(table, offsets, array).ok_or(kind.truncated())?;
+            .ok_or(Fault::Truncated)?;
+        slice(table, offsets, array).ok_or(Fault::Truncated)?;
         let base = offsets + array - 1;
         let mut index = Self {
             table,
@@ -86,14 +94,14 @@ impl<'a> Index<'a> {
             base,
             end: 0,
         };
-        if index.offset(0, kind)? != 1 {
-            return Err(kind.bad("the first offset of an INDEX is not 1"));
+        if index.offset(0)? != 1 {
+            return Err(Fault::Bad("the first offset of an INDEX is not 1"));
         }
         let end = base
-            .checked_add(index.offset(count, kind)?)
-            .ok_or(kind.truncated())?;
+            .checked_add(index.offset(count)?)
+            .ok_or(Fault::Truncated)?;
         if end > table.len() {
-            return Err(kind.truncated());
+            return Err(Fault::Truncated);
         }
         index.end = end;
         Ok(index)
@@ -103,26 +111,26 @@ impl<'a> Index<'a> {
         self.count
     }
 
-    fn offset(&self, k: usize, kind: Kind) -> Result<usize, FontError> {
+    fn offset(&self, k: usize) -> Result<usize> {
         let bytes = slice(self.table, self.offsets + k * self.off_size, self.off_size)
-            .ok_or(kind.truncated())?;
+            .ok_or(Fault::Truncated)?;
         Ok(bytes
             .iter()
             .fold(0usize, |acc, b| (acc << 8) | usize::from(*b)))
     }
 
     /// Returns element `k`.
-    pub(super) fn get(&self, k: usize, kind: Kind) -> Result<&'a [u8], FontError> {
+    pub(super) fn get(&self, k: usize) -> Result<&'a [u8]> {
         if k >= self.count {
-            return Err(kind.bad("an INDEX element is out of range"));
+            return Err(Fault::Bad("an INDEX element is out of range"));
         }
-        let (start, end) = (self.offset(k, kind)?, self.offset(k + 1, kind)?);
+        let (start, end) = (self.offset(k)?, self.offset(k + 1)?);
         if start == 0 || end < start {
-            return Err(kind.bad("the offsets of an INDEX are not in order"));
+            return Err(Fault::Bad("the offsets of an INDEX are not in order"));
         }
         self.table
             .get(self.base + start..self.base + end)
-            .ok_or(kind.truncated())
+            .ok_or(Fault::Truncated)
     }
 }
 
@@ -253,11 +261,7 @@ pub(super) struct Entry<'a> {
 /// drops the deltas, which gives the default instance of a variable font,
 /// and `vsindex` selects the region count for `blend`. `blend` does not
 /// stay in the result. `regions` gives the region count of a `vsindex`.
-pub(super) fn dict<'a>(
-    data: &'a [u8],
-    kind: Kind,
-    regions: &[u16],
-) -> Result<Vec<Entry<'a>>, FontError> {
+pub(super) fn dict<'a>(data: &'a [u8], kind: Kind, regions: &[u16]) -> Result<Vec<Entry<'a>>> {
     let mut out = Vec::new();
     let mut operands: Vec<Operand<'a>> = Vec::new();
     let mut vsindex = 0usize;
@@ -267,7 +271,7 @@ pub(super) fn dict<'a>(
             data.get(pos + k)
                 .copied()
                 .map(i32::from)
-                .ok_or(kind.truncated())
+                .ok_or(Fault::Truncated)
         };
         let (operand, size) = match b0 {
             b if b <= 21 || (kind.cff2 && b <= 24) => {
@@ -278,7 +282,7 @@ pub(super) fn dict<'a>(
                 };
                 pos += size;
                 if kind.cff2 && op == op::BLEND {
-                    blend_dict(&mut operands, regions.get(vsindex).copied(), kind)?;
+                    blend_dict(&mut operands, regions.get(vsindex).copied())?;
                     continue;
                 }
                 if kind.cff2 && op == op::VSINDEX {
@@ -286,7 +290,7 @@ pub(super) fn dict<'a>(
                         .last()
                         .and_then(|v| v.int())
                         .and_then(|v| usize::try_from(v).ok())
-                        .ok_or(kind.bad("vsindex has no valid operand"))?;
+                        .ok_or(Fault::Bad("vsindex has no valid operand"))?;
                     // The entry stays: the charstrings of a Private DICT
                     // start with its `vsindex`.
                 }
@@ -301,7 +305,7 @@ pub(super) fn dict<'a>(
                 (Operand::Int(i32::from(v)), 3)
             }
             29 => {
-                let b = slice(data, pos + 1, 4).ok_or(kind.truncated())?;
+                let b = slice(data, pos + 1, 4).ok_or(Fault::Truncated)?;
                 (
                     Operand::Int(i32::from_be_bytes([b[0], b[1], b[2], b[3]])),
                     5,
@@ -310,8 +314,8 @@ pub(super) fn dict<'a>(
             30 => {
                 let rest = data.get(pos + 1..).unwrap_or_default();
                 let (value, size) = parse_real(rest)
-                    .ok_or(kind.bad("a DICT has a real number that is not valid"))?;
-                let bytes = data.get(pos..pos + size).ok_or(kind.truncated())?;
+                    .ok_or(Fault::Bad("a DICT has a real number that is not valid"))?;
+                let bytes = data.get(pos..pos + size).ok_or(Fault::Truncated)?;
                 (Operand::Real { bytes, value }, size)
             }
             32..=246 => (Operand::Int(i32::from(b0) - 139), 1),
@@ -323,11 +327,11 @@ pub(super) fn dict<'a>(
                 Operand::Int(-(i32::from(b0) - 251) * 256 - byte(1)? - 108),
                 2,
             ),
-            _ => return Err(kind.bad("a DICT has a reserved byte")),
+            _ => return Err(Fault::Bad("a DICT has a reserved byte")),
         };
         operands.push(operand);
         if operands.len() > MAX_DICT_OPERANDS {
-            return Err(kind.bad("a DICT has too many operands"));
+            return Err(Fault::Bad("a DICT has too many operands"));
         }
         pos += size;
     }
@@ -336,21 +340,17 @@ pub(super) fn dict<'a>(
 
 /// Applies a DICT `blend` at the default instance: of `n * (k + 1)`
 /// values and the count `n`, the first `n` values stay.
-fn blend_dict(
-    operands: &mut Vec<Operand<'_>>,
-    k: Option<u16>,
-    kind: Kind,
-) -> Result<(), FontError> {
-    let k = usize::from(k.ok_or(kind.bad("vsindex selects no variation data"))?);
+fn blend_dict(operands: &mut Vec<Operand<'_>>, k: Option<u16>) -> Result<()> {
+    let k = usize::from(k.ok_or(Fault::Bad("vsindex selects no variation data"))?);
     let n = operands
         .pop()
         .and_then(|v| v.int())
         .and_then(|v| usize::try_from(v).ok())
-        .ok_or(kind.bad("blend has no valid count"))?;
+        .ok_or(Fault::Bad("blend has no valid count"))?;
     let total = n
         .checked_mul(k + 1)
         .filter(|&t| t <= operands.len())
-        .ok_or(kind.bad("blend has too few operands"))?;
+        .ok_or(Fault::Bad("blend has too few operands"))?;
     let first = operands.len() - total;
     operands.truncate(first + n);
     Ok(())
@@ -373,18 +373,15 @@ pub(super) fn find_usize(entries: &[Entry<'_>], op: Op) -> Option<usize> {
 }
 
 /// Returns the (size, offset) operands of the `Private` operator.
-pub(super) fn private_range(
-    entries: &[Entry<'_>],
-    kind: Kind,
-) -> Result<(usize, usize), FontError> {
+pub(super) fn private_range(entries: &[Entry<'_>]) -> Result<(usize, usize)> {
     match find(entries, op::PRIVATE) {
         Some([size, offset]) => {
             let size = size.int().and_then(|v| usize::try_from(v).ok());
             let offset = offset.int().and_then(|v| usize::try_from(v).ok());
             size.zip(offset)
-                .ok_or(kind.bad("the Private operator has a negative operand"))
+                .ok_or(Fault::Bad("the Private operator has a negative operand"))
         }
-        _ => Err(kind.bad("a font DICT has no valid Private operator")),
+        _ => Err(Fault::Bad("a font DICT has no valid Private operator")),
     }
 }
 
@@ -442,22 +439,17 @@ pub(super) enum FdSelect<'a> {
 }
 
 impl<'a> FdSelect<'a> {
-    pub(super) fn parse(
-        table: &'a [u8],
-        pos: usize,
-        num_glyphs: u16,
-        kind: Kind,
-    ) -> Result<Self, FontError> {
-        let format = u8_at(table, pos).ok_or(kind.truncated())?;
-        let rest = table.get(pos + 1..).ok_or(kind.truncated())?;
+    pub(super) fn parse(table: &'a [u8], pos: usize, num_glyphs: u16, kind: Kind) -> Result<Self> {
+        let format = u8_at(table, pos).ok_or(Fault::Truncated)?;
+        let rest = table.get(pos + 1..).ok_or(Fault::Truncated)?;
         match format {
             0 => Ok(Self::Format0(
                 rest.get(..usize::from(num_glyphs))
-                    .ok_or(kind.truncated())?,
+                    .ok_or(Fault::Truncated)?,
             )),
             3 => {
-                let count = usize::from(u16_at(rest, 0).ok_or(kind.truncated())?);
-                let data = rest.get(2..2 + count * 3 + 2).ok_or(kind.truncated())?;
+                let count = usize::from(u16_at(rest, 0).ok_or(Fault::Truncated)?);
+                let data = rest.get(2..2 + count * 3 + 2).ok_or(Fault::Truncated)?;
                 Ok(Self::Ranges {
                     data,
                     count,
@@ -465,31 +457,31 @@ impl<'a> FdSelect<'a> {
                 })
             }
             4 if kind.cff2 => {
-                let count = u32_at(rest, 0).ok_or(kind.truncated())? as usize;
+                let count = u32_at(rest, 0).ok_or(Fault::Truncated)? as usize;
                 let len = count
                     .checked_mul(6)
                     .and_then(|n| n.checked_add(4))
-                    .ok_or(kind.truncated())?;
-                let data = rest.get(4..4 + len).ok_or(kind.truncated())?;
+                    .ok_or(Fault::Truncated)?;
+                let data = rest.get(4..4 + len).ok_or(Fault::Truncated)?;
                 Ok(Self::Ranges {
                     data,
                     count,
                     format,
                 })
             }
-            _ => Err(kind.bad("FDSelect has an unknown format")),
+            _ => Err(Fault::Bad("FDSelect has an unknown format")),
         }
     }
 
     /// Returns the Font DICT index of glyph `gid`. The result is smaller
     /// than `fd_count`, or the function gives an error.
-    pub(super) fn fd(&self, gid: u16, fd_count: usize, kind: Kind) -> Result<usize, FontError> {
+    pub(super) fn fd(&self, gid: u16, fd_count: usize) -> Result<usize> {
         let fd = match *self {
             Self::Single => 0,
             Self::Format0(bytes) => usize::from(
                 *bytes
                     .get(usize::from(gid))
-                    .ok_or(kind.bad("FDSelect does not cover a glyph"))?,
+                    .ok_or(Fault::Bad("FDSelect does not cover a glyph"))?,
             ),
             Self::Ranges {
                 data,
@@ -503,7 +495,7 @@ impl<'a> FdSelect<'a> {
                 let (mut lo, mut hi) = (0usize, count);
                 while lo < hi {
                     let mid = lo + (hi - lo) / 2;
-                    if first_of(mid).ok_or(kind.truncated())? <= gid {
+                    if first_of(mid).ok_or(Fault::Truncated)? <= gid {
                         lo = mid + 1;
                     } else {
                         hi = mid;
@@ -511,15 +503,17 @@ impl<'a> FdSelect<'a> {
                 }
                 let k = lo
                     .checked_sub(1)
-                    .ok_or(kind.bad("FDSelect does not cover a glyph"))?;
-                if first_of(k + 1).ok_or(kind.truncated())? <= gid {
-                    return Err(kind.bad("FDSelect does not cover a glyph"));
+                    .ok_or(Fault::Bad("FDSelect does not cover a glyph"))?;
+                if first_of(k + 1).ok_or(Fault::Truncated)? <= gid {
+                    return Err(Fault::Bad("FDSelect does not cover a glyph"));
                 }
-                range_at(data, format, k).ok_or(kind.truncated())?.1
+                range_at(data, format, k).ok_or(Fault::Truncated)?.1
             }
         };
         if fd >= fd_count {
-            return Err(kind.bad("FDSelect selects a Font DICT that does not exist"));
+            return Err(Fault::Bad(
+                "FDSelect selects a Font DICT that does not exist",
+            ));
         }
         Ok(fd)
     }
@@ -590,20 +584,16 @@ pub(super) fn glyph_for_sid(table: &[u8], offset: usize, num_glyphs: u16, sid: u
 /// Returns the region count of each item variation data of the `CFF2`
 /// variation store at `offset`. A charstring or DICT `blend` needs the
 /// region count of the data that `vsindex` selects.
-pub(super) fn region_counts(
-    table: &[u8],
-    offset: usize,
-    kind: Kind,
-) -> Result<Vec<u16>, FontError> {
+pub(super) fn region_counts(table: &[u8], offset: usize) -> Result<Vec<u16>> {
     // The store starts after a 16-bit length.
-    let store = offset.checked_add(2).ok_or(kind.truncated())?;
-    let count = usize::from(u16_at(table, store + 6).ok_or(kind.truncated())?);
-    slice(table, store + 8, count * 4).ok_or(kind.truncated())?;
+    let store = offset.checked_add(2).ok_or(Fault::Truncated)?;
+    let count = usize::from(u16_at(table, store + 6).ok_or(Fault::Truncated)?);
+    slice(table, store + 8, count * 4).ok_or(Fault::Truncated)?;
     (0..count)
         .map(|k| {
-            let data = u32_at(table, store + 8 + k * 4).ok_or(kind.truncated())? as usize;
-            u16_at(table, store.checked_add(data).ok_or(kind.truncated())? + 4)
-                .ok_or(kind.truncated())
+            let data = u32_at(table, store + 8 + k * 4).ok_or(Fault::Truncated)? as usize;
+            u16_at(table, store.checked_add(data).ok_or(Fault::Truncated)? + 4)
+                .ok_or(Fault::Truncated)
         })
         .collect()
 }
@@ -633,9 +623,6 @@ mod tests {
     #[test]
     fn an_index_with_a_huge_count_is_truncated() {
         let table = [0xFF, 0xFF, 1, 1, 2];
-        assert_eq!(
-            Index::parse(&table, 0, CFF).err(),
-            Some(FontError::Truncated(*b"CFF "))
-        );
+        assert_eq!(Index::parse(&table, 0, CFF).err(), Some(Fault::Truncated));
     }
 }

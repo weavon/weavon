@@ -1,0 +1,13 @@
+\input setup.inc
+% With a large \mag, a true unit makes each size smaller, and the size of the
+% smallest number can be in the range.
+\mag=5000
+\count2=-2147483647 \advance\count2 by -1
+\skip0=-\count2 true sp \say{\the\skip0}
+\skip0=-\count2 sp \say{\the\skip0}
+\skip0=-\count2 true in \say{\the\skip0}
+\skip0=-2147483647 true sp \say{\the\skip0}
+\skip0=16384 true pt plus -65535.99999 true pt minus 1131 true in \say{\the\skip0}
+\dimen0=1132 true in \say{\the\dimen0}
+\dimen0=-2147483647 true sp \say{\number\dimen0}
+\end

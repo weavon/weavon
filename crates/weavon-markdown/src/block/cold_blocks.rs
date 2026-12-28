@@ -4,11 +4,12 @@
 use super::*;
 use weavon_ast::MetaValue;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::{IntoText, text_from};
 
 mod raw_tex;
 
-pub(super) use raw_tex::{raw_tex_commands, tex_block_at};
+pub(super) use raw_tex::{TexBlocks, raw_tex_commands};
 
 fn div_closer_scan(
     lines: &[Ln],
@@ -129,7 +130,7 @@ impl Cold<'_> {
             }
             let (defs, end) = self.definitions_of_term(lines, k, first, loose, &mut fences)?;
             k = end;
-            let term_inlines = self.inline_or_placeholder(Parser::trim_space(term.t()));
+            let term_inlines = self.line_inlines(term.t());
             items.push((term_inlines, defs));
             j = k;
         }
@@ -262,9 +263,13 @@ impl Cold<'_> {
                 ) || self.marker(only_t, None).is_none())
             {
                 let trimmed = Parser::trim_start_space(only_t);
-                let inlines = self
-                    .try_parse_plain_inlines(trimmed)
-                    .unwrap_or_else(|| self.parse_inlines_skip_plain(trimmed));
+                let inlines = if !only.has_plain_bail()
+                    && let Some(fast) = self.try_parse_plain_inlines(trimmed)
+                {
+                    fast
+                } else {
+                    self.parse_inlines_skip_plain(trimmed)
+                };
                 self.put_ln_buf(inner);
                 vec![Block::Plain(inlines)]
             } else {
@@ -334,21 +339,18 @@ impl Cold<'_> {
         let mut result = Vec::new();
         for entry in entries {
             let spaces = indent(&entry);
-            let mut inlines = Vec::new();
+            let mut inlines = self.line_inlines(entry.get(spaces..).unwrap_or(""));
             if spaces > 0 {
                 let mut nbsp = Text::with_capacity(spaces * 2);
                 for _ in 0..spaces {
                     nbsp.push('\u{a0}');
                 }
-                inlines.push(Inline::Str(nbsp));
-            }
-            let rest = entry.get(spaces..).unwrap_or("");
-            // A line ends without a line break, so its final backslash is
-            // text and not an escaped line break.
-            if ends_with_escape(rest) {
-                inlines.push(self.placeholder(&weavon_ast::join_text!(rest, "\\")));
-            } else if !rest.is_empty() {
-                inlines.push(self.placeholder(rest));
+                if let Some(Inline::Str(first)) = inlines.first_mut() {
+                    nbsp.push_str(first);
+                    *first = nbsp;
+                } else {
+                    inlines.insert(0, Inline::Str(nbsp));
+                }
             }
             result.push(inlines);
         }
@@ -403,7 +405,8 @@ impl Cold<'_> {
         self.in_list = saved;
         if !closed {
             let open = self.pos(first.n);
-            let close = self.pos(self.end_line);
+            let last = self.last_line();
+            let close = self.pos(last);
             self.warn(LogMessage::UnclosedDiv(open, close));
         }
         out.push(Block::div(attr, blocks?));
@@ -435,7 +438,7 @@ impl Cold<'_> {
                 let cs = self.cold_state_mut();
                 for (open, close) in results {
                     if let Some(line) = lines.get(open) {
-                        cs.kept_sources.push(Rc::clone(&line.src));
+                        cs.kept_sources.push(Arc::clone(&line.src));
                         let rest = lines.len() - open;
                         cs.div_close
                             .insert(key(line), (close.map(|c| c - open), rest));
@@ -467,9 +470,18 @@ impl Cold<'_> {
         let text: Vec<&str> = slice.iter().map(|l| l.t()).collect();
         let text = text.join("\n");
         crate::step(text.len());
+        let mut close_brace = 0;
         let (at, name) = text.match_indices("\\begin{").find_map(|(k, _)| {
+            if !self.can_read() {
+                return None;
+            }
             let rest = text.get(k + 7..)?;
-            let name = rest.get(..rest.find('}')?)?;
+            if close_brace < k + 7 {
+                close_brace = rest.find('}').map_or(text.len(), |n| k + 7 + n);
+            }
+            let name = text
+                .get(k + 7..close_brace)
+                .filter(|_| close_brace < text.len())?;
             let marker = format!("\\end{{{name}}}");
             (!name.is_empty() && !rest.contains(&marker)).then(|| (k, text_from(name)))
         })?;
@@ -576,7 +588,7 @@ impl Cold<'_> {
         let cs = self.cold_state_mut();
         for line in lines.iter().skip(1) {
             cs.no_marker_below.insert(key(line), end_key);
-            cs.kept_sources.push(Rc::clone(&line.src));
+            cs.kept_sources.push(Arc::clone(&line.src));
         }
         None
     }
@@ -632,23 +644,27 @@ impl Cold<'_> {
             i += 1;
         }
         let mut it = fields.into_iter();
-        if let Some(title) = it.next()
-            && !title.is_empty()
-        {
-            let value = MetaValue::MetaInlines(vec![self.placeholder(&title)]);
-            self.meta.insert("title", value);
-        }
-        if let Some(authors) = it.next() {
-            let list = title_block_authors(&authors)
-                .map(|a| MetaValue::MetaInlines(vec![self.placeholder(a)]))
-                .collect();
-            self.meta.insert("author", MetaValue::MetaList(list));
-        }
-        if let Some(date) = it.next()
-            && !date.is_empty()
-        {
-            let value = MetaValue::MetaInlines(vec![self.placeholder(&date)]);
-            self.meta.insert("date", value);
+        let title = it.next().map(|title| self.line_inlines(&title));
+        let authors = it.next().map(|authors| {
+            title_block_authors(self.before_block_tag(&authors))
+                .map(|a| MetaValue::MetaInlines(self.line_inlines(a)))
+                .collect()
+        });
+        let date = it.next().map(|date| self.line_inlines(&date));
+        let inlines = |inlines: Option<Vec<Inline>>| {
+            inlines
+                .filter(|inlines| !inlines.is_empty())
+                .map(MetaValue::MetaInlines)
+        };
+        // Pandoc reads the title first and puts the date first.
+        for (key, value) in [
+            ("date", inlines(date)),
+            ("author", authors.map(MetaValue::MetaList)),
+            ("title", inlines(title)),
+        ] {
+            if let Some(value) = value {
+                self.meta.insert(key, value);
+            }
         }
         i
     }
@@ -675,7 +691,7 @@ impl Cold<'_> {
             if key.is_empty()
                 || !key
                     .chars()
-                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '_' || c == '-')
+                    .all(|c| is_haskell_alphanum(c) || c == ' ' || c == '_' || c == '-')
             {
                 return 0;
             }

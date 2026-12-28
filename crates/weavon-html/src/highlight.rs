@@ -1,12 +1,13 @@
 //! Syntax highlighting of `CodeBlock` and `Code` elements with
-//! `weavon-highlight`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does with skylighting.
+//! `weavon-highlight`, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does with skylighting.
 
+use crate::Result;
 use crate::Version;
 use crate::html::{Attrs, Html};
 use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Text};
-use weavon_core::{Context, Error, LogMessage, Result};
+use weavon_core::{Context, Error, LogMessage};
 use weavon_highlight::{
     FormatOptions, HighlightError, HtmlVersion, MAX_THEME_BYTES, Registry, SliceSession,
     SourceLine, Style, Syntax, html_block, html_inline,
@@ -38,6 +39,7 @@ pub(crate) fn load_style(
         .and_then(|text| Style::from_json(text).ok())
         .ok_or_else(|| {
             Error::Option(weavon_ast::join_text!("Could not read highlighting theme ", name).into())
+                .into()
         })
 }
 
@@ -82,7 +84,7 @@ impl Html<'_> {
                 })
         } else if use_embedded {
             let registry = Registry::embedded();
-            let syntax = registry.lookup_classes(&attr.classes);
+            let syntax = registry.lookup_classes_lazy(&attr.classes);
             if syntax.is_none()
                 && !attr
                     .classes
@@ -103,7 +105,7 @@ impl Html<'_> {
                 .registry
                 .as_ref()
                 .unwrap_or_else(|| Registry::embedded());
-            let syntax = registry.lookup_classes(&attr.classes);
+            let syntax = registry.lookup_classes_lazy(&attr.classes);
             if syntax.is_none()
                 && !attr
                     .classes
@@ -126,7 +128,8 @@ impl Html<'_> {
             // The highlighter stops only after the deadline, so the check
             // gives the deadline error of the context.
             Some(Err(HighlightError::DeadlinePassed)) => {
-                Context::check_deadline_at(self.deadline).map(|()| None)
+                Context::check_deadline_at(self.deadline)?;
+                Ok(None)
             }
             Some(Err(HighlightError::Failed(error))) => {
                 self.warnings
@@ -191,7 +194,7 @@ impl Html<'_> {
             {
                 *cached_syntax
             } else {
-                let found = registry.lookup_classes(&attr.classes);
+                let found = registry.lookup_classes_lazy(&attr.classes);
                 self.last_highlight_syntax = Some((class.clone(), found));
                 found
             };

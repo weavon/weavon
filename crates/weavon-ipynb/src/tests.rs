@@ -10,7 +10,11 @@ use weavon_core::{
 fn read(source: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("ipynb");
-    super::reader::read(&Sources::from_text(source), &options, context)
+    super::unboxed(super::reader::read(
+        &Sources::from_text(source),
+        &options,
+        context,
+    ))
 }
 
 fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
@@ -18,12 +22,12 @@ fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
     options.extensions = default_extensions("ipynb");
     options.wrap_text = WrapOption::WrapNone;
     options.native_features = context.compat_mode().is_native();
-    super::writer::write(doc, &options, context).map(weavon_ast::Text::into_string)
+    super::unboxed(super::writer::write(doc, &options, context)).map(weavon_ast::Text::into_string)
 }
 
 #[test]
 fn exact_numbers_in_metadata_and_outputs() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives these number strings for the same JSON tokens.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives these number strings for the same JSON tokens.
     let expanded_400 = format!("1{}", "0".repeat(400));
     let expanded_1024 = format!("1{}", "0".repeat(1024));
     let expanded_1025 = format!("1{}", "0".repeat(1025));

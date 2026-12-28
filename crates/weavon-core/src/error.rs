@@ -7,14 +7,19 @@ use weavon_ast::slicing::EditExt as _;
 use crate::FormatId;
 use weavon_ast::Text;
 
-use crate::CompatMode;
-
 /// The result type of Weavon operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Returns the error of Pandoc for a failed file operation.
 pub fn io_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
-    let message = format!("{path}: {operation}: {}", io_detail(error)).into_text();
+    let detail = io_detail(error);
+    let mut message = String::with_capacity(path.len() + operation.len() + detail.len() + 4);
+    message.push_str(path);
+    message.push_str(": ");
+    message.push_str(operation);
+    message.push_str(": ");
+    message.push_str(&detail);
+    let message = message.into_text();
     if matches!(operation, "withFile" | "createDirectory") {
         Error::file(path, FileFailure::Output, error, message)
     } else {
@@ -34,28 +39,28 @@ pub enum FileFailure {
 }
 
 /// Returns the GHC text of an I/O error: the kind and the system message.
+#[cold]
+#[inline(never)]
 fn io_detail(error: &std::io::Error) -> String {
     use std::io::ErrorKind;
-    // The system message without the ` (os error N)` part of Rust.
     let system = error.to_string();
     let system = system
         .rsplit_once(" (os error")
-        .map_or(system.as_str(), |(text, _)| text)
-        .to_owned();
+        .map_or(system.as_str(), |(text, _)| text);
     match error.kind() {
-        ErrorKind::NotFound => "does not exist (No such file or directory)".to_owned(),
-        ErrorKind::IsADirectory => "inappropriate type (is a directory)".to_owned(),
-        ErrorKind::NotADirectory => weavon_ast::join_text!("inappropriate type (", system, ")"),
+        ErrorKind::NotFound => cold!("does not exist (No such file or directory)").to_owned(),
+        ErrorKind::IsADirectory => cold!("inappropriate type (is a directory)").to_owned(),
+        ErrorKind::NotADirectory => say!("inappropriate type ({})", system),
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
-            weavon_ast::join_text!("permission denied (", system, ")")
+            say!("permission denied ({})", system)
         }
-        ErrorKind::AlreadyExists => "already exists (File exists)".to_owned(),
-        ErrorKind::StorageFull => weavon_ast::join_text!("resource exhausted (", system, ")"),
+        ErrorKind::AlreadyExists => cold!("already exists (File exists)").to_owned(),
+        ErrorKind::StorageFull => say!("resource exhausted ({})", system),
         ErrorKind::InvalidFilename if cfg!(windows) => {
-            "invalid argument (Invalid argument)".to_owned()
+            cold!("invalid argument (Invalid argument)").to_owned()
         }
-        ErrorKind::InvalidFilename => weavon_ast::join_text!("invalid argument (", system, ")"),
-        _ => weavon_ast::join_text!("failed (", system, ")"),
+        ErrorKind::InvalidFilename => say!("invalid argument ({})", system),
+        _ => say!("failed ({})", system),
     }
 }
 
@@ -67,7 +72,7 @@ fn io_detail(error: &std::io::Error) -> String {
 ///
 /// The messages of `UnknownReader`, `UnknownWriter`, `UnsupportedExtension`,
 /// `Parse`, `CouldNotFindDataFile`, `CouldNotFindMetadataFile` and `Filter` are
-/// verified against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Verify each other message
+/// verified against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Verify each other message
 /// against the oracle when a workstream first produces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -82,7 +87,7 @@ pub enum Error {
     /// A command-line option or a defaults file is not valid.
     Option(Text),
     /// A format specification has a syntax error. The text is the full message.
-    /// The Pandoc manual does not list this error. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> exits with 20.
+    /// The Pandoc manual does not list this error. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> exits with 20.
     Format(Text),
     /// The input format is not known.
     UnknownReader(Text),
@@ -189,7 +194,7 @@ pub enum Error {
 /// An exception that the Haskell program of Pandoc does not catch, by the
 /// place that raises it.
 ///
-/// The call stack is the text of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> release binary. Its file names,
+/// The call stack is the text of the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> release binary. Its file names,
 /// line numbers and package names come from the GHC and library builds of
 /// that binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,20 +237,6 @@ impl Error {
         Error::Fatal(
             weavon_data::concat5("pandoc: ", message, "\n", origin.call_stack(), "\n").into_text(),
         )
-    }
-
-    /// Returns the error of a step in which Pandoc does not catch a failed
-    /// file operation, for example the write of the output file. In compat
-    /// mode an [`Error::Io`] becomes [`Error::uncaught`] with
-    /// [`Uncaught::Io`]. Native mode and each other error keep their form.
-    pub fn uncaught_io(self, mode: CompatMode) -> Error {
-        match self {
-            Self::Io(ref message) if mode.is_compat() => Error::uncaught(
-                self.details().map_or(message.as_str(), |d| d.message),
-                Uncaught::Io,
-            ),
-            other => other,
-        }
     }
 
     /// Returns the message of the error without the call stack that
@@ -341,7 +332,17 @@ error_codes! {
 mod record;
 pub use record::ErrorRecord;
 
+struct HexByte2(u8);
+
+impl fmt::Display for HexByte2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:2x}", self.0)
+    }
+}
+
 impl fmt::Display for Error {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(message) | Error::Option(message) | Error::App(message) => {
@@ -354,84 +355,117 @@ impl fmt::Display for Error {
             | Error::MakePdf(message)
             | Error::SyntaxMap(message)
             | Error::Citeproc(message) => f.write_str(message),
-            Error::FailOnWarning => f.write_str("Failing because there were warnings."),
-            Error::Cancelled => f.write_str("The conversion was cancelled."),
+            Error::FailOnWarning => fmt_cold!(f, "Failing because there were warnings."),
+            Error::Cancelled => fmt_cold!(f, "The conversion was cancelled."),
             Error::Timeout => f.write_str(DEADLINE_MESSAGE),
-            Error::Template(message) => write!(f, "Error compiling template {message}"),
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> adds a line for `-f pdf`, `-f PDF` and `-f pdf+smart`.
-            // Each caller gives the format name without extensions and in
-            // lowercase, so all three give `pdf` here.
-            Error::UnknownReader(format) if format == FormatId::Pdf => f.write_str(
-                "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.",
-            ),
-            Error::UnknownReader(format) if format == "doc" => f.write_str(
-                "Unknown input format 'doc'\nPandoc can convert from DOCX, but not from DOC.\nTry using Word to save your DOC file as DOCX, and convert that with pandoc.",
-            ),
-            Error::UnknownReader(format) => write!(f, "Unknown input format '{format}'"),
-            Error::UnknownWriter(format) if format == "doc" => f.write_str(
-                "Unknown output format 'doc'\nPandoc can convert to DOCX, but not to DOC.",
-            ),
-            Error::UnknownWriter(format) => write!(f, "Unknown output format '{format}'"),
-            Error::UnsupportedExtension { extension, format } => write!(
+            Error::Template(message) => {
+                fmt_say!(f, "Error compiling template {}", message.as_str())
+            }
+            Error::UnknownReader(format) if format == FormatId::Pdf => fmt_cold!(
                 f,
-                "The extension '{extension}' is not supported for {format}.\n\
-                 Use --list-extensions={format} to list supported extensions."
+                "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF."
             ),
-            Error::Bibliography { file, message } => {
-                write!(f, "Error reading bibliography file {file}:\n{message}")
-            }
-            Error::EpubSubdirectory(name) => {
-                write!(
-                    f,
-                    "EPUB subdirectory name '{name}' contains illegal characters"
-                )
-            }
-            Error::Pdf(message) => write!(f, "Error producing PDF.\n{message}"),
-            Error::Xml { file, message } if file.is_empty() => write!(f, "Invalid XML:\n{message}"),
-            Error::Xml { file, message } => write!(f, "Invalid XML in {file}:\n{message}"),
-            Error::PdfProgramNotFound(program) => write!(
+            Error::UnknownReader(format) if format == "doc" => fmt_cold!(
                 f,
-                "{program} not found. Please select a different --pdf-engine or install {program}"
+                "Unknown input format 'doc'\nPandoc can convert from DOCX, but not from DOC.\nTry using Word to save your DOC file as DOCX, and convert that with pandoc."
             ),
-            Error::Http { url, message } => write!(f, "Could not fetch {url}\n{message}"),
-            Error::ShouldNeverHappen(message) => write!(
+            Error::UnknownReader(format) => {
+                fmt_say!(f, "Unknown input format '{}'", format.as_str())
+            }
+            Error::UnknownWriter(format) if format == "doc" => fmt_cold!(
                 f,
-                "Something we thought was impossible happened!\n\
-                 Please report this to pandoc's developers: {message}"
+                "Unknown output format 'doc'\nPandoc can convert to DOCX, but not to DOC."
             ),
-            Error::Filter { filter, message } => {
-                write!(f, "Error running filter '{filter}':\n{message}")
+            Error::UnknownWriter(format) => {
+                fmt_say!(f, "Unknown output format '{}'", format.as_str())
             }
-            Error::Lua(message) => write!(f, "Error running Lua:\n{message}"),
-            Error::NoScriptingEngine => {
-                f.write_str("This version of pandoc has been compiled without Lua support.")
+            Error::UnsupportedExtension { extension, format } => fmt_say!(
+                f,
+                "The extension '{}' is not supported for {}.\nUse --list-extensions={} to list supported extensions.",
+                extension.as_str(),
+                format.as_str(),
+                format.as_str()
+            ),
+            Error::Bibliography { file, message } => fmt_say!(
+                f,
+                "Error reading bibliography file {}:\n{}",
+                file.as_str(),
+                message.as_str()
+            ),
+            Error::EpubSubdirectory(name) => fmt_say!(
+                f,
+                "EPUB subdirectory name '{}' contains illegal characters",
+                name.as_str()
+            ),
+            Error::Pdf(message) => fmt_say!(f, "Error producing PDF.\n{}", message.as_str()),
+            Error::Xml { file, message } if file.is_empty() => {
+                fmt_say!(f, "Invalid XML:\n{}", message.as_str())
             }
-            Error::MacroLoop(name) => write!(f, "Loop encountered in expanding macro {name}"),
+            Error::Xml { file, message } => {
+                fmt_say!(f, "Invalid XML in {}:\n{}", file.as_str(), message.as_str())
+            }
+            Error::PdfProgramNotFound(program) => fmt_say!(
+                f,
+                "{} not found. Please select a different --pdf-engine or install {}",
+                program.as_str(),
+                program.as_str()
+            ),
+            Error::Http { url, message } => {
+                fmt_say!(f, "Could not fetch {}\n{}", url.as_str(), message.as_str())
+            }
+            Error::ShouldNeverHappen(message) => fmt_say!(
+                f,
+                "Something we thought was impossible happened!\nPlease report this to pandoc's developers: {}",
+                message.as_str()
+            ),
+            Error::Filter { filter, message } => fmt_say!(
+                f,
+                "Error running filter '{}':\n{}",
+                filter.as_str(),
+                message.as_str()
+            ),
+            Error::Lua(message) => fmt_say!(f, "Error running Lua:\n{}", message.as_str()),
+            Error::NoScriptingEngine => fmt_cold!(
+                f,
+                "This version of pandoc has been compiled without Lua support."
+            ),
+            Error::MacroLoop(name) => {
+                fmt_say!(f, "Loop encountered in expanding macro {}", name.as_str())
+            }
             Error::Utf8Decoding {
                 source,
                 offset,
                 byte,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "UTF-8 decoding error in {source} at byte offset {offset} ({byte:2x}).\n\
-                 The input must be a UTF-8 encoded text."
+                "UTF-8 decoding error in {} at byte offset {} ({}).\nThe input must be a UTF-8 encoded text.",
+                display: source,
+                offset,
+                HexByte2(*byte)
             ),
-            Error::IpynbDecoding(message) => write!(f, "ipynb decoding error: {message}"),
-            Error::UnsupportedCharset(charset) => write!(f, "Unsupported charset {charset}"),
-            Error::InputNotText(source) => write!(
+            Error::IpynbDecoding(message) => {
+                fmt_say!(f, "ipynb decoding error: {}", message.as_str())
+            }
+            Error::UnsupportedCharset(charset) => {
+                fmt_say!(f, "Unsupported charset {}", charset.as_str())
+            }
+            Error::InputNotText(source) => fmt_say!(
                 f,
-                "Expected text as an input, but received binary data from {source}.\n\
-                 If you intended to convert from binary format, verify that it's supported and use\n\
-                 explicit -f FORMAT."
+                "Expected text as an input, but received binary data from {}.\nIf you intended to convert from binary format, verify that it's supported and use\nexplicit -f FORMAT.",
+                source.as_str()
             ),
-            Error::CouldNotFindDataFile(name) => write!(f, "Could not find data file '{name}'"),
+            Error::CouldNotFindDataFile(name) => {
+                fmt_say!(f, "Could not find data file '{}'", name.as_str())
+            }
             Error::CouldNotFindMetadataFile(name) => {
-                write!(f, "Could not find metadata file '{name}'")
+                fmt_say!(f, "Could not find metadata file '{}'", name.as_str())
             }
             Error::ResourceNotFound(name) => {
-                write!(f, "File '{name}' not found in resource path")
+                fmt_say!(f, "File '{}' not found in resource path", name.as_str())
             }
-            Error::NoTemplate(script) => write!(f, "No template defined in '{script}'"),
+            Error::NoTemplate(script) => {
+                fmt_say!(f, "No template defined in '{}'", script.as_str())
+            }
         }
     }
 }
@@ -649,10 +683,6 @@ mod tests {
             error.record("Access denied.", Some("row")).address,
             Some("row")
         );
-        assert_eq!(
-            error.uncaught_io(CompatMode::Pandoc3_14).message(),
-            "pandoc: Access denied."
-        );
     }
 
     #[test]
@@ -789,20 +819,5 @@ mod tests {
             assert!(error.native_code().starts_with("E_"));
             assert!(error.native_code().len() > 2);
         }
-    }
-
-    #[test]
-    fn an_uncaught_file_failure_has_the_text_of_ghc_only_in_compat_mode() {
-        let failure = || Error::Io("dir: withFile: inappropriate type (Is a directory)".into());
-        let compat = failure().uncaught_io(CompatMode::Pandoc3_14);
-        assert_eq!(compat.exit_code(), 1);
-        let text = compat.to_string();
-        assert!(text.starts_with(
-            "pandoc: dir: withFile: inappropriate type (Is a directory)\nHasCallStack backtrace:\n"
-        ));
-        assert!(text.ends_with("in ghc-internal:GHC.Internal.IO.Exception\n\n"));
-        assert_eq!(failure().uncaught_io(CompatMode::Native), failure());
-        let syntax = Error::SyntaxMap("bad".into());
-        assert_eq!(syntax.clone().uncaught_io(CompatMode::Pandoc3_14), syntax);
     }
 }

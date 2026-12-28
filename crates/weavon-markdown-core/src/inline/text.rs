@@ -1,14 +1,14 @@
 use super::*;
 use weavon_core::FormatId;
-use weavon_core::options::Abbreviations;
 use weavon_core::shared::PushCold as _;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 /// Lookup table of ASCII bytes that end a plain `str_run`.
 /// Non-ASCII bytes (`>= 0x80`) are always `false`, so scanning raw bytes never
 /// stops inside a multi-byte UTF-8 sequence.
 pub(super) const SPECIAL_BYTE: [bool; 256] = {
     let mut table = [false; 256];
-    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:";
+    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:;";
     let mut i = 0;
     while i < special.len() {
         table[special[i] as usize] = true;
@@ -58,7 +58,7 @@ impl Inl<'_, '_> {
                     let Some(c) = self.s.char_at(i) else {
                         break;
                     };
-                    let cur_alnum = c.is_alphanumeric();
+                    let cur_alnum = is_haskell_alphanum(c);
                     if cur_alnum && !prev_alnum {
                         break;
                     }
@@ -69,7 +69,11 @@ impl Inl<'_, '_> {
         }
         self.i = i;
         let slice = self.s.all.get(start..i).unwrap_or("");
-        if let Some(Inline::Str(prev)) = out.last_mut() {
+        // For a bracket, `out` is the shared buffer. A merge would move the
+        // start of the bracket out of the quotation, strikeout or mark around it.
+        if !slice.starts_with(['[', '!'])
+            && let Some(Inline::Str(prev)) = out.last_mut()
+        {
             prev.push_str(slice);
         } else {
             out.push(Inline::Str(Text::new(slice)));
@@ -142,7 +146,7 @@ impl Inl<'_, '_> {
 
     pub fn escapable(&self, c: char) -> bool {
         if self.ext(Extension::AllSymbolsEscapable) {
-            !c.is_alphanumeric() && !c.is_whitespace() || c == ' '
+            !is_haskell_alphanum(c) && !c.is_whitespace() || c == ' '
         } else {
             "\\`*_{}[]()>#+-.!".contains(c)
                 || (self.ext(Extension::AngleBracketsEscapable) && (c == '<' || c == '>'))
@@ -194,7 +198,7 @@ impl Inl<'_, '_> {
                 t.push_cold(c);
                 out.push(Inline::Str(t));
             }
-            Some(c) if c.is_alphabetic() && self.ext(Extension::RawTex) => {
+            Some(c) if is_haskell_alpha(c) && self.ext(Extension::RawTex) => {
                 if (self.p.cold.inline_raw_tex)(self, out) {
                     return;
                 }
@@ -216,19 +220,21 @@ impl Inl<'_, '_> {
         };
         self.i = span.end;
         let body_str = self.slice(span.body.start, span.body.end);
-        let inline = if span.display {
-            let body = (self.p.cold.expand_math)(self.p, body_str.trim_matches(SPACE));
-            Inline::Math(MathType::DisplayMath, body)
+        let kind = if span.display {
+            MathType::DisplayMath
         } else {
-            let slice = if span.after_comment {
-                body_str.trim_end_matches(SPACE)
-            } else {
-                body_str
-            };
-            let body = (self.p.cold.expand_math)(self.p, slice);
-            Inline::Math(MathType::InlineMath, body)
+            MathType::InlineMath
         };
-        out.push(inline);
+        let trimmed = trim_math(body_str);
+        let body = if self.p.has_macros
+            && self.ext(Extension::LatexMacros)
+            && trimmed.as_bytes().contains(&b'\\')
+        {
+            (self.p.cold.expand_math)(self.p, &trimmed)
+        } else {
+            Text::new(trimmed.as_ref())
+        };
+        out.push(Inline::Math(kind, body));
         true
     }
 
@@ -248,7 +254,6 @@ impl Inl<'_, '_> {
             return Some(MathSpan {
                 display: true,
                 body: start..k,
-                after_comment: false,
                 end: k + 2,
             });
         }
@@ -256,44 +261,23 @@ impl Inl<'_, '_> {
             return None;
         }
         let start = at + 1;
-        // Fast path for single-line inline math without escapes or comments
-        // (avoids initializing `TokenIndex` over the paragraph).
-        let bytes = self.s.bytes();
-        let scan_end = self.s.hi.min(start + 256);
-        let mut p = start;
-        while p < scan_end {
-            match bytes[p] {
-                b'$' => {
-                    let k = p;
-                    let before = self.s.char_before(k);
-                    if k == start
-                        || before.is_some_and(char::is_whitespace)
-                        || self.s.byte(k + 1).is_some_and(|b| b.is_ascii_digit())
-                    {
-                        return None;
-                    }
-                    crate::step(k - start + 1);
-                    return Some(MathSpan {
-                        display: false,
-                        body: start..k,
-                        after_comment: false,
-                        end: k + 1,
-                    });
-                }
-                b'\\' | b'%' | b'\n' | b'{' | b'}' => break,
-                _ => p += 1,
-            }
-        }
         let MathEnd {
             dollar: k,
             after_comment,
-        } = self.widened(|inl| inl.inline_math_end(start))?;
-        if k >= self.s.hi {
-            return None;
-        }
-        if self.find(Find::BlankLine, start).is_some_and(|b| b < k) {
-            return None;
-        }
+        } = match self.near_math_end(start) {
+            Some(end) => end,
+            None => {
+                let end = self.widened(|inl| inl.inline_math_end(start))?;
+                if end.dollar >= self.s.hi
+                    || self
+                        .find(Find::BlankLine, start)
+                        .is_some_and(|b| b < end.dollar)
+                {
+                    return None;
+                }
+                end
+            }
+        };
         let before = self.s.char_before(k);
         let prev_is_backslash = before.is_some_and(|ch| {
             k.checked_sub(ch.len_utf8() + 1)
@@ -309,9 +293,37 @@ impl Inl<'_, '_> {
         Some(MathSpan {
             display: false,
             body: start..k,
-            after_comment,
             end: k + 1,
         })
+    }
+
+    /// Finds the end of a short formula on one line with no TeX comment,
+    /// without the tables.
+    fn near_math_end(&self, start: usize) -> Option<MathEnd> {
+        let mut groups = 0usize;
+        let mut at = start;
+        let text = self.s.bytes().get(..self.s.hi.min(start + 256))?;
+        while let Some(&byte) = text.get(at) {
+            match byte {
+                b'$' if groups == 0 => {
+                    crate::step(at - start + 1);
+                    return Some(MathEnd {
+                        dollar: at,
+                        after_comment: false,
+                    });
+                }
+                b'%' | b'\n' => return None,
+                b'\\' if self.s.byte(at + 1) == Some(b'\n') => return None,
+                b'\\' => at += 1,
+                // Without this limit, each `$` of `${${${` reads the ones after it.
+                b'{' if groups == 8 => return None,
+                b'{' => groups += 1,
+                b'}' => groups = groups.saturating_sub(1),
+                _ => {}
+            }
+            at += 1;
+        }
+        None
     }
 
     fn ensure_math_boundaries(&self, tables: &Rc<TablesCell>) {
@@ -442,8 +454,67 @@ impl Inl<'_, '_> {
     }
 }
 
+/// Trims outer ASCII whitespace of a Markdown math span while keeping one
+/// leading or trailing newline when outer whitespace held one, and keeping a
+/// trailing space after a final `\` when no trailing newline follows.
+pub fn trim_math(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    let is_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n');
+    let first_ws = bytes.first().is_some_and(|&b| is_ws(b));
+    let last_special = bytes.last().is_some_and(|&b| is_ws(b) || b == b'\\');
+    if !first_ws && !last_special {
+        return Cow::Borrowed(s);
+    }
+    let Some(start) = bytes.iter().position(|&b| !is_ws(b)) else {
+        return if bytes.contains(&b'\n') {
+            Cow::Borrowed("\n")
+        } else {
+            Cow::Borrowed("")
+        };
+    };
+    let end = bytes
+        .iter()
+        .rposition(|&b| !is_ws(b))
+        .map_or(start, |i| i + 1);
+    let lead_nl = bytes.get(..start).is_some_and(|b| b.contains(&b'\n'));
+    let trail_nl = bytes.get(end..).is_some_and(|b| b.contains(&b'\n'));
+    let core = s.get(start..end).unwrap_or("");
+    let trail_space = !trail_nl && core.ends_with('\\');
+    if !lead_nl && !trail_nl && !trail_space {
+        return Cow::Borrowed(core);
+    }
+    if !trail_space
+        && start == usize::from(lead_nl)
+        && end + usize::from(trail_nl) == bytes.len()
+        && (!lead_nl || bytes.first() == Some(&b'\n'))
+        && (!trail_nl || bytes.last() == Some(&b'\n'))
+    {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(
+        usize::from(lead_nl) + core.len() + usize::from(trail_nl || trail_space),
+    );
+    if lead_nl {
+        out.push('\n');
+    }
+    out.push_str(core);
+    if trail_nl {
+        out.push('\n');
+    } else if trail_space {
+        out.push(' ');
+    }
+    Cow::Owned(out)
+}
+
 pub fn raw_content(raw: &str) -> Vec<Inline> {
     let bytes = raw.as_bytes();
+    if !bytes.iter().any(|&b| matches!(b, b' ' | b'\n')) {
+        return if raw.is_empty() {
+            Vec::new()
+        } else {
+            vec![Inline::Str(Text::new(raw))]
+        };
+    }
     // Fast count of tokens (words + separators).
     let mut tokens = 0usize;
     let mut i = 0usize;
@@ -613,7 +684,7 @@ pub fn normalize(xs: Vec<Inline>) -> Vec<Inline> {
 /// Merges adjacent `Str` inlines and runs of white space, as `normalize`
 /// does, without trimming the ends. The merge works in place.
 pub(super) fn join_white_space(mut xs: Vec<Inline>) -> Vec<Inline> {
-    join_in_place(&mut xs);
+    join_in_place(&mut xs, None);
     // The document keeps the list, so it gives back the capacity that the
     // parse and the merge left empty. A shrink in place of a small list can
     // keep its block of memory, so a small list is a copy.
@@ -648,8 +719,10 @@ pub(crate) fn inline_merge_kind(item: &Inline) -> u8 {
 
 /// Merges adjacent `Str` inlines, runs of white space, and adjacent matching
 /// formatting wrappers (`Emph`, `Strong`, `Underline`, `Strikeout`,
-/// `Superscript`, `Subscript`) in place.
-pub(super) fn join_in_place(xs: &mut Vec<Inline>) {
+/// `Superscript`, `Subscript`) in place. Returns `true` when merging two `Str`
+/// items could have formed a new abbreviation ending.
+pub(super) fn join_in_place(xs: &mut Vec<Inline>, ends: Option<&AbbreviationEnds>) -> bool {
+    crate::step(xs.len());
     // Fast scan: if no empty `Str`, no adjacent `Str`s, no adjacent
     // whitespace items, and no adjacent matching formatting wrappers exist,
     // nothing needs merging.
@@ -666,15 +739,28 @@ pub(super) fn join_in_place(xs: &mut Vec<Inline>) {
         prev_kind = kind;
     }
     if !needs_work {
-        return;
+        return false;
     }
+    let mut joined_str_abbrev = false;
     // `dedup_by` gives each element with the last element that it keeps.
-    xs.dedup_by(|next, last| merge_adjacent(last, next));
+    xs.dedup_by(|next, last| {
+        let merged = merge_adjacent(last, next);
+        if merged
+            && let Some(ends) = ends
+            && let Inline::Str(a) = last
+            && (!ends.is_only_dot()
+                || (a.as_bytes().last() == Some(&b'.') && ends.contains(abbrev_tail(a))))
+        {
+            joined_str_abbrev = true;
+        }
+        merged
+    });
     // Only the first element can be an empty `Str`, because `dedup_by`
     // keeps the first element. A `Str` after it merges into it.
     if matches!(xs.first(), Some(Inline::Str(a)) if a.is_empty()) {
         xs.remove(0);
     }
+    joined_str_abbrev
 }
 
 fn merge_adjacent(last: &mut Inline, next: &mut Inline) -> bool {
@@ -768,142 +854,38 @@ pub(super) fn drain_merged(xs: &mut Vec<Inline>, mark: usize) -> Vec<Inline> {
 /// Merges adjacent `Str` inlines, white space, and matching formatting
 /// wrappers, without trimming the ends.
 pub fn merge(mut xs: Vec<Inline>) -> Vec<Inline> {
-    join_in_place(&mut xs);
+    join_in_place(&mut xs, None);
     xs
 }
 
-/// The last characters and fast lookup index of the abbreviations, so that
-/// most words need no hash lookup and sentence-ending words avoid SipHash.
-pub struct AbbreviationEnds {
-    ends: Vec<char>,
-    ascii: [bool; 128],
-    first_ascii: [bool; 128],
-    bloom: [u64; 16],
-    max_len: usize,
-    fast_set: crate::inline::FastHashSet<Text>,
-    /// The empty text is an abbreviation.
-    empty: bool,
-    /// True when `b'.'` is the sole ending character of all abbreviations.
-    pub only_dot: bool,
-}
+#[cfg(test)]
+mod trim_math_tests {
+    use super::trim_math;
+    use std::borrow::Cow;
 
-impl Default for AbbreviationEnds {
-    fn default() -> Self {
-        AbbreviationEnds {
-            ends: Vec::new(),
-            ascii: [false; 128],
-            first_ascii: [false; 128],
-            bloom: [0u64; 16],
-            max_len: 0,
-            fast_set: crate::inline::FastHashSet::default(),
-            empty: false,
-            only_dot: false,
+    #[test]
+    fn normalizes_outer_whitespace_and_trailing_backslash() {
+        for (input, expected) in [
+            ("x+y", "x+y"),
+            (" x+y ", "x+y"),
+            ("\tx+y\t", "x+y"),
+            ("\nx+y\n", "\nx+y\n"),
+            (" \n  x+y  \n ", "\nx+y\n"),
+            ("\n x", "\nx"),
+            ("x \n ", "x\n"),
+            (" \n ", "\n"),
+            ("  ", ""),
+            ("a\\\\", "a\\\\ "),
+            ("a\\\\  ", "a\\\\ "),
+            ("a\\\\ \n", "a\\\\\n"),
+            ("a\\ ", "a\\ "),
+            ("a\\ \n", "a\\\n"),
+            ("\u{a0}x\u{a0}", "\u{a0}x\u{a0}"),
+        ] {
+            assert_eq!(trim_math(input).as_ref(), expected, "{input:?}");
         }
-    }
-}
-
-#[inline]
-fn abbrev_bloom_hash(bytes: &[u8]) -> u64 {
-    let mut h = (bytes.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
-    for &b in bytes {
-        h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    h ^ (h >> 32)
-}
-
-impl AbbreviationEnds {
-    pub fn new(abbreviations: &Abbreviations) -> Self {
-        let mut result = Self::default();
-        for abbreviation in abbreviations.iter() {
-            if abbreviation.len() > result.max_len {
-                result.max_len = abbreviation.len();
-            }
-            if let Some(&first) = abbreviation.as_bytes().first()
-                && first < 128
-            {
-                result.first_ascii[usize::from(first)] = true;
-            }
-            let h = abbrev_bloom_hash(abbreviation.as_bytes());
-            let b1 = (h as usize) & 1023;
-            let b2 = ((h >> 10) as usize) & 1023;
-            result.bloom[b1 >> 6] |= 1u64 << (b1 & 63);
-            result.bloom[b2 >> 6] |= 1u64 << (b2 & 63);
-            match abbreviation.chars().next_back() {
-                Some(c) if c.is_ascii() => result.ascii[c as usize] = true,
-                Some(c) => result.ends.push(c),
-                None => result.empty = true,
-            }
-            result.fast_set.insert(Text::new(abbreviation));
-        }
-        weavon_ast::SortCold::sort_cold(result.ends.as_mut_slice());
-        result.ends.dedup();
-        result.only_dot = !result.empty
-            && result.ends.is_empty()
-            && result
-                .ascii
-                .iter()
-                .enumerate()
-                .all(|(i, &v)| v == (i == usize::from(b'.')));
-        result
-    }
-
-    #[inline(always)]
-    pub fn is_only_dot(&self) -> bool {
-        self.only_dot
-    }
-
-    #[inline]
-    pub fn may_end_ascii(&self, b: u8) -> bool {
-        if b.is_ascii_alphanumeric() || b == b'.' {
-            self.ascii[usize::from(b)]
-        } else {
-            self.empty
-        }
-    }
-
-    #[inline]
-    pub fn has_empty(&self) -> bool {
-        self.empty
-    }
-
-    #[inline]
-    pub fn contains(&self, word: &str) -> bool {
-        if word.len() > self.max_len {
-            return false;
-        }
-        let bytes = word.as_bytes();
-        if let Some(&first) = bytes.first()
-            && first < 128
-            && !self.first_ascii[usize::from(first)]
-        {
-            return false;
-        }
-        let h = abbrev_bloom_hash(bytes);
-        let b1 = (h as usize) & 1023;
-        let b2 = ((h >> 10) as usize) & 1023;
-        if (self.bloom[b1 >> 6] & (1u64 << (b1 & 63))) == 0
-            || (self.bloom[b2 >> 6] & (1u64 << (b2 & 63))) == 0
-        {
-            return false;
-        }
-        self.fast_set.contains(word)
-    }
-
-    /// Tells whether the last word of `s`, as `join_abbreviations` takes it,
-    /// can be an abbreviation. The word is empty when `s` ends with another
-    /// character than a letter, a digit or a period.
-    #[inline]
-    pub fn may_end(&self, s: &str) -> bool {
-        let Some(&last) = s.as_bytes().last() else {
-            return self.empty;
-        };
-        if last < 128 {
-            self.may_end_ascii(last)
-        } else {
-            match s.chars().next_back() {
-                Some(c) if c.is_alphanumeric() => self.ends.contains(&c),
-                _ => self.empty,
-            }
-        }
+        assert!(matches!(trim_math("x+y"), Cow::Borrowed("x+y")));
+        assert!(matches!(trim_math(" x+y "), Cow::Borrowed("x+y")));
+        assert!(matches!(trim_math("\nx+y\n"), Cow::Borrowed("\nx+y\n")));
     }
 }

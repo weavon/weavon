@@ -15,24 +15,24 @@ use weavon_core::{CompatMode, Error, Limits};
 
 use weavon_core::cfb::CompoundFile;
 
+mod budget;
+mod deflater;
 mod directory;
+mod kernel;
 mod overlay;
 mod raw;
 mod reader;
 mod sequential;
 mod writer;
 
+pub use kernel::{FlateCodec, KernelSource};
 pub use overlay::{ArchiveOverlay, OverlayOutput};
 pub use raw::RawEntry;
 pub use reader::Archive;
 pub use writer::ArchiveWriter;
 
 #[cfg(test)]
-use directory::{precheck_eocd_entry_count, zip64_eocd};
-#[cfg(test)]
 use reader::next_zip_buffer_extra;
-#[cfg(test)]
-use writer::deflate_into;
 
 /// Threshold above which compression-ratio protection is checked (1 MiB).
 const RATIO_CHECK_MIN_BYTES: u64 = 1 << 20;
@@ -107,6 +107,12 @@ impl ArchiveLimits {
     }
 }
 
+fn excess_ratio(max_ratio: Option<u64>, size: u64, compressed: u64) -> Option<(u64, u64)> {
+    let limit = max_ratio?;
+    let ratio = size.div_ceil(compressed.max(1));
+    (size > RATIO_CHECK_MIN_BYTES && ratio > limit).then_some((ratio, limit))
+}
+
 impl Default for ArchiveLimits {
     fn default() -> Self {
         Self::from_limits(&Limits::default())
@@ -171,8 +177,8 @@ pub enum ArchiveError {
     },
 }
 
-/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Each display text is the
-/// text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. Each display text is the
+/// text of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Malformed {
@@ -273,7 +279,7 @@ pub enum ArchiveOpenError {
     /// Input is an OLE compound file, not a ZIP archive (`Did not find end of
     /// central directory signature` in Pandoc).
     CompoundFile(CompoundFile),
-    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Only
+    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. Only
     /// compat mode returns it.
     Malformed(Malformed),
 }
@@ -482,6 +488,32 @@ mod tests {
         le_u32(bytes, eocd + 16).unwrap() as usize
     }
 
+    #[test]
+    fn a_stream_cannot_copy_bytes_of_an_entry_read_before_it() {
+        // A block with fixed codes that only copies from distance 1.
+        let copy = [0x03, 0x02, 0x00];
+        let mut bytes = make_zip(&[("a", b"secret secret", false), ("b", &copy, true)]);
+        let central = central_start(&bytes);
+        let local_b = le_u32(&bytes, central + CENTRAL_LEN + 1 + 42).unwrap() as usize;
+        for method in [local_b + 8, central + CENTRAL_LEN + 1 + 10] {
+            assert_eq!(bytes[method..method + 2], STORED.to_le_bytes());
+            bytes[method..method + 2].copy_from_slice(&DEFLATED.to_le_bytes());
+        }
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
+            let open = || Archive::open_in_mode(&bytes, ArchiveLimits::default(), mode).unwrap();
+            let alone = open().read("b");
+            assert!(
+                matches!(&alone, Err(ArchiveError::Corrupt { .. })),
+                "{alone:?}"
+            );
+            let mut archive = open();
+            for _ in 0..2 {
+                assert_eq!(archive.read("a"), Ok(Some(b"secret secret".to_vec())));
+                assert_eq!(archive.read("b"), alone);
+            }
+        }
+    }
+
     /// A hand-built entry for archives that the writer cannot produce.
     /// The offset of the name in a local header at the archive start.
     const LOCAL_HEADER_NAME: usize = 30;
@@ -514,7 +546,9 @@ mod tests {
         for entry in entries {
             let data = if entry.method == DEFLATED {
                 let mut data = Vec::new();
-                deflate_into(&mut data, entry.payload, &mut || false).unwrap();
+                deflater::Deflater::new()
+                    .append(&mut data, entry.payload, &mut || false)
+                    .unwrap();
                 data
             } else {
                 entry.payload.to_vec()
@@ -764,7 +798,7 @@ mod tests {
 
     #[test]
     fn compat_mode_keeps_each_limit() {
-        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc3_14);
+        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc);
         let zeros = vec![0u8; 4 * 1024 * 1024];
         let bomb = make_zip(&[("bomb.bin", &zeros, false)]);
         let small_entry = ArchiveLimits {
@@ -864,8 +898,7 @@ mod tests {
             Some(ArchiveError::DuplicateNames)
         );
         let mut arc =
-            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc3_14)
-                .unwrap();
+            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc).unwrap();
         assert_eq!(arc.read("a.txt").unwrap().as_deref(), Some(&b"first"[..]));
     }
 
@@ -935,11 +968,8 @@ mod tests {
         );
         buf[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(
-            precheck_eocd_entry_count(&buf, 100),
-            Err(ArchiveError::TooManyEntries {
-                count: 65_535,
-                limit: 100
-            })
+            Archive::open(&buf, limits).err(),
+            Some(ArchiveError::NoCentralDirectory)
         );
     }
 
@@ -1293,7 +1323,7 @@ mod tests {
             .expect("a central entry");
         bytes[central + 10..central + 12].copy_from_slice(&99u16.to_le_bytes());
         let opened =
-            Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+            Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc).err();
         assert_eq!(
             opened,
             Some(ArchiveOpenError::Malformed(Malformed::UnknownMethod(99)))
@@ -1322,10 +1352,7 @@ mod tests {
     #[test]
     fn a_native_refusal_exists_only_in_native_mode_and_for_a_named_cause() {
         let encrypted = ArchiveOpenError::CompoundFile(CompoundFile::Encrypted);
-        assert_eq!(
-            encrypted.native_refusal("DOCX", CompatMode::Pandoc3_14),
-            None
-        );
+        assert_eq!(encrypted.native_refusal("DOCX", CompatMode::Pandoc), None);
         let Some(Error::Parse(message)) = encrypted.native_refusal("DOCX", CompatMode::Native)
         else {
             panic!("an encrypted file has a native refusal");
@@ -1399,7 +1426,7 @@ mod tests {
                 "{overlay:?}"
             );
             let compat =
-                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14);
+                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc);
             assert!(compat.is_ok());
         }
     }
@@ -1714,7 +1741,10 @@ mod tests {
         let bytes = writer.finish().unwrap();
         let eocd = bytes.len() - EOCD_LEN;
         assert_eq!(le_u16(&bytes, eocd + 10), Some(SENTINEL16));
-        assert!(zip64_eocd(&bytes, eocd).is_some());
+        assert_eq!(
+            le_u32(&bytes, eocd - ZIP64_LOCATOR_LEN),
+            Some(ZIP64_LOCATOR_SIG)
+        );
         let limits = ArchiveLimits {
             max_entries: count,
             ..ArchiveLimits::default()

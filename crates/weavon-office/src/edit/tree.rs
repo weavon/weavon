@@ -3,7 +3,7 @@ use std::ops::Range;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlParseError};
 use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name};
 
-use super::types::{EditResult, limit, parse_error};
+use super::types::EditResult;
 use crate::package::PartXml;
 
 /// Strict OOXML gives the vocabularies of ECMA-376 Part 1 other namespace
@@ -49,31 +49,27 @@ struct Span {
 
 pub(super) struct XmlPart {
     pub(super) name: String,
-    pub(super) bytes: Vec<u8>,
-    xml: PartXml,
-    spans: Vec<Span>,
+    pub(super) tree: Tree,
 }
 
 impl XmlPart {
     pub(super) fn parse(name: &str, bytes: Vec<u8>, budget: &XmlBudget) -> EditResult<Self> {
         let bad = |detail: &dyn std::fmt::Display| {
-            parse_error(format!("The part {name} is not valid XML: {detail}"))
+            edit_err!(Parse, "The part {} is not valid XML: {}", name, detail)
         };
-        let xml = PartXml::from_bytes(&bytes, budget).map_err(|error| match error {
+        let mut xml = PartXml::from_bytes(&bytes, budget).map_err(|error| match error {
             XmlParseError::Xml(
                 XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget,
-            ) => limit(format!("The part {name} is larger than a limit: {error}")),
+            ) => edit_err!(Limit, "The part {} is larger than a limit: {}", name, error),
             _ => bad(&error),
         })?;
         let spans = scan_spans(&bytes).map_err(|detail| bad(&detail))?;
-        let part = XmlPart {
-            name: name.to_owned(),
+        let count = spans.len();
+        let tree = Tree {
+            nodes: flatten(&mut xml.root, spans),
             bytes,
-            xml,
-            spans,
         };
-        let tree = part.tree();
-        let paired = tree.nodes.len() == part.spans.len()
+        let paired = tree.nodes.len() == count
             && tree.nodes.iter().all(|node| {
                 let tag = tree.slice(node.span.start_tag.clone());
                 let body = tag
@@ -87,39 +83,58 @@ impl XmlPart {
         if !paired {
             return Err(bad(&"the tags do not match the elements"));
         }
-        Ok(part)
+        Ok(XmlPart {
+            name: name.to_owned(),
+            tree,
+        })
     }
+}
 
-    pub(super) fn tree(&self) -> Tree<'_> {
-        let mut nodes = Vec::with_capacity(self.spans.len());
-        let mut stack: Vec<(usize, std::slice::Iter<'_, XmlNode>)> = Vec::new();
-        let root = &self.xml.root;
-        nodes.push(Node::new(root, None));
-        stack.push((0, root.children.iter()));
-        while let Some((parent, children)) = stack.last_mut() {
-            let parent = *parent;
-            match children.next() {
-                Some(XmlNode::Element(child)) => {
-                    let at = nodes.len();
-                    nodes.push(Node::new(child, Some(parent)));
-                    stack.push((at, child.children.iter()));
-                }
-                Some(XmlNode::Text(_)) => {}
-                None => {
-                    let end = nodes.len();
-                    if let Some(node) = nodes.get_mut(parent) {
-                        node.end = end;
-                    }
-                    stack.pop();
+/// Moves the elements below `root` into one list in document order. Each
+/// element keeps its text and gives up its child elements.
+fn flatten(root: &mut XmlElement, spans: Vec<Span>) -> Vec<Node> {
+    let mut nodes: Vec<Node> = Vec::with_capacity(spans.len());
+    let mut spans = spans.into_iter();
+    let mut open: Vec<(usize, std::vec::IntoIter<XmlNode>)> = Vec::new();
+    let mut next = Some(XmlElement {
+        name: root.name.clone(),
+        attrs: std::mem::take(&mut root.attrs),
+        ns_decls: std::mem::take(&mut root.ns_decls),
+        children: std::mem::take(&mut root.children),
+    });
+    loop {
+        if let Some(mut el) = next.take() {
+            let children = std::mem::take(&mut el.children).into_iter();
+            let parent = open.last().map(|&(at, _)| at);
+            open.push((nodes.len(), children));
+            nodes.push(Node {
+                el,
+                parent,
+                end: 0,
+                span: spans.next().unwrap_or(Span {
+                    start_tag: 0..0,
+                    end_tag: None,
+                }),
+            });
+        }
+        let Some((at, children)) = open.last_mut() else {
+            return nodes;
+        };
+        let end = nodes.len();
+        let node = nodes.get_mut(*at);
+        match children.next() {
+            Some(XmlNode::Element(child)) => next = Some(child),
+            Some(text) => {
+                if let Some(node) = node {
+                    node.el.children.push(text);
                 }
             }
-        }
-        for (node, span) in nodes.iter_mut().zip(&self.spans) {
-            node.span = span.clone();
-        }
-        Tree {
-            bytes: &self.bytes,
-            nodes,
+            None => {
+                if let Some(node) = node {
+                    node.end = end;
+                }
+                open.pop();
+            }
         }
     }
 }
@@ -163,39 +178,25 @@ fn scan_spans(bytes: &[u8]) -> Result<Vec<Span>, &'static str> {
     }
 }
 
-pub(super) struct Node<'d> {
-    pub(super) el: &'d XmlElement,
+pub(super) struct Node {
+    pub(super) el: XmlElement,
     pub(super) parent: Option<usize>,
     end: usize,
     span: Span,
 }
 
-impl<'d> Node<'d> {
-    fn new(el: &'d XmlElement, parent: Option<usize>) -> Self {
-        Node {
-            el,
-            parent,
-            end: 0,
-            span: Span {
-                start_tag: 0..0,
-                end_tag: None,
-            },
-        }
-    }
+pub(super) struct Tree {
+    pub(super) bytes: Vec<u8>,
+    nodes: Vec<Node>,
 }
 
-pub(super) struct Tree<'d> {
-    pub(super) bytes: &'d [u8],
-    nodes: Vec<Node<'d>>,
-}
-
-impl<'d> Tree<'d> {
-    pub(super) fn node(&self, idx: usize) -> Option<&Node<'d>> {
+impl Tree {
+    pub(super) fn node(&self, idx: usize) -> Option<&Node> {
         self.nodes.get(idx)
     }
 
-    pub(super) fn el(&self, idx: usize) -> Option<&'d XmlElement> {
-        self.nodes.get(idx).map(|node| node.el)
+    pub(super) fn el(&self, idx: usize) -> Option<&XmlElement> {
+        self.nodes.get(idx).map(|node| &node.el)
     }
 
     pub(super) fn is(&self, idx: usize, vocab: Vocab, local: &str) -> bool {
@@ -208,7 +209,7 @@ impl<'d> Tree<'d> {
         Vocab::of(self.el(idx).and_then(|el| el.name.ns.as_deref()))
     }
 
-    pub(super) fn local(&self, idx: usize) -> &'d str {
+    pub(super) fn local(&self, idx: usize) -> &str {
         self.el(idx).map_or("", |el| el.name.local.as_str())
     }
 
@@ -216,29 +217,52 @@ impl<'d> Tree<'d> {
         self.nodes.get(idx).map_or(0..0, |node| idx + 1..node.end)
     }
 
-    pub(super) fn children(&self, idx: usize) -> impl Iterator<Item = usize> + '_ {
-        let range = self.descendants(idx);
-        let mut at = range.start;
-        std::iter::from_fn(move || {
-            let child = (at < range.end).then_some(at)?;
-            at = self.nodes.get(child)?.end;
-            Some(child)
-        })
+    fn next_child(&self, at: &mut Range<usize>) -> Option<usize> {
+        let child = at.start;
+        if child >= at.end {
+            return None;
+        }
+        at.start = self.nodes.get(child)?.end;
+        Some(child)
+    }
+
+    pub(super) fn children(&self, idx: usize) -> std::vec::IntoIter<usize> {
+        let mut rest = self.descendants(idx);
+        let mut found = Vec::new();
+        while let Some(child) = self.next_child(&mut rest) {
+            found.push(child);
+        }
+        found.into_iter()
     }
 
     pub(super) fn child(&self, idx: usize, vocab: Vocab, local: &str) -> Option<usize> {
-        self.children(idx)
-            .find(|&child| self.is(child, vocab, local))
+        let mut rest = self.descendants(idx);
+        while let Some(child) = self.next_child(&mut rest) {
+            if self.is(child, vocab, local) {
+                return Some(child);
+            }
+        }
+        None
     }
 
-    pub(super) fn find(&self, vocab: Vocab, local: &'d str) -> impl Iterator<Item = usize> + '_ {
-        (0..self.nodes.len()).filter(move |&idx| self.is(idx, vocab, local))
+    pub(super) fn find(&self, vocab: Vocab, local: &str) -> std::vec::IntoIter<usize> {
+        let mut found = Vec::new();
+        for idx in 0..self.nodes.len() {
+            if self.is(idx, vocab, local) {
+                found.push(idx);
+            }
+        }
+        found.into_iter()
     }
 
-    pub(super) fn ancestors(&self, idx: usize) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(self.nodes.get(idx).and_then(|node| node.parent), |&at| {
-            self.nodes.get(at).and_then(|node| node.parent)
-        })
+    pub(super) fn ancestors(&self, idx: usize) -> std::vec::IntoIter<usize> {
+        let mut found = Vec::new();
+        let mut at = idx;
+        while let Some(parent) = self.nodes.get(at).and_then(|node| node.parent) {
+            found.push(parent);
+            at = parent;
+        }
+        found.into_iter()
     }
 
     pub(super) fn outer(&self, idx: usize) -> Range<usize> {
@@ -264,15 +288,15 @@ impl<'d> Tree<'d> {
         Some(node.span.start_tag.end..end.start)
     }
 
-    pub(super) fn slice(&self, range: Range<usize>) -> &'d [u8] {
+    pub(super) fn slice(&self, range: Range<usize>) -> &[u8] {
         self.bytes.get(range).unwrap_or_default()
     }
 
-    pub(super) fn attr(&self, idx: usize, local: &str) -> Option<&'d str> {
+    pub(super) fn attr(&self, idx: usize, local: &str) -> Option<&str> {
         self.el(idx)?.attr_unqualified(local)
     }
 
-    pub(super) fn rel_id(&self, idx: usize) -> Option<&'d str> {
+    pub(super) fn rel_id(&self, idx: usize) -> Option<&str> {
         self.el(idx)?
             .attrs
             .iter()
@@ -282,7 +306,7 @@ impl<'d> Tree<'d> {
             .map(|(_, value)| value.as_str())
     }
 
-    pub(super) fn raw_attrs(&self, idx: usize) -> Vec<AttrSpan<'d>> {
+    pub(super) fn raw_attrs(&self, idx: usize) -> Vec<AttrSpan<'_>> {
         let tag = self.start_tag(idx);
         let Ok(raw) = std::str::from_utf8(self.slice(tag.clone())) else {
             return Vec::new();

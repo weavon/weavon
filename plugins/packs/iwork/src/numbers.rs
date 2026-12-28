@@ -3,6 +3,7 @@
 //! model through its drawable, a `TST.TableInfoArchive`.
 
 use weavon_ast::{Attr, Block};
+use weavon_plugin_kit::work::push;
 use weavon_plugin_sdk::Failure;
 
 use crate::render::DocumentWriter;
@@ -23,7 +24,7 @@ fn sheets(store: &Store) -> Result<Vec<ObjectId>, Failure> {
             if let Some(id) = sheet?.uint(1)?
                 && store.message(id, types::TN_SHEET).is_some()
             {
-                listed.push(id);
+                push(&mut listed, id)?;
             }
         }
     }
@@ -46,7 +47,7 @@ pub(crate) fn write(doc: &mut DocumentWriter<'_>, store: &Store) -> Result<(), F
             None => None,
         };
         match name {
-            Some(name) => doc.block(&Block::header(1, Attr::default(), inlines(name)?))?,
+            Some(name) => doc.block(Block::header(1, Attr::default(), inlines(name)?))?,
             None => {
                 let name = inlines(&format!("Sheet {}", number + 1))?;
                 doc.placeholder(Block::header(1, Attr::default(), name))?;
@@ -60,7 +61,7 @@ pub(crate) fn write(doc: &mut DocumentWriter<'_>, store: &Store) -> Result<(), F
         );
         for model in tables {
             if let Some(block) = table(store, model, TableName::Caption)? {
-                doc.block(&block)?;
+                doc.block(block)?;
             }
         }
     }

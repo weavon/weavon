@@ -4,10 +4,11 @@
 //! - Parsed (and `x_include`-expanded) [`Pandoc`] ASTs (`ast/<hex>.wvc`)
 //! - Rendered diagram SVGs (`diagrams/<hex>.wvc`)
 //! - Cross-reference indices (`crossref/<hex>.wvc`)
+//! - Folder build receipts (`receipts/<hex>.wvc`)
 //!
-//! Every entry is keyed by a deterministic length-prefixed SHA-256 digest of
-//! [`crate::WEAVON_VERSION`], [`CACHE_SCHEMA_VERSION`], format/extension options,
-//! normalized source bytes, and dependency digests. Entries carry a magic header,
+//! A receipt is keyed by output path. It records the conversion settings, reads,
+//! products and diagnostics of the last successful build. Other entries use the
+//! content of their inputs as part of the key. Entries carry a magic header,
 //! schema version, size bounds, optional zlib compression (`flate2`), a SHA-256
 //! integrity checksum, and dynamic dependency digests (`x_include` files, etc.)
 //! that are re-hashed on every lookup.
@@ -24,8 +25,8 @@ use weavon_ast::slicing::SliceExt as _;
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use weavon_ast::Pandoc;
 use weavon_ast::json::{JsonTape, JsonWriter, from_json_with_limit, to_json};
+use weavon_ast::{Pandoc, SortCold as _};
 use weavon_core::shared::sha256_hex;
 
 use crate::WEAVON_VERSION;
@@ -70,6 +71,8 @@ const MAX_CACHE_JSON_VALUES: usize = 4 << 20;
 
 /// Header size: 4 (magic) + 4 (schema) + 1 (flags) + 8 (uncompressed len) + 64 (sha256 hex).
 const HEADER_LEN: usize = 4 + 4 + 1 + 8 + 64;
+
+const NAMESPACES: [&str; 4] = ["ast", "diagrams", "crossref", "receipts"];
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -296,6 +299,7 @@ impl PersistentCacheStats {
 /// (typically `.weavon-cache/`).
 #[derive(Debug)]
 pub struct PersistentCache {
+    recording_reads: bool,
     root: PathBuf,
     ast_hits: AtomicU64,
     ast_misses: AtomicU64,
@@ -317,6 +321,7 @@ impl PersistentCache {
             return None;
         }
         Some(Self {
+            recording_reads: false,
             root,
             ast_hits: AtomicU64::new(0),
             ast_misses: AtomicU64::new(0),
@@ -346,11 +351,20 @@ impl PersistentCache {
         }
     }
 
+    /// Requires a fresh parse so a receipt can observe all reads, including failed
+    /// lookups. An AST hit would hide the reader's transitive dependencies.
+    pub fn record_parse_reads(&mut self) {
+        self.recording_reads = true;
+    }
+
     /// Looks up a cached parsed AST by content-addressed hex key.
     ///
     /// Revalidates the entry checksum, schema version, AST JSON syntax, and
     /// every recorded transitive dependency file digest before returning a hit.
     pub fn get_ast(&self, key: &str) -> Option<CachedAst> {
+        if self.recording_reads {
+            return None;
+        }
         let payload = match self.read_envelope("ast", key) {
             Some(bytes) => bytes,
             None => {
@@ -459,6 +473,70 @@ impl PersistentCache {
         self.write_envelope("crossref", key, payload.as_bytes())
     }
 
+    /// Reads a checksummed folder build receipt. The caller validates its contents.
+    pub fn receipt(&self, key: &str) -> Option<String> {
+        String::from_utf8(self.read_envelope("receipts", key)?).ok()
+    }
+
+    /// Publishes a folder build receipt after all its products have been written.
+    pub fn put_receipt(&self, key: &str, receipt: &str) -> io::Result<()> {
+        self.write_envelope("receipts", key, receipt.as_bytes())
+    }
+
+    /// Invalidates the previous result before retrying a conversion.
+    pub fn revoke_receipt(&self, key: &str) {
+        if is_existing_regular_dir(&self.root)
+            && is_existing_regular_dir(&self.root.join("receipts"))
+            && let Some(path) = self.entry_path("receipts", key)
+            && std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Evicts the oldest regular cache entries until they fit in the byte budget.
+    pub fn prune(&self, budget: u64) {
+        if !is_existing_regular_dir(&self.root) {
+            return;
+        }
+        let mut total = 0u64;
+        let mut files = Vec::new();
+        for namespace in NAMESPACES {
+            let dir = self.root.join(namespace);
+            if !is_existing_regular_dir(&dir) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".wvc"))
+                    .is_some_and(is_valid_hex_key)
+                    && let Ok(meta) = entry.metadata()
+                    && meta.is_file()
+                    && let Ok(modified) = meta.modified()
+                {
+                    total = total.saturating_add(meta.len());
+                    files.push((modified, meta.len(), entry.path()));
+                }
+            }
+        }
+        if total > budget {
+            files.sort_cold_by_key(|entry| entry.0);
+            for (_, bytes, path) in files {
+                if std::fs::remove_file(path).is_ok() {
+                    total -= bytes;
+                    if total <= budget {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     fn entry_path(&self, namespace: &str, key: &str) -> Option<PathBuf> {
         if !is_valid_namespace(namespace) || !is_valid_hex_key(key) {
             return None;
@@ -533,7 +611,7 @@ pub fn is_valid_hex_key(key: &str) -> bool {
 }
 
 fn is_valid_namespace(namespace: &str) -> bool {
-    weavon_ast::is_name!(namespace, "ast" | "diagrams" | "crossref")
+    NAMESPACES.contains(&namespace)
 }
 
 /// Returns `true` when `dir` is a safe cache directory path (non-empty, not a
@@ -561,7 +639,7 @@ fn envelope_checksum(namespace: &str, key: &str, uncompressed_len: u64, payload:
 fn encode_envelope(namespace: &str, key: &str, payload: &[u8]) -> io::Result<Vec<u8>> {
     let uncompressed_len = payload.len() as u64;
     let checksum = envelope_checksum(namespace, key, uncompressed_len, payload);
-    let (flags, body) = if payload.len() >= COMPRESS_THRESHOLD {
+    let (flags, body) = if namespace != "receipts" && payload.len() >= COMPRESS_THRESHOLD {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
         encoder.write_all(payload)?;
         let compressed = encoder.finish()?;
@@ -605,7 +683,7 @@ fn decode_envelope(raw: &[u8], namespace: &str, key: &str) -> Option<Vec<u8>> {
             }
             body.to_vec()
         }
-        FLAG_ZLIB => {
+        FLAG_ZLIB if namespace != "receipts" => {
             let mut decoder = ZlibDecoder::new(body);
             let mut out = Vec::new();
             decoder
@@ -636,44 +714,28 @@ fn is_existing_regular_dir(path: &Path) -> bool {
 /// rename, refusing to follow symlinks at `root`, the parent directory, or
 /// `path`.
 fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Ok(meta) = std::fs::symlink_metadata(root)
-        && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(root.display(), ": cache root is not a regular directory"),
-        ));
-    }
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "cache entry has no parent"))?;
-    if let Ok(meta) = std::fs::symlink_metadata(parent)
-        && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(
-                parent.display(),
-                ": cache directory is not a regular directory"
-            ),
-        ));
-    }
-    std::fs::create_dir_all(root)?;
-    if !is_existing_regular_dir(root) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(root.display(), ": cache root is not a regular directory"),
-        ));
-    }
-    std::fs::create_dir_all(parent)?;
-    if !is_existing_regular_dir(parent) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(
-                parent.display(),
-                ": cache directory is not a regular directory"
-            ),
-        ));
+    for (dir, role) in [(root, "root"), (parent, "directory")] {
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                weavon_ast::join_text!(
+                    dir.display(),
+                    ": cache ",
+                    role,
+                    " is not a regular directory"
+                ),
+            )
+        };
+        if std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_dir()) {
+            return Err(invalid());
+        }
+        std::fs::create_dir_all(dir)?;
+        if !is_existing_regular_dir(dir) {
+            return Err(invalid());
+        }
     }
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && (meta.file_type().is_symlink() || !meta.file_type().is_file())
@@ -902,6 +964,28 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn pruning_removes_oldest_entries_and_leaves_unrelated_files() -> io::Result<()> {
+        let temp = TempDir::new("prune");
+        let cache = PersistentCache::open(&temp.0).unwrap();
+        let old = sha256_hex(b"old");
+        let new = sha256_hex(b"new");
+        cache.put_receipt(&old, "first")?;
+        let file = cache.entry_path("receipts", &old).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)?
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)?;
+        cache.put_receipt(&new, "second")?;
+        let unrelated = file.with_file_name("user.wvc");
+        std::fs::write(&unrelated, b"keep")?;
+        cache.prune(HEADER_LEN as u64 + 6);
+        assert!(!file.exists());
+        assert_eq!(cache.receipt(&new).as_deref(), Some("second"));
+        assert_eq!(std::fs::read(&unrelated)?, b"keep");
+        Ok(())
     }
 
     #[test]

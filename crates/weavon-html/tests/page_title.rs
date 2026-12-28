@@ -1,6 +1,6 @@
 //! The page title of standalone output (I-HTML-35). When the template names
 //! `pagetitle` and the page has no usable title, `pandoc.write` of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> sets `pagetitle` to the base name of the first
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> sets `pagetitle` to the base name of the first
 //! `sourcefile`, else to `Untitled`, and logs `NoTitleElement`. Each expected
 //! value is the result of `pandoc lua` with the same document, template and
 //! variables.
@@ -131,7 +131,7 @@ fn only_a_usable_title_keeps_the_fallback_away() {
             "a line break field",
             format!(r#"{{"pagetitle":{}}}"#, inlines(r#"{"t":"LineBreak"}"#)),
             Vec::new(),
-            "[<br />]",
+            "[<br />\n]",
         ),
         (
             "a Boolean field",
@@ -380,7 +380,7 @@ fn only_native_html_uses_the_heading_as_the_page_title() {
     let writer = weavon_html::writer("html").unwrap();
     for (mode, expected) in [
         (CompatMode::Native, "<title>Hi</title>"),
-        (CompatMode::Pandoc3_14, "<title>Untitled</title>"),
+        (CompatMode::Pandoc, "<title>Untitled</title>"),
     ] {
         options.native_features = mode.is_native();
         let mut context = Context::pure().with_compat(mode);

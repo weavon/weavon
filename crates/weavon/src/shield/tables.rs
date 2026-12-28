@@ -30,6 +30,10 @@ fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
 
 macro_rules! messages {
     ($($name:ident = $text:literal;)*) => {
+        #[cfg_attr(
+            not(any(feature = "format-html", feature = "format-office")),
+            allow(dead_code, reason = "only the package scan makes some of them")
+        )]
         pub(super) enum Message {
             $($name,)*
         }

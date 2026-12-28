@@ -62,45 +62,44 @@ struct Dec<'a> {
 
 impl Dec<'_> {
     fn bit(&mut self, prob: &mut u16) -> u32 {
-        let p = u32::from(*prob);
-        let bound = (self.range >> BIT_MODEL_BITS) * p;
-        let bit = if self.code < bound {
-            self.range = bound;
-            *prob += ((1 << BIT_MODEL_BITS) - p) as u16 >> MOVE_BITS;
-            0
-        } else {
-            self.range -= bound;
-            self.code -= bound;
-            *prob -= (p >> MOVE_BITS) as u16;
-            1
-        };
-        if self.range < (1 << 24) {
-            self.range <<= 8;
-            self.code =
-                (self.code << 8) | u32::from(self.payload.get(self.rpos).copied().unwrap_or(0));
-            self.rpos += 1;
+        self.tree_bits(std::slice::from_mut(prob), 0, 0) as u32
+    }
+
+    fn tree_bits(&mut self, probs: &mut [u16], mut node: usize, end_node: usize) -> usize {
+        let (mut range, mut code) = (self.range, self.code);
+        while let Some(prob) = probs.get_mut(node) {
+            let p = u32::from(*prob);
+            let bound = (range >> BIT_MODEL_BITS) * p;
+            node <<= 1;
+            if code < bound {
+                range = bound;
+                *prob = (p + (((1 << BIT_MODEL_BITS) - p) >> MOVE_BITS)) as u16;
+            } else {
+                range -= bound;
+                code -= bound;
+                *prob = (p - (p >> MOVE_BITS)) as u16;
+                node |= 1;
+            }
+            if range < (1 << 24) {
+                range <<= 8;
+                code = (code << 8) | u32::from(self.payload.get(self.rpos).copied().unwrap_or(0));
+                self.rpos += 1;
+            }
+            if node >= end_node {
+                break;
+            }
         }
-        bit
+        (self.range, self.code) = (range, code);
+        node
     }
 
     fn tree(&mut self, probs: &mut [u16], bits: u32) -> u32 {
-        let mut sym = 1usize;
-        for _ in 0..bits {
-            let b = self.bit(&mut probs[sym]) as usize;
-            sym = (sym << 1) | b;
-        }
-        (sym - (1 << bits)) as u32
+        (self.tree_bits(probs, 1, 1 << bits) - (1 << bits)) as u32
     }
 
     fn rev_tree(&mut self, probs: &mut [u16], start: usize, bits: u32) -> u32 {
-        let mut m = 1usize;
-        let mut res = 0u32;
-        for i in 0..bits {
-            let b = self.bit(&mut probs[start + m]);
-            m = (m << 1) | (b as usize);
-            res |= b << i;
-        }
-        res
+        let probs = probs.get_mut(start..).unwrap_or_default();
+        (self.tree_bits(probs, 1, 1 << bits) as u32).reverse_bits() >> (31 - bits) >> 1
     }
 
     #[inline(always)]
@@ -209,9 +208,8 @@ fn decode_literal(
             }
         }
     }
-    while sym < 0x100 {
-        let bit = dec.bit(lit.get_mut(lit_ctx + sym)?);
-        sym = (sym << 1) | (bit as usize);
+    if sym < 0x100 {
+        sym = dec.tree_bits(lit.get_mut(lit_ctx..)?, sym, 0x100);
     }
     out.push(sym as u8);
     Some(())
@@ -275,10 +273,12 @@ fn decode_match(
     if dist > out.len() {
         return None;
     }
-    let take = len.min(target_len - out.len());
-    for _ in 0..take {
-        let b = *out.get(out.len() - dist)?;
-        out.push(b);
+    let start = out.len() - dist;
+    let mut left = len.min(target_len - out.len());
+    while left > 0 {
+        let count = left.min(out.len() - start);
+        out.extend_from_within(start..start + count);
+        left -= count;
     }
     Some(())
 }

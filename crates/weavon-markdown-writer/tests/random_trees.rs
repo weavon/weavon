@@ -1,6 +1,6 @@
 //! Replays `tests/random_trees.jsonl` (`tools/mdw_tool.py trees`): random
 //! trees of fixed seeds with the output and the warnings of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> in each format.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> in each format.
 #![allow(
     clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"

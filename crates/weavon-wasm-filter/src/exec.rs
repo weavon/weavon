@@ -12,6 +12,8 @@ use crate::wasi::{HostFn, Wasi};
 use crate::{Poller, WasmError, WasmFilterLimits};
 
 mod numeric;
+#[cfg(kani)]
+mod proofs;
 
 pub(crate) const PAGE: u64 = 65_536;
 /// The number of fuel units between two checks of the cancel token and the
@@ -56,7 +58,7 @@ pub(crate) fn slice_mut(memory: &mut [u8], at: u64, len: u64) -> Res<&mut [u8]> 
 }
 
 /// Checks that `at..at + len` is inside a sequence of `size` items.
-fn check_range(at: u32, len: u32, size: usize) -> Option<(usize, usize)> {
+pub(crate) fn check_range(at: u32, len: u32, size: usize) -> Option<(usize, usize)> {
     let end = u64::from(at) + u64::from(len);
     (end <= size as u64).then_some((at as usize, end as usize))
 }

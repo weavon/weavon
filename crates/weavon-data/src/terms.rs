@@ -2,53 +2,41 @@
 
 use std::sync::OnceLock;
 
-use crate::blob::{TAG_COUNT, TERM_NAMES, TERM_TAGS, index_text};
+use crate::blob;
 
 type Pair = (&'static str, &'static str);
-
-/// The Babel aliases: a header row, then name and tag.
-fn babel_aliases() -> &'static str {
-    crate::blob::text(crate::blob::BABEL_ALIASES)
-}
-
-static ALIASES: OnceLock<Vec<Pair>> = OnceLock::new();
 
 /// Returns the label table for an exact BCP 47 tag. ASCII case does not matter.
 ///
 /// The first request for a tag builds its label table from the shared text.
 pub fn term_table(tag: &str) -> Option<&'static [Pair]> {
     static TABLES: OnceLock<Box<[OnceLock<Vec<Pair>>]>> = OnceLock::new();
-    let tag = tag.to_ascii_lowercase();
-    let index = TERM_TAGS
-        .binary_search_by(|&(tag_span, _)| index_text(tag_span).cmp(tag.as_str()))
-        .ok()?;
-    let &(_, slot) = TERM_TAGS.get(index)?;
-    let tables = TABLES.get_or_init(|| (0..TAG_COUNT).map(|_| OnceLock::new()).collect());
-    let table = tables.get(index)?.get_or_init(|| {
-        TERM_NAMES
-            .iter()
-            .map(|&span| index_text(span))
-            .zip(crate::blob::text(usize::from(slot)).split('\n'))
+    let index = blob::LABEL_TAGS
+        .split('\n')
+        .position(|known| known.eq_ignore_ascii_case(tag))?;
+    let tables = TABLES.get_or_init(|| {
+        (0..blob::LABEL_TAG_COUNT)
+            .map(|_| OnceLock::new())
             .collect()
     });
-    Some(table.as_slice())
+    let table = tables.get(index)?.get_or_init(|| {
+        let labels = blob::text(blob::LABELS + index);
+        blob::LABEL_TERMS
+            .split('\n')
+            .zip(labels.split('\n'))
+            .collect()
+    });
+    Some(table)
 }
 
 /// Returns the BCP 47 tag for an exact Babel or Polyglossia language name.
 /// ASCII case does not matter.
 pub fn babel_language_tag(name: &str) -> Option<&'static str> {
-    let aliases = ALIASES.get_or_init(|| {
-        babel_aliases()
-            .lines()
-            .skip(1)
-            .filter_map(|row| row.split_once('\t'))
-            .collect()
-    });
-    let key = name.to_ascii_lowercase();
-    let idx = aliases
-        .binary_search_by(|&(k, _)| k.cmp(key.as_str()))
-        .ok()?;
-    Some(aliases[idx].1)
+    let mut rows = blob::text(blob::BABEL_ALIASES).split('\n');
+    rows.find_map(|row| {
+        let (alias, tag) = row.split_once('\t')?;
+        alias.eq_ignore_ascii_case(name).then_some(tag)
+    })
 }
 
 #[cfg(test)]
@@ -108,7 +96,6 @@ mod tests {
         let tags: std::collections::BTreeSet<_> =
             rows.iter().map(|[tag, ..]| tag.as_str()).collect();
         assert_eq!(tags.len(), 107);
-        assert_eq!(TERM_TAGS.len(), 107);
         for tag in ["zh", "de-AT", "de-CH"] {
             assert!(!tags.contains(tag), "{tag}");
             assert!(term_table(tag).is_none(), "{tag}");

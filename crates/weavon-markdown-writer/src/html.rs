@@ -8,16 +8,15 @@ use weavon_ast::{Attr, Block, Inline, Text};
 use weavon_core::shared::named_entity;
 use weavon_core::shared::text_from;
 use weavon_core::{Context, Extension, WrapOption};
-use weavon_layout::{Doc, literal, space};
 
 use crate::W;
 use weavon_core::shared::{Quotes, escape_html, is_html5_attribute};
 
 impl W<'_> {
-    /// Renders blocks with the HTML writer, for example a table that no
-    /// Markdown table form can show.
-    pub(crate) fn html_blocks(&mut self, blocks: &[Block]) -> Result<Doc> {
-        self.html_text(blocks).map(literal)
+    pub(crate) fn write_html(&mut self, blocks: &[Block]) -> Result<()> {
+        let html = self.html_text(blocks)?;
+        self.out.text(&html);
+        Ok(())
     }
 
     /// Renders blocks with the HTML writer and returns the text.
@@ -25,6 +24,9 @@ impl W<'_> {
         let mut context = Context::pure();
         context.limits.max_nesting_depth = self.max_depth.saturating_sub(self.depth);
         context.limits.max_table_cells = self.max_table_cells;
+        context.limits.max_output_size = u64::try_from(self.out.work_limit()).unwrap_or(u64::MAX);
+        context.set_deadline(self.deadline);
+        context.set_cancel_token(self.cancel.clone());
         context.hold_messages();
         let stripped;
         let blocks = if self.breaks_as_spaces || (self.in_heading && !self.heading_has_breaks) {
@@ -32,7 +34,7 @@ impl W<'_> {
             if crate::deeper_than(blocks, remaining) {
                 return Err(crate::depth_error().into());
             }
-            stripped = strip_breaks_blocks(blocks, remaining);
+            stripped = strip_breaks_blocks(blocks);
             stripped.as_slice()
         } else {
             blocks
@@ -57,132 +59,34 @@ impl W<'_> {
     pub(crate) fn html_attr_parts(&self, attr: &Attr) -> Vec<String> {
         html_attr_parts_with_class(attr, self.has(Extension::XMdxSafe))
     }
+
+    /// Writes an opening HTML tag `<tag a="1" b="2">` where `<tag` stays
+    /// joined to the first attribute and line breaks are allowed before later
+    /// attributes.
+    pub(crate) fn write_html_tag(&mut self, tag: &str, parts: &[String]) {
+        self.out.text(&weavon_ast::join_text!("<", tag));
+        for (index, part) in parts.iter().enumerate() {
+            if index == 0 {
+                self.out.text(" ");
+            } else {
+                self.out.space();
+            }
+            self.out.text(part);
+        }
+        self.out.text(">");
+    }
 }
 
-/// Replaces `LineBreak` and `SoftBreak` with `Space` inside a cloned block
-/// tree (bounded by `remaining` depth) when rendering HTML inside a heading's
-/// footnote.
-fn strip_breaks_blocks(blocks: &[Block], remaining: usize) -> Vec<Block> {
+/// A copy of `blocks` with a space in place of each line break, for the HTML
+/// of a note in a heading.
+fn strip_breaks_blocks(blocks: &[Block]) -> Vec<Block> {
     let mut cloned = blocks.to_vec();
-    replace_breaks_in_blocks(&mut cloned, remaining);
+    weavon_ast::walk::walk_inlines_mut(&mut cloned, |inline| {
+        if matches!(inline, Inline::LineBreak | Inline::SoftBreak) {
+            *inline = Inline::Space;
+        }
+    });
     cloned
-}
-
-fn replace_breaks_in_blocks(blocks: &mut [Block], remaining: usize) {
-    if remaining == 0 {
-        return;
-    }
-    let next = remaining - 1;
-    for block in blocks {
-        match block {
-            Block::Plain(inlines) | Block::Para(inlines) => {
-                replace_breaks_in_inlines(inlines, next);
-            }
-            Block::LineBlock(lines) => {
-                for line in lines {
-                    replace_breaks_in_inlines(line, next);
-                }
-            }
-            Block::Header(b) => replace_breaks_in_inlines(&mut b.2, next),
-            Block::BlockQuote(inner) => replace_breaks_in_blocks(inner, next),
-            Block::BulletList(items) => {
-                for item in items {
-                    replace_breaks_in_blocks(item, next);
-                }
-            }
-            Block::OrderedList(b) => {
-                for item in &mut b.1 {
-                    replace_breaks_in_blocks(item, next);
-                }
-            }
-            Block::DefinitionList(items) => {
-                for (term, defs) in items {
-                    replace_breaks_in_inlines(term, next);
-                    for def in defs {
-                        replace_breaks_in_blocks(def, next);
-                    }
-                }
-            }
-            Block::Div(b) => replace_breaks_in_blocks(&mut b.1, next),
-            Block::Figure(b) => {
-                if let Some(short) = &mut b.1.short {
-                    replace_breaks_in_inlines(short, next);
-                }
-                replace_breaks_in_blocks(&mut b.1.long, next);
-                replace_breaks_in_blocks(&mut b.2, next);
-            }
-            Block::Table(table) => {
-                if let Some(short) = &mut table.caption.short {
-                    replace_breaks_in_inlines(short, next);
-                }
-                replace_breaks_in_blocks(&mut table.caption.long, next);
-                for row in &mut table.head.rows {
-                    for cell in &mut row.cells {
-                        replace_breaks_in_blocks(&mut cell.content, next);
-                    }
-                }
-                for body in &mut table.bodies {
-                    for row in body.head.iter_mut().chain(&mut body.body) {
-                        for cell in &mut row.cells {
-                            replace_breaks_in_blocks(&mut cell.content, next);
-                        }
-                    }
-                }
-                for row in &mut table.foot.rows {
-                    for cell in &mut row.cells {
-                        replace_breaks_in_blocks(&mut cell.content, next);
-                    }
-                }
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-        }
-    }
-}
-
-fn replace_breaks_in_inlines(inlines: &mut [Inline], remaining: usize) {
-    if remaining == 0 {
-        return;
-    }
-    let next = remaining - 1;
-    for inline in inlines {
-        match inline {
-            Inline::LineBreak | Inline::SoftBreak => *inline = Inline::Space,
-            Inline::Emph(c)
-            | Inline::Underline(c)
-            | Inline::Strong(c)
-            | Inline::Strikeout(c)
-            | Inline::Superscript(c)
-            | Inline::Subscript(c)
-            | Inline::SmallCaps(c)
-            | Inline::Quoted(_, c) => replace_breaks_in_inlines(c, next),
-            Inline::Link(b) | Inline::Image(b) => replace_breaks_in_inlines(&mut b.1, next),
-            Inline::Span(b) => replace_breaks_in_inlines(&mut b.1, next),
-            Inline::Cite(b) => {
-                for cit in &mut b.0 {
-                    replace_breaks_in_inlines(&mut cit.prefix, next);
-                    replace_breaks_in_inlines(&mut cit.suffix, next);
-                }
-                replace_breaks_in_inlines(&mut b.1, next);
-            }
-            Inline::Note(blocks) => replace_breaks_in_blocks(blocks, next),
-            _ => {}
-        }
-    }
-}
-
-/// Builds an opening HTML tag `<tag a="1" b="2">` where `<tag` stays joined
-/// to the first attribute and line breaks are allowed before later attributes.
-pub(crate) fn html_open_tag(tag: &str, parts: &[String]) -> Doc {
-    let mut open = literal(weavon_ast::join_text!("<", tag));
-    for (index, part) in parts.iter().enumerate() {
-        if index == 0 {
-            open += literal(" ");
-        } else {
-            open += space();
-        }
-        open += literal(part.as_str());
-    }
-    open + literal(">")
 }
 
 /// Returns each HTML attribute as `name="value"`, using `className` in JSX (`x_mdx_safe`).

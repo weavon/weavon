@@ -1,17 +1,21 @@
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Inline, MathType, QuoteType};
 use weavon_core::WrapOption;
+use weavon_core::shared::stringify;
 
-use super::{Dialect, Piece, Renderer, Task, anchor, push_decorate, push_emit};
+use super::{Dialect, Renderer, anchor};
 use crate::inline::url_start;
 
 impl Renderer<'_> {
-    pub(super) fn inline<'a>(
-        &self,
-        inline: &'a Inline,
-        depth: usize,
-        tasks: &mut Vec<Task<'a>>,
-    ) -> Result<()> {
+    pub(super) fn inlines(&mut self, inlines: &[Inline], depth: usize) -> Result<()> {
+        self.depth(depth)?;
+        for inline in inlines {
+            self.inline(inline, depth)?;
+        }
+        Ok(())
+    }
+
+    fn inline(&mut self, inline: &Inline, depth: usize) -> Result<()> {
         let x = self.dialect == Dialect::XWiki;
         let (open, items, close) = match inline {
             Inline::Emph(items) => ("//", items, "//"),
@@ -36,22 +40,15 @@ impl Renderer<'_> {
                 }
             }
             Inline::SmallCaps(items) => ("", items, ""),
-            Inline::Cite(b) => {
-                let (_, items) = &**b;
-                ("", items, "")
-            }
+            Inline::Cite(b) => ("", &b.1, ""),
             Inline::Quoted(QuoteType::SingleQuote, items) => ("‘", items, "’"),
             Inline::Quoted(QuoteType::DoubleQuote, items) => ("“", items, "”"),
             Inline::Span(b) => {
                 let (attr, items) = &**b;
-                push_decorate(
-                    tasks,
-                    if x { anchor(attr) } else { String::new() },
-                    String::new(),
-                    0,
-                );
-                tasks.push(Task::Inlines(items, depth + 1));
-                return Ok(());
+                if x {
+                    self.write(&anchor(attr))?;
+                }
+                return self.inlines(items, depth + 1);
             }
             Inline::Link(b) => {
                 let (_, items, target) = &**b;
@@ -61,42 +58,41 @@ impl Renderer<'_> {
                         && url_start(url)
                     {
                         self.depth(depth + 1)?;
-                        push_emit(tasks, Piece::text(url.as_str()));
-                    } else {
-                        tasks.push(Task::Link(url));
-                        tasks.push(Task::Inlines(items, depth + 1));
+                        return self.write(url);
                     }
-                } else {
-                    self.depth(depth + 1)?;
-                    if let [Inline::Str(label)] = items.as_slice() {
-                        let out = if url.starts_with("mailto:") {
-                            weavon_data::concat3("<", label, ">")
-                        } else if label == url {
-                            label.to_string()
-                        } else if self.table_depth > 0 {
-                            weavon_data::concat3("[[", url.strip_prefix('/').unwrap_or(url), "]]")
-                        } else {
-                            weavon_data::concat5(
-                                "[[",
-                                url.strip_prefix('/').unwrap_or(url),
-                                "|",
-                                label,
-                                "]]",
-                            )
-                        };
-                        push_emit(tasks, Piece::text(out));
-                    } else {
-                        tasks.push(Task::ZimLink(items, url));
-                        tasks.push(Task::Inlines(items, depth + 1));
-                    }
+                    self.write("[[")?;
+                    self.inlines(items, depth + 1)?;
+                    return self.write_parts(&[">>", url, "]]"]);
                 }
-                return Ok(());
+                self.depth(depth + 1)?;
+                if let [Inline::Str(label)] = items.as_slice() {
+                    if url.starts_with("mailto:") {
+                        return self.write_parts(&["<", label, ">"]);
+                    }
+                    if label == url {
+                        return self.write(label);
+                    }
+                    let target = url.strip_prefix('/').unwrap_or(url);
+                    return if self.table_depth > 0 {
+                        self.write_parts(&["[[", target, "]]"])
+                    } else {
+                        self.write_parts(&["[[", target, "|", label, "]]"])
+                    };
+                }
+                let _ = self.capture_inlines(items, depth + 1)?;
+                let label = stringify(items);
+                let target = url.strip_prefix('/').unwrap_or(url);
+                return if self.table_depth > 0 {
+                    self.write_parts(&["[[", target, "]]"])
+                } else {
+                    self.write_parts(&["[[", target, "|", &label, "]]"])
+                };
             }
             Inline::Image(b) => {
                 let (attr, items, target) = &**b;
-                tasks.push(Task::Image(attr, &target.url, &target.title));
-                tasks.push(Task::Inlines(items, depth + 1));
-                return Ok(());
+                let label = self.capture_inlines(items, depth + 1)?;
+                let text = self.image(attr, label, &target.url, &target.title);
+                return self.write(&text);
             }
             Inline::Note(blocks) => {
                 let (open, close) = if x {
@@ -104,68 +100,60 @@ impl Renderer<'_> {
                 } else {
                     (" **{Note:** ", "**}**")
                 };
-                push_decorate(tasks, open.into(), close.into(), 0);
-                tasks.push(Task::Blocks(blocks, depth + 1));
-                return Ok(());
+                self.write(open)?;
+                let _ = self.blocks(blocks, depth + 1)?;
+                return self.write(close);
             }
-            _ => {
-                let text = match inline {
-                    Inline::Str(value) => self.escape(value)?,
-                    Inline::Space => " ".into(),
-                    Inline::SoftBreak => {
-                        if !x && self.options.wrap_text == WrapOption::WrapPreserve {
-                            "\n".into()
-                        } else {
-                            " ".into()
-                        }
+            Inline::Str(value) => {
+                let escaped = self.escape(value)?;
+                return self.write(&escaped);
+            }
+            Inline::Space => return self.write(" "),
+            Inline::SoftBreak => {
+                return self.write(
+                    if !x && self.options.wrap_text == WrapOption::WrapPreserve {
+                        "\n"
+                    } else {
+                        " "
+                    },
+                );
+            }
+            Inline::LineBreak => return self.write(if x { "\\\\" } else { "\n" }),
+            Inline::Code(b) => {
+                let (attr, text) = &**b;
+                if x {
+                    self.write("{{code")?;
+                    if let Some(lang) = attr
+                        .classes
+                        .iter()
+                        .find(|class| crate::writer::is_highlight_language(class))
+                    {
+                        self.write_parts(&[" language=\"", lang, "\""])?;
                     }
-                    Inline::LineBreak => {
-                        if x {
-                            "\\\\".into()
-                        } else {
-                            "\n".into()
-                        }
-                    }
-                    Inline::Code(b) => {
-                        let (attr, text) = &**b;
-                        if x {
-                            let lang = attr
-                                .classes
-                                .iter()
-                                .find(|class| crate::writer::is_highlight_language(class));
-                            let language = lang.map_or_else(String::new, |lang| {
-                                weavon_data::concat3(" language=\"", lang, "\"")
-                            });
-                            weavon_data::concat5("{{code", &language, "}}", text, "{{/code}}")
-                        } else {
-                            weavon_data::concat3("''", text, "''")
-                        }
-                    }
-                    Inline::Math(kind, text) => {
-                        let text = text.replace('\n', " ");
-                        if x {
-                            weavon_data::concat3("{{formula}}", &text, "{{/formula}}")
-                        } else {
-                            let mark = if *kind == MathType::DisplayMath {
-                                "$$"
-                            } else {
-                                "$"
-                            };
-                            weavon_data::concat3(mark, &text, mark)
-                        }
-                    }
-                    Inline::RawInline(b) if b.0.as_str() == if x { "xwiki" } else { "zimwiki" } => {
-                        b.1.to_string()
-                    }
-                    _ => String::new(),
+                    return self.write_parts(&["}}", text, "{{/code}}"]);
+                }
+                return self.write_parts(&["''", text, "''"]);
+            }
+            Inline::Math(kind, text) => {
+                let text = text.replace('\n', " ");
+                if x {
+                    return self.write_parts(&["{{formula}}", &text, "{{/formula}}"]);
+                }
+                let mark = if *kind == MathType::DisplayMath {
+                    "$$"
+                } else {
+                    "$"
                 };
-                push_emit(tasks, Piece::text(text));
-                return Ok(());
+                return self.write_parts(&[mark, &text, mark]);
             }
+            Inline::RawInline(b) if b.0.as_str() == if x { "xwiki" } else { "zimwiki" } => {
+                return self.write(&b.1);
+            }
+            Inline::RawInline(_) => return Ok(()),
         };
-        push_decorate(tasks, open.into(), close.into(), 0);
-        tasks.push(Task::Inlines(items, depth + 1));
-        Ok(())
+        self.write(open)?;
+        self.inlines(items, depth + 1)?;
+        self.write(close)
     }
 
     fn escape(&self, value: &str) -> Result<String> {
@@ -206,22 +194,19 @@ impl Renderer<'_> {
         Ok(escaped)
     }
 
-    pub(super) fn quote(&self, body: Piece) -> Result<Piece> {
+    pub(super) fn quote(&self, body: &str, after: usize) -> Result<String> {
         let x = self.dialect == Dialect::XWiki;
-        // A ZimWiki quote prefixes the lines of its body as Haskell `lines`
-        // splits them: no line for an empty body or after a final newline.
         let content = if x {
-            body.text.as_str()
-        } else if body.text.is_empty() {
-            return Ok(Piece::block("", 2));
+            body
+        } else if body.is_empty() {
+            return Ok(String::new());
         } else {
-            body.text.strip_suffix('\n').unwrap_or(&body.text)
+            body.strip_suffix('\n').unwrap_or(body)
         };
         let lines = content.bytes().filter(|&b| b == b'\n').count() + 1;
         let prefix = if x { ">" } else { "> " };
-        let final_marker = x && body.after > 1 && !body.text.ends_with('\n');
+        let final_marker = x && after > 1 && !body.ends_with('\n');
         let len = body
-            .text
             .len()
             .saturating_add(lines.saturating_mul(prefix.len()))
             .saturating_add(2 * usize::from(final_marker));
@@ -237,7 +222,7 @@ impl Renderer<'_> {
         if final_marker {
             text.push_str("\n>");
         }
-        Ok(Piece::block(text, if x { 1 } else { 2 }))
+        Ok(text)
     }
 
     pub(super) fn image(&self, attr: &Attr, label: String, target: &str, title: &str) -> String {
@@ -294,5 +279,6 @@ fn dimensions(value: Option<&str>, dpi: i64) -> Option<u64> {
         "pt" => dpi as f64 / 72.0,
         _ => return None,
     };
-    Some((size * factor) as u64)
+    let pixels = size * factor;
+    (pixels.is_finite() && pixels >= 0.0).then_some(pixels as u64)
 }

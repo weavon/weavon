@@ -541,13 +541,25 @@ fn csl_style_and_bibliography_parse_once() {
     );
     let cache = BatchCache::new();
     let mut ctx = weavon_core::Context::pure();
-    let b1 = cache.get_or_parse_bibliography(&bib, &mut ctx).unwrap();
-    let b2 = cache.get_or_parse_bibliography(&bib, &mut ctx).unwrap();
+    let format = weavon_citeproc::filter::BibFormat::BibLaTeX;
+    let b1 = cache
+        .get_or_parse_references(&bib, format, &mut ctx)
+        .unwrap();
+    let b2 = cache
+        .get_or_parse_references(&bib, format, &mut ctx)
+        .unwrap();
     assert!(Arc::ptr_eq(&b1, &b2));
     assert_eq!(b1.len(), 1);
 
-    let s1 = cache.get_or_parse_csl_style(&csl, &mut ctx).unwrap();
-    let s2 = cache.get_or_parse_csl_style(&csl, &mut ctx).unwrap();
+    let mut style = || {
+        cache
+            .get_or_parse_with_context(&csl, &mut ctx, |bytes, ctx| {
+                weavon_citeproc::parse_style(ctx, std::str::from_utf8(bytes).unwrap())
+            })
+            .unwrap()
+    };
+    let s1 = style();
+    let s2 = style();
     assert!(Arc::ptr_eq(&s1, &s2));
 }
 

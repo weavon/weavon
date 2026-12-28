@@ -14,3 +14,7 @@ the tool. The header of a case file names the tool that wrote it. The test
 | `simple-table-matrix.py` | `simple-table.txt`, the `SimpleTable` cases |
 | `structure-matrix.py` | `structure-expected.txt`, the oracle result of each case in `structure.txt` |
 | `zip-matrix.py` | `zip.txt`, the ZIP archive cases |
+
+Edit `cases.txt` and `quarto.txt` by hand. `quarto.txt` has the cases of the Lua
+API that the filters of Quarto use. Then run `record-replay.py cases` or
+`record-replay.py quarto` to record the oracle results.

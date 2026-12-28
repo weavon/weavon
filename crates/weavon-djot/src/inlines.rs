@@ -1,17 +1,21 @@
-use weavon_ast::slicing::EditExt as _;
+use std::vec::Drain;
+use weavon_core::shared::is_haskell_alphanum;
+
+use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
-use weavon_core::{
-    Result,
-    shared::{emoji_from_alias, stringify},
-};
+use weavon_core::shared::PushCold as _;
+use weavon_core::shared::emoji_from_alias;
 
-use crate::{attrs, depth_error};
+use crate::{attrs, depth_error, heading_text};
+
+mod positions;
+pub(crate) use positions::{Positions, is_position, position_key, position_text, wrapper_key};
 
 pub(crate) const REFERENCE: &str = "\0djot-reference";
 pub(crate) const NOTE: &str = "\0djot-note";
 
-const POSITION_STEP: usize = 256;
+const MAX_RESERVED_TOKENS: usize = 1024;
 
 #[derive(Clone, Copy)]
 struct Opening {
@@ -19,103 +23,6 @@ struct Opening {
     slot: usize,
     previous: Option<usize>,
     start: usize,
-}
-
-#[derive(Clone, Copy)]
-struct Position {
-    offset: usize,
-    line: usize,
-    column: usize,
-    quoted: bool,
-}
-
-pub(crate) struct Positions<'a> {
-    source: &'a str,
-    checkpoints: Vec<Position>,
-}
-
-impl<'a> Positions<'a> {
-    pub(crate) fn new(
-        source: &'a str,
-        lines: impl IntoIterator<Item = (usize, usize, bool)>,
-    ) -> Self {
-        let mut iter = lines.into_iter();
-        Self::new_dyn(source, &mut iter)
-    }
-
-    #[inline(never)]
-    fn new_dyn(source: &'a str, lines: &mut dyn Iterator<Item = (usize, usize, bool)>) -> Self {
-        let mut checkpoints = Vec::new();
-        let mut offset = 0;
-        for (text, (line, column, quoted)) in source.split('\n').zip(lines) {
-            checkpoints.push(Position {
-                offset,
-                line,
-                column,
-                quoted,
-            });
-            let mut next = POSITION_STEP;
-            for (index, (byte, _)) in text.char_indices().enumerate() {
-                if byte >= next {
-                    checkpoints.push(Position {
-                        offset: offset + byte,
-                        line,
-                        column: column + index,
-                        quoted,
-                    });
-                    next = byte + POSITION_STEP;
-                }
-            }
-            offset += text.len() + 1;
-        }
-        Self {
-            source,
-            checkpoints,
-        }
-    }
-
-    fn range(&self, start: usize, end: usize) -> Option<String> {
-        let (start_line, start_column) = self.coordinate(start, false)?;
-        let (line, column) = self.coordinate(end.checked_sub(1)?, true)?;
-        Some(weavon_data::concat_slices(&[
-            &weavon_data::usize_str(start_line),
-            ":",
-            &weavon_data::usize_str(start_column),
-            "-",
-            &weavon_data::usize_str(line),
-            ":",
-            &weavon_data::usize_str(column),
-        ]))
-    }
-
-    fn coordinate(&self, offset: usize, end: bool) -> Option<(usize, usize)> {
-        let byte = *self.source.as_bytes().get(offset)?;
-        let next = self
-            .checkpoints
-            .partition_point(|point| point.offset <= offset);
-        if end && byte == b'\n' {
-            let point = self.checkpoints.get(next)?;
-            return Some((
-                point.line,
-                if point.quoted {
-                    point.column.saturating_sub(1)
-                } else {
-                    0
-                },
-            ));
-        }
-        let point = self.checkpoints.get(next.checked_sub(1)?)?;
-        // Count UTF-8 leading bytes to include the character at the end offset.
-        let width = self
-            .source
-            .as_bytes()
-            .get(point.offset..=offset)
-            .unwrap_or_default()
-            .iter()
-            .filter(|&&b| b & 0xc0 != 0x80)
-            .count();
-        Some((point.line, point.column + width - 1))
-    }
 }
 
 struct Token {
@@ -131,8 +38,8 @@ struct Scan<'a> {
     cursor: usize,
     open: Vec<Opening>,
     tops: [Option<usize>; 20],
-    ticks: Vec<(usize, usize)>,
-    parens: Vec<(usize, usize)>,
+    ticks: Option<Vec<(usize, usize)>>,
+    parens: Option<Vec<(usize, usize)>>,
     limit: usize,
 }
 
@@ -142,7 +49,6 @@ struct At<'a> {
     text: &'a str,
     c: char,
     after: &'a str,
-    prev: Option<char>,
     next: Option<char>,
 }
 
@@ -156,42 +62,19 @@ pub(crate) fn parse(
     limit: usize,
     positions: Option<&Positions<'_>>,
 ) -> Result<Vec<Inline>> {
-    let mut last: Vec<(usize, usize)> = Vec::new();
-    let mut ticks: Vec<(usize, usize)> = Vec::new();
-    let mut run_end = None;
-    for (index, c) in source.char_indices().rev() {
-        if c == '`' {
-            run_end.get_or_insert(index + 1);
-        } else if let Some(end) = run_end.take() {
-            let start = index + c.len_utf8();
-            let len = end - start;
-            if let Some((_, prev)) = last.iter_mut().find(|(k, _)| *k == len) {
-                ticks.push((start, *prev));
-                *prev = start;
-            } else {
-                last.push((len, start));
-            }
-        }
-    }
-    if let Some(end) = run_end
-        && let Some((_, prev)) = last.iter_mut().find(|(k, _)| *k == end)
-    {
-        ticks.push((0, *prev));
-    }
-    ticks.reverse();
     let mut scan = Scan {
         source,
         positions,
         cursor: 0,
-        nodes: Vec::new(),
+        nodes: Vec::with_capacity((source.len() / 4 + 2).min(MAX_RESERVED_TOKENS)),
         open: Vec::new(),
         tops: [None; 20],
-        ticks,
-        parens: parentheses(source),
+        ticks: None,
+        parens: None,
         limit,
     };
     scan.run()?;
-    Ok(collect(scan.nodes, positions))
+    Ok(collect(scan.nodes.drain(..), positions))
 }
 
 impl Scan<'_> {
@@ -213,6 +96,16 @@ impl Scan<'_> {
             start,
             end: usize::MAX,
         });
+    }
+
+    fn trim_space(&mut self) {
+        while self
+            .nodes
+            .last()
+            .is_some_and(|last| matches!(last.node, Inline::Space))
+        {
+            self.nodes.pop();
+        }
     }
 
     fn finish(&mut self, end: usize) {
@@ -245,71 +138,97 @@ impl Scan<'_> {
             let item = self.open.pop()?;
             *self.tops.at_mut(item.slot) = item.previous;
         }
-        let children = collect(self.nodes.split_from(opening.index + 1), self.positions);
+        let children = collect(self.nodes.drain(opening.index + 1..), self.positions);
         self.nodes.pop();
         Some((opening, children))
     }
 
     fn run(&mut self) -> Result<()> {
+        let bytes = self.source.as_bytes();
         let mut pos = 0;
-        while pos < self.source.len() {
+        while let Some(&byte) = bytes.get(pos) {
             self.finish(pos);
             self.cursor = pos;
-            let text = weavon_core::shared::str_from(self.source, pos);
-            let Some(c) = text.chars().next() else { break };
-            let after = weavon_core::shared::str_from(text, c.len_utf8());
+            if !crate::can_start_markup(byte) {
+                let rest = bytes.get(pos..).unwrap_or_default();
+                let width = rest
+                    .iter()
+                    .position(|&byte| crate::can_start_markup(byte))
+                    .unwrap_or(rest.len());
+                self.literal(self.source.get(pos..pos + width).unwrap_or_default());
+                pos += width;
+                continue;
+            }
+            if matches!(byte, b' ' | b'\t') {
+                pos = self.space_at(pos);
+                continue;
+            }
+            let text = self.source.get(pos..).unwrap_or_default();
+            let after = text.get(1..).unwrap_or_default();
             let at = At {
                 pos,
                 text,
-                c,
+                c: char::from(byte),
                 after,
-                prev: weavon_core::shared::str_to(self.source, pos)
-                    .chars()
-                    .next_back(),
                 next: after.chars().next(),
             };
-            pos = if let Some(next) = self.line_break_or_escape_at(at) {
-                next
-            } else if let Some(next) = self.verbatim_at(at) {
-                next
-            } else if let Some(next) = self.open_bracket_at(at)? {
-                next
-            } else if let Some(next) = self.close_bracket_at(at) {
-                next
-            } else if let Some(next) = self.brace_at(at)? {
-                next
-            } else if let Some(next) = self.delimiter_at(at)? {
-                next
-            } else if let Some(next) = self.autolink_at(at) {
-                next
-            } else if let Some(next) = self.symbol_at(at) {
-                next
-            } else {
-                self.plain_char_at(at)
+            let next = match byte {
+                b'\\' => self.line_break_or_escape_at(at),
+                b'`' | b'$' => self.verbatim_at(at),
+                b'[' | b'!' => self.open_bracket_at(at)?,
+                b']' => self.close_bracket_at(at),
+                b'{' => self.brace_at(at)?,
+                b'<' => self.autolink_at(at),
+                b':' => self.symbol_at(at),
+                _ => self.delimiter_at(at)?,
+            };
+            pos = match next {
+                Some(next) => next,
+                None => self.plain_char_at(at),
             };
         }
         self.finish(pos);
         Ok(())
     }
 
+    fn space_at(&mut self, pos: usize) -> usize {
+        let plain = self.positions.is_none();
+        if let Some(last) = self.nodes.last_mut()
+            && (matches!(last.node, Inline::Space)
+                || plain && matches!(last.node, Inline::LineBreak | Inline::SoftBreak))
+        {
+            last.end = usize::MAX;
+        } else {
+            self.emit(Inline::Space, self.cursor);
+        }
+        let rest = self.source.as_bytes().get(pos..).unwrap_or_default();
+        pos + rest
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count()
+    }
+
+    fn before(&self, pos: usize) -> Option<char> {
+        weavon_core::shared::str_to(self.source, pos)
+            .chars()
+            .next_back()
+    }
+
     fn line_break_or_escape_at(&mut self, at: At<'_>) -> Option<usize> {
         let At {
-            pos,
-            c,
-            after,
-            next,
-            ..
+            pos, after, next, ..
         } = at;
-        if c == '\\' && next.is_some_and(|c| matches!(c, ' ' | '\t' | '\n')) {
+        if next.is_some_and(|c| matches!(c, ' ' | '\t' | '\n')) {
             let rest = after.trim_start_matches([' ', '\t']);
             if let Some(rest) = rest.strip_prefix('\n') {
+                if self.positions.is_none() {
+                    self.trim_space();
+                }
                 self.emit(Inline::LineBreak, self.cursor);
                 return Some(self.source.len() - rest.len());
             }
         }
-        if c == '\\'
-            && let Some(escaped) = next
-        {
+        if let Some(escaped) = next {
             let node = match escaped {
                 ' ' => Some(Inline::Str(weavon_core::shared::text_from("\u{a0}"))),
                 c if c.is_ascii_punctuation() => {
@@ -344,7 +263,11 @@ impl Scan<'_> {
             .bytes()
             .take_while(|b| *b == b'`')
             .count();
-        let close = pos_get(&self.ticks, start);
+        let source = self.source;
+        let ticks = self
+            .ticks
+            .get_or_insert_with(|| backtick_run_closings(source));
+        let close = pos_get(ticks, start);
         let end = close.unwrap_or(self.source.len());
         let payload = weavon_core::shared::str_range(self.source, start + width, end);
         let payload = if payload.starts_with(' ')
@@ -400,10 +323,7 @@ impl Scan<'_> {
     }
 
     fn close_bracket_at(&mut self, at: At<'_>) -> Option<usize> {
-        let At { pos, c, after, .. } = at;
-        if c != ']' {
-            return None;
-        }
+        let At { pos, after, .. } = at;
         let index = self.tops[16].max(self.tops[17])?;
         let opening = self.open.copy_at(index);
         let label_start = opening.start + if opening.slot == 17 { 2 } else { 1 };
@@ -420,15 +340,14 @@ impl Scan<'_> {
                 ),
                 opening.start,
             );
-        } else if let Some((url, end)) = pos_get(&self.parens, pos + 1)
-            .filter(|_| after.starts_with('('))
-            .map(|end| {
-                (
-                    destination(weavon_core::shared::str_range(self.source, pos + 2, end)),
-                    end,
-                )
-            })
+        } else if after.starts_with('(')
+            && let Some(end) = {
+                let source = self.source;
+                let parens = self.parens.get_or_insert_with(|| parentheses(source));
+                pos_get(parens, pos + 1)
+            }
         {
+            let url = destination(weavon_core::shared::str_range(self.source, pos + 2, end));
             if let Some((_, children)) = self.pop(index) {
                 self.link(opening, children, url, None);
                 return Some(end + 1);
@@ -439,7 +358,7 @@ impl Scan<'_> {
         {
             if let Some((_, children)) = self.pop(index) {
                 let key = if key.is_empty() {
-                    stringify(&children)
+                    heading_text(&children)
                 } else {
                     weavon_core::shared::text_from(key)
                 };
@@ -464,11 +383,8 @@ impl Scan<'_> {
 
     fn brace_at(&mut self, at: At<'_>) -> Result<Option<usize>> {
         let At {
-            pos, text, c, next, ..
+            pos, text, next, ..
         } = at;
-        if c != '{' {
-            return Ok(None);
-        }
         if let Some((attr, rest)) = attrs::parse(text) {
             self.apply_attribute(attr);
             return Ok(Some(self.source.len() - rest.len()));
@@ -487,20 +403,25 @@ impl Scan<'_> {
 
     fn delimiter_at(&mut self, at: At<'_>) -> Result<Option<usize>> {
         let At {
-            pos,
-            text,
-            c,
-            prev,
-            next,
-            ..
+            pos, text, c, next, ..
         } = at;
         let Some(marker) = marker_slot(c) else {
             return Ok(None);
         };
+        let prev = self.before(pos);
         let explicit_end = next == Some('}');
         let close = prev.is_some_and(|c| !c.is_whitespace())
-            && !(c == '\'' && next.is_some_and(char::is_alphanumeric));
-        let opening = if explicit_end {
+            && !(c == '\'' && next.is_some_and(is_haskell_alphanum));
+        let quote = matches!(c, '\'' | '"');
+        let opening = if quote {
+            // Pandoc does not close a quotation that has an open mark in it.
+            let last = self.open.len().checked_sub(1);
+            last.filter(|&i| {
+                let slot = self.open.at(i).slot;
+                slot == marker && (close || explicit_end)
+                    || slot == explicit_slot(marker) && explicit_end
+            })
+        } else if explicit_end {
             self.tops.at(explicit_slot(marker)).or(self.tops[marker])
         } else if close {
             self.tops[marker].filter(|&i| self.open.at(i).start + 1 < pos)
@@ -513,11 +434,16 @@ impl Scan<'_> {
             self.emit(delimited(c, children), opening.start);
             return Ok(Some(pos + if explicit_end { 2 } else { 1 }));
         }
-        let opens = next.is_some_and(|c| !c.is_whitespace())
-            && !(matches!(c, '\'' | '"') && prev.is_some_and(char::is_alphanumeric))
-            && !(c == '\''
-                && matches!(prev, Some('`' | ')' | ']'))
-                && next.is_some_and(char::is_alphanumeric));
+        let opens = match c {
+            '"' => !explicit_end,
+            '\'' => {
+                !explicit_end
+                    && prev.is_none_or(|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '[' | '{')
+                    })
+            }
+            _ => next.is_some_and(|c| !c.is_whitespace()),
+        };
         if opens && !matches!(c, '+' | '=' | '-') {
             self.push(
                 marker,
@@ -536,10 +462,7 @@ impl Scan<'_> {
     }
 
     fn autolink_at(&mut self, at: At<'_>) -> Option<usize> {
-        let At { c, after, .. } = at;
-        if c != '<' {
-            return None;
-        }
+        let after = at.after;
         let (link, rest) = bounded_suffix(after, '>', |c| c.is_whitespace() || c == '<')?;
         let class = if link.split_once(':').is_some_and(|(scheme, _)| {
             !scheme.is_empty()
@@ -573,10 +496,7 @@ impl Scan<'_> {
     }
 
     fn symbol_at(&mut self, at: At<'_>) -> Option<usize> {
-        let At { c, after, .. } = at;
-        if c != ':' {
-            return None;
-        }
+        let after = at.after;
         let (name, rest) = bounded_suffix(after, ':', |c| {
             !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '+')
         })?;
@@ -624,42 +544,24 @@ impl Scan<'_> {
             text,
             c,
             after,
-            prev,
             ..
         } = at;
         match c {
-            ' ' | '\t' => {
-                if let Some(last) = self.nodes.last_mut()
-                    && matches!(last.node, Inline::Space)
-                {
-                    last.end = usize::MAX;
-                } else {
-                    self.emit(Inline::Space, self.cursor);
-                }
-                pos + text
-                    .bytes()
-                    .take_while(|b| matches!(b, b' ' | b'\t'))
-                    .count()
-            }
             '\n' => {
-                if self.positions.is_none() || !prev.is_some_and(|c| matches!(c, ' ' | '\t')) {
-                    while self
-                        .nodes
-                        .last()
-                        .is_some_and(|last| matches!(last.node, Inline::Space))
-                    {
-                        self.nodes.pop();
-                    }
+                if self.positions.is_none()
+                    || !self.before(pos).is_some_and(|c| matches!(c, ' ' | '\t'))
+                {
+                    self.trim_space();
                 }
                 self.emit(Inline::SoftBreak, self.cursor);
                 pos + c.len_utf8()
             }
             '\'' => {
                 self.literal("’");
-                pos + c.len_utf8()
+                pos + if after.starts_with('}') { 2 } else { 1 }
             }
             '"' => {
-                self.literal("”");
+                self.literal(if after.starts_with('}') { "”" } else { "“" });
                 pos + c.len_utf8()
             }
             '.' if text.starts_with("...") => {
@@ -681,15 +583,8 @@ impl Scan<'_> {
                 pos + count
             }
             _ => {
-                let width = if !special(c) {
-                    after
-                        .find(special)
-                        .map_or(text.len(), |offset| c.len_utf8() + offset)
-                } else {
-                    c.len_utf8()
-                };
-                self.literal(weavon_core::shared::str_to(text, width));
-                pos + width
+                self.literal(weavon_core::shared::str_to(text, 1));
+                pos + 1
             }
         }
     }
@@ -718,7 +613,7 @@ impl Scan<'_> {
         if let Some(last) = self.nodes.pop() {
             let Token { node, start, end } = self.attribute_word(last);
             self.nodes.push(Token {
-                node: attrs::inline(attr, node),
+                node: attrs::inline(attr, node, self.positions.is_some_and(|p| p.exact)),
                 start,
                 end,
             });
@@ -779,34 +674,6 @@ impl Scan<'_> {
     }
 }
 
-fn special(c: char) -> bool {
-    matches!(
-        c,
-        ' ' | '\t'
-            | '\n'
-            | '\\'
-            | '`'
-            | '$'
-            | '['
-            | ']'
-            | '!'
-            | '{'
-            | '}'
-            | '_'
-            | '*'
-            | '~'
-            | '^'
-            | '+'
-            | '='
-            | '-'
-            | '<'
-            | ':'
-            | '\''
-            | '"'
-            | '.'
-    )
-}
-
 fn marker_slot(marker: char) -> Option<usize> {
     Some(match marker {
         '_' => 0,
@@ -854,6 +721,27 @@ fn bounded_suffix(text: &str, close: char, invalid: impl Fn(char) -> bool) -> Op
     })
 }
 
+fn backtick_run_closings(source: &str) -> Vec<(usize, usize)> {
+    let mut last: Vec<(usize, usize)> = Vec::new();
+    let mut ticks: Vec<(usize, usize)> = Vec::new();
+    let mut len = 0;
+    for start in (0..=source.len()).rev() {
+        if source.as_bytes().get(start.wrapping_sub(1)) == Some(&b'`') {
+            len += 1;
+        } else if len > 0 {
+            if let Some((_, prev)) = last.iter_mut().find(|(k, _)| *k == len) {
+                ticks.push((start, *prev));
+                *prev = start;
+            } else {
+                last.push((len, start));
+            }
+            len = 0;
+        }
+    }
+    ticks.reverse();
+    ticks
+}
+
 // Index matching link destinations once so unmatched openings do not rescan the input.
 fn parentheses(source: &str) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
@@ -893,36 +781,56 @@ fn destination(text: &str) -> String {
     url
 }
 
-fn collect(tokens: Vec<Token>, positions: Option<&Positions<'_>>) -> Vec<Inline> {
-    let mut out = Vec::new();
-    let mut plain = Vec::<Inline>::new();
-    let mut start = 0;
-    let mut end = 0;
+fn collect(tokens: Drain<'_, Token>, positions: Option<&Positions<'_>>) -> Vec<Inline> {
+    let mut out = Vec::<Inline>::with_capacity(tokens.len());
+    let (mut plain_start, mut start, mut end) = (0, 0, 0);
     for token in tokens {
         if matches!(token.node, Inline::Str(_) | Inline::Space) {
-            if plain.is_empty() {
+            if plain_start == out.len() {
                 start = token.start;
             }
             end = token.end;
-            match (plain.last_mut(), token.node) {
-                (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str(&text),
-                (_, node) => plain.push(node),
+            match (
+                out.get_mut(plain_start..).unwrap_or_default().last_mut(),
+                token.node,
+            ) {
+                (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str_cold(&text),
+                (_, node) => out.push(node),
             }
-        } else {
-            out.extend(
-                plain
-                    .drain(..)
-                    .map(|node| positioned(node, positions, start, end)),
+            continue;
+        }
+        place(out.get_mut(plain_start..), positions, start, end);
+        match (out.last_mut(), token.node) {
+            (Some(Inline::Emph(last)), Inline::Emph(nodes))
+            | (Some(Inline::Strong(last)), Inline::Strong(nodes))
+            | (Some(Inline::Subscript(last)), Inline::Subscript(nodes))
+            | (Some(Inline::Superscript(last)), Inline::Superscript(nodes)) => {
+                last.extend(nodes);
+            }
+            (_, node) => out.push(positioned(node, positions, token.start, token.end)),
+        }
+        plain_start = out.len();
+    }
+    place(out.get_mut(plain_start..), positions, start, end);
+    out
+}
+
+fn place(
+    nodes: Option<&mut [Inline]>,
+    positions: Option<&Positions<'_>>,
+    start: usize,
+    end: usize,
+) {
+    if positions.is_some() {
+        for node in nodes.unwrap_or_default() {
+            *node = positioned(
+                std::mem::replace(node, Inline::Space),
+                positions,
+                start,
+                end,
             );
-            out.push(positioned(token.node, positions, token.start, token.end));
         }
     }
-    out.extend(
-        plain
-            .into_iter()
-            .map(|node| positioned(node, positions, start, end)),
-    );
-    out
 }
 
 fn positioned(node: Inline, positions: Option<&Positions<'_>>, start: usize, end: usize) -> Inline {
@@ -940,32 +848,15 @@ fn positioned(node: Inline, positions: Option<&Positions<'_>>, start: usize, end
             "",
             vec![],
             vec![(
-                weavon_core::shared::text_from("data-pos"),
+                weavon_core::shared::text_from(position_key(positions.exact)),
                 weavon_core::shared::text_owned(pos),
             )],
         ),
         node,
+        positions.exact,
     )
 }
 
 fn explicit_slot(marker: usize) -> usize {
     if marker == 18 { 19 } else { marker + 8 }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Positions;
-
-    #[test]
-    fn source_positions_use_sparse_checkpoints() {
-        let source = format!("{}\n{}", "é".repeat(4096), "a".repeat(2048));
-        let positions = Positions::new(&source, [(1, 1, false), (2, 3, false)]);
-        assert!(positions.checkpoints.len() <= 41);
-        assert_eq!(
-            positions.range(8188, 8192).as_deref(),
-            Some("1:4095-1:4096")
-        );
-        assert_eq!(positions.range(8192, 8193).as_deref(), Some("1:4097-2:0"));
-        assert_eq!(positions.range(8193, 8194).as_deref(), Some("2:3-2:3"));
-    }
 }

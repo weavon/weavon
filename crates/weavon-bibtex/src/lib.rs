@@ -9,21 +9,22 @@ mod names;
 mod ris;
 mod syntax;
 mod write;
-
-use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
+use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
+use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
-use weavon_core::shared::ascii_words_to_inlines as words;
 use weavon_core::{
-    Context, Error, FormatId, Limits, Reader, ReaderOptions, Result, Sources, TemplateWriter,
-    Writer, WriterOptions,
+    Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
+    WriterOptions,
 };
 use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
-type Fields = BTreeMap<Text, MetaValue>;
+type Fields = OrderedMap<MetaValue>;
+
+type Located = (Range<usize>, MetaValue);
 
 /// Returns the text reader for BibTeX, BibLaTeX or RIS.
 pub fn reader(format: &str) -> Option<Reader> {
@@ -33,25 +34,14 @@ pub fn reader(format: &str) -> Option<Reader> {
         Some(FormatId::Ris) => BibFormat::Ris,
         Some(FormatId::Endnotexml) => {
             return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| {
-                    endnote::read(s, o, c).map_err(Into::into)
-                },
+                |s: &Sources, o: &ReaderOptions, c: &mut Context| unboxed(endnote::read(s, o, c)),
             )));
         }
         _ => return None,
     };
     Some(Reader::Text(Arc::new(
         move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
-            let mut remaining = context.limits.max_input_size;
-            for (index, source) in sources.0.iter().enumerate() {
-                charge(&mut remaining, source.text.len())?;
-                charge(&mut remaining, usize::from(index > 0))?;
-                charge(
-                    &mut remaining,
-                    usize::from(!source.text.is_empty() && !source.text.ends_with('\n')),
-                )?;
-            }
-            let text = sources.concat();
+            let text = joined(sources, context)?;
             let mut start = 0;
             let locations = Locations::Sources(
                 sources
@@ -66,7 +56,8 @@ pub fn reader(format: &str) -> Option<Reader> {
                     })
                     .collect(),
             );
-            read_references(context, &text, format, &locations).map(document)
+            let references = read_references(context, &text, format, &locations, None)?;
+            Ok(document(references, format != BibFormat::Ris, context))
         },
     )))
 }
@@ -80,9 +71,17 @@ pub fn writer(format: &str) -> Option<Writer> {
     };
     Some(Writer::Text(Arc::new(TemplateWriter(
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            write::write(doc, options, context, latex).map_err(Into::into)
+            unboxed(write::write(doc, options, context, latex))
         },
     ))))
+}
+
+fn joined(sources: &Sources, context: &Context) -> CrateResult<Text> {
+    let text = sources.concat();
+    let mut remaining = context.limits.max_input_size;
+    charge(&mut remaining, text.len())?;
+    crate::check_deadline(context)?;
+    Ok(text)
 }
 
 /// Reads bibliography references for the citation filter.
@@ -93,8 +92,26 @@ pub fn references(
     text: &str,
     file: &str,
     format: BibFormat,
-) -> Result<Vec<MetaValue>> {
-    read_references(context, text, format, &Locations::Bibliography(file))
+) -> weavon_core::Result<Vec<MetaValue>> {
+    references_with_language(context, text, file, format, None)
+}
+
+/// Reads a bibliography using the document language for entries without a language tag.
+pub fn references_with_language(
+    context: &mut Context,
+    text: &str,
+    file: &str,
+    format: BibFormat,
+    language: Option<&weavon_citeproc::Lang>,
+) -> weavon_core::Result<Vec<MetaValue>> {
+    let references = read_references(
+        context,
+        text,
+        format,
+        &Locations::Bibliography(file),
+        language,
+    )?;
+    Ok(references.into_iter().map(|(_, value)| value).collect())
 }
 
 fn read_references(
@@ -102,24 +119,40 @@ fn read_references(
     text: &str,
     format: BibFormat,
     locations: &Locations<'_>,
-) -> Result<Vec<MetaValue>> {
+    language: Option<&weavon_citeproc::Lang>,
+) -> CrateResult<Vec<Located>> {
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
     match format {
-        BibFormat::Ris => (ris::read(text, locations)).map_err(Into::into),
+        BibFormat::Ris => ris::read(text, locations, context),
         BibFormat::BibTeX | BibFormat::BibLaTeX => {
             let mut limits = context.limits;
             // Field and citation case parsers use the thread stack.
             limits.max_nesting_depth = limits
                 .max_nesting_depth
                 .min(Limits::default().max_nesting_depth);
-            (bib::read(text, &limits, format == BibFormat::BibLaTeX, locations)).map_err(Into::into)
+            let latex = format == BibFormat::BibLaTeX;
+            bib::read(text, &limits, latex, locations, context, language)
         }
     }
 }
 
-fn document(references: Vec<MetaValue>) -> Pandoc {
-    let mut meta = Meta::default();
+/// The path of a span is the index of its reference in `references`. The
+/// field `nocite` comes before `references` for BibTeX and after it for RIS
+/// and EndNote (oracle).
+fn document(references: Vec<Located>, nocite_first: bool, context: &mut Context) -> Pandoc {
+    if context.track_source_spans() {
+        for (index, (place, _)) in (0..).zip(&references) {
+            if let Some(span) =
+                SourceSpan::from_range(place.clone()).filter(|span| !span.is_empty())
+            {
+                let path = NodePath::from_indices([index]);
+                let table = context.span_table_mut();
+                table.insert(path, NodeKind::Cite, span);
+            }
+        }
+    }
+    let references = references.into_iter().map(|(_, value)| value).collect();
     let citation = Citation {
         id: weavon_core::shared::text_from("*"),
         prefix: Vec::new(),
@@ -128,32 +161,67 @@ fn document(references: Vec<MetaValue>) -> Pandoc {
         note_num: 0,
         hash: 0,
     };
-    meta.insert(
-        "nocite",
-        MetaValue::MetaInlines(vec![Inline::cite(
-            vec![citation],
-            vec![Inline::Str(weavon_core::shared::text_from("[@*]"))],
-        )]),
-    );
-    meta.insert("references", MetaValue::MetaList(references));
+    let nocite = MetaValue::MetaInlines(vec![Inline::cite(
+        vec![citation],
+        vec![Inline::Str(weavon_core::shared::text_from("[@*]"))],
+    )]);
+    let mut fields = [
+        ("nocite", nocite),
+        ("references", MetaValue::MetaList(references)),
+    ];
+    if !nocite_first {
+        fields.reverse();
+    }
+    let mut meta = Meta::default();
+    for (key, value) in fields {
+        meta.insert(key, value);
+    }
     Pandoc {
         meta,
         blocks: Vec::new(),
     }
 }
 
-fn charge(remaining: &mut u64, amount: usize) -> Result<()> {
+fn charge(remaining: &mut u64, amount: usize) -> CrateResult<()> {
     *remaining = remaining
         .checked_sub(amount as u64)
         .ok_or_else(|| crate::app_err("the bibliography exceeds the input size limit"))?;
     Ok(())
 }
 
-fn depth_error() -> Error {
-    crate::app_err("the bibliography is nested too deeply")
+fn depth_error() -> BoxError {
+    crate::app_err("the bibliography is nested too deeply").into()
 }
 
-fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Option<Vec<Inline>>> {
+fn words(text: &str) -> Vec<Inline> {
+    let spaces = text.bytes().filter(|&byte| byte == b' ').count();
+    let mut out = Vec::with_capacity(2 * spaces + 1);
+    for word in text.split_ascii_whitespace() {
+        if !out.is_empty() {
+            out.push(Inline::Space);
+        }
+        out.push(Inline::Str(weavon_core::shared::text_from(word)));
+    }
+    out
+}
+
+fn is_plain_latex_word(word: &str) -> bool {
+    let mut previous = 0;
+    let mut plain = |byte: u8| {
+        let hyphen = byte == b'-' && previous != b'-';
+        previous = byte;
+        hyphen
+            || byte.is_ascii_alphanumeric()
+            || matches!(byte, b',' | b'.' | b';' | b':' | b'(' | b')' | b'/')
+    };
+    !word.is_empty() && word.bytes().all(&mut plain)
+}
+
+fn parse_field(
+    text: &str,
+    options: FieldOptions,
+    limits: &Limits,
+) -> CrateResult<Option<Vec<Inline>>> {
     match parse_field_inlines(text, options, limits) {
         Ok(parts) => Ok(Some(parts)),
         Err(Error::Parse(message)) if message == "the document is nested too deeply" => {
@@ -162,22 +230,24 @@ fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Opt
         Err(Error::Parse(message))
             if message == "the bibliography field exceeds the input size limit" =>
         {
-            Err(Error::App(message))
+            Err(Error::App(message).into())
         }
         Err(Error::Parse(_)) => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
-fn string(map: &mut Fields, key: &str, value: impl Into<Text>) {
-    string_inner(map, key, value.into());
+/// The metadata map of a reference or a name. Pandoc sorts its keys.
+fn sorted(mut fields: Fields) -> MetaValue {
+    fields.sort_keys();
+    MetaValue::MetaMap(fields)
 }
 
 #[inline(never)]
-fn string_inner(map: &mut Fields, key: &str, value: Text) {
+fn string(map: &mut Fields, key: &str, value: &str) {
     map.insert(
         weavon_core::shared::text_from(key),
-        MetaValue::MetaString(value),
+        MetaValue::MetaString(weavon_core::shared::text_from(value)),
     );
 }
 
@@ -204,7 +274,7 @@ fn diagnostic(
     expected: Option<&str>,
     locations: &Locations<'_>,
     end: EndOfInput,
-) -> Error {
+) -> BoxError {
     let (start, name) = locations.source(offset);
     let text = weavon_core::shared::str_from(text, start);
     let offset = offset - start;
@@ -248,7 +318,8 @@ fn diagnostic(
         return Error::Bibliography {
             file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
             message: weavon_core::shared::text_owned(message),
-        };
+        }
+        .into();
     }
     let location = if name.is_empty() {
         String::new()
@@ -266,6 +337,7 @@ fn diagnostic(
             &(format_args!("{:>column$}", "^")).to_string(),
         ],
     )))
+    .into()
 }
 
 enum EndOfInput {
@@ -278,12 +350,22 @@ pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
+
 #[cfg(test)]
 mod tests {
 
     use super::*;
 
-    fn bib(input: &str, format: BibFormat) -> Result<Vec<MetaValue>> {
+    fn bib(input: &str, format: BibFormat) -> weavon_core::Result<Vec<MetaValue>> {
         references(&mut Context::pure(), input, "test.bib", format)
     }
 
@@ -615,6 +697,61 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_date_field_is_an_empty_date() {
+        for format in [BibFormat::BibTeX, BibFormat::BibLaTeX] {
+            for (fields, name, expected) in [
+                ("date={}", "issued", Some("")),
+                ("date={   }", "issued", Some("")),
+                ("date={}, year={2024}", "issued", Some("")),
+                ("date={}, year={2024}, month=may", "issued", Some("")),
+                ("date={}, year={forthcoming}", "issued", Some("")),
+                ("date={}, year={forthcoming}", "status", None),
+                ("date={x}", "issued", None),
+                ("date={x}, year={2024}", "issued", Some("2024")),
+                ("origdate={}", "original-date", Some("")),
+                ("origdate={}, origyear={1999}", "original-date", Some("")),
+                (
+                    "origdate={x}, origyear={1999}",
+                    "original-date",
+                    Some("1999"),
+                ),
+                ("origyear={}", "original-date", Some("")),
+                ("origyear={ }", "original-date", Some(" ")),
+                ("origyear={x}", "original-date", Some("x")),
+                ("urldate={}", "accessed", Some("")),
+                ("urldate={x}", "accessed", None),
+                ("eventdate={ }", "event-date", Some("")),
+            ] {
+                let items = bib(&format!("@book{{k, {fields}}}"), format).unwrap();
+                let expected = expected.map(|date| MetaValue::MetaString(date.into()));
+                assert_eq!(map(&items[0]).get(name), expected.as_ref(), "{fields}");
+            }
+        }
+    }
+
+    #[test]
+    fn ids_are_aliases_that_only_bibtex_inherits() {
+        let source = "@book{p,ids={ old,older },title={P}} @inbook{c,crossref={p}}
+            @book{e,ids={},title={E}}";
+        let aliases = |format| -> Vec<Option<MetaValue>> {
+            let items = bib(source, format).unwrap();
+            items
+                .iter()
+                .map(|item| map(item).get("other-ids").cloned())
+                .collect()
+        };
+        let text = |text: &str| Some(MetaValue::MetaString(text.into()));
+        assert_eq!(
+            aliases(BibFormat::BibLaTeX),
+            [text("old,older"), None, text("")]
+        );
+        assert_eq!(
+            aliases(BibFormat::BibTeX),
+            [text("old,older"), text("old,older"), text("")]
+        );
+    }
+
+    #[test]
     fn writer_uses_publisher_and_writes_only_thesis_types() {
         for (kind, genre, bibtex, biblatex, field_type) in [
             ("report", "Inspection report", "techreport", "report", None),
@@ -694,6 +831,28 @@ mod tests {
     }
 
     #[test]
+    fn a_template_can_change_the_text_of_each_field() {
+        let doc = read_doc("bibtex", "@book{k,title={{T} x},note={a note}}");
+        for (template, expected) in [
+            (
+                "P $body/uppercase$ Q\n",
+                "P @BOOK{K,\n  TITLE = {P {{T}} X Q},\n  NOTE = {P A NOTE Q}\n} Q\n",
+            ),
+            (
+                "a$body$b\n",
+                "a@book{k,\n  title = {a{{T}} xb},\n  note = {aa noteb}\n}b\n",
+            ),
+            (
+                "weavonfieldmark $body$\n",
+                "weavonfieldmark @book{k,\n  title = {weavonfieldmark {{T}} x},\n  note = {weavonfieldmark a note}\n}\n",
+            ),
+        ] {
+            let options = standalone("t", template);
+            assert_eq!(write_doc("bibtex", &doc, &options), expected);
+        }
+    }
+
+    #[test]
     fn standalone_fields_share_one_template_budget() {
         let input = (0..8)
             .map(|i| format!("@book{{k{i},title={{T}},note={{N}}}}"))
@@ -711,5 +870,75 @@ mod tests {
         ));
         context.limits.max_input_size = 4096;
         assert!(writer.write(&doc, &options, &mut context).is_ok());
+    }
+
+    #[test]
+    fn latex_reads_and_writes_plain_words_as_they_are() {
+        const LETTERS: &str = "aB1,.;:()/- ";
+        let mut limits = Limits::default();
+        let options = FieldOptions {
+            keep_brace_spans: true,
+        };
+        let mut texts = vec![String::new()];
+        let mut plain = 0;
+        for length in 1..=4 {
+            limits.max_nesting_depth = length;
+            texts = (texts.iter())
+                .flat_map(|text| LETTERS.chars().map(move |letter| format!("{text}{letter}")))
+                .collect();
+            for text in &texts {
+                if !text.split(' ').all(is_plain_latex_word) {
+                    continue;
+                }
+                plain += 1;
+                let inlines = words(text);
+                let read = parse_field(text, options, &limits).map_err(Error::from);
+                assert_eq!(read.unwrap().as_ref(), Some(&inlines), "{text}");
+                let doc = weavon_latex::inlines_to_doc(
+                    &inlines,
+                    &WriterOptions::default(),
+                    &mut Context::pure(),
+                );
+                assert_eq!(doc.unwrap().render(None), *text);
+            }
+        }
+        assert!(plain > 10_000, "{plain}");
+    }
+
+    #[test]
+    fn the_last_entry_with_an_identifier_is_the_parent() {
+        let input = "@book{p, publisher = {Old}}\n@book{p, publisher = {New}}\n\
+            @inbook{c, crossref = {p}, author = {A \\{ and B and {C and D}}}";
+        let items = bib(input, BibFormat::BibLaTeX).unwrap();
+        let child = map(&items[2]);
+        assert_eq!(child["publisher"], MetaValue::MetaInlines(words("New")));
+        let MetaValue::MetaList(authors) = &child["author"] else {
+            panic!("the author is a list");
+        };
+        assert_eq!(authors.len(), 3);
+        assert_eq!(
+            map(&authors[2])["literal"],
+            MetaValue::MetaString("C and D".into())
+        );
+    }
+
+    #[test]
+    fn many_fields_and_strings_keep_the_last_value() {
+        let mut input = String::new();
+        for number in 0..100 {
+            input.push_str(&format!("@string{{s{number} = {{old}}}}\n"));
+            input.push_str(&format!("@string{{s{number} = {{v{number}}}}}\n"));
+        }
+        input.push_str("@book{parent, x40 = {parent}, note = {parent},\n");
+        for number in 0..100 {
+            input.push_str(&format!("x{number} = {{{number}}},\n"));
+        }
+        input.push_str("publisher = s99, note = s77}\n@book{child, xdata = {parent}, year = 2001}");
+        let items = bib(&input, BibFormat::BibLaTeX).unwrap();
+        for item in &items {
+            assert_eq!(map(item)["publisher"], MetaValue::MetaInlines(words("v99")));
+            assert_eq!(map(item)["note"], MetaValue::MetaInlines(words("v77")));
+        }
+        assert_eq!(items.len(), 2);
     }
 }

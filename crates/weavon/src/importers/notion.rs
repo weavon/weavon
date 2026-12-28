@@ -24,9 +24,8 @@ use weavon_core::shared::stringify;
 use weavon_core::{Context, ReaderOptions, Result};
 
 use super::{
-    SlugPool, ZipBudget, decode_text, ensure_page_anchor, init_media_dedup, is_zip_bytes,
-    merge_page_into, meta_inlines, percent_decode_str, slugify, store_dedup_media,
-    unpack_zip_entries,
+    SlugPool, ZipBudget, decode_text, ensure_page_anchor, is_zip_bytes, merge_page_into,
+    meta_inlines, percent_decode_str, slugify, store_media_entries, unpack_zip_entries,
 };
 use csv::parse_notion_csv;
 use html::parse_notion_html;
@@ -219,34 +218,17 @@ fn read_notion_zip(bytes: &[u8], options: &ReaderOptions, context: &mut Context)
     }
 
     // Store all media files in context.media with content-hash deduplication.
-    media_entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
-    let (mut hash_to_key, mut used_media_keys) = init_media_dedup(context);
-    let mut media_lookup: HashMap<String, String> = HashMap::new();
-    for (raw_path, data) in media_entries {
-        let filename = raw_path.rsplit('/').next().unwrap_or(&raw_path);
-        let (stem, ext) = match filename.rsplit_once('.') {
-            Some((s, e)) => (strip_notion_uuid(s), Some(e)),
-            None => (strip_notion_uuid(filename), None),
-        };
-        let key = store_dedup_media(
-            context,
-            stem,
-            ext,
-            data,
-            &mut hash_to_key,
-            &mut used_media_keys,
-        )
-        .into_string();
-        media_lookup.insert(raw_path.clone(), key.clone());
-        media_lookup.insert(raw_path.to_ascii_lowercase(), key.clone());
-        media_lookup.insert(clean_notion_path(&raw_path), key.clone());
-        media_lookup
-            .entry(filename.to_owned())
-            .or_insert_with(|| key.clone());
-        media_lookup
-            .entry(clean_notion_path(filename))
-            .or_insert(key);
-    }
+    let media_lookup = store_media_entries(
+        context,
+        media_entries,
+        strip_notion_uuid,
+        |lookup, path, filename, key| {
+            lookup.insert(clean_notion_path(path), key.to_owned());
+            lookup
+                .entry(clean_notion_path(filename))
+                .or_insert_with(|| key.to_owned());
+        },
+    );
 
     // Pass 1: parse every page, anchor it, and deduplicate all IDs across the
     // combined document while building each page's `(original_id -> final_id)` map.

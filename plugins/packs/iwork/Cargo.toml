@@ -15,12 +15,14 @@ name = "iwork"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+weavon-plugin-kit = { workspace = true }
 weavon-plugin-sdk = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }
-flate2 = { workspace = true }
 
 [dev-dependencies]
+flate2 = { workspace = true }
+weavon-plugin-kit = { workspace = true, features = ["testing"] }
 weavon-core = { workspace = true }
 weavon-wasm-filter = { workspace = true }
 

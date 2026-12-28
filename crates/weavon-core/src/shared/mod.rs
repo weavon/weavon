@@ -1,4 +1,4 @@
-//! Utilities that two or more format crates need, with the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Utilities that two or more format crates need, with the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! - The plain text of a tree: [`stringify()`], [`stringify_blocks`], [`stringify_meta`].
 //! - Blocks as inline text: [`blocks_to_inlines`].
@@ -19,7 +19,7 @@
 //! - Inline builders and views: [`words_to_inlines`], [`ascii_words_to_inlines`],
 //!   [`drain_trimmed_exact`], [`block_kind_name`].
 //! - Text parsers: [`read_as_int`], [`normalize_line_endings`], [`parse_a1_range`].
-//! - URL tests: [`is_scheme_url`], [`is_non_local_url`].
+//! - URL tests: [`is_scheme_url`], [`is_data_uri`], [`is_non_local_url`].
 //! - The time of archive formats: [`archive_timestamp`].
 //! - The length of an image attribute: [`Dimension`], [`Unit`], [`show_fixed`].
 //! - A hasher with a fixed seed and its maps: [`FxHasher`], [`FastHashMap`], [`FastHashSet`].
@@ -47,12 +47,19 @@ mod escape;
 mod fast_identifiers;
 mod flatten;
 mod fx_hash;
+#[cfg(test)]
+#[allow(
+    unreachable_pub,
+    reason = "generated reference table kept for parity tests"
+)]
 mod html_attributes;
 mod identifiers;
 mod inlines;
 mod lang;
 mod md5;
 pub mod meta_context;
+mod name_filter;
+mod name_lists;
 mod nfc;
 mod packed;
 #[doc(hidden)]
@@ -61,6 +68,7 @@ mod schemes;
 #[rustfmt::skip]
 mod nfc_tables;
 #[rustfmt::skip]
+#[cfg(test)]
 mod tables;
 pub mod sections;
 mod text;
@@ -77,24 +85,31 @@ pub use escape::{
     Quotes, escape_html, escape_html_into, image_file_name, percent_decode, percent_encode,
 };
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
-pub use flatten::blocks_to_inlines;
+pub use flatten::{blocks_into_inlines, blocks_to_inlines};
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};
-pub use html_attributes::is_html5_attribute;
 pub use identifiers::{
     CommonmarkIdentifierSet, IdentifierSet, auto_identifier, commonmark_auto_identifier,
-    is_haskell_alphanum, is_haskell_space,
+    is_citation_alphanum, is_haskell_alpha, is_haskell_alphanum, is_haskell_space,
 };
 pub use md5::md5_parts;
 
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
 pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
-pub use schemes::{is_non_local_url, is_scheme_url, is_uri_scheme};
+pub use schemes::{is_data_uri, is_non_local_url, is_scheme_url, is_uri_scheme};
 pub use text::{
-    normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
+    has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,
 };
 pub use weavon_ast::json::{show_char, show_string};
+#[doc(hidden)]
+pub use weavon_base::{json, png_dpi_from_ppm};
+
+/// Converts a string slice to document text through one shared function.
+#[inline(always)]
+pub fn text_from(s: &str) -> weavon_ast::Text {
+    weavon_ast::text_from(s)
+}
 
 /// Converts a string to document text through a shared function.
 /// This keeps one panic location for each input type.
@@ -115,13 +130,6 @@ impl IntoText for String {
     fn into_text(self) -> weavon_ast::Text {
         text_owned(self)
     }
-}
-
-/// Converts a string slice into a [`weavon_ast::Text`] out-of-line so cold call
-/// sites do not inline `CompactString::new` or emit per-site panic locations.
-#[inline(never)]
-pub fn text_from(s: &str) -> weavon_ast::Text {
-    weavon_ast::Text::from(s)
 }
 
 /// Converts an owned `String` into a [`weavon_ast::Text`] out-of-line so cold
@@ -176,4 +184,53 @@ pub fn str_from(s: &str, start: usize) -> &str {
 #[inline(never)]
 pub fn str_to(s: &str, end: usize) -> &str {
     s.get(..end).unwrap_or("")
+}
+
+/// Returns `true` when HTML5 permits the attribute name without a `data-`
+/// prefix, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: a name of the HTML5 attribute list, or a name
+/// that starts with `data-` or `aria-` or that contains a `:`.
+pub fn is_html5_attribute(key: &str) -> bool {
+    key.starts_with("data-")
+        || key.starts_with("aria-")
+        || key.contains(':')
+        || name_lists::has_name(name_lists::HTML5_ATTRIBUTES, key)
+}
+
+#[cfg(test)]
+mod html_attribute_tests {
+    use super::*;
+
+    #[test]
+    fn html5_attributes_match_reference() {
+        let names = name_lists::names(name_lists::HTML5_ATTRIBUTES);
+        let entries: Vec<&str> = names.lines().collect();
+        assert_eq!(entries.len(), 219);
+        assert!(entries.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(
+            packed::fingerprint(entries.iter().copied()),
+            0xa53b_7e1e_6185_fc5a
+        );
+        for entry in &entries {
+            assert!(is_html5_attribute(entry), "{entry}");
+            assert!(html_attributes::is_html5_attribute(entry), "{entry}");
+        }
+        for sample in [
+            "",
+            "data-x",
+            "aria-label",
+            "xml:lang",
+            "HREF",
+            "not-an-attr",
+            "zzz",
+            "a",
+            "href",
+            "wrap",
+        ] {
+            assert_eq!(
+                is_html5_attribute(sample),
+                html_attributes::is_html5_attribute(sample),
+                "{sample}"
+            );
+        }
+    }
 }

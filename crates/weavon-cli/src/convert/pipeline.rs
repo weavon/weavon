@@ -1,20 +1,23 @@
 //! The pipeline of one conversion. It resolves the formats, prepares the
 //! writer, reads the document, changes it and writes it.
 
+use std::fs::File;
+use std::io::{Seek as _, SeekFrom};
+use weavon::parts::SceneContext as _;
+
 use super::*;
 use weavon::shared::IntoText;
 
 mod read;
 mod transform;
 
-use read::{
-    ReadAudit, ReadDocument, ReadOutcome, ReadRequest, expand_document, read_document,
-    resolve_document,
-};
+pub(super) use read::SharedRead;
+use read::{LoadedDocument, ReadHooks, ReadRequest, expand_document, load_document};
 pub(crate) use transform::apply_filters;
 use transform::{audit_loss, finish_document, run_filters, set_writer_options};
 
 /// The inputs and the flags of one conversion, as the caller gives them.
+#[derive(Clone, Copy)]
 struct Job<'a> {
     settings: &'a Settings,
     inputs: &'a [String],
@@ -37,7 +40,8 @@ struct FormatPlan<'a> {
     to_spec: weavon::FormatSpec,
     pdf_plan: Option<weavon_pdf::PdfPlan>,
     east_asian_line_breaks: bool,
-    /// The embedded engine lays out a Word source with its layout model.
+    /// The embedded engine lays out a Word or a workbook source with its
+    /// layout model.
     /// The AST cache keeps no layout model, so this conversion reads the
     /// source each time.
     needs_source_layout: bool,
@@ -75,117 +79,79 @@ struct WriterSetup {
     highlight_theme: Option<weavon::LoadedFile>,
     includes: Includes,
     file_metadata: Option<weavon::ast::Meta>,
-    word_fonts: Option<weavon_docx::WordFonts>,
+    word_pages: Option<u32>,
     citeproc_enabled: bool,
 }
 
-#[derive(Clone, PartialEq)]
-struct ReadKey {
-    options: ReaderOptions,
-    east_asian_line_breaks: bool,
+/// The inputs that name an open descriptor of a regular file, with the read
+/// position of each one.
+///
+/// On macOS, an open of `/dev/stdin` or `/dev/fd/N` shares the read position of
+/// the descriptor. A second read of the input then starts at the end of the
+/// first one, so the pipeline restores the position between two reads.
+struct DescriptorInputs(Vec<(File, u64)>);
+
+impl DescriptorInputs {
+    fn new(inputs: &[String]) -> Self {
+        let position = |path: &String| {
+            let mut file = File::open(path).ok()?;
+            let position = file.stream_position().ok()?;
+            Some((file, position))
+        };
+        Self(
+            inputs
+                .iter()
+                .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
+                .filter(|path| weavon::os_path::decode(path).is_file())
+                .filter_map(position)
+                .collect_vec(),
+        )
+    }
+
+    fn restore(&mut self) -> Result<()> {
+        for (file, position) in &mut self.0 {
+            file.seek(SeekFrom::Start(*position))
+                .map_err(|error| io_err!("{}", display: error))?;
+        }
+        Ok(())
+    }
 }
 
-fn read_key(
-    format: &FormatPlan<'_>,
-    reader: &InputReader,
-    options: &ReaderOptions,
-    east_asian_line_breaks: bool,
-) -> Option<ReadKey> {
-    let from = FormatId::from_name(&format.from_spec.name);
-    if format.needs_source_layout || format.preserves_office_shadow() || from == Some(FormatId::T2t)
+/// Returns `true` for a pipe, a socket or a terminal. The program can read its
+/// bytes one time only.
+fn is_stream(path: &str) -> bool {
+    path != "/dev/null"
+        && std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
+}
+
+fn maybe_standalone_pdf_check(
+    settings: &Settings,
+    inputs: &[String],
+    has_envelope: bool,
+    context: &mut Context,
+) -> Option<Result<Converted>> {
+    let standard = settings
+        .native
+        .mode
+        .is_native()
+        .then_some(settings.native.pdf_check)
+        .flatten()?;
+    if settings.output_file.is_some()
+        || settings.to.is_some()
+        || inputs.len() != 1
+        || inputs[0] == "-"
+        || !inputs[0].to_ascii_lowercase().ends_with(".pdf")
     {
         return None;
     }
-    let mut options = options.clone();
-    let reads_included_files = options.extensions.contains(Extension::XInclude);
-    if !reads_included_files {
-        if from != Some(FormatId::Ipynb) {
-            options.output_format = None;
-        }
-        if reader.is_builtin() && from != Some(FormatId::Rst) {
-            options.standalone = false;
-        }
+    if has_envelope {
+        return Some(Err(opt_err!(
+            "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file."
+        )));
     }
-    Some(ReadKey {
-        options,
-        east_asian_line_breaks,
-    })
-}
-
-#[derive(Clone)]
-struct KeptRead {
-    key: ReadKey,
-    doc: Pandoc,
-    media: weavon::MediaBag,
-    log: Vec<LogMessage>,
-}
-
-pub(super) struct SharedRead {
-    pub(super) from: Option<String>,
-    pub(super) last: bool,
-    pub(super) staged: Vec<StagedMedia>,
-    log_start: usize,
-    replayed: Option<std::ops::Range<usize>>,
-    kept: Option<KeptRead>,
-}
-
-impl SharedRead {
-    pub(super) fn new(context: &Context) -> Self {
-        Self {
-            from: None,
-            last: false,
-            staged: Vec::new(),
-            log_start: context.log().len(),
-            replayed: None,
-            kept: None,
-        }
-    }
-
-    pub(super) fn single(context: &Context) -> Self {
-        Self {
-            last: true,
-            ..Self::new(context)
-        }
-    }
-
-    fn reuse(&mut self, key: Option<&ReadKey>, context: &mut Context) -> Option<Pandoc> {
-        let kept = self.kept.as_ref().filter(|kept| Some(&kept.key) == key)?;
-        let kept = if self.last {
-            self.kept.take()?
-        } else {
-            kept.clone()
-        };
-        let start = context.log().len();
-        context.append_log(kept.log);
-        self.replayed = Some(start..context.log().len());
-        context.media = kept.media;
-        Some(kept.doc)
-    }
-
-    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc, read_start: usize, context: &Context) {
-        if let Some(key) = key
-            && self.kept.is_none()
-            && !self.last
-        {
-            self.kept = Some(KeptRead {
-                key,
-                doc: doc.clone(),
-                media: context.media.clone(),
-                log: context.log().at(read_start..).to_vec(),
-            });
-        }
-    }
-
-    pub(super) fn take_log(&mut self, context: &mut Context) -> Vec<LogMessage> {
-        let mut after_replay = Vec::new();
-        if let Some(replayed) = self.replayed.take() {
-            after_replay = context.take_log_from(replayed.end);
-            context.take_log_from(replayed.start);
-        }
-        let mut log = context.take_log_from(self.log_start);
-        log.append(&mut after_replay);
-        log
-    }
+    Some(run_standalone_pdf_check(
+        &inputs[0], standard, settings, context,
+    ))
 }
 
 #[expect(
@@ -213,22 +179,13 @@ pub(super) fn convert_with_cache(
     } = captures;
     let mut loss = loss;
     let mode = settings.native.mode;
-    // Standalone `--pdf-check`: when the caller passes a PDF input without `-o` or `-t`,
-    // validate that PDF directly instead of converting it to HTML.
-    if mode.is_native()
-        && let Some(standard) = settings.native.pdf_check
-        && settings.output_file.is_none()
-        && settings.to.is_none()
-        && inputs.len() == 1
-        && inputs[0] != "-"
-        && inputs[0].to_ascii_lowercase().ends_with(".pdf")
+    if settings.native.current_folder_only {
+        context.state.data_dirs.clear();
+    }
+    if let Some(checked) =
+        maybe_standalone_pdf_check(settings, inputs, envelope_facts.is_some(), context)
     {
-        if envelope_facts.is_some() {
-            return Err(crate::opt_err(
-                "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file.",
-            ));
-        }
-        return run_standalone_pdf_check(&inputs[0], standard, settings, context);
+        return checked;
     }
     let job = Job {
         settings,
@@ -240,7 +197,9 @@ pub(super) fn convert_with_cache(
             .filter(|_| !settings.sandbox && mode.is_native() && loss.is_none()),
         build_dep_hash,
     };
+    let mut descriptors = DescriptorInputs::new(inputs);
     let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
+    descriptors.restore()?;
     let ReaderSetup {
         from,
         mut reader,
@@ -248,7 +207,21 @@ pub(super) fn convert_with_cache(
         clipped_page,
         preloaded,
     } = reader_setup;
-    let mut setup = prepare_writer(&job, &format, &mut reader_options, context)?;
+    let warned_deprecated = shared
+        .as_deref()
+        .is_some_and(|shared| shared.warned_deprecated_reader);
+    let mut setup = prepare_writer(
+        &job,
+        &format,
+        &mut reader_options,
+        warned_deprecated,
+        context,
+    )?;
+    if let Some(shared) = shared.as_deref_mut()
+        && format.from_spec.name == FormatId::MarkdownGithub
+    {
+        shared.warned_deprecated_reader = true;
+    }
     configure_run(settings, &format, loss.as_deref_mut(), context)?;
     let apply_east_asian = format.east_asian_line_breaks
         && !(setup
@@ -256,81 +229,56 @@ pub(super) fn convert_with_cache(
             .extensions
             .contains(Extension::EastAsianLineBreaks)
             && settings.wrap == WrapOption::WrapPreserve);
-    let key = shared
-        .as_ref()
-        .and_then(|_| read_key(&format, &reader, &reader_options, apply_east_asian));
-    let later_output = shared
-        .as_deref_mut()
-        .is_some_and(|shared| shared.from.replace(from).is_some());
-    let reused = shared
-        .as_deref_mut()
-        .and_then(|shared| shared.reuse(key.as_ref(), context));
-    let (mut doc, read_blocks, include_deps, audit) = match reused {
-        Some(doc) => {
-            context.hold_messages();
-            load_translations(
-                reader_language(settings).as_deref(),
-                Phase::Reader,
-                data_dir,
-                context,
-            );
-            context.release_messages();
-            (doc, None, Vec::new(), ReadAudit::default())
-        }
-        None => {
-            let streamed = inputs.is_empty()
-                || inputs
-                    .iter()
-                    .any(|input| input == "-" || is_http_url(input));
-            if later_output && streamed {
-                return Err(crate::opt_err(
-                    "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file.",
-                ));
-            }
-            let request = ReadRequest {
-                reader: &mut reader,
-                reader_options: &reader_options,
-                setup: &mut setup,
-                clipped_page,
-                preloaded,
-                apply_east_asian,
-                json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
-                envelope_facts: envelope_facts.as_deref_mut(),
-            };
-            context.report_progress(&ProgressEvent::new(Stage::Read));
-            let read_start = context.log().len();
-            let ReadDocument {
-                mut doc,
-                cached,
-                audit,
-            } = match read_document(
-                &job,
-                &format,
-                request,
-                &capture,
-                &loss,
-                &post_process,
-                context,
-            )? {
-                ReadOutcome::Document(read) => read,
-                ReadOutcome::Finished(converted) => return Ok(converted),
-            };
-            let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
-            resolve_document(
-                &job,
-                &mut doc,
-                &cached,
-                &mut setup.file_metadata,
-                &reader_options,
-                envelope_facts.as_deref_mut().and_then(Option::as_mut),
-                context,
-            )?;
-            if let Some(shared) = shared.as_deref_mut() {
-                shared.keep(key, &doc, read_start, context);
-            }
-            (doc, read_blocks, cached.include_deps, audit)
-        }
+    let request = ReadRequest {
+        reader: &mut reader,
+        reader_options: &reader_options,
+        setup: &mut setup,
+        clipped_page,
+        preloaded,
+        apply_east_asian,
+        json_passthrough: true,
+        envelope_facts: envelope_facts.as_deref_mut(),
     };
+    let hooks = ReadHooks {
+        capture: &capture,
+        loss: &loss,
+        post_process: &post_process,
+    };
+    let is_later_output = shared
+        .as_deref()
+        .is_some_and(|shared| shared.from.is_some());
+    let has_later_output = shared.as_deref().is_some_and(|shared| !shared.last);
+    // `load_document` refuses a second read of `-`, and a pipe is the same.
+    let stream_names = is_later_output.then(|| {
+        inputs
+            .iter()
+            .map(|input| if is_stream(input) { "-" } else { input }.to_owned())
+            .collect_vec()
+    });
+    let read_job = Job {
+        inputs: stream_names.as_deref().unwrap_or(inputs),
+        ..job
+    };
+    let (mut doc, read_blocks, include_deps, audit) = match load_document(
+        &read_job,
+        &format,
+        from,
+        shared.as_deref_mut(),
+        request,
+        hooks,
+        context,
+    )? {
+        LoadedDocument::Ready {
+            doc,
+            read_blocks,
+            include_deps,
+            audit,
+        } => (doc, read_blocks, include_deps, audit),
+        LoadedDocument::Finished(converted) => return Ok(converted),
+    };
+    if has_later_output {
+        descriptors.restore()?;
+    }
     expand_document(
         &job,
         &format,
@@ -388,6 +336,15 @@ pub(super) fn convert_with_cache(
     )
 }
 
+fn has_page_layout(format: &str) -> bool {
+    let format = FormatId::from_name(format);
+    matches!(format, Some(FormatId::Docx | FormatId::Xlsx))
+}
+
+fn reads_packs(settings: &Settings) -> bool {
+    settings.native.mode.is_native() && !settings.native.current_folder_only
+}
+
 /// Resolves the input and the output formats, the reader and the PDF route.
 fn resolve_formats<'a>(
     job: &Job<'a>,
@@ -406,9 +363,8 @@ fn resolve_formats<'a>(
     let standalone = settings.is_standalone() || pdf_output;
     let mode = settings.native.mode;
     if mode.is_native() && settings.native.pdf_check.is_some() && !pdf_output {
-        return Err(Error::Option(
+        return Err(opt_err!(
             "--pdf-check requires either PDF output (-o FILE.pdf or -t pdf) or a single .pdf input file."
-                .into_text(),
         ));
     }
     let default_embedded_pdf = pdf_output
@@ -436,22 +392,26 @@ fn resolve_formats<'a>(
             bytes,
             content_type: None,
         }),
-        (Some(_), _) => return Err(Error::ShouldNeverHappen("Expected one input file.".into())),
+        (Some(_), _) => {
+            return Err(Error::ShouldNeverHappen(cold!("Expected one input file.").into()).into());
+        }
     };
+    let paths = &inputs
+        .iter()
+        .map(|input| input_path(input, mode).into_owned())
+        .collect_vec();
     let mut plugin = None;
-    if settings.from.is_none()
-        && mode.is_native()
-        && plugin::are_local_files(inputs)
-        && inputs
+    let mut named = settings.from.clone().or_else(|| join::run_format(settings));
+    if named.is_none()
+        && reads_packs(settings)
+        && plugin::are_local_files(paths)
+        && paths
             .iter()
             .all(|path| weavon::formats::native_extension_format(path).is_none())
     {
-        plugin = plugin::plugin_for_inputs(inputs, context)?;
+        plugin = plugin::plugin_for_inputs(paths, context)?;
+        named = plugin.as_ref().map(|plugin| plugin.format().to_owned());
     }
-    let named = match &plugin {
-        Some(plugin) => Some(plugin.format().to_owned()),
-        None => settings.from.clone(),
-    };
     let from = match (named, &preloaded) {
         (Some(from), _) => from,
         (None, Some(input)) => {
@@ -480,15 +440,15 @@ fn resolve_formats<'a>(
         }
         (None, None)
             if mode.is_native()
-                && inputs
+                && paths
                     .iter()
                     .all(|path| weavon::formats::native_extension_format(path).is_none()) =>
         {
             let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-            let first = inputs
+            let first = paths
                 .iter()
                 .find(|path| *path != "-" && !is_http_url(path))
-                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter(|path| weavon::os_path::decode(path).is_file())
                 .and_then(|path| {
                     let bytes = context.host().read_regular_file(path, Some(limit)).ok()?;
                     Some((path, bytes))
@@ -512,7 +472,7 @@ fn resolve_formats<'a>(
         .clone()
         .unwrap_or_else(|| guess_output_format(output, &mut *context));
     let mut from_spec = input::format_spec_with_mode(&from, mode)?;
-    if plugin.is_none() && mode.is_native() && settings.from.is_some() {
+    if plugin.is_none() && reads_packs(settings) && settings.from.is_some() {
         plugin = plugin::plugin_for_format(&from, &from_spec, context)?;
     }
     // Pandoc loads a custom reader script before it checks the extensions.
@@ -545,14 +505,10 @@ fn resolve_formats<'a>(
     let (to_spec, pdf_plan) = if embedded_pdf {
         if let Some(writer) = settings.to.as_deref().filter(|to| *to != FormatId::Pdf) {
             let base = format_spec(writer)?.name;
-            return Err(Error::App(
-                weavon_data::concat4(
-                    "pdf-engine ",
-                    weavon_pdf::EMBEDDED_ENGINE,
-                    " is not compatible with output format ",
-                    &base,
-                )
-                .into_text(),
+            return Err(app_err!(
+                "pdf-engine {} is not compatible with output format {}",
+                weavon_pdf::EMBEDDED_ENGINE,
+                base
             ));
         }
         (format_spec("latex")?, None)
@@ -567,7 +523,7 @@ fn resolve_formats<'a>(
         (to_spec, None)
     };
     reader_options.output_format = Some(to_spec.name.clone());
-    let needs_source_layout = embedded_pdf && from_spec.name == FormatId::Docx;
+    let needs_source_layout = embedded_pdf && has_page_layout(&from_spec.name);
     let format = FormatPlan {
         output,
         pdf_output,
@@ -582,7 +538,7 @@ fn resolve_formats<'a>(
     };
     let reader_setup = ReaderSetup {
         from,
-        reader,
+        reader: join::wrap_for_join(reader, settings, &format.from_spec, data_dir),
         reader_options,
         clipped_page,
         preloaded,
@@ -596,6 +552,7 @@ fn prepare_writer(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
     reader_options: &mut ReaderOptions,
+    warned_deprecated_reader: bool,
     context: &mut Context,
 ) -> Result<WriterSetup> {
     let Job {
@@ -624,10 +581,10 @@ fn prepare_writer(
             crate::lua::load_custom(&to_spec.name, settings, data_dir, script_options, context)?;
         let kind = script.writer_kind()?;
         if settings.native.envelope && matches!(kind, ScriptKind::Binary) {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon: --envelope needs text output, and {} output is not text.",
                 to_spec.name
-            )));
+            ));
         }
         script_template = script.template(context)?;
         let (mut names, known) = script.extensions(to_spec)?;
@@ -639,7 +596,7 @@ fn prepare_writer(
         let writer = formats::writer_with_mode(&to_spec.name, mode)
             .ok_or(Error::UnknownWriter(to_spec.name.clone()))?;
         let replacement = match FormatId::from_name(to_spec.name.as_str()) {
-            Some(FormatId::Asciidoctor) => Some("use asciidoc instead"),
+            Some(FormatId::Asciidoctor) => Some(cold!("use asciidoc instead")),
             Some(FormatId::MarkdownGithub) => Some("Use gfm instead."),
             _ => None,
         };
@@ -678,12 +635,13 @@ fn prepare_writer(
         // A custom writer gives its template in the global `Template`.
         (None, OutputWriter::Script(..)) if standalone => {
             let Some(text) = script_template else {
-                return Err(Error::NoTemplate(to_spec.name.clone()));
+                return Err(Error::NoTemplate(to_spec.name.clone()).into());
             };
             let text = TemplateText {
                 path: to_spec.name.to_string(),
                 text,
-                is_file: true,
+                // Pandoc looks for a partial of this text in the data folders only.
+                is_file: false,
             };
             Some(crate::template::compile_with_refs(&text, &files, context)?)
         }
@@ -730,7 +688,7 @@ fn prepare_writer(
         && !writer.renders_template()
         && weavon_data::default_template(&to_spec.name).is_some()
     {
-        return Err(subsystem::missing(Subsystem::Templates));
+        return Err(subsystem::missing(Subsystem::Templates).into());
     }
     // Pandoc reads the before-body files, then the after-body files, then the header files.
     let mut includes = Includes::default();
@@ -745,6 +703,9 @@ fn prepare_writer(
             // Pandoc cleans an include file as a template.
             texts.push(String::from_utf8_lossy(&clean_template(bytes)).into_owned());
         }
+    }
+    if !warned_deprecated_reader {
+        input::warn_deprecated_reader(&from_spec.name, &to_spec.name, context);
     }
     reader_options.abbreviations = abbreviations(settings, data_dir, context)?;
     let file_metadata = Some(if settings.metadata_files.is_empty() {
@@ -766,7 +727,7 @@ fn prepare_writer(
         highlight_theme,
         includes,
         file_metadata,
-        word_fonts: None,
+        word_pages: None,
         citeproc_enabled,
     })
 }
@@ -792,8 +753,8 @@ fn configure_run(
         return Err(terminal_output_error("pdf"));
     }
     context.set_preserve_office_shadow(format.preserves_office_shadow());
-    context.office_shadow = None;
-    context.scene = None;
+    context.set_office_shadow(None);
+    context.set_scene(None);
     context.set_capture_scene(needs_source_layout);
     if mode.is_native()
         && let Some(fallback) = &settings.native.pdf_fallback
@@ -816,6 +777,34 @@ fn configure_run(
         } else {
             to_spec.name.to_string()
         };
+    }
+    Ok(())
+}
+
+fn is_epub(format: &str) -> bool {
+    let format = FormatId::from_name(format);
+    matches!(
+        format,
+        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3)
+    )
+}
+
+/// Reads the cover image as Pandoc does, by its name as it is: not in the
+/// resource path, and with no URI. The writer finds a file in more places.
+fn check_epub_cover(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<()> {
+    let variable = match options.variables.get("epub-cover-image") {
+        Some(weavon_templates::Val::Simple(text)) => Some(text.render(None)),
+        _ => None,
+    };
+    let metadata = || {
+        let value = doc.meta.get("cover-image")?;
+        Some(weavon::shared::stringify_meta(value).into_string())
+    };
+    if let Some(path) = variable.or_else(|| metadata().filter(|path| !path.is_empty())) {
+        context
+            .host()
+            .read_file(&path)
+            .map_err(|error| io_error(&path, "openBinaryFile", &error))?;
     }
     Ok(())
 }
@@ -891,17 +880,14 @@ fn write_document(
     } else {
         context.report_progress(&ProgressEvent::new(Stage::Write));
     }
+    resources::drop_unused_syntax_definitions(&doc, writer, embedded_pdf, writer_options);
     if embedded_pdf {
         apply_embedded_pdf_css(settings, writer_options, context)?;
-        let word_pdf = setup
-            .word_fonts
-            .take()
-            .map(|fonts| office_fonts::choose(fonts, &doc, writer_options, context));
         let converted = write_embedded_pdf_output(
             &doc,
             writer_options,
             settings,
-            word_pdf.as_ref(),
+            setup.word_pages,
             &mut template_messages,
             context,
         );
@@ -925,8 +911,7 @@ fn write_document(
     // does not double while the Pandoc AST is still live.
     if stream_json {
         finalize_log_and_warnings(settings, context)?;
-        stream_json_output(&doc, output, standalone, settings.eol)
-            .map_err(|error| error.uncaught_io(mode))?;
+        stream_json_output(mode, &doc, output, standalone, settings.eol)?;
         if mode.is_native() {
             native_steps::print_diagnostics(&settings.native, context, None);
         }
@@ -944,6 +929,9 @@ fn write_document(
         for (k, _) in context.media.iter() {
             before_latex_media.insert(k.to_string());
         }
+    }
+    if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
+        check_epub_cover(&doc, writer_options, context)?;
     }
     let written = writer.write(&doc, writer_options, context);
     report_template_messages(context);
@@ -968,7 +956,8 @@ fn write_document(
                     FormatId::from_name(to_spec.name.as_str()),
                     Some(FormatId::Bibtex | FormatId::Biblatex)
                 );
-            if !standalone && !empty_bibliography && !text.ends_with('\n') {
+            let wants_nl = !standalone || to_spec.name == FormatId::Xml;
+            if wants_nl && !empty_bibliography && !text.ends_with('\n') {
                 text.push('\n');
             }
             if settings.eol.is_crlf() {
@@ -980,6 +969,12 @@ fn write_document(
     };
     if process_exits {
         std::mem::forget(doc);
+    }
+    if mode.is_native()
+        && to_spec.name == FormatId::Ansi
+        && matches!(writer, OutputWriter::Builtin(_))
+    {
+        return Ok(Converted::Ansi(bytes));
     }
     if to_spec.name == FormatId::Chunkedhtml {
         return Ok(Converted::ChunkedHtml(bytes));

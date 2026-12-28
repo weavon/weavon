@@ -1,7 +1,6 @@
 //! Caption commands and the active translation table.
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
@@ -44,7 +43,7 @@ pub(crate) fn caption_term(name: &str) -> Option<Term> {
 }
 
 /// The translation tables that one reader run loaded, by language tag.
-pub(super) type Tables = HashMap<&'static str, Table>;
+pub(super) type Tables = Vec<(&'static str, Table)>;
 
 /// Sets the caption labels for a Polyglossia language name. Pandoc
 /// ignores names that it does not know, such as BCP 47 tags (`de`), names
@@ -56,14 +55,14 @@ pub(super) fn switch(context: &mut Context, tables: &mut Tables, language: &str)
     let Some(tag) = babel_language_tag(language) else {
         return;
     };
-    let table = match tables.entry(tag) {
-        Entry::Occupied(entry) => entry.get().clone(),
-        Entry::Vacant(entry) => {
-            let Some(table) = load(context, tag) else {
-                return;
-            };
-            entry.insert(table).clone()
-        }
+    let table = if let Some((_, existing)) = tables.iter().find(|&&(k, _)| k == tag) {
+        existing.clone()
+    } else {
+        let Some(table) = load(context, tag) else {
+            return;
+        };
+        tables.push((tag, table.clone()));
+        table
     };
     context.set_translations(Some(table));
 }

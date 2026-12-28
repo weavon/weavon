@@ -1,19 +1,20 @@
 //! Diagram code blocks, the native extension `x_diagrams` (ADR 34 item 11).
 //!
 //! [`expand_diagrams`] replaces each code block with the class `mermaid`,
-//! `dot`, `graphviz` or `d2` with an SVG drawing. The renderers are pure
+//! `dot`, `graphviz`, `d2` or `pikchr` with an SVG drawing. The renderers are pure
 //! Rust: no browser, no Node.js and no Graphviz program. The supported
 //! languages are:
 //!
 //! | Class               | Diagram                                                              |
 //! |---------------------|----------------------------------------------------------------------|
-//! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt` |
+//! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt`, `pie`, `mindmap`, `gitGraph`, `timeline`, `quadrantChart`, `xychart`, `sankey`, and the C4 diagrams |
 //! | `dot`, `graphviz`   | `graph` and `digraph`                                                |
 //! | `d2`                | nodes, connections, labels and containers                            |
+//! | `pikchr`            | all objects and attributes, positions, blocks, variables and macros  |
 //!
-//! Another diagram type (for example a Mermaid `mindmap` chart, or the class
-//! `pikchr`) and text that the parser cannot read give the warning
-//! `W_DIAGRAM_UNSUPPORTED`. The code block then stays as it is.
+//! Another diagram type (for example a Mermaid `journey` chart) and text
+//! that the parser cannot read give the warning `W_DIAGRAM_UNSUPPORTED`. The
+//! code block then stays as it is.
 //!
 //! The same input gives the same bytes on each run: no random value goes
 //! into the output. A cache keys each drawing by the SHA-256 of the
@@ -25,6 +26,8 @@ use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 
 mod budget;
+mod c4;
+mod chart;
 mod class;
 mod config;
 mod d2;
@@ -32,8 +35,14 @@ mod dot;
 mod er;
 mod error;
 mod gantt;
+mod git_graph;
 mod graph;
 mod mermaid;
+mod mindmap;
+mod pie;
+mod pikchr;
+mod quadrant;
+mod sankey;
 mod sequence;
 mod source;
 mod state;
@@ -44,6 +53,8 @@ mod tests;
 #[cfg(test)]
 mod tests_group;
 mod theme;
+mod timeline;
+mod xychart;
 
 use std::collections::HashMap;
 
@@ -52,11 +63,11 @@ use weavon_ast::source::{NodeRef, for_each_node};
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
-use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Result};
+use weavon_core::{ByteSpan, Context, Diagnostic, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-34";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-35";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -154,7 +165,8 @@ pub struct DiagramStats {
 
 /// Renders the source of one diagram to SVG text.
 ///
-/// `kind` is the code block class: `mermaid`, `dot`, `graphviz` or `d2`.
+/// `kind` is the code block class: `mermaid`, `dot`, `graphviz`, `d2` or
+/// `pikchr`.
 /// The function is pure: the same arguments give the same bytes.
 ///
 /// # Errors
@@ -206,6 +218,7 @@ fn render_diagram_svg_until(
             .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
         "d2" => d2::parse_d2(source, limits, budget)
             .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
+        "pikchr" => pikchr::render_pikchr(source, limits, ids, &theme, budget),
         other => Err(
             weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
         ),
@@ -222,7 +235,7 @@ fn render_diagram_svg_until(
     }
 }
 
-/// Renders a Mermaid diagram: flowchart, sequence, ER, class, state, or Gantt.
+/// Renders a Mermaid diagram. The first word of the source names its type.
 fn render_mermaid(
     source: &str,
     limits: graph::Limits,
@@ -230,19 +243,34 @@ fn render_mermaid(
     default_theme: &theme::Theme,
     budget: &Budget,
 ) -> crate::StrResult<String> {
-    let source = source::MermaidSource::parse(source)?;
+    let text = source;
+    let source = source::MermaidSource::parse(text)?;
     // The `theme` setting of the source wins over the theme of the language.
     let theme = source
         .config
         .text("theme")
         .and_then(theme::Theme::mermaid)
         .unwrap_or(*default_theme);
+    let chart = chart::Chart {
+        source: &source,
+        limits,
+        ids,
+        theme,
+        budget,
+    };
     let keyword = source
         .header
-        .split(|c: char| c.is_whitespace() || c == ';')
+        .split(|c: char| c.is_whitespace() || c == ';' || c == ':')
         .next()
         .unwrap_or_default();
-    weavon_ast::match_name! { keyword,
+    type BodyRenderer = fn(
+        &[(usize, &str)],
+        graph::Limits,
+        &str,
+        &theme::Theme,
+        &Budget,
+    ) -> crate::StrResult<String>;
+    let render: fn(&chart::Chart<'_>) -> crate::StrResult<String> = weavon_ast::match_name! { keyword,
         "flowchart" | "graph" | "flowchart-elk" => {
             let graph = mermaid::parse_flowchart(
                 source.header_line,
@@ -251,26 +279,33 @@ fn render_mermaid(
                 limits,
                 budget,
             )?;
-            graph::render(&graph, "Flowchart", ids, &theme, budget)
+            return graph::render(&graph, "Flowchart", ids, &theme, budget);
         },
         "sequenceDiagram" => {
-            sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget)
+            return sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget);
         },
-        "erDiagram" => er::render_er(&source.body, limits, ids, &theme, budget),
-        "classDiagram" | "classDiagram-v2" => {
-            class::render_class(&source.body, limits, ids, &theme, budget)
-        },
-        "stateDiagram" | "stateDiagram-v2" => {
-            state::render_state(&source.body, limits, ids, &theme, budget)
-        },
-        "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme, budget),
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => c4::render_c4,
+        "gitGraph" => git_graph::render_git_graph,
+        "mindmap" => return mindmap::render_mindmap(&chart, text),
+        "sankey" | "sankey-beta" => sankey::render_sankey,
+        "pie" => pie::render_pie,
+        "quadrantChart" => quadrant::render_quadrant,
+        "timeline" => timeline::render_timeline,
+        "xychart" | "xychart-beta" => xychart::render_xychart,
         _ => {
-            Err(
-                weavon_ast::join_text!("the Mermaid diagram type '", keyword, "' is not supported")
-                    .into(),
-            )
-        }
-    }
+            let draw: BodyRenderer = weavon_ast::match_name! { keyword,
+                "erDiagram" => er::render_er,
+                "classDiagram" | "classDiagram-v2" => class::render_class,
+                "stateDiagram" | "stateDiagram-v2" => state::render_state,
+                "gantt" => gantt::render_gantt,
+                _ => return Err(weavon_ast::join_text!(
+                    "the Mermaid diagram type '", keyword, "' is not supported"
+                ).into()),
+            };
+            return draw(&source.body, limits, ids, &theme, budget);
+        },
+    };
+    render(&chart)
 }
 
 fn prefix(text: &str, count: usize) -> &str {
@@ -410,7 +445,7 @@ fn safe_cache_dir(dir: &str) -> bool {
 const SVG_ELEMENTS: &str = "svg defs marker path rect circle ellipse polygon line text tspan";
 
 /// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
+const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform";
 
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which
@@ -507,10 +542,6 @@ pub fn expand_diagrams_with_cache(
             .as_deref()
             .filter(|dir| !sandboxed && safe_cache_dir(dir)),
     };
-    let source = context
-        .source_map()
-        .file_content(FileId(0))
-        .map(str::to_owned);
     let mut code_spans = code_block_spans(doc, context).into_iter();
     let mut search_from = 0usize;
     let mut stats = DiagramStats::default();
@@ -525,7 +556,6 @@ pub fn expand_diagrams_with_cache(
         options: &DiagramOptions,
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
-        source: Option<&str>,
         search_from: &mut usize,
         code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
@@ -591,15 +621,8 @@ pub fn expand_diagrams_with_cache(
                         weavon_ast::join_text!("the ", kind, " diagram is not drawn: ", message),
                     )
                     .with_help("the code block stays as it is");
-                    let span = own_span.or_else(|| {
-                        let source = source?;
-                        find_span_from(source, text, *search_from)
-                            .map(|(span, after)| {
-                                *search_from = after;
-                                span
-                            })
-                            .or_else(|| find_span(source, text))
-                    });
+                    let span =
+                        own_span.or_else(|| find_span(context.source_map(), text, search_from));
                     if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
                     }
@@ -616,7 +639,6 @@ pub fn expand_diagrams_with_cache(
             options,
             persistent,
             &mut cache,
-            source.as_deref(),
             &mut search_from,
             &mut code_spans,
             &mut stats,
@@ -670,23 +692,26 @@ fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
     spans
 }
 
-/// Returns the span of the first non-blank line of `text` in the source.
-pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
-    find_span_from(source, text, 0).map(|(span, _)| span)
-}
-
-/// Returns the span of the first non-blank line of `text` at or after
-/// `from`, and the offset after that span.
-fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
+/// Finds the first non-blank line of `text`, preferring the next occurrence.
+pub(crate) fn find_span(
+    sources: &weavon_core::SourceMap,
+    text: &str,
+    from: &mut usize,
+) -> Option<ByteSpan> {
+    let file = sources.file_id(0)?;
+    let source = sources.file_content(file)?;
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
-    let start = from + source.get(from..)?.find(needle)?;
-    Some((
-        ByteSpan::new(
-            FileId(0),
-            u32::try_from(start).ok()?,
-            u32::try_from(start + needle.len()).ok()?,
-        ),
-        start + needle.len(),
+    let start = if let Some(offset) = source.get(*from..)?.find(needle) {
+        let start = *from + offset;
+        *from = start + needle.len();
+        start
+    } else {
+        source.find(needle)?
+    };
+    Some(ByteSpan::new(
+        file,
+        u32::try_from(start).ok()?,
+        u32::try_from(start + needle.len()).ok()?,
     ))
 }
 

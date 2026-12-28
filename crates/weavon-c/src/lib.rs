@@ -20,21 +20,36 @@
 //! [`Limits::restricted`]: weavon_core::Limits::restricted
 //! [`drop_deep`]: weavon_ast::drop_deep
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
+#[cfg(kani)]
+#[macro_use]
+mod proofs;
+
 mod call;
+mod diagnostics;
 mod documents;
 mod operations;
 
-use std::ffi::{CStr, CString, c_char};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::panic::AssertUnwindSafe;
+#[cfg(not(kani))]
+use std::panic::catch_unwind;
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use weavon::WEAVON_VERSION;
 use weavon::rag::ChunkOptions;
-use weavon_core::{CancelToken, DiagnosticFormat};
+use weavon_core::{CancelToken, DiagnosticFormat, Limits};
 
-use call::{Failure, check_input, compat_mode, finish, guarded};
+use call::{Failure, compat_mode, finish, guarded, guarded_with_progress};
+use diagnostics::progress_calls;
+pub use diagnostics::{
+    WEAVON_SEVERITY_ERROR, WEAVON_SEVERITY_HINT, WEAVON_SEVERITY_INFO, WEAVON_SEVERITY_WARNING,
+    WeavonDiagnostic, WeavonDiagnostics, WeavonProgressCallback, WeavonProgressEvent, WeavonSpan,
+    weavon_diagnostics_count, weavon_diagnostics_free, weavon_diagnostics_get,
+};
 pub use documents::{
     WeavonDocumentOptions, weavon_check, weavon_chunk_ex, weavon_diff_ex,
     weavon_document_options_default, weavon_extract, weavon_inspect,
@@ -43,6 +58,8 @@ use operations::{
     Control, ConvertRequest, Document, DocumentRequest, chunk, convert, diff, lint,
     list_input_formats, list_output_formats,
 };
+#[cfg(kani)]
+use proofs::catch_unwind;
 
 /// The call succeeded.
 pub const WEAVON_OK: i32 = 0;
@@ -61,9 +78,13 @@ pub const WEAVON_ERR_TIMEOUT: i32 = 6;
 
 /// The Weavon behaviour, with the native extensions and steps.
 pub const WEAVON_MODE_NATIVE: i32 = 0;
-/// Output compatible with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Output compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+pub const WEAVON_MODE_COMPAT_PANDOC: i32 = 1;
+/// Alias for [`WEAVON_MODE_COMPAT_PANDOC`] targeting <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+pub const WEAVON_MODE_COMPAT_PANDOC_3_15: i32 = 1;
+/// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC`].
 pub const WEAVON_MODE_COMPAT_PANDOC_3_14: i32 = 1;
-/// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC_3_14`].
+/// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC`].
 pub const WEAVON_MODE_COMPAT_PANDOC_3_13: i32 = 1;
 
 /// The stack size of the thread that runs the work of a call. The server
@@ -116,7 +137,7 @@ impl WeavonResult {
 pub struct WeavonConvertOptions {
     /// Size of this struct in bytes (`std::mem::size_of::<WeavonConvertOptions>()`).
     pub struct_size: usize,
-    /// [`WEAVON_MODE_NATIVE`] (`0`) or [`WEAVON_MODE_COMPAT_PANDOC_3_14`] (`1`).
+    /// [`WEAVON_MODE_NATIVE`] (`0`) or [`WEAVON_MODE_COMPAT_PANDOC`] (`1`).
     pub mode: i32,
     /// Non-zero: HTML input keeps only the main article (native mode).
     pub main_content: i32,
@@ -267,7 +288,73 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
     reference: *const u8,
     reference_len: usize,
 ) -> WeavonResult {
-    guarded(
+    // SAFETY: the pointer contracts are identical. The null callback and the
+    // null list pointer are permitted.
+    unsafe {
+        weavon_convert_with_diagnostics(
+            input,
+            input_len,
+            from,
+            to,
+            options,
+            reference,
+            reference_len,
+            None,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    }
+}
+
+/// Converts a document as [`weavon_convert_with_reference_doc`] does, sends
+/// each stage to `progress`, and gives the diagnostics of the conversion.
+///
+/// `progress` runs on the thread of the caller, and the conversion waits
+/// until it returns. `*diagnostics` gets a list when the conversion started,
+/// also when it failed, and null otherwise. Release the list with
+/// [`weavon_diagnostics_free`].
+///
+/// # Safety
+///
+/// The arguments follow the requirements of
+/// [`weavon_convert_with_reference_doc`]. `progress` is null or a function
+/// that accepts a valid event and `user_data`, that does not unwind or jump
+/// out of the call, and that keeps each argument of this call valid.
+/// `diagnostics` is null or points to a writable, aligned pointer. The old
+/// value of that pointer is not read or released.
+#[allow(
+    unsafe_code,
+    reason = "exports an unmangled C ABI symbol that takes raw pointers from the C caller"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the options struct of 0.3.2 cannot grow, because C callers get it by value"
+)]
+// SAFETY: the symbol name is unique in this library, and the signature
+// matches `weavon_convert_with_diagnostics` in `weavon.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn weavon_convert_with_diagnostics(
+    input: *const u8,
+    input_len: usize,
+    from: *const c_char,
+    to: *const c_char,
+    options: *const WeavonConvertOptions,
+    reference: *const u8,
+    reference_len: usize,
+    progress: WeavonProgressCallback,
+    user_data: *mut c_void,
+    diagnostics: *mut *mut WeavonDiagnostics,
+) -> WeavonResult {
+    if !diagnostics.is_null() {
+        // SAFETY: `diagnostics` is not null, and the caller guarantees a
+        // writable, aligned pointer.
+        unsafe { diagnostics.write(ptr::null_mut()) };
+    }
+    let mut report = None;
+    // SAFETY: the caller guarantees the contract of `progress`, and
+    // `guarded_with_progress` runs the function on this thread.
+    let on_progress = unsafe { progress_calls(progress, user_data) };
+    let result = guarded_with_progress(
         || {
             // SAFETY: the caller guarantees that `options` is null or satisfies `read_options`.
             let opts = unsafe {
@@ -294,14 +381,11 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
                     optional_cancel_token(opts.cancel_token),
                 )
             };
-            check_input("input", input)?;
             let reference_doc = if reference.is_null() && reference_len == 0 {
                 None
             } else {
                 // SAFETY: The caller keeps the reference buffer readable throughout this call.
-                let bytes = unsafe { bytes_arg("reference_doc", reference, reference_len)? };
-                check_input("reference_doc", bytes)?;
-                Some(bytes)
+                Some(unsafe { bytes_arg("reference_doc", reference, reference_len)? })
             };
             let deadline = parse_timeout_deadline(opts.timeout_ms)?;
             let request = ConvertRequest {
@@ -322,8 +406,21 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
             };
             Ok((input, request))
         },
-        |(input, request)| convert(input, &request),
-    )
+        on_progress,
+        |(input, request), progress| {
+            let (output, taken) = convert(input, &request, progress);
+            report = Some(taken);
+            output
+        },
+    );
+    if !diagnostics.is_null()
+        && let Some(report) = report
+    {
+        // SAFETY: `diagnostics` is not null, and the caller keeps it writable
+        // until this call returns, also while `progress` runs.
+        unsafe { diagnostics.write(report.into_raw()) };
+    }
+    result
 }
 
 /// An opaque cooperative cancellation token for [`weavon_convert_ex`].
@@ -564,8 +661,6 @@ pub unsafe extern "C" fn weavon_diff(
                     optional_str("author", author)?,
                 )
             };
-            check_input("old_input", old_input)?;
-            check_input("new_input", new_input)?;
             let old = Document {
                 input: old_input,
                 from: old_from,
@@ -611,7 +706,6 @@ pub unsafe extern "C" fn weavon_chunk(
                     optional_str("from", from)?,
                 )
             };
-            check_input("input", input)?;
             Ok(DocumentRequest {
                 document: Document { input, from },
                 source: None,
@@ -661,7 +755,6 @@ pub unsafe extern "C" fn weavon_lint(
                     required_str("format", format)?,
                 )
             };
-            check_input("input", input)?;
             let format = DiagnosticFormat::parse(format).ok_or_else(|| {
                 Failure::InvalidArg(format!(
                     "unknown lint format '{format}'. The formats are human, json and sarif."
@@ -709,17 +802,23 @@ pub unsafe extern "C" fn weavon_result_free(result: *mut WeavonResult) {
         if !result.error.is_null() {
             // SAFETY: `failure` made `error` with `CString::into_raw`, and the
             // caller releases it one time.
+            #[cfg(not(kani))]
             drop(unsafe { CString::from_raw(result.error) });
+            // SAFETY: as above.
+            #[cfg(kani)]
+            drop(unsafe { proofs::c_string_from_raw(result.error) });
         }
     }));
 }
 
 /// Reads a pointer and length pair. A null pointer with length 0 is empty.
+/// A length above the restricted input limit is an error, and the check comes
+/// before the slice, so a wrong length does not make an invalid slice.
 ///
 /// # Safety
 ///
-/// A non-null `data` points to `len` readable bytes that do not change
-/// during the call.
+/// When `len` is in the limit, a non-null `data` points to `len` readable
+/// bytes that do not change during the call.
 #[allow(
     unsafe_code,
     reason = "is an unsafe function over a raw pointer from the C caller"
@@ -733,9 +832,10 @@ unsafe fn bytes_arg<'a>(name: &str, data: *const u8, len: usize) -> Result<&'a [
             ))),
         };
     }
-    if isize::try_from(len).is_err() {
+    let limit = Limits::restricted().max_input_size;
+    if len as u64 > limit || isize::try_from(len).is_err() {
         return Err(Failure::InvalidArg(format!(
-            "the length of {name} is too large."
+            "{name} is larger than the limit of {limit} bytes."
         )));
     }
     // SAFETY: `data` is not null, the caller guarantees `len` readable bytes
@@ -806,7 +906,7 @@ mod tests {
         reason = "the tests call the unsafe C ABI functions and read and write raw memory"
     )]
 
-    use weavon_core::{CompatMode, Error, Limits, PANDOC_VERSION};
+    use weavon_core::{CompatMode, Error, PANDOC_VERSION};
 
     use super::*;
     use crate::call::{failure, sandboxed_context};
@@ -830,6 +930,19 @@ mod tests {
         assert_eq!(result.status, WEAVON_ERR_PANIC);
         // SAFETY: as above.
         unsafe { weavon_result_free(&raw mut result) };
+    }
+
+    #[test]
+    fn a_length_above_the_limit_is_an_error_and_makes_no_slice() {
+        let byte = 0u8;
+        let limit = usize::try_from(Limits::restricted().max_input_size).unwrap();
+        for len in [limit + 1, isize::MAX as usize, usize::MAX] {
+            // SAFETY: `bytes_arg` rejects the length before it reads the buffer.
+            let status = unsafe { bytes_arg("input", &raw const byte, len) }
+                .map(<[u8]>::len)
+                .map_err(|failure| failure.status());
+            assert_eq!(status, Err(WEAVON_ERR_INVALID_ARG));
+        }
     }
 
     #[test]
@@ -907,11 +1020,10 @@ mod tests {
 
     #[test]
     fn convert_ex_supports_standalone_math_method_and_pandoc_3_14_constant() {
-        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_14, 1);
-        assert_eq!(
-            WEAVON_MODE_COMPAT_PANDOC_3_13,
-            WEAVON_MODE_COMPAT_PANDOC_3_14
-        );
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC, 1);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_15, WEAVON_MODE_COMPAT_PANDOC);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_14, WEAVON_MODE_COMPAT_PANDOC);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_COMPAT_PANDOC);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<WeavonConvertOptions>(), 64);
 
@@ -946,9 +1058,8 @@ mod tests {
         );
         assert!(html.contains("<svg"), "{html}");
 
-        // Compat mode with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> constant + plain math + standalone.
         let mut compat_opts = weavon_convert_options_default();
-        compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC_3_14;
+        compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC_3_15;
         compat_opts.standalone = 1;
         compat_opts.math_method = plain.as_ptr();
         let mut res2 = unsafe {
@@ -1118,7 +1229,7 @@ mod tests {
         // Partial struct smaller than size_of::<WeavonConvertOptions>() is rejected.
         let prefix = PrefixOptions {
             struct_size: std::mem::size_of::<PrefixOptions>(),
-            mode: WEAVON_MODE_COMPAT_PANDOC_3_14,
+            mode: WEAVON_MODE_COMPAT_PANDOC,
             main_content: 0,
             clean: 0,
             base_url: ptr::null(),

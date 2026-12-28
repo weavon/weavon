@@ -5,11 +5,12 @@ material, its source and its licence. The full licence texts follow.
 
 | Material | Source | Licence |
 | --- | --- | --- |
-| The default templates and partials in `data/templates` | Pandoc 3.14, `data/templates`, each file equal to `pandoc --print-default-data-file templates/NAME` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |
-| The dzslides template in `data/dzslides` | Pandoc 3.14, `data/dzslides/template.html`, equal to `pandoc --print-default-data-file dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |
+| The default templates and partials in `data/templates` | Pandoc 3.15, `data/templates`, each file equal to `pandoc --print-default-data-file templates/NAME` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |
+| The dzslides template in `data/dzslides` | Pandoc 3.15, `data/dzslides/template.html`, equal to `pandoc --print-default-data-file dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |
 | The font subsets `data/fonts/arimo-regular.ttf` and `data/fonts/arimo-bold.ttf` | Croscore Arimo, version 1.23, Google Fonts `google/fonts@5e49edbd1875f214e0decae1e24b200066780fa8`, `apache/arimo` | Apache-2.0 |
 | The font subset `data/fonts/cousine-regular.ttf` | Croscore Cousine, version 1.21, Google Fonts `google/fonts@cd5d13b13143e7bced4f6b358a6f910b585d33bb`, `apache/cousine` | Apache-2.0 |
 | The sRGB profile `data/srgb_v2.icc` | Weavon, `tools/icc_gen.py` | MIT |
+| The sample scripts `data/init.lua` and `data/creole.lua` | Weavon | MIT |
 
 ## Document labels and language aliases
 
@@ -25,6 +26,21 @@ labels until a speaker of N'Ko writes them.
 - [Babel German language guide](https://latex3.github.io/babel/guides/locale-german.html)
 - [Babel user guide and language list](https://tug.ctan.org/macros/latex2e/required/babel/base/babel.pdf)
 - [Polyglossia manual, language names and tags](https://github.com/reutenauer/polyglossia/blob/master/doc/polyglossia.tex#L2721-L2845)
+
+## Citation Style Language locales
+
+Weavon wrote the tables in `data/csl` under `MIT OR Apache-2.0`. The `source`
+column gives the source of each row:
+
+- `linguistic`: knowledge of the language and of its bibliographic usage.
+- `style-manual`: a rule of a published style manual.
+- `observed`: a value that Pandoc printed in a probe of
+  `docs/csl/probe-log.tsv`.
+- `cldr`: `common/main` of the Unicode Common Locale Data Repository (CLDR)
+  38.1, under the Unicode License v3. These rows give month names, quotation
+  marks, era names and date patterns.
+
+No table contains data of the `citation-style-language/locales` project.
 
 ## Croscore fonts
 
@@ -86,8 +102,8 @@ SOFTWARE.
 ```text
 Copyright (c) 2014--2024, John MacFarlane
 
-These files are equal to the files of the data/templates directory of Pandoc 3.14.
-COPYRIGHT of Pandoc 3.14 says that they are dual-licensed as GPL (v2 or
+These files are equal to the files of the data/templates directory of Pandoc 3.15.
+COPYRIGHT of Pandoc 3.15 says that they are dual-licensed as GPL (v2 or
 higher) or, at the option of the recipient, the BSD 3-clause license. Weavon
 uses the BSD 3-clause option.
 
@@ -126,9 +142,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```text
 The dzslides template of Pandoc contains JavaScript and CSS from Paul Rouget's
 dzslides template (https://github.com/paulrouget/dzslides). The template is
-equal to the file data/dzslides/template.html of Pandoc 3.14.
+equal to the file data/dzslides/template.html of Pandoc 3.15.
 
-COPYRIGHT of Pandoc 3.14 says:
+COPYRIGHT of Pandoc 3.15 says:
 "Released under the Do What the Fuck You Want To Public License." It does not
 name a version. The text below is the WTFPL version 2 text
 (http://www.wtfpl.net/).
@@ -158,12 +174,56 @@ The locale tables use the term identifiers and syntax from the
 Rows marked `linguistic` use independent linguistic knowledge and
 bibliographic conventions. An empty author label lets a style print the
 author name alone. Rows marked `observed` use targeted tests with
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The `L-<tag>` rows in the
+<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The `L-<tag>` rows in the
 [probe log](../../docs/csl/probe-log.tsv) record these values.
 
 The Weavon Author–Date style uses independent macros and rules from the
 [author-date behaviour specification](../../docs/csl/author-date-behaviour.md).
-The specification records <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output for synthetic inputs.
+The specification records <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output for synthetic inputs.
+
+## Unicode Common Locale Data Repository (`data/csl`)
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```
 
 ## Apache License, Version 2.0
 

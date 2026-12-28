@@ -3,6 +3,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Keep as _;
 
 const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
 
@@ -123,7 +124,7 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
         }
     }
 
-    edits.retain(|edit| edit.end > edit.start);
+    edits.keep(|edit| edit.end > edit.start);
     if edits.is_empty() {
         return Ok(Cow::Borrowed(input));
     }
@@ -135,6 +136,12 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
         &mut output,
     );
     Ok(Cow::Owned(output))
+}
+
+/// Tells whether an attribute of the text can have the value `titlepage` or
+/// `halftitlepage`. A character reference can also give a letter of these words.
+pub(crate) fn may_have_title_page(text: &str) -> bool {
+    text.contains("titlepage") || text.contains("&#")
 }
 
 fn apply_edits(

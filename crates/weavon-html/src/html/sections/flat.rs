@@ -35,14 +35,7 @@ impl Html<'_> {
         inlines: &[Inline],
         heading_depth: usize,
     ) -> Result<()> {
-        let cfg = weavon_html_core::FastInlineConfig {
-            wraps: self.wraps(),
-            can_nest: heading_depth + 2 < self.max_depth,
-            html5: true,
-            in_link: self.in_link,
-            in_cite: self.in_cite,
-            plain_fragment_ok: true,
-        };
+        let cfg = self.inline_config(heading_depth);
         if let Some((tag, next_i)) =
             weavon_html_core::render_simple_header_fast(&mut self.out, level, id, inlines, cfg)
         {
@@ -54,14 +47,7 @@ impl Html<'_> {
 
     #[inline(never)]
     fn render_flat_para_fast(&mut self, inlines: &[Inline], para_depth: usize) -> Result<()> {
-        let cfg = weavon_html_core::FastInlineConfig {
-            wraps: self.wraps(),
-            can_nest: para_depth + 2 < self.max_depth,
-            html5: true,
-            in_link: self.in_link,
-            in_cite: self.in_cite,
-            plain_fragment_ok: true,
-        };
+        let cfg = self.inline_config(para_depth);
         if let Some(next_i) = weavon_html_core::render_simple_para_fast(&mut self.out, inlines, cfg)
         {
             self.inlines_from(inlines, next_i, para_depth)?;

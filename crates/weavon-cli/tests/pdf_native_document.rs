@@ -17,6 +17,10 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[path = "../../weavon-pdf/tests/shared/glyph_strings.rs"]
+mod glyph_strings;
+use glyph_strings::with_hex_codes;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A 1 by 1 grey PNG image.
@@ -210,7 +214,7 @@ fn objects(pdf: &[u8]) -> BTreeMap<u32, Object> {
             flate2::read::ZlibDecoder::new(raw)
                 .read_to_end(&mut data)
                 .expect("valid zlib data");
-            data
+            with_hex_codes(data)
         } else {
             raw.to_vec()
         };
@@ -566,4 +570,116 @@ fn a_native_document_uses_each_new_pdf_feature_together() {
     };
     assert!(at("Last body paragraph.") < at("Notes"), "{text}");
     assert!(at("Notes") < at("Heading note."), "{text}");
+}
+
+#[test]
+fn a_workbook_has_the_printed_pages_of_each_sheet() {
+    let book = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/fixtures/reader-baseline/xlsx-sheet-order.xlsx");
+    let pages_with = |options: &[&str]| {
+        let output = Command::new(WEAVON)
+            .arg(&book)
+            .args(["-t", "pdf", "-o", "-"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        pages(&output.stdout).len()
+    };
+    assert_eq!(pages_with(&[]), 2);
+    assert_eq!(pages_with(&["-V", "papersize=a4"]), 1);
+}
+
+#[test]
+fn embedded_pdf_idiomatic_highlighting_keeps_custom_syntax_definition() {
+    let dir = std::env::temp_dir().join(format!("weavon-pdf-idiomatic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir is created");
+    let tiny_xml = concat!(
+        r#"<language name="TinyLang" extensions="*.tinylang"><highlighting>"#,
+        r#"<list name="kw"><item>magicword</item></list>"#,
+        r#"<contexts><context name="Normal" attribute="Normal Text">"#,
+        r#"<keyword attribute="Keyword" String="kw"/>"#,
+        r#"</context></contexts>"#,
+        r#"<itemDatas><itemData name="Normal Text" defStyleNum="dsNormal"/>"#,
+        r#"<itemData name="Keyword" defStyleNum="dsKeyword"/></itemDatas>"#,
+        r#"</highlighting></language>"#,
+    );
+    std::fs::write(dir.join("tiny.xml"), tiny_xml).unwrap();
+    std::fs::write(
+        dir.join("two.md"),
+        "```python\nimport os\n```\n\n```tinylang\nmagicword x\n```\n",
+    )
+    .unwrap();
+
+    let render_pdf = |mode: &str| {
+        let out = dir.join(format!("out-{mode}.pdf"));
+        let run = Command::new(WEAVON)
+            .current_dir(&dir)
+            .env("SOURCE_DATE_EPOCH", "1700000000")
+            .env_remove("WEAVON_COMPAT")
+            .args([
+                "two.md",
+                &format!("--syntax-highlighting={mode}"),
+                "--syntax-definition",
+                "tiny.xml",
+                "-o",
+            ])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        std::fs::read(&out).unwrap()
+    };
+
+    let pdf_default = render_pdf("default");
+    let pdf_idiomatic = render_pdf("idiomatic");
+    let pdf_none = render_pdf("none");
+    assert!(
+        pdf_idiomatic == pdf_default,
+        "embedded PDF with --syntax-highlighting=idiomatic must keep custom syntax definition (idiomatic={} bytes, default={} bytes)",
+        pdf_idiomatic.len(),
+        pdf_default.len()
+    );
+    assert!(
+        pdf_idiomatic != pdf_none,
+        "embedded PDF with --syntax-highlighting=idiomatic must highlight custom language"
+    );
+
+    let context_run = |mode: &str| {
+        let run = Command::new(WEAVON)
+            .current_dir(&dir)
+            .env_remove("WEAVON_COMPAT")
+            .args([
+                "two.md",
+                "-t",
+                "context",
+                &format!("--syntax-highlighting={mode}"),
+                "--syntax-definition",
+                "tiny.xml",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "context {mode}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8(run.stdout).unwrap()
+    };
+    assert!(
+        context_run("default").contains("KeywordTok"),
+        "ConTeXt default highlighting must still use custom syntax definition"
+    );
+    assert!(
+        !context_run("idiomatic").contains("KeywordTok"),
+        "ConTeXt idiomatic highlighting must stay free of skylighting KeywordTok"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

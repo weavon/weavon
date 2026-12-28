@@ -4,6 +4,7 @@ use std::io;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Inline, MetaValue};
+use weavon_core::shared::json::{Escapes, push_string};
 use weavon_core::{Host, PathKind};
 pub(crate) use weavon_data::push_u64;
 
@@ -213,33 +214,11 @@ pub(crate) fn push_pct_hex(out: &mut String, byte: u8) {
     out.push(HEX[(byte & 0x0f) as usize] as char);
 }
 
-/// Appends lowercase `\uXXXX` JSON escape for one 16-bit code unit without `core::fmt`.
-#[inline(never)]
-pub(crate) fn push_json_u16(out: &mut String, v: u16) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    out.push_str("\\u");
-    out.push(HEX[((v >> 12) & 0x0f) as usize] as char);
-    out.push(HEX[((v >> 8) & 0x0f) as usize] as char);
-    out.push(HEX[((v >> 4) & 0x0f) as usize] as char);
-    out.push(HEX[(v & 0x0f) as usize] as char);
-}
-
-/// Appends a quoted RFC 8259 JSON string literal without `core::fmt`.
+/// Appends a JSON string. It escapes each control character, also U+007F to
+/// U+009F, and writes a backspace and a form feed in hexadecimal.
 #[inline(never)]
 pub(crate) fn push_json_str(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => push_json_u16(out, c as u16),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    push_string(out, text, Escapes::ControlsHex);
 }
 
 /// Returns a relative URI reference for a file path (SARIF / audit reports).
@@ -331,12 +310,9 @@ fn windows_prefix(path: &str) -> Option<(String, &str, char)> {
     None
 }
 
-/// Removes `.` parts, empty parts and each `..` that follows a normal part
-/// in a URL path (splitting strictly on `/` and preserving literal `\`).
-pub(crate) fn normalize_url_path(path: &str) -> String {
-    let absolute = path.starts_with('/');
+fn join_clean(raw: &mut dyn Iterator<Item = &str>, absolute: bool) -> String {
     let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
+    for part in raw {
         match part {
             "" | "." => {}
             ".." => match parts.last() {
@@ -357,6 +333,12 @@ pub(crate) fn normalize_url_path(path: &str) -> String {
     }
 }
 
+/// Removes `.` parts, empty parts and each `..` that follows a normal part
+/// in a URL path (splitting strictly on `/` and preserving literal `\`).
+pub(crate) fn normalize_url_path(path: &str) -> String {
+    join_clean(&mut path.split('/'), path.starts_with('/'))
+}
+
 /// Removes `.` parts, empty parts and each `..` that follows a normal part.
 pub(crate) fn normalize_path(path: &str) -> String {
     if let Some((prefix, rest, sep)) = windows_prefix(path) {
@@ -375,28 +357,9 @@ pub(crate) fn normalize_path(path: &str) -> String {
         return cat2(&prefix, &joined);
     }
     let absolute = path.starts_with('/') || (cfg!(windows) && path.starts_with('\\'));
-    let mut parts: Vec<&str> = Vec::new();
     let split_both = cfg!(windows);
-    let iter = path.split(|c| c == '/' || (split_both && c == '\\'));
-    for part in iter {
-        match part {
-            "" | "." => {}
-            ".." => match parts.last() {
-                Some(&last) if last != ".." => {
-                    parts.pop();
-                }
-                _ if absolute => {}
-                _ => parts.push(".."),
-            },
-            other => parts.push(other),
-        }
-    }
-    let joined = parts.join("/");
-    match (absolute, joined.is_empty()) {
-        (true, _) => cat2("/", &joined),
-        (false, true) => ".".to_owned(),
-        (false, false) => joined,
-    }
+    let mut parts = path.split(|c| c == '/' || (split_both && c == '\\'));
+    join_clean(&mut parts, absolute)
 }
 
 /// Returns the directory part of a path: `a/b.md` gives `a`, `b.md` gives
@@ -421,10 +384,10 @@ pub(crate) fn parent_dir(path: &str) -> String {
 /// folder or another object that is not a regular file at `path` gives an
 /// error of the kind [`io::ErrorKind::InvalidInput`].
 ///
-/// With `confined`, [`Host::write_media_file`] writes the new file, so a
-/// symbolic link at the folder also gives an error. A host that cannot
-/// tell the kind of a path or cannot rename (for example a host in memory)
-/// gets a direct write.
+/// With `confined`, every existing directory component is checked for symbolic
+/// links and the temporary file is written through [`Host::write_media_file`].
+/// A host that cannot tell the kind of a path or cannot rename (for example a
+/// host in memory) gets a direct write.
 pub(crate) fn replace_file(
     host: &mut dyn Host,
     path: &str,
@@ -456,13 +419,18 @@ pub(crate) fn replace_file(
         suffix.push(char::from(hex[usize::from(byte & 0x0F)]));
     }
     let temp_name = concat_parts(&[".", name, ".", &suffix, ".tmp"]);
-    let temp = if dir.ends_with(['/', '\\']) {
-        cat2(&dir, &temp_name)
+    let (root, relative) = if confined {
+        confined_write_target(host, &dir, temp_name)?
     } else {
-        cat3(&dir, "/", &temp_name)
+        (dir, temp_name)
+    };
+    let temp = if root.ends_with(['/', '\\']) {
+        cat2(&root, &relative)
+    } else {
+        cat3(&root, "/", &relative)
     };
     if confined {
-        host.write_media_file(&dir, &temp_name, contents)?;
+        host.write_media_file(&root, &relative, contents)?;
     } else {
         host.write_file(&temp, contents)?;
     }
@@ -477,6 +445,155 @@ pub(crate) fn replace_file(
             }
         }
     }
+}
+
+fn confined_write_target(
+    host: &mut dyn Host,
+    dir: &str,
+    temp_name: String,
+) -> io::Result<(String, String)> {
+    use std::path::{Component, Path, PathBuf};
+
+    let folder = Path::new(dir);
+    let mut current = PathBuf::new();
+    let mut deepest_existing: Option<PathBuf> = None;
+    let mut missing_tail: Vec<String> = Vec::new();
+    let mut missing_all_utf8 = true;
+    let mut relative_segments: Vec<String> = Vec::new();
+    let mut all_relative_normal = true;
+    let mut after_root = false;
+
+    for component in folder.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+                all_relative_normal = false;
+                deepest_existing = Some(current.clone());
+            }
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                all_relative_normal = false;
+                after_root = true;
+                deepest_existing = Some(current.clone());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                current.push(component.as_os_str());
+                all_relative_normal = false;
+                if missing_tail.is_empty() {
+                    deepest_existing = Some(current.clone());
+                }
+            }
+            Component::Normal(segment) => {
+                let first_after_root = after_root;
+                after_root = false;
+                current.push(segment);
+                if all_relative_normal {
+                    if let Some(text) = segment.to_str() {
+                        relative_segments.push(text.to_owned());
+                    } else {
+                        all_relative_normal = false;
+                    }
+                }
+                if !missing_tail.is_empty() {
+                    if let Some(text) = segment.to_str() {
+                        missing_tail.push(text.to_owned());
+                    } else {
+                        missing_all_utf8 = false;
+                    }
+                    continue;
+                }
+                let Some(prefix) = current.to_str() else {
+                    continue;
+                };
+                match host.path_kind(prefix, false) {
+                    Ok(PathKind::SymbolicLink) => {
+                        if first_after_root && is_macos_system_alias(host, prefix, segment.to_str())
+                        {
+                            deepest_existing = Some(current.clone());
+                        } else {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                cat2(prefix, ": symbolic link in confined path"),
+                            ));
+                        }
+                    }
+                    Ok(PathKind::File) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            cat2(prefix, ": not a directory"),
+                        ));
+                    }
+                    Ok(PathKind::Directory) => {
+                        deepest_existing = Some(current.clone());
+                    }
+                    Ok(PathKind::Missing) => {
+                        if let Some(text) = segment.to_str() {
+                            missing_tail.push(text.to_owned());
+                        } else {
+                            missing_all_utf8 = false;
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Unsupported => break,
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        deepest_existing = Some(current.clone());
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    if all_relative_normal
+        && relative_segments
+            .iter()
+            .all(|seg| weavon_core::is_safe_media_segment(seg))
+    {
+        let relative = if relative_segments.is_empty() {
+            temp_name
+        } else {
+            cat3(&relative_segments.join("/"), "/", &temp_name)
+        };
+        return Ok((".".to_owned(), relative));
+    }
+    if missing_all_utf8
+        && !missing_tail.is_empty()
+        && missing_tail
+            .iter()
+            .all(|seg| weavon_core::is_safe_media_segment(seg))
+        && let Some(base) = deepest_existing.as_deref().and_then(Path::to_str)
+    {
+        return Ok((
+            base.to_owned(),
+            cat3(&missing_tail.join("/"), "/", &temp_name),
+        ));
+    }
+    if let Some(leaf) = folder.file_name().and_then(|name| name.to_str())
+        && weavon_core::is_safe_media_segment(leaf)
+    {
+        let root = folder
+            .parent()
+            .and_then(|p| p.to_str())
+            .filter(|p| !p.is_empty())
+            .unwrap_or(".");
+        return Ok((root.to_owned(), cat3(leaf, "/", &temp_name)));
+    }
+    Ok((dir.to_owned(), temp_name))
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(host: &mut dyn Host, prefix: &str, name: Option<&str>) -> bool {
+    let Some(name @ ("tmp" | "var" | "etc")) = name else {
+        return false;
+    };
+    let expected = cat2("/private/", name);
+    host.canonical_path(prefix)
+        .is_ok_and(|canonical| canonical.as_str() == expected)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_host: &mut dyn Host, _prefix: &str, _name: Option<&str>) -> bool {
+    false
 }
 
 /// Returns `true` when a URL starts with a scheme, for example `https:` or
@@ -591,5 +708,35 @@ mod tests {
         assert_eq!(crossref_target("Fig:a"), Some(("fig", "fig:a".into())));
         assert_eq!(crossref_target("smith2020"), None);
         assert_eq!(crossref_target("foo:bar"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confined_replace_file_rejects_multi_level_symlink_ancestors() {
+        let base =
+            std::env::temp_dir().join(format!("weavon-util-confined-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let work = base.join("work");
+        let victim = base.join("victim/sub");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&victim).unwrap();
+        std::os::unix::fs::symlink(base.join("victim"), work.join("cache_link")).unwrap();
+
+        let target = work.join("cache_link/sub/a.svg");
+        let mut host = weavon_core::NativeHost;
+        let error = replace_file(&mut host, target.to_str().unwrap(), b"<svg/>", true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert!(!victim.join("a.svg").exists());
+
+        let nested = work.join("cache_link/sub/deep/b.svg");
+        let error = replace_file(&mut host, nested.to_str().unwrap(), b"<svg/>", true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert!(!victim.join("deep/b.svg").exists());
+
+        let plain = work.join("real/sub/ok.svg");
+        replace_file(&mut host, plain.to_str().unwrap(), b"<svg/>", true).unwrap();
+        assert_eq!(std::fs::read(&plain).unwrap(), b"<svg/>");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1,6 +1,7 @@
 //! The scene of a source document and its key mirror.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher as _, Hash};
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -9,10 +10,14 @@ use weavon_ast::Text;
 use crate::NonEmpty;
 use crate::ids::{
     BlockKey, CommentId, DrawingId, FontId, ListDefId, ListId, NodeIx, NoteId, ParaFormatId,
-    ParaId, RevisionId, RunFormatId, SectionId, StoryId, StyleId, TableId,
+    ParaId, RevisionId, RunFormatId, SectionId, SheetStyleId, SlideLayoutId, SlideMasterId,
+    StoryId, StyleId, TableId, ThemeId,
 };
-use crate::page::{DocDefaults, DocSettings, Section};
+use crate::page::{DocDefaults, DocSettings, Section, SectionKind};
 use crate::para::{FontFace, ParaFormat, Paragraph, RunFormat};
+use crate::shape::Fill;
+use crate::sheet::{SheetSection, SheetStyle};
+use crate::slide::{Background, SlideBase, SlideLayout, SlideMaster, SlideSection, Theme};
 use crate::style::{Comment, ListDef, ListInstance, NamedStyle, Note, Revision, Role};
 use crate::table::{Drawing, Table};
 use crate::tokens::{LeafTokens, RunToken};
@@ -76,6 +81,8 @@ pub enum StoryKind {
         /// The note that holds the content.
         note: NoteId,
     },
+    /// The speaker notes of a slide.
+    SlideNotes,
     /// The content of a comment.
     Comment {
         /// The comment that holds the content.
@@ -107,9 +114,11 @@ pub struct ParaPlace {
     pub story: StoryId,
     /// The index in the items of the story.
     pub index: u32,
-    /// The section: the section of the body item that holds the paragraph,
-    /// directly or through a table, a text box anchor or a cell. `None` for
-    /// a header, a footer, a note and a comment.
+    /// The section of the body item that holds the paragraph, directly or
+    /// through a table, a text box anchor or a cell. For a text box of a slide
+    /// or a sheet, the section that lists it. `None` for a header, a footer, a
+    /// note, a comment, speaker notes, and a text box of a slide master or a
+    /// slide layout.
     pub section: Option<SectionId>,
 }
 
@@ -133,6 +142,11 @@ pub enum Attach {
     Drawing {
         /// The source drawing of the node.
         drawing: DrawingId,
+    },
+    /// The cells of a sheet, for a `Table` node.
+    Sheet {
+        /// The section of the sheet.
+        section: SectionId,
     },
 }
 
@@ -228,6 +242,11 @@ pub struct SceneDoc {
     pub(crate) drawing_story: Vec<Option<StoryId>>,
     pub(crate) drawing_anchor: Vec<Option<ParaId>>,
     pub(crate) next_box: Vec<Option<DrawingId>>,
+    pub(crate) group_children: Vec<Vec<DrawingId>>,
+    pub(crate) themes: Vec<Theme>,
+    pub(crate) slide_masters: Vec<SlideMaster>,
+    pub(crate) slide_layouts: Vec<SlideLayout>,
+    pub(crate) sheet_styles: Vec<SheetStyle>,
     pub(crate) notes: Vec<Note>,
     pub(crate) note_stories: Vec<StoryId>,
     pub(crate) comments: Vec<Comment>,
@@ -235,19 +254,64 @@ pub struct SceneDoc {
     pub(crate) comment_stories: Vec<StoryId>,
     pub(crate) revisions: Vec<Revision>,
     pub(crate) styles: Vec<NamedStyle>,
-    pub(crate) style_ids: HashMap<Text, StyleId>,
-    pub(crate) style_names: HashMap<Text, StyleId>,
-    pub(crate) role_styles: HashMap<Role, StyleId>,
+    pub(crate) style_ids: Interner,
+    pub(crate) style_names: Interner,
+    pub(crate) role_styles: Vec<(Role, StyleId)>,
     pub(crate) lists: Vec<ListInstance>,
     pub(crate) list_defs: Vec<ListDef>,
     pub(crate) fonts: Vec<FontFace>,
     pub(crate) run_formats: Vec<RunFormat>,
     pub(crate) para_formats: Vec<ParaFormat>,
     pub(crate) mirror: Vec<SourceNode>,
-    pub(crate) leaves: HashMap<NodeIx, LeafSource>,
-    pub(crate) cells: HashMap<(NodeIx, PandocCell), u32>,
-    pub(crate) meta_roots: HashMap<Text, NodeIx>,
-    pub(crate) table_rows: HashMap<NodeIx, Vec<u32>>,
+    /// In node order.
+    pub(crate) leaves: Vec<(NodeIx, LeafSource)>,
+    /// In the order of [`cell_key`]. The last entry of a cell is its source.
+    pub(crate) cells: Vec<(NodeIx, PandocCell, u32)>,
+    /// In key order.
+    pub(crate) meta_roots: Vec<(Text, NodeIx)>,
+    /// In node order.
+    pub(crate) table_rows: Vec<(NodeIx, Vec<u32>)>,
+}
+
+/// Finds the index of an equal item of a list. The map has the hash of an
+/// item, or the next free number after it, so no item has a second copy.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Interner(HashMap<u64, u32>);
+
+impl Interner {
+    pub(crate) fn of_one(item: &impl Hash) -> Self {
+        let mut map = HashMap::new();
+        map.insert(map.hasher().hash_one(item), 0);
+        Self(map)
+    }
+
+    /// The index of the item that `same` accepts, or the slot for a new one.
+    pub(crate) fn find(&self, item: &impl Hash, same: &dyn Fn(usize) -> bool) -> Result<u32, u64> {
+        self.probe(self.0.hasher().hash_one(item), same)
+    }
+
+    fn probe(&self, mut slot: u64, same: &dyn Fn(usize) -> bool) -> Result<u32, u64> {
+        while let Some(&ix) = self.0.get(&slot) {
+            if same(ix as usize) {
+                return Ok(ix);
+            }
+            slot = slot.wrapping_add(1);
+        }
+        Err(slot)
+    }
+
+    pub(crate) fn insert(&mut self, slot: u64, ix: u32) {
+        self.0.insert(slot, ix);
+    }
+}
+
+pub(crate) fn cell_key(node: NodeIx, cell: PandocCell) -> (NodeIx, u32, u32) {
+    (node, cell.row, cell.col)
+}
+
+fn of_node<T>(list: &[(NodeIx, T)], node: NodeIx) -> Option<&T> {
+    let at = list.binary_search_by_key(&node, |entry| entry.0).ok()?;
+    list.get(at).map(|entry| &entry.1)
 }
 
 impl SceneDoc {
@@ -334,15 +398,21 @@ impl SceneDoc {
         self.cell_stories[table.index()].get(cell as usize).copied()
     }
 
-    /// The Word cell of a Pandoc cell of a table node.
+    /// The source cell of a Pandoc cell of a table node, as an index in
+    /// [`Table::cells`] or in [`SheetGrid::cells`](crate::SheetGrid::cells).
     pub fn cell_source(&self, table: NodeIx, cell: PandocCell) -> Option<u32> {
-        self.cells.get(&(table, cell)).copied()
+        let key = cell_key(table, cell);
+        let after = self
+            .cells
+            .partition_point(|&(node, cell, _)| cell_key(node, cell) <= key);
+        let &(node, at, source) = self.cells.get(after.checked_sub(1)?)?;
+        (cell_key(node, at) == key).then_some(source)
     }
 
     /// The number of cells of each row of the table at `table`, in the order
     /// of [`Slot::Cell`]. Empty for a node that is not a table.
     pub fn table_rows(&self, table: NodeIx) -> &[u32] {
-        self.table_rows.get(&table).map_or(&[], Vec::as_slice)
+        of_node(&self.table_rows, table).map_or(&[], Vec::as_slice)
     }
 
     /// The drawing of `id`.
@@ -373,6 +443,105 @@ impl SceneDoc {
     /// The next box of a text box chain.
     pub fn next_text_box(&self, id: DrawingId) -> Option<DrawingId> {
         self.next_box.copy_at(id.index())
+    }
+
+    /// The drawings of a group, from the bottom to the top.
+    pub fn group_children(&self, id: DrawingId) -> &[DrawingId] {
+        self.group_children.at(id.index())
+    }
+
+    /// The sheet of a section. `None` when the section is not a sheet.
+    pub fn sheet(&self, id: SectionId) -> Option<&SheetSection> {
+        match &self.section(id).kind {
+            SectionKind::Sheet { sheet } => Some(sheet),
+            _ => None,
+        }
+    }
+
+    /// A cell style of a workbook.
+    pub fn sheet_style(&self, id: SheetStyleId) -> &SheetStyle {
+        self.sheet_styles.at(id.index())
+    }
+
+    /// The slide of a section. `None` when the section is not a slide.
+    pub fn slide(&self, id: SectionId) -> Option<&SlideSection> {
+        match &self.section(id).kind {
+            SectionKind::Slide { slide } => Some(slide),
+            _ => None,
+        }
+    }
+
+    /// A theme.
+    pub fn theme(&self, id: ThemeId) -> &Theme {
+        self.themes.at(id.index())
+    }
+
+    /// A slide master.
+    pub fn slide_master(&self, id: SlideMasterId) -> &SlideMaster {
+        self.slide_masters.at(id.index())
+    }
+
+    /// A slide layout.
+    pub fn slide_layout(&self, id: SlideLayoutId) -> &SlideLayout {
+        self.slide_layouts.at(id.index())
+    }
+
+    fn slide_bases(&self, base: SlideBase) -> (Option<&SlideLayout>, Option<&SlideMaster>) {
+        match base {
+            SlideBase::None => (None, None),
+            SlideBase::Master { master } => (None, Some(self.slide_master(master))),
+            SlideBase::Layout { layout } => {
+                let layout = self.slide_layout(layout);
+                (Some(layout), Some(self.slide_master(layout.master)))
+            }
+        }
+    }
+
+    /// The theme of a slide.
+    pub fn slide_theme(&self, slide: &SlideSection) -> Option<&Theme> {
+        let (_, master) = self.slide_bases(slide.base);
+        master?.theme.map(|id| self.theme(id))
+    }
+
+    /// The background of a slide, or the one that it inherits from its layout
+    /// or its master.
+    pub fn slide_background<'a>(&'a self, slide: &'a SlideSection) -> Option<&'a Fill> {
+        let (layout, master) = self.slide_bases(slide.base);
+        let chain = [
+            Some(&slide.background),
+            layout.map(|layout| &layout.background),
+            master.map(|master| &master.background),
+        ];
+        let own = chain
+            .into_iter()
+            .flatten()
+            .find(|background| **background != Background::Inherit)?;
+        match own {
+            Background::Fill { fill } => Some(fill),
+            _ => None,
+        }
+    }
+
+    /// Each shape that a slide shows, from the bottom to the top. The shapes of
+    /// its master are first, then the shapes of its layout and of the slide.
+    pub fn slide_shapes<'a>(
+        &'a self,
+        slide: &'a SlideSection,
+    ) -> impl Iterator<Item = DrawingId> + 'a {
+        let (layout, master) = match slide.hide_base_shapes {
+            true => (None, None),
+            false => self.slide_bases(slide.base),
+        };
+        let master = master.filter(|_| !layout.is_some_and(|layout| layout.hide_master_shapes));
+        [
+            master.map(|master| &master.shapes),
+            layout.map(|layout| &layout.shapes),
+            Some(&slide.shapes),
+        ]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .copied()
     }
 
     /// The note of `id`.
@@ -413,10 +582,11 @@ impl SceneDoc {
     /// The style with a display name or a style id, for a `custom-style`
     /// value.
     pub fn style_named(&self, name: &str) -> Option<StyleId> {
-        self.style_names
-            .get(name)
-            .or_else(|| self.style_ids.get(name))
-            .copied()
+        let names = |ix: usize| self.styles.at(ix).name == name;
+        let ids = |ix: usize| self.styles.at(ix).id == name;
+        let found = self.style_names.find(&name, &names);
+        let ix = found.or_else(|_| self.style_ids.find(&name, &ids)).ok()?;
+        Some(StyleId { tag: self.tag, ix })
     }
 
     /// The style of the source document for a role. `None` when the source
@@ -427,7 +597,8 @@ impl SceneDoc {
 
     /// The id of the style for a role.
     pub fn style_id_for(&self, role: Role) -> Option<StyleId> {
-        self.role_styles.get(&role).copied()
+        let found = self.role_styles.iter().find(|entry| entry.0 == role);
+        found.map(|entry| entry.1)
     }
 
     /// A list instance.
@@ -473,12 +644,14 @@ impl SceneDoc {
 
     /// The tokens and the source map of a leaf with a paragraph source.
     pub fn leaf(&self, ix: NodeIx) -> Option<&LeafSource> {
-        self.leaves.get(&ix)
+        of_node(&self.leaves, ix)
     }
 
     /// The mirror node of a root meta value.
     pub fn meta_root(&self, key: &str) -> Option<NodeIx> {
-        self.meta_roots.get(key).copied()
+        let roots = &self.meta_roots;
+        let at = roots.binary_search_by(|entry| entry.0.as_str().cmp(key));
+        roots.get(at.ok()?).map(|entry| entry.1)
     }
 
     /// The paragraphs of an attach, in order.
@@ -503,3 +676,9 @@ impl SceneDoc {
         }
     }
 }
+
+/// Nothing reads this static. It compiles the code that drops a shared scene
+/// in this crate. With `share-generics`, each other crate calls this copy and
+/// compiles none of its own.
+#[used]
+static DROP_SHARED: fn(std::sync::Arc<SceneDoc>) = drop;

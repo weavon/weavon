@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "display-alone#e2e:commonmark": {
       "key": "d20c6ac953ecbe2b",
@@ -70,71 +70,71 @@
     "display-alone#read": {
       "key": "05fac5c4eace8a83",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"\\\\int f\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"\\\\int f\"]}]}]}\n",
       "stderr": ""
     },
     "display-alone#write:commonmark": {
-      "key": "ffa525ef456fee94",
+      "key": "4777a9ae7819cdb4",
       "exit": 0,
       "stdout": "∫*f*\n",
       "stderr": ""
     },
     "display-alone#write:commonmark_x": {
-      "key": "948869e2c0cd2b57",
+      "key": "0c5e851ceaceb7ff",
       "exit": 0,
       "stdout": "$$\\int f$$\n",
       "stderr": ""
     },
     "display-alone#write:gfm": {
-      "key": "edf04472293d2507",
+      "key": "ed92a75ad7baec6f",
       "exit": 0,
       "stdout": "``` math\n\\int f\n```\n",
       "stderr": ""
     },
     "display-alone#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "685b59e05a73a132",
+      "key": "0bb4ce64bec1407a",
       "exit": 0,
       "stdout": "∫*f*\n",
       "stderr": ""
     },
     "display-alone#write:gfm-tex_math_gfm": {
-      "key": "0b3c569172fe1026",
+      "key": "7b25942b5306a62e",
       "exit": 0,
       "stdout": "$$\\int f$$\n",
       "stderr": ""
     },
     "display-alone#write:markdown": {
-      "key": "ef0ea2363c556f71",
+      "key": "41fe7a3ebdec0ae1",
       "exit": 0,
       "stdout": "$$\\int f$$\n",
       "stderr": ""
     },
     "display-alone#write:markdown-tex_math_dollars": {
-      "key": "183b9386f3243ce9",
+      "key": "bfaf4ff5edfe34a9",
       "exit": 0,
       "stdout": "∫*f*\n",
       "stderr": ""
     },
     "display-alone#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "cefe904f3c6089ab",
+      "key": "89e3891cb71535d3",
       "exit": 0,
       "stdout": "\\\\[\\int f\\\\]\n",
       "stderr": ""
     },
     "display-alone#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "50e00bfe350807c8",
+      "key": "1b46b602608e5228",
       "exit": 0,
       "stdout": "\\[\\int f\\]\n",
       "stderr": ""
     },
     "display-alone#write:markdown_strict": {
-      "key": "6d27d1783513be06",
+      "key": "4603ee7e63390f8e",
       "exit": 0,
       "stdout": "∫*f*\n",
       "stderr": ""
     },
     "display-alone#write:plain": {
-      "key": "f625958bc9e1f931",
+      "key": "2e5d7653fe30e9a1",
       "exit": 0,
       "stdout": "∫f\n",
       "stderr": ""
@@ -143,7 +143,7 @@
       "key": "f79f33ecc4360caf",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#e2e:commonmark_x": {
       "key": "f21f98c28d98d75a",
@@ -161,7 +161,7 @@
       "key": "06e4e0f5e1eacffd",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#e2e:gfm-tex_math_gfm": {
       "key": "b9d904fba7200c79",
@@ -179,7 +179,7 @@
       "key": "52bd5bc01fd2b45c",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#e2e:markdown-tex_math_dollars+tex_math_double_backslash": {
       "key": "52d3a59f1c4631d6",
@@ -197,85 +197,85 @@
       "key": "20068290d4002c99",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#e2e:plain": {
       "key": "a419527eb5ca0b24",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#read": {
       "key": "68f559793a228927",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"a $ b\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"a $ b\"]}]}]}\n",
       "stderr": ""
     },
     "display-dollar#write:commonmark": {
-      "key": "fd30a033cf0cfd7c",
+      "key": "1187cbc1b7b04354",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#write:commonmark_x": {
-      "key": "f5da7fc641fa48d3",
+      "key": "5552f9d3d9038ab3",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
       "stderr": ""
     },
     "display-dollar#write:gfm": {
-      "key": "12c4e3882b4e8ae3",
+      "key": "296f7b3902f90043",
       "exit": 0,
       "stdout": "``` math\na $ b\n```\n",
       "stderr": ""
     },
     "display-dollar#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "2054436f5c251072",
+      "key": "d2bba0c4ec4d2cc2",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#write:gfm-tex_math_gfm": {
-      "key": "06f44977175981e6",
+      "key": "82c33ebbfb9f68f6",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
       "stderr": ""
     },
     "display-dollar#write:markdown": {
-      "key": "f2607b79bf80b94d",
+      "key": "1bb1abecfe9b1585",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
       "stderr": ""
     },
     "display-dollar#write:markdown-tex_math_dollars": {
-      "key": "de95d388b3eb01e5",
+      "key": "512d877811301ead",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "5e9772596a57bed7",
+      "key": "7fad8f5797a50357",
       "exit": 0,
       "stdout": "\\\\[a $ b\\\\]\n",
       "stderr": ""
     },
     "display-dollar#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "a954286ce6ff8a10",
+      "key": "9f77b5412ad1e4a8",
       "exit": 0,
       "stdout": "\\[a $ b\\]\n",
       "stderr": ""
     },
     "display-dollar#write:markdown_strict": {
-      "key": "10eb1c7a7b130bc6",
+      "key": "61b6b260f57da2d6",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-dollar#write:plain": {
-      "key": "abad7d0c1039620d",
+      "key": "549043637fe80645",
       "exit": 0,
       "stdout": "$$a $ b$$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "display-in-para#e2e:commonmark": {
       "key": "9c16ca428d6124bd",
@@ -346,71 +346,71 @@
     "display-in-para#read": {
       "key": "c8b0527a0088b015",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x^2\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"x^2\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "display-in-para#write:commonmark": {
-      "key": "0c35f5aac5f0c032",
+      "key": "58b42024377a8912",
       "exit": 0,
       "stdout": "a\n*x*<sup>2</sup>\nb\n",
       "stderr": ""
     },
     "display-in-para#write:commonmark_x": {
-      "key": "9adedae49a8afd09",
+      "key": "a02f4a3c95703d71",
       "exit": 0,
       "stdout": "a $$x^2$$ b\n",
       "stderr": ""
     },
     "display-in-para#write:gfm": {
-      "key": "e9ef6357ea58dbf9",
+      "key": "198891abca82e5e1",
       "exit": 0,
       "stdout": "a\n``` math\nx^2\n```\nb\n",
       "stderr": ""
     },
     "display-in-para#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "2144c74609199fec",
+      "key": "2fd3378b2918dd94",
       "exit": 0,
       "stdout": "a\n*x*<sup>2</sup>\nb\n",
       "stderr": ""
     },
     "display-in-para#write:gfm-tex_math_gfm": {
-      "key": "e8f3e45c0997f100",
+      "key": "f8869268ff75fc08",
       "exit": 0,
       "stdout": "a $$x^2$$ b\n",
       "stderr": ""
     },
     "display-in-para#write:markdown": {
-      "key": "df1804405968e007",
+      "key": "07163c2eafe40637",
       "exit": 0,
       "stdout": "a $$x^2$$ b\n",
       "stderr": ""
     },
     "display-in-para#write:markdown-tex_math_dollars": {
-      "key": "7c7a3501f7f5b07f",
+      "key": "0c5e1cda8108993f",
       "exit": 0,
       "stdout": "a\n*x*^2^\nb\n",
       "stderr": ""
     },
     "display-in-para#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "7917abeb3e8e06cd",
+      "key": "f9326943e5f7f9b5",
       "exit": 0,
       "stdout": "a \\\\[x^2\\\\] b\n",
       "stderr": ""
     },
     "display-in-para#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "c6d53599ca7990f6",
+      "key": "afb3aeac07eef516",
       "exit": 0,
       "stdout": "a \\[x^2\\] b\n",
       "stderr": ""
     },
     "display-in-para#write:markdown_strict": {
-      "key": "2780738f64d30820",
+      "key": "76222bc9803dd428",
       "exit": 0,
       "stdout": "a\n*x*<sup>2</sup>\nb\n",
       "stderr": ""
     },
     "display-in-para#write:plain": {
-      "key": "5052cbbfc47a6647",
+      "key": "f72dce52b0d4b177",
       "exit": 0,
       "stdout": "a\nx²\nb\n",
       "stderr": ""
@@ -484,71 +484,71 @@
     "display-multiline#read": {
       "key": "f4c22d2f919c71de",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"a\\\\\\\\\\nb\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"a\\\\\\\\\\nb\"]}]}]}\n",
       "stderr": ""
     },
     "display-multiline#write:commonmark": {
-      "key": "80d9931cd816f577",
+      "key": "484ff227b2dd44ef",
       "exit": 0,
       "stdout": "$$a\\\\\\\\\nb$$\n",
       "stderr": "[WARNING] Could not convert TeX math a\\\\\n  b, rendering as TeX:\n  b\n  ^\n  unexpected control sequence \\\\\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "display-multiline#write:commonmark_x": {
-      "key": "84517f5fc5ac5fe6",
+      "key": "48b7e92db7298356",
       "exit": 0,
       "stdout": "$$a\\\\\nb$$\n",
       "stderr": ""
     },
     "display-multiline#write:gfm": {
-      "key": "68153abae1cc91b6",
+      "key": "2622e1bdcc62be26",
       "exit": 0,
       "stdout": "``` math\na\\\\\nb\n```\n",
       "stderr": ""
     },
     "display-multiline#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "0d7e804725422b45",
+      "key": "ba2ca24ad87f1d15",
       "exit": 0,
       "stdout": "$$a\\\\\\\\\nb$$\n",
       "stderr": "[WARNING] Could not convert TeX math a\\\\\n  b, rendering as TeX:\n  b\n  ^\n  unexpected control sequence \\\\\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "display-multiline#write:gfm-tex_math_gfm": {
-      "key": "495a2d03bd8ef5e1",
+      "key": "a650fdcdaa2feb71",
       "exit": 0,
       "stdout": "$$a\\\\\nb$$\n",
       "stderr": ""
     },
     "display-multiline#write:markdown": {
-      "key": "f6198b25e4c6d450",
+      "key": "73fda05730a3d988",
       "exit": 0,
       "stdout": "$$a\\\\\nb$$\n",
       "stderr": ""
     },
     "display-multiline#write:markdown-tex_math_dollars": {
-      "key": "eba05f9c32601a78",
+      "key": "fbbf4c0113e846f0",
       "exit": 0,
       "stdout": "$$a\\\\\\\\\nb$$\n",
       "stderr": "[WARNING] Could not convert TeX math a\\\\\n  b, rendering as TeX:\n  b\n  ^\n  unexpected control sequence \\\\\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "display-multiline#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "bd5c246c42ef3542",
+      "key": "5f1af4274a083c42",
       "exit": 0,
       "stdout": "\\\\[a\\\\\nb\\\\]\n",
       "stderr": ""
     },
     "display-multiline#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "0674b6b584292023",
+      "key": "6ea30f3467eb21fb",
       "exit": 0,
       "stdout": "\\[a\\\\\nb\\]\n",
       "stderr": ""
     },
     "display-multiline#write:markdown_strict": {
-      "key": "6e3bffff2cf21481",
+      "key": "fc008d9081ec5591",
       "exit": 0,
       "stdout": "$$a\\\\\\\\\nb$$\n",
       "stderr": "[WARNING] Could not convert TeX math a\\\\\n  b, rendering as TeX:\n  b\n  ^\n  unexpected control sequence \\\\\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "display-multiline#write:plain": {
-      "key": "6c7f365e7ab72090",
+      "key": "fd6bf305d0433ec8",
       "exit": 0,
       "stdout": "$$a\\\\\nb$$\n",
       "stderr": "[WARNING] Could not convert TeX math a\\\\\n  b, rendering as TeX:\n  b\n  ^\n  unexpected control sequence \\\\\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
@@ -569,55 +569,55 @@
       "key": "218e93fd1054eff6",
       "exit": 0,
       "stdout": "a\n$$\n\\\\nosuch{y} $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-display-bad-newline#e2e:markdown_strict": {
       "key": "482d20e274af1275",
       "exit": 0,
       "stdout": "a\n$$\n\\nosuch{y} $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-display-bad-newline#e2e:plain": {
       "key": "a9c1495ed0892ede",
       "exit": 0,
       "stdout": "a\n$$\n\\nosuch{y} $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-display-bad-newline#read": {
       "key": "89895ace7ffc2d3f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"\\n\\\\nosuch{y} \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"\\n\\\\nosuch{y} \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-display-bad-newline#write:gfm": {
-      "key": "804e80f4f8b1f0a5",
+      "key": "495769ff20306d0d",
       "exit": 0,
       "stdout": "a\n``` math\n\\nosuch{y} \n```\nb\n",
       "stderr": ""
     },
     "edge-space-display-bad-newline#write:markdown": {
-      "key": "24886a9911253d67",
+      "key": "683daea78a69f367",
       "exit": 0,
       "stdout": "a $$\n\\nosuch{y} $$ b\n",
       "stderr": ""
     },
     "edge-space-display-bad-newline#write:markdown-tex_math_dollars": {
-      "key": "5f1f34871329de9f",
+      "key": "fd593249baa57b1f",
       "exit": 0,
       "stdout": "a\n$$\n\\\\nosuch{y} $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-display-bad-newline#write:markdown_strict": {
-      "key": "1a9a8835d8e9b17e",
+      "key": "7b56e19f3e45e0d6",
       "exit": 0,
       "stdout": "a\n$$\n\\nosuch{y} $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-display-bad-newline#write:plain": {
-      "key": "3a60889d2486ed27",
+      "key": "73f81cb1b66b6727",
       "exit": 0,
       "stdout": "a\n$$\n\\nosuch{y} $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \n  \\nosuch{y} , rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-display-bad-spaces#e2e:gfm": {
       "key": "3fcdc9f311b2d1a9",
@@ -635,55 +635,55 @@
       "key": "f6cb368b71a3e1b7",
       "exit": 0,
       "stdout": "a\n$$ \\\\sqrt{ $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n   \\sqrt{ \n         ^\n  unexpected eof\n  expecting space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\", white space or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-display-bad-spaces#e2e:markdown_strict": {
       "key": "992ffe370f947382",
       "exit": 0,
       "stdout": "a\n$$ \\sqrt{ $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n   \\sqrt{ \n         ^\n  unexpected eof\n  expecting space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\", white space or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-display-bad-spaces#e2e:plain": {
       "key": "3d1c635e4da7ff7f",
       "exit": 0,
       "stdout": "a\n$$ \\sqrt{ $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n   \\sqrt{ \n         ^\n  unexpected eof\n  expecting space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\", white space or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-display-bad-spaces#read": {
       "key": "5ead2d55fd6848e4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\" \\\\sqrt{ \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\" \\\\sqrt{ \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-display-bad-spaces#write:gfm": {
-      "key": "4025ab5fc38d7516",
+      "key": "c29287e5ba0203f6",
       "exit": 0,
       "stdout": "a\n``` math\n \\sqrt{ \n```\nb\n",
       "stderr": ""
     },
     "edge-space-display-bad-spaces#write:markdown": {
-      "key": "cc03b0cc275d1c9c",
+      "key": "0336c4815311a324",
       "exit": 0,
       "stdout": "a $$ \\sqrt{ $$ b\n",
       "stderr": ""
     },
     "edge-space-display-bad-spaces#write:markdown-tex_math_dollars": {
-      "key": "3cd926dcd9357db4",
+      "key": "61d9cb9f344decec",
       "exit": 0,
       "stdout": "a\n$$ \\\\sqrt{ $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n   \\sqrt{ \n         ^\n  unexpected eof\n  expecting space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\", white space or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-display-bad-spaces#write:markdown_strict": {
-      "key": "d76bd874bb2789eb",
+      "key": "e55bfd1b135addbb",
       "exit": 0,
       "stdout": "a\n$$ \\sqrt{ $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n   \\sqrt{ \n         ^\n  unexpected eof\n  expecting space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\", white space or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-display-bad-spaces#write:plain": {
-      "key": "af77d6e3505ddedc",
+      "key": "aa8eaa355ddfc8e4",
       "exit": 0,
       "stdout": "a\n$$ \\sqrt{ $$\nb\n",
-      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n   \\sqrt{ \n         ^\n  unexpected eof\n  expecting space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\", white space or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math  \\sqrt{ , rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-display-newline#e2e:gfm": {
       "key": "89d92c54d255d4e4",
@@ -718,35 +718,35 @@
     "edge-space-display-newline#read": {
       "key": "9139d62576b3ca1d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"  c+d\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"  c+d\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-display-newline#write:gfm": {
-      "key": "64b4228f3249d879",
+      "key": "aac1b373f6f29989",
       "exit": 0,
       "stdout": "a\n``` math\n  c+d\n```\nb\n",
       "stderr": ""
     },
     "edge-space-display-newline#write:markdown": {
-      "key": "c95b02fc6c7ce0d3",
+      "key": "8f30fed6b204856b",
       "exit": 0,
       "stdout": "a $$  c+d\n$$ b\n",
       "stderr": ""
     },
     "edge-space-display-newline#write:markdown-tex_math_dollars": {
-      "key": "a643309f6233527b",
+      "key": "0da933d12ab30d93",
       "exit": 0,
       "stdout": "a\n*c* + *d*\nb\n",
       "stderr": ""
     },
     "edge-space-display-newline#write:markdown_strict": {
-      "key": "e0440caadc3bad98",
+      "key": "f59f5ff5caf837a8",
       "exit": 0,
       "stdout": "a\n*c* + *d*\nb\n",
       "stderr": ""
     },
     "edge-space-display-newline#write:plain": {
-      "key": "3e96b5cc5ca43513",
+      "key": "0619df1d44513cab",
       "exit": 0,
       "stdout": "a\nc + d\nb\n",
       "stderr": ""
@@ -784,35 +784,35 @@
     "edge-space-display-spaces#read": {
       "key": "123fa02759c5f838",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\" y^2 \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\" y^2 \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-display-spaces#write:gfm": {
-      "key": "efb8fcda623c9daa",
+      "key": "242c64a89d1c5cd2",
       "exit": 0,
       "stdout": "a\n``` math\n y^2 \n```\nb\n",
       "stderr": ""
     },
     "edge-space-display-spaces#write:markdown": {
-      "key": "7537837dd3f5caec",
+      "key": "480604209df4b65c",
       "exit": 0,
       "stdout": "a $$ y^2 $$ b\n",
       "stderr": ""
     },
     "edge-space-display-spaces#write:markdown-tex_math_dollars": {
-      "key": "2dc20c7c2541eda4",
+      "key": "b891ab181a1ac2d4",
       "exit": 0,
       "stdout": "a\n*y*^2^\nb\n",
       "stderr": ""
     },
     "edge-space-display-spaces#write:markdown_strict": {
-      "key": "8023626b9280d117",
+      "key": "f2b6bfd229a07c6f",
       "exit": 0,
       "stdout": "a\n*y*<sup>2</sup>\nb\n",
       "stderr": ""
     },
     "edge-space-display-spaces#write:plain": {
-      "key": "8753f03ca4d80b2c",
+      "key": "55e639f69392959c",
       "exit": 0,
       "stdout": "a\ny²\nb\n",
       "stderr": ""
@@ -850,35 +850,35 @@
     "edge-space-display-two-newlines#read": {
       "key": "a529e2b27c26c253",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"\\n\\nc+d\\n\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"DisplayMath\"},\"\\n\\nc+d\\n\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-display-two-newlines#write:gfm": {
-      "key": "a5250798c4565aa7",
+      "key": "49ceade74f15f85f",
       "exit": 0,
       "stdout": "a\n``` math\nc+d\n```\nb\n",
       "stderr": ""
     },
     "edge-space-display-two-newlines#write:markdown": {
-      "key": "ed2567f12c86d805",
+      "key": "9cf8fe7d7def2275",
       "exit": 0,
       "stdout": "a $$\n\nc+d\n\n$$ b\n",
       "stderr": ""
     },
     "edge-space-display-two-newlines#write:markdown-tex_math_dollars": {
-      "key": "ae597170ec59e3fd",
+      "key": "3d4fa66e321f2ddd",
       "exit": 0,
       "stdout": "a\n*c* + *d*\nb\n",
       "stderr": ""
     },
     "edge-space-display-two-newlines#write:markdown_strict": {
-      "key": "e76e47a636beeb12",
+      "key": "17bffc943b5b1a2a",
       "exit": 0,
       "stdout": "a\n*c* + *d*\nb\n",
       "stderr": ""
     },
     "edge-space-display-two-newlines#write:plain": {
-      "key": "0d7f464a246d49c5",
+      "key": "996341b821b64cb5",
       "exit": 0,
       "stdout": "a\nc + d\nb\n",
       "stderr": ""
@@ -916,35 +916,35 @@
     "edge-space-inline-bad-newline#read": {
       "key": "1456675df3cf4745",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\n\\\\nosuch{y} \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\n\\\\nosuch{y} \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-inline-bad-newline#write:gfm": {
-      "key": "0dad2537b2632ef9",
+      "key": "9ecbcdb503e73501",
       "exit": 0,
       "stdout": "a $`\\nosuch{y}`$ b\n",
       "stderr": ""
     },
     "edge-space-inline-bad-newline#write:markdown": {
-      "key": "fe47e77e80a2b437",
+      "key": "62de1f587927b927",
       "exit": 0,
       "stdout": "a $\\nosuch{y}$ b\n",
       "stderr": ""
     },
     "edge-space-inline-bad-newline#write:markdown-tex_math_dollars": {
-      "key": "8369e2cbc85cb03f",
+      "key": "a4dda3d43dc0932f",
       "exit": 0,
       "stdout": "a $\\\\nosuch{y}$ b\n",
       "stderr": "[WARNING] Could not convert TeX math \\nosuch{y}, rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-inline-bad-newline#write:markdown_strict": {
-      "key": "921d36f523348ac4",
+      "key": "cde12739b5b1d5fc",
       "exit": 0,
       "stdout": "a $\\nosuch{y}$ b\n",
       "stderr": "[WARNING] Could not convert TeX math \\nosuch{y}, rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
     },
     "edge-space-inline-bad-newline#write:plain": {
-      "key": "0112fe4803eff7f7",
+      "key": "14b6c2dd3da282e7",
       "exit": 0,
       "stdout": "a $\\nosuch{y}$ b\n",
       "stderr": "[WARNING] Could not convert TeX math \\nosuch{y}, rendering as TeX:\n  \\nosuch{y}\n         ^\n  unexpected control sequence \\nosuch\n  expecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"\n"
@@ -965,55 +965,55 @@
       "key": "b8411df385adc6a7",
       "exit": 0,
       "stdout": "a $\\\\sqrt{$ b\n",
-      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-inline-bad-spaces#e2e:markdown_strict": {
       "key": "bbbd2330d7f6c6e0",
       "exit": 0,
       "stdout": "a $\\sqrt{$ b\n",
-      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-inline-bad-spaces#e2e:plain": {
       "key": "69c445665a9288cf",
       "exit": 0,
       "stdout": "a $\\sqrt{$ b\n",
-      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-inline-bad-spaces#read": {
       "key": "c46a5a5e4dabec46",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\" \\\\sqrt{ \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\" \\\\sqrt{ \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-inline-bad-spaces#write:gfm": {
-      "key": "f7cc6a45322d0852",
+      "key": "c7a5c1c76504ea8a",
       "exit": 0,
       "stdout": "a $`\\sqrt{`$ b\n",
       "stderr": ""
     },
     "edge-space-inline-bad-spaces#write:markdown": {
-      "key": "1739097c38a33300",
+      "key": "c0f9a96fd9894240",
       "exit": 0,
       "stdout": "a $\\sqrt{$ b\n",
       "stderr": ""
     },
     "edge-space-inline-bad-spaces#write:markdown-tex_math_dollars": {
-      "key": "16085fc5cb2330a8",
+      "key": "445e6d177e696938",
       "exit": 0,
       "stdout": "a $\\\\sqrt{$ b\n",
-      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-inline-bad-spaces#write:markdown_strict": {
-      "key": "424955334e376231",
+      "key": "562c31710c614e29",
       "exit": 0,
       "stdout": "a $\\sqrt{$ b\n",
-      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-inline-bad-spaces#write:plain": {
-      "key": "f87855f662430740",
+      "key": "f21c53704b103500",
       "exit": 0,
       "stdout": "a $\\sqrt{$ b\n",
-      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
+      "stderr": "[WARNING] Could not convert TeX math \\sqrt{, rendering as TeX:\n  \\sqrt{\n        ^\n  unexpected eof\n  expecting white space, \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace, \"\\\\allowbreak\", \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or \"}\"\n"
     },
     "edge-space-inline-newline#e2e:gfm": {
       "key": "ab52f887176614e0",
@@ -1048,35 +1048,35 @@
     "edge-space-inline-newline#read": {
       "key": "e6392b04a4a53977",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"  c+d\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"  c+d\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-inline-newline#write:gfm": {
-      "key": "ba67de4c5991216d",
+      "key": "2c2cb4e935855ba5",
       "exit": 0,
       "stdout": "a $`c+d`$ b\n",
       "stderr": ""
     },
     "edge-space-inline-newline#write:markdown": {
-      "key": "4c142fb36a03327f",
+      "key": "657c98dd4e21c2ff",
       "exit": 0,
       "stdout": "a $c+d$ b\n",
       "stderr": ""
     },
     "edge-space-inline-newline#write:markdown-tex_math_dollars": {
-      "key": "027e52d39495e417",
+      "key": "edada8cbb54ffe17",
       "exit": 0,
       "stdout": "a *c* + *d* b\n",
       "stderr": ""
     },
     "edge-space-inline-newline#write:markdown_strict": {
-      "key": "430786925fd73066",
+      "key": "f265191be76aeb2e",
       "exit": 0,
       "stdout": "a *c* + *d* b\n",
       "stderr": ""
     },
     "edge-space-inline-newline#write:plain": {
-      "key": "f84ba6756375a1bf",
+      "key": "c41a0e3ee371ce3f",
       "exit": 0,
       "stdout": "a c + d b\n",
       "stderr": ""
@@ -1114,35 +1114,35 @@
     "edge-space-inline-spaces#read": {
       "key": "c16409f3814f1c3e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\" y^2 \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\" y^2 \"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-inline-spaces#write:gfm": {
-      "key": "3af8a16d56a411fe",
+      "key": "c00bada05451da8e",
       "exit": 0,
       "stdout": "a $`y^2`$ b\n",
       "stderr": ""
     },
     "edge-space-inline-spaces#write:markdown": {
-      "key": "1302a6128286e518",
+      "key": "cd8255ceb1b23130",
       "exit": 0,
       "stdout": "a $y^2$ b\n",
       "stderr": ""
     },
     "edge-space-inline-spaces#write:markdown-tex_math_dollars": {
-      "key": "79c054f3c1db6fc0",
+      "key": "fda1ea439ca203b8",
       "exit": 0,
       "stdout": "a *y*^2^ b\n",
       "stderr": ""
     },
     "edge-space-inline-spaces#write:markdown_strict": {
-      "key": "50a1c0bba5885579",
+      "key": "629e73832abc80e9",
       "exit": 0,
       "stdout": "a *y*<sup>2</sup> b\n",
       "stderr": ""
     },
     "edge-space-inline-spaces#write:plain": {
-      "key": "9e554547eab88b58",
+      "key": "7df1d93e92ec8a70",
       "exit": 0,
       "stdout": "a y² b\n",
       "stderr": ""
@@ -1180,35 +1180,35 @@
     "edge-space-inline-two-newlines#read": {
       "key": "c835ab8b57192791",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\n\\nc+d\\n\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\n\\nc+d\\n\\n\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "edge-space-inline-two-newlines#write:gfm": {
-      "key": "ca4047b7f617b923",
+      "key": "a48a34a5e33d9223",
       "exit": 0,
       "stdout": "a $`c+d`$ b\n",
       "stderr": ""
     },
     "edge-space-inline-two-newlines#write:markdown": {
-      "key": "2e4d0b5426ed0fe9",
+      "key": "acce3d36faac0301",
       "exit": 0,
       "stdout": "a $c+d$ b\n",
       "stderr": ""
     },
     "edge-space-inline-two-newlines#write:markdown-tex_math_dollars": {
-      "key": "a656a10b4b454851",
+      "key": "197819e215052b59",
       "exit": 0,
       "stdout": "a *c* + *d* b\n",
       "stderr": ""
     },
     "edge-space-inline-two-newlines#write:markdown_strict": {
-      "key": "b0c4eb9c86fbfe94",
+      "key": "ac8ce42f03dc6b04",
       "exit": 0,
       "stdout": "a *c* + *d* b\n",
       "stderr": ""
     },
     "edge-space-inline-two-newlines#write:plain": {
-      "key": "01c73c16c94987a9",
+      "key": "75f38aa7ea602141",
       "exit": 0,
       "stdout": "a c + d b\n",
       "stderr": ""
@@ -1282,71 +1282,71 @@
     "inline#read": {
       "key": "abfc66e27417ba9b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "inline#write:commonmark": {
-      "key": "ce0b95f190d8c2bc",
+      "key": "98dd2bc0ef96cce4",
       "exit": 0,
       "stdout": "a *x*<sup>2</sup> b\n",
       "stderr": ""
     },
     "inline#write:commonmark_x": {
-      "key": "bc482e465321afa5",
+      "key": "29318b5a7ebdcf45",
       "exit": 0,
       "stdout": "a $x^2$ b\n",
       "stderr": ""
     },
     "inline#write:gfm": {
-      "key": "b53797951b547d95",
+      "key": "6f074dbafc509035",
       "exit": 0,
       "stdout": "a $`x^2`$ b\n",
       "stderr": ""
     },
     "inline#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "2226628aa9e02e2e",
+      "key": "f0f2e3d29b39c9ae",
       "exit": 0,
       "stdout": "a *x*<sup>2</sup> b\n",
       "stderr": ""
     },
     "inline#write:gfm-tex_math_gfm": {
-      "key": "bfe45b65cfc2bbba",
+      "key": "0056c1f2e422da8a",
       "exit": 0,
       "stdout": "a $x^2$ b\n",
       "stderr": ""
     },
     "inline#write:markdown": {
-      "key": "a024c8de936faa4b",
+      "key": "ef4d052ae0411673",
       "exit": 0,
       "stdout": "a $x^2$ b\n",
       "stderr": ""
     },
     "inline#write:markdown-tex_math_dollars": {
-      "key": "a459ada9879fd1d3",
+      "key": "d5c424147e70788b",
       "exit": 0,
       "stdout": "a *x*^2^ b\n",
       "stderr": ""
     },
     "inline#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "0de3617235a89c81",
+      "key": "15537f79551d29f1",
       "exit": 0,
       "stdout": "a \\\\(x^2\\\\) b\n",
       "stderr": ""
     },
     "inline#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "3d18d79dd73a2918",
+      "key": "e3daeae2e0e70dd0",
       "exit": 0,
       "stdout": "a \\(x^2\\) b\n",
       "stderr": ""
     },
     "inline#write:markdown_strict": {
-      "key": "3665ad9c0541bc5a",
+      "key": "cc6d6ffc46dfaaaa",
       "exit": 0,
       "stdout": "a *x*<sup>2</sup> b\n",
       "stderr": ""
     },
     "inline#write:plain": {
-      "key": "3069c84e756d858b",
+      "key": "a5eeedcaf6581cb3",
       "exit": 0,
       "stdout": "a x² b\n",
       "stderr": ""
@@ -1420,71 +1420,71 @@
     "inline-adjacent-digit#read": {
       "key": "247c68407ddc5207",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x\"]},{\"t\":\"Str\",\"c\":\"5\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x\"]},{\"t\":\"Str\",\"c\":\"5\"}]}]}\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:commonmark": {
-      "key": "a27ac39fb8a6c488",
+      "key": "77ef3a6c5fd4f758",
       "exit": 0,
       "stdout": "*x*<!-- -->5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:commonmark_x": {
-      "key": "fddaefd2258e4805",
+      "key": "874ad8e74a13e57d",
       "exit": 0,
       "stdout": "$x$`<!-- -->`{=html}5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:gfm": {
-      "key": "05d64dff18e6cc35",
+      "key": "c10c717c57a4b4ed",
       "exit": 0,
       "stdout": "$`x`$<!-- -->5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "ab0dde45844fd56a",
+      "key": "870bba270cdb4732",
       "exit": 0,
       "stdout": "*x*<!-- -->5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:gfm-tex_math_gfm": {
-      "key": "b385cace1c5719be",
+      "key": "34d895aa962aca36",
       "exit": 0,
       "stdout": "$x$<!-- -->5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:markdown": {
-      "key": "cbf0dab33500ff1b",
+      "key": "0bfb35150434ac7b",
       "exit": 0,
       "stdout": "$x$`<!-- -->`{=html}5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:markdown-tex_math_dollars": {
-      "key": "c34697789714e3d3",
+      "key": "20b9422a88306be3",
       "exit": 0,
       "stdout": "*x*`<!-- -->`{=html}5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "0b2cfb17c4019c19",
+      "key": "b1b23d0bbf9b6501",
       "exit": 0,
       "stdout": "\\\\(x\\\\)`<!-- -->`{=html}5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "27cefde74b461a3c",
+      "key": "050a6e509fca8d5c",
       "exit": 0,
       "stdout": "\\(x\\)`<!-- -->`{=html}5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:markdown_strict": {
-      "key": "303b8dbc8710239e",
+      "key": "058c667ed0e6b316",
       "exit": 0,
       "stdout": "*x*<!-- -->5\n",
       "stderr": ""
     },
     "inline-adjacent-digit#write:plain": {
-      "key": "71b3b6030ead695b",
+      "key": "742aca21c8c025bb",
       "exit": 0,
       "stdout": "x5\n",
       "stderr": ""
@@ -1558,71 +1558,71 @@
     "inline-backslash#read": {
       "key": "e954930c787a584a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\\\frac{a}{b}\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\\\frac{a}{b}\"]}]}]}\n",
       "stderr": ""
     },
     "inline-backslash#write:commonmark": {
-      "key": "53422037068874ab",
+      "key": "455b5931fb928013",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": "[WARNING] Could not convert TeX math \\frac{a}{b}, rendering as TeX\n"
     },
     "inline-backslash#write:commonmark_x": {
-      "key": "120f2469f2447134",
+      "key": "b6ee9e4d6ac44fa4",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": ""
     },
     "inline-backslash#write:gfm": {
-      "key": "b076c68ebb21a844",
+      "key": "47f167d8d345efb4",
       "exit": 0,
       "stdout": "$`\\frac{a}{b}`$\n",
       "stderr": ""
     },
     "inline-backslash#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "02f4daeebbf63d15",
+      "key": "f85a93074eb0d215",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": "[WARNING] Could not convert TeX math \\frac{a}{b}, rendering as TeX\n"
     },
     "inline-backslash#write:gfm-tex_math_gfm": {
-      "key": "b714d34ae6f7a371",
+      "key": "9400a90618f59221",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": ""
     },
     "inline-backslash#write:markdown": {
-      "key": "fb50a1d2402698aa",
+      "key": "6b9c62e4d7c86df2",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": ""
     },
     "inline-backslash#write:markdown-tex_math_dollars": {
-      "key": "9eb5e073829a6b22",
+      "key": "63fe547494fa36ea",
       "exit": 0,
       "stdout": "$\\\\frac{a}{b}$\n",
       "stderr": "[WARNING] Could not convert TeX math \\frac{a}{b}, rendering as TeX\n"
     },
     "inline-backslash#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "307ca47c74abc8a0",
+      "key": "7db5e3c9b4be8c30",
       "exit": 0,
       "stdout": "\\\\(\\frac{a}{b}\\\\)\n",
       "stderr": ""
     },
     "inline-backslash#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "6372574bf6468757",
+      "key": "fec207610e59aaef",
       "exit": 0,
       "stdout": "\\(\\frac{a}{b}\\)\n",
       "stderr": ""
     },
     "inline-backslash#write:markdown_strict": {
-      "key": "7ac723faa6d65ad1",
+      "key": "cc805fb6e0ad1e01",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": "[WARNING] Could not convert TeX math \\frac{a}{b}, rendering as TeX\n"
     },
     "inline-backslash#write:plain": {
-      "key": "1ecd77f467ce5aea",
+      "key": "32a84153c487db32",
       "exit": 0,
       "stdout": "$\\frac{a}{b}$\n",
       "stderr": "[WARNING] Could not convert TeX math \\frac{a}{b}, rendering as TeX\n"
@@ -1696,71 +1696,71 @@
     "inline-backtick#read": {
       "key": "f3042e6e88326f61",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a`b\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a`b\"]}]}]}\n",
       "stderr": ""
     },
     "inline-backtick#write:commonmark": {
-      "key": "396228619e2954ee",
+      "key": "b3fbf36e8560227e",
       "exit": 0,
       "stdout": "*a*‘*b*\n",
       "stderr": ""
     },
     "inline-backtick#write:commonmark_x": {
-      "key": "acc3a108e9c1b95b",
+      "key": "261ad77e0ff977a3",
       "exit": 0,
       "stdout": "$a`b$\n",
       "stderr": ""
     },
     "inline-backtick#write:gfm": {
-      "key": "f0ffe5fb9457622b",
+      "key": "fad6d9f382c5f173",
       "exit": 0,
       "stdout": "$`a`b`$\n",
       "stderr": ""
     },
     "inline-backtick#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "35c806c433ea2218",
+      "key": "322b81d2d9b4b310",
       "exit": 0,
       "stdout": "*a*‘*b*\n",
       "stderr": ""
     },
     "inline-backtick#write:gfm-tex_math_gfm": {
-      "key": "15b9d233ce385064",
+      "key": "e409b11b9331619c",
       "exit": 0,
       "stdout": "$a`b$\n",
       "stderr": ""
     },
     "inline-backtick#write:markdown": {
-      "key": "c726072a0aede0c9",
+      "key": "adc5259828806c49",
       "exit": 0,
       "stdout": "$a`b$\n",
       "stderr": ""
     },
     "inline-backtick#write:markdown-tex_math_dollars": {
-      "key": "95a1847e9869abe1",
+      "key": "bf2e81195ad3bb21",
       "exit": 0,
       "stdout": "*a*'*b*\n",
       "stderr": ""
     },
     "inline-backtick#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "c005eddc3a7870a7",
+      "key": "ad97f3920addf03f",
       "exit": 0,
       "stdout": "\\\\(a`b\\\\)\n",
       "stderr": ""
     },
     "inline-backtick#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "4f0438a286b2a49a",
+      "key": "94a3e3663f272b6a",
       "exit": 0,
       "stdout": "\\(a`b\\)\n",
       "stderr": ""
     },
     "inline-backtick#write:markdown_strict": {
-      "key": "1b5516a2234ea344",
+      "key": "c01c989d92b2827c",
       "exit": 0,
       "stdout": "*a*‘*b*\n",
       "stderr": ""
     },
     "inline-backtick#write:plain": {
-      "key": "0e3aadb34a36c709",
+      "key": "24f7781fe2e33489",
       "exit": 0,
       "stdout": "a‘b\n",
       "stderr": ""
@@ -1769,7 +1769,7 @@
       "key": "1df420a3e299dd2b",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#e2e:commonmark_x": {
       "key": "61f467877d0ceca0",
@@ -1787,7 +1787,7 @@
       "key": "6ac6b550bd7eec9d",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#e2e:gfm-tex_math_gfm": {
       "key": "26e2359417612fb9",
@@ -1805,7 +1805,7 @@
       "key": "fad62d438d218cce",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#e2e:markdown-tex_math_dollars+tex_math_double_backslash": {
       "key": "b570d0efdb21cb7c",
@@ -1823,85 +1823,85 @@
       "key": "4b1e81be4f732159",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#e2e:plain": {
       "key": "10cef07bca11b776",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#read": {
       "key": "ed14fd197cd1d663",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a $ b\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a $ b\"]}]}]}\n",
       "stderr": ""
     },
     "inline-dollar#write:commonmark": {
-      "key": "62014d0535078b48",
+      "key": "0629503534789a18",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#write:commonmark_x": {
-      "key": "f108558b67befe7d",
+      "key": "74eca4e4d1ee4725",
       "exit": 0,
       "stdout": "$a $ b$\n",
       "stderr": ""
     },
     "inline-dollar#write:gfm": {
-      "key": "04fa89acdfdae78d",
+      "key": "8995498039cf1275",
       "exit": 0,
       "stdout": "$`a $ b`$\n",
       "stderr": ""
     },
     "inline-dollar#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "7d22b2cd7f54afa6",
+      "key": "bfbb1426ba54d25e",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#write:gfm-tex_math_gfm": {
-      "key": "7d081afe6b5c50b2",
+      "key": "ab3171d68ef10cba",
       "exit": 0,
       "stdout": "$a $ b$\n",
       "stderr": ""
     },
     "inline-dollar#write:markdown": {
-      "key": "12a88d31e4a5d697",
+      "key": "b408497e0bf1ac77",
       "exit": 0,
       "stdout": "$a $ b$\n",
       "stderr": ""
     },
     "inline-dollar#write:markdown-tex_math_dollars": {
-      "key": "826e7a050093b79f",
+      "key": "8035fc469968482f",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "aff5bb2c47292d39",
+      "key": "0409497f64abd0b1",
       "exit": 0,
       "stdout": "\\\\(a $ b\\\\)\n",
       "stderr": ""
     },
     "inline-dollar#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "6f47919e14f59dc4",
+      "key": "82ad3b8f7b425b24",
       "exit": 0,
       "stdout": "\\(a $ b\\)\n",
       "stderr": ""
     },
     "inline-dollar#write:markdown_strict": {
-      "key": "f849e4886d280992",
+      "key": "1ba8cebdd794931a",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-dollar#write:plain": {
-      "key": "5ff5c6c8baba6757",
+      "key": "d41cd8d5bb089337",
       "exit": 0,
       "stdout": "$a $ b$\n",
-      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
+      "stderr": "[WARNING] Could not convert TeX math a $ b, rendering as TeX:\n  a $ b\n    ^\n  unexpected '$'\n  expecting \"\\\\\", \"{\", \"\\\\operatorname\", letter, digit, \".\", \"!\", \"'\", \"''\", \"'''\", \"''''\", \"*\", \"+\", \",\", \"-\", \".\", \"/\", \":\", \":=\", \";\", \"<\", \"=\", \">\", \"?\", \"@\", \"~\", \"_\", \"^\", \"'\", \"\\\\left\", \"\\\\lVert\", \"\\\\hyperref\", \"``\", \"''\", \"`\", \"~\", \"\\\\ \", \"\\\\\\\"\", \"\\\\#\", \"\\\\$\", \"\\\\%\", \"\\\\&\", \"\\\\'\", \"\\\\.\", \"\\\\=\", \"\\\\AA\", \"\\\\AE\", \"\\\\L\", \"\\\\O\", \"\\\\OE\", \"\\\\^\", \"\\\\_\", \"\\\\`\", \"\\\\aa\", \"\\\\ae\", \"\\\\c\", \"\\\\char\", \"\\\\l\", \"\\\\ldots\", \"\\\\o\", \"\\\\oe\", \"\\\\qquad\", \"\\\\quad\", \"\\\\ss\", \"\\\\textasciicircum\", \"\\\\textasciitilde\", \"\\\\textbackslash\", \"\\\\u\", \"\\\\v\", \"\\\\{\", \"\\\\}\", \"\\\\~\" or end of input\n"
     },
     "inline-empty#e2e:commonmark": {
       "key": "64655c00dc8134ef",
@@ -1972,71 +1972,71 @@
     "inline-empty#read": {
       "key": "8234d1bd918b8887",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"e\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\"]},{\"t\":\"Str\",\"c\":\"e\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"e\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\"]},{\"t\":\"Str\",\"c\":\"e\"}]}]}\n",
       "stderr": ""
     },
     "inline-empty#write:commonmark": {
-      "key": "06944846b3fcbc38",
+      "key": "fae1a2df34a42e58",
       "exit": 0,
       "stdout": "ee\n",
       "stderr": ""
     },
     "inline-empty#write:commonmark_x": {
-      "key": "db2df356c6a84a6b",
+      "key": "84b263b0c2edc113",
       "exit": 0,
       "stdout": "e$$e\n",
       "stderr": ""
     },
     "inline-empty#write:gfm": {
-      "key": "9b060a1b687e91db",
+      "key": "ce557f8bc98396c3",
       "exit": 0,
       "stdout": "e$``$e\n",
       "stderr": ""
     },
     "inline-empty#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "3e1d57c1b64ae372",
+      "key": "ec0a06507cdf839a",
       "exit": 0,
       "stdout": "ee\n",
       "stderr": ""
     },
     "inline-empty#write:gfm-tex_math_gfm": {
-      "key": "968129dfaa5eb72e",
+      "key": "8e153c7d88126c56",
       "exit": 0,
       "stdout": "e$$e\n",
       "stderr": ""
     },
     "inline-empty#write:markdown": {
-      "key": "8b6653c2e34bbb41",
+      "key": "a0b08b8083666d71",
       "exit": 0,
       "stdout": "e$$e\n",
       "stderr": ""
     },
     "inline-empty#write:markdown-tex_math_dollars": {
-      "key": "48beae61ef63c1b9",
+      "key": "35aaf6f2fb3c8df9",
       "exit": 0,
       "stdout": "ee\n",
       "stderr": ""
     },
     "inline-empty#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "1cd21ed7d01c2d37",
+      "key": "06f65b3dc8f8d69f",
       "exit": 0,
       "stdout": "e\\\\(\\\\)e\n",
       "stderr": ""
     },
     "inline-empty#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "9d778b3e0766b874",
+      "key": "58602e8ae9dd5154",
       "exit": 0,
       "stdout": "e\\(\\)e\n",
       "stderr": ""
     },
     "inline-empty#write:markdown_strict": {
-      "key": "c5eb9fbb363ce3ce",
+      "key": "4f2610d8eb503876",
       "exit": 0,
       "stdout": "ee\n",
       "stderr": ""
     },
     "inline-empty#write:plain": {
-      "key": "11216e86756d9c01",
+      "key": "5162d45f430c5831",
       "exit": 0,
       "stdout": "ee\n",
       "stderr": ""
@@ -2110,71 +2110,71 @@
     "inline-spaces#read": {
       "key": "b0b02184a0ef4ff6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\" x \"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\" x \"]}]}]}\n",
       "stderr": ""
     },
     "inline-spaces#write:commonmark": {
-      "key": "3aded3e138dec2e7",
+      "key": "3837f261744031d7",
       "exit": 0,
       "stdout": "*x*\n",
       "stderr": ""
     },
     "inline-spaces#write:commonmark_x": {
-      "key": "168fba8d023fb122",
+      "key": "ee2b23b50ee93c9a",
       "exit": 0,
       "stdout": "$x$\n",
       "stderr": ""
     },
     "inline-spaces#write:gfm": {
-      "key": "a1371aa9350de452",
+      "key": "2ef5f3e242cf280a",
       "exit": 0,
       "stdout": "$`x`$\n",
       "stderr": ""
     },
     "inline-spaces#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "c62c430508676405",
+      "key": "21cd558cd7b41acd",
       "exit": 0,
       "stdout": "*x*\n",
       "stderr": ""
     },
     "inline-spaces#write:gfm-tex_math_gfm": {
-      "key": "f48267bfee84fea1",
+      "key": "865f17b9883c60c9",
       "exit": 0,
       "stdout": "$x$\n",
       "stderr": ""
     },
     "inline-spaces#write:markdown": {
-      "key": "81819c9cab03e71c",
+      "key": "6820bb0ac896729c",
       "exit": 0,
       "stdout": "$x$\n",
       "stderr": ""
     },
     "inline-spaces#write:markdown-tex_math_dollars": {
-      "key": "f5f450483c2de924",
+      "key": "2b3b3cc2ed0c0364",
       "exit": 0,
       "stdout": "*x*\n",
       "stderr": ""
     },
     "inline-spaces#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "d21c8455257a073e",
+      "key": "889785983897b7c6",
       "exit": 0,
       "stdout": "\\\\(x\\\\)\n",
       "stderr": ""
     },
     "inline-spaces#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "cb634adcf09934d3",
+      "key": "ce84bacf66da2383",
       "exit": 0,
       "stdout": "\\(x\\)\n",
       "stderr": ""
     },
     "inline-spaces#write:markdown_strict": {
-      "key": "df1842f12762ec01",
+      "key": "908e358f9a2e5929",
       "exit": 0,
       "stdout": "*x*\n",
       "stderr": ""
     },
     "inline-spaces#write:plain": {
-      "key": "09efb31f683fe55c",
+      "key": "20ac7d8c00ec52dc",
       "exit": 0,
       "stdout": "x\n",
       "stderr": ""
@@ -2248,71 +2248,71 @@
     "math-in-emph#read": {
       "key": "fd42c6b5703e52c0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x\"]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x\"]}]}]}]}\n",
       "stderr": ""
     },
     "math-in-emph#write:commonmark": {
-      "key": "47a660e30d02cc51",
+      "key": "76ae05f1eac23339",
       "exit": 0,
       "stdout": "**x**\n",
       "stderr": ""
     },
     "math-in-emph#write:commonmark_x": {
-      "key": "c9b88da328e26f7a",
+      "key": "8690c965d1162f8a",
       "exit": 0,
       "stdout": "*$x$*\n",
       "stderr": ""
     },
     "math-in-emph#write:gfm": {
-      "key": "cb3551d6119d8b6a",
+      "key": "3f4b16086da9197a",
       "exit": 0,
       "stdout": "*$`x`$*\n",
       "stderr": ""
     },
     "math-in-emph#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "f89303a180d72d67",
+      "key": "8ee61f1ee1618fa7",
       "exit": 0,
       "stdout": "**x**\n",
       "stderr": ""
     },
     "math-in-emph#write:gfm-tex_math_gfm": {
-      "key": "da73317940d9ce6b",
+      "key": "90a97a85e47a6f1b",
       "exit": 0,
       "stdout": "*$x$*\n",
       "stderr": ""
     },
     "math-in-emph#write:markdown": {
-      "key": "40732d4081e4915c",
+      "key": "b1f745482001a064",
       "exit": 0,
       "stdout": "*$x$*\n",
       "stderr": ""
     },
     "math-in-emph#write:markdown-tex_math_dollars": {
-      "key": "56c7eb998ed0dca4",
+      "key": "b8ef0bd237ea042c",
       "exit": 0,
       "stdout": "**x**\n",
       "stderr": ""
     },
     "math-in-emph#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "7d0105ce63b68e9e",
+      "key": "6acf1c1c62e34d6e",
       "exit": 0,
       "stdout": "*\\\\(x\\\\)*\n",
       "stderr": ""
     },
     "math-in-emph#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "6c7140dc09824eb5",
+      "key": "5e907b2281df654d",
       "exit": 0,
       "stdout": "*\\(x\\)*\n",
       "stderr": ""
     },
     "math-in-emph#write:markdown_strict": {
-      "key": "35443c579877bb4b",
+      "key": "2a1fb1eee8d9cbfb",
       "exit": 0,
       "stdout": "**x**\n",
       "stderr": ""
     },
     "math-in-emph#write:plain": {
-      "key": "fc26019f95b6b89c",
+      "key": "764c9a75bedd64a4",
       "exit": 0,
       "stdout": "x\n",
       "stderr": ""
@@ -2386,71 +2386,71 @@
     "math-in-heading#read": {
       "key": "48585fc515989da1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"y\"]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"y\"]}]]}]}\n",
       "stderr": ""
     },
     "math-in-heading#write:commonmark": {
-      "key": "61509bf1adf30b62",
+      "key": "6e2d2fdb220fadda",
       "exit": 0,
       "stdout": "## H *y*\n",
       "stderr": ""
     },
     "math-in-heading#write:commonmark_x": {
-      "key": "c740ac6272d97bad",
+      "key": "32b3a44a7f7af1bd",
       "exit": 0,
       "stdout": "## H $y$\n",
       "stderr": ""
     },
     "math-in-heading#write:gfm": {
-      "key": "108fb3afdfe5e31d",
+      "key": "0972f99b8dd4e0ad",
       "exit": 0,
       "stdout": "## H $`y`$\n",
       "stderr": ""
     },
     "math-in-heading#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "faea6c60d437eaf0",
+      "key": "64e1c5176e6eeeb0",
       "exit": 0,
       "stdout": "## H *y*\n",
       "stderr": ""
     },
     "math-in-heading#write:gfm-tex_math_gfm": {
-      "key": "ddfc33eb99332134",
+      "key": "464d839b80a30ae4",
       "exit": 0,
       "stdout": "## H $y$\n",
       "stderr": ""
     },
     "math-in-heading#write:markdown": {
-      "key": "94102dc64429dd37",
+      "key": "c34aad0786bb328f",
       "exit": 0,
       "stdout": "## H $y$\n",
       "stderr": ""
     },
     "math-in-heading#write:markdown-tex_math_dollars": {
-      "key": "2be5ab066434b40f",
+      "key": "7643b690c2ffd347",
       "exit": 0,
       "stdout": "## H *y*\n",
       "stderr": ""
     },
     "math-in-heading#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "10c87f96505b2031",
+      "key": "f3d739ddc8842c01",
       "exit": 0,
       "stdout": "## H \\\\(y\\\\)\n",
       "stderr": ""
     },
     "math-in-heading#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "f07aeee6e22ec966",
+      "key": "dec31a5e7d87088e",
       "exit": 0,
       "stdout": "## H \\(y\\)\n",
       "stderr": ""
     },
     "math-in-heading#write:markdown_strict": {
-      "key": "64d61df6e01cd754",
+      "key": "b3fbecd722aafe84",
       "exit": 0,
       "stdout": "## H *y*\n",
       "stderr": ""
     },
     "math-in-heading#write:plain": {
-      "key": "f45b298fdfb6da77",
+      "key": "59808815f5fc45cf",
       "exit": 0,
       "stdout": "H y\n",
       "stderr": ""
@@ -2524,71 +2524,71 @@
     "math-in-link#read": {
       "key": "2f21a048a85eb8e5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"z\"]}],[\"u\",\"\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"z\"]}],[\"u\",\"\"]]}]}]}\n",
       "stderr": ""
     },
     "math-in-link#write:commonmark": {
-      "key": "c2851fff04548a32",
+      "key": "ddf3b62dd4f38c72",
       "exit": 0,
       "stdout": "[*z*](u)\n",
       "stderr": ""
     },
     "math-in-link#write:commonmark_x": {
-      "key": "c9cf00dd6623f541",
+      "key": "eb02b28bde449b59",
       "exit": 0,
       "stdout": "[$z$](u)\n",
       "stderr": ""
     },
     "math-in-link#write:gfm": {
-      "key": "2855913ddec55691",
+      "key": "48cfb3f584f873a9",
       "exit": 0,
       "stdout": "[$`z`$](u)\n",
       "stderr": ""
     },
     "math-in-link#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "16b797c8f8389714",
+      "key": "4a3147cdd3f1056c",
       "exit": 0,
       "stdout": "[*z*](u)\n",
       "stderr": ""
     },
     "math-in-link#write:gfm-tex_math_gfm": {
-      "key": "09ccfee35ec07b10",
+      "key": "cbaa78f9bdb52ef8",
       "exit": 0,
       "stdout": "[$z$](u)\n",
       "stderr": ""
     },
     "math-in-link#write:markdown": {
-      "key": "1c439c8c31898c2f",
+      "key": "d624e167fd96043f",
       "exit": 0,
       "stdout": "[$z$](u)\n",
       "stderr": ""
     },
     "math-in-link#write:markdown-tex_math_dollars": {
-      "key": "ff444aa4203c60d7",
+      "key": "ebe4d59505f1c3e7",
       "exit": 0,
       "stdout": "[*z*](u)\n",
       "stderr": ""
     },
     "math-in-link#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "b85300d9260ed07d",
+      "key": "74838bc43cf2ff95",
       "exit": 0,
       "stdout": "[\\\\(z\\\\)](u)\n",
       "stderr": ""
     },
     "math-in-link#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "d70144362e5e7abe",
+      "key": "51e8af27f4a0e8ae",
       "exit": 0,
       "stdout": "[\\(z\\)](u)\n",
       "stderr": ""
     },
     "math-in-link#write:markdown_strict": {
-      "key": "6acef93f983d5070",
+      "key": "13db7cb31327f6d8",
       "exit": 0,
       "stdout": "[*z*](u)\n",
       "stderr": ""
     },
     "math-in-link#write:plain": {
-      "key": "0c372b6fe53443ef",
+      "key": "c1dac782365086ff",
       "exit": 0,
       "stdout": "z\n",
       "stderr": ""
@@ -2662,71 +2662,71 @@
     "math-long#read": {
       "key": "e7e8d767ea0dcd12",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcdef\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a + b + c + d\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcd\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"abcdef\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a + b + c + d\"]}]}]}\n",
       "stderr": ""
     },
     "math-long#write:commonmark": {
-      "key": "6c059a3f35e7805f",
+      "key": "d6aa942aab691037",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n*a* + *b* + *c* + *d*\n",
       "stderr": ""
     },
     "math-long#write:commonmark_x": {
-      "key": "3e7627f1fbe758ea",
+      "key": "3cbe4923966db912",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n$a + b + c + d$\n",
       "stderr": ""
     },
     "math-long#write:gfm": {
-      "key": "143b8834a143351a",
+      "key": "191c8a38d977e402",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n$`a + b + c + d`$\n",
       "stderr": ""
     },
     "math-long#write:gfm-tex_math_dollars-tex_math_gfm": {
-      "key": "31c7e6b9f598e6fd",
+      "key": "4cb1f054a4926efd",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n*a* + *b* + *c* + *d*\n",
       "stderr": ""
     },
     "math-long#write:gfm-tex_math_gfm": {
-      "key": "61809527ab5c9da9",
+      "key": "ca8f288e7a572719",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n$a + b + c + d$\n",
       "stderr": ""
     },
     "math-long#write:markdown": {
-      "key": "8d28cac3e205f754",
+      "key": "6e630515f6aaa7e4",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n$a + b + c + d$\n",
       "stderr": ""
     },
     "math-long#write:markdown-tex_math_dollars": {
-      "key": "a88c514351b2be4c",
+      "key": "8d3c25ebec4eb80c",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n*a* + *b* + *c* + *d*\n",
       "stderr": ""
     },
     "math-long#write:markdown-tex_math_dollars+tex_math_double_backslash": {
-      "key": "4114c809daa9ca56",
+      "key": "2c9b13a848556bde",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n\\\\(a + b + c + d\\\\)\n",
       "stderr": ""
     },
     "math-long#write:markdown-tex_math_dollars+tex_math_single_backslash": {
-      "key": "665a25a53a50c94b",
+      "key": "a25f1c1b5d6639d3",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n\\(a + b + c + d\\)\n",
       "stderr": ""
     },
     "math-long#write:markdown_strict": {
-      "key": "dd1df5e95d94e349",
+      "key": "4d5ba5ff1c6fe339",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\n*a* + *b* + *c* + *d*\n",
       "stderr": ""
     },
     "math-long#write:plain": {
-      "key": "9b7a6f64dd71a394",
+      "key": "1f1bb6afa2130124",
       "exit": 0,
       "stdout": "abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcd abcdef\na + b + c + d\n",
       "stderr": ""
@@ -2740,11 +2740,11 @@
     "plain-script-R#read": {
       "key": "466db6da2c605c96",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\\\mathbb{R}^n\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"\\\\mathbb{R}^n\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-R#write:plain": {
-      "key": "829f48ef0c731980",
+      "key": "194d051006f6c340",
       "exit": 0,
       "stdout": "ℝ^(n)\n",
       "stderr": ""
@@ -2758,11 +2758,11 @@
     "plain-script-inline-emph#read": {
       "key": "cfedffd3a077d8e3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]}\n",
       "stderr": ""
     },
     "plain-script-inline-emph#write:plain": {
-      "key": "d21a7a72bf89cc91",
+      "key": "4568e8d909151af9",
       "exit": 0,
       "stdout": "x^(n)\n",
       "stderr": ""
@@ -2776,11 +2776,11 @@
     "plain-script-inline-minus#read": {
       "key": "92b3d9027e3418b7",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"−3\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"−3\"}]}]}]}\n",
       "stderr": ""
     },
     "plain-script-inline-minus#write:plain": {
-      "key": "56f478bde089dd51",
+      "key": "f797dbc5b22f0969",
       "exit": 0,
       "stdout": "x⁻³\n",
       "stderr": ""
@@ -2794,11 +2794,11 @@
     "plain-script-inline-str-emph#read": {
       "key": "56a721a1c9a94ea9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]}\n",
       "stderr": ""
     },
     "plain-script-inline-str-emph#write:plain": {
-      "key": "80f442fbc3027aa3",
+      "key": "d9f7bc188ad677b3",
       "exit": 0,
       "stdout": "x^(2n)\n",
       "stderr": ""
@@ -2812,11 +2812,11 @@
     "plain-script-inline-sub-emph#read": {
       "key": "9aadee16e9d5593f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"i\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"i\"}]}]}]}]}\n",
       "stderr": ""
     },
     "plain-script-inline-sub-emph#write:plain": {
-      "key": "6ad3c0ed2562d045",
+      "key": "3a2b78958d67b915",
       "exit": 0,
       "stdout": "x_(i)\n",
       "stderr": ""
@@ -2830,11 +2830,11 @@
     "plain-script-inline-sub-minus#read": {
       "key": "c5ccd640486e8c68",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"−1\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"−1\"}]}]}]}\n",
       "stderr": ""
     },
     "plain-script-inline-sub-minus#write:plain": {
-      "key": "5ad29b8c3def09f8",
+      "key": "abfd18e816a3f8c8",
       "exit": 0,
       "stdout": "x₋₁\n",
       "stderr": ""
@@ -2848,11 +2848,11 @@
     "plain-script-neg#read": {
       "key": "4ab9f77c4f4d36a1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"10^{-3}\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"10^{-3}\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-neg#write:plain": {
-      "key": "f482480d95c5f7d9",
+      "key": "64d354daecde0981",
       "exit": 0,
       "stdout": "10⁻³\n",
       "stderr": ""
@@ -2866,11 +2866,11 @@
     "plain-script-nest#read": {
       "key": "e037356ac61bf078",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^{2^n}\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^{2^n}\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-nest#write:plain": {
-      "key": "2ce25f30021c4e9e",
+      "key": "705a924544c980e6",
       "exit": 0,
       "stdout": "x^(2^(n))\n",
       "stderr": ""
@@ -2884,11 +2884,11 @@
     "plain-script-sub#read": {
       "key": "22162ad0648670da",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x_{-1}\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x_{-1}\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-sub#write:plain": {
-      "key": "1010d7b3b0f0867e",
+      "key": "4ea1d46d7cdc5646",
       "exit": 0,
       "stdout": "x₋₁\n",
       "stderr": ""
@@ -2902,11 +2902,11 @@
     "plain-script-sum#read": {
       "key": "d91a3ac010fa9b65",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a^{n+1}\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"a^{n+1}\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-sum#write:plain": {
-      "key": "7145a699e615e075",
+      "key": "50c354b1a931284d",
       "exit": 0,
       "stdout": "a^(n + 1)\n",
       "stderr": ""
@@ -2920,11 +2920,11 @@
     "plain-script-two#read": {
       "key": "af7122d4232cdb8e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-two#write:plain": {
-      "key": "021c2ead5450f824",
+      "key": "18d8f919ecfd65a4",
       "exit": 0,
       "stdout": "x²\n",
       "stderr": ""
@@ -2938,11 +2938,11 @@
     "plain-script-xi#read": {
       "key": "a48d002a6ce62a51",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^i\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^i\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-xi#write:plain": {
-      "key": "ae586479e2fa7a49",
+      "key": "c5152ee67ba6e7c9",
       "exit": 0,
       "stdout": "x^(i)\n",
       "stderr": ""
@@ -2956,11 +2956,11 @@
     "plain-script-xn#read": {
       "key": "8196ad5acf56bcfa",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^n\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^n\"]}]}]}\n",
       "stderr": ""
     },
     "plain-script-xn#write:plain": {
-      "key": "90b346bcb705e998",
+      "key": "a77011294fb25718",
       "exit": 0,
       "stdout": "x^(n)\n",
       "stderr": ""
@@ -3028,65 +3028,65 @@
     "raw-inline-backtick#read": {
       "key": "1845cadec115b092",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"RawInline\",\"c\":[\"rst\",\"a`b\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"RawInline\",\"c\":[\"rst\",\"a`b\"]}]}]}\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:commonmark": {
-      "key": "cfaf69bde4111ddf",
+      "key": "1011bef909efdecf",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:commonmark_x": {
-      "key": "385832749fd4ae0a",
+      "key": "95cee0247376ef22",
       "exit": 0,
       "stdout": "``a`b``{=rst}\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:gfm": {
-      "key": "e0f027f27f34c6da",
+      "key": "b29abd08663b1072",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:markdown": {
-      "key": "cdafb4bc6d9481a0",
+      "key": "1cba98d6f25f97e0",
       "exit": 0,
       "stdout": "``a`b``{=rst}\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:markdown-raw_attribute": {
-      "key": "b6b4ea38766224e6",
+      "key": "5cc91e4635f8390e",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:markdown-raw_html": {
-      "key": "2c513ac530144a9a",
+      "key": "3b0b4ecdf2c7ae32",
       "exit": 0,
       "stdout": "``a`b``{=rst}\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "8bb766d13eec74a5",
+      "key": "97015446b63ac42d",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:markdown-raw_tex": {
-      "key": "5b81ed6a685918d5",
+      "key": "f1ecd02fb97b801d",
       "exit": 0,
       "stdout": "``a`b``{=rst}\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:markdown_strict": {
-      "key": "439484c7c12e6665",
+      "key": "b613185463ce32ed",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "raw-inline-backtick#write:plain": {
-      "key": "8293c5cc2e4bc060",
+      "key": "a30f8ab65c908ba0",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
@@ -3154,65 +3154,65 @@
     "raw-inline-commonmark#read": {
       "key": "f3853186c1ad4245",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"commonmark\",\"**c**\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"commonmark\",\"**c**\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:commonmark": {
-      "key": "37cc9a37dd580cc6",
+      "key": "b38ca18b056b92a6",
       "exit": 0,
       "stdout": "a **c** b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:commonmark_x": {
-      "key": "5b15e483f3b57329",
+      "key": "a0633331f60bcf71",
       "exit": 0,
       "stdout": "a **c** b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:gfm": {
-      "key": "3fa4140292b21db9",
+      "key": "690da00ecdfdf541",
       "exit": 0,
       "stdout": "a **c** b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:markdown": {
-      "key": "08383dcaaa53e14f",
+      "key": "b4fc611bd7aaa85f",
       "exit": 0,
       "stdout": "a `**c**`{=commonmark} b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:markdown-raw_attribute": {
-      "key": "7e37c55671c046bd",
+      "key": "ebb9426f07d7ab45",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:markdown-raw_html": {
-      "key": "e6679d016c51aef9",
+      "key": "48866647169d2b81",
       "exit": 0,
       "stdout": "a `**c**`{=commonmark} b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "294d19588f179a3c",
+      "key": "5759fd3ad4a88184",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:markdown-raw_tex": {
-      "key": "2a13e1d09bacba6c",
+      "key": "0db46e7f00e44e74",
       "exit": 0,
       "stdout": "a `**c**`{=commonmark} b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:markdown_strict": {
-      "key": "e9e0d57d11f6c57c",
+      "key": "489043172f4413c4",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-commonmark#write:plain": {
-      "key": "2ff6c4e3dbbb668f",
+      "key": "bbbfd2de2315419f",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -3280,65 +3280,65 @@
     "raw-inline-empty#read": {
       "key": "16322cab5308b7d2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"RawInline\",\"c\":[\"html\",\"\"]},{\"t\":\"Str\",\"c\":\"y\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"RawInline\",\"c\":[\"html\",\"\"]},{\"t\":\"Str\",\"c\":\"y\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-empty#write:commonmark": {
-      "key": "78e2b24d7b0bfc0b",
+      "key": "d8e85426347a2fc3",
       "exit": 0,
       "stdout": "xy\n",
       "stderr": ""
     },
     "raw-inline-empty#write:commonmark_x": {
-      "key": "14745984db016c16",
+      "key": "a2bc58b023a23666",
       "exit": 0,
       "stdout": "x``{=html}y\n",
       "stderr": ""
     },
     "raw-inline-empty#write:gfm": {
-      "key": "876f3a3a69814d46",
+      "key": "227a59e81c586c16",
       "exit": 0,
       "stdout": "xy\n",
       "stderr": ""
     },
     "raw-inline-empty#write:markdown": {
-      "key": "fa0f865cf9ca917c",
+      "key": "bf109cf70da2eef4",
       "exit": 0,
       "stdout": "x``{=html}y\n",
       "stderr": ""
     },
     "raw-inline-empty#write:markdown-raw_attribute": {
-      "key": "dfef67f01b2a4ce2",
+      "key": "04899c597aa52ee2",
       "exit": 0,
       "stdout": "xy\n",
       "stderr": ""
     },
     "raw-inline-empty#write:markdown-raw_html": {
-      "key": "e4505b0063493e86",
+      "key": "43e330ab146a8056",
       "exit": 0,
       "stdout": "x``{=html}y\n",
       "stderr": ""
     },
     "raw-inline-empty#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "35b07a06358ba209",
+      "key": "613a6f622be2ea59",
       "exit": 0,
       "stdout": "xy\n",
       "stderr": ""
     },
     "raw-inline-empty#write:markdown-raw_tex": {
-      "key": "2d1e99b4982cc019",
+      "key": "a878021352e1e8e9",
       "exit": 0,
       "stdout": "x``{=html}y\n",
       "stderr": ""
     },
     "raw-inline-empty#write:markdown_strict": {
-      "key": "926ef5be437d1549",
+      "key": "7ed9fe3c28904499",
       "exit": 0,
       "stdout": "xy\n",
       "stderr": ""
     },
     "raw-inline-empty#write:plain": {
-      "key": "02a2c45019013cbc",
+      "key": "a634a031af726d34",
       "exit": 0,
       "stdout": "xy\n",
       "stderr": ""
@@ -3406,65 +3406,65 @@
     "raw-inline-gfm#read": {
       "key": "c796c8e007644d96",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"gfm\",\"~~g~~\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"gfm\",\"~~g~~\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:commonmark": {
-      "key": "84329ba67866726f",
+      "key": "92a6f972bc86f9c7",
       "exit": 0,
       "stdout": "a ~~g~~ b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:commonmark_x": {
-      "key": "7cf56b0b2012611a",
+      "key": "da895b5cd84b5e4a",
       "exit": 0,
       "stdout": "a ~~g~~ b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:gfm": {
-      "key": "69b3d444a7c5d7aa",
+      "key": "6d9aae2bb5ec051a",
       "exit": 0,
       "stdout": "a ~~g~~ b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:markdown": {
-      "key": "fea1841112010b90",
+      "key": "d2c0061ebfa7ed28",
       "exit": 0,
       "stdout": "a `~~g~~`{=gfm} b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:markdown-raw_attribute": {
-      "key": "4c3f75b96fb666be",
+      "key": "b15f8d830f5a4f3e",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:markdown-raw_html": {
-      "key": "7aab3fd61374ebea",
+      "key": "6d8503273e381c5a",
       "exit": 0,
       "stdout": "a `~~g~~`{=gfm} b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "2d6a09771117cab5",
+      "key": "a6882e0fe2c2b1a5",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:markdown-raw_tex": {
-      "key": "fa95a53073089125",
+      "key": "04f3eaed21beef55",
       "exit": 0,
       "stdout": "a `~~g~~`{=gfm} b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:markdown_strict": {
-      "key": "d66c6a0192dee7f5",
+      "key": "44073a5a3b216de5",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-gfm#write:plain": {
-      "key": "2d8f76f6bb5b7ed0",
+      "key": "aafd8ff94748aa68",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -3532,65 +3532,65 @@
     "raw-inline-html#read": {
       "key": "b895252b665fc53b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"html\",\"<b>x</b>\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"html\",\"<b>x</b>\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-html#write:commonmark": {
-      "key": "78a96b702e2d9e5c",
+      "key": "898a5bea0170822c",
       "exit": 0,
       "stdout": "a <b>x</b> b\n",
       "stderr": ""
     },
     "raw-inline-html#write:commonmark_x": {
-      "key": "21b705c3bcea0d51",
+      "key": "b2e15439598d6cb9",
       "exit": 0,
       "stdout": "a `<b>x</b>`{=html} b\n",
       "stderr": ""
     },
     "raw-inline-html#write:gfm": {
-      "key": "44411ddfa43fb461",
+      "key": "6637d3920d4b8ac9",
       "exit": 0,
       "stdout": "a <b>x</b> b\n",
       "stderr": ""
     },
     "raw-inline-html#write:markdown": {
-      "key": "ff51c64c822f60af",
+      "key": "c1db233e7acabbcf",
       "exit": 0,
       "stdout": "a `<b>x</b>`{=html} b\n",
       "stderr": ""
     },
     "raw-inline-html#write:markdown-raw_attribute": {
-      "key": "03b462821dec218d",
+      "key": "322ffa1a86eeeea5",
       "exit": 0,
       "stdout": "a <b>x</b> b\n",
       "stderr": ""
     },
     "raw-inline-html#write:markdown-raw_html": {
-      "key": "c9730d775ccd6021",
+      "key": "98e7dd57b284a989",
       "exit": 0,
       "stdout": "a `<b>x</b>`{=html} b\n",
       "stderr": ""
     },
     "raw-inline-html#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "6f4a4782bb0e50ba",
+      "key": "80907382391ad9c2",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-html#write:markdown-raw_tex": {
-      "key": "9f3c714ad7e6bc6a",
+      "key": "e4ba8eb99c4ffbf2",
       "exit": 0,
       "stdout": "a `<b>x</b>`{=html} b\n",
       "stderr": ""
     },
     "raw-inline-html#write:markdown_strict": {
-      "key": "c3052b524973de7a",
+      "key": "7afd5b2ee0c68682",
       "exit": 0,
       "stdout": "a <b>x</b> b\n",
       "stderr": ""
     },
     "raw-inline-html#write:plain": {
-      "key": "25e614f0e90c896f",
+      "key": "47f1be2829793a8f",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -3658,65 +3658,65 @@
     "raw-inline-html-comment#read": {
       "key": "766fd4ff951ec813",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"RawInline\",\"c\":[\"html\",\"<!-- c -->\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"RawInline\",\"c\":[\"html\",\"<!-- c -->\"]}]}]}\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:commonmark": {
-      "key": "5dad87b5e0e40bec",
+      "key": "2b03a2cf15247b1c",
       "exit": 0,
       "stdout": "<!-- c -->\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:commonmark_x": {
-      "key": "c5dcb12864145269",
+      "key": "5c5d445d1f480211",
       "exit": 0,
       "stdout": "`<!-- c -->`{=html}\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:gfm": {
-      "key": "3736f2b0fc17ef59",
+      "key": "aabcadef2300fbc1",
       "exit": 0,
       "stdout": "<!-- c -->\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:markdown": {
-      "key": "bafa3e6736ddbe73",
+      "key": "a1995cd5547049f3",
       "exit": 0,
       "stdout": "`<!-- c -->`{=html}\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:markdown-raw_attribute": {
-      "key": "b4397c5f4dc589b5",
+      "key": "6f9249af8da7800d",
       "exit": 0,
       "stdout": "<!-- c -->\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:markdown-raw_html": {
-      "key": "55d2455fcf967399",
+      "key": "a336bbecc2316d01",
       "exit": 0,
       "stdout": "`<!-- c -->`{=html}\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "94216e1ab3289a46",
+      "key": "68aee34e9215da7e",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:markdown-raw_tex": {
-      "key": "13a96be6634c4cd6",
+      "key": "d2b72efcd3863c0e",
       "exit": 0,
       "stdout": "`<!-- c -->`{=html}\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:markdown_strict": {
-      "key": "2d6835aee5b77e86",
+      "key": "8326405b5c2773be",
       "exit": 0,
       "stdout": "<!-- c -->\n",
       "stderr": ""
     },
     "raw-inline-html-comment#write:plain": {
-      "key": "ff6f946b6b9f7ab3",
+      "key": "162c5ed8044be833",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
@@ -3784,65 +3784,65 @@
     "raw-inline-html5#read": {
       "key": "dcf003175efd7c50",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"html5\",\"<i>y</i>\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"html5\",\"<i>y</i>\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-html5#write:commonmark": {
-      "key": "b8f64ce4e0f4c2f1",
+      "key": "22c9e79a93c25869",
       "exit": 0,
       "stdout": "a <i>y</i> b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:commonmark_x": {
-      "key": "cfc494caad412a62",
+      "key": "079da51aa95b7802",
       "exit": 0,
       "stdout": "a `<i>y</i>`{=html5} b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:gfm": {
-      "key": "d0faca7c26370932",
+      "key": "3a848edd759183d2",
       "exit": 0,
       "stdout": "a <i>y</i> b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:markdown": {
-      "key": "810ad5a4b5ae8d84",
+      "key": "b282f3c1fcff53dc",
       "exit": 0,
       "stdout": "a `<i>y</i>`{=html5} b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:markdown-raw_attribute": {
-      "key": "92976134aebfe36e",
+      "key": "23946e366189a7ee",
       "exit": 0,
       "stdout": "a <i>y</i> b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:markdown-raw_html": {
-      "key": "e94f22a76ae5e372",
+      "key": "0afefd3635455a12",
       "exit": 0,
       "stdout": "a `<i>y</i>`{=html5} b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "7ab8ab188c6e8a4b",
+      "key": "2079abcacca81b9b",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:markdown-raw_tex": {
-      "key": "3fdc24b67db7ca3b",
+      "key": "77f636ca9b178fcb",
       "exit": 0,
       "stdout": "a `<i>y</i>`{=html5} b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:markdown_strict": {
-      "key": "270f5d04c96ff58b",
+      "key": "5894613b5cc4e2db",
       "exit": 0,
       "stdout": "a <i>y</i> b\n",
       "stderr": ""
     },
     "raw-inline-html5#write:plain": {
-      "key": "04c7ce7d3d393ac4",
+      "key": "5fe41e6f1a97651c",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -3910,65 +3910,65 @@
     "raw-inline-latex#read": {
       "key": "0f7b783500a6c7cf",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"latex\",\"\\\\textbf{y}\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"latex\",\"\\\\textbf{y}\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-latex#write:commonmark": {
-      "key": "ec9108e1e54abc94",
+      "key": "a7add43cdc3dd61c",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:commonmark_x": {
-      "key": "ab0d3ac47f50dd3d",
+      "key": "f26583502df21c2d",
       "exit": 0,
       "stdout": "a `\\textbf{y}`{=latex} b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:gfm": {
-      "key": "db490590afb5830d",
+      "key": "9317b761c2d172fd",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:markdown": {
-      "key": "7ad6743e0c3f984b",
+      "key": "1351d479b8bb4b73",
       "exit": 0,
       "stdout": "a `\\textbf{y}`{=latex} b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:markdown-raw_attribute": {
-      "key": "274290d5a379f301",
+      "key": "8b0e5b3559131a81",
       "exit": 0,
       "stdout": "a \\textbf{y} b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:markdown-raw_html": {
-      "key": "32212f2fa40f734d",
+      "key": "df2d727d132cf33d",
       "exit": 0,
       "stdout": "a `\\textbf{y}`{=latex} b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "c09a1338b9502372",
+      "key": "b53b70e1492e8642",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:markdown-raw_tex": {
-      "key": "28a79900f2632962",
+      "key": "2147971d7c796a32",
       "exit": 0,
       "stdout": "a `\\textbf{y}`{=latex} b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:markdown_strict": {
-      "key": "08b714ef4af8f1b2",
+      "key": "1978d6115f9e2882",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-latex#write:plain": {
-      "key": "a38c79b418ea668b",
+      "key": "ab3d7b10d64eb8b3",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -4036,65 +4036,65 @@
     "raw-inline-markdown#read": {
       "key": "82162963ab0e3bfa",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"markdown\",\"*m*\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"markdown\",\"*m*\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:commonmark": {
-      "key": "fa4b2465e92f8897",
+      "key": "333c16468a093dff",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:commonmark_x": {
-      "key": "3980192b5ae09094",
+      "key": "779c5293d37b8904",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:gfm": {
-      "key": "397eb6508f8a3204",
+      "key": "34b0691135df6db4",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:markdown": {
-      "key": "1dc78f64ae454fda",
+      "key": "ee29a9d3e1d60682",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:markdown-raw_attribute": {
-      "key": "e57cafd468760b50",
+      "key": "8181555330a78e00",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:markdown-raw_html": {
-      "key": "bb8d30662b420a44",
+      "key": "7a18ef68eaf632f4",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "1b5e5f5d2576ec7d",
+      "key": "17067b7e8328b80d",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:markdown-raw_tex": {
-      "key": "04713be4d5f16e8d",
+      "key": "f7df15e4675bb7dd",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:markdown_strict": {
-      "key": "64b5a72baf712abd",
+      "key": "5aff83ca680ca34d",
       "exit": 0,
       "stdout": "a *m* b\n",
       "stderr": ""
     },
     "raw-inline-markdown#write:plain": {
-      "key": "c9c6a7b9a933df1a",
+      "key": "33ed75a685f4b0c2",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -4162,65 +4162,65 @@
     "raw-inline-markdown_strict#read": {
       "key": "db7446621526b43f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"markdown_strict\",\"_s_\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"markdown_strict\",\"_s_\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:commonmark": {
-      "key": "18cadc1e1f12f17c",
+      "key": "877fcaafce39b7cc",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:commonmark_x": {
-      "key": "e1feef518c3ac3f9",
+      "key": "073afb8601f60491",
       "exit": 0,
       "stdout": "a `_s_`{=markdown_strict} b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:gfm": {
-      "key": "a8c771a057c80cc9",
+      "key": "b13d16252a3157e1",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:markdown": {
-      "key": "b55503c1105c6127",
+      "key": "cebd6ceaf47af1a7",
       "exit": 0,
       "stdout": "a _s_ b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:markdown-raw_attribute": {
-      "key": "f85151cdc2efbcbd",
+      "key": "421bef1a8df79325",
       "exit": 0,
       "stdout": "a _s_ b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:markdown-raw_html": {
-      "key": "4c21624bd37d4409",
+      "key": "26c574539b837e21",
       "exit": 0,
       "stdout": "a _s_ b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "88008834dca5e74a",
+      "key": "274ccb0a6ed29392",
       "exit": 0,
       "stdout": "a _s_ b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:markdown-raw_tex": {
-      "key": "8ea121e1addae9ba",
+      "key": "60feea4747330682",
       "exit": 0,
       "stdout": "a _s_ b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:markdown_strict": {
-      "key": "9a9a23724b097e8a",
+      "key": "6115f74e9bdb9ad2",
       "exit": 0,
       "stdout": "a _s_ b\n",
       "stderr": ""
     },
     "raw-inline-markdown_strict#write:plain": {
-      "key": "ed01cdc4e8c15467",
+      "key": "b8d0358e68bd80e7",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -4288,65 +4288,65 @@
     "raw-inline-openxml#read": {
       "key": "8dea355d7c068efc",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"openxml\",\"<w:br/>\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"openxml\",\"<w:br/>\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:commonmark": {
-      "key": "8573081b45dab34d",
+      "key": "623a9e22b9279395",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:commonmark_x": {
-      "key": "fbe26cd139e3dd7c",
+      "key": "44cb39ae9352d81c",
       "exit": 0,
       "stdout": "a `<w:br/>`{=openxml} b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:gfm": {
-      "key": "aa760886b835de2c",
+      "key": "d82237ad582cf8cc",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:markdown": {
-      "key": "8b3525c17451d98a",
+      "key": "b97d7917b51aea12",
       "exit": 0,
       "stdout": "a `<w:br/>`{=openxml} b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:markdown-raw_attribute": {
-      "key": "f3061d09f2a5fd70",
+      "key": "a0907cea4676f620",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:markdown-raw_html": {
-      "key": "125c3dbae54ee86c",
+      "key": "663dec462e55a40c",
       "exit": 0,
       "stdout": "a `<w:br/>`{=openxml} b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "ccb00e5189fa90db",
+      "key": "7dabcceb308cb7ab",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:markdown-raw_tex": {
-      "key": "5b638ab785bc882b",
+      "key": "de1a5db3d1d0537b",
       "exit": 0,
       "stdout": "a `<w:br/>`{=openxml} b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:markdown_strict": {
-      "key": "afdfb0fda2628b1b",
+      "key": "64dbb734496f73eb",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-openxml#write:plain": {
-      "key": "0ac5f413ea0508ca",
+      "key": "0148ce3e745f3f52",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -4414,65 +4414,65 @@
     "raw-inline-plain#read": {
       "key": "1492a5496bf7eb2e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"plain\",\"pl\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"plain\",\"pl\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-plain#write:commonmark": {
-      "key": "a89f4a704858d767",
+      "key": "533f09bff7e67707",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:commonmark_x": {
-      "key": "b392b574f7becbf0",
+      "key": "0298855558d1af68",
       "exit": 0,
       "stdout": "a `pl`{=plain} b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:gfm": {
-      "key": "0a57332b333b5e60",
+      "key": "8b836044e145d2b8",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:markdown": {
-      "key": "a3249fb2b10cb51e",
+      "key": "c1e0f51c78ccb4ae",
       "exit": 0,
       "stdout": "a `pl`{=plain} b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:markdown-raw_attribute": {
-      "key": "06599c415ecad8ac",
+      "key": "f1065fee1242a0c4",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:markdown-raw_html": {
-      "key": "7c424958caaf98a0",
+      "key": "bc14fca182b810f8",
       "exit": 0,
       "stdout": "a `pl`{=plain} b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "51315b694434e62d",
+      "key": "acc238d081e54045",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:markdown-raw_tex": {
-      "key": "e7d6c47e6d97093d",
+      "key": "fa5d8abc9df49835",
       "exit": 0,
       "stdout": "a `pl`{=plain} b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:markdown_strict": {
-      "key": "c03404aca22f2b6d",
+      "key": "8f72bb3f8a217e85",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-plain#write:plain": {
-      "key": "e65e78de409c535e",
+      "key": "df1144e899584eee",
       "exit": 0,
       "stdout": "a pl b\n",
       "stderr": ""
@@ -4540,65 +4540,65 @@
     "raw-inline-rtf#read": {
       "key": "ff3d71618a9225b0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"rtf\",\"\\\\par\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"rtf\",\"\\\\par\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:commonmark": {
-      "key": "1ed35c32dfdf4549",
+      "key": "0d5e47991af82e71",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:commonmark_x": {
-      "key": "3e8b245b1686e1cc",
+      "key": "49a271023a2949bc",
       "exit": 0,
       "stdout": "a `\\par`{=rtf} b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:gfm": {
-      "key": "8ddacab67f56471c",
+      "key": "2f30677bac6085cc",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:markdown": {
-      "key": "7cbf641d2deb59aa",
+      "key": "ca06f9be4b652272",
       "exit": 0,
       "stdout": "a `\\par`{=rtf} b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:markdown-raw_attribute": {
-      "key": "2df653c3e27b1230",
+      "key": "93166b8d821efab0",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:markdown-raw_html": {
-      "key": "12d6570db606b65c",
+      "key": "0f2515099d3ded0c",
       "exit": 0,
       "stdout": "a `\\par`{=rtf} b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "02ca58cb63804687",
+      "key": "290199ad477ad737",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:markdown-raw_tex": {
-      "key": "7d0f10cdd7c0b6b7",
+      "key": "3a9ffdbef0d658a7",
       "exit": 0,
       "stdout": "a `\\par`{=rtf} b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:markdown_strict": {
-      "key": "09b4d0a3bc4448c7",
+      "key": "ca25b8ceca1bd377",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-rtf#write:plain": {
-      "key": "8eb5801346856aea",
+      "key": "8625dc8aefaeeeb2",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -4666,65 +4666,65 @@
     "raw-inline-tex#read": {
       "key": "c9d75afe0103f7e2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"tex\",\"\\\\emph{x}\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Space\"},{\"t\":\"RawInline\",\"c\":[\"tex\",\"\\\\emph{x}\"]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-tex#write:commonmark": {
-      "key": "1fa00abeed10fcf7",
+      "key": "807c971b6ccd1cc7",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:commonmark_x": {
-      "key": "b31cdf5455e66cc6",
+      "key": "d4c46eb2165e6bde",
       "exit": 0,
       "stdout": "a `\\emph{x}`{=tex} b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:gfm": {
-      "key": "0a88bc2dddcebc16",
+      "key": "94cbd1b9ec61802e",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:markdown": {
-      "key": "67be3970638c86ac",
+      "key": "c02fa535fc4212cc",
       "exit": 0,
       "stdout": "a `\\emph{x}`{=tex} b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:markdown-raw_attribute": {
-      "key": "2f6bee5a04cdde7a",
+      "key": "4851a1cb5bac73e2",
       "exit": 0,
       "stdout": "a \\emph{x} b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:markdown-raw_html": {
-      "key": "462abab70df4ae56",
+      "key": "eb50d51152c8166e",
       "exit": 0,
       "stdout": "a `\\emph{x}`{=tex} b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "4b5a86935771eecd",
+      "key": "a9ff19008c688265",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:markdown-raw_tex": {
-      "key": "10f76748e901a03d",
+      "key": "73be9e5dc5dd3415",
       "exit": 0,
       "stdout": "a `\\emph{x}`{=tex} b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:markdown_strict": {
-      "key": "486e2186b085fb0d",
+      "key": "e5faef5deaafc6a5",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
     },
     "raw-inline-tex#write:plain": {
-      "key": "8fbeb44eea912bec",
+      "key": "89fb6ad44d213c0c",
       "exit": 0,
       "stdout": "a b\n",
       "stderr": ""
@@ -4792,65 +4792,65 @@
     "raw-inline-tex-macro#read": {
       "key": "369175cc22b8aff8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"RawInline\",\"c\":[\"tex\",\"\\\\foo\"]},{\"t\":\"Str\",\"c\":\"bar\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"RawInline\",\"c\":[\"tex\",\"\\\\foo\"]},{\"t\":\"Str\",\"c\":\"bar\"}]}]}\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:commonmark": {
-      "key": "a02dadc91afa7d81",
+      "key": "c95b247a17db17f1",
       "exit": 0,
       "stdout": "bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:commonmark_x": {
-      "key": "6d8e43af8e3fa818",
+      "key": "411a5ac1667be660",
       "exit": 0,
       "stdout": "`\\foo`{=tex}bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:gfm": {
-      "key": "ea787906b640d8a8",
+      "key": "d62a7403f28736f0",
       "exit": 0,
       "stdout": "bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:markdown": {
-      "key": "137c02216a28546e",
+      "key": "fb7ca766f95d1e6e",
       "exit": 0,
       "stdout": "`\\foo`{=tex}bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:markdown-raw_attribute": {
-      "key": "5d0b6b954a44307c",
+      "key": "45ea745afd0b6574",
       "exit": 0,
       "stdout": "\\foobar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:markdown-raw_html": {
-      "key": "81f25e8b2031c7e8",
+      "key": "102ff4792ec4a430",
       "exit": 0,
       "stdout": "`\\foo`{=tex}bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:markdown-raw_html-raw_tex-raw_attribute": {
-      "key": "789b893583feca0f",
+      "key": "32fdee2d015e59e7",
       "exit": 0,
       "stdout": "bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:markdown-raw_tex": {
-      "key": "c88335bebb38d7bf",
+      "key": "97e521210fd96297",
       "exit": 0,
       "stdout": "`\\foo`{=tex}bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:markdown_strict": {
-      "key": "41f00022ca4cdc4f",
+      "key": "946c9c4a854d9027",
       "exit": 0,
       "stdout": "bar\n",
       "stderr": ""
     },
     "raw-inline-tex-macro#write:plain": {
-      "key": "3980893a689835ae",
+      "key": "ef50f29ac75c9bae",
       "exit": 0,
       "stdout": "bar\n",
       "stderr": ""

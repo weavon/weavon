@@ -190,6 +190,26 @@ mod with_index {
     }
 
     #[test]
+    fn index_ignores_preflight_overlays_and_keeps_pandoc_json() {
+        let work = Work::new();
+        work.put("docs/notes.md", "# Rent\n\nDue in June.\n");
+        work.ok(&[
+            "check",
+            "docs/notes.md",
+            "--preflight",
+            "--overlay",
+            "docs/notes_overlay.png",
+        ]);
+        assert!(work.0.join("docs/notes_overlay.png.json").is_file());
+        work.put("docs/pages/page-2.png.json", "[]");
+        work.put("docs/sheet.PNG.json", "[]");
+        work.ok(&["docs/notes.md", "-t", "json", "-o", "docs/notes.json"]);
+        let summary = work.json(&["index", "docs", "--json"]);
+        assert_eq!(summary["failed"], serde_json::json!([]));
+        assert_eq!(counts(&summary), [2, 2, 0, 0, 0]);
+    }
+
+    #[test]
     fn an_update_reads_only_the_changed_files() {
         let work = Work::new();
         docs(&work);

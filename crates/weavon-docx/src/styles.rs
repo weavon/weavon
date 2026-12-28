@@ -18,7 +18,7 @@ mod props;
 pub(crate) use self::names::StyleNames;
 pub(super) use self::props::RunFlag;
 use self::props::RunStyle;
-pub(crate) use self::props::{NumPr, ParaPrExtras, ParaProps, RunProps, VertAlign};
+pub(crate) use self::props::{NumPr, ParaPrExtras, ParaProps, RunProps, VertAlign, first_fonts};
 
 const MAX_STYLE_CHAIN: usize = 64;
 /// Default cumulative style-resolution step budget per stylesheet.
@@ -123,7 +123,8 @@ impl StyleCache {
 /// Parsed style sheet from `word/styles.xml` with lazy, memoized, budgeted resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct StyleSheet {
-    styles: HashMap<Text, StyleDef>,
+    style_index: HashMap<Text, usize>,
+    style_defs: Vec<(Text, StyleDef)>,
     cache: RefCell<StyleCache>,
     default_para_style: Option<Text>,
     step_budget: usize,
@@ -133,7 +134,8 @@ pub(crate) struct StyleSheet {
 impl Default for StyleSheet {
     fn default() -> Self {
         Self {
-            styles: HashMap::new(),
+            style_index: HashMap::new(),
+            style_defs: Vec::new(),
             cache: RefCell::new(StyleCache::default()),
             default_para_style: None,
             step_budget: DEFAULT_STYLE_STEP_BUDGET,
@@ -152,36 +154,20 @@ fn extend_resolved(id: &str, def: &StyleDef, parent: Option<&ResolvedStyle>) -> 
     para_props.overlay(&def.p_pr);
     let mut run_props = parent.map(|p| p.run_props.clone()).unwrap_or_default();
     run_props.overlay(&def.r_pr);
-    let style_indent_left = para_props
-        .indent_left
-        .unwrap_or(0)
-        .saturating_sub(para_props.indent_hanging.unwrap_or(0));
     let names = StyleNames::cons(
         Arc::clone(&def.name),
         parent.map_or_else(StyleNames::new, |p| p.names.clone()),
     );
-    let is_verbatim = names.is_code_char();
-    let is_hyperlink = names.is_hyperlink();
-    let depth = parent.map_or(0, |p| p.depth) + 1;
-    let id_arc: Arc<str> = Arc::from(id);
-    let run_style = Arc::new(RunStyle {
-        font: None,
-        style_id: Some(Arc::clone(&id_arc)),
-        style_name: Some(Arc::clone(&def.name)),
-        style_names: names.clone(),
-    });
-    ResolvedStyle {
-        id_arc,
+    let depth = parent.map_or(1, |p| p.depth + 1);
+    resolved_style(
+        id,
+        Some(Arc::clone(&def.name)),
         names,
         para_props,
-        style_indent_left,
         run_props,
-        run_style,
-        is_verbatim,
-        is_hyperlink,
         depth,
-        reusable: true,
-    }
+        true,
+    )
 }
 
 fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
@@ -193,6 +179,27 @@ fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
         run_props.overlay(&def.r_pr);
         names = StyleNames::cons(Arc::clone(&def.name), names);
     }
+    resolved_style(
+        id,
+        chain.first().map(|d| Arc::clone(&d.name)),
+        names,
+        para_props,
+        run_props,
+        chain.len(),
+        false,
+    )
+}
+
+#[inline(never)]
+fn resolved_style(
+    id: &str,
+    style_name: Option<Arc<str>>,
+    names: StyleNames,
+    para_props: ParaProps,
+    run_props: RunProps,
+    depth: usize,
+    reusable: bool,
+) -> ResolvedStyle {
     let is_verbatim = names.is_code_char();
     let is_hyperlink = names.is_hyperlink();
     let style_indent_left = para_props
@@ -203,8 +210,9 @@ fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
     let run_style = Arc::new(RunStyle {
         font: None,
         style_id: Some(Arc::clone(&id_arc)),
-        style_name: chain.first().map(|d| Arc::clone(&d.name)),
+        style_name,
         style_names: names.clone(),
+        is_undefined: false,
     });
     ResolvedStyle {
         id_arc,
@@ -215,8 +223,8 @@ fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
         run_style,
         is_verbatim,
         is_hyperlink,
-        depth: chain.len(),
-        reusable: false,
+        depth,
+        reusable,
     }
 }
 
@@ -267,17 +275,26 @@ impl StyleSheet {
             if is_default && kind == "paragraph" && sheet.default_para_style.is_none() {
                 sheet.default_para_style = Some(text_from(id));
             }
-            sheet.styles.insert(
-                text_from(id),
-                StyleDef {
-                    name: Arc::from(name),
-                    based_on,
-                    p_pr,
-                    r_pr,
-                },
-            );
+            let key = text_from(id);
+            let def = StyleDef {
+                name: Arc::from(name),
+                based_on,
+                p_pr,
+                r_pr,
+            };
+            if let Some(&idx) = sheet.style_index.get(id) {
+                sheet.style_defs[idx].1 = def;
+            } else {
+                let idx = sheet.style_defs.len();
+                sheet.style_defs.push((key.clone(), def));
+                sheet.style_index.insert(key, idx);
+            }
         }
         sheet
+    }
+
+    fn style_entry(&self, id: &str) -> Option<&(Text, StyleDef)> {
+        self.style_defs.get(*self.style_index.get(id)?)
     }
 
     /// Resolves `id` on demand, reusing cached reusable parents and enforcing
@@ -286,7 +303,7 @@ impl StyleSheet {
         if let Some(entry) = self.cache.read_ref().get_cached(id) {
             return f(Some(entry));
         }
-        if !self.styles.contains_key(id) {
+        if !self.style_index.contains_key(id) {
             return f(None);
         }
         let uncached = self.resolve_uncached(id);
@@ -302,7 +319,7 @@ impl StyleSheet {
             return None;
         }
         if cache.steps_used >= self.step_budget || cache.index.len() >= self.entry_budget {
-            let def = self.styles.get(id)?;
+            let (_, def) = self.style_entry(id)?;
             return Some(build_resolved_from_chain(id, &[def]));
         }
 
@@ -325,7 +342,7 @@ impl StyleSheet {
                 fallback_direct = true;
                 break;
             }
-            let Some((stored_key, def)) = self.styles.get_key_value(cur_id) else {
+            let Some((stored_key, def)) = self.style_entry(cur_id) else {
                 break;
             };
             if walked.iter().any(|(_, seen)| std::ptr::eq(*seen, def)) {
@@ -371,7 +388,7 @@ impl StyleSheet {
             if chain.len() >= MAX_STYLE_CHAIN || cache.steps_used >= self.step_budget {
                 break;
             }
-            let Some(def) = self.styles.get(cur_id) else {
+            let Some((_, def)) = self.style_entry(cur_id) else {
                 break;
             };
             if chain.iter().any(|seen| std::ptr::eq(*seen, def)) {
@@ -382,7 +399,7 @@ impl StyleSheet {
             cur = def.based_on.as_deref();
         }
         if chain.is_empty() {
-            let def = self.styles.get(id)?;
+            let (_, def) = self.style_entry(id)?;
             return Some(build_resolved_from_chain(id, &[def]));
         }
         let resolved = build_resolved_from_chain(id, &chain);
@@ -566,6 +583,7 @@ impl StyleSheet {
                         style_id: Some(Arc::clone(&sid)),
                         style_name: Some(sid),
                         style_names: StyleNames::from_vec(vec![text_from(style_id)]),
+                        is_undefined: true,
                         ..RunStyle::default()
                     }));
                 }

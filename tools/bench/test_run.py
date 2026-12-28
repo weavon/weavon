@@ -314,6 +314,18 @@ class ProcessTest(TempDirTest):
                 self.assertGreater(sample.wall, 0)
                 self.assertGreater(sample.maxrss, 2**16)
 
+    def test_the_instruction_count_has_only_the_program_itself(self):
+        loop = "n=0; while [ $n -lt 20000 ]; do n=$((n+1)); done"
+        for wait in WAITS:
+            with self.subTest(wait=wait), mock.patch.object(run, "_wait_for_exit", getattr(run, wait)):
+                _, alone = run.run_once(["/bin/sh", "-c", loop], os.devnull)
+                _, with_child = run.run_once(["/bin/sh", "-c", f"/bin/sh -c '{loop}'; exit 0"], os.devnull)
+                self.assertIsNone(with_child.instructions)
+                if sys.platform == "darwin":
+                    self.assertGreater(alone.instructions, 20_000)
+                else:
+                    self.assertIsNone(alone.instructions)
+
     def test_probe_classifies_exit_codes(self):
         program = str(self.write("prog", FAKE_PROGRAM, 0o755))
         stdin = str(self.write("in", "x"))

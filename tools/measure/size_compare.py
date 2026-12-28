@@ -33,7 +33,7 @@ import workflow_yaml  # noqa: E402
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 RELEASE_JOB = "build"
 RELEASE_STEPS = ("Install the Rust toolchain and target", "Build the stripped binary")
-DIST_BUILD = re.compile(r"^\s*cargo build .*--profile dist(\s|$)")
+DIST_BUILD = re.compile(r"^\s*(cargo build .*--profile dist|python -B tools/measure/dist_build\.py build)(\s|$)")
 MATRIX_TARGET = "${{ matrix.target }}"
 
 

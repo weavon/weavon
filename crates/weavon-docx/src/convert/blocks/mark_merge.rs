@@ -5,21 +5,12 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// and drop-cap frames (without a Space), in O(n).
     pub(super) fn merge_tracked_and_dropcap_paragraphs(
         &self,
-        mut items: Vec<BodyItem>,
+        items: Vec<BodyItem>,
         mut origins: Option<&mut Vec<Option<Range<usize>>>>,
     ) -> Vec<BodyItem> {
         if !self.has_mergeable_para {
             if let Some(origins) = &mut origins {
                 origins.extend((0..items.len()).map(|index| Some(index..index + 1)));
-            }
-            if self.has_needs_normalize {
-                for item in &mut items {
-                    if let BodyItem::Para(p) = item
-                        && p.needs_normalize
-                    {
-                        p.inlines = normalize_inline_list(std::mem::take(&mut p.inlines));
-                    }
-                }
             }
             return items;
         }
@@ -38,15 +29,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             if let Some(origins) = &mut origins {
                 origins.extend((0..items.len()).map(|index| Some(index..index + 1)));
             }
-            if self.has_needs_normalize {
-                for item in &mut items {
-                    if let BodyItem::Para(p) = item
-                        && p.needs_normalize
-                    {
-                        p.inlines = normalize_inline_list(std::mem::take(&mut p.inlines));
-                    }
-                }
-            }
             return items;
         }
         #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,7 +42,7 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         for (index, item) in items.into_iter().enumerate() {
             match item {
-                BodyItem::Para(mut p) => {
+                BodyItem::Para(p) => {
                     let next_mode = if p.props.drop_cap {
                         MergeMode::Direct
                     } else {
@@ -109,9 +91,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                             prev.is_bibl_start = p.is_bibl_start;
                             prev.is_bibl_end = p.is_bibl_end;
                         }
-                        for inl in p.inlines {
-                            push_normalized_inline(&mut prev.inlines, inl);
-                        }
+                        self.joiner().join_inlines(&mut prev.inlines, p.inlines);
                         prev.extend_extra(p.extra);
                         mode = next_mode;
                         if let Some(origins) = &mut origins
@@ -131,7 +111,6 @@ impl<'a, 'b> Converter<'a, 'b> {
                             );
                         }
                     } else {
-                        p.inlines = normalize_inline_list(p.inlines);
                         out.push(BodyItem::Para(p));
                         if let Some(origins) = &mut origins {
                             origins.push(Some(index..index + 1));

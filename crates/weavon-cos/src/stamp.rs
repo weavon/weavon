@@ -7,7 +7,7 @@ use crate::edit::{Rect, Rotation, rect_of, rotation_of};
 use crate::error::{CosError, Result};
 use crate::filters::flate_encode;
 use crate::geometry::{Matrix, number};
-use crate::object::{Dict, Name, Object, PdfString};
+use crate::object::{Dict, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::page_edit::PageEdit;
 use crate::page_range::PageRange;
@@ -358,7 +358,7 @@ impl Drawing {
         let mut out = b"/Artifact BMC\nq\n".to_vec();
         if stamp.opacity < 1.0 {
             let mut state = Dict::new();
-            state.insert("Type", Object::Name(Name::from("ExtGState")));
+            state.insert_name("Type", "ExtGState");
             state.insert("ca", number(stamp.opacity));
             state.insert("CA", number(stamp.opacity));
             let name = edit.add_resource(overlay, "ExtGState", "GS", Object::Dict(state))?;
@@ -410,8 +410,8 @@ impl Drawing {
 
 fn image_stream(image: &StampImage) -> Result<Stream> {
     let mut dict = Dict::new();
-    dict.insert("Type", Object::Name(Name::from("XObject")));
-    dict.insert("Subtype", Object::Name(Name::from("Image")));
+    dict.insert_name("Type", "XObject");
+    dict.insert_name("Subtype", "Image");
     let data = match image {
         StampImage::Rgb {
             width,
@@ -437,9 +437,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             }
             dict.insert("Width", Object::Int(i64::from(*width)));
             dict.insert("Height", Object::Int(i64::from(*height)));
-            dict.insert("ColorSpace", Object::Name(Name::from(space)));
+            dict.insert_name("ColorSpace", space);
             dict.insert("BitsPerComponent", Object::Int(8));
-            dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+            dict.insert_name("Filter", "FlateDecode");
             flate_encode(pixels)?
         }
         StampImage::Jpeg(data) => {
@@ -453,9 +453,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             };
             dict.insert("Width", Object::Int(i64::from(frame.width)));
             dict.insert("Height", Object::Int(i64::from(frame.height)));
-            dict.insert("ColorSpace", Object::Name(Name::from(space)));
+            dict.insert_name("ColorSpace", space);
             dict.insert("BitsPerComponent", Object::Int(8));
-            dict.insert("Filter", Object::Name(Name::from("DCTDecode")));
+            dict.insert_name("Filter", "DCTDecode");
             if frame.components == 4 && frame.adobe {
                 let decode = [1, 0, 1, 0, 1, 0, 1, 0].map(Object::Int).to_vec();
                 dict.insert("Decode", Object::Array(decode));

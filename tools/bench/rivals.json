@@ -1,0 +1,950 @@
+{
+ "kind": "weavon-rivals",
+ "schema_version": 1,
+ "checked_utc": "2026-12-23T22:07:33Z",
+ "pandoc": {
+  "releases": [
+   {
+    "version": "3.15",
+    "published": "2026-12-17T07:29:50Z",
+    "macos_arm64_archive_sha256": "71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903"
+   },
+   {
+    "version": "3.14",
+    "published": "2026-11-12T04:32:26Z",
+    "macos_arm64_archive_sha256": "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304"
+   },
+   {
+    "version": "3.13",
+    "published": "2026-10-26T21:37:45Z",
+    "macos_arm64_archive_sha256": "f436d18bebbfb3ddd326597686dacab9fac5dc23bd060495020f35a28a43a7c3"
+   },
+   {
+    "version": "3.12.1",
+    "published": "2026-10-08T01:48:41Z",
+    "macos_arm64_archive_sha256": "c2146cf33a583f3ac93eccddf1bb662371d5cfcce1aad1c87ad860cca1435d46"
+   },
+   {
+    "version": "3.12",
+    "published": "2026-09-29T06:30:47Z",
+    "macos_arm64_archive_sha256": "f148ca09c9f36594db527a9fc988ad736290ce428f79594c50208cd1ec58b3c0"
+   }
+  ],
+  "nightlies": [
+   {
+    "date": "2026-12-23T07:54:38Z",
+    "commit": "d3e859b62dbb4183eb532fcac90aaaa1dd68ff38",
+    "run": 51280699679
+   },
+   {
+    "date": "2026-12-22T07:54:38Z",
+    "commit": "25367165050c666c69d72f47d2034c096daf3884",
+    "run": 51004867397
+   },
+   {
+    "date": "2026-12-21T07:54:40Z",
+    "commit": "79c267434a0b18ce16c5b232712f8c2fe34ad13a",
+    "run": 50755237856
+   },
+   {
+    "date": "2026-12-20T07:54:38Z",
+    "commit": "c9a2be23ae8304b7511051efe5404cc9aa0028c7",
+    "run": 50598835190
+   },
+   {
+    "date": "2026-12-19T07:54:38Z",
+    "commit": "851b02fec5d68487e181b1dfd0eeb4b7887d0124",
+    "run": 50462260436
+   }
+  ]
+ },
+ "quarto": {
+  "releases": [
+   {
+    "version": "2.0.56-nightly.20261223",
+    "published": "2026-12-23T09:15:43Z",
+    "macos_arm64_archive_sha256": "421bbe4b8be5eb5daf691d38fd8e730f4a15a63a76b087f681764dc0ea04a138"
+   },
+   {
+    "version": "2.0.55",
+    "published": "2026-12-22T23:27:27Z",
+    "macos_arm64_archive_sha256": "03486c4b7caf7b890f6d8532315ec32f1423eca760a11c6d25e0ec70668d3d7e"
+   },
+   {
+    "version": "2.0.54",
+    "published": "2026-12-17T00:25:32Z",
+    "macos_arm64_archive_sha256": "eab54e20106708a67c962cc295020d4063247410ca608241418b5d3fa5c0a818"
+   },
+   {
+    "version": "2.0.53",
+    "published": "2026-12-15T23:50:40Z",
+    "macos_arm64_archive_sha256": "c736ab3ffd3ca9a021f4f517eb2bdc4dc463d9665720f478856659ea4c98be55"
+   },
+   {
+    "version": "2.0.52",
+    "published": "2026-12-11T14:17:37Z",
+    "macos_arm64_archive_sha256": "77ceaae1ec26cc4a5a28b0a98b194a3be6b431ff78b578dad2e184722c884192"
+   }
+  ]
+ },
+ "speed": {
+  "measured_utc": "2026-12-23T23:49:59Z",
+  "machine": "Apple M5 Max",
+  "weavon": {
+   "version": "0.3.2",
+   "sha256": "52e2a2821bbe005ec6953199232a584b84ef47ed1d7ec03d7f6022f15c2b8a6b"
+  },
+  "ratios": {
+   "start:version": {
+    "3.15": 7.96,
+    "3.14": 7.94
+   },
+   "start:empty-document": {
+    "3.15": 6.55,
+    "3.14": 6.66
+   },
+   "first-use:readme": {
+    "3.15": 4.14,
+    "3.14": 4.53
+   },
+   "first-use:readme/without": {
+    "3.15": 6.7,
+    "3.14": 7.14
+   },
+   "first-use:emoji-name": {
+    "3.15": 4.5,
+    "3.14": 4.54
+   },
+   "first-use:emoji-name/without": {
+    "3.15": 7.13,
+    "3.14": 7.06
+   },
+   "first-use:path-with-colons": {
+    "3.15": 4.45,
+    "3.14": 4.68
+   },
+   "first-use:path-with-colons/without": {
+    "3.15": 7.28,
+    "3.14": 7.34
+   },
+   "first-use:curly-quote-heading": {
+    "3.15": 4.88,
+    "3.14": 4.55
+   },
+   "first-use:curly-quote-heading/without": {
+    "3.15": 7.15,
+    "3.14": 7.43
+   },
+   "first-use:entity": {
+    "3.15": 5.6,
+    "3.14": 5.7
+   },
+   "first-use:entity/without": {
+    "3.15": 7.58,
+    "3.14": 7.36
+   },
+   "first-use:math": {
+    "3.15": 6.65,
+    "3.14": 6.49
+   },
+   "first-use:math/without": {
+    "3.15": 7.02,
+    "3.14": 6.63
+   },
+   "first-use:table": {
+    "3.15": 6.87,
+    "3.14": 6.6
+   },
+   "first-use:table/without": {
+    "3.15": 7.44,
+    "3.14": 7.02
+   },
+   "first-use:footnote": {
+    "3.15": 6.45,
+    "3.14": 6.46
+   },
+   "first-use:footnote/without": {
+    "3.15": 7.01,
+    "3.14": 7.04
+   },
+   "first-use:template": {
+    "3.15": 3.24,
+    "3.14": 3.17
+   },
+   "first-use:template/without": {
+    "3.15": 6.45,
+    "3.14": 6.46
+   },
+   "first-use:code-bash": {
+    "3.15": 4.68,
+    "3.14": 5.17
+   },
+   "first-use:code-bash/without": {
+    "3.15": 7.26,
+    "3.14": 7.44
+   },
+   "first-use:code-c": {
+    "3.15": 3.92,
+    "3.14": 4.1
+   },
+   "first-use:code-c/without": {
+    "3.15": 6.95,
+    "3.14": 6.88
+   },
+   "first-use:code-cpp": {
+    "3.15": 1.88,
+    "3.14": 3.44
+   },
+   "first-use:code-cpp/without": {
+    "3.15": 6.92,
+    "3.14": 6.85
+   },
+   "first-use:code-go": {
+    "3.15": 3.69,
+    "3.14": 3.85
+   },
+   "first-use:code-go/without": {
+    "3.15": 6.87,
+    "3.14": 7.24
+   },
+   "first-use:code-html": {
+    "3.15": 4.23,
+    "3.14": 4.05
+   },
+   "first-use:code-html/without": {
+    "3.15": 7.33,
+    "3.14": 6.95
+   },
+   "first-use:code-java": {
+    "3.15": 2.96,
+    "3.14": 3.85
+   },
+   "first-use:code-java/without": {
+    "3.15": 7.1,
+    "3.14": 6.89
+   },
+   "first-use:code-javascript": {
+    "3.15": 2.69,
+    "3.14": 3.36
+   },
+   "first-use:code-javascript/without": {
+    "3.15": 6.54,
+    "3.14": 6.56
+   },
+   "first-use:code-json": {
+    "3.15": 5.27,
+    "3.14": 5.33
+   },
+   "first-use:code-json/without": {
+    "3.15": 7.31,
+    "3.14": 6.97
+   },
+   "first-use:code-python": {
+    "3.15": 6.44,
+    "3.14": 6.92
+   },
+   "first-use:code-python/without": {
+    "3.15": 6.66,
+    "3.14": 6.62
+   },
+   "first-use:code-rust": {
+    "3.15": 4.34,
+    "3.14": 4.55
+   },
+   "first-use:code-rust/without": {
+    "3.15": 6.85,
+    "3.14": 6.67
+   },
+   "first-use:code-sql": {
+    "3.15": 3.73,
+    "3.14": 3.47
+   },
+   "first-use:code-sql/without": {
+    "3.15": 6.8,
+    "3.14": 6.69
+   },
+   "first-use:code-toml": {
+    "3.15": 3.41,
+    "3.14": 3.58
+   },
+   "first-use:code-toml/without": {
+    "3.15": 7.09,
+    "3.14": 7.14
+   },
+   "first-use:code-typescript": {
+    "3.15": 2.62,
+    "3.14": 2.81
+   },
+   "first-use:code-typescript/without": {
+    "3.15": 5.98,
+    "3.14": 6.22
+   },
+   "first-use:code-yaml": {
+    "3.15": 5.15,
+    "3.14": 5.2
+   },
+   "first-use:code-yaml/without": {
+    "3.15": 6.36,
+    "3.14": 6.41
+   },
+   "book:markdown-html": {
+    "3.15": 46.74,
+    "3.14": 120.39
+   },
+   "book:markdown-docx": {
+    "3.15": 11.04,
+    "3.14": 21.0
+   },
+   "book:markdown-epub": {
+    "3.15": 9.05,
+    "3.14": 13.6
+   },
+   "book:markdown-latex": {
+    "3.15": 48.28,
+    "3.14": 104.7
+   },
+   "book:markdown-json": {
+    "3.15": 40.09,
+    "3.14": 90.03
+   },
+   "book:gfm-html": {
+    "3.15": 25.44,
+    "3.14": 83.23
+   },
+   "book:html-markdown": {
+    "3.15": 11.82,
+    "3.14": 15.44
+   },
+   "book:html-json": {
+    "3.15": 76.74,
+    "3.14": 94.21
+   },
+   "book:latex-html": {
+    "3.15": 18.22,
+    "3.14": 27.25
+   },
+   "book:docx-html": {
+    "3.15": 52.99,
+    "3.14": 121.18
+   },
+   "book:docx-markdown": {
+    "3.15": 12.46,
+    "3.14": 26.05
+   },
+   "book:epub-markdown": {
+    "3.15": 18.69,
+    "3.14": 22.73
+   },
+   "book:rst-html": {
+    "3.15": 19.3,
+    "3.14": 23.57
+   },
+   "book:org-html": {
+    "3.15": 4.31,
+    "3.14": 7.69
+   },
+   "book:asciidoc-html": {
+    "3.15": 1.65,
+    "3.14": 2.73
+   },
+   "book:ipynb-html": {
+    "3.15": 31.05,
+    "3.14": 57.81
+   },
+   "book:json-html": {
+    "3.15": 35.2,
+    "3.14": 78.47
+   },
+   "book:json-json": {
+    "3.15": 62.23,
+    "3.14": 95.56
+   },
+   "book:json-latex": {
+    "3.15": 37.92,
+    "3.14": 62.43
+   },
+   "book:json-docx": {
+    "3.15": 8.23,
+    "3.14": 12.07
+   },
+   "book:json-typst": {
+    "3.15": 6.2,
+    "3.14": 12.61
+   },
+   "read:asciidoc": {
+    "3.15": 1.23,
+    "3.14": 1.45
+   },
+   "read:biblatex": {
+    "3.15": 5.67,
+    "3.14": 6.72
+   },
+   "read:bibtex": {
+    "3.15": 5.83,
+    "3.14": 6.86
+   },
+   "read:bits": {
+    "3.15": 4.68,
+    "3.14": 4.83
+   },
+   "read:commonmark": {
+    "3.15": 12.78,
+    "3.14": 22.03
+   },
+   "read:commonmark_x": {
+    "3.15": 14.56,
+    "3.14": 31.44
+   },
+   "read:creole": {
+    "3.15": 4.01,
+    "3.14": 4.33
+   },
+   "read:csljson": {
+    "3.15": 1.9,
+    "3.14": 1.85
+   },
+   "read:csv": {
+    "3.15": 7.53,
+    "3.14": 6.79
+   },
+   "read:djot": {
+    "3.15": 4.8,
+    "3.14": 5.2
+   },
+   "read:docbook": {
+    "3.15": 2.75,
+    "3.14": 3.8
+   },
+   "read:docx": {
+    "3.15": 18.01,
+    "3.14": 33.86
+   },
+   "read:dokuwiki": {
+    "3.15": 3.81,
+    "3.14": 4.17
+   },
+   "read:endnotexml": {
+    "3.15": 4.55,
+    "3.14": 5.94
+   },
+   "read:epub": {
+    "3.15": 18.65,
+    "3.14": 22.68
+   },
+   "read:fb2": {
+    "3.15": 4.3,
+    "3.14": 6.91
+   },
+   "read:fodt": {
+    "3.15": 2.9,
+    "3.14": 4.44
+   },
+   "read:gfm": {
+    "3.15": 13.31,
+    "3.14": 29.78
+   },
+   "read:haddock": {
+    "3.15": 4.62,
+    "3.14": 4.65
+   },
+   "read:html": {
+    "3.15": 28.87,
+    "3.14": 42.22
+   },
+   "read:ipynb": {
+    "3.15": 19.72,
+    "3.14": 26.93
+   },
+   "read:jats": {
+    "3.15": 4.34,
+    "3.14": 6.27
+   },
+   "read:jira": {
+    "3.15": 2.24,
+    "3.14": 2.51
+   },
+   "read:json": {
+    "3.15": 14.07,
+    "3.14": 21.4
+   },
+   "read:latex": {
+    "3.15": 14.5,
+    "3.14": 17.27
+   },
+   "read:man": {
+    "3.15": 8.16,
+    "3.14": 10.37
+   },
+   "read:markdown": {
+    "3.15": 19.44,
+    "3.14": 35.11
+   },
+   "read:markdown_github": {
+    "3.15": 16.89,
+    "3.14": 25.5
+   },
+   "read:markdown_mmd": {
+    "3.15": 16.62,
+    "3.14": 26.84
+   },
+   "read:markdown_phpextra": {
+    "3.15": 16.8,
+    "3.14": 26.76
+   },
+   "read:markdown_strict": {
+    "3.15": 11.28,
+    "3.14": 18.28
+   },
+   "read:mdoc": {
+    "3.15": 8.94,
+    "3.14": 8.92
+   },
+   "read:mediawiki": {
+    "3.15": 2.84,
+    "3.14": 3.09
+   },
+   "read:muse": {
+    "3.15": 3.45,
+    "3.14": 3.9
+   },
+   "read:native": {
+    "3.15": 15.52,
+    "3.14": 17.19
+   },
+   "read:odt": {
+    "3.15": 3.08,
+    "3.14": 4.86
+   },
+   "read:opml": {
+    "3.15": 12.81,
+    "3.14": 21.75
+   },
+   "read:org": {
+    "3.15": 4.65,
+    "3.14": 5.07
+   },
+   "read:pod": {
+    "3.15": 9.99,
+    "3.14": 10.15
+   },
+   "read:pptx": {
+    "3.15": 6.02,
+    "3.14": 10.28
+   },
+   "read:ris": {
+    "3.15": 5.68,
+    "3.14": 5.6
+   },
+   "read:rst": {
+    "3.15": 17.64,
+    "3.14": 19.24
+   },
+   "read:rtf": {
+    "3.15": 11.34,
+    "3.14": 12.22
+   },
+   "read:t2t": {
+    "3.15": 6.11,
+    "3.14": 6.98
+   },
+   "read:textile": {
+    "3.15": 7.4,
+    "3.14": 9.34
+   },
+   "read:tikiwiki": {
+    "3.15": 7.81,
+    "3.14": 8.5
+   },
+   "read:tsv": {
+    "3.15": 6.15,
+    "3.14": 6.14
+   },
+   "read:twiki": {
+    "3.15": 8.29,
+    "3.14": 8.79
+   },
+   "read:typst": {
+    "3.15": 5.09,
+    "3.14": 8.61
+   },
+   "read:vimwiki": {
+    "3.15": 10.26,
+    "3.14": 10.17
+   },
+   "read:xlsx": {
+    "3.15": 4.38,
+    "3.14": 7.06
+   },
+   "read:xml": {
+    "3.15": 4.01,
+    "3.14": 5.96
+   },
+   "write:ansi": {
+    "3.15": 3.51,
+    "3.14": 6.32
+   },
+   "write:asciidoc": {
+    "3.15": 4.74,
+    "3.14": 9.48
+   },
+   "write:asciidoc_legacy": {
+    "3.15": 5.0,
+    "3.14": 9.46
+   },
+   "write:asciidoctor": {
+    "3.15": 4.99,
+    "3.14": 9.19
+   },
+   "write:bbcode": {
+    "3.15": 4.53,
+    "3.14": 6.48
+   },
+   "write:bbcode_fluxbb": {
+    "3.15": 4.98,
+    "3.14": 7.19
+   },
+   "write:bbcode_hubzilla": {
+    "3.15": 4.53,
+    "3.14": 6.45
+   },
+   "write:bbcode_phpbb": {
+    "3.15": 4.98,
+    "3.14": 7.2
+   },
+   "write:bbcode_steam": {
+    "3.15": 4.49,
+    "3.14": 6.46
+   },
+   "write:bbcode_xenforo": {
+    "3.15": 4.49,
+    "3.14": 6.39
+   },
+   "write:beamer": {
+    "3.15": 15.73,
+    "3.14": 25.68
+   },
+   "write:biblatex": {
+    "3.15": 5.4,
+    "3.14": 5.37
+   },
+   "write:bibtex": {
+    "3.15": 5.78,
+    "3.14": 5.96
+   },
+   "write:chunkedhtml": {
+    "3.15": 4.44,
+    "3.14": 5.83
+   },
+   "write:commonmark": {
+    "3.15": 6.01,
+    "3.14": 10.03
+   },
+   "write:commonmark_x": {
+    "3.15": 3.97,
+    "3.14": 6.99
+   },
+   "write:context": {
+    "3.15": 5.6,
+    "3.14": 10.07
+   },
+   "write:csljson": {
+    "3.15": 1.44,
+    "3.14": 1.53
+   },
+   "write:djot": {
+    "3.15": 5.99,
+    "3.14": 10.38
+   },
+   "write:docbook": {
+    "3.15": 8.02,
+    "3.14": 16.87
+   },
+   "write:docbook4": {
+    "3.15": 8.03,
+    "3.14": 16.93
+   },
+   "write:docbook5": {
+    "3.15": 8.01,
+    "3.14": 16.87
+   },
+   "write:docx": {
+    "3.15": 6.96,
+    "3.14": 10.75
+   },
+   "write:dokuwiki": {
+    "3.15": 10.18,
+    "3.14": 13.65
+   },
+   "write:dzslides": {
+    "3.15": 13.68,
+    "3.14": 25.23
+   },
+   "write:epub": {
+    "3.15": 6.32,
+    "3.14": 8.28
+   },
+   "write:epub2": {
+    "3.15": 6.27,
+    "3.14": 8.22
+   },
+   "write:epub3": {
+    "3.15": 6.32,
+    "3.14": 8.29
+   },
+   "write:fb2": {
+    "3.15": 8.78,
+    "3.14": 11.34
+   },
+   "write:fodt": {
+    "3.15": 4.37,
+    "3.14": 6.33
+   },
+   "write:gfm": {
+    "3.15": 3.82,
+    "3.14": 6.79
+   },
+   "write:haddock": {
+    "3.15": 6.76,
+    "3.14": 10.01
+   },
+   "write:html": {
+    "3.15": 12.39,
+    "3.14": 26.77
+   },
+   "write:html4": {
+    "3.15": 12.96,
+    "3.14": 25.13
+   },
+   "write:html5": {
+    "3.15": 13.95,
+    "3.14": 28.57
+   },
+   "write:icml": {
+    "3.15": 8.82,
+    "3.14": 12.2
+   },
+   "write:ipynb": {
+    "3.15": 5.93,
+    "3.14": 7.86
+   },
+   "write:jats": {
+    "3.15": 9.17,
+    "3.14": 19.24
+   },
+   "write:jats_archiving": {
+    "3.15": 9.15,
+    "3.14": 19.16
+   },
+   "write:jats_articleauthoring": {
+    "3.15": 9.19,
+    "3.14": 19.21
+   },
+   "write:jats_publishing": {
+    "3.15": 9.18,
+    "3.14": 19.23
+   },
+   "write:jira": {
+    "3.15": 4.79,
+    "3.14": 7.43
+   },
+   "write:json": {
+    "3.15": 16.3,
+    "3.14": 23.74
+   },
+   "write:latex": {
+    "3.15": 14.96,
+    "3.14": 24.53
+   },
+   "write:man": {
+    "3.15": 5.91,
+    "3.14": 10.03
+   },
+   "write:markdown": {
+    "3.15": 4.29,
+    "3.14": 7.57
+   },
+   "write:markdown_github": {
+    "3.15": 3.81,
+    "3.14": 6.81
+   },
+   "write:markdown_mmd": {
+    "3.15": 3.77,
+    "3.14": 6.77
+   },
+   "write:markdown_phpextra": {
+    "3.15": 3.78,
+    "3.14": 6.86
+   },
+   "write:markdown_strict": {
+    "3.15": 6.17,
+    "3.14": 10.23
+   },
+   "write:markua": {
+    "3.15": 4.06,
+    "3.14": 7.39
+   },
+   "write:mediawiki": {
+    "3.15": 5.29,
+    "3.14": 9.81
+   },
+   "write:ms": {
+    "3.15": 7.33,
+    "3.14": 12.28
+   },
+   "write:muse": {
+    "3.15": 9.78,
+    "3.14": 13.17
+   },
+   "write:native": {
+    "3.15": 5.59,
+    "3.14": 7.67
+   },
+   "write:odt": {
+    "3.15": 4.96,
+    "3.14": 6.97
+   },
+   "write:opendocument": {
+    "3.15": 4.61,
+    "3.14": 7.43
+   },
+   "write:opml": {
+    "3.15": 5.34,
+    "3.14": 7.13
+   },
+   "write:org": {
+    "3.15": 5.86,
+    "3.14": 10.51
+   },
+   "write:plain": {
+    "3.15": 5.0,
+    "3.14": 9.39
+   },
+   "write:pptx": {
+    "3.15": 7.25,
+    "3.14": 9.41
+   },
+   "write:revealjs": {
+    "3.15": 12.91,
+    "3.14": 24.3
+   },
+   "write:rst": {
+    "3.15": 5.85,
+    "3.14": 10.65
+   },
+   "write:rtf": {
+    "3.15": 14.39,
+    "3.14": 19.66
+   },
+   "write:s5": {
+    "3.15": 12.28,
+    "3.14": 23.78
+   },
+   "write:slideous": {
+    "3.15": 11.35,
+    "3.14": 22.02
+   },
+   "write:slidy": {
+    "3.15": 12.58,
+    "3.14": 23.88
+   },
+   "write:t2t": {
+    "3.15": 5.17,
+    "3.14": 7.35
+   },
+   "write:tei": {
+    "3.15": 8.52,
+    "3.14": 17.18
+   },
+   "write:texinfo": {
+    "3.15": 6.27,
+    "3.14": 10.72
+   },
+   "write:textile": {
+    "3.15": 7.24,
+    "3.14": 9.96
+   },
+   "write:typst": {
+    "3.15": 6.32,
+    "3.14": 11.73
+   },
+   "write:vimdoc": {
+    "3.15": 8.28,
+    "3.14": 11.83
+   },
+   "write:xml": {
+    "3.15": 6.42,
+    "3.14": 9.67
+   },
+   "write:xwiki": {
+    "3.15": 10.87,
+    "3.14": 14.33
+   },
+   "write:zimwiki": {
+    "3.15": 11.85,
+    "3.14": 15.2
+   },
+   "pdf:book": {
+    "3.15+typst": 2.58,
+    "3.15+tectonic": 7.0,
+    "3.14+typst": 3.5,
+    "3.14+tectonic": 7.99
+   },
+   "large:markdown-html": {
+    "3.15": 54.53,
+    "3.14": 137.06
+   },
+   "large:markdown-json": {
+    "3.15": 45.14,
+    "3.14": 99.01
+   },
+   "large:markdown-docx": {
+    "3.15": 15.25,
+    "3.14": 25.59
+   },
+   "large:json-json": {
+    "3.15": 85.89,
+    "3.14": 114.23
+   },
+   "large:html-json": {
+    "3.15": 89.43,
+    "3.14": 98.68
+   },
+   "large:json-html": {
+    "3.15": 40.46,
+    "3.14": 91.1
+   },
+   "large:latex-json": {
+    "3.15": 18.38,
+    "3.14": 19.67
+   },
+   "large:docx-json": {
+    "3.15": 66.66
+   }
+  },
+  "failures": [
+   "book:typst-html x830: exit code 64: (line 56, column 5): The Typst evaluation limit was exceeded."
+  ]
+ },
+ "quarto_compatibility": {
+  "measured_utc": "2026-12-23T23:09:57Z",
+  "quarto": "2.0.56-nightly.20261223",
+  "weavon": "0.3.2",
+  "pandoc": "3.14",
+  "formats": {
+   "native": "equal",
+   "json": "equal",
+   "markdown": "equal",
+   "gfm": "equal",
+   "commonmark": "equal",
+   "latex": "equal",
+   "typst": "equal",
+   "rst": "equal",
+   "org": "equal",
+   "plain": "equal",
+   "docx": "equal",
+   "odt": "equal",
+   "pptx": "different",
+   "epub": "equal"
+  }
+ }
+}

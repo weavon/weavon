@@ -90,7 +90,7 @@ fn write(doc: &Pandoc, _: &WriterOptions, _: &mut Context) -> Result<Text> {
 mod tests {
     use super::*;
 
-    const EMPTY: &str = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}"#;
+    const EMPTY: &str = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[]}"#;
 
     #[test]
     fn the_writer_adds_no_final_newline() {

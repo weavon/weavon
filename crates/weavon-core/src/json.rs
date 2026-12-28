@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use weavon_base::json::{Escapes, push_string};
+
 pub(crate) enum Json {
     Number(u64),
     String(String),
@@ -51,23 +53,7 @@ impl Json {
     }
 }
 
-/// Writes a JSON string literal with the escapes of RFC 8259.
+/// Appends a JSON string. It escapes each control character, also U+007F to U+009F.
 pub(crate) fn write_json_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if c.is_control() => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    push_string(out, text, Escapes::Controls);
 }

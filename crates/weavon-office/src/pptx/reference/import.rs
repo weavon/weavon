@@ -31,12 +31,12 @@ impl Reference {
                         .and_then(|id| rels.get(id))
                         .and_then(|rel| internal_target(&main_path, rel))
                 })
-                .collect()
+                .gather()
         } else {
             Vec::new()
         };
-        main_rels.retain(|rel| !rel_kind(rel, "slide"));
-        roots.retain(|rel| !rel_kind(rel, "thumbnail"));
+        main_rels.keep(|rel| !rel_kind(rel, "slide"));
+        roots.keep(|rel| !rel_kind(rel, "thumbnail"));
         let mut width = 9_144_000;
         let mut height = 6_858_000;
         if let Some(size) = main.root.child(P, "sldSz") {
@@ -49,6 +49,7 @@ impl Reference {
             mut parts,
             mut layouts,
             table_style,
+            other_style_mar_l,
         } = collect_parts(
             package,
             from_shadow,
@@ -70,7 +71,7 @@ impl Reference {
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         let entry_order = names
             .iter()
             .cloned()
@@ -108,6 +109,7 @@ impl Reference {
             source_slides,
             from_shadow,
             reserved_notes: HashSet::new(),
+            other_style_mar_l,
             width,
             height,
         };
@@ -252,29 +254,12 @@ impl Reference {
             let kind = layout.kind();
             let mut shapes = String::new();
             for (index, (kind, slot)) in layout.placeholders().iter().copied().enumerate() {
-                let position = default_bounds(layout, slot, self.width, self.height, self.native)
-                    .transform("a");
-                {
-                    weavon_data::push_wrap_u64(
-                        &mut shapes,
-                        "<p:sp><p:nvSpPr><p:cNvPr id=\"",
-                        (index + 2) as u64,
-                        "\" name=\"",
-                    );
-                    shapes.push_str(kind);
-                    shapes.push_str("\" /><p:cNvSpPr /><p:nvPr><p:ph type=\"");
-                    shapes.push_str(kind);
-                    weavon_data::push_wrap_u64(
-                        &mut shapes,
-                        "\" idx=\"",
-                        (slot) as u64,
-                        "\" /></p:nvPr></p:nvSpPr><p:spPr>",
-                    );
-                    shapes.push_str(&position);
-                    shapes.push_str(
-                        "</p:spPr><p:txBody><a:bodyPr /><a:lstStyle /><a:p /></p:txBody></p:sp>",
-                    );
-                }
+                let bounds = default_bounds(layout, slot, self.width, self.height, self.native);
+                let body = match (layout, slot) {
+                    (Layout::Title | Layout::Section, 0) => r#"<a:bodyPr anchor="b" />"#,
+                    _ => "<a:bodyPr />",
+                };
+                push_placeholder(&mut shapes, index + 2, kind, slot, bounds, body);
             }
             self.add_xml(
                 path.clone(),
@@ -314,13 +299,26 @@ impl Reference {
                             && weavon_ast::is_name!(*kind, "" | "obj" | "body" | "pic" | "tbl")
                     })
                     .map(|(_, slot)| *slot)
-                    .collect(),
+                    .gather(),
                 slots: Vec::new(),
                 placeholders: Vec::new(),
                 shape_ids: Vec::new(),
                 group: String::new(),
                 namespaces: Vec::new(),
             });
+        }
+        let mut shapes = String::new();
+        for (slot, kind, body) in [
+            (
+                0,
+                "title",
+                r#"<a:bodyPr anchor="ctr"><a:normAutofit /></a:bodyPr>"#,
+            ),
+            (1, "body", "<a:bodyPr><a:normAutofit /></a:bodyPr>"),
+        ] {
+            let bounds =
+                default_bounds(Layout::Content, slot, self.width, self.height, self.native);
+            push_placeholder(&mut shapes, slot + 2, kind, slot, bounds, body);
         }
         let styles = master_styles();
         self.add_xml(
@@ -329,8 +327,9 @@ impl Reference {
             weavon_data::concat_slices(&[
                 "<p:sldMaster ",
                 NAMESPACES,
-                "><p:cSld><p:spTree>",
+                r#"><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1" /></p:bgRef></p:bg><p:spTree>"#,
                 TREE,
+                &shapes,
                 "</p:spTree></p:cSld>",
                 COLORS,
                 "<p:sldLayoutIdLst>",
@@ -344,6 +343,34 @@ impl Reference {
         self.add_xml(theme.into(), "theme", theme_xml(self.native));
         layouts
     }
+}
+
+fn push_placeholder(
+    shapes: &mut String,
+    id: usize,
+    kind: &str,
+    slot: usize,
+    bounds: Bounds,
+    body: &str,
+) {
+    weavon_data::push_slices(
+        shapes,
+        &[
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"",
+            &weavon_data::usize_str(id),
+            "\" name=\"",
+            kind,
+            "\" /><p:cNvSpPr /><p:nvPr><p:ph type=\"",
+            kind,
+            "\" idx=\"",
+            &weavon_data::usize_str(slot),
+            "\" /></p:nvPr></p:nvSpPr><p:spPr>",
+            &bounds.transform("a"),
+            "</p:spPr><p:txBody>",
+            body,
+            "<a:lstStyle /><a:p /></p:txBody></p:sp>",
+        ],
+    );
 }
 
 fn content_types(
@@ -376,6 +403,7 @@ struct PartWalk {
     parts: BTreeMap<String, Vec<u8>>,
     layouts: Vec<(String, LayoutPart)>,
     table_style: String,
+    other_style_mar_l: [Option<i64>; 9],
 }
 
 fn collect_parts(
@@ -391,7 +419,7 @@ fn collect_parts(
     let mut queue: Vec<_> = roots
         .iter()
         .filter_map(|rel| internal_target("", rel))
-        .collect();
+        .gather();
     queue.extend(
         main_rels
             .iter()
@@ -399,6 +427,7 @@ fn collect_parts(
     );
     let mut layouts: Vec<(String, LayoutPart)> = Vec::new();
     let mut table_style = DEFAULT_TABLE_STYLE.to_owned();
+    let mut other_style_mar_l = [None; 9];
     let table_styles_path = main_rels
         .iter()
         .find(|rel| rel_kind(rel, "tableStyles"))
@@ -451,19 +480,29 @@ fn collect_parts(
         {
             table_style = style.to_owned();
         }
-        let bytes = if !from_shadow
-            && overrides.get(&path).is_some_and(|mime| {
-                mime.ends_with(".slideMaster+xml") || mime.ends_with(".viewProps+xml")
-            }) {
+        let is_slide_master = overrides
+            .get(&path)
+            .is_some_and(|mime| mime.ends_with(".slideMaster+xml"));
+        let is_view_props = overrides
+            .get(&path)
+            .is_some_and(|mime| mime.ends_with(".viewProps+xml"));
+        let bytes = if is_slide_master || (!from_shadow && is_view_props) {
             let mut document = PartXml::from_bytes(&bytes, &package.xml_budget)
                 .map_err(|error| package.error(error.format_pandoc()))?;
-            if document.root.name.local == "viewPr" {
-                document
-                    .root
-                    .attrs
-                    .retain(|(name, _)| name.ns.is_some() || name.local != "lastView");
+            if is_slide_master && other_style_mar_l.iter().all(Option::is_none) {
+                other_style_mar_l = read_other_style_mar_l(&document.root);
             }
-            canonical_xml(&document)
+            if !from_shadow {
+                if document.root.name.local == "viewPr" {
+                    document
+                        .root
+                        .attrs
+                        .keep(|(name, _)| name.ns.is_some() || name.local != "lastView");
+                }
+                canonical_xml(&document)
+            } else {
+                bytes
+            }
         } else {
             bytes
         };
@@ -473,7 +512,35 @@ fn collect_parts(
         parts,
         layouts,
         table_style,
+        other_style_mar_l,
     })
+}
+
+const DEFAULT_OTHER_STYLE_MAR_L: i64 = 347_663;
+const LVL_PPR_NAMES: [&str; 9] = [
+    "lvl1pPr", "lvl2pPr", "lvl3pPr", "lvl4pPr", "lvl5pPr", "lvl6pPr", "lvl7pPr", "lvl8pPr",
+    "lvl9pPr",
+];
+
+fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
+    let mut margins = [None; 9];
+    let Some(other) = root
+        .child(P, "txStyles")
+        .and_then(|styles| styles.child(P, "otherStyle"))
+    else {
+        return margins;
+    };
+    for (slot, name) in margins.iter_mut().zip(LVL_PPR_NAMES) {
+        if let Some(level) = other.child(A, name) {
+            *slot = Some(
+                level
+                    .attr_unqualified("marL")
+                    .and_then(weavon_data::parse_i64)
+                    .unwrap_or(DEFAULT_OTHER_STYLE_MAR_L),
+            );
+        }
+    }
+    margins
 }
 
 fn unreached_entries(

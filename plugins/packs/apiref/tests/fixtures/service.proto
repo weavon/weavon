@@ -1,0 +1,60 @@
+// Copyright 2026 The shop.
+
+syntax = "proto3";
+
+package shop.v1;
+
+import "google/protobuf/timestamp.proto";
+import public "shop/money.proto";
+
+option java_package = "example.shop.v1";
+
+// Reads and writes orders.
+service OrderService {
+  // Reads one order.
+  rpc GetOrder(GetOrderRequest) returns (Order) {
+    option (google.api.http) = {
+      get: "/v1/orders/{id}"
+    };
+  }
+  // Sends each change of an order.
+  rpc WatchOrders(stream WatchRequest) returns (stream .shop.v1.Order);
+  rpc OldOrder(GetOrderRequest) returns (Order) { option deprecated = true; }
+}
+
+message GetOrderRequest {
+  string id = 1; // The identifier of the order.
+}
+
+message WatchRequest {}
+
+/* An order of a customer. */
+message Order {
+  // A line of an order.
+  message Line {
+    string sku = 1;
+    uint32 count = 2 [json_name = "n"];
+  }
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OPEN = 1; // The customer can change the order.
+    STATE_SENT = 2 [deprecated = true];
+  }
+
+  string id = 1;
+  State state = 2;
+  repeated Line lines = 3;
+  map<string, Line> by_sku = 4;
+  optional string note = 5;
+  google.protobuf.Timestamp created = 6;
+
+  oneof payment {
+    // The number of the card.
+    string card = 7;
+    string invoice = 8;
+  }
+
+  reserved 9, 20 to 30;
+  reserved "price";
+}

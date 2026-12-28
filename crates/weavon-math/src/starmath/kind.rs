@@ -69,6 +69,8 @@ pub(super) enum Kind {
     Accent,
     /// A group in braces.
     Group,
+    /// A table (`matrix { ... }`).
+    Table,
     /// `\mid`.
     Bar,
     /// A large operator with scripts in a line, for example `sum_1`.
@@ -102,6 +104,7 @@ impl Kind {
             | Kind::Root
             | Kind::Text
             | Kind::Group
+            | Kind::Table
             | Kind::StyledText => 4,
             Kind::UnnamedRelation | Kind::Open | Kind::LeftFence => 5,
             Kind::Minus => 6,
@@ -143,6 +146,7 @@ impl Kind {
             Kind::CloseBrace => 11,
             Kind::Bar => 12,
             Kind::Fraction => 13,
+            Kind::Table => 14,
         }
     }
 
@@ -181,21 +185,21 @@ impl Kind {
 /// is column `n` of [`Kind::column`]. The table comes from Pandoc: the
 /// pairs of `tests/starmath.tsv`.
 const SPACE: [u16; 15] = [
-    0b00011101010110, // identifier
-    0b00011101110111, // Greek letter
-    0b00000011010101, // named symbol
-    0b11111111111111, // spaced operator
-    0b00000000010100, // fraction
-    0b00000000000100, // open delimiter
-    0b00000001010101, // minus
-    0b00011101010111, // function
-    0b00000001010111, // close delimiter
-    0b00001001010111, // fenced
-    0b00000000000100, // open brace
-    0b00000111010101, // accent
-    0b00000000010100, // bar
-    0b10011101010111, // large operator with scripts
-    0b00011101010111, // upright item
+    0b000011101010110, // identifier
+    0b000011101110111, // Greek letter
+    0b000000011010101, // named symbol
+    0b111111111111111, // spaced operator
+    0b000000000010100, // fraction
+    0b000000000000100, // open delimiter
+    0b000000001010101, // minus
+    0b000011101010111, // function
+    0b100000001010111, // close delimiter
+    0b100001001010111, // fenced
+    0b000000000000100, // open brace
+    0b000000111010101, // accent
+    0b000000000010100, // bar
+    0b010011101010111, // large operator with scripts
+    0b000011101010111, // upright item
 ];
 
 /// The kind of an item that is not a fence of a pair.
@@ -244,7 +248,8 @@ pub(super) fn kind(item: &Exp, display: bool) -> Kind {
             Kind::Glued
         }
 
-        Exp::Group(_) | Exp::Table { .. } => Kind::Group,
+        Exp::Group(_) => Kind::Group,
+        Exp::Table { .. } => Kind::Table,
         Exp::Text(..) | Exp::Stack { .. } | Exp::Enclose(..) => Kind::Text,
         Exp::Frac { .. } => Kind::Fraction,
         Exp::Sqrt(_) | Exp::Root(..) => Kind::Root,

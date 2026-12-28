@@ -1,45 +1,22 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
-fn intern_slice(tokens: &mut [Tok], input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
-    for tok in tokens {
-        pool.intern_tok(input, tok)?;
-    }
-    Ok(())
-}
-
-fn intern_arc_slice(
+fn visit_arc_slice(
     tokens: &mut Arc<[Tok]>,
-    input: &str,
-    pool: &mut TextPool,
+    only_if_source_or_code: bool,
+    visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
 ) -> Result<(), SpanLimit> {
-    if tokens
-        .iter()
-        .any(|tok| tok.span.is_source() || matches!(tok.kind(), Kind::InlineCode(_)))
+    if !only_if_source_or_code
+        || tokens
+            .iter()
+            .any(|tok| tok.span.is_source() || matches!(tok.kind(), Kind::InlineCode(_)))
     {
         let mut owned = tokens.to_vec();
-        intern_slice(&mut owned, input, pool)?;
+        visit(&mut owned)?;
         *tokens = owned.into();
     }
-    Ok(())
-}
-
-fn remap_slice(tokens: &mut [Tok], arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-    for tok in tokens {
-        TextPool::remap_tok(tok, arena_delta, code_delta)?;
-    }
-    Ok(())
-}
-
-fn remap_arc_slice(
-    tokens: &mut Arc<[Tok]>,
-    arena_delta: u32,
-    code_delta: u32,
-) -> Result<(), SpanLimit> {
-    let mut owned = tokens.to_vec();
-    remap_slice(&mut owned, arena_delta, code_delta)?;
-    *tokens = owned.into();
     Ok(())
 }
 
@@ -49,76 +26,40 @@ mod delimited;
 
 use delimited::DelimitedMatch;
 
-trait MacroExt {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
+fn visit_macro_tokens(
+    m: &mut Macro,
+    only_if_source_or_code: bool,
+    visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+) -> Result<(), SpanLimit> {
+    if let Some(default) = &mut m.default {
+        visit(default)?;
+    }
+    if let Some(signature) = &mut m.signature {
+        Arc::make_mut(signature).visit_tokens_mut(visit)?;
+    }
+    visit_arc_slice(&mut m.body, only_if_source_or_code, visit)?;
+    if let Some(delimiters) = &mut m.delimiters {
+        let delimiters = Arc::make_mut(delimiters);
+        for chunk in &mut delimiters.chunks {
+            visit(&mut chunk.tokens)?;
+        }
+    }
+    Ok(())
 }
 
-impl MacroExt for Macro {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            intern_slice(default, input, pool)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).intern_tokens(input, pool)?;
-        }
-        intern_arc_slice(&mut self.body, input, pool)?;
-        if let Some(delimiters) = &mut self.delimiters {
-            let delimiters = Arc::make_mut(delimiters);
-            for chunk in &mut delimiters.chunks {
-                intern_slice(&mut chunk.tokens, input, pool)?;
-            }
-        }
-        Ok(())
+fn visit_env_macro_tokens(
+    e: &mut EnvironmentMacro,
+    visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+) -> Result<(), SpanLimit> {
+    if let Some(default) = &mut e.default {
+        visit(default)?;
     }
-
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            remap_slice(default, arena_delta, code_delta)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).remap_tokens(arena_delta, code_delta)?;
-        }
-        remap_arc_slice(&mut self.body, arena_delta, code_delta)?;
-        if let Some(delimiters) = &mut self.delimiters {
-            let delimiters = Arc::make_mut(delimiters);
-            for chunk in &mut delimiters.chunks {
-                remap_slice(&mut chunk.tokens, arena_delta, code_delta)?;
-            }
-        }
-        Ok(())
+    if let Some(signature) = &mut e.signature {
+        Arc::make_mut(signature).visit_tokens_mut(visit)?;
     }
-}
-
-trait EnvironmentMacroExt {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
-}
-
-impl EnvironmentMacroExt for EnvironmentMacro {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            intern_slice(default, input, pool)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).intern_tokens(input, pool)?;
-        }
-        intern_slice(&mut self.begin, input, pool)?;
-        intern_slice(&mut self.end, input, pool)?;
-        Ok(())
-    }
-
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            remap_slice(default, arena_delta, code_delta)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).remap_tokens(arena_delta, code_delta)?;
-        }
-        remap_slice(&mut self.begin, arena_delta, code_delta)?;
-        remap_slice(&mut self.end, arena_delta, code_delta)?;
-        Ok(())
-    }
+    visit(&mut e.begin)?;
+    visit(&mut e.end)?;
+    Ok(())
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -130,16 +71,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let (arena_delta, code_delta) = self.pool.merge_from(state.pool)?;
         if arena_delta != 0 || code_delta != 0 {
             let mut err = None;
+            let mut remap = |tokens: &mut [Tok]| -> Result<(), SpanLimit> {
+                for tok in tokens {
+                    TextPool::remap_tok(tok, arena_delta, code_delta)?;
+                }
+                Ok(())
+            };
             state.macros.for_each_mut(|m| {
                 if err.is_none()
-                    && let Err(e) = m.remap(arena_delta, code_delta)
+                    && let Err(e) = visit_macro_tokens(m, false, &mut remap)
                 {
                     err = Some(e);
                 }
             });
             state.environments.for_each_mut(|e| {
                 if err.is_none()
-                    && let Err(e) = e.remap(arena_delta, code_delta)
+                    && let Err(e) = visit_env_macro_tokens(e, &mut remap)
                 {
                     err = Some(e);
                 }
@@ -162,16 +109,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let input = p.input;
         let pool = &mut p.pool;
         let mut err = None;
+        let mut intern = |tokens: &mut [Tok]| -> Result<(), SpanLimit> {
+            for tok in tokens {
+                pool.intern_tok(input, tok)?;
+            }
+            Ok(())
+        };
         p.macros.for_each_mut(|m| {
             if err.is_none()
-                && let Err(e) = m.intern(input, pool)
+                && let Err(e) = visit_macro_tokens(m, true, &mut intern)
             {
                 err = Some(e);
             }
         });
         p.environments.for_each_mut(|e| {
             if err.is_none()
-                && let Err(e) = e.intern(input, pool)
+                && let Err(e) = visit_env_macro_tokens(e, &mut intern)
             {
                 err = Some(e);
             }
@@ -199,10 +152,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             };
             let tok_text = self.tok_text(&tok);
-            if word && tok_text.starts_with(char::is_alphabetic) {
+            if word && tok_text.starts_with(is_haskell_alpha) {
                 text.push(' ');
             }
-            word = tok.tag() == KindTag::Word && tok_text.ends_with(char::is_alphabetic);
+            word = tok.tag() == KindTag::Word && tok_text.ends_with(is_haskell_alpha);
             text.push_str(tok_text);
         }
         Ok(text)
@@ -292,30 +245,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             match name_str {
                 "bgroup" | "egroup" => {
-                    let is_bgroup = name_str == "bgroup";
-                    let before = self.bumps;
-                    // The word is read again after `unread`, and recorded then.
-                    let Some(mut token) = self.unrecorded(|parser| {
-                        let token = parser.bump();
-                        parser.skip_word_spaces();
-                        token
-                    }) else {
-                        return Ok(());
-                    };
-                    // As in Pandoc, the text of the word holds the spaces after it.
-                    if self.bumps > before + 1 && token.span.is_source() {
-                        let start = token.span.byte_start();
-                        let end = start + token.span.len();
-                        let spaces = self.input[end..]
-                            .bytes()
-                            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                            .count();
-                        if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
-                            token.span = span;
-                        }
+                    self.expand_group_word(name_str == "bgroup");
+                    return Ok(());
+                }
+                "csname" => {
+                    if self.expand_csname(macros, depth)? {
+                        expanded_any = true;
+                        continue;
                     }
-                    token.set_group_word(is_bgroup);
-                    self.unread(vec![token]);
                     return Ok(());
                 }
                 "expandafter" => {
@@ -345,7 +282,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 _ => {}
             }
             if let Some(value) = self.condition_value(name_str, macros) {
-                if !self.conditional(name_str, value, depth)? {
+                let read =
+                    self.unrecorded(|parser| Cold(parser).conditional(name_str, value, depth))?;
+                if !read {
                     return Ok(());
                 }
                 expanded_any = true;
@@ -388,7 +327,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .then(|| self.macros.get(name_str).cloned())
                 .flatten()
             else {
-                if is_document_helper_candidate(name_str) {
+                if matches!(
+                    name_str.as_bytes().first(),
+                    Some(
+                        b'I' | b'S' | b'B' | b'U' | b'E' | b'P' | b'i' | b'f' | b'd' | b's' | b'e'
+                    )
+                ) {
                     let owned = name_str.to_owned();
                     if self.expand_document_helper(&owned, depth)? {
                         expanded_any = true;
@@ -428,7 +372,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let required = definition
                 .parameters
                 .saturating_sub(usize::from(definition.default.is_some()));
-            if !self.arguments_ahead(required) {
+            if !self.arguments_ahead(required)
+                || definition.default.is_some() && self.as_ref().open_option_after_word()
+            {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 return Ok(());
             }
             let recorded = self.recorders.mark();
@@ -444,11 +393,106 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
+    fn expand_group_word(&mut self, is_bgroup: bool) {
+        let before = self.bumps;
+        let Some(mut token) = self.unrecorded(|parser| {
+            let token = parser.bump();
+            parser.skip_word_spaces();
+            token
+        }) else {
+            return;
+        };
+        if self.bumps > before + 1 && token.span.is_source() {
+            let start = token.span.byte_start();
+            let end = start + token.span.len();
+            let spaces = self.input[end..]
+                .bytes()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
+            if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
+                token.span = span;
+            }
+        }
+        token.set_group_word(is_bgroup);
+        self.unread(vec![token]);
+    }
+
+    #[inline(never)]
+    fn expand_csname(&mut self, macros: bool, depth: u32) -> R<bool> {
+        let Some(name) = self.take_csname() else {
+            return Ok(false);
+        };
+        let is_known = (macros && self.macros.contains_key(&name))
+            || name.chars().all(is_haskell_alpha)
+                && (!is_latex_unknown_command(&name, self.native_features)
+                    || self.is_active_definition(&name));
+        if is_known {
+            let tok = self.synthetic(Kind::Word, &weavon_ast::join_text!("\\", name))?;
+            self.push_tokens("csname", depth, vec![tok])?;
+            return Ok(true);
+        }
+        let mut characters = name.chars();
+        if let (Some(symbol), None) = (characters.next(), characters.next())
+            && is_symbol_command(symbol)
+        {
+            self.skip_word_spaces();
+            let tok = self.synthetic(Kind::Symbol(symbol), &weavon_ast::join_text!("\\", name))?;
+            self.push_tokens("csname", depth, vec![tok])?;
+            return Ok(true);
+        }
+        let raw = weavon_ast::join_text!("\\csname ", name, "\\endcsname");
+        let mut tok = self.synthetic(Kind::Word, &raw)?;
+        tok.frozen = true;
+        self.unread(vec![tok]);
+        Ok(false)
+    }
+
+    /// Takes `\csname name\endcsname` and returns the name. Like Pandoc, it
+    /// takes a name of characters only. With a command, a group or a line end
+    /// between the two words, it takes nothing, and the reader reads each word
+    /// as a command and the tokens between them as text.
+    fn take_csname(&mut self) -> Option<Text> {
+        let mut look = self.ahead_from(1);
+        while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+        let mut name = Text::default();
+        for tok in look.take(MAX_FAST_SCAN_TOKENS) {
+            match tok.kind() {
+                Kind::Letters
+                | Kind::Other(_)
+                | Kind::Space
+                | Kind::Dollar
+                | Kind::Tab
+                | Kind::Sup
+                | Kind::Sub
+                | Kind::Tilde => name.push_str(self.tok_text(tok)),
+                Kind::Word if !name.is_empty() && self.is_word(tok, "endcsname") => {
+                    while let Some(tok) = self.bump() {
+                        if self.is_word(&tok, "endcsname") {
+                            break;
+                        }
+                    }
+                    return Some(name);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Expands the token after the next token, then puts the next token back.
+    #[inline(never)]
     fn expand_after(&mut self, depth: u32) -> R<()> {
         let Some(mut next) = self.bump() else {
             return Ok(());
         };
+        if self
+            .peek_raw()
+            .is_some_and(|tok| self.is_word(tok, "csname"))
+            && let Some(name) = self.take_csname()
+        {
+            let word = self.synthetic(Kind::Word, &weavon_ast::join_text!("\\", name))?;
+            return self.push_tokens("expandafter", depth, vec![next, word]);
+        }
         let expands = self.peek_raw().is_some_and(|tok| {
             self.tok_word(tok).is_some_and(|name| {
                 self.macros.get(name).is_some_and(|definition| {
@@ -470,7 +514,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if next.tag() == KindTag::Word
             && let Some(first) = expanded.first().copied()
             && first.kind() == Kind::Letters
-            && self.tok_text(&first).chars().all(char::is_alphabetic)
+            && self.tok_text(&first).chars().all(is_haskell_alpha)
         {
             let combined = weavon_ast::join_text!(self.tok_text(&next), self.tok_text(&first));
             next.span = self.pool.push_str(&combined)?;
@@ -503,7 +547,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(());
         }
         let limit = self.expansion_limit();
-        let (replacement, missing) = substitute(&definition.body, arguments, limit)
+        let (replacement, missing) = substitute(&definition.body, arguments, limit, self.context)?
             .ok_or_else(|| self.budget_spent(name))?;
         if let Some((call_tok, call_origin, with_note)) = call.as_ref().filter(|_| missing) {
             if replacement.is_empty() {
@@ -531,7 +575,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.pending.clear();
             self.pending_origins.clear();
             self.position = self.tokens.len();
-            self.profile_valid = 0;
+            self.truncate_pending_tables(0);
         }
         let has_tokens = !replacement.is_empty();
         self.push_called(name, depth, replacement, call.map(|(_, origin, _)| origin))?;
@@ -580,27 +624,33 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         body: &[Tok],
         arguments: &[Vec<Tok>],
     ) -> R<()> {
-        let (replacement, _) = substitute(body, arguments, self.expansion_limit())
+        let (replacement, _) = substitute(body, arguments, self.expansion_limit(), self.context)?
             .ok_or_else(|| self.budget_spent(name))?;
         self.push_tokens(name, depth, replacement)
     }
 
     /// Puts the tokens of an expansion into the input.
+    #[inline(never)]
     pub(super) fn push_tokens(&mut self, name: &str, depth: u32, mut out: Vec<Tok>) -> R<()> {
         if depth + 1 > MAX_EXPANSION_DEPTH {
             // This stop is not a budget stop, so the flag follows the last stop.
             self.budget_spent.set(false);
             return Err(Stop::Loop(text_from(name)));
         }
-        let cost = token_cost(&out);
+        let cost = token_cost_checked(&out, self.context)?;
         if cost > self.expansion_limit() {
             return Err(self.budget_spent(name));
         }
         self.expanded += cost;
-        let next_depth = (depth + 1) as u16;
+        let next_depth = (depth + 1) as u8;
         let input = self.input;
         let pool = &self.pool;
-        for tok in &mut out {
+        for (i, tok) in out.iter_mut().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
             tok.depth = next_depth;
             if tok.tag() == KindTag::Word {
                 if tok.is_word("bgroup", input, pool) {
@@ -610,12 +660,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
         }
-        self.pending.extend(out.into_iter().rev());
+        self.pending.reserve(out.len());
+        for (ci, chunk) in out.rchunks(DEADLINE_STEPS).enumerate() {
+            if ci > 0 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            self.pending.extend(chunk.iter().rev().copied());
+        }
         Ok(())
     }
 
     /// Expands the start or end of an environment that the input defines.
     /// Returns false when NAME is not such an environment.
+    #[inline(never)]
     fn expand_environment(&mut self, begin: bool) -> R<bool> {
         let Some(name) = self.environment_name_ahead() else {
             return Ok(false);
@@ -651,15 +708,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             let arguments =
                 self.macro_arguments(definition.parameters, definition.default, false)?;
-            let (body, end) = self.environment_body_and_end(&name);
+            let (body, end) = self.environment_body_and_end(&name)?;
             (arguments, body, end)
         };
         let closed = end_origin.is_some();
+        let body_cost = token_cost_checked(&body, self.context)?;
         let limit = self
             .expansion_limit()
-            .saturating_sub(token_cost(&body))
+            .saturating_sub(body_cost)
             .saturating_sub(2);
-        let (begin, _) = substitute(&definition.begin, &arguments, limit)
+        let (begin, _) = substitute(&definition.begin, &arguments, limit, self.context)?
             .ok_or_else(|| self.budget_spent(&name))?;
         if !self.native_features {
             // Pandoc puts the environment between a `\bgroup` and an
@@ -670,8 +728,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .pending_origins
                 .last()
                 .map_or(Origin::Included, |&(_, origin)| origin);
-            let rest = limit.saturating_sub(token_cost(&begin));
-            let (mut end, _) = substitute(&definition.end, &arguments, rest)
+            let begin_cost = token_cost_checked(&begin, self.context)?;
+            let rest = limit.saturating_sub(begin_cost);
+            let (mut end, _) = substitute(&definition.end, &arguments, rest, self.context)?
                 .ok_or_else(|| self.budget_spent(&name))?;
             let mut open = vec![self.group_word(true)?];
             if let Some(end_macro) = &end_macro {
@@ -686,30 +745,47 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 end.push(self.group_word(false)?);
                 self.push_called(&name, depth, end, end_origin)?;
             }
+            let body_starts_with_space =
+                body.first().is_some_and(|tok| tok.tag() == KindTag::Space);
+            let begin_ends_with_word = begin
+                .iter()
+                .rev()
+                .find(|tok| tok.tag() != KindTag::Space)
+                .is_some_and(|tok| tok.tag() == KindTag::Word);
             self.push_called(&name, depth, body, Some(body_origin))?;
             open.extend(begin);
+            if body_starts_with_space && begin_ends_with_word {
+                open.push(self.synthetic(Kind::Comment, "")?);
+            }
             self.push_called(&name, depth, open, begin_origin)?;
             return Ok(true);
         }
         let mut all = begin;
         all.extend(body);
         if closed {
-            let (end, _) = substitute(&definition.end, &arguments, limit - token_cost(&all))
+            let all_cost = token_cost_checked(&all, self.context)?;
+            let (end, _) = substitute(&definition.end, &arguments, limit - all_cost, self.context)?
                 .ok_or_else(|| self.budget_spent(&name))?;
             all.extend(end);
         }
         let mut groups = 0usize;
-        let declaration = all.iter().any(|token| {
+        let mut declaration = false;
+        for (i, token) in all.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
             match token.kind() {
                 Kind::Open => groups += 1,
                 Kind::Close => groups = groups.saturating_sub(1),
-                Kind::Word if groups == 0 => {
-                    return self.tok_word(token).is_some_and(is_declaration);
+                Kind::Word if groups == 0 && self.tok_word(token).is_some_and(is_declaration) => {
+                    declaration = true;
+                    break;
                 }
                 _ => {}
             }
-            false
-        });
+        }
         let opens_with_line_end = self.block_start
             && all
                 .iter()
@@ -749,7 +825,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             _ => false,
         };
-        if !tokens.iter().any(defined) {
+        let mut has_defined = false;
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
+            if defined(tok) {
+                has_defined = true;
+                break;
+            }
+        }
+        if !has_defined {
             return Ok(tokens);
         }
         self.with_tokens(tokens, |parser| {
@@ -772,7 +860,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(text);
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let tokens = tokenize_into_arena(&text, &mut self.pool, lhs)?;
+        let tokens = self.tokenize(&text, lhs)?;
         let expanded = self.expand_tokens(tokens.clone())?;
         if expanded.len() == tokens.len()
             && expanded
@@ -782,55 +870,62 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             return Ok(text);
         }
-        Ok(self.tokens_text(&expanded))
+        self.tokens_text_checked(&expanded)
     }
 }
 
-#[inline]
-fn is_document_helper_candidate(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "IfNoValueTF"
-            | "IfNoValueT"
-            | "IfNoValueF"
-            | "IfValueTF"
-            | "IfValueT"
-            | "IfValueF"
-            | "IfBooleanTF"
-            | "IfBooleanT"
-            | "IfBooleanF"
-            | "IfBlankTF"
-            | "IfBlankT"
-            | "IfBlankF"
-            | "ShowCommand"
-            | "ifstrequal"
-            | "BooleanTrue"
-            | "BooleanFalse"
-            | "UseName"
-            | "ExpandArgs"
-            | "ProcessList"
-            | "inteval"
-            | "fpeval"
-            | "dimeval"
-            | "skipeval"
-            | "expandableinput"
+/// True for the character of a control symbol that Pandoc knows, such as `\&`.
+/// Pandoc does not know the command of another character in `\csname`.
+fn is_symbol_command(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '$'
+            | '&'
+            | '\''
+            | '('
+            | ','
+            | '-'
+            | '.'
+            | '/'
+            | '='
+            | '@'
+            | '['
+            | '^'
+            | '_'
+            | '`'
+            | '|'
+            | '~'
     )
 }
 
 /// The tokens of a macro body with its parameters replaced by arguments.
-pub(super) fn token_cost(tokens: &[Tok]) -> usize {
-    // A long literal uses more memory than a one-character token.
-    tokens.iter().map(|tok| 1 + tok.span.len() / 64).sum()
+pub(super) fn token_cost_checked(tokens: &[Tok], context: &Context) -> R<usize> {
+    let mut cost = 0usize;
+    for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
+        if ci > 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        for tok in chunk {
+            cost += 1 + tok.span.len() / 64;
+        }
+    }
+    Ok(cost)
 }
 
 pub(super) fn substitute(
     body: &[Tok],
     arguments: &[Vec<Tok>],
     mut limit: usize,
-) -> Option<(Vec<Tok>, bool)> {
+    context: &Context,
+) -> R<Option<(Vec<Tok>, bool)>> {
     let mut tokens = body.iter().peekable();
     let mut out = Vec::new();
+    let mut steps = 0usize;
     while let Some(tok) = tokens.next() {
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         let replacement = if tok.kind() == Kind::Param(0)
             && tok.span.len() == 1
             && let Some(next) = tokens.next_if(|tok| matches!(tok.kind(), Kind::Param(_)))
@@ -838,14 +933,32 @@ pub(super) fn substitute(
             std::slice::from_ref(next)
         } else if let Kind::Param(n @ 1..) = tok.kind() {
             let Some(argument) = arguments.get(usize::from(n) - 1) else {
-                return Some((out, true));
+                return Ok(Some((out, true)));
             };
             argument
         } else {
             std::slice::from_ref(tok)
         };
-        limit = limit.checked_sub(token_cost(replacement))?;
-        out.extend_from_slice(replacement);
+        let cost = if replacement.len() == 1 {
+            1 + replacement[0].span.len() / 64
+        } else {
+            token_cost_checked(replacement, context)?
+        };
+        let Some(next_limit) = limit.checked_sub(cost) else {
+            return Ok(None);
+        };
+        limit = next_limit;
+        if replacement.len() <= DEADLINE_STEPS {
+            out.extend_from_slice(replacement);
+        } else {
+            out.reserve(replacement.len());
+            for (ci, chunk) in replacement.chunks(DEADLINE_STEPS).enumerate() {
+                if ci > 0 && context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
+                out.extend_from_slice(chunk);
+            }
+        }
     }
-    Some((out, false))
+    Ok(Some((out, false)))
 }

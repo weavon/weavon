@@ -995,6 +995,8 @@ def run(pandoc, case, home):
             os.makedirs(os.path.dirname(full), exist_ok=True)
             with open(full, "wb") as handle:
                 handle.write(encode(text))
+            if text.startswith("#!"):
+                os.chmod(full, 0o755)
         args = [a.replace("{root}", root) for a in case["args"]]
         env = {"PATH": os.environ.get("PATH", ""), "HOME": home,
                "XDG_DATA_HOME": os.path.join(home, "share"), "GHCRTS": "-M512m",

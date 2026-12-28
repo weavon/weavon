@@ -5,13 +5,15 @@ use std::rc::Rc;
 use std::time::Instant;
 use weavon_ast::slicing::CellExt as _;
 
-use mlua::{HookTriggers, Lua, LuaOptions, StdLib, VmState};
+use crate::peek::{Peek, PeekError};
+use crate::push;
+use mlua::{Lua, LuaOptions, StdLib};
 use weavon_core::{CancelToken, Error};
 
 /// How much of the Lua standard library a script gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    /// The libraries of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `io`, `os`, `debug` and `package` with
+    /// The libraries of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: `io`, `os`, `debug` and `package` with
     /// `package.loadlib`. A script has the access of the program itself, as
     /// in Pandoc, also when Pandoc runs with `--sandbox`. This mode is not a
     /// security boundary.
@@ -87,7 +89,7 @@ impl RuntimeLimits {
 }
 
 /// The number of VM instructions between two checks of the budget.
-const HOOK_INTERVAL: u32 = 1000;
+const HOOK_INTERVAL: std::ffi::c_int = 1000;
 
 /// The message of the error that stops a script at the instruction limit.
 pub const INSTRUCTION_LIMIT_MESSAGE: &str = "the script reached the Lua instruction limit";
@@ -104,10 +106,11 @@ pub const CANCELLED_MESSAGE: &str = "The conversion was cancelled.";
 /// Shared preemption, instruction-budget, and fatal-error control block for
 /// one Lua state.
 ///
-/// Stored both in `lua.app_data` (for Rust hooks, `LuaRuntime::set_interrupt`,
-/// and fatal OS errors) and in Lua's registry via `crate::bridge::install_control`
-/// so instrumented C loops in Lua (`lstrlib.c`, `ltablib.c`) and LPeg (`lpvm.c`,
-/// `lpcap.c`) poll the exact same state across the main thread and coroutines.
+/// Stored both in `lua.app_data` (for `LuaRuntime::set_interrupt` and fatal OS
+/// errors) and in the C state of Lua via `crate::bridge::install_control` so the
+/// instruction hook and instrumented C loops in Lua (`lstrlib.c`, `ltablib.c`) and
+/// LPeg (`lpvm.c`, `lpcap.c`) poll the exact same state across the main thread and
+/// coroutines.
 pub(crate) struct VmControl {
     deadline: Cell<Option<Instant>>,
     cancel: RefCell<Option<CancelToken>>,
@@ -263,8 +266,6 @@ impl VmControl {
     }
 }
 
-/// Removes what restricted mode must not have and that `Lua::new_with`
-/// always loads with the base library.
 /// The message of the error when a script of restricted or sandboxed mode
 /// gives a table a metatable with a `__gc` field.
 pub const FINALIZER_MESSAGE: &str =
@@ -276,14 +277,11 @@ pub(crate) struct NoFinalizers;
 
 /// Returns an error when `metatable` has a `__gc` field and the state
 /// refuses `__gc` metamethods.
-pub(crate) fn check_finalizer(lua: &Lua, metatable: &mlua::Table) -> mlua::Result<()> {
+pub(crate) fn check_finalizer(lua: &Lua, metatable: &mlua::Table) -> Peek<()> {
     if lua.app_data_ref::<NoFinalizers>().is_some()
-        && !matches!(
-            crate::push::raw_get_value(metatable, "__gc")?,
-            mlua::Value::Nil
-        )
+        && !matches!(push::raw_get_value(metatable, "__gc")?, mlua::Value::Nil)
     {
-        return Err(mlua::Error::runtime(FINALIZER_MESSAGE));
+        return Err(PeekError::throw(FINALIZER_MESSAGE.into()));
     }
     Ok(())
 }
@@ -338,6 +336,10 @@ impl LuaRuntime {
 
     /// Makes a Lua state with the libraries of `mode` and the given limits.
     pub fn with_limits(mode: Mode, limits: RuntimeLimits) -> Result<Self, Error> {
+        Self::build(mode, limits).map_err(|error| script_error(&error))
+    }
+
+    fn build(mode: Mode, limits: RuntimeLimits) -> Peek<Self> {
         let locale = (mode == Mode::Full)
             .then(|| {
                 use_environment_locale();
@@ -352,26 +354,21 @@ impl LuaRuntime {
                     | StdLib::STRING
                     | StdLib::UTF8
                     | StdLib::MATH;
-                Lua::new_with(libs, LuaOptions::default()).map_err(|e| to_error(&e))?
+                Lua::new_with(libs, LuaOptions::default())?
             }
         };
         if mode != Mode::Full {
-            let set_output: mlua::Function = lua
-                .load(crate::chunks::restrict())
-                .set_name("=weavon setup")
-                .call(PATTERN_LIMIT_MESSAGE)
-                .map_err(|e| to_error(&e))?;
-            lua.set_named_registry_value(PRINT_OUTPUT, set_output)
-                .map_err(|e| to_error(&e))?;
+            let setup = push::load(&lua, crate::chunks::restrict(), "=weavon setup")?;
+            let set_output = push::call(&setup, vec![push::text(&lua, PATTERN_LIMIT_MESSAGE)?])?;
+            lua.set_named_registry_value(PRINT_OUTPUT, set_output)?;
         }
         let file_metatable = if mode == Mode::Sandboxed {
-            Some(crate::sandbox::install(&lua).map_err(|e| to_error(&e))?)
+            Some(crate::sandbox::install(&lua)?)
         } else {
             None
         };
         if mode != Mode::Full {
-            crate::bridge::refuse_finalizers(&lua, FINALIZER_MESSAGE, file_metatable)
-                .map_err(|e| to_error(&e))?;
+            crate::bridge::refuse_finalizers(&lua, FINALIZER_MESSAGE, file_metatable)?;
             lua.set_app_data(NoFinalizers);
         }
         let control = Rc::new(VmControl::new());
@@ -379,16 +376,16 @@ impl LuaRuntime {
         control.set_memory(limits.max_memory, ast_memory.used_rc());
         lua.set_app_data(ast_memory);
         lua.set_app_data(Rc::clone(&control));
-        crate::bridge::install_control(&lua, Rc::clone(&control)).map_err(|e| to_error(&e))?;
+        crate::bridge::install_control(&lua, Rc::clone(&control))?;
         lua.set_app_data(limits);
         lua.set_app_data(mode);
-        crate::lpeg::install(&lua, mode).map_err(|e| to_error(&e))?;
+        crate::lpeg::install(&lua, mode)?;
         if let Some(bytes) = limits.max_memory {
-            lua.set_memory_limit(bytes).map_err(|e| to_error(&e))?;
+            lua.set_memory_limit(bytes)?;
         }
         control.set_max_instructions(limits.max_instructions);
         if limits.max_instructions.is_some() {
-            set_instruction_hook(&lua, Rc::clone(&control)).map_err(|e| to_error(&e))?;
+            set_instruction_hook(&lua)?;
         }
         let host_hook = Cell::new(crate::bridge::hook_state(&lua));
         Ok(LuaRuntime {
@@ -433,7 +430,7 @@ impl LuaRuntime {
             return Ok(());
         }
         if !self.hooked.get() {
-            set_instruction_hook(&self.lua, Rc::clone(&self.control)).map_err(|e| to_error(&e))?;
+            set_instruction_hook(&self.lua).map_err(|error| script_error(&error))?;
             self.hooked.set(true);
             self.host_hook.set(crate::bridge::hook_state(&self.lua));
         }
@@ -448,6 +445,11 @@ impl LuaRuntime {
     /// Returns the `mlua` handle of the state.
     pub fn lua(&self) -> &Lua {
         &self.lua
+    }
+
+    /// Returns the message of the limit, deadline, or cancellation that stopped this state.
+    pub(crate) fn stop(&self) -> Option<&'static str> {
+        self.control.stopped.get()
     }
 
     /// Returns `true` when this state stopped on a limit, deadline, cancel, or fatal error.
@@ -475,7 +477,7 @@ impl LuaRuntime {
     }
 
     /// Resets per-run instruction, deadline, cancel, and memory counters for pool reuse.
-    pub(crate) fn reset_limits(&self, limits: RuntimeLimits) -> mlua::Result<()> {
+    pub(crate) fn reset_limits(&self, limits: RuntimeLimits) -> Peek<()> {
         self.control.reset(limits.max_instructions);
         self.lua.set_app_data(limits);
         if let Some(bytes) = limits.max_memory {
@@ -489,28 +491,32 @@ impl LuaRuntime {
     /// In restricted and sandboxed mode the chunk must be text: Lua does not check
     /// binary chunks, and a crafted one can read and write memory.
     pub fn run(&self, name: &str, source: &[u8]) -> Result<(), Error> {
-        load_code(&self.lua, self.mode, source)
-            .set_name(name)
-            .exec()
-            .map_err(|e| to_error(&e))
+        load_code(&self.lua, self.mode, source, name)
+            .and_then(|chunk| push::call_all(&chunk, Vec::new()))
+            .map_err(|e| to_error(&e))?;
+        Ok(())
     }
 }
 
-/// Prepares a chunk of code from outside the crate. Restricted and
+/// Loads a chunk of code from outside the crate. Restricted and
 /// sandboxed mode accept only text, full mode also a binary chunk, as
 /// Pandoc does.
-pub(crate) fn load_code<'a>(lua: &'a Lua, mode: Mode, source: &'a [u8]) -> mlua::chunk::Chunk<'a> {
-    let chunk = lua.load(source);
+#[inline(never)]
+pub(crate) fn load_code(
+    lua: &Lua,
+    mode: Mode,
+    source: &[u8],
+    name: &str,
+) -> mlua::Result<mlua::Function> {
+    let chunk = lua.load(source).set_name(name);
     match mode {
         Mode::Full => chunk,
         Mode::Restricted | Mode::Sandboxed => chunk.set_mode(mlua::chunk::ChunkMode::Text),
     }
+    .into_function()
 }
 
 /// Makes the state of full mode.
-///
-/// This function holds the first `unsafe` call of the crate (ADR 11); the
-/// second is in `lpeg.rs` (ADR 19).
 #[allow(
     unsafe_code,
     reason = "calls `Lua::unsafe_new_with` to load the libraries `debug` and `package`"
@@ -535,24 +541,16 @@ fn full_state() -> Lua {
     unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) }
 }
 
-/// Stops the state when `control` reports an exhausted instruction budget,
+/// Stops the state when its `VmControl` reports an exhausted instruction budget,
 /// passed deadline, cancellation, or fatal error.
 ///
-/// Once `control` records a stop, `weavon_is_stopped(L)` causes `luaG_errormsg`,
+/// Once it records a stop, `weavon_is_stopped(L)` causes `luaG_errormsg`,
 /// `luaF_close`, `finishpcall`, and `lcorolib.c` to unwind directly to the host
 /// without invoking `xpcall` message handlers, `__close` metamethods, or letting
 /// `pcall`/`coroutine.resume` swallow the stop. Neither this hook nor
 /// `weavon_poll_interrupt` ever calls `lua_sethook` on the running thread.
-fn set_instruction_hook(lua: &Lua, control: Rc<VmControl>) -> mlua::Result<()> {
-    lua.set_global_hook(
-        HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
-        move |_lua, _debug| {
-            if let Some(message) = control.tick(u64::from(HOOK_INTERVAL)) {
-                return Err(mlua::Error::runtime(message));
-            }
-            Ok(VmState::Continue)
-        },
-    )
+fn set_instruction_hook(lua: &Lua) -> Peek<()> {
+    crate::bridge::set_host_hook(lua, HOOK_INTERVAL)
 }
 
 /// Checks whether `lua` has already recorded a terminal stop or fatal error.
@@ -609,6 +607,10 @@ pub(crate) fn message(error: &mlua::Error) -> String {
         mlua::Error::WithContext { cause, .. } => message(cause),
         other => other.to_string(),
     }
+}
+
+fn script_error(error: &PeekError) -> Error {
+    Error::Lua(error.text().into())
 }
 
 /// Converts an `mlua` error to the error of a Lua script.

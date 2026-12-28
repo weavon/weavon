@@ -2,9 +2,12 @@
 //!
 //! [`expand_charts`] replaces each code block with the class `chart` or
 //! `weavon-chart` with a crisp, pure-Rust vector SVG chart. Supported chart
-//! types are `bar`, `line`, `scatter`, and `area`, fed either from inline
+//! types are `bar` (grouped or stacked), `line`, `scatter`, `area`, `pie`,
+//! `donut`, `histogram`, and `box`, fed either from inline
 //! YAML/JSON/key-value data or from an external `.csv`, `.tsv`, `.xlsx`, or
-//! `.json` file read through the sandboxed [`weavon_core::Host`].
+//! `.json` file read through the sandboxed [`weavon_core::Host`]. Bar, line,
+//! scatter, and area charts can put series on a right-hand axis, and each
+//! type can print data labels.
 //!
 //! Malformed specifications, unsupported chart types, or blocked external
 //! sources emit a `W_CHART_UNSUPPORTED` warning and leave the code block intact.
@@ -18,7 +21,7 @@ mod tests;
 
 use weavon_ast::walk::walk_blocks_mut;
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
-use weavon_core::{ByteSpan, Context, Diagnostic, FileId, MediaItem, Result};
+use weavon_core::{Context, Diagnostic, MediaItem, Result};
 
 use crate::diagrams::{DiagramOutput, base64, content_hash, find_span, words};
 
@@ -38,6 +41,23 @@ pub(crate) enum ChartKind {
     Line,
     Scatter,
     Area,
+    Pie,
+    Histogram,
+    Box,
+}
+
+impl ChartKind {
+    pub(crate) fn categorical(self) -> bool {
+        matches!(self, Self::Bar | Self::Pie)
+    }
+
+    pub(crate) fn min_columns(self) -> usize {
+        if matches!(self, Self::Histogram | Self::Box) {
+            1
+        } else {
+            2
+        }
+    }
 }
 
 /// One data series of a chart.
@@ -46,6 +66,7 @@ pub(crate) struct Series {
     pub(crate) name: String,
     pub(crate) color: Option<String>,
     pub(crate) points: Vec<(f64, f64)>,
+    pub(crate) right: bool,
 }
 
 /// Fully resolved chart ready for SVG rendering.
@@ -55,10 +76,16 @@ pub(crate) struct ResolvedChart {
     pub(crate) title: Option<String>,
     pub(crate) x_label: Option<String>,
     pub(crate) y_label: Option<String>,
+    pub(crate) y2_label: Option<String>,
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) show_grid: bool,
     pub(crate) show_legend: Option<bool>,
+    pub(crate) stacked: bool,
+    pub(crate) data_labels: bool,
+    /// The radius of the hole of a pie chart, as a share of its radius.
+    pub(crate) hole: f64,
+    pub(crate) bins: Option<usize>,
     pub(crate) labels: Vec<String>,
     pub(crate) series: Vec<Series>,
 }
@@ -131,24 +158,12 @@ pub fn render_chart_svg(
             " bytes (the source limit)"
         ));
     }
-    let parsed = parse::parse_spec(source, options)?;
-    let (labels, series) = match &parsed.source {
-        Some(src) => data::load_external_source(src, parsed.kind, options, context)?,
-        None => (parsed.labels, parsed.series),
-    };
-    let resolved = ResolvedChart {
-        kind: parsed.kind,
-        title: parsed.title,
-        x_label: parsed.x_label,
-        y_label: parsed.y_label,
-        width: parsed.width,
-        height: parsed.height,
-        show_grid: parsed.show_grid,
-        show_legend: parsed.show_legend,
-        labels,
-        series,
-    };
-    Ok(render::render_chart(&resolved)?)
+    let parse::ParsedChartSpec { mut chart, source } = parse::parse_spec(source, options)?;
+    if let Some(source) = &source {
+        (chart.labels, chart.series) =
+            data::load_external_source(source, chart.kind, options, context)?;
+    }
+    Ok(render::render_chart(&chart)?)
 }
 
 /// Returns the media bag path for a rendered chart SVG.
@@ -168,10 +183,6 @@ pub fn expand_charts(
     options: &ChartOptions,
     context: &mut Context,
 ) -> Result<ChartStats> {
-    let source = context
-        .source_map()
-        .file_content(FileId(0))
-        .map(str::to_owned);
     let mut stats = ChartStats::default();
     let mut failure = None;
     let mut search_from = 0;
@@ -180,7 +191,6 @@ pub fn expand_charts(
     fn visit(
         block: &mut Block,
         options: &ChartOptions,
-        source: Option<&str>,
         search_from: &mut usize,
         stats: &mut ChartStats,
         failure: &mut Option<weavon_core::Error>,
@@ -205,9 +215,7 @@ pub fn expand_charts(
             *failure = Some(error);
             return;
         }
-        let span = source.and_then(|source| {
-            next_span(source, text, search_from).or_else(|| find_span(source, text))
-        });
+        let span = find_span(context.source_map(), text, search_from);
         match render_chart_svg(text, options, context) {
             Ok(svg) => {
                 stats.rendered += 1;
@@ -233,7 +241,6 @@ pub fn expand_charts(
         visit(
             block,
             options,
-            source.as_deref(),
             &mut search_from,
             &mut stats,
             &mut failure,
@@ -245,18 +252,6 @@ pub fn expand_charts(
         Some(error) => Err(error),
         None => Ok(stats),
     }
-}
-
-fn next_span(source: &str, text: &str, search_from: &mut usize) -> Option<ByteSpan> {
-    let shift = u32::try_from(*search_from).ok()?;
-    let span = find_span(source.get(*search_from..)?, text)?;
-    let span = ByteSpan::new(
-        span.file,
-        span.start.checked_add(shift)?,
-        span.end.checked_add(shift)?,
-    );
-    *search_from = usize::try_from(span.end).ok()?;
-    Some(span)
 }
 
 fn chart_block(

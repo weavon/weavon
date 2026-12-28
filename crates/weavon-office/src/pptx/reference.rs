@@ -5,6 +5,7 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Keep as _};
 use weavon_archive::opc::{self, Relationship};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, escape_xml_attr};
 use weavon_ast::Text;
@@ -195,6 +196,7 @@ pub(super) struct Reference {
     pub(super) source_slides: Vec<String>,
     pub(super) from_shadow: bool,
     reserved_notes: HashSet<String>,
+    other_style_mar_l: [Option<i64>; 9],
     width: i64,
     height: i64,
 }
@@ -202,7 +204,7 @@ pub(super) struct Reference {
 impl Reference {
     pub(super) fn load(options: &WriterOptions, context: &mut Context) -> Result<Self> {
         if let Some(shadow) = super::writer::source_shadow(options, context) {
-            let source = Arc::clone(&shadow.package);
+            let source = Arc::clone(shadow.package());
             let mut package = Package::from_shadow(&source, context);
             let mut reference = Self::import(&mut package, context, true)?;
             reference.reserved_notes = source
@@ -406,14 +408,18 @@ impl Reference {
                 .next()
                 .and_then(|name| name.strip_suffix(".xml"))
                 .and_then(|name| {
-                    name.trim_start_matches(|c: char| !c.is_ascii_digit())
-                        .parse()
-                        .ok()
+                    weavon_data::parse_usize(name.trim_start_matches(|c: char| !c.is_ascii_digit()))
                 })
                 .unwrap_or(usize::MAX),
             _ => self.entry_order.get(path).copied().unwrap_or(usize::MAX),
         };
         (rank, order)
+    }
+
+    pub(super) fn ordered_list_indent(&self, level: usize) -> Option<(i64, i64)> {
+        let prev = self.other_style_mar_l.get(level).copied().flatten()?;
+        let curr = self.other_style_mar_l.get(level + 1).copied().flatten()?;
+        Some((prev.checked_sub(curr)?, curr))
     }
 
     pub(super) fn bounds(&self, layout: Layout, slot: usize) -> Bounds {
@@ -479,7 +485,7 @@ impl Reference {
         if !self.imported || self.from_shadow {
             return;
         }
-        self.main_rels.retain(|rel| !rel_kind(rel, "notesMaster"));
+        self.main_rels.keep(|rel| !rel_kind(rel, "notesMaster"));
         if !self.notes_master_used && !self.notes_master.is_empty() {
             self.overrides.remove(&self.notes_master);
             self.parts.remove(&self.notes_master);
@@ -558,7 +564,7 @@ pub(crate) fn relative_target(owner: &str, target: &str) -> String {
         to.next();
     }
     let mut path = "../".repeat(from.count());
-    path.push_str(&to.collect::<Vec<_>>().join("/"));
+    path.push_str(&to.gather().join("/"));
     path
 }
 
@@ -651,11 +657,11 @@ pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) 
                         let Some(list) = elem_match(n5, P14, "sldIdLst") else {
                             continue;
                         };
-                        list.children.retain(|node| {
+                        list.children.keep(|node| {
                             !matches!(node, XmlNode::Element(el)
                                 if el.name.ns.as_deref() == Some(P14) && el.name.local == "sldId"
-                                    && el.attr_unqualified("id").and_then(|id| id.parse().ok())
-                                        .is_none_or(|id| !retained_ids.contains(&id)))
+                                    && el.attr_unqualified("id").and_then(weavon_data::parse_u32)
+                                        .is_none_or(|id| retained_ids.binary_search(&id).is_err()))
                         });
                     }
                 }
@@ -677,16 +683,14 @@ pub(super) fn append_main_children(
             .parse(xml, weavon_archive::xml::XmlOptions::default())
             .map(|mut doc| {
                 if imported {
-                    doc.root
-                        .ns_decls
-                        .retain(|decl| !declarations.contains(decl));
+                    doc.root.ns_decls.keep(|decl| !declarations.contains(decl));
                 }
                 XmlNode::Element(doc.root)
             })
             .map_err(|error| Error::App(error.format_pandoc()))
     };
     let children = &mut reference.main.root.children;
-    children.retain(|node| {
+    children.keep(|node| {
         !matches!(node, XmlNode::Element(el)
         if el.name.ns.as_deref() == Some(P)
             && matches!(el.name.local.as_str(), "sldIdLst" | "notesMasterIdLst" | "custShowLst"))
@@ -783,7 +787,9 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(title.id, 2);
-        assert!(title.draw("", None, false).contains("<p:spPr />"));
+        let mut shape = String::new();
+        title.open(&mut shape, None, false);
+        assert!(shape.contains("<p:spPr />"));
         assert!(layout.group.is_empty());
         let mut ids = layout.shape_ids;
         ids.sort_cold();

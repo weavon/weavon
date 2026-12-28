@@ -3,17 +3,16 @@
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::{
-    Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, QuoteType, Text,
-};
+use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::shared::stringify;
-use weavon_core::{Extension, LogMessage, Result, TopLevelDivision};
+use weavon_core::{Extension, LogMessage, TopLevelDivision};
 
-use crate::LatexWriter;
+use crate::beamer::{is_section_div, leading_heading};
 use crate::escape::{StringContext, to_label};
 use crate::highlight::highlight_escape;
 use crate::inlines::is_plain_text;
-use crate::shared::{blocks_any, inlines_any};
+use crate::shared::blocks_any;
+use crate::{LatexWriter, Result};
 
 mod figures;
 mod languages;
@@ -44,12 +43,20 @@ impl LatexWriter<'_> {
         dir: Option<&str>,
         body: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
+        let lang = lang.and_then(crate::lang::babel_name);
         let dir = match dir {
             Some("rtl") => Some("RTL"),
             Some("ltr") => Some("LTR"),
             _ => None,
         };
-        let lang = lang.and_then(crate::lang::babel_name);
+        self.open_environments(lang, dir);
+        let result = body(self);
+        self.close_environments(lang, dir);
+        result
+    }
+
+    #[inline(never)]
+    fn open_environments(&mut self, lang: Option<&str>, dir: Option<&str>) {
         if let Some(dir) = dir {
             self.out.text_parts(&["\\begin{", dir, "}"]);
             self.out.cr();
@@ -58,7 +65,10 @@ impl LatexWriter<'_> {
             self.out.text_parts(&["\\begin{otherlanguage}{", name, "}"]);
             self.out.blankline();
         }
-        let result = body(self);
+    }
+
+    #[inline(never)]
+    fn close_environments(&mut self, lang: Option<&str>, dir: Option<&str>) {
         if lang.is_some() {
             self.out.blankline();
             self.out.text("\\end{otherlanguage}");
@@ -67,7 +77,6 @@ impl LatexWriter<'_> {
             self.out.cr();
             self.out.text_parts(&["\\end{", dir, "}"]);
         }
-        result
     }
 
     /// Writes one item of a `vsep` sequence into `self.out`.
@@ -96,25 +105,16 @@ impl LatexWriter<'_> {
     /// Renders a slice of blocks into `self.out`, separated by blank lines.
     pub(crate) fn write_blocks(&mut self, blocks: &[Block]) -> Result<()> {
         let mut wrote = false;
-        self.write_blocks_after(&mut wrote, blocks)
-    }
-
-    /// Renders an iterator of blocks into `self.out`, separated by blank lines.
-    pub(crate) fn write_blocks_iter<'b>(
-        &mut self,
-        blocks: impl IntoIterator<Item = &'b Block>,
-    ) -> Result<()> {
-        let mut wrote = false;
-        self.write_blocks_after(&mut wrote, blocks)
+        self.write_blocks_after(&mut wrote, &mut blocks.iter())
     }
 
     /// Appends blocks to a `vsep` sequence already tracked by `wrote`.
-    pub(crate) fn write_blocks_after<'b>(
+    pub(crate) fn write_blocks_after(
         &mut self,
         wrote: &mut bool,
-        blocks: impl IntoIterator<Item = &'b Block>,
+        blocks: &mut dyn Iterator<Item = &Block>,
     ) -> Result<()> {
-        let mut blocks = blocks.into_iter().peekable();
+        let mut blocks = blocks.peekable();
         while let Some(block) = blocks.next() {
             match block {
                 Block::Header(b)
@@ -122,16 +122,19 @@ impl LatexWriter<'_> {
                         && (b.1.get("lang").is_some() || b.1.get("dir").is_some()) =>
                 {
                     let (level, attr, _) = &**b;
+                    let depth = self.max_depth;
                     let mut section = Vec::new();
-                    while let Some(next) = blocks.next_if(|next| !is_heading_up_to(next, *level)) {
+                    while let Some(next) = blocks.next_if(|next| {
+                        leading_heading(next, depth).is_none_or(|next| next > *level)
+                    }) {
                         section.push(next);
                     }
                     self.write_vsep_item(wrote, |w| {
                         w.write_section(
                             attr.get("lang"),
                             attr.get("dir"),
-                            |w| w.write_block_with_notes(block),
-                            section,
+                            &mut |w| w.write_block_with_notes(block),
+                            &mut section.into_iter(),
                         )
                     })?;
                 }
@@ -145,8 +148,8 @@ impl LatexWriter<'_> {
         &mut self,
         lang: Option<&str>,
         dir: Option<&str>,
-        heading: impl FnOnce(&mut Self) -> Result<()>,
-        blocks: impl IntoIterator<Item = &'b Block>,
+        heading: &mut dyn FnMut(&mut Self) -> Result<()>,
+        blocks: &mut dyn Iterator<Item = &'b Block>,
     ) -> Result<()> {
         self.enter()?;
         let result = self.write_environments(lang, dir, |w| {
@@ -162,18 +165,29 @@ impl LatexWriter<'_> {
         self.empty_line = true;
         let mark = self.out.mark();
         self.write_block_on_line(block)?;
-        if !self.in_note && !self.in_minipage && !self.pending_notes.is_empty() {
-            if self.out.wrote_since(mark) {
-                self.out.cr();
-            }
+        if self.out.wrote_since(mark) {
+            self.flush_block_notes();
+        } else if !self.in_note && !self.in_minipage {
             self.write_pending_notes();
         }
         Ok(())
     }
 
+    /// Writes the texts of the notes after a block that is not in a note or
+    /// in a table.
+    pub(crate) fn flush_block_notes(&mut self) {
+        if !self.in_note && !self.in_minipage {
+            self.flush_pending_notes();
+        }
+    }
+
     pub(crate) fn write_block_on_line(&mut self, block: &Block) -> Result<()> {
-        let after_hfill =
-            self.in_definition && matches!(block, Block::BulletList(_) | Block::OrderedList(..));
+        let after_hfill = self.in_definition
+            && match block {
+                Block::BulletList(items) => !items.is_empty(),
+                Block::OrderedList(b) => !b.1.is_empty(),
+                _ => false,
+            };
         if after_hfill {
             self.out.text("\\hfill");
             let deferred = self.out.defer_cr();
@@ -214,28 +228,6 @@ impl LatexWriter<'_> {
                     self.write_inlines(inlines)
                 }
             }
-            Block::LineBlock(lines)
-                if self.box_lines
-                    && lines
-                        .iter()
-                        .flatten()
-                        .any(|inline| matches!(inline, Inline::LineBreak)) =>
-            {
-                let mut started = false;
-                for (index, line) in lines.iter().enumerate() {
-                    if index > 0 && started {
-                        self.write_inline(&LINE_BREAK)?;
-                    } else if index > 0 {
-                        self.out.text("\\hfill\\break\n");
-                        self.empty_line = false;
-                    }
-                    self.write_inline_seq_boxed(line.iter())?;
-                    started |= line
-                        .iter()
-                        .any(|inline| !matches!(inline, Inline::LineBreak));
-                }
-                Ok(())
-            }
             Block::LineBlock(lines) => {
                 let mut inlines: Vec<&Inline> = Vec::new();
                 for (index, line) in lines.iter().enumerate() {
@@ -244,7 +236,7 @@ impl LatexWriter<'_> {
                     }
                     inlines.extend(line);
                 }
-                self.write_inline_seq_unboxed(inlines.into_iter())
+                self.write_inline_seq(&mut inlines.into_iter())
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
@@ -264,25 +256,21 @@ impl LatexWriter<'_> {
                 }
                 Ok(())
             }
-            // In Beamer, a block quote that holds only a list switches the
-            // incremental display of the list.
-            Block::BlockQuote(blocks)
-                if self.beamer
-                    && matches!(
-                        blocks.as_slice(),
-                        [
-                            Block::BulletList(_)
-                                | Block::OrderedList(..)
-                                | Block::DefinitionList(_)
-                        ]
-                    ) =>
-            {
-                self.incremental = !self.incremental;
-                let result = self.write_blocks(blocks);
-                self.incremental = !self.incremental;
-                result
-            }
             Block::BlockQuote(blocks) => {
+                // In Beamer, a block quote that holds only a list switches the
+                // incremental display of the list.
+                if self.beamer
+                    && let [
+                        list @ (Block::BulletList(_)
+                        | Block::OrderedList(..)
+                        | Block::DefinitionList(_)),
+                    ] = blocks.as_slice()
+                {
+                    self.incremental = !self.incremental;
+                    let result = self.write_block_on_line(list);
+                    self.incremental = !self.incremental;
+                    return result;
+                }
                 self.out.ascii("\\begin{quote}");
                 self.out.cr();
                 let was_in_quote = self.in_quote;
@@ -330,15 +318,24 @@ impl LatexWriter<'_> {
     }
 
     fn write_code_block(&mut self, attr: &Attr, code: &str) {
-        self.saw_code = true;
         // A note needs the environment of `fancyvrb`. Code that holds the
         // end of the environment gets the highlighting environment.
-        let verbatim = if self.in_note { "Verbatim" } else { "verbatim" };
+        let verbatim = if self.verbatim_note {
+            "Verbatim"
+        } else {
+            "verbatim"
+        };
+        let holds_end = code.contains(if self.verbatim_note {
+            "\\end{Verbatim}"
+        } else {
+            "\\end{verbatim}"
+        });
+        let styled = self.options.highlight_style.is_some();
         let literate = self.options.extensions.contains(Extension::LiterateHaskell)
             && attr.has_class("literate")
             && attr.has_class("haskell");
         if !self.options.listings {
-            self.usage.verbatim_in_note |= self.in_note;
+            self.usage.verbatim_in_note |= self.verbatim_note;
         }
         // Pandoc ends each code block except a `verbatim` environment with
         // a line end inside the flushed block. A template keeps it, because
@@ -386,7 +383,10 @@ impl LatexWriter<'_> {
             self.out.text(code);
             self.out.cr();
             self.out.text("\\end{lstlisting}");
-        } else if let Some(outcome) = self.highlight_into(attr, code, false) {
+        } else if let Some(outcome) = (styled || holds_end)
+            .then(|| self.highlight_into(attr, code, false))
+            .flatten()
+        {
             match outcome {
                 crate::highlight::HighlightOutcome::Written => {
                     self.usage.highlighting = true;
@@ -401,12 +401,7 @@ impl LatexWriter<'_> {
                     self.out.text_parts(&["\\end{", verbatim, "}"]);
                 }
             }
-        } else if code.contains(if self.in_note {
-            "\\end{Verbatim}"
-        } else {
-            "\\end{verbatim}"
-        }) || (!attr.classes.is_empty() && self.options.highlight_style.is_some())
-        {
+        } else if holds_end || (styled && !attr.classes.is_empty()) {
             self.usage.highlighting = true;
             let mut options = String::new();
             if has_number_lines(attr) {
@@ -445,9 +440,9 @@ impl LatexWriter<'_> {
         }
         if inner_line_end {
             self.out.cr();
-        }
-        self.out.close();
-        if !self.options.listings {
+            self.out.close();
+        } else {
+            self.out.close();
             self.out.cr();
         }
     }
@@ -563,25 +558,15 @@ impl LatexWriter<'_> {
             return Ok(());
         }
         let text = self.record(|w| w.write_inlines(inlines))?;
+        let bookmark = self.bookmark_inlines(inlines);
         // The short form holds the other inlines, also when they render as nothing.
-        let invalid = inlines
-            .iter()
-            .filter(|inline| self.holds_invalid_in_bookmark(inline))
-            .count();
-        let optional = if !unnumbered && invalid > 0 && invalid < inlines.len() {
-            Some(self.without_invalid(|w| w.record(|w| w.write_inlines(inlines)))?)
-        } else {
-            None
+        let optional = match &bookmark {
+            Some(kept) if !unnumbered && !kept.is_empty() => {
+                Some(self.record(|w| w.write_inlines(kept))?)
+            }
+            _ => None,
         };
-        let plain = if self.box_lines {
-            // A cell with no width drops the line breaks, also from the bookmark.
-            let mut text = Text::default();
-            unbroken_text(inlines, self.max_depth, &mut text);
-            text
-        } else {
-            stringify(inlines)
-        };
-        let plain = self.escape(StringContext::Text, &plain);
+        let plain = self.escape(StringContext::Text, &stringify(inlines));
         let is_plain = text.render(None) == plain;
         if self.in_quote {
             self.out.text("\\mbox{}%");
@@ -613,7 +598,7 @@ impl LatexWriter<'_> {
             self.out
                 .text_parts(&["\\addcontentsline{toc}{", section, "}{"]);
             let was_spans = std::mem::replace(&mut self.links_as_spans, true);
-            let result = self.without_invalid(|w| w.write_inlines(inlines));
+            let result = self.write_inlines(bookmark.as_deref().unwrap_or(inlines));
             self.links_as_spans = was_spans;
             result?;
             self.out.text("}");
@@ -639,13 +624,18 @@ impl LatexWriter<'_> {
             self.incremental = was_incremental;
             return result;
         }
-        let moved_id = matches!(
-            (attr.id.is_empty(), blocks.split_first()),
-            (false, Some((Block::Header(b), _))) if b.1.id.is_empty()
-        );
-        let section = self.language_sections
-            && matches!(blocks.split_first(), Some((Block::Header(b), rest))
-                if crate::beamer::is_section_div(attr, b.0, rest));
+        // The heading of a section div, or of a div in other blocks, takes the
+        // identifier of the div when it has no other identifier.
+        let sections = self.language_sections;
+        let (section, moved_id) = match blocks.split_first() {
+            Some((Block::Header(b), rest)) => {
+                let section = sections && is_section_div(attr, b.0, rest, self.max_depth);
+                let id = &b.1.id;
+                let free = id.is_empty() || section && *id == attr.id;
+                (section, section == sections && free && !attr.id.is_empty())
+            }
+            _ => (false, false),
+        };
         let write_anchor =
             !moved_id && !(self.beamer && attr.has_class("notes")) && !attr.id.is_empty();
         let anchor_deferred = if write_anchor {
@@ -665,7 +655,7 @@ impl LatexWriter<'_> {
         if wrap_csl {
             self.usage.csl_refs = true;
         }
-        let render_body = |w: &mut Self| -> Result<()> {
+        let mut render_body = |w: &mut Self| -> Result<()> {
             let render_blocks = |w: &mut Self| -> Result<()> {
                 let Some((Block::Header(b), rest)) =
                     blocks.split_first().filter(|_| moved_id || section)
@@ -673,7 +663,6 @@ impl LatexWriter<'_> {
                     return w.write_blocks(blocks);
                 };
                 let (level, heading, title) = &**b;
-                // A heading with no identifier takes the identifier of its div.
                 let mut heading = heading.clone();
                 if moved_id {
                     heading.id.clone_from(&attr.id);
@@ -684,7 +673,9 @@ impl LatexWriter<'_> {
                         .or_else(|| attr.get(key).filter(|_| section))
                 };
                 let (lang, dir, end) = if w.language_sections {
-                    let end = rest.iter().position(|next| is_heading_up_to(next, *level));
+                    let end = rest.iter().position(|next| {
+                        leading_heading(next, w.max_depth).is_some_and(|next| next <= *level)
+                    });
                     (key("lang"), key("dir"), end.unwrap_or(rest.len()))
                 } else {
                     (None, None, 0)
@@ -694,16 +685,21 @@ impl LatexWriter<'_> {
                     w.write_section(
                         lang,
                         dir,
-                        |w| {
+                        &mut |w| {
+                            w.empty_line = true;
                             w.enter()?;
+                            let sections = std::mem::take(&mut w.language_sections);
                             let first = w.write_header_command(*level, &heading, title);
+                            w.language_sections = sections;
                             w.leave();
-                            first
+                            first?;
+                            w.flush_block_notes();
+                            Ok(())
                         },
-                        rest.at(..end),
+                        &mut rest.at(..end).iter(),
                     )
                 })?;
-                w.write_blocks_after(&mut wrote, rest.at(end..))
+                w.write_blocks_after(&mut wrote, &mut rest.at(end..).iter())
             };
             if wrap_csl {
                 let hanging = if attr.has_class("hanging-indent") {
@@ -724,7 +720,7 @@ impl LatexWriter<'_> {
             }
         };
         let result = if self.beamer {
-            self.write_beamer_div(attr, |w| w.write_language_and_direction(attr, render_body))
+            self.write_beamer_div(attr, &mut render_body)
         } else if section {
             render_body(self)
         } else {
@@ -739,11 +735,7 @@ impl LatexWriter<'_> {
     }
 }
 
-fn is_heading_up_to(block: &Block, level: i64) -> bool {
-    matches!(block, Block::Header(b) if b.0 <= level)
-}
-
-fn is_pause(inlines: &[Inline]) -> bool {
+pub(crate) fn is_pause(inlines: &[Inline]) -> bool {
     let dot = |inline: &Inline| matches!(inline, Inline::Str(text) if text == ".");
     matches!(inlines, [a, Inline::Space, b, Inline::Space, c] if dot(a) && dot(b) && dot(c))
 }
@@ -776,42 +768,6 @@ fn is_plain_heading_inlines(inlines: &[Inline]) -> bool {
         }
     }
     inlines.is_empty() || !prev_space
-}
-
-fn unbroken_text(inlines: &[Inline], depth: usize, out: &mut Text) {
-    let breaks = |inline: &Inline| matches!(inline, Inline::LineBreak);
-    for inline in inlines {
-        let parts = match inline {
-            Inline::LineBreak => continue,
-            Inline::Quoted(QuoteType::SingleQuote, children) => {
-                Some((children, ["\u{2018}", "\u{2019}"]))
-            }
-            Inline::Quoted(QuoteType::DoubleQuote, children) => {
-                Some((children, ["\u{201C}", "\u{201D}"]))
-            }
-            Inline::Emph(children)
-            | Inline::Underline(children)
-            | Inline::Strong(children)
-            | Inline::Strikeout(children)
-            | Inline::Superscript(children)
-            | Inline::Subscript(children)
-            | Inline::SmallCaps(children) => Some((children, ["", ""])),
-            Inline::Span(b) => Some((&b.1, ["", ""])),
-            Inline::Link(b) | Inline::Image(b) => Some((&b.1, ["", ""])),
-            Inline::Cite(b) => Some((&b.1, ["", ""])),
-            _ => None,
-        };
-        match (parts, depth.checked_sub(1)) {
-            (Some((children, [open, close])), Some(next))
-                if inlines_any(children, next, &breaks, &|_| false) =>
-            {
-                out.push_str(open);
-                unbroken_text(children, next, out);
-                out.push_str(close);
-            }
-            _ => out.push_str(&stringify(std::slice::from_ref(inline))),
-        }
-    }
 }
 
 fn is_plain_term(inlines: &[Inline]) -> bool {

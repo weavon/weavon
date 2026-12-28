@@ -66,10 +66,9 @@ impl PngLayout {
         let width = header.width as usize;
         let height = header.height as usize;
         let too_large = || {
-            skip_str(weavon_ast::join_text!(
-                "the decoded image needs more than ",
-                MAX_IMAGE_BYTES,
-                " bytes"
+            skip_str(say!(
+                "the decoded image needs more than {} bytes",
+                MAX_IMAGE_BYTES
             ))
         };
         let raw_len = if header.interlace == 0 {
@@ -154,7 +153,7 @@ pub(super) fn png_chunk(
     pos: usize,
 ) -> std::result::Result<(&[u8], &[u8], usize), Failure> {
     weavon_vector::png::read_chunk(bytes, pos)
-        .ok_or_else(|| skip_str("the PNG file has a truncated chunk".into()))
+        .ok_or_else(|| skip_str(cold!("the PNG file has a truncated chunk").into()))
 }
 
 pub(super) fn read_png_scanline<R: Read>(
@@ -164,9 +163,9 @@ pub(super) fn read_png_scanline<R: Read>(
     let mut filled = 0usize;
     while filled < buf.len() {
         match reader.read(buf.at_mut(filled..)) {
-            Ok(0) => return skip("the PNG image data is truncated"),
+            Ok(0) => return skip(note!("the PNG image data is truncated")),
             Ok(n) => filled += n,
-            Err(_) => return skip("the PNG image data is corrupt"),
+            Err(_) => return skip(note!("the PNG image data is corrupt")),
         }
     }
     Ok(())
@@ -182,10 +181,10 @@ pub(super) fn decode_png(
 ) -> std::result::Result<(Image, u32, u32), Failure> {
     let (kind, data, pos) = png_chunk(bytes, PNG_SIGNATURE.len())?;
     if kind != b"IHDR" {
-        return skip("the PNG file does not start with a header chunk");
+        return skip(note!("the PNG file does not start with a header chunk"));
     }
     if data.len() != 13 {
-        return skip("the PNG file has an invalid header chunk");
+        return skip(note!("the PNG file has an invalid header chunk"));
     }
     let header = parse_png_header(data)?;
     let PngChunks {
@@ -195,10 +194,10 @@ pub(super) fn decode_png(
         compressed,
     } = read_png_chunks(bytes, pos, &header, context, budget, work)?;
     let Some(layout) = layout else {
-        return skip("the PNG file has no image data");
+        return skip(note!("the PNG file has no image data"));
     };
     if header.color_type == 3 && palette.is_none() {
-        return skip("the indexed PNG file has no palette");
+        return skip(note!("the indexed PNG file has no palette"));
     }
     let PngLayout {
         raw_len,
@@ -246,8 +245,8 @@ pub(super) fn decode_png(
     let mut extra = [0u8; 1];
     match reader.read(&mut extra) {
         Ok(0) => {}
-        Ok(_) => return skip("the PNG image data is longer than the header allows"),
-        Err(_) => return skip("the PNG image data is corrupt"),
+        Ok(_) => return skip(note!("the PNG image data is longer than the header allows")),
+        Err(_) => return skip(note!("the PNG image data is corrupt")),
     }
     drop(compressed);
     context.check_deadline()?;
@@ -303,15 +302,15 @@ fn read_png_chunks<'a>(
         chunks += 1;
         let (kind, data, next) = png_chunk(bytes, pos)?;
         match kind {
-            b"IHDR" => return skip("the PNG file has more than one header chunk"),
+            b"IHDR" => return skip(note!("the PNG file has more than one header chunk")),
             b"PLTE" | b"tRNS" if layout.is_some() => {
-                return skip(
-                    "the PNG file has a palette or transparency chunk after the image data",
-                );
+                return skip(note!(
+                    "the PNG file has a palette or transparency chunk after the image data"
+                ));
             }
             b"PLTE" => {
                 if data.is_empty() || !data.len().is_multiple_of(3) || data.len() > 768 {
-                    return skip("the PNG file has an invalid palette");
+                    return skip(note!("the PNG file has an invalid palette"));
                 }
                 palette = Some(data);
             }
@@ -326,14 +325,14 @@ fn read_png_chunks<'a>(
                     }
                 };
                 if compressed.len() + data.len() > layout.max_compressed() {
-                    return skip("the PNG image data is longer than the header allows");
+                    return skip(note!("the PNG image data is longer than the header allows"));
                 }
                 compressed.extend_from_slice(data);
             }
             b"IEND" => break,
             _ if kind.first().is_some_and(|b| b & 0x20 == 0) => {
-                return skip(weavon_ast::join_text!(
-                    "the PNG file has the unknown critical chunk ",
+                return skip(say!(
+                    "the PNG file has the unknown critical chunk {}",
                     String::from_utf8_lossy(kind)
                 ));
             }
@@ -687,11 +686,13 @@ pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Fa
         (data[8], data[9], data[10], data[11], data[12]);
     check_input_dimensions(width, height)?;
     if compression != 0 || filter != 0 {
-        return skip("the PNG file uses an unknown compression or filter method");
+        return skip(note!(
+            "the PNG file uses an unknown compression or filter method"
+        ));
     }
     if interlace > 1 {
-        return skip(weavon_ast::join_text!(
-            "the PNG file uses an unknown interlace method ",
+        return skip(say!(
+            "the PNG file uses an unknown interlace method {}",
             interlace
         ));
     }
@@ -702,10 +703,9 @@ pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Fa
         _ => false,
     };
     if !valid {
-        return skip(weavon_ast::join_text!(
-            "the PNG file has color type ",
+        return skip(say!(
+            "the PNG file has color type {} with bit depth {}",
             color_type,
-            " with bit depth ",
             depth
         ));
     }
@@ -737,10 +737,7 @@ pub(super) fn unfilter(
     if weavon_core::shared::png::unfilter(filter, current, previous, step) {
         Ok(())
     } else {
-        skip(weavon_ast::join_text!(
-            "the PNG file has the unknown row filter ",
-            filter
-        ))
+        skip(say!("the PNG file has the unknown row filter {}", filter))
     }
 }
 
@@ -807,7 +804,7 @@ pub(super) fn convert_row(
                 let index = usize::from(sample(row, base, depth));
                 let entries = palette.unwrap_or_default();
                 let Some(entry) = entries.get(index * 3..index * 3 + 3) else {
-                    return skip("the PNG file uses a color outside its palette");
+                    return skip(note!("the PNG file uses a color outside its palette"));
                 };
                 color.extend_from_slice(entry);
                 transparency

@@ -76,26 +76,25 @@ pub(super) fn definition_kind(name: &str) -> Option<Definition> {
 }
 
 pub(super) trait SignatureExt: Sized {
-    fn intern_tokens(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
-    fn remap_tokens(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
-    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Option<Self>;
+    fn visit_tokens_mut(
+        &mut self,
+        visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+    ) -> Result<(), SpanLimit>;
+    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Option<Self>>;
 }
 
 impl SignatureExt for Signature {
-    fn intern_tokens(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
+    fn visit_tokens_mut(
+        &mut self,
+        visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+    ) -> Result<(), SpanLimit> {
         for parameter in &mut self.0 {
             match &mut parameter.kind {
-                ParameterKind::Delimited(_, _, Some(default)) => {
-                    for tok in default {
-                        pool.intern_tok(input, tok)?;
-                    }
-                }
+                ParameterKind::Delimited(_, _, Some(default)) => visit(default)?,
                 ParameterKind::Embellishments(entries) => {
                     for (_, default) in entries {
                         if let Some(tokens) = default {
-                            for tok in tokens {
-                                pool.intern_tok(input, tok)?;
-                            }
+                            visit(tokens)?;
                         }
                     }
                 }
@@ -105,37 +104,21 @@ impl SignatureExt for Signature {
         Ok(())
     }
 
-    fn remap_tokens(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-        for parameter in &mut self.0 {
-            match &mut parameter.kind {
-                ParameterKind::Delimited(_, _, Some(default)) => {
-                    for tok in default {
-                        TextPool::remap_tok(tok, arena_delta, code_delta)?;
-                    }
-                }
-                ParameterKind::Embellishments(entries) => {
-                    for (_, default) in entries {
-                        if let Some(tokens) = default {
-                            for tok in tokens {
-                                TextPool::remap_tok(tok, arena_delta, code_delta)?;
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Option<Self> {
-        let mut tokens = spec_tokens(tokens, input, pool).into_iter().peekable();
+    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Option<Self>> {
+        let mut tokens = spec_tokens(tokens, input, pool, context)?
+            .into_iter()
+            .peekable();
         let mut signature = Vec::new();
         let mut count = 0;
         let mut long = false;
         let mut adjacent = false;
         let mut processors = Vec::new();
+        let mut steps = 0usize;
         while let Some(token) = tokens.next() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             if blank(&token) {
                 continue;
             }
@@ -150,70 +133,71 @@ impl SignatureExt for Signature {
                     continue;
                 },
                 "=" => {
-                    spec_argument(&mut tokens)?;
+                    if spec_argument(&mut tokens).is_none() {
+                        return Ok(None);
+                    }
                     continue;
                 },
                 ">" => {
-                    if let Some(processor) =
-                        Processor::read(spec_argument(&mut tokens)?, input, pool)
-                    {
-                        if processors.len() == MAX_OPTION_TOKENS {
-                            return None;
-                        }
-                        processors.push(processor);
+                    let Some(arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                    if let Some(p) = Processor::read(arg, input, pool) {
+                        if processors.len() == MAX_OPTION_TOKENS { return Ok(None); }
+                        processors.push(p);
                     }
                     continue;
                 },
                 "m" => ParameterKind::Mandatory,
-                "o" | "O" => ParameterKind::Delimited(
-                    TokenPattern::Kind(Kind::Other('[')),
-                    TokenPattern::Kind(Kind::Other(']')),
-                    if text == "O" {
-                        Some(spec_argument(&mut tokens)?)
-                    } else {
-                        None
-                    },
-                ),
+                "o" | "O" => {
+                    let def = if text == "O" {
+                        let Some(arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                        Some(arg)
+                    } else { None };
+                    ParameterKind::Delimited(
+                        TokenPattern::Kind(Kind::Other('[')),
+                        TokenPattern::Kind(Kind::Other(']')),
+                        def,
+                    )
+                },
                 "s" => ParameterKind::Test(TokenPattern::Kind(Kind::Other('*'))),
-                "t" => ParameterKind::Test(TokenPattern::from_tok(&tokens.next()?, input, pool)),
-                "d" | "D" | "r" | "R" => ParameterKind::Delimited(
-                    TokenPattern::from_tok(&tokens.next()?, input, pool),
-                    TokenPattern::from_tok(&tokens.next()?, input, pool),
-                    if matches!(text, "D" | "R") {
-                        Some(spec_argument(&mut tokens)?)
-                    } else {
-                        None
-                    },
-                ),
+                "t" => {
+                    let Some(next) = tokens.next() else { return Ok(None); };
+                    ParameterKind::Test(TokenPattern::from_tok(&next, input, pool))
+                },
+                "d" | "D" | "r" | "R" => {
+                    let (Some(a), Some(b)) = (tokens.next(), tokens.next()) else { return Ok(None); };
+                    let def = if matches!(text, "D" | "R") {
+                        let Some(arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                        Some(arg)
+                    } else { None };
+                    ParameterKind::Delimited(
+                        TokenPattern::from_tok(&a, input, pool),
+                        TokenPattern::from_tok(&b, input, pool),
+                        def,
+                    )
+                },
                 "v" => ParameterKind::Verbatim,
                 "b" | "c" => ParameterKind::Body(text == "c"),
                 "e" | "E" => {
-                    let markers = spec_tokens(spec_argument(&mut tokens)?, input, pool);
+                    let Some(m_arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                    let markers = spec_tokens(m_arg, input, pool, context)?;
                     let mut defaults = if text == "E" {
-                        spec_argument(&mut tokens)?
-                    } else {
-                        Vec::new()
-                    }
-                    .into_iter();
+                        let Some(d_arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                        d_arg
+                    } else { Vec::new() }.into_iter();
                     let entries = markers
                         .into_iter()
                         .filter(|token| !blank(token))
                         .take(MAX_ARGUMENTS + 1)
-                        .map(|token| {
-                            (
-                                TokenPattern::from_tok(&token, input, pool),
-                                spec_argument(&mut defaults),
-                            )
-                        })
+                        .map(|token| (TokenPattern::from_tok(&token, input, pool), spec_argument(&mut defaults)))
                         .collect::<Vec<_>>();
                     count += entries.len().saturating_sub(1);
                     ParameterKind::Embellishments(entries)
                 },
-                _ => return None,
+                _ => return Ok(None),
             };
             count += 1;
             if count > MAX_ARGUMENTS {
-                return None;
+                return Ok(None);
             }
             signature.push(Parameter {
                 kind,
@@ -222,15 +206,18 @@ impl SignatureExt for Signature {
                 processors: std::mem::take(&mut processors),
             });
         }
-        Some(Self(signature))
+        Ok(Some(Self(signature)))
     }
 }
 
 /// Split letter runs between specifiers. Keep tokens inside groups intact.
-fn spec_tokens(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Vec<Tok> {
+fn spec_tokens(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Vec<Tok>> {
     let mut level = 0usize;
     let mut out = Vec::new();
-    for token in tokens {
+    for (i, token) in tokens.into_iter().enumerate() {
+        if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         match token.kind() {
             Kind::Open => level += 1,
             Kind::Close => level = level.saturating_sub(1),
@@ -256,7 +243,7 @@ fn spec_tokens(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Vec<Tok> {
         }
         out.push(token);
     }
-    out
+    Ok(out)
 }
 
 fn spec_argument(tokens: &mut impl Iterator<Item = Tok>) -> Option<Vec<Tok>> {
@@ -353,7 +340,38 @@ impl Argument {
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    /// Pandoc reads a definition without its arguments as an unknown command.
+    fn definition_arguments_ahead(&self, definition: Definition) -> R<bool> {
+        let arguments = match definition {
+            Definition::Command(_) => 3,
+            Definition::Environment(_) => 4,
+            Definition::CopyCommand | Definition::CopyEnvironment => 2,
+        };
+        let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Open | Kind::Word | Kind::Symbol(_));
+        let ok = self.ahead().find(|tok| !blank(tok)).is_some_and(is_name)
+            && self.count_arguments(0, arguments).0;
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(ok)
+    }
+
+    fn skip_groups(&mut self) -> R<()> {
+        let mut rounds = Rounds::default();
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
+            self.round(&mut rounds)?;
+            self.closed_argument()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn document_definition(&mut self, definition: Definition, origin: Origin) -> R<()> {
+        if !self.definition_arguments_ahead(definition)? {
+            return self.skip_groups();
+        }
         let level = self.group_level;
         match definition {
             Definition::Command(mode) => {
@@ -375,10 +393,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 }
                 if !definitions::is_ignored_macro_def(&name)
-                    && let Some(signature) = Signature::read(spec, self.input, &self.pool)
+                    && let Some(signature) =
+                        Signature::read(spec, self.input, &self.pool, self.context)?
                 {
                     let from_package = self.package_end.is_some();
-                    self.macros.define(
+                    self.define_macro(
                         name,
                         Macro {
                             parameters: 0,
@@ -387,10 +406,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             body: body.into(),
                             delimiters: None,
                             from_package,
+                            facts: BodyFacts::default(),
                         },
                         level,
                         false,
-                    );
+                    )?;
                 }
             }
             Definition::Environment(mode) => {
@@ -406,7 +426,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 }
                 if !definitions::is_ignored_macro_def(&name)
-                    && let Some(signature) = Signature::read(spec, self.input, &self.pool)
+                    && let Some(signature) =
+                        Signature::read(spec, self.input, &self.pool, self.context)?
                 {
                     self.environments.define(
                         name,
@@ -435,10 +456,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             body: vec![self.word_token(&target)?].into(),
                             delimiters: None,
                             from_package: self.package_end.is_some(),
+                            facts: BodyFacts::default(),
                         },
                     };
                     if !definitions::is_ignored_macro_def(&name) {
-                        self.macros.define(name, definition, level, false);
+                        self.define_macro(name, definition, level, false)?;
                     }
                 }
             }
@@ -505,7 +527,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             (Vec::new(), true)
         } else {
-            self.environment_body_tokens(name)
+            self.environment_body_tokens(name)?
         };
         Ok((arguments, body, closed))
     }
@@ -515,9 +537,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         signature: &Signature,
         environment: Option<&str>,
     ) -> R<Option<Vec<Vec<Tok>>>> {
-        if self.has_text_runs {
-            self.materialize_all_text_runs();
-        }
+        self.split_text_runs();
         let mut entries = Vec::new();
         for parameter in &signature.0 {
             let argument = match &parameter.kind {
@@ -550,9 +570,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let Some(name) = environment else {
                         return Ok(None);
                     };
-                    let (mut body, _) = self.environment_body_tokens(name);
+                    let (mut body, _) = self.environment_body_tokens(name)?;
                     if *verbatim {
-                        let text = self.tokens_text(&body);
+                        let text = self.tokens_text_checked(&body)?;
                         body = self.verbatim_body(&text)?;
                     } else {
                         trim(&mut body);
@@ -592,9 +612,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .collect();
         for (index, (entry, processors)) in entries.into_iter().enumerate() {
             if let Argument::Default(default) = entry {
-                *arguments.at_mut(index) = substitute(&default, &arguments, self.expansion_limit())
-                    .ok_or_else(|| self.budget_spent("document argument"))?
-                    .0;
+                *arguments.at_mut(index) =
+                    substitute(&default, &arguments, self.expansion_limit(), self.context)?
+                        .ok_or_else(|| self.budget_spent("document argument"))?
+                        .0;
             }
             for processor in processors.iter().rev() {
                 self.process_argument(processor, arguments.at_mut(index))?;
@@ -605,7 +626,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn marker_gap(&self, marker: &TokenPattern, adjacent: bool) -> Option<usize> {
         let max = if adjacent { 1 } else { MAX_OPTION_TOKENS };
-        self.scan()
+        self.ahead()
             .take(max)
             .enumerate()
             .find(|(_, tok)| {
@@ -686,7 +707,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if let Some((body, tail)) = part.split_once(delimiter) {
                     text.push_str(body);
                     let lhs = self.extensions.contains(Extension::LiterateHaskell);
-                    let rest = tokenize_into_arena(tail, &mut self.pool, lhs)?;
+                    let rest = self.tokenize(tail, lhs)?;
                     self.pending.extend(rest.into_iter().rev());
                     break;
                 }
@@ -759,10 +780,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         parts.push(self.no_value()?);
                     }
                 }
-                if parts.iter().map(|part| token_cost(part) + 2).sum::<usize>()
-                    > self.expansion_limit()
-                {
-                    return Err(self.budget_spent("document argument"));
+                let mut total_cost = 0usize;
+                for part in &parts {
+                    total_cost += token_cost_checked(part, self.context)? + 2;
+                    if total_cost > self.expansion_limit() {
+                        return Err(self.budget_spent("document argument"));
+                    }
                 }
                 for part in parts {
                     let braced = self.braced(part)?;
@@ -813,6 +836,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "IfBlankF" => ("Blank", false, true),
             _ => return self.expand_document_utility(name, depth),
         };
+        let branches = usize::from(true_branch) + usize::from(false_branch);
+        if !self.arguments_ahead(1 + branches) {
+            return Ok(false);
+        }
         self.bump();
         let test = self.argument_tokens().unwrap_or_default();
         let answer = match condition {
@@ -828,6 +855,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn expand_document_utility(&mut self, name: &str, depth: u32) -> R<bool> {
+        if matches!(name, "UseName" | "ExpandArgs")
+            && !self
+                .ahead_from(1)
+                .find(|tok| !blank(tok))
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
+            return Ok(false);
+        }
+        if matches!(name, "ShowCommand" | "expandableinput") {
+            self.as_ref().check_argument_slow(name, 1)?;
+        }
         match name {
             "ShowCommand" => {
                 self.bump();
@@ -875,9 +913,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let limit = self.expansion_limit();
                 let mut out = Vec::new();
                 let mut cost = 0;
-                let command_cost = token_cost(&command);
+                let command_cost = token_cost_checked(&command, self.context)?;
+                let mut steps = 0usize;
                 while let Some(item) = spec_argument(&mut items) {
-                    cost += command_cost + token_cost(&item) + 2;
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
+                    cost += command_cost + token_cost_checked(&item, self.context)? + 2;
                     if cost > limit {
                         return Err(self.budget_spent(name));
                     }
@@ -895,7 +938,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     vec![self.synthetic(Kind::Letters, &result)?]
                 } else {
                     let lhs = self.extensions.contains(Extension::LiterateHaskell);
-                    tokenize_into_arena(&input, &mut self.pool, lhs)?
+                    self.tokenize(&input, lhs)?
                 };
                 self.push_tokens(name, depth, out)?;
             }
@@ -906,6 +949,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             "expandableinput" if !self.raw_tex() => {
                 self.bump();
+                self.star();
+                self.skip_options()?;
                 self.nested(|parser| parser.include_file(depth, false))?;
             }
             _ => return Ok(false),

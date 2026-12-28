@@ -41,6 +41,7 @@ fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_e
         .args(["check", "--fail-on", "warning", "--sandbox", "--data-dir"])
         .arg(dir.0.join("data"))
         .arg(&doc)
+        .current_dir(&dir.0)
         .output()
         .unwrap();
     let sb_out = String::from_utf8_lossy(&sb.stdout);
@@ -57,6 +58,7 @@ fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_e
         .args(["check", "--sandbox", "--data-dir"])
         .arg(dir.0.join("data"))
         .arg(&doc)
+        .current_dir(&dir.0)
         .output()
         .unwrap();
     assert_eq!(default.status.code(), Some(0), "{sb_out}");
@@ -87,6 +89,7 @@ fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_e
         .args(["check", "--fail-on", "warning", "--sandbox", "--data-dir"])
         .arg(dir.0.join("data"))
         .arg(&ascii)
+        .current_dir(&dir.0)
         .output()
         .unwrap();
     assert!(

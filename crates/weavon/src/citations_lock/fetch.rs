@@ -27,11 +27,11 @@ pub(super) fn fetch_url(scheme: &str, id: &str) -> String {
             percent_encode(id, b"-._~", &mut url);
             url
         },
-        "pmid" => format!(
-            "https://api.ncbi.nlm.nih.gov/lit/ctxp/v1/pubmed/?format=csl&id={}",
+        "pmid" => weavon_ast::join_text!(
+            "https://api.ncbi.nlm.nih.gov/lit/ctxp/v1/pubmed/?format=csl&id=",
             id
         ),
-        _ => format!("https://openlibrary.org/isbn/{}.json", id),
+        _ => weavon_ast::join_text!("https://openlibrary.org/isbn/", id, ".json"),
     }
 }
 
@@ -182,13 +182,9 @@ pub(super) fn parse_arxiv(key: &str, xml: &str) -> Option<LockEntry> {
             break;
         };
         if let Some(name) = element(inner, "name") {
-            let name = collapse_space(&xml_text(name));
-            let (given, family) = match name.rsplit_once(' ') {
-                Some((given, family)) => (given.to_owned(), family.to_owned()),
-                None => (String::new(), name.clone()),
-            };
-            if !family.is_empty() {
-                authors.push((family, given));
+            let author = author(&collapse_space(&xml_text(name)));
+            if !author.0.is_empty() {
+                authors.push(author);
             }
         }
         rest = tail;
@@ -204,6 +200,11 @@ pub(super) fn parse_arxiv(key: &str, xml: &str) -> Option<LockEntry> {
         doi: element(entry, "arxiv:doi").map(|text| collapse_space(&xml_text(text)).to_lowercase()),
         ..LockEntry::default()
     })
+}
+
+fn author(name: &str) -> (String, String) {
+    let (given, family) = name.rsplit_once(' ').unwrap_or(("", name));
+    (family.to_owned(), given.to_owned())
 }
 
 /// Returns the content of the first element with the name, or `None`.
@@ -321,17 +322,13 @@ pub(super) fn parse_open_library(
         context
             .check_deadline()
             .map_err(|error| error.to_string())?;
-        let url = format!("https://openlibrary.org{}.json", author_key);
+        let url = weavon_ast::join_text!("https://openlibrary.org", author_key, ".json");
         let body =
             fetch_body(&url, "application/json", context).map_err(|error| error.to_string())?;
         let body = String::from_utf8_lossy(&body);
         let tape = parse_value(&body, MAX_JSON_DEPTH).map_err(|error| error.to_string())?;
         if let Some(name) = tape.root().lookup("name").and_then(|v| scalar_text(&v)) {
-            let (given, family) = match name.rsplit_once(' ') {
-                Some((given, family)) => (given.to_owned(), family.to_owned()),
-                None => (String::new(), name),
-            };
-            authors.push((family, given));
+            authors.push(author(&name));
         }
     }
     Ok(LockEntry {

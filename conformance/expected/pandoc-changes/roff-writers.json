@@ -1,0 +1,101 @@
+{
+  "oracle": "pandoc 3.15",
+  "units": {
+    "man-bullet-item-starts-with-a-code-block#cmd": {
+      "key": "dc2450b4bf5739a1",
+      "exit": 0,
+      "stdout": ".IP \\(bu 2\n.RS 2\n.IP\n.EX\na\n.EE\n.RE\n.IP \\(bu 2\n.RS 2\n.RS\n.PP\nq\n.RE\n.RE\n.IP \\(bu 2\n.RS 2\n.SH h\n.RE\n",
+      "stderr": ""
+    },
+    "man-headings-after-font-changes#cmd": {
+      "key": "9a8f4ac09cb16499",
+      "exit": 0,
+      "stdout": ".SH a \\f[BI]b\\f[B] c \\f[CB]d\\f[B] e \\f[B]f\\f[B] g\n.SS x \\f[BI]y\\f[B] z\n",
+      "stderr": ""
+    },
+    "man-links-in-headings-and-terms#cmd": {
+      "key": "e1e7a55db33a29db",
+      "exit": 0,
+      "stdout": ".SH See http://x.org now t alt\n.TP\nTerm a x\ndef\n.PP\n\\c\n.MT a@b.c\n.ME \\c\n",
+      "stderr": ""
+    },
+    "man-ordered-list-continuation#cmd": {
+      "key": "ebff0425356e783f",
+      "exit": 0,
+      "stdout": ".IP \"1.\" 3\na\n.RS 3\n.PP\nb\n.IP\n.EX\ncode\n.EE\n.RE\n.IP \"2.\" 3\nc\n.RS 3\n.PP\nd\n.RE\n",
+      "stderr": ""
+    },
+    "man-t-at-the-start-of-a-line#cmd": {
+      "key": "38f061997d7e4295",
+      "exit": 0,
+      "stdout": ".PP\n.TS\ntab(@);\nlb lb\nl l.\nT{\na\nT}@T{\nb\nT}\n_\nT{\n\\&T} x\nT}@T{\ny\nT}\n.TE\n",
+      "stderr": ""
+    },
+    "man-table-cells#cmd": {
+      "key": "b04fcc814ad540bd",
+      "exit": 0,
+      "stdout": ".PP\n.TS\ntab(@);\nlbw(3.9n) lbw(5.8n)\nlw(3.9n) s\nlw(3.9n) lw(5.8n).\nT{\na\nT}@T{\nb\nT}\n_\nT{\n.PD 0\n.IP \\(bu 2\nx | p |\n.IP \\(bu 2\ny | q\n.PD\nT}\nT{\nc\nT}@T{\nd\nT}\n.TE\n",
+      "stderr": ""
+    },
+    "man-table-spans#cmd": {
+      "key": "fd65139694f27dc5",
+      "exit": 0,
+      "stdout": ".PP\n.TS\ntab(@);\nlw(3.9n) s\nlw(3.9n) lw(3.9n)\n^ lw(3.9n).\nT{\na\nT}\nT{\nb\nT}@T{\nc\nT}\n@T{\nd\nT}\n.TE\n",
+      "stderr": ""
+    },
+    "man-two-header-rows#cmd": {
+      "key": "0705c5dea6c05424",
+      "exit": 0,
+      "stdout": ".PP\n.TS\ntab(@);\nlbw(3.9n) lbw(3.9n)\nlbw(3.9n) lbw(3.9n)\nlw(3.9n) lw(3.9n).\nT{\na\nT}@T{\nb\nT}\nT{\nc\nT}@T{\nd\nT}\n_\nT{\ne\nT}@T{\nf\nT}\n.TE\n",
+      "stderr": ""
+    },
+    "ms-bullet-item-starts-with-a-code-block#cmd": {
+      "key": "3858d003102a277a",
+      "exit": 0,
+      "stdout": ".IP \\(bu 3\n.RS 3\n.IP\n.nf\n\\f[CR]\na\n\\f[]\n.fi\n.RE\n.IP \\(bu 3\n.RS 3\n.QS\n.LP\nq\n.QE\n.RE\n.IP \\(bu 3\n.RS 3\n.SH 1\nh\n.RE\n",
+      "stderr": ""
+    },
+    "ms-notes#cmd": {
+      "key": "43be78eba62f817e",
+      "exit": 0,
+      "stdout": ".LP\na\\**\\**\n.FS\none\n.FE\n.FS\ntwo\n.FE\nb\n.SH 1\nH\\**\n.FS\nthree\n.FE\n.box pandoc*fn1\n.ev pandoc*fn1\n\\**\n.br\n.ev\n.box\n.chop pandoc*fn1\n.IP \"\\f[B]Term\\*[pandoc*fn1]\\f[R]\" 3\nd\n.FS\nfour\n.FE\n.RS 3\n.RE\n",
+      "stderr": ""
+    },
+    "ms-ordered-list-continuation#cmd": {
+      "key": "c85651019632a8fa",
+      "exit": 0,
+      "stdout": ".IP \" 1.\" 4\na\n.RS 4\n.LP\nb\n.IP\n.nf\n\\f[CR]\ncode\n\\f[]\n.fi\n.RE\n.IP \" 2.\" 4\nc\n.RS 4\n.LP\nd\n.RE\n",
+      "stderr": ""
+    },
+    "ms-t-at-the-start-of-a-line#cmd": {
+      "key": "f752d93b3dd325d8",
+      "exit": 0,
+      "stdout": ".PP\n.na\n.TS\ndelim(@@) tab(\t);\nlb lb\nl l.\nT{\na\nT}\tT{\nb\nT}\n_\nT{\n\\&T} x\nT}\tT{\ny\nT}\n.TE\n.ad\n",
+      "stderr": ""
+    },
+    "ms-table-cells#cmd": {
+      "key": "0e109f156a742226",
+      "exit": 0,
+      "stdout": ".PP\n.na\n.nr LLold \\n[LL]\n.TS\ndelim(@@) tab(\t);\nlbw(3.9n) lbw(5.8n)\nlw(3.9n) s\nlw(3.9n) lw(5.8n).\nT{\n.LP\na\nT}\tT{\n.PP\nb\nT}\n_\nT{\n.nr LL 9.7n\n.IP \\(bu 3\nx | p |\n.IP \\(bu 3\ny | q\nT}\nT{\n.nr LL 3.9n\n.LP\nc\nT}\tT{\n.nr LL 5.8n\n.PP\nd\nT}\n.TE\n.nr LL \\n[LLold]\n.ad\n",
+      "stderr": ""
+    },
+    "ms-table-spans#cmd": {
+      "key": "4d613264fd89f8fe",
+      "exit": 0,
+      "stdout": ".PP\n.na\n.nr LLold \\n[LL]\n.TS\ndelim(@@) tab(\t);\nlw(3.9n) s\nlw(3.9n) lw(3.9n)\n^ lw(3.9n).\nT{\n.nr LL 7.8n\na\nT}\nT{\n.nr LL 3.9n\nb\nT}\tT{\n.nr LL 3.9n\nc\nT}\n\tT{\n.nr LL 3.9n\nd\nT}\n.TE\n.nr LL \\n[LLold]\n.ad\n",
+      "stderr": ""
+    },
+    "ms-toc-entry-of-a-heading-with-a-link-and-a-note#cmd": {
+      "key": "a3ea42c38ad9d654",
+      "exit": 0,
+      "stdout": ".SH 1\na \\c\n.pdfhref W -D \"http://x.org\" -A \"\\c\" \\\n -- \"t\"\n\\& b\\**\n.FS\nn\n.FE\n.pdfhref O 1 \"a t b\"\n.pdfhref M \"a-t-b\"\n.XS\n.pdfhref L -D \"a-t-b\" \\\n -- \"\ta t b\"\n.XE\n",
+      "stderr": ""
+    },
+    "ms-two-header-rows#cmd": {
+      "key": "51e2a79978f5ae57",
+      "exit": 0,
+      "stdout": ".PP\n.na\n.nr LLold \\n[LL]\n.TS\ndelim(@@) tab(\t);\nlbw(3.9n) lbw(3.9n)\nlbw(3.9n) lbw(3.9n)\nlw(3.9n) lw(3.9n).\nT{\na\nT}\tT{\nb\nT}\nT{\nc\nT}\tT{\nd\nT}\n_\nT{\n.nr LL 3.9n\ne\nT}\tT{\n.nr LL 3.9n\nf\nT}\n.TE\n.nr LL \\n[LLold]\n.ad\n",
+      "stderr": ""
+    }
+  }
+}

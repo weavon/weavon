@@ -72,6 +72,17 @@ impl BlockStyle {
         }
     }
 
+    fn text_item(self, inlines: &[Inline], heading: bool) -> Item<'_> {
+        if let [Inline::Image(b)] = inlines {
+            let (attr, alt, target) = &**b;
+            return Item::Picture(attr, alt, target, None, self.depth);
+        }
+        Item::Paragraph(Paragraph {
+            heading,
+            ..self.paragraph(inlines)
+        })
+    }
+
     fn children(self) -> Self {
         Self {
             depth: self.depth + 1,
@@ -83,6 +94,35 @@ impl BlockStyle {
 enum Work<'a> {
     Block(&'a Block, BlockStyle),
     Term(&'a [Inline], BlockStyle),
+}
+
+fn queue<'a>(work: &mut Vec<Work<'a>>, blocks: &'a [Block], style: BlockStyle) {
+    work.extend(blocks.iter().rev().map(|block| Work::Block(block, style)));
+}
+
+/// Queues the items of a list. Only the first block of an item has a bullet.
+fn queue_items<'a>(
+    work: &mut Vec<Work<'a>>,
+    items: &'a [Vec<Block>],
+    numbers: Option<ListAttributes>,
+    style: BlockStyle,
+) {
+    for (index, blocks) in items.iter().enumerate().rev() {
+        let mut style = BlockStyle {
+            indent: style.indent + 1,
+            bullet: Bullet::None,
+            ..style.children()
+        };
+        let Some((first, rest)) = blocks.split_first() else {
+            continue;
+        };
+        queue(work, rest, style);
+        style.bullet = match numbers {
+            Some(numbers) => Bullet::Ordered(numbers, index == 0),
+            None => Bullet::Unordered,
+        };
+        work.push(Work::Block(first, style));
+    }
 }
 
 pub(super) fn flatten<'a>(
@@ -131,34 +171,13 @@ fn flatten_work<'a>(
         let child = style.children();
         match block {
             Block::Para(inlines) | Block::Plain(inlines) => {
-                if let [Inline::Image(b)] = inlines.as_slice() {
-                    let (attr, alt, target) = &**b;
-                    output.push(Item::Picture(attr, alt, target, None, style.depth));
-                } else {
-                    output.push(Item::Paragraph(Paragraph {
-                        heading: false,
-                        ..style.paragraph(inlines)
-                    }));
-                }
+                output.push(style.text_item(inlines, false));
             }
-            Block::Header(hb) => {
-                let inlines = &hb.2;
-                if let [Inline::Image(b)] = inlines.as_slice() {
-                    let (attr, alt, target) = &**b;
-                    output.push(Item::Picture(attr, alt, target, None, style.depth));
-                } else {
-                    output.push(Item::Paragraph(Paragraph {
-                        heading: true,
-                        ..style.paragraph(inlines)
-                    }));
-                }
-            }
+            Block::Header(b) => output.push(style.text_item(&b.2, true)),
             Block::LineBlock(lines) => {
-                output.extend(
-                    lines
-                        .iter()
-                        .map(|line| Item::Paragraph(style.paragraph(line))),
-                );
+                for line in lines {
+                    output.push(Item::Paragraph(style.paragraph(line)));
+                }
             }
             Block::CodeBlock(b) => {
                 let (attr, text) = &**b;
@@ -184,14 +203,14 @@ fn flatten_work<'a>(
                     incremental,
                     ..child
                 };
-                work.extend(children.iter().rev().map(|block| Work::Block(block, child)));
+                queue(&mut work, children, child);
             }
             Block::BlockQuote(children) => {
                 let child = BlockStyle {
                     quote: true,
                     ..child
                 };
-                work.extend(children.iter().rev().map(|block| Work::Block(block, child)));
+                queue(&mut work, children, child);
             }
             Block::Figure(b) => {
                 let (_, caption, children) = &**b;
@@ -207,57 +226,16 @@ fn flatten_work<'a>(
                         style.depth + 1,
                     ));
                 } else {
-                    work.extend(children.iter().rev().map(|block| Work::Block(block, child)));
+                    queue(&mut work, children, child);
                 }
             }
-            Block::BulletList(items) => {
-                for blocks in items.iter().rev() {
-                    for (paragraph, item) in blocks.iter().enumerate().rev() {
-                        let bullet = if paragraph != 0 {
-                            Bullet::None
-                        } else {
-                            Bullet::Unordered
-                        };
-                        work.push(Work::Block(
-                            item,
-                            BlockStyle {
-                                indent: style.indent + 1,
-                                bullet,
-                                ..child
-                            },
-                        ));
-                    }
-                }
-            }
-            Block::OrderedList(ob) => {
-                let (attrs, items) = &**ob;
-                for (index, blocks) in items.iter().enumerate().rev() {
-                    for (paragraph, item) in blocks.iter().enumerate().rev() {
-                        let bullet = if paragraph != 0 {
-                            Bullet::None
-                        } else {
-                            Bullet::Ordered(*attrs, index == 0)
-                        };
-                        work.push(Work::Block(
-                            item,
-                            BlockStyle {
-                                indent: style.indent + 1,
-                                bullet,
-                                ..child
-                            },
-                        ));
-                    }
-                }
-            }
+            Block::BulletList(items) => queue_items(&mut work, items, None, style),
+            Block::OrderedList(b) => queue_items(&mut work, &b.1, Some(b.0), style),
             Block::DefinitionList(items) => {
                 for (term, definitions) in items.iter().rev() {
-                    work.extend(
-                        definitions
-                            .iter()
-                            .rev()
-                            .flat_map(|blocks| blocks.iter().rev())
-                            .map(|block| Work::Block(block, child)),
-                    );
+                    for blocks in definitions.iter().rev() {
+                        queue(&mut work, blocks, child);
+                    }
                     work.push(Work::Term(term, child));
                 }
             }

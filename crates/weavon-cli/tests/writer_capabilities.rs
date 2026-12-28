@@ -1,4 +1,4 @@
-//! Replays the standalone matrix of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`tests/data/writer-capabilities.json`,
+//! Replays the standalone matrix of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`tests/data/writer-capabilities.json`,
 //! made by `tools/writer_capabilities.py`) for each registered writer. A writer
 //! that does not render the template gives the scope-gap error for a format
 //! with a default template.
@@ -221,7 +221,7 @@ fn standalone_output_preserves_the_oracle_result_or_reports_the_scope_gap() {
         let mut child = cmd
             .current_dir(&root)
             .env_clear()
-            // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+            // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
             .env("WEAVON_COMPAT", "pandoc-3.14")
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("LANG", "C")
@@ -253,23 +253,22 @@ fn standalone_output_preserves_the_oracle_result_or_reports_the_scope_gap() {
         let custom = matches!(record.request.as_str(), "template" | "both");
         let titled = record.document == "titled";
         // These outputs omit the oracle's final newline. See I-CLI-36.
-        if (record.writer == "xml" && record.request != "none")
-            || custom
-                && (matches!(record.writer.as_str(), "djot" | "vimdoc")
-                    || record.writer == "texinfo" && !titled
-                    || titled
-                        && matches!(
-                            record.writer.as_str(),
-                            "asciidoc"
-                                | "asciidoc_legacy"
-                                | "asciidoctor"
-                                | "context"
-                                | "haddock"
-                                | "mediawiki"
-                                | "muse"
-                                | "org"
-                                | "typst"
-                        ))
+        if custom
+            && (matches!(record.writer.as_str(), "djot" | "vimdoc")
+                || record.writer == "texinfo" && !titled
+                || titled
+                    && matches!(
+                        record.writer.as_str(),
+                        "asciidoc"
+                            | "asciidoc_legacy"
+                            | "asciidoctor"
+                            | "context"
+                            | "haddock"
+                            | "mediawiki"
+                            | "muse"
+                            | "org"
+                            | "typst"
+                    ))
         {
             assert_eq!(expected.1.pop(), Some(b'\n'));
         }

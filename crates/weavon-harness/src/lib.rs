@@ -10,21 +10,26 @@ mod exec;
 mod files;
 mod matrix;
 mod oracle;
+mod ordered_json;
+mod random;
 #[cfg(test)]
 mod records;
 mod run;
+mod scratch;
+mod skips;
+mod xml;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use cases::{ExpectedFile, Outcome, Stdin, Unit};
 use exec::Program;
-use oracle::{DeclaredOracle, record, verify_oracle};
+use oracle::{DECLARED_ORACLE, DeclaredOracle, record, verify_oracle};
 use run::{run, show};
+use scratch::Scratch;
 
 pub use run::{BaselineCheck, check_baseline};
 
@@ -32,7 +37,8 @@ const USAGE: &str = "\
 Usage: weavon-harness COMMAND [OPTIONS]
 
 Commands:
-  record          Run the oracle for each unit that has no current expected result.
+  record          Run the oracle for each unit that has no current expected result, and
+                  store the result when a second run agrees.
   run             Run Weavon for each unit and compare with the expected results.
   verify-oracle   Run the oracle again and check that the expected results are current.
   show UNIT_ID    Run one unit and print the expected result and the Weavon result.
@@ -47,12 +53,18 @@ Options:
   --oracle PATH       The oracle program. Default: the WEAVON_ORACLE_PANDOC environment variable.
                       run and show read the data files that a case names in
                       oracle_data from it. Without it, those units are skipped.
+  --allow-writer-skips N
+                      run and verify-oracle: fail when more than N write units have no
+                      document tree of the oracle. Default: 0. With N skipped units or
+                      fewer, --update-baseline and --matrix write their files without the
+                      skipped units. A skipped unit that is in the --baseline file still
+                      fails the run.
   --baseline FILE     run: fail when a unit in FILE does not pass.
   --update-baseline   run: write the passing units to the baseline file.
   --matrix FILE       run: write the capability matrix to FILE. Needs --baseline.
   --report FILE       run: write the result of each unit to FILE. Default: target/harness/report.json.
   --jobs N            The number of programs to run at the same time. The oracle runs at most 2 times.
-  --timeout SECONDS   The wall-time limit for one program run. Default: 600.
+  --timeout SECONDS   The wall-time limit for the run of one unit. Default: 600.
   --root DIR          The repository root. Default: the current directory.
 
 record and verify-oracle need the oracle: the Pandoc binary that
@@ -73,6 +85,7 @@ struct Config {
     files_only: bool,
     all: bool,
     register_oracle: bool,
+    allow_writer_skips: usize,
     weavon: Option<PathBuf>,
     oracle: Option<PathBuf>,
     baseline: Option<PathBuf>,
@@ -107,6 +120,7 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
         files_only: false,
         all: false,
         register_oracle: false,
+        allow_writer_skips: 0,
         weavon: None,
         oracle: None,
         baseline: None,
@@ -130,6 +144,11 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
             "--files" => config.files_only = true,
             "--all" => config.all = true,
             "--register-oracle" => config.register_oracle = true,
+            "--allow-writer-skips" => {
+                config.allow_writer_skips = value()?
+                    .parse()
+                    .map_err(|_| "--allow-writer-skips needs a number")?;
+            }
             "--weavon" => config.weavon = Some(PathBuf::from(value()?)),
             "--oracle" => config.oracle = Some(PathBuf::from(value()?)),
             "--baseline" => config.baseline = Some(PathBuf::from(value()?)),
@@ -172,7 +191,7 @@ struct Session {
     units: Vec<Unit>,
     expected: BTreeMap<String, ExpectedFile>,
     expected_dir: PathBuf,
-    scratch: PathBuf,
+    scratch: Scratch,
     oracle_data_dirs: BTreeMap<Vec<String>, PathBuf>,
 }
 
@@ -199,19 +218,12 @@ impl Session {
                 );
             }
         }
-        // Each session has its own directory, so that two sessions of one process do not share files.
-        static SESSIONS: AtomicUsize = AtomicUsize::new(0);
-        let scratch = std::env::temp_dir().join(format!(
-            "weavon-harness-{}-{}",
-            std::process::id(),
-            SESSIONS.fetch_add(1, Ordering::Relaxed)
-        ));
         Ok(Session {
             config,
             units,
             expected,
             expected_dir,
-            scratch,
+            scratch: Scratch::new()?,
             oracle_data_dirs: BTreeMap::new(),
         })
     }
@@ -221,7 +233,7 @@ impl Session {
     }
 
     fn work_dir(&self, worker: usize) -> PathBuf {
-        self.scratch.join(format!("w{worker}"))
+        self.scratch.path().join(format!("w{worker}"))
     }
 
     fn oracle(&self) -> Result<Program, String> {
@@ -229,7 +241,9 @@ impl Session {
             .config
             .oracle
             .clone()
-            .ok_or("set WEAVON_ORACLE_PANDOC or --oracle to the Pandoc 3.14 program")?;
+            .ok_or_else(|| {
+                format!("set WEAVON_ORACLE_PANDOC or --oracle to the program that {DECLARED_ORACLE} declares")
+            })?;
         Ok(Program {
             binary,
             timeout: self.config.timeout,
@@ -255,7 +269,7 @@ impl Session {
             )
         })?;
         #[cfg(windows)]
-        let binary = exec::named_pandoc(&binary, &self.scratch.join("bin"))?;
+        let binary = exec::named_pandoc(&binary, &self.scratch.path().join("bin"))?;
         Ok(Program {
             binary,
             timeout: self.config.timeout,
@@ -350,13 +364,6 @@ impl Session {
         file.units
             .get(&unit.local_id)
             .filter(|outcome| outcome.is_record_of(unit, stdin))
-    }
-}
-
-/// The scratch directory goes away also when a command returns early with an error or panics.
-impl Drop for Session {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.scratch);
     }
 }
 

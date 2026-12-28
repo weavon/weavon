@@ -2,20 +2,21 @@
 //! port of the code of the Haskell library `unicode-collation` 0.1.3.7
 //! (BSD-2-Clause) that `citeproc` uses to sort. `ducet.bin` holds the data
 //! of `allkeys.txt` and `UnicodeData.txt` 13.0.0 (Unicode License), written
-//! by `tools/collation_tables.py`. The build compresses the weights; the first
-//! sort decompresses and parses them.
+//! by `tools/collation_tables.py`. The build compresses the weights with the
+//! common scripts first. A sort decompresses only the parts for its text.
 //!
-//! Spanish, Swedish, Danish, and Norwegian use language-specific rules.
+//! `tailor` changes the table for the languages with their own order.
 
 mod implicit;
 #[cfg(test)]
 mod legacy;
-mod nordic;
 mod packed;
+mod tailor;
 
-pub use nordic::Nordic;
+pub use tailor::Tailoring;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::CompatMode;
 use weavon_core::shared::{canonical_decomposition, combining_class};
 
 use std::cmp::Ordering;
@@ -23,6 +24,9 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use crate::lang::Lang;
+
+// The language tags of each tailoring, and the ends of the packed blocks.
+include!(concat!(env!("OUT_DIR"), "/collation.rs"));
 
 /// One collation element (`CollationElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,13 +55,13 @@ impl Element {
 
 /// A node of the trie of code point sequences. `value` is a range of
 /// `Table::elements`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Node {
     value: Option<(u32, u32)>,
 }
 
 /// The parsed weights of `ducet.bin`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Table {
     nodes: Vec<Node>,
     /// Sorted by `child_key(node, cp) = ((node as u64) << 32) | cp as u64`.
@@ -69,9 +73,6 @@ struct Table {
 fn child_key(node: u32, cp: u32) -> u64 {
     (u64::from(node) << 32) | u64::from(cp)
 }
-
-/// The packed collation columns compressed by the build script.
-static DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ducet.zlib"));
 
 const LATER_NFC_RANGES: &[(u32, u32)] = &[
     (0x05C8, 0x05C9),
@@ -160,28 +161,10 @@ impl Table {
 
     /// `getCollationElements`, with the discontiguous matches of
     /// unblocked non-starters.
-    fn collation_elements(&self, cps: Vec<u32>, collator: &Collator) -> Vec<Element> {
+    fn collation_elements(&self, cps: Vec<u32>) -> Vec<Element> {
         let mut out = Vec::with_capacity(cps.len());
         let mut queue: VecDeque<u32> = cps.into();
         while let Some(&c) = queue.front() {
-            if let Some(nordic) = collator.nordic
-                && nordic.take(&mut queue, &mut out).is_some()
-            {
-                continue;
-            }
-            let decomposed_enye = matches!(c, 0x4E | 0x6E) && queue.get(1) == Some(&0x303);
-            if collator.spanish && (decomposed_enye || matches!(c, 0xD1 | 0xF1)) {
-                let base = if matches!(c, 0x4E | 0xD1) { 0x4E } else { 0x6E };
-                if let Some(([element], _, _)) = self.longest_prefix([&base].into_iter()) {
-                    // The root table leaves a slot after the primary weight of n.
-                    out.push(Element {
-                        l1: element.l1 + 1,
-                        ..*element
-                    });
-                    queue.drain(..1 + usize::from(decomposed_enye));
-                    continue;
-                }
-            }
             let Some((elements, consumed, mut node)) = self.longest_prefix(queue.iter()) else {
                 queue.pop_front();
                 match decomposition(c) {
@@ -274,14 +257,67 @@ fn decompose(cp: u32, out: &mut Vec<u32>) {
     }
 }
 
-fn table() -> &'static Table {
-    static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        weavon_data::inflate_zlib(DATA)
-            .ok()
-            .and_then(|data| packed::parse(&data))
-            .unwrap_or_default()
-    })
+/// The tables of an order. The slot of a part has the parts up to it.
+fn slots(tailoring: Option<Tailoring>) -> &'static [OnceLock<Table>] {
+    static TABLES: OnceLock<Vec<OnceLock<Table>>> = OnceLock::new();
+    let tables = TABLES.get_or_init(|| {
+        let orders = 1 + TAGS.lines().count();
+        vec![OnceLock::new(); orders * implicit::PARTS]
+    });
+    let first = tailoring.map_or(0, |Tailoring(line)| line + 1) * implicit::PARTS;
+    tables
+        .get(first..first + implicit::PARTS)
+        .unwrap_or_default()
+}
+
+/// A table with at least the entries of the parts of the root table up to
+/// `part`.
+fn table(tailoring: Option<Tailoring>, part: usize) -> &'static Table {
+    let slots = slots(tailoring);
+    if let Some(table) = slots.iter().skip(part).rev().find_map(OnceLock::get) {
+        return table;
+    }
+    // A Han order costs more than all parts, so only one table has it.
+    #[cfg(feature = "cjk-collations")]
+    let part = match tailoring.and_then(tailor::han::packed) {
+        Some(_) if part > 0 => implicit::PARTS - 1,
+        _ => part,
+    };
+    slots
+        .at(part)
+        .get_or_init(|| packed::table(tailoring, part).unwrap_or_default())
+}
+
+/// The tertiary weights of a usual and of a full width character.
+const COMMON: u16 = 2;
+const WIDE: u16 = 3;
+
+/// Removes what the `ja` order of Pandoc skips from decomposed text: the kana
+/// except U+31F0 to U+31FF, and one length mark after a kana. The voice marks
+/// stay, and so does a length mark after `ん` or an iteration mark. The two
+/// widths of the length mark sort as equal.
+fn remove_kana(cps: &mut Vec<u32>) {
+    let mut lengthened = None;
+    cps.retain(|&cp| match cp {
+        0x3099 | 0x309A => true,
+        0x30FC if lengthened.take().is_some() => false,
+        0xFF70 if lengthened.take() == Some(true) => false,
+        _ => {
+            lengthened = match cp {
+                0x3041..=0x3092 | 0x3094..=0x3096 | 0x30A1..=0x30F2 => Some(false),
+                0x30F4..=0x30FA | 0x31F0..=0x31FF => Some(false),
+                0xFF66..=0xFF6F | 0xFF71..=0xFF9C => Some(true),
+                _ => None,
+            };
+            let skipped = matches!(cp, 0x3093 | 0x309D | 0x30F3 | 0x30FD | 0xFF9D);
+            !skipped && (lengthened.is_none() || matches!(cp, 0x31F0..=0x31FF))
+        }
+    });
+    for cp in cps {
+        if *cp == 0xFF70 {
+            *cp = 0x30FC;
+        }
+    }
 }
 
 /// `calculateImplicitWeight`.
@@ -313,17 +349,23 @@ pub struct Collator {
     pub upper_first: bool,
     /// The text is normalized to NFD first.
     pub normalize: bool,
-    /// The Spanish alphabet puts ñ between n and o.
-    pub spanish: bool,
-    /// The Nordic alphabet for this language, if any.
-    pub nordic: Option<Nordic>,
+    /// The order of the language, if it differs from the root order.
+    pub tailoring: Option<Tailoring>,
+    /// The `ja` order of Pandoc: kana have no weight, and a full width
+    /// character is equal to the usual one.
+    pub ignores_kana: bool,
 }
 
 impl Collator {
+    /// The collator of a text without a language.
+    pub fn root() -> Collator {
+        Collator::for_lang(None, CompatMode::Native)
+    }
+
     /// The collator of citeproc for a language (`Citeproc.Unicode.comp`):
     /// the options of `collatorFor`, and `Shifted` unless the tag has the
     /// keyword `ka`.
-    pub fn for_lang(lang: Option<&Lang>) -> Collator {
+    pub fn for_lang(lang: Option<&Lang>, mode: CompatMode) -> Collator {
         let keyword = |key: &str| {
             lang?
                 .extensions
@@ -350,55 +392,77 @@ impl Collator {
                 None => weavon_ast::is_name!(language, "mt" | "da" | "cu"),
             },
             normalize: keyword("kk") != Some("false"),
-            spanish: language == "es",
-            nordic: weavon_ast::match_name! { language,
-                "sv" => Some(Nordic::Swedish),
-                "da" => Some(Nordic::Danish),
-                "nb" | "nn" => Some(Nordic::Norwegian),
-                _ => None,
-            },
+            tailoring: Tailoring::find(language, region, keyword("co")),
+            ignores_kana: language == "ja" && !mode.is_native(),
+        }
+    }
+
+    /// The code points that give the weights of a text.
+    pub(crate) fn code_points(&self, text: &str) -> Vec<u32> {
+        let mut cps = if self.normalize {
+            nfd(text)
+        } else {
+            text.chars().map(u32::from).collect()
+        };
+        if self.ignores_kana {
+            remove_kana(&mut cps);
+        }
+        cps
+    }
+
+    /// The last part of the root table that a text needs.
+    pub(crate) fn part(&self, cps: &[u32]) -> usize {
+        // The parts of a text that is not normalized can be in a later part.
+        if self.normalize {
+            cps.iter().map(|&cp| implicit::part(cp)).max().unwrap_or(0)
+        } else {
+            implicit::PARTS - 1
         }
     }
 
     /// `sortKey`: the weights of the four levels, with a zero between levels.
     pub fn sort_key(&self, text: &str) -> Vec<u16> {
-        let table = table();
-        let cps = if self.normalize {
-            nfd(text)
-        } else {
-            text.chars().map(u32::from).collect()
-        };
-        let mut elements = table.collation_elements(cps, self);
+        let cps = self.code_points(text);
+        self.key(self.part(&cps), cps)
+    }
+
+    /// The sort key of a text that needs the parts up to `part` or fewer.
+    pub(crate) fn key(&self, part: usize, cps: Vec<u32>) -> Vec<u16> {
+        let mut elements = table(self.tailoring, part).collation_elements(cps);
+        if self.ignores_kana {
+            for element in elements.iter_mut().filter(|e| e.l3 == WIDE) {
+                element.l3 = COMMON;
+            }
+        }
         let shifted = self.variable == VariableWeighting::Shifted;
         if shifted {
             shift_variables(&mut elements);
         }
-        let mut key: Vec<u16> = elements.iter().map(|e| e.l1).filter(|w| *w != 0).collect();
-        key.push(0);
-        let secondary = elements.iter().map(|e| e.l2).filter(|w| *w != 0);
-        if self.french_accents {
-            let mut secondary: Vec<u16> = secondary.collect();
-            secondary.reverse();
-            key.extend(secondary);
-        } else {
-            key.extend(secondary);
-        }
-        key.push(0);
-        key.extend(
-            elements
-                .iter()
-                .map(|e| match e.l3 {
-                    0x0002 if self.upper_first => 0x0008,
-                    0x0008 if self.upper_first => 0x0002,
+        if self.upper_first {
+            for element in &mut elements {
+                element.l3 = match element.l3 {
+                    0x0002 => 0x0008,
+                    0x0008 => 0x0002,
                     w => w,
-                })
-                .filter(|w| *w != 0),
-        );
-        if shifted {
-            let quaternary: Vec<u16> = elements.iter().map(|e| e.l4).filter(|w| *w != 0).collect();
-            if !quaternary.is_empty() {
+                };
+            }
+        }
+        let levels: [fn(&Element) -> u16; 4] = [|e| e.l1, |e| e.l2, |e| e.l3, |e| e.l4];
+        let mut key = Vec::with_capacity(4 * elements.len() + 3);
+        for (level, weight) in (1..).zip(levels) {
+            if level == 4 && !shifted {
+                break;
+            }
+            if level > 1 {
                 key.push(0);
-                key.extend(quaternary);
+            }
+            let start = key.len();
+            key.extend(elements.iter().map(weight).filter(|w| *w != 0));
+            if level == 2 && self.french_accents {
+                key.get_mut(start..).unwrap_or_default().reverse();
+            }
+            if level == 4 && key.len() == start {
+                key.pop();
             }
         }
         key
@@ -453,6 +517,11 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    fn collator(tag: &str) -> Collator {
+        let lang = crate::lang::parse_lang(tag).unwrap();
+        Collator::for_lang(Some(&lang), CompatMode::Pandoc)
+    }
+
     fn order(collator: &Collator, words: &[&str]) -> Vec<String> {
         let mut words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
         words.sort_cold_by(|a, b| collator.compare(a, b));
@@ -463,14 +532,14 @@ mod tests {
     fn the_table_gives_the_weights_of_each_source_entry() {
         let source = legacy::read(include_bytes!("ducet.bin")).unwrap();
         assert_eq!(source.entries.len(), 33_068);
-        let root = Collator::for_lang(None);
         for entry in &source.entries {
             let weights: Vec<_> = entry
                 .weights
                 .iter()
                 .map(|&(l1, l2, l3)| Element::from_weights(l1, l2, l3))
                 .collect();
-            let elements = table().collation_elements(entry.code_points.clone(), &root);
+            let elements =
+                table(None, implicit::PARTS - 1).collation_elements(entry.code_points.clone());
             assert_eq!(elements, weights, "{:?}", entry.code_points);
         }
     }
@@ -525,17 +594,11 @@ mod tests {
         let expected = [
             ("en", 0x7531_8F33_9973_8561),
             ("en-u-kk-false", 0x27F5_C7D2_E9B3_86E8),
-            ("es-u-kk-false-ka-noignore", 0x5C22_966C_CB08_94C4),
-            ("sv-u-kk-false", 0x277C_8AAB_A6F2_F8AD),
-            ("da", 0x6DAB_C0C1_5CC7_7029),
         ];
         let actual = std::thread::scope(|scope| {
             expected
                 .map(|(tag, _)| {
-                    let hash = scope.spawn(move || {
-                        let lang = crate::lang::parse_lang(tag).ok();
-                        key_hash(&Collator::for_lang(lang.as_ref()), character_texts())
-                    });
+                    let hash = scope.spawn(move || key_hash(&collator(tag), character_texts()));
                     (tag, hash)
                 })
                 .map(|(tag, hash)| (tag, hash.join().unwrap()))
@@ -557,14 +620,115 @@ mod tests {
         });
         let raw = Collator {
             normalize: false,
-            ..Collator::for_lang(None)
+            ..Collator::root()
         };
         assert_eq!(key_hash(&raw, texts), 0x6C79_5333_451A_3CD5);
     }
 
     #[test]
+    fn sort_keys_of_each_tailoring_stay() {
+        let texts = || {
+            (0x20..0x600u32)
+                .chain(0x600..0x3100)
+                .chain([0x4E00, 0xAC01, 0xFF21, 0xFF76, 0x1D400])
+                .filter_map(char::from_u32)
+                .flat_map(|c| [format!("{c}h"), format!("a{c}\u{308}"), format!("c{c}")])
+        };
+        let tags = include_str!("tailorings.tsv").lines().flat_map(|line| {
+            let tags = line.split('\t').next().unwrap_or_default();
+            tags.split(' ').filter(|tag| !tag.starts_with("zh-u-co-"))
+        });
+        let hashes = std::thread::scope(|scope| {
+            let threads: Vec<_> = tags
+                .map(|tag| scope.spawn(move || key_hash(&collator(tag), texts())))
+                .collect();
+            threads.into_iter().fold(0, |sum: u64, hash| {
+                sum.rotate_left(1) ^ hash.join().unwrap()
+            })
+        });
+        assert_eq!(hashes, 0x39CD_839B_C594_BC69);
+    }
+
+    const HAN_ORDERS: [(&str, &str); 5] = [
+        ("big5han", include_str!("han/big5han.txt")),
+        ("gb2312", include_str!("han/gb2312.txt")),
+        ("pinyin", include_str!("han/pinyin.txt")),
+        ("stroke", include_str!("han/stroke.txt")),
+        ("zhuyin", include_str!("han/zhuyin.txt")),
+    ];
+
+    #[test]
+    fn no_character_of_a_han_order_is_in_the_first_part() {
+        for (name, characters) in HAN_ORDERS {
+            let mut characters = characters.chars().filter(|&c| c != '\n').peekable();
+            assert!(characters.peek().is_some(), "{name}");
+            let first_part: String = characters
+                .filter(|&c| implicit::part(u32::from(c)) == 0)
+                .collect();
+            assert_eq!(first_part, "", "{name}");
+        }
+    }
+
+    #[test]
+    fn a_table_of_more_parts_replaces_the_smaller_tables() {
+        for tailoring in [None, collator("es").tailoring] {
+            let full = table(tailoring, implicit::PARTS - 1);
+            for part in 0..implicit::PARTS {
+                assert!(std::ptr::eq(table(tailoring, part), full), "{part}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_table_gives_the_same_weights() {
+        // No code point after U+FFFF is in a smaller table.
+        let texts: Vec<Vec<u32>> = (0..0x1_0000)
+            .filter_map(char::from_u32)
+            .flat_map(|c| [nfd(&format!("{c}")), nfd(&format!("a{c}\u{301}"))])
+            .collect();
+        for tag in ["en", "es", "ru", "zh-u-co-pinyin"] {
+            let tailoring = collator(tag).tailoring;
+            let full = packed::table(tailoring, implicit::PARTS - 1).unwrap();
+            for part in 0..implicit::PARTS - 1 {
+                let smaller = packed::table(tailoring, part).unwrap();
+                let in_part = |cps: &&Vec<u32>| cps.iter().all(|&cp| implicit::part(cp) <= part);
+                for cps in texts.iter().filter(in_part) {
+                    assert_eq!(
+                        smaller.collation_elements(cps.clone()),
+                        full.collation_elements(cps.clone()),
+                        "{tag} {part} {cps:X?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "cjk-collations")]
+    #[test]
+    fn a_chinese_bibliography_builds_one_han_table() {
+        let collator = collator("zh-u-co-pinyin");
+        let sorted = [
+            "2020 Annual Report",
+            "Zhang, Wei",
+            "巴金，《家》",
+            "老舍",
+            "鲁迅，《呐喊》",
+            "张爱玲。倾城之恋",
+        ];
+        let mut input = sorted;
+        input.reverse();
+        assert_eq!(order(&collator, &input), sorted);
+        let ba = u32::from('巴');
+        let han_tables = slots(collator.tailoring)
+            .iter()
+            .filter(|slot| slot.get().is_some_and(|t| t.get_child(0, ba).is_some()))
+            .count();
+        assert_eq!(han_tables, 1);
+    }
+
+    #[test]
     fn root_order_ignores_case_marks_and_punctuation_first() {
-        let root = Collator::for_lang(None);
+        let root = Collator::root();
         assert_eq!(
             order(&root, &["Zeller", "Ödegaard", "Ahl", "ode", "o'Brien"]),
             ["Ahl", "o'Brien", "ode", "Ödegaard", "Zeller"]
@@ -575,89 +739,101 @@ mod tests {
     }
 
     #[test]
+    fn english_has_the_root_order() {
+        for tag in ["en", "en-GB", "en-u-co-phonebk"] {
+            assert_eq!(collator(tag).tailoring, None, "{tag}");
+        }
+        assert_eq!(Collator::root().tailoring, None);
+    }
+
+    #[test]
     fn keywords_change_the_options() {
-        let lang = crate::lang::parse_lang("en-u-ka-noignore-kf-upper").ok();
-        let collator = Collator::for_lang(lang.as_ref());
+        let collator = collator("en-u-ka-noignore-kf-upper");
         assert_eq!(collator.variable, VariableWeighting::NonIgnorable);
-        assert!(collator.upper_first);
         assert_eq!(order(&collator, &["b", "B"]), ["B", "b"]);
-        let fr_ca = crate::lang::parse_lang("fr-CA").ok();
-        assert!(Collator::for_lang(fr_ca.as_ref()).french_accents);
+    }
+
+    /// `tools/collation_orders.py` writes the fixture.
+    #[test]
+    fn collation_all_languages_sort_as_the_oracle() {
+        let fixture = include_str!("../../tests/fixtures/collation-orders.tsv");
+        let mut wrong = Vec::new();
+        for (tags, line) in fixture.lines().filter_map(|line| line.split_once('\t')) {
+            let expected: Vec<Vec<&str>> = line
+                .split(' ')
+                .map(|group| {
+                    let mut group: Vec<_> = group.split('=').collect();
+                    group.sort_unstable();
+                    group
+                })
+                .collect();
+            for tag in tags.split(' ') {
+                let han = ["big5han", "gb2312", "pinyin", "stroke", "zhuyin"];
+                if !cfg!(feature = "cjk-collations") && han.iter().any(|name| tag.ends_with(name)) {
+                    continue; // LIM-646: no workflow runs the tests of this feature.
+                }
+                let collator = collator(tag);
+                let mut keys: Vec<_> = expected
+                    .iter()
+                    .flatten()
+                    .map(|title| {
+                        let words = crate::sort::normalize_sort_key(title);
+                        let key: Vec<_> =
+                            words.iter().map(|word| collator.sort_key(word)).collect();
+                        (key, *title)
+                    })
+                    .collect();
+                keys.sort_unstable();
+                let actual: Vec<Vec<&str>> = keys
+                    .chunk_by(|a, b| a.0 == b.0)
+                    .map(|group| group.iter().map(|(_, title)| *title).collect())
+                    .collect();
+                if actual != expected {
+                    let at = expected.iter().zip(&actual).position(|(a, b)| a != b);
+                    wrong.push((tag, at.map(|at| (expected[at].clone(), actual[at].clone()))));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} tags: {wrong:?}", wrong.len());
     }
 
     #[test]
-    fn spanish_sorts_enye_after_n() {
-        let lang = crate::lang::parse_lang("es").ok();
-        let collator = Collator::for_lang(lang.as_ref());
-        assert_eq!(
-            order(&collator, &["Oñate", "Olmos", "Onush"]),
-            ["Olmos", "Onush", "Oñate"]
-        );
-        assert_eq!(collator.compare("Oñate", "On\u{303}ate"), Ordering::Equal);
-        assert_eq!(
-            order(&collator, &["o", "Ñ", "ñ", "n"]),
-            ["n", "ñ", "Ñ", "o"]
-        );
-    }
-
-    #[test]
-    fn nordic_sorts_match_pandoc_bibliographies() {
-        let names = [
-            "Öhl", "Øhl", "Zed", "Ähl", "Æhl", "Ohl", "Åhl", "Aahl", "Abe", "Wag", "Vaz", "Yell",
-            "Übel",
-        ];
-        for (tag, expected) in [
-            (
-                "sv-SE",
-                [
-                    "Aahl", "Abe", "Ohl", "Wag", "Vaz", "Übel", "Yell", "Zed", "Åhl", "Ähl", "Æhl",
-                    "Öhl", "Øhl",
-                ],
-            ),
-            (
-                "da",
-                [
-                    "Abe", "Ohl", "Vaz", "Wag", "Übel", "Yell", "Zed", "Æhl", "Ähl", "Øhl", "Öhl",
-                    "Åhl", "Aahl",
-                ],
-            ),
-            (
-                "nb",
-                [
-                    "Abe", "Ohl", "Vaz", "Wag", "Übel", "Yell", "Zed", "Æhl", "Ähl", "Øhl", "Öhl",
-                    "Åhl", "Aahl",
-                ],
-            ),
-            (
-                "nn",
-                [
-                    "Abe", "Ohl", "Vaz", "Wag", "Übel", "Yell", "Zed", "Æhl", "Ähl", "Øhl", "Öhl",
-                    "Åhl", "Aahl",
-                ],
-            ),
+    fn upper_case_and_composed_forms_use_the_tailoring() {
+        for (tag, sorted) in [
+            ("es", ["Olmos", "Onush", "Oñate"]),
+            ("sv-SE", ["Zed", "Ähl", "Øhl"]),
+            ("da", ["Ähl", "Øhl", "Aahl"]),
+            ("cs", ["Cyril", "Hus", "Chelčický"]),
         ] {
-            let lang = crate::lang::parse_lang(tag).unwrap();
-            let collator = Collator::for_lang(Some(&lang));
-            assert_eq!(order(&collator, &names), expected, "{tag}");
-            assert_eq!(collator.compare("Öhl", "O\u{308}hl"), Ordering::Equal);
-            assert_eq!(collator.compare("ǻ", "a\u{30A}\u{301}"), Ordering::Equal);
-            assert_eq!(collator.compare("o\u{338}", "ø"), Ordering::Equal);
+            let collator = collator(tag);
+            let mut input = sorted;
+            input.reverse();
+            assert_eq!(order(&collator, &input), sorted, "{tag}");
         }
-        for tag in ["da", "nb", "nn"] {
-            let lang = crate::lang::parse_lang(tag).unwrap();
-            let collator = Collator::for_lang(Some(&lang));
-            let expected = if tag == "da" {
-                ["å", "aa", "ǻ"]
-            } else {
-                ["å", "ǻ", "aa"]
-            };
-            assert_eq!(order(&collator, &["ǻ", "aa", "å"]), expected, "{tag}");
-        }
+        assert_eq!(
+            collator("es").compare("Oñate", "On\u{303}ate"),
+            Ordering::Equal
+        );
+        assert_eq!(collator("nb").compare("o\u{338}", "ø"), Ordering::Equal);
+    }
+
+    /// The `ja` order of Pandoc ignores most kana and the full width.
+    #[test]
+    fn native_japanese_sorts_kana() {
+        let lang = crate::lang::parse_lang("ja").unwrap();
+        let native = Collator::for_lang(Some(&lang), CompatMode::Native);
+        assert_eq!(
+            order(&native, &["さくら", "あき", "カワ"]),
+            ["あき", "カワ", "さくら"]
+        );
+        assert_eq!(collator("ja").compare("さくら", "あき"), Ordering::Equal);
+        assert_eq!(collator("ja").compare("ｋ1", "k１"), Ordering::Equal);
+        assert_eq!(collator("ko").compare("ｋ", "k"), Ordering::Greater);
     }
 
     #[test]
     fn hangul_and_implicit_weights_sort() {
-        let root = Collator::for_lang(None);
+        let root = Collator::root();
         assert_eq!(
             order(&root, &["\u{AC01}", "\u{AC00}"]),
             ["\u{AC00}", "\u{AC01}"]

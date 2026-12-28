@@ -90,7 +90,7 @@ pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error
     weavon_core::Error::Parse(weavon_core::shared::text_owned(args.to_string()))
 }
 
-pub(crate) use weavon_core::error::BoxError;
+pub(crate) use weavon_core::error::{BoxError, app_err};
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 

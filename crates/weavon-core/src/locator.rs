@@ -541,77 +541,99 @@ pub enum LocatorError {
 }
 
 impl fmt::Display for LocatorError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use FormatFamily::Spreadsheet;
         match self {
-            LocatorError::ControlCharacter => f.write_str("A locator holds no control character"),
+            LocatorError::ControlCharacter => {
+                fmt_cold!(f, "A locator holds no control character")
+            }
             LocatorError::HashCount { count: 0 } => {
-                f.write_str("A locator holds one `#` between the path and the part")
+                fmt_cold!(f, "A locator holds one `#` between the path and the part")
             }
-            LocatorError::HashCount { .. } => {
-                f.write_str("A locator holds exactly one `#`. Write `#` in a name as `%23`")
-            }
-            LocatorError::EmptyPath => f.write_str("A locator has a path before the `#`"),
-            LocatorError::EmptyPart => f.write_str("Not a valid part. The part is empty"),
-            LocatorError::UnknownForm => f.write_str(
-                "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER`, `SHEET/CELL` or `SHEET/CELL:CELL`",
+            LocatorError::HashCount { .. } => fmt_cold!(
+                f,
+                "A locator holds exactly one `#`. Write `#` in a name as `%23`"
             ),
-            LocatorError::UpperCaseForm => {
-                f.write_str("Not a valid part. The forms `pN`, `bM` and `hNUMBER` use lower case")
-            }
-            LocatorError::NonAsciiDigit => f.write_str("A number has ASCII digits only"),
-            LocatorError::LeadingZero => f.write_str("A number has no leading zero"),
-            LocatorError::NumberTooLarge => f.write_str("A number is at most 4294967295"),
-            LocatorError::PageZero => f.write_str("Page numbers count from 1"),
-            LocatorError::BlockZero => f.write_str("Block numbers count from 1"),
-            LocatorError::PageParameterWithBlock => f.write_str("`page=N` does not take `/bM`"),
-            LocatorError::PageParameter => f.write_str(
-                "Not a valid part. A parameter after `&` has letters, digits and `%=,.-` only",
+            LocatorError::EmptyPath => fmt_cold!(f, "A locator has a path before the `#`"),
+            LocatorError::EmptyPart => fmt_cold!(f, "Not a valid part. The part is empty"),
+            LocatorError::UnknownForm => fmt_cold!(
+                f,
+                "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER`, `SHEET/CELL` or `SHEET/CELL:CELL`"
             ),
-            LocatorError::ClauseCharacter => {
-                f.write_str("Not a valid part. A clause number has digits and dots only")
+            LocatorError::UpperCaseForm => fmt_cold!(
+                f,
+                "Not a valid part. The forms `pN`, `bM` and `hNUMBER` use lower case"
+            ),
+            LocatorError::NonAsciiDigit => fmt_cold!(f, "A number has ASCII digits only"),
+            LocatorError::LeadingZero => fmt_cold!(f, "A number has no leading zero"),
+            LocatorError::NumberTooLarge => fmt_cold!(f, "A number is at most 4294967295"),
+            LocatorError::PageZero => fmt_cold!(f, "Page numbers count from 1"),
+            LocatorError::BlockZero => fmt_cold!(f, "Block numbers count from 1"),
+            LocatorError::PageParameterWithBlock => {
+                fmt_cold!(f, "`page=N` does not take `/bM`")
             }
+            LocatorError::PageParameter => fmt_cold!(
+                f,
+                "Not a valid part. A parameter after `&` has letters, digits and `%=,.-` only"
+            ),
+            LocatorError::ClauseCharacter => fmt_cold!(
+                f,
+                "Not a valid part. A clause number has digits and dots only"
+            ),
             LocatorError::ClauseEmptyPart => {
-                f.write_str("A clause number has a number before and after each dot")
+                fmt_cold!(f, "A clause number has a number before and after each dot")
             }
             LocatorError::ClauseTrailingDot => {
-                f.write_str("A clause number does not end with a dot")
+                fmt_cold!(f, "A clause number does not end with a dot")
             }
-            LocatorError::ClausePartZero => f.write_str("Each part of a clause number starts at 1"),
+            LocatorError::ClausePartZero => {
+                fmt_cold!(f, "Each part of a clause number starts at 1")
+            }
             LocatorError::RangeUsesBang { corrected: None } => {
-                f.write_str("Not a valid part. A range uses `/`, not `!`")
+                fmt_cold!(f, "Not a valid part. A range uses `/`, not `!`")
             }
             LocatorError::RangeUsesBang {
                 corrected: Some(part),
-            } => write!(
+            } => fmt_say!(
                 f,
-                "Not a valid part. A range uses `/`, not `!`. Write `{part}`"
+                "Not a valid part. A range uses `/`, not `!`. Write `{}`",
+                display: part
             ),
-            LocatorError::EmptySheet => f.write_str("A sheet name has at least one character"),
-            LocatorError::SheetCharacter(c) => write!(f, "A sheet name holds no `{c}`"),
-            LocatorError::CellForm => {
-                f.write_str("A cell has a column and a row, for example `B4`")
+            LocatorError::EmptySheet => {
+                fmt_cold!(f, "A sheet name has at least one character")
             }
-            LocatorError::CellDollar => f.write_str("A cell has no `$`"),
-            LocatorError::LowerCaseColumn => f.write_str("Column letters are upper case"),
-            LocatorError::ColumnTooLarge => f.write_str("The last column is `XFD`"),
-            LocatorError::RowZero => f.write_str("Row numbers count from 1"),
-            LocatorError::RowTooLarge => f.write_str("The last row is 1048576"),
-            LocatorError::ReversedRange => f.write_str("The first cell is the top-left cell"),
+            LocatorError::SheetCharacter(c) => {
+                fmt_say!(f, "A sheet name holds no `{}`", display: c)
+            }
+            LocatorError::CellForm => {
+                fmt_cold!(f, "A cell has a column and a row, for example `B4`")
+            }
+            LocatorError::CellDollar => fmt_cold!(f, "A cell has no `$`"),
+            LocatorError::LowerCaseColumn => fmt_cold!(f, "Column letters are upper case"),
+            LocatorError::ColumnTooLarge => fmt_cold!(f, "The last column is `XFD`"),
+            LocatorError::RowZero => fmt_cold!(f, "Row numbers count from 1"),
+            LocatorError::RowTooLarge => fmt_cold!(f, "The last row is 1048576"),
+            LocatorError::ReversedRange => fmt_cold!(f, "The first cell is the top-left cell"),
             LocatorError::NoPages(Spreadsheet) => {
-                f.write_str("A spreadsheet has no fixed pages. Use `SHEET/CELL:CELL`")
+                fmt_cold!(f, "A spreadsheet has no fixed pages. Use `SHEET/CELL:CELL`")
             }
             LocatorError::NoPages(_) => {
-                f.write_str("This format has no fixed pages. Use `bM` or `hNUMBER`")
+                fmt_cold!(f, "This format has no fixed pages. Use `bM` or `hNUMBER`")
             }
             LocatorError::NoDocBlocks(Spreadsheet) => {
-                f.write_str("A spreadsheet has no `bM`. Use `SHEET/CELL:CELL`")
+                fmt_cold!(f, "A spreadsheet has no `bM`. Use `SHEET/CELL:CELL`")
             }
-            LocatorError::NoDocBlocks(_) => f.write_str("This format has fixed pages. Use `pN/bM`"),
+            LocatorError::NoDocBlocks(_) => {
+                fmt_cold!(f, "This format has fixed pages. Use `pN/bM`")
+            }
             LocatorError::NoHeadings => {
-                f.write_str("A spreadsheet has no headings. Use `SHEET/CELL:CELL`")
+                fmt_cold!(f, "A spreadsheet has no headings. Use `SHEET/CELL:CELL`")
             }
-            LocatorError::NoCells => f.write_str("A cell range is valid only on a spreadsheet"),
+            LocatorError::NoCells => {
+                fmt_cold!(f, "A cell range is valid only on a spreadsheet")
+            }
         }
     }
 }
@@ -769,16 +791,14 @@ fn parse_clause(text: &str) -> Result<Clause, LocatorError> {
     if text.ends_with('.') {
         return Err(LocatorError::ClauseTrailingDot);
     }
-    text.split('.')
-        .map(|part| {
-            if part.is_empty() {
-                Err(LocatorError::ClauseEmptyPart)
-            } else {
-                parse_number(part, NumberKind::ClausePart)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Clause)
+    let mut parts = Vec::new();
+    for part in text.split('.') {
+        if part.is_empty() {
+            return Err(LocatorError::ClauseEmptyPart);
+        }
+        parts.push(parse_number(part, NumberKind::ClausePart)?);
+    }
+    Ok(Clause(parts))
 }
 
 fn parse_range(text: &str) -> Result<CellRange, LocatorError> {

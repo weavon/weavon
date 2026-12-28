@@ -280,3 +280,24 @@ fn oracle_theme_files() {
         assert_eq!(style_latex_macros(&style), macros, "{theme}");
     }
 }
+
+#[test]
+#[ignore = "needs the oracle Pandoc in $WEAVON_ORACLE_PANDOC"]
+fn oracle_list_languages_and_alert() -> Result<(), String> {
+    let expected = run_oracle(&["--list-highlight-languages"], "", &[]);
+    let actual = format!("{}\n", Registry::embedded().language_names().join("\n"));
+    assert_eq!(actual, expected);
+
+    let sample = concat!(
+        "ALERT ATTENTION DANGER HACK SECURITY\n",
+        "BUG FIXME DEPRECATED TASK TODO TBD WARNING CAUTION NOLINT NOQA\n",
+        "noqa: ### NOTE NOTICE TEST TESTING\n",
+        "{{{ }}} BEGIN END\n",
+        "normal text todo fixme",
+    );
+    assert_eq!(
+        render_code("alert", sample, 128)?,
+        oracle_code("alert", sample).trim_end()
+    );
+    Ok(())
+}

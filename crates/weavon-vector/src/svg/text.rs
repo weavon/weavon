@@ -1,11 +1,13 @@
 use std::sync::Arc;
 use weavon_ast::slicing::EditExt as _;
 
-use crate::VecResult;
 use crate::scene::{ClipPath, Item, TextAnchor, TextChunk, TextItem, TextSpan, Transform};
+use crate::{VecResult, limit_err};
 
+use super::SvgParser;
+use super::css::Prop;
+use super::dom::{Child, Node, Tag};
 use super::style::{BaselineAlign, StyleState, apply_properties, parse_first_length};
-use super::{Child, SvgParser, is_none, limit_err};
 
 struct RawTextSpan {
     span: TextSpan,
@@ -23,7 +25,7 @@ struct TextChunkBuilder {
     has_text: bool,
 }
 
-fn baseline_align_offset(style: &StyleState) -> f64 {
+fn baseline_align_offset(style: &StyleState<'_>) -> f64 {
     match style.dominant_baseline {
         BaselineAlign::Auto => 0.0,
         BaselineAlign::Central => style.font_size * 0.35,
@@ -86,18 +88,18 @@ fn normalize_chunk_text(
     Ok(out)
 }
 
-impl SvgParser<'_> {
+impl<'a> SvgParser<'a> {
     pub(super) fn emit_text_element(
         &mut self,
-        node_id: usize,
-        style: &StyleState,
+        node: &'a Node<'a>,
+        style: &StyleState<'a>,
         xform: Transform,
         depth: usize,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        let Some(node) = self.nodes.get(node_id) else {
+        if !style.visible {
             return Ok(());
-        };
+        }
         let [x, y, dx, dy] = self
             .axis_lengths(
                 node,
@@ -116,43 +118,36 @@ impl SvgParser<'_> {
             prev_ws: false,
             has_text: false,
         };
-        self.visit_text_children(node_id, style, depth, &mut builder, xform, items)?;
+        self.visit_text_children(node, style, depth, &mut builder, xform, items)?;
         self.flush_text_chunk(&mut builder, style.clip.clone(), xform, items)
     }
 
     fn visit_text_children(
         &mut self,
-        node_id: usize,
-        style: &StyleState,
+        node: &'a Node<'a>,
+        style: &StyleState<'a>,
         depth: usize,
         builder: &mut TextChunkBuilder,
         xform: Transform,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        self.ancestors.push(node_id);
-        let res = self.visit_text_nodes(node_id, style, depth, builder, xform, items);
+        self.ancestors.push(node);
+        let res = self.visit_text_nodes(node, style, depth, builder, xform, items);
         self.ancestors.pop();
         res
     }
 
     fn visit_text_nodes(
         &mut self,
-        node_id: usize,
-        style: &StyleState,
+        node: &'a Node<'a>,
+        style: &StyleState<'a>,
         depth: usize,
         builder: &mut TextChunkBuilder,
         xform: Transform,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        for child_idx in 0.. {
-            let Some(child) = self
-                .nodes
-                .get(node_id)
-                .and_then(|n| n.children.get(child_idx))
-            else {
-                break;
-            };
-            let cid = match child {
+        for child in &node.children {
+            let child = match child {
                 Child::Text(raw) => {
                     if !style.visible {
                         continue;
@@ -169,29 +164,23 @@ impl SvgParser<'_> {
                     }
                     continue;
                 }
-                Child::Element(id) => *id,
+                Child::Element(id) => self.nodes.get(*id),
             };
-            let is_inline_text = self
-                .nodes
-                .get(cid)
-                .is_some_and(|n| matches!(n.tag.as_str(), "tspan" | "a"));
-            if !is_inline_text {
+            let is_inline = |n: &&Node<'_>| matches!(n.tag, Some(Tag::Tspan | Tag::A));
+            let Some(child) = child.filter(is_inline) else {
                 continue;
-            }
+            };
             if depth + 1 > self.limits.max_depth {
                 return Err(limit_err("max_depth"));
             }
             self.charge_visit()?;
-            let tprops = self.collect_properties(cid);
-            if is_none(&tprops, "display") {
+            let tprops = self.collect_properties(child);
+            if tprops.is_none(Prop::Display) {
                 continue;
             }
             let tstyle = apply_properties(style, &tprops);
-            let Some(tnode) = self.nodes.get(cid) else {
-                continue;
-            };
             let [x, y, dx, dy] = self.axis_lengths(
-                tnode,
+                child,
                 ["x", "y", "dx", "dy"],
                 tstyle.font_size,
                 parse_first_length,
@@ -210,7 +199,7 @@ impl SvgParser<'_> {
                 builder.pending_dx += dx;
                 builder.cur_dy += dy;
             }
-            self.visit_text_children(cid, &tstyle, depth + 1, builder, xform, items)?;
+            self.visit_text_children(child, &tstyle, depth + 1, builder, xform, items)?;
         }
         Ok(())
     }
@@ -218,7 +207,7 @@ impl SvgParser<'_> {
     fn push_text_span(
         &mut self,
         text: String,
-        style: &StyleState,
+        style: &StyleState<'a>,
         depth: usize,
         builder: &mut TextChunkBuilder,
     ) -> VecResult<()> {
@@ -237,7 +226,7 @@ impl SvgParser<'_> {
                 text,
                 dx: std::mem::take(&mut builder.pending_dx),
                 y_offset: builder.cur_dy + baseline_align_offset(style) + style.baseline_shift,
-                font_family: style.font_family.clone(),
+                font_family: style.font_family.to_owned(),
                 font_size: style.font_size,
                 bold: style.bold,
                 italic: style.italic,
