@@ -605,3 +605,64 @@ pub(super) fn apply_running_texts(
         running(&options.footer_right),
     ];
 }
+
+pub(super) fn parse_css_sheet(
+    css_text: &str,
+    flag: &dyn Fn(&str) -> Option<String>,
+    context: &mut Context,
+) -> PdfResult<css::Sheet> {
+    let (sheet, warnings) = css::parse_sheet_with_warnings(css_text);
+    if warnings.is_empty() {
+        return Ok(sheet);
+    }
+    let strict = flag("pdf-css-strict")
+        .as_deref()
+        .and_then(css::parse_bool_flag)
+        .unwrap_or(false);
+    if strict {
+        for warning in &warnings {
+            context.emit_diagnostic(Diagnostic::error(
+                "E_PDF_CSS_IGNORED",
+                say!(
+                    "The embedded PDF engine ignored {} while pdf-css-strict is true.",
+                    warning.summary
+                ),
+            ));
+        }
+        if let Some(first) = warnings.first() {
+            return Err(pdf_err(say!(
+                "pdf-css-strict is true and the embedded PDF engine ignored {}.",
+                first.summary
+            )));
+        }
+    } else {
+        for warning in warnings {
+            context.emit_diagnostic(
+                Diagnostic::warning(
+                    "W_PDF_CSS_IGNORED",
+                    say!("The embedded PDF engine ignored {}.", warning.summary),
+                )
+                .with_help(cold!(
+                    "Fix or remove the ignored CSS, or set -V pdf-css-strict=true to make ignored CSS an error."
+                )),
+            );
+        }
+    }
+    Ok(sheet)
+}
+
+pub(super) fn document_stamp(context: &mut Context) -> super::pdf::Stamp {
+    match context.source_date_epoch() {
+        Some(seconds) => super::pdf::Stamp {
+            seconds,
+            id_seed: seconds.to_string().into_bytes(),
+        },
+        None => {
+            let time = context.host().current_time();
+            super::pdf::Stamp {
+                seconds: time.unix_seconds,
+                id_seed: format!("{}.{:09}", time.unix_seconds, time.nanoseconds).into_bytes(),
+            }
+        }
+    }
+}

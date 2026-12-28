@@ -55,7 +55,14 @@ fn render(css: &str, blocks: Vec<Block>) -> Rendered {
     let mut context = Context::pure();
     let pdf = write_embedded_pdf(&document, &options, &mut context).unwrap();
     check_structure(&pdf);
-    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    assert!(
+        context
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code == "W_PDF_CSS_IGNORED"),
+        "{:?}",
+        codes(&context)
+    );
 
     let inflated = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
     let maps = unicode_maps(&inflated);

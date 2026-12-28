@@ -80,8 +80,9 @@ use options::{
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
     apply_preamble_page, apply_running_texts, apply_sheet_options, apply_source_page,
-    check_attachment_standards, check_preamble, document_css, explicit_fonts, first_text,
-    load_highlight_style, parse_bates, resolve_fallback, resolve_standards, settings,
+    check_attachment_standards, check_preamble, document_css, document_stamp, explicit_fonts,
+    first_text, load_highlight_style, parse_bates, parse_css_sheet, resolve_fallback,
+    resolve_standards, settings,
 };
 use stamps::build_page_stamps;
 
@@ -457,6 +458,7 @@ fn render(
     apply_preamble_page(&mut options, &preamble);
 
     let css = document_css(&options, lookup, doc, native, context);
+    let mut sheet = parse_css_sheet(&css, flag, context)?;
     let prepared = if native {
         html::prepare(doc, context)?
     } else {
@@ -464,7 +466,6 @@ fn render(
     };
     let doc: &Pandoc = &prepared.doc;
     let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
-    let mut sheet = css::parse_sheet(&css);
     let mut source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
     if word_defaults {
@@ -774,22 +775,6 @@ fn layout_with_font_retry(
         .into_iter()
         .for_each(|diagnostic| context.emit_diagnostic(diagnostic));
     Ok(laid_out)
-}
-
-fn document_stamp(context: &mut Context) -> pdf::Stamp {
-    match context.source_date_epoch() {
-        Some(seconds) => pdf::Stamp {
-            seconds,
-            id_seed: seconds.to_string().into_bytes(),
-        },
-        None => {
-            let time = context.host().current_time();
-            pdf::Stamp {
-                seconds: time.unix_seconds,
-                id_seed: format!("{}.{:09}", time.unix_seconds, time.nanoseconds).into_bytes(),
-            }
-        }
-    }
 }
 
 fn profile_of(standards: &[PdfStandard]) -> pdf::Profile {
