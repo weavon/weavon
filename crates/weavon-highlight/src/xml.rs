@@ -8,6 +8,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use weavon_base::xml::is_char;
+
 /// The deepest element nesting that the parser accepts.
 const MAX_DEPTH: usize = 256;
 
@@ -134,10 +136,6 @@ fn is_name_start(c: char) -> bool {
 
 fn is_name_char(c: char) -> bool {
     is_name_start(c) || c.is_ascii_digit() || c == '-' || c == '.'
-}
-
-fn is_xml_char(n: u32) -> bool {
-    matches!(n, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 impl<'a> Parser<'a> {
@@ -639,7 +637,7 @@ impl<'a> Parser<'a> {
                 let Some(n) = code else {
                     return Err(self.error_at(after_semi_pos, "character reference out of range"));
                 };
-                let Some(ch) = is_xml_char(n).then(|| char::from_u32(n)).flatten() else {
+                let Some(ch) = char::from_u32(n).filter(|&c| is_char(c)) else {
                     return Err(self.error_at(
                         after_semi_pos,
                         &format!("character reference to illegal character #{n}"),

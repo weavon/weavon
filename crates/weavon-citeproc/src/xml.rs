@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use weavon_ast::SortCold as _;
 use weavon_ast::json::show_char;
+use weavon_core::shared::xml_scan::{is_name_char, is_name_start, is_space, is_valid_xml_char};
 
 mod subset;
 use subset::parse_doctype;
@@ -221,11 +222,7 @@ impl<'a> Cursor<'a> {
 
     pub(super) fn eat_ws(&mut self) -> bool {
         let start = self.at;
-        let len = self
-            .rest()
-            .bytes()
-            .take_while(|&b| is_xml_ws_byte(b))
-            .count();
+        let len = self.rest().bytes().take_while(|&b| is_space(b)).count();
         if len > 0 {
             let _ = self.slice_advance(len);
         }
@@ -266,7 +263,7 @@ impl<'a> Cursor<'a> {
         let Some(first) = self.peek() else {
             return Err(self.err("expected a name, found end of input"));
         };
-        if !is_name_start_char(first) {
+        if !is_name_start(first) {
             if first.is_ascii() {
                 return Err(self.err("expected a name"));
             }
@@ -368,13 +365,7 @@ impl Parser {
     fn parse(&mut self, input: &str) -> Result<XmlElement, RawError> {
         let mut cur = Cursor::new(input);
 
-        if cur.starts_with("<?xml")
-            && cur
-                .rest()
-                .as_bytes()
-                .get(5)
-                .is_some_and(|&b| is_xml_ws_byte(b))
-        {
+        if cur.starts_with("<?xml") && cur.rest().as_bytes().get(5).is_some_and(|&b| is_space(b)) {
             cur.advance_ascii(5);
             let Some(idx) = cur.rest().find("?>") else {
                 cur.advance_to_eof();
@@ -865,36 +856,12 @@ pub(super) fn parse_char_ref(cur: &mut Cursor<'_>) -> Result<char, RawError> {
         return Err(cur.err("expected digits in character reference"));
     }
     cur.expect(';', "expected ';' after character reference")?;
-    let valid = !overflow
-        && matches!(
-            code,
-            0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-        );
-    if !valid {
-        return Err(cur.err(format!("character reference to illegal character #{code}")));
-    }
     u32::try_from(code)
         .ok()
+        .filter(|_| !overflow)
         .and_then(char::from_u32)
+        .filter(|&c| is_valid_xml_char(c))
         .ok_or_else(|| cur.err(format!("character reference to illegal character #{code}")))
-}
-
-fn is_xml_ws_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
-}
-
-/// XML 1.0 Fifth Edition `NameStartChar`.
-pub(super) fn is_name_start_char(c: char) -> bool {
-    weavon_core::shared::xml_scan::is_name(c.encode_utf8(&mut [0; 4]))
-}
-
-/// XML 1.0 Fifth Edition `NameChar`.
-pub(super) fn is_name_char(c: char) -> bool {
-    is_name_start_char(c)
-        || matches!(
-            c,
-            '-' | '.' | '0'..='9' | '\u{B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}'
-        )
 }
 
 /// XML 1.0 Fifth Edition `PubidChar`.

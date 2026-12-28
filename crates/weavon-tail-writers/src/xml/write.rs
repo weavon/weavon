@@ -3,6 +3,7 @@ use weavon_archive::xml::{escape_xml_attr, escape_xml_text_quot};
 use weavon_ast::OrderedMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::*;
+use weavon_core::shared::xml_scan::{is_name_char, is_name_start};
 use weavon_core::{Context, WriterOptions};
 
 enum Next<'a> {
@@ -611,33 +612,14 @@ impl<'a> XmlWriter<'a> {
     }
 }
 
-fn is_xml_name_start(ch: char) -> bool {
-    matches!(
-        ch,
-        'A'..='Z'
-            | '_'
-            | 'a'..='z'
-            | '\u{C0}'..='\u{D6}'
-            | '\u{D8}'..='\u{F6}'
-            | '\u{F8}'..='\u{2FF}'
-            | '\u{370}'..='\u{37D}'
-            | '\u{37F}'..='\u{1FFF}'
-            | '\u{200C}'..='\u{200D}'
-            | '\u{2070}'..='\u{218F}'
-            | '\u{2C00}'..='\u{2FEF}'
-            | '\u{3001}'..='\u{D7FF}'
-            | '\u{F900}'..='\u{FDCF}'
-            | '\u{FDF0}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{EFFFF}'
-    )
-}
-
-fn is_xml_name_char(ch: char) -> bool {
-    is_xml_name_start(ch)
-        || matches!(
-            ch,
-            '-' | '.' | '0'..='9' | '\u{B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}'
-        )
+/// Tests for a character of a name without a colon (the production `NCName`).
+fn is_ncname_char(ch: char, first: bool) -> bool {
+    ch != ':'
+        && if first {
+            is_name_start(ch)
+        } else {
+            is_name_char(ch)
+        }
 }
 
 fn escape_attr_name(key: &str) -> std::borrow::Cow<'_, str> {
@@ -645,11 +627,7 @@ fn escape_attr_name(key: &str) -> std::borrow::Cow<'_, str> {
     let mut index = 0usize;
     let mut needs_escape = false;
     while let Some(ch) = chars.next() {
-        let valid = if index == 0 {
-            is_xml_name_start(ch)
-        } else {
-            is_xml_name_char(ch)
-        };
+        let valid = is_ncname_char(ch, index == 0);
         if !valid || (ch == '_' && chars.peek() == Some(&'x')) {
             needs_escape = true;
             break;
@@ -663,11 +641,7 @@ fn escape_attr_name(key: &str) -> std::borrow::Cow<'_, str> {
     let mut chars = key.chars().peekable();
     let mut index = 0usize;
     while let Some(ch) = chars.next() {
-        let valid = if index == 0 {
-            is_xml_name_start(ch)
-        } else {
-            is_xml_name_char(ch)
-        };
+        let valid = is_ncname_char(ch, index == 0);
         if valid && !(ch == '_' && chars.peek() == Some(&'x')) {
             out.push(ch);
         } else {

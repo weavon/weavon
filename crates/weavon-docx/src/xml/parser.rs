@@ -322,7 +322,7 @@ impl ParserState {
             pos += 1;
         }
         let name_end = pos;
-        while pos < len && is_xml_ws_byte(bytes[pos]) {
+        while pos < len && is_space(bytes[pos]) {
             pos += 1;
         }
         if pos >= len || bytes[pos] != b'>' {

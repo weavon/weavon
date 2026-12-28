@@ -360,6 +360,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-base"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-buildutil"
 version = "0.3.3"
 dependencies = [
@@ -397,6 +401,7 @@ dependencies = [
  "rustix",
  "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",

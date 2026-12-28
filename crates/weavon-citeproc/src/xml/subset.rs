@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 
 use super::{
-    Cursor, EntityDef, MAX_ENTITIES, RawError, is_name_char, is_pubid_char, limit_error,
-    parse_char_ref,
+    Cursor, EntityDef, MAX_ENTITIES, RawError, is_pubid_char, limit_error, parse_char_ref,
 };
 use weavon_core::shared::show_string;
+use weavon_core::shared::xml_scan::is_name_char;
 
 const NO_DECLARATION: &str = "expected a markup declaration in the internal subset";
 
