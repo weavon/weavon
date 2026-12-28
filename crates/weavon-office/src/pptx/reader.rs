@@ -151,6 +151,7 @@ impl SlideReader<'_, '_> {
             slides,
             max_depth: self.context.limits.max_nesting_depth,
             native: self.native,
+            shape_link: None,
         }
     }
 
@@ -189,11 +190,12 @@ impl SlideReader<'_, '_> {
             .and_then(|layout| layout.root.child(P, "cSld"))
             .and_then(|slide| slide.attr_unqualified("name"));
         let slides = Rc::clone(&self.slide_numbers);
-        let title_body = tree
+        let title = tree
             .and_then(|tree| tree.children_ns(P, "sp").find(|shape| is_title(shape)))
-            .and_then(|shape| shape.child(P, "txBody"));
-        let title = title_body
-            .map(|body| self.rich(path, Some(&rels), &slides).line(body))
+            .and_then(|shape| {
+                let rich = self.rich(path, Some(&rels), &slides).with_shape_link(shape);
+                Some(rich.line(shape.child(P, "txBody")?))
+            })
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| {
                 if self.native {
@@ -244,7 +246,6 @@ impl SlideReader<'_, '_> {
             } else {
                 None
             };
-            let rich = self.rich(path, notes_rels.as_ref(), &slides);
             let mut content = Vec::new();
             if let Some(tree) = parsed
                 .root
@@ -255,7 +256,9 @@ impl SlideReader<'_, '_> {
                     placeholder(shape).and_then(|ph| ph.attr_unqualified("type")) == Some("body")
                 }) {
                     if let Some(body) = shape.child(P, "txBody") {
-                        rich.body(body, &Bullets::default(), &mut content);
+                        self.rich(path, notes_rels.as_ref(), &slides)
+                            .with_shape_link(shape)
+                            .body(body, &Bullets::default(), &mut content);
                     }
                 }
             }
@@ -391,6 +394,7 @@ impl SlideReader<'_, '_> {
                             Bullets::inherited(shape, body, design)
                         };
                         self.rich(path, Some(rels), &slides)
+                            .with_shape_link(shape)
                             .body(body, &bullets, target);
                     }
                 }
