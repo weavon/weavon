@@ -4,7 +4,6 @@
 mod fixtures;
 
 use weavon_plugin_kit::testing::{Module, canonical_outline, check_pack, convert, module, run};
-use weavon_plugin_sdk::Failure;
 use weavon_wasm_filter::PluginError;
 
 use fixtures::doc::{self, Doc, para};
@@ -46,9 +45,6 @@ fn damaged_files_end_with_their_status_in_the_restricted_memory() {
             (Err(PluginError::PluginReturned(returned)), _) => {
                 assert_eq!(returned, status, "{name}");
             }
-            (Err(PluginError::OutOfFuel), _) => {
-                assert_eq!(status, Failure::Limit.status(), "{name}");
-            }
             (Err(error), _) => panic!("{name}: {error:?}"),
         }
     }
@@ -58,7 +54,7 @@ fn damaged_files_end_with_their_status_in_the_restricted_memory() {
 fn changed_files_do_not_stop_the_module() {
     for (name, input) in damage::changed_files(40) {
         match run(legacy_office(), &input) {
-            (Ok(_) | Err(PluginError::PluginReturned(_) | PluginError::OutOfFuel), _) => {}
+            (Ok(_) | Err(PluginError::PluginReturned(_)), _) => {}
             (Err(error), _) => panic!("{name}: {error:?}"),
         }
     }

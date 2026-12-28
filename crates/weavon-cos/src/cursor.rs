@@ -177,10 +177,20 @@ impl<'a> Cursor<'a> {
     }
 
     pub(crate) fn next_token(&mut self) -> Result<Option<Token<'static>>> {
+        self.next_value_token::<false>()
+    }
+
+    pub(crate) fn token_bytes(&self) -> &[u8] {
+        let from = (self.token_start - self.start) as usize;
+        let to = (self.pos - self.start) as usize;
+        &self.window[from..to]
+    }
+
+    pub(crate) fn next_value_token<const RAW: bool>(&mut self) -> Result<Option<Token<'static>>> {
         self.skip_space()?;
         self.token_start = self.pos;
         self.lex(|lexer| {
-            Ok(lexer.token()?.map(|token| match token {
+            Ok(lexer.value_token::<RAW>()?.map(|token| match token {
                 Token::Int(value) => Token::Int(value),
                 Token::Real(value) => Token::Real(value),
                 Token::Name(name) => Token::Name(name),
@@ -233,7 +243,15 @@ impl<'a> Cursor<'a> {
     }
 
     fn buffered(&self) -> Option<u8> {
-        let index = usize::try_from(self.pos.checked_sub(self.start)?).ok()?;
+        self.window_byte(self.pos)
+    }
+
+    pub(crate) fn last_token_byte(&self) -> Option<u8> {
+        self.window_byte(self.pos.checked_sub(1)?)
+    }
+
+    fn window_byte(&self, at: u64) -> Option<u8> {
+        let index = usize::try_from(at.checked_sub(self.start)?).ok()?;
         self.window.get(index).copied()
     }
 }

@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use weavon_core::diagnostics::SARIF_SCHEMA;
+use weavon_core::SARIF_SCHEMA;
 
 use super::rules::ALL;
 use super::unicode::escape_text;

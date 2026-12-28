@@ -39,7 +39,7 @@ fn headings_and_forward_links() -> weavon_core::Result<()> {
 fn block_image_keeps_its_anchor() -> weavon_core::Result<()> {
     for mode in [
         weavon_core::CompatMode::Native,
-        weavon_core::CompatMode::Pandoc3_14,
+        weavon_core::CompatMode::Pandoc,
     ] {
         let mut context = Context::pure();
         context.set_compat_mode(mode);
@@ -109,7 +109,7 @@ fn a_space_after_a_block_anchor_keeps_the_figure_only_in_native_mode() -> weavon
 }
 
 /// Each expected value is the output of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the input.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the input.
 #[test]
 fn compat_text_continues_over_anchor_title_and_block_macro_lines() -> weavon_core::Result<()> {
     let text_then = |next: Vec<Inline>| {
@@ -545,7 +545,7 @@ fn psv_table_uses_the_configured_separator() -> weavon_core::Result<()> {
 #[test]
 fn caption_and_table_occupancy() -> weavon_core::Result<()> {
     let doc = read(
-        ".Caption\n[cols=\"2,>1\",%header]\n|===\n|Left |Right\n.2+|Both rows |First\n|Second\n|===",
+        ".Caption\n[%header,cols=\"2,>1\"]\n|===\n|Left |Right\n.2+|Both rows |First\n|Second\n|===",
         &mut Context::pure(),
     )?;
     let [Block::Table(table)] = doc.blocks.as_slice() else {

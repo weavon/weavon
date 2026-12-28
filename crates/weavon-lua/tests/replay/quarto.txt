@@ -1,0 +1,582 @@
+# The behaviour of the Lua API that the filters of Quarto use: list functions
+# and their errors, custom nodes, changes of shared and nested elements, `walk`,
+# and `pandoc.json`. `tools/record-replay.py quarto` records the results.
+@@@ doc empty
+{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}
+@@@ doc one
+{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"}]}]}
+@@@ doc article
+{"pandoc-api-version":[1,23,1,2],"meta":{"flag":{"t":"MetaBool","c":true},"list":{"t":"MetaList","c":[{"t":"MetaInlines","c":[{"t":"Str","c":"a"}]},{"t":"MetaInlines","c":[{"t":"Str","c":"b"}]}]},"map":{"t":"MetaMap","c":{"k":{"t":"MetaInlines","c":[{"t":"Str","c":"v"}]}}},"title":{"t":"MetaInlines","c":[{"t":"Str","c":"T"},{"t":"Space"},{"t":"Emph","c":[{"t":"Str","c":"e"}]}]}},"blocks":[{"t":"Header","c":[1,["h",["c"],[["k","v"]]],[{"t":"Str","c":"Head"}]]},{"t":"Para","c":[{"t":"Str","c":"Para"},{"t":"Space"},{"t":"Quoted","c":[{"t":"DoubleQuote"},[{"t":"Str","c":"quoted"}]]},{"t":"Space"},{"t":"Emph","c":[{"t":"Str","c":"emph"}]},{"t":"Space"},{"t":"Strong","c":[{"t":"Str","c":"strong"}]},{"t":"Space"},{"t":"Link","c":[["",[],[]],[{"t":"Str","c":"link"}],["u","t"]]},{"t":"Space"},{"t":"Image","c":[["",[],[["width","50%"]]],[{"t":"Str","c":"img"}],["i.png",""]]},{"t":"Space"},{"t":"Math","c":[{"t":"InlineMath"},"x"]},{"t":"Space"},{"t":"Code","c":[["",["lua"],[]],"code"]},{"t":"Space"},{"t":"Strikeout","c":[{"t":"Str","c":"s"}]},{"t":"Space"},{"t":"Superscript","c":[{"t":"Str","c":"sup"}]},{"t":"Space"},{"t":"Subscript","c":[{"t":"Str","c":"sub"}]},{"t":"Space"},{"t":"Str","c":"note"},{"t":"Note","c":[{"t":"Para","c":[{"t":"Str","c":"Note"},{"t":"Space"},{"t":"Emph","c":[{"t":"Str","c":"text"}]},{"t":"Str","c":"."}]}]},{"t":"Str","c":"."},{"t":"Space"},{"t":"Cite","c":[[{"citationId":"cite","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"AuthorInText"},"citationNoteNum":2,"citationHash":0},{"citationId":"a","citationPrefix":[],"citationSuffix":[{"t":"Str","c":","},{"t":"Space"},{"t":"Str","c":"p. 3"}],"citationMode":{"t":"NormalCitation"},"citationNoteNum":2,"citationHash":0},{"citationId":"b","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"SuppressAuthor"},"citationNoteNum":2,"citationHash":0}],[{"t":"Str","c":"@cite"},{"t":"Space"},{"t":"Str","c":"[@a,"},{"t":"Space"},{"t":"Str","c":"p."},{"t":"Space"},{"t":"Str","c":"3;"},{"t":"Space"},{"t":"Str","c":"-@b]"}]]}]},{"t":"Div","c":[["",["callout-note"],[["collapse","true"]]],[{"t":"Header","c":[2,["title",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Str","c":"Body"}]},{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}],[{"t":"Para","c":[{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"c"}]}]]}]]},{"t":"OrderedList","c":[[1,{"t":"Decimal"},{"t":"Period"}],[[{"t":"Plain","c":[{"t":"Str","c":"x"}]}],[{"t":"Plain","c":[{"t":"Str","c":"y"}]}]]]},{"t":"CodeBlock","c":[["",["python"],[["filename","a.py"]]],"print(1)"]},{"t":"Table","c":[["tbl-x",[],[]],[null,[{"t":"Plain","c":[{"t":"Str","c":"Cap"}]}]],[[{"t":"AlignDefault"},{"t":"ColWidthDefault"}],[{"t":"AlignRight"},{"t":"ColWidthDefault"}]],[["",[],[]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"A"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"B"}]}]]]]]],[[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"1"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"2"}]}]]]]]]],[["",[],[]],[]]]},{"t":"Figure","c":[["fig-1",[],[]],[null,[{"t":"Plain","c":[{"t":"Str","c":"Fig"},{"t":"Space"},{"t":"Str","c":"cap"}]}]],[{"t":"Plain","c":[{"t":"Image","c":[["",[],[]],[{"t":"Str","c":"Fig"},{"t":"Space"},{"t":"Str","c":"cap"}],["f.png",""]]}]}]]},{"t":"Para","c":[{"t":"RawInline","c":["html","<b>"]}]},{"t":"RawBlock","c":["latex","\\x"]},{"t":"DefinitionList","c":[[[{"t":"Str","c":"Term"}],[[{"t":"Para","c":[{"t":"Str","c":"Def"}]}]]]]},{"t":"BlockQuote","c":[{"t":"Para","c":[{"t":"Str","c":"q"}]}]},{"t":"Para","c":[{"t":"Span","c":[["",["x"],[["custom-style","z"]]],[{"t":"Str","c":"span"}]]}]}]}
+@@@ filter topdown article one
+-- topdown, with a stop at Div
+local log={}
+return {{traverse='topdown', Div=function(d) log[#log+1]='Div' return d,false end, Header=function(h) log[#log+1]='H'..h.level end, Str=function(s) log[#log+1]=s.text end,
+ Blocks=function(b) log[#log+1]='Bs'..#b end, Inlines=function(i) log[#log+1]='Is'..#i end, Pandoc=function(d) log[#log+1]='P' d.meta.log=table.concat(log,' ') return d end, Meta=function(m) log[#log+1]='M' end}}
+@@@ filter typewise article one
+-- typewise order
+local log={}
+local function l(n) return function(x) log[#log+1]=n end end
+return {{Str=l'Str',Inline=l'Inline',Inlines=l'Inlines',Para=l'Para',Block=l'Block',Blocks=l'Blocks',Meta=l'Meta',Pandoc=function(d) d.meta.log=table.concat(log,' ') return d end}, {Inline=l'x', Emph=function() return {} end, Strong=function(s) return s.content end}}
+@@@ filter custom-nodes article one
+-- Quarto-like custom nodes: Div and Span with custom attributes, RawBlock tokens, float handling
+local id=0
+local store={}
+function _callout(div)
+  if div.classes:find_if(function(c) return c:match('^callout%-') end) then
+    id=id+1
+    local title = pandoc.Inlines{}
+    if div.content[1] and div.content[1].t=='Header' then title=div.content[1].content; div.content:remove(1) end
+    store[id]={title=title, content=div.content:clone(), attr=div.attr:clone()}
+    return pandoc.Div({pandoc.Plain(title), pandoc.Div(div.content)}, pandoc.Attr('',{'__custom'},{__custom_node='true',id=tostring(id)}))
+  end
+end
+return {
+ {traverse='topdown', Div=_callout},
+ {Div=function(d) if d.attributes.__custom_node=='true' then local n=store[tonumber(d.attributes.id)]
+    local r=pandoc.Blocks{}
+    r:insert(pandoc.RawBlock('html','<div class="callout">'))
+    r:insert(pandoc.Para(n.title..{pandoc.Space(),pandoc.Str('X')}))
+    r:extend(d.content[2].content)
+    r:insert(pandoc.RawBlock('html','</div>'))
+    return r end end,
+  Table=function(t) local s=pandoc.utils.to_simple_table(t); s.caption=pandoc.Inlines'new'; local u=pandoc.utils.from_simple_table(s); u.attr=t.attr; return pandoc.Figure(u,{long={pandoc.Plain(t.caption.long[1].content)}},{id='tbl'}) end,
+  Figure=function(f) f.content[1].content[1].classes:insert('lightbox'); f.caption.long:insert(pandoc.Para'more'); return f end,
+  CodeBlock=function(c) local cl=c.attr.classes; cl:insert(1,'first'); c.attributes.filename=nil; c.attributes['data-x']='y'; return pandoc.Div({pandoc.Div(pandoc.Plain(c.text)),c}) end,
+  Link=function(l) l.target=l.target..'?q'; l.title=''; return l end,
+  Image=function(i) i.attributes.width=nil; i.src='x/'..i.src; return i end,
+  Cite=function(c) for _,x in ipairs(c.citations) do x.prefix='see'; x.mode='AuthorInText' end return c end},
+ {Pandoc=function(d) d.meta.new={a=pandoc.MetaInlines'x',b={1,true,'s'}}; d.blocks:insert(1,pandoc.Header(2,'I',{'i',{'k'},{{'z','1'},{'a','2'}}})); d.blocks=d.blocks:walk{Str=function(s) return pandoc.Str(s.text:upper()) end}; return d end},
+}
+@@@ filter in-place article one
+-- in-place mutation of nested content without return, then return self
+function Pandoc(doc)
+  for i,b in ipairs(doc.blocks) do
+    if b.t=='BulletList' or b.t=='OrderedList' then b.content[1][1].content:insert(pandoc.Str'!') end
+    if b.t=='Div' then b.content[1].content[1].text='CH'; b.classes[1]='zz'; b.attributes.new='1' end
+    if b.t=='DefinitionList' then b.content[1][1]:insert(pandoc.Str'?'); b.content[1][2][1][1].content[1].text='Q' end
+    if b.t=='Table' then b.bodies[1].body[1].cells[1].contents[1].content[1].text='cell'; b.head.rows[1].cells[2].alignment='AlignCenter'; b.caption.long[1].content:insert(pandoc.Str'+'); b.colspecs[1]={'AlignRight',0.3} end
+    if b.t=='BlockQuote' then b.content[1]=pandoc.Para{'n'} end
+    if b.t=='Header' then b.identifier='nn'; b.attr.attributes.k=nil; b.level=b.level+1 end
+  end
+  doc.meta.title[1].text='zz'; doc.meta.list[1]='q'; doc.meta.map.k=nil; doc.meta.flag=false
+  return doc
+end
+@@@ filter shared article one
+-- shared nodes and list aliases
+function Pandoc(doc)
+  local e=pandoc.Str'a'; local p=pandoc.Para{e,e}; e.text='b'
+  local d1=pandoc.Div{p}; local d2=pandoc.Div{p}; p.content:insert(pandoc.Str'c')
+  local l=d1.content; l[1].content[1].text='z'
+  d2.content[1]=pandoc.Plain'k'
+  local c=d1:clone(); c.content[1].content[1].text='cl'
+  doc.blocks={d1,d2,p,c}
+  return doc
+end
+@@@ filter functions article one
+function Str(s) if s.text=='Body' then return {pandoc.Str'1',pandoc.Space(),pandoc.Str'2'} elseif s.text=='c' then return {} end end
+function Para(p) if #p.content>10 then return {pandoc.HorizontalRule(),p} end end
+function RawInline(r) return pandoc.RawInline('html',r.text..FORMAT) end
+function RawBlock(r) if r.format:match'latex' then return pandoc.RawBlock('html','<!--'..r.text..'-->') end end
+function Meta(m) m.title=pandoc.utils.stringify(m.title); m.x=pandoc.utils.type(m.list)..pandoc.utils.type(m.map)..pandoc.utils.type(m.flag); return m end
+function Quoted(q) return pandoc.Quoted(q.quotetype=='DoubleQuote' and 'SingleQuote' or 'DoubleQuote',q.content) end
+function Note(n) n.content:insert(pandoc.Para'nn') return n end
+function Math(m) return pandoc.Math('DisplayMath',m.text) end
+@@@ filter nested empty one
+-- Changes at each level of a deep tree, before and after a conversion.
+local function nest(depth)
+  local block = pandoc.Para{pandoc.Str'leaf'}
+  for level = depth, 1, -1 do
+    block = pandoc.Div({pandoc.Para{pandoc.Str(tostring(level))}, block}, {level = level})
+  end
+  return block
+end
+
+local function change(block, step)
+  local level = 0
+  while block.t == 'Div' do
+    level = level + 1
+    if level % step == 0 then
+      block.content[1].content[1].text = 'c' .. level
+      block.classes:insert('s' .. step)
+      block.attributes.level = nil
+      block.content[1].content:insert(pandoc.Emph{pandoc.Str'new'})
+    end
+    block = block.content[2]
+  end
+  block.content[1].text = block.content[1].text .. step
+end
+
+function Pandoc(doc)
+  for _, depth in ipairs{1, 7, 8, 9, 40} do
+    local tree = nest(depth)
+    for _, step in ipairs{1, 3} do
+      change(tree, step)
+      local before = pandoc.utils.stringify(tree)
+      tree = tree:walk{
+        Div = function(div) div.identifier = 'd' .. #div.content; return div end,
+        Emph = function(emph) emph.content[1].text = 'walked' end,
+        Str = function(str) if str.text == 'c3' then str.text = 'C3' return str end end,
+      }
+      doc.blocks:insert(pandoc.Plain(before))
+      doc.blocks:insert(tree)
+    end
+    local copy = tree:clone()
+    copy.content[1].content[1].text = 'copy'
+    doc.blocks:insert(pandoc.Div{tree.content[1], copy.content[1], tree.content[1]})
+  end
+  return doc
+end
+@@@ filter late-change empty one
+-- A list and its owner stay the same object after a conversion.
+function Pandoc(doc)
+  local div = pandoc.Div{pandoc.Para{pandoc.Str'a'}}
+  local content, para = div.content, div.content[1]
+  local out = {}
+  local function add() out[#out + 1] = pandoc.json.encode(div) end
+  add()
+  para.content[1].text = 'b' add()
+  content:insert(pandoc.Plain'c') add()
+  content[2].content = pandoc.Inlines'd' add()
+  content[2] = pandoc.HorizontalRule() add()
+  content:remove(1) add()
+  para.content[1].text = 'gone' add()
+  div.content = {para, para} add()
+  para.content:insert(pandoc.Space()) add()
+  for _, text in ipairs(out) do doc.blocks:insert(pandoc.CodeBlock(text)) end
+  return doc
+end
+@@@ filter field-error-1 one article
+function Str(s) s.foo = 1 end
+@@@ filter field-error-2 one article
+function Str(s) s.tag = "x" end
+@@@ filter field-error-3 one article
+function Para(d) d.attr = 5; local x = d.classes end
+@@@ filter field-error-4 one article
+function Para(p) local d = pandoc.Div{}; d.attr = 5; local x = d.classes end
+@@@ filter field-error-5 one article
+function Para(p) local d = pandoc.Div{}; d.attr = nil; local x = d.classes; select(1, x) end
+@@@ filter field-error-6 one article
+function Para(p) local d = pandoc.Div{}; d.attr = 5; d.classes = {} end
+@@@ filter field-error-7 one article
+function Para(p) local d = pandoc.Div{}; d.content = 5; return pandoc.Div{d, d.tag} end
+@@@ filter field-error-8 one article
+function Str(s) s.text = {}; local a = s.text; s.text = nil; select(1, s.text) return s end
+@@@ filter field-error-9 one article
+function Para(p) local d = pandoc.Div{}; d.attr = true; local t = d.identifier end
+@@@ filter field-error-10 one article
+function Para(p) local d = pandoc.Div{}; select(1, d[1], d[nil], d[true]); d[1]=2 end
+@@@ filter list-functions empty one
+local probes = {
+  [[pandoc.List.map(5)]],
+  [[pandoc.List.map({1})]],
+  [[pandoc.List{1}:map()]],
+  [[pandoc.List{1}:map(5)]],
+  [[pandoc.List{1}:map({})]],
+  [[pandoc.List{1}:filter()]],
+  [[pandoc.List{1}:filter(nil)]],
+  [[pandoc.List{1}:filter'x']],
+  [[pandoc.List{1}:find_if()]],
+  [[pandoc.List{1}:find_if(5)]],
+  [[pandoc.List{1}:find()]],
+  [[pandoc.List{1}:find(1,'x')]],
+  [[pandoc.List{1}:find(1,1.5)]],
+  [[pandoc.List{1}:includes()]],
+  [[pandoc.List{1}:includes(1,'x')]],
+  [[pandoc.List{1}:extend()]],
+  [[pandoc.List{1}:extend(5)]],
+  [[pandoc.List{1}:extend('x')]],
+  [[pandoc.List.extend()]],
+  [[pandoc.List.extend(5,{})]],
+  [[pandoc.List{1}:clone(5)]],
+  [[pandoc.List.clone()]],
+  [[pandoc.List.clone(5)]],
+  [[pandoc.List{1}:at()]],
+  [[pandoc.List{1}:at'x']],
+  [[pandoc.List{1}:at(nil)]],
+  [[pandoc.List.at(5,1)]],
+  [[pandoc.List{1}:iter(0)]],
+  [[pandoc.List{1}:iter'x']],
+  [[pandoc.List.iter(5)]],
+  [[pandoc.List{1}:insert(1,2,3)]],
+  [[pandoc.List{1}:insert('x',2)]],
+  [[pandoc.List{1}:remove(9)]],
+  [[pandoc.List{1}:remove'x']],
+  [[pandoc.List{1,'a'}:sort()]],
+  [[pandoc.List{1,2}:sort(5)]],
+  [[pandoc.List.includes(5,1)]],
+  [[pandoc.List.find(5,1)]],
+  [[pandoc.List.filter(5,print)]],
+  [[pandoc.List.new()]],
+  [[pandoc.List:new()]],
+  [[pandoc.List:new(nil)]],
+  [[pandoc.List:new(5)]],
+  [[pandoc.List:new'x']],
+  [[pandoc.List()]],
+  [[pandoc.List(function() return nil end)]],
+  [[pandoc.List(true)]],
+  [[pandoc.List{1}..nil]],
+  [[pandoc.List{1}..'x']],
+  [[5 ..pandoc.List{1}]],
+  [['x'..pandoc.List{1}]],
+  [[nil..pandoc.List{1}]],
+  [[pandoc.List{1}==5, pandoc.List{1}=={2}, pandoc.List{1}<pandoc.List{2}]],
+  [[local l=pandoc.List{1,2}; local f=l.map; return f(l,5)]],
+  [[local l=pandoc.List{1,2}; local ok,e=pcall(l.map,l,5); return ok,e]],
+  [[local l=pandoc.List{1,2}; local ok,e=pcall(l.extend,l,5); return ok,e]],
+  [[local l=pandoc.List{1,2}; local ok,e=pcall(pandoc.List,5); return ok,e]],
+  [[local x={y=pandoc.List}; return x.y(5)]],
+  [[local L=pandoc.List; return L(5)]],
+  [[local l=pandoc.List{1,2}; local r=l:extend(5); return r]],
+  [[pandoc.List{3,1}:sort(function(a,b) error'cmp' end)]],
+  [[pandoc.List{3,1}:map(function(a,b) error'cb' end)]],
+  [[pandoc.List{3,1}:filter(function(a,b) error'cb' end)]],
+  [[debug.getinfo(pandoc.List.map,'S').what,debug.getinfo(pandoc.List.new,'S').what,debug.getinfo(pandoc.List.extend,'S').what,debug.getinfo(pandoc.List.insert,'S').what,debug.getinfo(getmetatable(pandoc.List).__call,'S').what,debug.getinfo(pandoc.List.__concat,'S').what]],
+  [[debug.getinfo(pandoc.List.map,'S').short_src,debug.getinfo(pandoc.List.map,'S').source]],
+  [[local l=pandoc.List{1,2,3}; return l:find(2,-1), l:find(3,-1), l:find(1,-9), l:find(1,0), l:find(3,99)]],
+  [[pandoc.List{1,2,3}:iter(1,2)(), pandoc.List{1,2,3}:iter(-1,2)(), pandoc.List{}:iter()(), pandoc.List{}:iter(-1)()]],
+  [[local r={} for x in pandoc.List{1,2,3,4}:iter(1,-2) do r[#r+1]=x end return r]],
+  [[local r={} for x in pandoc.List{1,2,3,4}:iter(-2,-1) do r[#r+1]=x end return r]],
+  [[local r={} for x in pandoc.List{1,2,3,4}:iter(1,0) do r[#r+1]=x end return r]],
+  [[local r={} for x,y in pandoc.List{1,2,3,4}:iter() do r[#r+1]=tostring(y) end return r]],
+  [[local l=pandoc.List{1,2}; local it=l:iter(); it(); it(); return it(), it(), select('#',it())]],
+  [[local l=pandoc.List{1,2}; local r={} for x in l:iter() do r[#r+1]=x; if #l<5 then l:insert(x+10) end end return r,l]],
+  [[pandoc.List{1,2,3}:at(0), pandoc.List{1,2,3}:at(-3), pandoc.List{1,2,3}:at(-4), pandoc.List{1,2,3}:at(-4,'d'), pandoc.List{1,2,3}:at(0,'d'), pandoc.List{1,2}:at(3,nil)]],
+  [[select('#',pandoc.List{1}:at(9)), select('#',pandoc.List{1}:find(9)), select('#',pandoc.List{1}:find_if(function() end)), select('#',pandoc.List{1}:includes(9)), select('#',pandoc.List{1}:extend{}), select('#',pandoc.List{1}:insert(2))]],
+  [[pandoc.List{1}:at'1', pandoc.List{1}:at(1.0), pandoc.List{1}:find(1,'1')]],
+  [[pandoc.List{1}:at(1.5)]],
+  [[pandoc.List.filter({1,2},function(x) return x>1 end)]],
+  [[local mt={__name='Foo'}; local t=setmetatable({1,2},mt); return pandoc.utils.type(pandoc.List.filter(t,function() return true end)), pandoc.utils.type(pandoc.List.map(t,function(x) return x end)), pandoc.utils.type(pandoc.List.clone(t)), pandoc.List.__tostring(t), pandoc.utils.type(pandoc.List.new(mt,{1}))]],
+  [[pandoc.List.__tostring(5)]],
+  [[pandoc.List.__tostring()]],
+  [[pandoc.List.__eq(1,1)]],
+  [[pandoc.List.__eq()]],
+  [[pandoc.List.__eq(pandoc.List{})]],
+  [=[local p=setmetatable({},{__index=function(_,i) if i<4 then return i*10 end end,__len=function() return 3 end}); return pandoc.List.map(p,function(x) return x end), pandoc.List.clone(p), pandoc.List.filter(p,function(x) return x>10 end)[1], pandoc.List.includes(p,20), pandoc.List.at(p,2), pandoc.List.extend(pandoc.List{},p), pandoc.List.__concat(p,p)[6]]=],
+  [[local w={}; local p=setmetatable({},{__newindex=function(t,k,v) w[#w+1]=k rawset(t,k,v) end}); pandoc.List.extend(p,{1,2}); return w]],
+  [[local l=pandoc.List{1,2}; l:extend(l); return l]],
+  [[local l=pandoc.List{1,2,x=5}; return l:clone(), l:map(function(x) return x end), l:filter(function() return true end), l..l]],
+  [[local t={1}; return rawequal(pandoc.List(t),t), rawequal(pandoc.List(pandoc.List{1}),t)]],
+  [[pandoc.List(setmetatable({1},{__metatable='locked'}))]],
+  [[pandoc.List(ipairs{5,6})]],
+  [[pandoc.List(('a b'):gmatch'%a')]],
+  [[pandoc.List(function(s,c) c=(c or 0)+1 if c<4 then return c end end, nil, nil)]],
+  [[pandoc.List(next,{a=1})]],
+  [[pandoc.List(setmetatable({},{__call=function() end}))]],
+  [[pandoc.List{1}:map(setmetatable({},{__call=function(_,x) return x+1 end})), pandoc.List{1}:filter(setmetatable({},{__call=function(_,x) return x end})), pandoc.List{1}:find_if(setmetatable({},{__call=function(_,x) return x end}))]],
+  [[pandoc.List{1}:map(pandoc.Str'a')]],
+  [[pandoc.List{1,2}:map(function(x) return nil end)]],
+  [[pandoc.List{1,2,3}:map(function(x) if x==2 then return nil end return x end)]],
+  [[pandoc.List{1,2}:map(function(...) return select('#',...) end), pandoc.List{1,2}:filter(function(...) return select('#',...)==2 end), pandoc.List{1,2}:find_if(function(...) return select('#',...)==2 end)]],
+  [[pandoc.List{1,2}:map(function(x) return x,x end)]],
+  [[pandoc.List{pandoc.Str'a',pandoc.Str'b'}:find(pandoc.Str'b'), pandoc.List{{1}}:includes({1})]],
+  [[pandoc.List{nil,2}, #pandoc.List{nil,2}]],
+  [[pandoc.List{1,2}:map(pandoc.Str)]],
+  [[local co=coroutine.wrap(function() return pandoc.List{1,2}:map(function(x) coroutine.yield(x) return x end) end); return co(), co()]],
+  [[pandoc.List:map(5)]],
+  [[pandoc.List.insert==table.insert, pandoc.List.sort==table.sort, pandoc.List.__index==pandoc.List, pandoc.List.__name, getmetatable(pandoc.List).__call==pandoc.List.new]],
+  [[getmetatable(pandoc.List.map({1},function(x) return x end))==pandoc.List]],
+  [[getmetatable(pandoc.List.filter({1},function(x) return x end))==pandoc.List]],
+  [[getmetatable(pandoc.List.__concat({1},{2}))]],
+  [[pandoc.List.__concat({1},{2})]],
+  [[{1}..pandoc.List{2}, getmetatable({1}..pandoc.List{2})==nil]],
+  [[pandoc.List{2}..{1}]],
+  [[pandoc.List.extend({1},{2}), getmetatable(pandoc.List.extend({1},{2}))]],
+  [[pandoc.List.new({__name='Q'})]],
+  [[pandoc.List{1,2,3}:at(2,'d','e')]],
+  [[pandoc.List.iter({5})(), pandoc.List.iter({5},'1')()]],
+  [[pandoc.List{1}:iter(nil,nil)()]],
+  [[pandoc.List{1}:iter(1,'x')]],
+  [[pandoc.List{1}:iter(1.5)]],
+  [[pandoc.List{1}:find(1,nil), pandoc.List{1}:find(nil)]],
+  [[pandoc.List.find({nil,3},nil)]],
+  [[pandoc.List{1}:find_if(function() return true end,'x')]],
+  [[pandoc.List{1,2}:find_if(function() return true end,-1)]],
+  [[pandoc.List{1,2}:find_if(function() return true end,5)]],
+  [[pandoc.List{1}:includes(1,nil), pandoc.List.includes({1},1)]],
+  [[pandoc.List.includes()]],
+  [[pandoc.List.__eq({1},5)]],
+  [[pandoc.List.__eq(5,{1})]],
+  [[pandoc.List.__eq('a','a')]],
+  [[pandoc.List{1}==pandoc.List{1.0}, pandoc.List{'1'}==pandoc.List{1}]],
+  [[pandoc.List.__concat()]],
+  [[pandoc.List.__concat({})]],
+  [[tostring(pandoc.List{true,nil,1.5,'q'}), tostring(pandoc.List{pandoc.List{1}}), pandoc.List.__tostring(setmetatable({1},{__name='A'}))]],
+  [[pandoc.List.__tostring('ab')]],
+  [[tostring(pandoc.List{setmetatable({},{__tostring=function() return 'T' end})})]],
+  [[tostring(pandoc.List{setmetatable({},{__tostring=function() return 5 end})})]],
+  [[pandoc.List(io.lines'in.md')]],
+  [[pandoc.List({1},2,3)]],
+  [[pandoc.List(5,6)]],
+  [[pandoc.List'x']],
+  [[getmetatable(pandoc.List{}).__name, rawget(getmetatable(pandoc.List{}),'__index')==pandoc.List, getmetatable(pandoc.List).__name]],
+}
+local function show(value)
+  if type(value) == 'string' then
+    return '"' .. value:gsub('[\0-\31\127-\255"\\]', function(c) return '\\' .. c:byte() end) .. '"'
+  end
+  local kind = pandoc.utils.type(value)
+  if type(value) == 'table' then
+    local keys, parts = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    for _, key in ipairs(keys) do parts[#parts + 1] = tostring(key) .. '=' .. show(value[key]) end
+    return kind .. '{' .. table.concat(parts, ', ') .. '}'
+  end
+  if type(value) == 'function' then return kind end
+  return kind .. ':' .. tostring(value)
+end
+
+local function probe(source)
+  local run = load('return ' .. source, '=probe') or assert(load(source, '=probe'))
+  local results = table.pack(pcall(run))
+  for i = 1, results.n do results[i] = show(results[i]) end
+  return pandoc.CodeBlock(source .. '\n=> ' .. table.concat(results, ' | '))
+end
+
+function Pandoc(doc)
+  local format = FORMAT
+  for _, source in ipairs(probes) do
+    doc.blocks:insert(probe(source))
+    FORMAT = format
+  end
+  return doc
+end
+@@@ filter json-encode empty one
+local probes = {
+  [[pandoc.json.encode{1,{print}}]],
+  [[pandoc.json.encode{a={b=print}}]],
+  [[pandoc.json.encode{a={1,print}}]],
+  [[pandoc.json.encode{[true]=1}]],
+  [[pandoc.json.encode{[1.5]=1}]],
+  [[pandoc.json.encode{a={[true]=1}}]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return 'z' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '{"a":1' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '1 2' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return nil end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return {} end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return true end}))]],
+  [[pandoc.json.encode{setmetatable({},{__tojson=function() return 'z' end})}]],
+  [[pandoc.json.encode{setmetatable({1},{__tojson=function() return 'z' end})}]],
+  [[pandoc.json.encode(setmetatable({1,2},{__tojson=function() return 'z' end}))]],
+  [[pandoc.json.encode(setmetatable({a=1},{__tojson=function() return 'z' end}))]],
+  [[pandoc.json.encode{setmetatable({},{__tojson=function() return {} end})}]],
+  [[pandoc.json.encode{setmetatable({},{__tojson=function() error'x' end})}]],
+  [[pandoc.json.encode{a=setmetatable({},{__tojson=function() error'x' end})}]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=5}))]],
+  [[pandoc.json.encode{io.stdout}]],
+  [[pandoc.json.encode(io.stdout)]],
+  [[pandoc.json.encode(lpeg.P'a')]],
+  [[pandoc.json.encode(pandoc.Attr'a')]],
+  [[pandoc.json.encode(PANDOC_VERSION)]],
+  [[pandoc.json.encode(pandoc.layout.literal'x')]],
+  [[pandoc.json.encode(nil)]],
+  [[pandoc.json.encode'\xff']],
+  [[pandoc.json.encode(2^53), pandoc.json.encode(1e15), pandoc.json.encode(1e21), pandoc.json.encode(0.1), pandoc.json.encode(-0.0), pandoc.json.encode(1e-7), pandoc.json.encode(math.mininteger)]],
+  [[pandoc.json.encode{b=1,a=2}, pandoc.json.encode{['']=1}]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '{"b": 1,  "a":2.0, "a":3}' end}))]],
+  [[pandoc.json.encode{setmetatable({},{__tojson=function() return ' [1, 2 ]\n' end})}]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '"\\u0041\\/"' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '1e2' end})), pandoc.json.encode(setmetatable({},{__tojson=function() return 1.5 end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function(x) return rawequal(x,nil), 5 end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=setmetatable({},{__call=function() return '7' end})}))]],
+  [[pandoc.json.encode(setmetatable({1},{__tojson=false})), pandoc.json.encode(setmetatable({1},{}))]],
+  [[pandoc.json.encode(setmetatable({1},{__tojson={}}))]],
+  [[pandoc.json.encode(setmetatable({1,a=2},{__tojson=function() end}))]],
+  [[pandoc.json.encode(setmetatable({},{__index={__tojson=function() return '7' end}}))]],
+  [[pandoc.json.encode(pandoc.List{setmetatable({},{__tojson=function() return 'z' end})})]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '\xff' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '"\xff"' end}))]],
+  [[pandoc.json.encode(3.0), pandoc.json.encode(100.0), pandoc.json.encode(1.25)]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[2.0,1.50,1e2,1E+2,-0,0.0,1e-7,12345678901234567890,1.5e3,0.1e1]' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[null,true,false,{},[],""]' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '01' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '["a\nb"]' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '{"é":"\\u00e9\\n"}' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '{"b":[{"z":1,"y":2}]}' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '"\\ud83d\\ude00"' end})), pandoc.json.encode(setmetatable({},{__tojson=function() return '"\\ud83d"' end}))]],
+  [[pandoc.json.encode({1,{2,print}})]],
+  [[pandoc.json.encode({a={b=print}})]],
+  [[pandoc.json.encode({[true]=1})]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[1e1023,2]' end})):len()]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[1e1024,2]' end})):len()]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[1e1025,-12e2000,1.5e2000]' end})):sub(1,40)]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[0e5,0e-3,0e2000,-0.0,1.00e1,-0,-12.50,0.05,100.0,12345678.5,1234567.5,0.0012e1,-1e-2]' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return ' [ 1 , 2 ] \n' end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return '[1,]' end}))]],
+  [[pandoc.json.encode({setmetatable({5},{__tojson=function() return 'x' end})})]],
+  [[pandoc.json.encode(setmetatable({5,a=6,[2.5]=7},{__tojson=function() return nil end}))]],
+  [[pandoc.json.encode(setmetatable({},{__tojson=function() return 5 end})),pandoc.json.encode(setmetatable({},{__tojson=function() return 5.5 end})),pandoc.json.encode(setmetatable({},{__tojson=function() return 1/0 end}))]],
+}
+local function show(value)
+  if type(value) == 'string' then
+    return '"' .. value:gsub('[\0-\31\127-\255"\\]', function(c) return '\\' .. c:byte() end) .. '"'
+  end
+  local kind = pandoc.utils.type(value)
+  if type(value) == 'table' then
+    local keys, parts = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    for _, key in ipairs(keys) do parts[#parts + 1] = tostring(key) .. '=' .. show(value[key]) end
+    return kind .. '{' .. table.concat(parts, ', ') .. '}'
+  end
+  if type(value) == 'function' then return kind end
+  return kind .. ':' .. tostring(value)
+end
+
+local function probe(source)
+  local run = load('return ' .. source, '=probe') or assert(load(source, '=probe'))
+  local results = table.pack(pcall(run))
+  for i = 1, results.n do results[i] = show(results[i]) end
+  return pandoc.CodeBlock(source .. '\n=> ' .. table.concat(results, ' | '))
+end
+
+function Pandoc(doc)
+  local format = FORMAT
+  for _, source in ipairs(probes) do
+    doc.blocks:insert(probe(source))
+    FORMAT = format
+  end
+  return doc
+end
+@@@ filter walk-arguments empty one
+local probes = {
+  [[pandoc.Pandoc{'a'}:walk()]],
+  [[pandoc.Pandoc{'a'}:walk(nil)]],
+  [[pandoc.Str'a':walk()]],
+  [[pandoc.Inlines'a':walk()]],
+  [[pandoc.Inlines'a':walk(nil)]],
+  [[pandoc.Div'a':walk('x')]],
+  [[pandoc.walk_block(pandoc.Div'a')]],
+  [[pandoc.walk_block(pandoc.Div'a',nil)]],
+  [[pandoc.walk_block()]],
+  [[pandoc.walk_block(5,{})]],
+  [[pandoc.walk_block(pandoc.Str'a',{})]],
+  [[pandoc.walk_block('a',{Str=function() return 'q' end})]],
+  [[pandoc.walk_block({'a'},{})]],
+  [[pandoc.walk_block({pandoc.Para'x',pandoc.Para'y'},{})]],
+  [[pandoc.walk_inline(5,{})]],
+  [[pandoc.walk_inline('a',{})]],
+  [[pandoc.walk_inline()]],
+  [[pandoc.walk_inline(pandoc.Para'a',{})]],
+  [[pandoc.walk_inline({'a','b'},{})]],
+  [[pandoc.walk_block(pandoc.Div'a',5)]],
+  [[pandoc.walk_block(pandoc.Div'a',{},5)]],
+  [[pandoc.Div'a':walk({},5)]],
+  [[pandoc.Div'a'.walk()]],
+  [[pandoc.Div'a'.walk({},{})]],
+  [[pandoc.Pandoc'a'.walk(5,{})]],
+  [[pandoc.Pandoc{'a'}:walk{Str=function() return 5 end}]],
+}
+local function show(value)
+  if type(value) == 'string' then
+    return '"' .. value:gsub('[\0-\31\127-\255"\\]', function(c) return '\\' .. c:byte() end) .. '"'
+  end
+  local kind = pandoc.utils.type(value)
+  if type(value) == 'table' then
+    local keys, parts = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    for _, key in ipairs(keys) do parts[#parts + 1] = tostring(key) .. '=' .. show(value[key]) end
+    return kind .. '{' .. table.concat(parts, ', ') .. '}'
+  end
+  if type(value) == 'function' then return kind end
+  return kind .. ':' .. tostring(value)
+end
+
+local function probe(source)
+  local run = load('return ' .. source, '=probe') or assert(load(source, '=probe'))
+  local results = table.pack(pcall(run))
+  for i = 1, results.n do results[i] = show(results[i]) end
+  return pandoc.CodeBlock(source .. '\n=> ' .. table.concat(results, ' | '))
+end
+
+function Pandoc(doc)
+  local format = FORMAT
+  for _, source in ipairs(probes) do
+    doc.blocks:insert(probe(source))
+    FORMAT = format
+  end
+  return doc
+end
+@@@ filter template-default empty one
+local probes = {
+  [[FORMAT='latex' return #pandoc.template.default()]],
+  [[FORMAT=nil return #pandoc.template.default()]],
+  [[FORMAT='nope' return #pandoc.template.default()]],
+  [[#pandoc.template.default(nil), #pandoc.template.default(FORMAT)]],
+  [[pandoc.template.default({})]],
+}
+local function show(value)
+  if type(value) == 'string' then
+    return '"' .. value:gsub('[\0-\31\127-\255"\\]', function(c) return '\\' .. c:byte() end) .. '"'
+  end
+  local kind = pandoc.utils.type(value)
+  if type(value) == 'table' then
+    local keys, parts = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    for _, key in ipairs(keys) do parts[#parts + 1] = tostring(key) .. '=' .. show(value[key]) end
+    return kind .. '{' .. table.concat(parts, ', ') .. '}'
+  end
+  if type(value) == 'function' then return kind end
+  return kind .. ':' .. tostring(value)
+end
+
+local function probe(source)
+  local run = load('return ' .. source, '=probe') or assert(load(source, '=probe'))
+  local results = table.pack(pcall(run))
+  for i = 1, results.n do results[i] = show(results[i]) end
+  return pandoc.CodeBlock(source .. '\n=> ' .. table.concat(results, ' | '))
+end
+
+function Pandoc(doc)
+  local format = FORMAT
+  for _, source in ipairs(probes) do
+    doc.blocks:insert(probe(source))
+    FORMAT = format
+  end
+  return doc
+end
+@@@ filter math-method empty one
+local probes = {
+  [[pandoc.WriterOptions{html_math_method='mathjax'}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method='katex'}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method='webtex'}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method={method='mathjax'}}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method={method='katex'}}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method={method='webtex'}}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method={method='mathjax',url=''}}.html_math_method]],
+  [[pandoc.WriterOptions{html_math_method={method='mathjax',url='q'}}.html_math_method]],
+}
+local function show(value)
+  if type(value) == 'string' then
+    return '"' .. value:gsub('[\0-\31\127-\255"\\]', function(c) return '\\' .. c:byte() end) .. '"'
+  end
+  local kind = pandoc.utils.type(value)
+  if type(value) == 'table' then
+    local keys, parts = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    for _, key in ipairs(keys) do parts[#parts + 1] = tostring(key) .. '=' .. show(value[key]) end
+    return kind .. '{' .. table.concat(parts, ', ') .. '}'
+  end
+  if type(value) == 'function' then return kind end
+  return kind .. ':' .. tostring(value)
+end
+
+local function probe(source)
+  local run = load('return ' .. source, '=probe') or assert(load(source, '=probe'))
+  local results = table.pack(pcall(run))
+  for i = 1, results.n do results[i] = show(results[i]) end
+  return pandoc.CodeBlock(source .. '\n=> ' .. table.concat(results, ' | '))
+end
+
+function Pandoc(doc)
+  local format = FORMAT
+  for _, source in ipairs(probes) do
+    doc.blocks:insert(probe(source))
+    FORMAT = format
+  end
+  return doc
+end

@@ -1,35 +1,37 @@
 //! The graph model and the layered layout that Mermaid flowcharts,
 //! Graphviz DOT and D2 share.
 //!
-//! The layout has five steps:
+//! The layout has six steps:
 //!
 //! 1. A depth-first search in node order marks the back edges, so a cycle
 //!    cannot cause an endless loop. The ranking reverses each back edge.
 //! 2. Each node gets the length of the longest path to it as its rank.
 //! 3. An edge that spans more than one rank gets one virtual point on each
 //!    rank between its ends.
-//! 4. Sweeps down and up order each rank by the barycenter (the mean
-//!    position) of the neighbours. Members of one group stay together.
-//! 5. The ranks become rows (`TB`, `BT`) or columns (`LR`, `RL`), and each
-//!    edge becomes a straight line or a polyline through its virtual points,
-//!    with a rounded corner at each turn for a language with orthogonal edges.
+//! 4. Sweeps down and up order each rank by the places of the neighbours,
+//!    and swaps of two neighbours remove more crossings. Members of one
+//!    group stay together.
+//! 5. The ranks become rows (`TB`, `BT`) or columns (`LR`, `RL`). Each item
+//!    goes as near to its neighbours as the order and the group boxes
+//!    permit, so a long edge becomes straight.
+//! 6. Mermaid edges turn in channels between ranks. DOT and D2 edges
+//!    bend at their virtual points.
 
+mod edge;
 mod geometry;
 mod layout;
-use geometry::{boundary, edge_bridges, end_geometry, orthogonal_boundary};
-pub(crate) use geometry::{orthogonal_rect_boundary, rect_boundary};
-pub(crate) use layout::{BoxLayout, compute_layout};
+use super::metrics::Metrics;
+pub(crate) use edge::{EdgeLabel, End, draw_edge_labels, label_room, node_boxes, route};
+use geometry::orthogonal_rect_boundary;
+pub(crate) use layout::{BoxLayout, Layout, compute_layout};
 
 use std::collections::HashMap;
 
 use super::budget::Budget;
-use super::metrics::Metrics;
 use super::style::{Property, Style, StyleMap};
-use super::svg::{
-    Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
-};
+use super::svg::{Anchor, Marker, Paint, Stroke, Svg, TextPaint, bold_text_width, label_lines};
 use super::theme::Theme;
-use layout::node_size;
+use layout::{GROUP_TITLE_PAD, node_size};
 
 /// The direction of the ranks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,7 +99,7 @@ pub(crate) struct Node {
     pub(crate) height: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Endpoint {
     Node(usize),
     Group(usize),
@@ -342,10 +344,6 @@ impl Graph {
 
 /// Lays out the graph and returns the SVG text. `ids` starts the marker
 /// identifiers.
-///
-/// A label over the label limit, more than 16 virtual points for each
-/// permitted edge and a drawing over the size limit of [`Svg::finish`]
-/// give an error.
 pub(crate) fn render(
     graph: &Graph,
     title: &str,
@@ -354,6 +352,49 @@ pub(crate) fn render(
     metrics: &Metrics,
     budget: &Budget,
 ) -> crate::StrResult<String> {
+    let sizes: Vec<(f64, f64)> = graph
+        .nodes
+        .iter()
+        .map(|node| node_size(node, metrics))
+        .collect();
+    let styles = graph.styles.resolve(&graph.ids, graph.nodes.len());
+    let svg = render_with(
+        graph,
+        &sizes,
+        (ids, theme),
+        metrics,
+        budget,
+        &mut |svg, node| {
+            draw_node(svg, &graph.nodes[node.index], &styles[node.index], node);
+        },
+    )?;
+    match &graph.accessible_name {
+        Some(name) => svg.finish(&one_line(name)),
+        None => svg.finish(title),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NodeBox {
+    pub(crate) index: usize,
+    pub(crate) center: (f64, f64),
+    pub(crate) size: (f64, f64),
+}
+
+/// Lays out the graph with nodes of `sizes` and draws it. `draw` draws one
+/// node.
+///
+/// A label over the label limit, more than 16 virtual points for each
+/// permitted edge and a drawing over the size limit of [`Svg::finish`]
+/// give an error.
+pub(crate) fn render_with(
+    graph: &Graph,
+    sizes: &[(f64, f64)],
+    (ids, theme): (&str, &Theme),
+    metrics: &Metrics,
+    budget: &Budget,
+    draw: &mut dyn FnMut(&mut Svg, NodeBox),
+) -> crate::StrResult<Svg> {
     for label in graph
         .nodes
         .iter()
@@ -365,26 +406,28 @@ pub(crate) fn render(
         budget.step()?;
         check_label(label)?;
     }
-    let sizes: Vec<(f64, f64)> = graph
-        .nodes
-        .iter()
-        .map(|node| node_size(node, metrics))
-        .collect();
     let edge_pairs: Vec<(Endpoint, Endpoint)> =
         graph.edges.iter().map(|e| (e.from, e.to)).collect();
-    let has_labels = graph.edges.iter().any(|edge| edge.label.is_some());
+    let edge_labels: Vec<Option<&str>> = graph
+        .edges
+        .iter()
+        .map(|edge| edge.label.as_deref())
+        .collect();
+    let options = Layout {
+        direction: graph.direction,
+        metrics,
+    };
     let layout = compute_layout(
-        graph.direction,
-        &sizes,
+        options,
+        sizes,
         &edge_pairs,
         &graph.groups,
-        has_labels,
+        label_room(&edge_labels),
         graph.limits,
-        metrics,
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme).with_margin(metrics.canvas_margin);
+    let mut svg = Svg::new(ids, *theme).with_metrics(metrics);
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
             let (group_fill, group_stroke) = match theme.neo_color(index) {
@@ -401,74 +444,34 @@ pub(crate) fn render(
                 group_stroke,
                 true,
             );
-            if let Some(group) = graph.groups.get(index) {
-                let title = one_line(&group.title);
-                if !title.is_empty() {
-                    svg.text(
-                        x0 + metrics.group_title_pad,
-                        y0 + 4.0 + LINE_HEIGHT / 2.0,
-                        &[title],
-                        Anchor::Start,
-                        true,
-                    );
-                }
-            }
         }
     }
-    // Edges.
-    let mut routes: Vec<Option<Vec<(f64, f64)>>> = Vec::with_capacity(graph.edges.len());
-    for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
-        budget.step()?;
-        let Some(from) = end_geometry(edge.from, graph, &layout, &sizes) else {
-            routes.push(None);
-            continue;
-        };
-        let Some(to) = end_geometry(edge.to, graph, &layout, &sizes) else {
-            routes.push(None);
-            continue;
-        };
-        let mut points: Vec<(f64, f64)> = if edge.from == edge.to {
-            self_loop_points(from.center, from.size)
-        } else {
-            let first_toward = middle.first().copied().unwrap_or(to.center);
-            let last_from = middle.last().copied().unwrap_or(from.center);
-            let (start, end) = if metrics.orthogonal_edges {
-                (
-                    orthogonal_boundary(
-                        from.shape,
-                        from.size,
-                        from.center,
-                        first_toward,
-                        graph.direction,
-                    ),
-                    orthogonal_boundary(to.shape, to.size, to.center, last_from, graph.direction),
-                )
-            } else {
-                (
-                    boundary(from.shape, from.size, from.center, first_toward),
-                    boundary(to.shape, to.size, to.center, last_from),
-                )
-            };
-            let mut points = vec![start];
-            points.extend_from_slice(middle);
-            points.push(end);
-            points
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        routes.push(Some(points));
-    }
-    let bridges = if metrics.orthogonal_edges && metrics.bridge_radius > 0.0 {
-        edge_bridges(&routes, budget)?
-    } else {
-        vec![Vec::new(); routes.len()]
+    let boxes = node_boxes(&layout.node_center, sizes);
+    let end = |end: Endpoint| match end {
+        Endpoint::Node(index) => layout.node_end(index, sizes, graph.nodes.get(index)?.shape),
+        Endpoint::Group(group) => layout.group_end(group),
     };
+    let routes = route(
+        options,
+        &edge_pairs,
+        &layout.edge_middle,
+        &end,
+        &edge_labels,
+        &boxes,
+        budget,
+    )?;
+    let bridges = if metrics.orthogonal_edges {
+        geometry::edge_bridges(&routes, budget)?
+    } else {
+        Vec::new()
+    };
+    let mut titles = group_titles(graph, &layout, theme, metrics.line_height);
     let mut labels = Vec::new();
-    for (index, (edge, route)) in graph.edges.iter().zip(&routes).enumerate() {
-        let Some(points) = route else {
+    for (index, (edge, points)) in graph.edges.iter().zip(routes).enumerate() {
+        budget.step()?;
+        if points.is_empty() {
             continue;
-        };
-        let head = edge.head;
-        let tail = edge.tail;
+        }
         let style = graph.styles.edge(index);
         let paint = Paint {
             stroke: style.get(Property::Stroke),
@@ -476,271 +479,95 @@ pub(crate) fn render(
             dasharray: style.get(Property::Dasharray),
             opacity: style.get(Property::Opacity),
         };
-        if metrics.orthogonal_edges {
-            if metrics.bridge_radius > 0.0 {
-                svg.bridged_polyline_painted(
-                    points,
-                    metrics.bend_radius,
-                    bridges.get(index).map_or(&[], Vec::as_slice),
-                    metrics.bridge_radius,
-                    paint,
-                    edge.stroke,
-                    tail,
-                    head,
-                );
-            } else {
-                svg.rounded_polyline_painted(
-                    points,
-                    metrics.bend_radius,
-                    paint,
-                    edge.stroke,
-                    tail,
-                    head,
-                );
+        for pair in points.windows(2) {
+            for title in &mut titles {
+                title.crossed |= edge::enters(pair[0], pair[1], &title.area);
             }
-        } else {
-            svg.polyline_painted(points, paint, edge.stroke, tail, head);
         }
+        svg.graph_edge(
+            &points,
+            bridges.get(index).map_or(&[], Vec::as_slice),
+            paint,
+            edge.stroke,
+            (edge.tail, edge.head),
+        );
         if let Some(label) = &edge.label {
-            labels.push((points.clone(), label.clone()));
+            labels.push((points, label.clone()));
         }
     }
-    // Nodes.
-    let node_styles = graph.styles.resolve(&graph.ids, graph.nodes.len());
-    for (((node, &(x, y)), &(width, height)), style) in graph
-        .nodes
-        .iter()
-        .zip(&layout.node_center)
-        .zip(&sizes)
-        .zip(&node_styles)
-    {
+    let mut obstacles = boxes;
+    for title in titles {
+        obstacles.push(title.area);
+        let (x, y, right, bottom) = title.area;
+        if title.crossed {
+            let (width, height) = (right - x, bottom - y);
+            svg.rect_painted(
+                x,
+                y,
+                width,
+                height,
+                0.0,
+                title.fill,
+                Paint {
+                    stroke: Some("none"),
+                    ..Paint::default()
+                },
+                false,
+            );
+        }
+        svg.text(x, (y + bottom) / 2.0, &[title.text], Anchor::Start, true);
+    }
+    for (index, (&center, &size)) in layout.node_center.iter().zip(sizes).enumerate() {
         budget.step()?;
-        draw_node(&mut svg, node, style, x, y, width, height);
+        draw(
+            &mut svg,
+            NodeBox {
+                index,
+                center,
+                size,
+            },
+        );
     }
-    // Edge labels go last, so a line does not cross them.
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    let placed = place_edge_labels(labels, &boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
-    match &graph.accessible_name {
-        Some(name) => svg.finish(&one_line(name)),
-        None => svg.finish(title),
-    }
+    draw_edge_labels(&mut svg, labels, &obstacles, budget)?;
+    Ok(svg)
 }
 
-/// Returns a 4-point self-loop polyline on the right side of a node box.
-pub(crate) fn self_loop_points(center: (f64, f64), (width, height): (f64, f64)) -> Vec<(f64, f64)> {
-    let (x, y) = center;
-    let right = x + width / 2.0;
-    let top = y - height / 4.0;
-    let bottom = y + height / 4.0;
-    vec![
-        (right, top),
-        (right + 24.0, top),
-        (right + 24.0, bottom),
-        (right, bottom),
-    ]
+struct GroupTitle {
+    text: String,
+    area: layout::Rect,
+    fill: &'static str,
+    /// Whether an edge goes through the title.
+    crossed: bool,
 }
 
-/// Draws an edge label centered at `(x, y)` inside a rounded white pill.
-pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
-    let theme = svg.theme();
-    let lines = label_lines(label);
-    let (width, height) = label_size(&lines);
-    svg.rect(
-        x - width / 2.0 - 6.0,
-        y - height / 2.0 - 2.0,
-        width + 12.0,
-        height + 4.0,
-        (height + 4.0) / 2.0,
-        theme.background,
-        false,
-    );
-    svg.text(x, y, &lines, Anchor::Middle, false);
-}
-
-/// A label of an edge and the points of that edge.
-pub(crate) type EdgeLabel = (Vec<(f64, f64)>, String);
-
-/// The fractions of an edge that a label tries, nearest to the middle first.
-const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
-/// The distances across an edge that a label tries, as fractions of one
-/// label width. A small step lets two labels of opposite edges sit beside
-/// their own parallel lines before the search moves a whole width away.
-const LABEL_ACROSS_FACTORS: [f64; 9] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
-
-/// Places each edge label near the middle of its edge so that no two label
-/// boxes overlap and no label box covers a box in `obstacles` (the nodes).
-///
-/// A label first slides along its edge, then moves across it, so it stays as
-/// close to the middle of the edge as the other boxes allow. Labels are
-/// placed in order, so the result is deterministic.
-pub(crate) fn place_edge_labels(
-    labels: Vec<EdgeLabel>,
-    obstacles: &[(f64, f64, f64, f64)],
-    budget: &Budget,
-) -> Vec<((f64, f64), String)> {
-    let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
-    let mut placed = Vec::with_capacity(labels.len());
-    for (points, label) in labels {
-        if budget.spent() {
-            break;
-        }
-        let lines = label_lines(&label);
-        let (width, height) = label_size(&lines);
-        let size = (width + 12.0, height + 4.0);
-        let anchor = free_anchor(&points, size, &taken, obstacles, budget);
-        taken.push((
-            anchor.0 - size.0 / 2.0,
-            anchor.1 - size.1 / 2.0,
-            anchor.0 + size.0 / 2.0,
-            anchor.1 + size.1 / 2.0,
-        ));
-        placed.push((anchor, label));
-    }
-    placed
-}
-
-/// Whether two boxes overlap.
-fn boxes_overlap(a: &(f64, f64, f64, f64), b: &(f64, f64, f64, f64)) -> bool {
-    a.2.min(b.2) > a.0.max(b.0) && a.3.min(b.3) > a.1.max(b.1)
-}
-
-/// The boxes `(x0, y0, x1, y1)` of the nodes at `centers` with `sizes`.
-pub(crate) fn node_boxes(
-    centers: &[(f64, f64)],
-    sizes: &[(f64, f64)],
-) -> Vec<(f64, f64, f64, f64)> {
-    centers
+fn group_titles(
+    graph: &Graph,
+    layout: &BoxLayout,
+    theme: &Theme,
+    line_height: f64,
+) -> Vec<GroupTitle> {
+    layout
+        .group_order
         .iter()
-        .zip(sizes)
-        .map(|(&(x, y), &(width, height))| {
-            (
-                x - width / 2.0,
-                y - height / 2.0,
-                x + width / 2.0,
-                y + height / 2.0,
-            )
+        .filter_map(|&index| {
+            let (x, y, ..) = layout.group_boxes.get(index).copied().flatten()?;
+            let text = one_line(&graph.groups.get(index)?.title);
+            let (x, y) = (x + GROUP_TITLE_PAD, y + 4.0);
+            (!text.is_empty()).then(|| GroupTitle {
+                area: (x, y, x + bold_text_width(&text), y + line_height),
+                text,
+                fill: theme
+                    .neo_color(index)
+                    .map_or(theme.group_fill, |(fill, _)| fill),
+                crossed: false,
+            })
         })
         .collect()
 }
 
-/// Returns a place for the center of a label box of `size` near the edge
-/// `points` that overlaps no box in `taken` and no box in `obstacles`.
-fn free_anchor(
-    points: &[(f64, f64)],
-    size: (f64, f64),
-    taken: &[(f64, f64, f64, f64)],
-    obstacles: &[(f64, f64, f64, f64)],
-    budget: &Budget,
-) -> (f64, f64) {
-    let path = EdgePath::new(points);
-    let free = |anchor: (f64, f64)| {
-        let candidate = (
-            anchor.0 - size.0 / 2.0,
-            anchor.1 - size.1 / 2.0,
-            anchor.0 + size.0 / 2.0,
-            anchor.1 + size.1 / 2.0,
-        );
-        !taken.iter().any(|other| boxes_overlap(&candidate, other))
-            && !obstacles
-                .iter()
-                .any(|other| boxes_overlap(&candidate, other))
-    };
-    let margin = ((size.1 + 8.0) / path.total).min(0.25);
-    for &factor in &LABEL_ACROSS_FACTORS {
-        if budget.spent() {
-            break;
-        }
-        for &fraction in &LABEL_FRACTIONS {
-            let (point, direction) = path.at(fraction.clamp(margin, 1.0 - margin));
-            let normal = (-direction.1, direction.0);
-            let step = size.0 * normal.0.abs() + size.1 * normal.1.abs() + 8.0;
-            let sides = [factor, -factor];
-            let sides = if factor == 0.0 {
-                &sides[..1]
-            } else {
-                &sides[..]
-            };
-            for &side in sides {
-                let anchor = (
-                    point.0 + normal.0 * step * side,
-                    point.1 + normal.1 * step * side,
-                );
-                if free(anchor) {
-                    return anchor;
-                }
-            }
-        }
-    }
-    // Stack the label below every box, so it overlaps none.
-    let bottom = taken
-        .iter()
-        .chain(obstacles)
-        .map(|other| other.3)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let ((x, _), _) = EdgePath::new(points).at(0.5);
-    let y = if bottom.is_finite() {
-        bottom + size.1 / 2.0 + 8.0
-    } else {
-        0.0
-    };
-    (x, y)
-}
-
-/// A polyline with the length of each segment, to find a place on it.
-struct EdgePath<'a> {
-    points: &'a [(f64, f64)],
-    lengths: Vec<f64>,
-    total: f64,
-}
-
-impl<'a> EdgePath<'a> {
-    fn new(points: &'a [(f64, f64)]) -> EdgePath<'a> {
-        let lengths: Vec<f64> = points
-            .windows(2)
-            .map(|pair| ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt())
-            .collect();
-        let total = lengths.iter().sum();
-        EdgePath {
-            points,
-            lengths,
-            total,
-        }
-    }
-
-    /// Returns the point at `fraction` of the length and the unit direction
-    /// of the segment there.
-    fn at(&self, fraction: f64) -> ((f64, f64), (f64, f64)) {
-        let first = self.points.first().copied().unwrap_or((0.0, 0.0));
-        if self.total <= 0.0 {
-            return (first, (0.0, 0.0));
-        }
-        let mut left = self.total * fraction.clamp(0.0, 1.0);
-        for (pair, &length) in self.points.windows(2).zip(&self.lengths) {
-            if left <= length && length > 0.0 {
-                let t = left / length;
-                let direction = (
-                    (pair[1].0 - pair[0].0) / length,
-                    (pair[1].1 - pair[0].1) / length,
-                );
-                return (
-                    (
-                        pair[0].0 + (pair[1].0 - pair[0].0) * t,
-                        pair[0].1 + (pair[1].1 - pair[0].1) * t,
-                    ),
-                    direction,
-                );
-            }
-            left -= length;
-        }
-        (self.points.last().copied().unwrap_or(first), (0.0, 0.0))
-    }
-}
-
-fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f64, height: f64) {
+fn draw_node(svg: &mut Svg, node: &Node, style: &Style, place: NodeBox) {
+    let (x, y) = place.center;
+    let (width, height) = place.size;
     let theme = svg.theme();
     let fill = style.get(Property::Fill).unwrap_or(theme.node_fill);
     let paint = Paint {
@@ -817,29 +644,7 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f
             );
         }
         Shape::Database => {
-            let ry = 6.0;
-            let right = left + width;
-            let bottom = top + height;
-            let mut data = String::with_capacity(96);
-            let mut push_pt = |cmd: &str, px: f64, py: f64| {
-                data.push_str(cmd);
-                super::svg::push_num(&mut data, px);
-                data.push(' ');
-                super::svg::push_num(&mut data, py);
-            };
-            let t1 = top + ry;
-            let b1 = bottom - ry;
-            let rx = width / 2.0;
-            push_pt("M", left, t1);
-            push_pt(" A", rx, ry);
-            push_pt(" 0 0 1 ", right, t1);
-            push_pt(" L", right, b1);
-            push_pt(" A", rx, ry);
-            push_pt(" 0 0 1 ", left, b1);
-            push_pt(" Z M", left, t1);
-            push_pt(" A", rx, ry);
-            push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, fill, paint, (left, top, width, height));
+            draw_cylinder(svg, (left, top, width, height), 6.0, fill, paint);
         }
     }
     let lines = label_lines(&node.label);
@@ -861,6 +666,36 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f
         bold,
         italic: style.get(Property::FontStyle) == Some("italic"),
         opacity: style.get(Property::Opacity),
+        ..TextPaint::default()
     };
     svg.text_painted(x, y + offset, &lines, Anchor::Middle, text);
+}
+
+/// Draws an upright cylinder. `rim` is the half height of its end ellipses.
+pub(super) fn draw_cylinder(
+    svg: &mut Svg,
+    (left, top, width, height): (f64, f64, f64, f64),
+    rim: f64,
+    fill: &str,
+    paint: Paint<'_>,
+) {
+    let mut data = String::with_capacity(96);
+    let mut push_pt = |cmd: &str, px: f64, py: f64| {
+        data.push_str(cmd);
+        super::svg::push_num(&mut data, px);
+        data.push(' ');
+        super::svg::push_num(&mut data, py);
+    };
+    let (right, middle) = (left + width, width / 2.0);
+    let (upper, lower) = (top + rim, top + height - rim);
+    push_pt("M", left, upper);
+    push_pt(" A", middle, rim);
+    push_pt(" 0 0 1 ", right, upper);
+    push_pt(" L", right, lower);
+    push_pt(" A", middle, rim);
+    push_pt(" 0 0 1 ", left, lower);
+    push_pt(" Z M", left, upper);
+    push_pt(" A", middle, rim);
+    push_pt(" 0 0 0 ", right, upper);
+    svg.raw_path(&data, fill, paint, (left, top, width, height));
 }

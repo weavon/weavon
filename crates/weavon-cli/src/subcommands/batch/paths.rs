@@ -1,11 +1,12 @@
-//! Path checks and the atomic file write of the batch.
+//! Path checks of the batch.
 
 use super::*;
-use crate::CliResult;
+use crate::Result;
+use crate::native::config::ProjectPaths;
+use weavon::LocalResource;
 use weavon::config::{is_inline_css, names_css_file};
-use weavon::shared::IntoText as _;
-
-static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+use weavon::os_path::decode;
+use weavon::shared::{IntoText as _, is_data_uri};
 
 /// Resolves `path` to a real canonical path even when trailing directories or
 /// files do not exist yet, expanding symlinks (including dangling symlinks and
@@ -60,10 +61,7 @@ pub(in crate::subcommands) fn resolve_real_path(path: &Path) -> std::io::Result<
                         if symlinks > MAX_SYMLINKS {
                             return Err(std::io::Error::new(
                                 std::io::ErrorKind::InvalidInput,
-                                weavon::ast::join_text!(
-                                    path.display(),
-                                    ": too many levels of symbolic links"
-                                ),
+                                say!("{}: too many levels of symbolic links", display: path.display()),
                             ));
                         }
                         let target = std::fs::read_link(&resolved)?;
@@ -115,25 +113,102 @@ pub(in crate::subcommands) fn ensure_within_root(
     display: &str,
 ) -> Result<PathBuf> {
     if candidate.as_os_str().is_empty() {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: empty path for {label}."
-        )));
+        return Err(opt_err!("weavon build: empty path for {}.", label));
     }
     let resolved = resolve_real_path(candidate)
-        .map_err(|error| weavon::error::io_error(display, "canonicalize", &error))?;
+        .map_err(|error| crate::io_error(display, "canonicalize", &error))?;
     if !resolved.starts_with(canonical_root) {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: {label} '{display}' resolves outside allowed root '{}'",
+        return Err(opt_err!(
+            "weavon build: {} '{}' resolves outside allowed root '{}'",
+            display: label,
+            display,
             canonical_root.display()
-        )));
+        ));
     }
     Ok(resolved)
 }
 
 /// Returns `true` for a URL that is not also the path of a local file. The
 /// host opens each value that it cannot fetch as a local path.
-fn is_remote(value: &str) -> bool {
-    is_url_like(value) && !Path::new(value).exists()
+pub(super) fn is_remote(value: &str) -> bool {
+    (is_url_like(value) || is_data_uri(value)) && !Path::new(value).exists()
+}
+
+fn not_a_project_file(label: &str, value: &str) -> crate::BoxError {
+    opt_err!(
+        "weavon build: {} '{}' does not name a file in the project folder.",
+        label,
+        value
+    )
+}
+
+/// Checks a resource of a book, which can also be a `file:` URI.
+fn ensure_book_resource(canonical_root: &Path, label: &str, value: &str) -> Result<PathBuf> {
+    if let LocalResource::FileUri { path, .. } = weavon::local_resource(value, CompatMode::Native) {
+        return ensure_within_root(canonical_root, &decode(&path), label, value);
+    }
+    ensure_project_file(canonical_root, label, value)
+}
+
+fn check_project_file_name(label: &str, value: &str) -> Result<()> {
+    if value == "-"
+        || is_url_like(value)
+        || is_data_uri(value)
+        || !matches!(
+            weavon::local_resource(value, CompatMode::Native),
+            LocalResource::Path(_)
+        )
+    {
+        return Err(not_a_project_file(label, value));
+    }
+    Ok(())
+}
+
+/// Checks an input, a cover or a font of `weavon.yaml`, which cannot be a URI.
+pub(super) fn ensure_project_file(
+    canonical_root: &Path,
+    label: &str,
+    value: &str,
+) -> Result<PathBuf> {
+    check_project_file_name(label, value)?;
+    ensure_within_root(canonical_root, &decode(value), label, value)
+}
+
+/// Checks the EPUB cover and fonts of a project file. The EPUB writer also
+/// decodes `%XX` in a name, and it reads a `data:` URI without a file.
+fn ensure_epub_assets(
+    canonical_root: &Path,
+    cover: Option<&str>,
+    fonts: &[String],
+) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let covers = cover.into_iter().map(|cover| ("epub-cover-image", cover));
+    let fonts = fonts.iter().map(|font| ("epub-fonts", font.as_str()));
+    for (label, value) in covers.chain(fonts) {
+        if is_data_uri(value) {
+            continue;
+        }
+        files.push(ensure_project_file(canonical_root, label, value)?);
+        for path in crate::convert::local_candidates(value, &[]) {
+            if !path.as_os_str().is_empty() {
+                files.push(ensure_within_root(canonical_root, &path, label, value)?);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Checks the paths of `weavon.yaml` for a build without targets.
+pub(super) fn validate_project_paths(canonical_root: &Path, paths: &ProjectPaths) -> Result<()> {
+    for input in &paths.inputs {
+        check_project_file_name("input-files", input)?;
+        let folder = input.contains(['*', '?']).then(|| split_glob(input).0);
+        let path = folder.as_deref().unwrap_or(input);
+        ensure_within_root(canonical_root, &decode(path), "input-files", input)?;
+    }
+    let cover = paths.epub_cover_image.as_deref();
+    ensure_epub_assets(canonical_root, cover, &paths.epub_fonts)?;
+    Ok(())
 }
 
 /// Validates canonical project-root containment on all book inputs and resource
@@ -141,24 +216,30 @@ fn is_remote(value: &str) -> bool {
 /// inputs so `--clean` never removes source files.
 pub(super) fn validate_book_input_paths(
     canonical_project_root: &Path,
-    config: &ResolvedConfig,
+    extended: &ExtendedConfig,
     chapters: &[String],
     targets: &[TargetConfig],
-) -> CliResult<Vec<PathBuf>> {
+) -> Result<Vec<PathBuf>> {
+    let config = &extended.base;
     let mut canonical_inputs = Vec::new();
     if let Some(cfg_path) = &config.config_path
         && let Ok(real) = resolve_real_path(Path::new(cfg_path))
     {
         canonical_inputs.push(real);
     }
-    let mut check = |label: &str, path: &str| -> Result<()> {
-        let path = ensure_within_root(canonical_project_root, Path::new(path), label, path)?;
+    for chapter in chapters {
+        let path = ensure_project_file(canonical_project_root, "chapter", chapter)?;
         canonical_inputs.push(path);
+    }
+    canonical_inputs.extend(ensure_epub_assets(
+        canonical_project_root,
+        extended.epub_cover_image.as_deref(),
+        &extended.epub_fonts,
+    )?);
+    let mut check = |label: &str, path: &str| -> Result<()> {
+        canonical_inputs.push(ensure_book_resource(canonical_project_root, label, path)?);
         Ok(())
     };
-    for ch in chapters {
-        check("chapter", ch)?;
-    }
     for bib in &config.bibliography {
         if !is_remote(bib) {
             check("bibliography", bib)?;
@@ -175,6 +256,7 @@ pub(super) fn validate_book_input_paths(
     ] {
         if let Some(css) = css
             && names_css_file(css)
+            && !is_remote(css.trim())
         {
             check(src_label, css.trim())?;
         }
@@ -293,57 +375,6 @@ pub(super) fn check_metadata_css(
                 ensure_within_root(root, &path, key, css)?;
             }
         }
-    }
-    Ok(())
-}
-
-/// Writes `bytes` atomically via a unique sibling temp file and rename so a
-/// failed or cancelled write never leaves a truncated output behind.
-pub(in crate::subcommands) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|error| {
-        weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-    })?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("weavon-out");
-    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{name}.weavon-tmp-{}-{seq}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|error| weavon::error::io_error(&tmp.to_string_lossy(), "withFile", &error))?;
-    if let Err(error) = file.write_all(bytes).and_then(|()| file.flush()) {
-        drop(file);
-        let _ = std::fs::remove_file(&tmp);
-        return Err(weavon::error::io_error(
-            &path.to_string_lossy(),
-            "withFile",
-            &error,
-        ));
-    }
-    drop(file);
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        #[cfg(windows)]
-        {
-            if path.exists()
-                && std::fs::remove_file(path).is_ok()
-                && std::fs::rename(&tmp, path).is_ok()
-            {
-                return Ok(());
-            }
-        }
-        let _ = std::fs::remove_file(&tmp);
-        return Err(weavon::error::io_error(
-            &path.to_string_lossy(),
-            "renameFile",
-            &error,
-        ));
     }
     Ok(())
 }

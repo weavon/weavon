@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -29,11 +30,17 @@ import paths  # noqa: E402
 
 @dataclass(frozen=True)
 class SizeStep:
-    """Code generation flags that make the program smaller on each target that starts with `prefix`."""
+    """Code generation flags that make the program smaller on each target that starts with `prefix`.
+
+    Fat LTO optimizes all crates together in the build of the program crate. A
+    step with `lto_only` gives its flags only to that build. Steps that change
+    package options in `std_args` have no extra compiler flags.
+    """
 
     name: str
     prefix: str
-    flags: tuple[str, ...] | Callable[[str], tuple[str, ...]]
+    flags: tuple[str, ...] | Callable[[str], tuple[str, ...]] = ()
+    lto_only: bool = False
 
 
 def bundled_linkers(host: str) -> Path:
@@ -73,8 +80,25 @@ def apple_icf(target: str) -> tuple[str, ...]:
     return apple_link_flags(target, linker, alternatives)
 
 
+AARCH64_OUTLINER = ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")
 MERGE_FUNCTIONS = ("-Cllvm-args=-enable-global-merge-func",)
 BLOCK_LAYOUT = ("-Cllvm-args=-apply-ext-tsp-for-size",)
+# On Apple silicon, LLVM gives a larger alignment to a function that has a `cmp`
+# and `csel` pair and no size attribute. The linker fills the space before the
+# function. This value leaves out that alignment.
+FUNCTION_ALIGNMENT = ("-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel",)
+# Loop strength reduction stays on for x86-64 Linux, where most conversions need
+# more instructions without it.
+LOOP_SETUP = (
+    "-Cllvm-args=-disable-machine-licm",
+    "-Cllvm-args=-enable-load-pre=false",
+    "-Cllvm-args=-split-spill-mode=size",
+)
+# The limit of the cost up to which an `#[inline]` function goes into a caller that
+# has no "z" level. The default is a limit for speed. Conversions are slower with
+# the lower limit in the build of each crate, so only LTO has this limit.
+LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
+LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
@@ -84,12 +108,20 @@ SIZE_STEPS = (
     SizeStep("block-layout", "aarch64-apple-darwin", BLOCK_LAYOUT),
     SizeStep("block-layout", "x86_64-apple-darwin", BLOCK_LAYOUT),
     SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
-    SizeStep("aarch64-outliner", "aarch64-", ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")),
+    SizeStep("aarch64-outliner", "aarch64-", AARCH64_OUTLINER),
+    SizeStep("share-generics", "aarch64-apple-darwin"),
+    SizeStep("small-std", "aarch64-apple-darwin"),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
+    SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
+    SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
+    SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
+    SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
+    SizeStep("short-tails", "aarch64-apple-darwin", ("-Cllvm-args=-tail-merge-size=1",), lto_only=True),
+    SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",
-        ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=12"),
+        ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=10"),
     ),
     SizeStep("x86-64-linux-outliner", "x86_64-unknown-linux-", ("-Cllvm-args=-enable-machine-outliner",)),
 )
@@ -120,12 +152,13 @@ HOT_CRATES = (
     "std",
     "hashbrown",
 )
-# Without these flags the small functions of `Vec` and `String` stay calls into
-# the rebuilt library.
-HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
+MIR_FLAGS = ("-Zinline-mir=yes",)
+HOT_FLAGS = (*MIR_FLAGS, "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
 
 WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
+STATIC_CRT = "-Ctarget-feature=+crt-static"
+C_RUNTIME_DLL = re.compile(r"(?:vcruntime|msvc[pr]|ucrtbase|api-ms-win-crt-).*", re.IGNORECASE)
 # The largest page size of Linux on arm64. The kernel starts a program only when
 # its LOAD segments align to the page size of the system.
 ARM64_LINUX_PAGE = 65536
@@ -135,13 +168,29 @@ def steps_for(target: str) -> list[SizeStep]:
     return [step for step in SIZE_STEPS if target.startswith(step.prefix)]
 
 
-def rustflags(target: str, without: str | None = None) -> list[str]:
-    """The flags of the size steps of `target`, less the flags of the step named `without`."""
+def step_flags(target: str, without: str | None, lto_only: bool) -> list[str]:
+    """The flags of the size steps of `target` with this `lto_only`, less the step named `without`."""
     flags = []
     for step in steps_for(target):
-        if step.name != without:
+        if step.name != without and step.lto_only == lto_only:
             flags.extend(step.flags(target) if callable(step.flags) else step.flags)
     return flags
+
+
+def rustflags(target: str, without: str | None = None) -> list[str]:
+    return step_flags(target, without, lto_only=False)
+
+
+def lto_args(target: str, without: str | None = None) -> list[str]:
+    flags = step_flags(target, without, lto_only=True)
+    if not flags:
+        return []
+    package = "--config=profile.dist.package.weavon-cli"
+    args = [f"{package}.rustflags={json.dumps(flags)}"]
+    # Cargo drops the `strip` option of the profile for a package that has its own options.
+    if os.environ.get("CARGO_PROFILE_DIST_STRIP") != "false":
+        args.append(f'{package}.strip="symbols"')
+    return args
 
 
 def host_triple() -> str | None:
@@ -162,18 +211,35 @@ def musl_env(target: str, environ: Mapping[str, str]) -> dict[str, str]:
     return {tool: environ.get(tool, "musl-gcc") for tool in tools}
 
 
-def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
+def link_flags(target: str, environ: Mapping[str, str], *, library: bool = False) -> list[str]:
     flags = []
     if target.endswith("-linux-musl"):
-        flags.append("-Ctarget-feature=+crt-static")
+        flags.append(STATIC_CRT)
     if target == "aarch64-unknown-linux-musl":
         # `musl-gcc` asks for a dynamic loader also in this static program.
         flags += ["-Clink-arg=-Wl,--no-dynamic-linker", f"-Clink-arg=-Wl,-z,max-page-size={ARM64_LINUX_PAGE}"]
     if target.endswith("-windows-msvc"):
+        flags.append(STATIC_CRT)
         flags += [f"-Clink-arg={flag}" for flag in WINDOWS_LINK]
-        if environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
+        # Only the CLI delays loading Winsock until the first network call.
+        if not library:
+            flags += ["-Clink-arg=/DELAYLOAD:ws2_32.dll", "-Clink-arg=delayimp.lib"]
+        if library or environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
             flags.append("-Clink-arg=/DEBUG:NONE")
     return flags
+
+
+def remap_paths(root: Path, environ: Mapping[str, str]) -> str:
+    cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+    return f"--remap-path-prefix={cargo_home}/registry/src/= --remap-path-prefix={root}=w"
+
+
+def library_rustflags(target: str, environ: Mapping[str, str]) -> str:
+    flags = [environ.get("RUSTFLAGS", ""), *link_flags(target, environ, library=True)]
+    if target.startswith("aarch64-"):
+        flags.extend(AARCH64_OUTLINER)
+    flags.append(remap_paths(ROOT, environ))
+    return " ".join(flag for flag in flags if flag)
 
 
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
@@ -192,8 +258,7 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
         flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
     flags += rustflags(target, without)
     flags.append(NO_PANIC_POSITIONS)
-    cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
-    flags.append(f"--remap-path-prefix={cargo_home}/registry/src/= --remap-path-prefix={root}=w")
+    flags.append(remap_paths(root, environ))
     env["RUSTFLAGS"] = " ".join(flag for flag in flags if flag)
     return env
 
@@ -205,13 +270,19 @@ def command_env(root: Path, target: str, environ: Mapping[str, str], without: st
     return env
 
 
-def std_args() -> list[str]:
-    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in STD_LEVELS.items()]
-    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(HOT_FLAGS)}" for crate in HOT_CRATES]
+def std_args(target: str = "", without: str | None = None) -> list[str]:
+    """Keep MIR inlining in the hot crates even when they share generic functions."""
+    steps = {step.name for step in steps_for(target) if step.name != without}
+    flags = MIR_FLAGS if "share-generics" in steps else HOT_FLAGS
+    opt = dict.fromkeys(STD_LEVELS, "z") if "small-std" in steps else STD_LEVELS
+    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in opt.items()]
+    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}" for crate in HOT_CRATES]
     return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
 
 
-def cargo_command(target: str | None, features: str = "default", link_map: Path | None = None) -> list[str]:
+def cargo_command(
+    target: str | None, features: str = "default", link_map: Path | None = None, without: str | None = None
+) -> list[str]:
     """The dist build of the weavon program; without `target`, for the host into target/dist.
 
     `cargo rustc` gives the linker map flag to the link of the weavon program
@@ -221,8 +292,11 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     """
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
-    build = ["--locked", *std_args(), "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
     triple = target or host_triple() or ""
+    build = [
+        "--locked", *std_args(triple, without), *lto_args(triple, without), "--profile", "dist", *selected,
+        "-p", "weavon-cli", "--bin", "weavon", *chosen,
+    ]
     command = ["cargo", "build", *build]
     if link_map is not None:
         flag = f"-Wl,-map,{link_map}" if "-apple-" in triple else f"-Wl,-Map={link_map}"
@@ -242,12 +316,54 @@ def load_alignments(program: bytes) -> list[int]:
     return [struct.unpack_from("<Q", header, 48)[0] for header in headers if struct.unpack_from("<I", header)[0] == 1]
 
 
+def windows_imports(program: bytes) -> tuple[list[str], list[str]]:
+    """The DLLs that a PE32+ program loads at its start, and the DLLs that it loads at their first call."""
+    pe = struct.unpack_from("<I", program, 0x3C)[0]
+    if program[pe:pe + 4] != b"PE\0\0" or program[pe + 24:pe + 26] != b"\x0b\x02":
+        raise ValueError("not a 64-bit Windows program")
+    count, options = struct.unpack_from("<H12xH", program, pe + 6)
+    sections = [struct.unpack_from("<4I", program, pe + 24 + options + 40 * i + 8) for i in range(count)]
+
+    def offset(rva: int) -> int:
+        for _, start, size, raw in sections:
+            if start <= rva < start + size:
+                return rva - start + raw
+        raise ValueError(f"no section holds the address {rva:#x}")
+
+    def names(directory: int, entry: int, name_at: int) -> list[str]:
+        table = struct.unpack_from("<I", program, pe + 24 + 112 + 8 * directory)[0]
+        found = []
+        while table and (name := struct.unpack_from("<I", program, offset(table) + name_at)[0]):
+            start = offset(name)
+            found.append(program[start:program.index(b"\0", start)].decode("ascii"))
+            table += entry
+        return found
+
+    return names(1, 20, 12), names(13, 32, 4)
+
+
+def import_faults(program: bytes) -> list[str]:
+    try:
+        at_start, delayed = windows_imports(program)
+    except (ValueError, struct.error) as error:
+        return [f"has no import tables that the check can read: {error}"]
+    faults = []
+    if runtime := [name for name in at_start + delayed if C_RUNTIME_DLL.match(name)]:
+        faults.append(f"imports the C runtime, which must be static: {', '.join(runtime)}")
+    if "ws2_32.dll" not in map(str.lower, delayed):
+        loaded = next((name for name in at_start if name.lower() == "ws2_32.dll"), None)
+        faults.append(f"loads {loaded} at each start" if loaded else "has no delayed import of ws2_32.dll")
+    return faults
+
+
 def build(target: str, features: str) -> int:
     env = command_env(ROOT, target, os.environ)
     code = subprocess.run(cargo_command(target, features), cwd=ROOT, env=env).returncode
+    program = paths.cargo_target_dir(root=ROOT) / target / "dist" / "weavon"
+    if code == 0 and target == host_triple() == "aarch64-apple-darwin":
+        return subprocess.run([str(program), "selftest"]).returncode
     if code != 0 or not target.startswith("aarch64-unknown-linux-"):
         return code
-    program = paths.cargo_target_dir(root=ROOT) / target / "dist" / "weavon"
     alignments = load_alignments(program.read_bytes())
     if min(alignments, default=0) < ARM64_LINUX_PAGE:
         print(f"error: the LOAD segments of {program} align to {alignments}, not to {ARM64_LINUX_PAGE}", file=sys.stderr)
@@ -261,7 +377,12 @@ def main() -> int:
     command = commands.add_parser("build", help="Build and sign the program into TARGET/dist of the build folder")
     command.add_argument("--target", required=True, help="Target triple of the build")
     command.add_argument("--features", choices=("default", "next"), default="default", help="Feature set of the build")
+    flags = commands.add_parser("library-rustflags", help="Print RUSTFLAGS for the C and WebAssembly libraries")
+    flags.add_argument("--target", required=True)
     args = parser.parse_args()
+    if args.command == "library-rustflags":
+        print(library_rustflags(args.target, os.environ))
+        return 0
     try:
         return build(args.target, args.features)
     except OSError as error:

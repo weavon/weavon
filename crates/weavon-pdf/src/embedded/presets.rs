@@ -1,8 +1,8 @@
 //! Page presets, archival standards and the LaTeX fallback mode.
 
-use super::hyphen::Hyphens;
-use super::layout::Align;
 use super::{EmbeddedPdfOptions, PageSize};
+use weavon_typeset::hyphen::Hyphens;
+use weavon_typeset::layout::Align;
 
 /// A named set of page and type settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,5 +209,22 @@ mod tests {
         assert!(!PdfPreset::Slides.microtype());
         assert_eq!(PdfPreset::Resume.text_align(), Align::Start);
         assert_eq!(PdfPreset::Resume.hyphens(), Hyphens::Manual);
+    }
+
+    #[test]
+    fn default_settings_over_a_preset_are_the_settings_of_the_preset() {
+        for preset in [
+            PdfPreset::Article,
+            PdfPreset::Report,
+            PdfPreset::Book,
+            PdfPreset::Letter,
+            PdfPreset::Resume,
+            PdfPreset::Slides,
+        ] {
+            let mut own = EmbeddedPdfOptions::default();
+            assert_eq!(own.over_preset(preset), preset.options());
+            own.font_size_pt = 13.0;
+            assert_eq!(own.over_preset(preset).font_size_pt, 13.0);
+        }
     }
 }

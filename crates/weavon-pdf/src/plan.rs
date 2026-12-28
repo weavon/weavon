@@ -173,8 +173,7 @@ pub fn resolve_pdf_plan(writer: Option<&str>, program: Option<&str>) -> Result<P
             (Some(program), Some(engine)) => (program, engine),
             (Some(program), None) => {
                 return Err(Error::App(
-                    weavon_ast::join_text!("pdf-engine ", program_stem(program), " not known")
-                        .into(),
+                    say!("pdf-engine {} not known", program_stem(program)).into(),
                 ));
             }
             (None, _) => family.default_program(),
@@ -191,21 +190,18 @@ pub fn resolve_pdf_plan(writer: Option<&str>, program: Option<&str>) -> Result<P
     let (program, engine) = match (program, explicit_engine) {
         (Some(program), Some(engine)) if family == Some(engine.family()) => (program, engine),
         (Some(program), _) => {
-            return Err(Error::App(weavon_core::shared::text_owned(
-                weavon_ast::join_text!(
-                    "pdf-engine ",
-                    program,
-                    " is not compatible with output format ",
-                    base
-                ),
-            )));
+            return Err(Error::App(weavon_core::shared::text_owned(say!(
+                "pdf-engine {} is not compatible with output format {}",
+                program,
+                base
+            ))));
         }
         (None, _) if base == FormatId::Pdf => {
             return Err(Error::App(weavon_core::shared::text_from("pdf writer")));
         }
         (None, _) => family.map(Family::default_program).ok_or_else(|| {
-            Error::App(weavon_core::shared::text_owned(weavon_ast::join_text!(
-                "cannot produce pdf output from ",
+            Error::App(weavon_core::shared::text_owned(say!(
+                "cannot produce pdf output from {}",
                 base
             )))
         })?,

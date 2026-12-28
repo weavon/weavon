@@ -10,7 +10,9 @@ use weavon::Host as _;
 
 use super::{MAX_SESSIONS, McpServer, ProtocolVersion, Response, SESSION_IDLE, too_large};
 use crate::http::{Deadline, ReadError, Request, RequestReader};
+use crate::metrics;
 use crate::rpc::{self, FrameReader, Framing};
+use crate::server::finish_response;
 use crate::sse::{self, ServeHandle};
 
 /// Serves MCP over a byte stream until its end. The framing comes from the
@@ -80,11 +82,11 @@ fn header_version(request: &Request) -> Result<Option<ProtocolVersion>, Refusal>
         return Ok(None);
     };
     if values.next().is_some() {
-        return Err((400, "more than one MCP-Protocol-Version header"));
+        return Err((400, cold!("more than one MCP-Protocol-Version header")));
     }
     ProtocolVersion::parse(value)
         .map(Some)
-        .ok_or((400, "unsupported MCP-Protocol-Version"))
+        .ok_or((400, cold!("unsupported MCP-Protocol-Version")))
 }
 
 struct Session {
@@ -134,7 +136,7 @@ impl HttpState {
         if header.is_some_and(|version| version != session.version) {
             return Err((
                 400,
-                "MCP-Protocol-Version does not match the negotiated session version",
+                cold!("MCP-Protocol-Version does not match the negotiated session version"),
             ));
         }
         session.last_request = Instant::now();
@@ -149,11 +151,10 @@ impl HttpState {
             return None;
         }
         let id = loop {
-            let id: String = weavon::NativeHost
-                .random_bytes(16)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            let mut id = String::with_capacity(32);
+            for b in weavon::NativeHost.random_bytes(16) {
+                weavon_data::push_hex(&mut id, u64::from(b), 2, false);
+            }
             if !sessions.iter().any(|session| session.id == id) {
                 break id;
             }
@@ -165,6 +166,17 @@ impl HttpState {
         });
         Some(id)
     }
+}
+
+fn has_unsupported_transfer_encoding(request: &Request) -> bool {
+    if request.header("content-length").is_some() {
+        return false;
+    }
+    let mut transfer = request.headers("transfer-encoding");
+    let Some(coding) = transfer.next() else {
+        return false;
+    };
+    transfer.next().is_none() && !coding.eq_ignore_ascii_case("chunked")
 }
 
 fn serve_http(state: &HttpState, stream: &TcpStream) {
@@ -182,11 +194,24 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
             return;
         }
     };
-    if request.target.split('?').next() != Some("/mcp") {
+    let is_health = metrics::is_health(&request);
+    if !is_health && request.target.split('?').next() != Some("/mcp") {
         return reply(404, &[], b"");
     }
     if !sse::local_request(request.header("host"), request.headers("origin")) {
         return reply(403, &[], b"forbidden origin");
+    }
+    // A monitor has no bearer token, and the answer names no session.
+    if is_health {
+        let response = metrics::health(&request, || true);
+        let is_head = request.method == "HEAD";
+        let limit = Deadline::new(Duration::from_secs(5));
+        let drain = response.status == 405
+            || request.header("transfer-encoding").is_some()
+            || request
+                .headers("content-length")
+                .any(|length| length != "0");
+        return finish_response(stream, response, is_head, limit, drain);
     }
     if let Some(token) = &state.server.config.token
         && !sse::bearer_matches(request.header("authorization"), token)
@@ -208,7 +233,15 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
                     let message = too_large("message", limit, config.max_input);
                     return reply(413, &[], message.as_bytes());
                 }
-                Err(_) => return reply(413, &[], b""),
+                Err(ReadError::BadRequest) if has_unsupported_transfer_encoding(&request) => {
+                    return reply(501, &[], b"");
+                }
+                Err(error) => {
+                    if let Some(status) = error.status(true) {
+                        reply(status, &[], b"");
+                    }
+                    return;
+                }
             };
             // An `initialize` request is one message, never a batch.
             let parsed = rpc::parse(&body);
@@ -361,6 +394,59 @@ mod tests {
             );
         }
         assert_eq!(exchange(&state, String::new()), "");
+    }
+
+    #[test]
+    fn body_read_errors_return_rfc_status_codes() {
+        let state = state();
+        for (request, expected) in [
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: abc\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 400 Bad Request\r\n",
+            ),
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: gzip\r\nConnection: close\r\n\r\n0\r\n\r\n",
+                "HTTP/1.1 501 Not Implemented\r\n",
+            ),
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 400 Bad Request\r\n",
+            ),
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nExpect: foo\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 417 Expectation Failed\r\n",
+            ),
+        ] {
+            let response = exchange(&state, request.to_owned());
+            assert!(
+                response.starts_with(expected),
+                "{request:?}: got {response:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cross_port_loopback_origin_returns_403() {
+        let state = state();
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+        let cross_port = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:45678\r\nOrigin: http://127.0.0.1:9999\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let denied = exchange(&state, cross_port);
+        assert!(
+            denied.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+            "cross-port origin was not rejected: {denied:?}"
+        );
+        let same_origin = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:45678\r\nOrigin: http://127.0.0.1:45678\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let allowed = exchange(&state, same_origin);
+        assert!(
+            allowed.starts_with("HTTP/1.1 200 OK\r\n"),
+            "same-origin request was rejected: {allowed:?}"
+        );
     }
 
     fn initialize(state: &HttpState, version: &str) -> String {

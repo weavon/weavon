@@ -15,11 +15,13 @@ pub(crate) mod ui;
 const JSON: &str = "application/json;charset=utf-8";
 const PLAIN: &str = "text/plain;charset=utf-8";
 const RAW: &str = "application/octet-stream";
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` sends this value, with a hyphen after
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` sends this value, with a hyphen after
 /// `charset`, for a CORS error.
 const CORS_ERROR: &str = "text/html; charset-utf-8";
 const CORS_METHODS: &str = "GET, HEAD, POST";
-const CORS_HEADERS: &str = "Content-Type, Accept, Accept-Language, Content-Language";
+fn cors_headers() -> &'static str {
+    cold!("Content-Type, Accept, Accept-Language, Content-Language")
+}
 const MAX_BATCH: usize = 256;
 
 /// The settings of one request: the byte limits, the deadline, the cancel
@@ -151,14 +153,16 @@ fn cap_response(response: Response, limit: usize) -> Response {
     }
 }
 
+#[inline(never)]
 fn preflight(request: &Request, method: &str, cors: Cors<'_>) -> Response {
     if !weavon_ast::is_name!(method, "GET" | "HEAD" | "POST") {
         return Response::with_body(
             400,
             CORS_ERROR,
-            format!(
-                "Method requested in Access-Control-Request-Method of CORS request is not supported; requested: {}; supported are {CORS_METHODS}.",
-                escape_html(method, Quotes::Both),
+            say!(
+                "Method requested in Access-Control-Request-Method of CORS request is not supported; requested: {}; supported are {}.",
+                &escape_html(method, Quotes::Both),
+                CORS_METHODS,
             ),
         );
     }
@@ -167,7 +171,7 @@ fn preflight(request: &Request, method: &str, cors: Cors<'_>) -> Response {
         .flat_map(|value| value.split(',').map(str::trim))
         .filter(|header| !header.is_empty())
         .filter(|header| {
-            !CORS_HEADERS
+            !cors_headers()
                 .split(", ")
                 .any(|allowed| allowed.eq_ignore_ascii_case(header))
         })
@@ -176,9 +180,10 @@ fn preflight(request: &Request, method: &str, cors: Cors<'_>) -> Response {
         return Response::with_body(
             400,
             CORS_ERROR,
-            format!(
-                "HTTP header requested in Access-Control-Request-Headers of CORS request is not supported; requested: {}; supported are {CORS_HEADERS}.",
-                escape_html(&requested.join(", "), Quotes::Both),
+            say!(
+                "HTTP header requested in Access-Control-Request-Headers of CORS request is not supported; requested: {}; supported are {}.",
+                &escape_html(&requested.join(", "), Quotes::Both),
+                cors_headers(),
             ),
         );
     }
@@ -189,7 +194,7 @@ fn preflight(request: &Request, method: &str, cors: Cors<'_>) -> Response {
         .push(("Access-Control-Allow-Methods".into(), CORS_METHODS.into()));
     response
         .headers
-        .push(("Access-Control-Allow-Headers".into(), CORS_HEADERS.into()));
+        .push(("Access-Control-Allow-Headers".into(), cors_headers().into()));
     response
 }
 
@@ -305,6 +310,7 @@ fn negotiate(request: &Request, offers: &[Media]) -> Option<Media> {
         .find(|&offer| acceptable(&fields, offer))
 }
 
+#[inline(never)]
 fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     let limit = scope.limits.max_response_bytes;
     let has_json = request
@@ -355,7 +361,7 @@ fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     }
     let params = match Params::parse(value, "$") {
         Ok(params) => params,
-        Err(error) => return error_response(400, error),
+        Err(error) => return error_response(400, latin1(&error)),
     };
     let output = convert::convert(
         params,
@@ -374,16 +380,11 @@ fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     }
 }
 
-const BATCH_LIMIT_ERROR: &str = "The batch has more than 256 requests.";
-const TOO_MANY_VALUES_ERROR: &str = "The JSON request has too many values.";
-
-// Preserve the option diagnostics from Params while limiting the size of
-// the intermediate JSON tree. A long text field uses only one work unit.
 const MAX_JSON_VALUES: usize = 256 << 10;
 
 fn map_json_error(error: JsonError) -> String {
     if error.is_too_many_values() {
-        TOO_MANY_VALUES_ERROR.to_owned()
+        cold!("The JSON request has too many values.").to_owned()
     } else {
         error.to_string()
     }
@@ -417,7 +418,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
         return Ok(Vec::new());
     }
     if pos >= raw.len() {
-        return Err("Unexpected end-of-input, expecting JSON value or ]".to_owned());
+        return Err(cold!("Unexpected end-of-input, expecting JSON value or ]").to_owned());
     }
     let mut item_ranges = Vec::new();
     let mut remaining = MAX_JSON_VALUES;
@@ -426,7 +427,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
         let (tape, consumed) = JsonTape::parse_prefix_with_max_values(raw.at(pos..), remaining)
             .map_err(map_json_error)?;
         if item_ranges.len() >= MAX_BATCH {
-            return Err(BATCH_LIMIT_ERROR.to_owned());
+            return Err(cold!("The batch has more than 256 requests.").to_owned());
         }
         remaining = remaining.saturating_sub(tape.value_count());
         drop(tape);
@@ -443,7 +444,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
                 }
                 return Ok(item_ranges);
             }
-            None => return Err("Unexpected end-of-input, expecting , or ]".to_owned()),
+            None => return Err(cold!("Unexpected end-of-input, expecting , or ]").to_owned()),
             Some(_) => {
                 return Err(JsonTape::parse_with_max_values(bytes, MAX_JSON_VALUES)
                     .err()
@@ -453,6 +454,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
     }
 }
 
+#[inline(never)]
 fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) -> Response {
     let Scope {
         limits, deadline, ..
@@ -465,7 +467,7 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
             Err(error) => return error_response(400, map_json_error(error)),
         };
         if let Err(error) = Params::parse(tape.root(), &weavon_ast::join_text!("$[", index, "]")) {
-            return error_response(400, error);
+            return error_response(400, latin1(&error));
         }
     }
     let mut bytes = BoundedBytes::new(limits.max_response_bytes);
@@ -508,6 +510,7 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
     }
 }
 
+#[inline(never)]
 fn babelmark(query: &str, scope: &Scope) -> Response {
     let limit = scope.limits.max_response_bytes;
     let mut text_val: Option<Option<String>> = None;
@@ -675,6 +678,12 @@ fn result_json(output: weavon_core::Result<Conversion>, limit: usize) -> Respons
     )
 }
 
+/// The bytes of the error text of a field. Pandoc writes the low byte of each
+/// character.
+fn latin1(text: &str) -> Vec<u8> {
+    text.chars().map(|c| c as u8).collect()
+}
+
 fn error_response(status: u16, body: impl Into<Vec<u8>>) -> Response {
     Response {
         status,
@@ -744,7 +753,9 @@ impl Write for BoundedBytes {
 #[test]
 fn json_value_budget_applies_to_nested_fields() {
     let result = request_json(br#"{"fields":[1,2,3]}"#, 4);
-    assert!(matches!(result, Err(error) if error.starts_with(TOO_MANY_VALUES_ERROR)));
+    assert!(
+        matches!(result, Err(error) if error.starts_with("The JSON request has too many values."))
+    );
 }
 
 #[cfg(test)]

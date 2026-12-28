@@ -28,6 +28,28 @@ impl SortKeyValue {
     }
 }
 
+/// The words of a sort key as code points, before the collation.
+pub(crate) struct SortWords {
+    pub direction: SortDirection,
+    pub words: Option<Vec<Vec<u32>>>,
+}
+
+/// The sort keys of all items. The part of the collation table comes from all
+/// words together, so that one table gives all keys.
+pub(crate) fn collate(collator: &Collator, items: Vec<Vec<SortWords>>) -> Vec<Vec<SortKeyValue>> {
+    let words = items.iter().flatten().filter_map(|key| key.words.as_ref());
+    let parts = words.flatten().map(|word| collator.part(word));
+    let part = parts.max().unwrap_or(0);
+    let value = |SortWords { direction, words }| SortKeyValue {
+        direction,
+        words: words.map(|words| words.into_iter().map(|w| collator.key(part, w)).collect()),
+    };
+    items
+        .into_iter()
+        .map(|keys| keys.into_iter().map(value).collect())
+        .collect()
+}
+
 /// `normalizeSortKey`: the case-folded words, split at spaces, apostrophes,
 /// commas, ayn and hamza.
 pub fn normalize_sort_key(text: &str) -> Vec<String> {
@@ -114,6 +136,39 @@ mod tests {
         );
         assert_eq!(normalize_sort_key("STRASSE"), ["strasse"]);
         assert_eq!(normalize_sort_key("Straße"), ["strasse"]);
+    }
+
+    #[test]
+    fn keys_of_many_items_are_the_keys_of_each_item() {
+        let collator = Collator::root();
+        let items = [
+            Some(vec!["miller", "2020"]),
+            Some(vec!["толстой"]),
+            None,
+            Some(vec!["鲁", "，", "ꀀ"]),
+            Some(vec![]),
+        ];
+        let words = items.iter().map(|words| {
+            let code_points = |word: &&str| collator.code_points(word);
+            vec![SortWords {
+                direction: SortDirection::Descending,
+                words: words.as_ref().map(|w| w.iter().map(code_points).collect()),
+            }]
+        });
+        let expected: Vec<_> = items
+            .iter()
+            .map(|words| {
+                let words = words
+                    .as_ref()
+                    .map(|w| w.iter().map(|&w| w.to_owned()).collect());
+                vec![SortKeyValue::new(
+                    &collator,
+                    SortDirection::Descending,
+                    words,
+                )]
+            })
+            .collect();
+        assert_eq!(collate(&collator, words.collect()), expected);
     }
 
     #[test]

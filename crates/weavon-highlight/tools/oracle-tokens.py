@@ -43,7 +43,8 @@ TOKEN = re.compile(r'<span class="(\w+)">([^<]*)</span>|([^<]+)')
 def cases(path):
     source = Source(__file__, path)
     start = source.index("const CASES")
-    body = source.text[source.index("= &[", start) + 2:source.index("\n];", start) + 2]
+    end = source.search(r"^\)?\];$", re.M, start).end() - 1
+    body = source.text[source.index("= &[", start) + 2:end]
     return value(body)
 
 

@@ -78,10 +78,11 @@ fn core(doc: &Pandoc, stamp: i64) -> String {
     for (key, tag, optional, separator) in [
         ("title", "dc:title", false, " "),
         ("author", "dc:creator", false, "; "),
-        ("description", "dc:description", true, " "),
-        ("lang", "dc:language", true, " "),
-        ("subject", "dc:subject", true, " "),
         ("keywords", "cp:keywords", false, ", "),
+        ("subject", "dc:subject", true, " "),
+        ("description", "dc:description", true, " "),
+        ("category", "cp:category", true, " "),
+        ("lang", "dc:language", true, " "),
     ] {
         if optional && doc.meta.get(key).is_none() {
             continue;
@@ -120,7 +121,7 @@ fn custom(doc: &Pandoc) -> String {
         .filter(|name| {
             !weavon_ast::is_name!(
                 name.as_str(),
-                "title" | "author" | "description" | "lang" | "subject" | "keywords"
+                "title" | "author" | "category" | "description" | "lang" | "subject" | "keywords"
             )
         })
         .collect();

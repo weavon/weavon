@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
 use weavon_ast::align::Budget;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -93,9 +94,9 @@ pub(super) fn similar(
         .filter_map(|(at, word)| Some((index.places(word.form?, range), at)))
         .filter(|(places, _)| !places.is_empty())
         .collect();
-    seeds.sort_by_key(|(places, at)| (places.len(), *at));
+    seeds.sort_cold_by_key(|(places, at)| (places.len(), *at));
     let width = (quote.len() / 4).max(8);
-    let mut votes: HashMap<usize, u64> = HashMap::new();
+    let mut votes: HashMap<u64, u32> = HashMap::new();
     let mut used = 0;
     for (places, at) in seeds {
         if used > 0 && (places.len() > COMMON || used + places.len() > MAX_SEEDS) {
@@ -105,19 +106,20 @@ pub(super) fn similar(
         if !budget.spend(places.len()) {
             break;
         }
-        let weight = 1 + 1_000 / places.len() as u64;
+        let weight = 1 + 1_000 / places.len() as u32;
         for &place in places.iter().take(MAX_SEEDS) {
-            let diagonal = (place as usize + quote.len() - at) / width;
+            let diagonal = ((place as usize + quote.len() - at) / width) as u64;
             *votes.entry(diagonal).or_default() += weight;
             *votes.entry(diagonal + 1).or_default() += weight;
         }
     }
-    let mut windows: Vec<(usize, u64)> = votes.into_iter().collect();
-    windows.sort_unstable_by_key(|&(diagonal, votes)| (Reverse(votes), diagonal));
+    let mut windows: Vec<(u64, u32)> = votes.into_iter().collect();
+    windows.sort_cold_by_key(|&(diagonal, votes)| (Reverse(votes), diagonal));
     windows.truncate(most);
     let slack = quote.len() / 3 + 8;
     let mut out: Vec<Match> = Vec::new();
     for (diagonal, _) in windows {
+        let diagonal = diagonal as usize;
         let start = (diagonal * width).saturating_sub(quote.len() + width + slack);
         let end = (diagonal + 1) * width + slack;
         let window = start.max(range.start)..end.min(range.end);
@@ -129,7 +131,7 @@ pub(super) fn similar(
             }
         }
     }
-    out.sort_by_key(|found| (found.cost, found.tokens.start));
+    out.sort_cold_by_key(|found| (found.cost, found.tokens.start));
     out
 }
 

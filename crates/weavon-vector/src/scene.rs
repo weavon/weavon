@@ -5,8 +5,16 @@
 
 use std::sync::Arc;
 
+mod group;
 mod pattern;
 
+pub(crate) use group::{
+    Bounds, Extent, FilterAreas, blur_reach, clipped, grown, intersect, items_bounds, moved,
+    rect_bounds, stroked_rect, union,
+};
+pub use group::{
+    CompositeOperator, Filter, FilterEffect, FilterInput, FilterPrimitive, Group, Mask, MaskKind,
+};
 pub use pattern::Pattern;
 pub(crate) use pattern::fit_view_box;
 
@@ -66,6 +74,16 @@ impl Transform {
             a1 * e2 + c1 * f2 + e1,
             b1 * e2 + d1 * f2 + f1,
         ])
+    }
+
+    pub(crate) fn map_direction(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d, ..] = self.0;
+        [a * x + c * y, b * x + d * y]
+    }
+
+    pub(crate) fn ellipse_half_extents(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d, ..] = self.0;
+        [(a * x).hypot(c * y), (b * x).hypot(d * y)]
     }
 
     /// Returns a translation matrix by `(tx, ty)`.
@@ -901,6 +919,8 @@ pub enum Item {
         /// Opacity multiplier in `[0.0, 1.0]`.
         opacity: f64,
     },
+    /// Items that share a clip, a mask, a filter or an opacity.
+    Group(Group),
 }
 
 /// A complete 2D vector graphic scene ready for PDF emission or rasterization.

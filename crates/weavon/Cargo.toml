@@ -1,6 +1,6 @@
 [package]
 name = "weavon"
-description = "Fast Rust document converter compatible with Pandoc 3.14 across Markdown, HTML, LaTeX, DOCX, EPUB, Typst, and embedded PDF"
+description = "Fast Rust document converter compatible with Pandoc 3.15 across Markdown, HTML, LaTeX, DOCX, EPUB, Typst, and embedded PDF"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ flate2 = { workspace = true }
 weavon-archive = { workspace = true, optional = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-cos = { workspace = true }
 weavon-data = { workspace = true }
 weavon-layout = { workspace = true }
 weavon-latex = { workspace = true, optional = true }
@@ -57,6 +58,7 @@ weavon-buildutil.workspace = true
 
 [dev-dependencies]
 serde_json = { workspace = true }
+weavon-templates = { workspace = true }
 
 [features]
 default = ["all-formats"]

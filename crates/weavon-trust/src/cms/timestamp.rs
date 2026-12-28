@@ -16,16 +16,16 @@ pub(crate) struct TimeStamp {
 impl TimeStamp {
     pub(crate) fn from_der(der: &[u8]) -> Result<Self, DerError> {
         let mut info = Reader::enter_only(der, SEQUENCE)?;
-        if info.expect(INTEGER)?.value != [1] {
+        if info.value(INTEGER)? != [1] {
             return Err(DerError("a TSTInfo has an unknown version"));
         }
-        info.expect(OID)?;
+        info.value(OID)?;
         let mut imprint = info.enter(SEQUENCE)?;
         let hash = hash_algorithm(imprint.enter(SEQUENCE)?)?;
-        let digest = imprint.expect(OCTET_STRING)?.value.to_vec();
+        let digest = imprint.value(OCTET_STRING)?.to_vec();
         imprint.finish()?;
-        info.expect(INTEGER)?;
-        let time = read_stamp_time(info.expect(GENERALIZED_TIME)?.value)?;
+        info.value(INTEGER)?;
+        let time = read_stamp_time(info.value(GENERALIZED_TIME)?)?;
         // The accuracy, `ordering`, the nonce, the name of the authority and
         // the extensions.
         for tag in [SEQUENCE, BOOLEAN, INTEGER, context(0), context(1)] {

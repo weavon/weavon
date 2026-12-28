@@ -1,4 +1,4 @@
-//! Checks block tags inside MediaWiki table cells against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Checks block tags inside MediaWiki table cells against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::panic,
@@ -6,7 +6,8 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use weavon_ast::json;
+use weavon_ast::{Block, json};
+use weavon_core::shared::stringify_blocks;
 use weavon_core::{Context, Reader, ReaderOptions, Sources};
 
 const PANDOC_CELLS: &[(&str, &str)] = &[
@@ -84,4 +85,25 @@ fn block_tags_in_cells_read_like_pandoc() {
         .map(|(input, _)| *input)
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn an_attribute_without_a_second_pipe_is_cell_text() {
+    let Some(Reader::Text(reader)) = weavon_wiki::reader("mediawiki") else {
+        panic!("missing wiki reader");
+    };
+    for text in ["a=b \"x", "a=b 'x", "a=b more", "a=b"] {
+        let doc = reader
+            .read(
+                &Sources::from_text(format!("{{|\n| {text}\n|}}\n")),
+                &ReaderOptions::default(),
+                &mut Context::pure(),
+            )
+            .unwrap();
+        let [Block::Table(table)] = doc.blocks.as_slice() else {
+            panic!("expected a table");
+        };
+        let content = &table.bodies[0].body[0].cells[0].content;
+        assert_eq!(stringify_blocks(content).as_str(), text);
+    }
 }

@@ -28,9 +28,10 @@ mod schema;
 mod sql;
 mod yaml;
 
-use weavon_ast::json::JsonTape;
-use weavon_core::decode_text;
-use weavon_plugin_sdk::{Failure, Input, Output};
+use weavon_plugin_kit::json;
+use weavon_plugin_kit::text::{decode_text, find, split};
+use weavon_plugin_kit::work::Kept;
+use weavon_plugin_sdk::{Failure, Input, Output, has_room};
 
 use detect::Language;
 
@@ -60,8 +61,8 @@ weavon_plugin_sdk::export_plugin!(run);
 /// write.
 pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = weavon_plugin_kit::read_all(input, MAX_INPUT_BYTES)?;
-    let text = decode_text(bytes).map_err(|_| Failure::Malformed)?.text;
-    let text = with_unix_line_ends(text);
+    let text = decode_text(bytes, Failure::Malformed)?.text;
+    let text = with_unix_line_ends(text)?;
     match detect::language(&text)? {
         Language::Json => write_values(&text, output),
         Language::Yaml => write_values(&yaml::to_json(&text)?, output),
@@ -71,30 +72,36 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     }
 }
 
-fn with_unix_line_ends(text: String) -> String {
-    if text.contains('\r') {
-        text.replace("\r\n", "\n").replace('\r', "\n")
-    } else {
-        text
+fn with_unix_line_ends(text: String) -> Result<String, Failure> {
+    if find(&text, "\r").is_none() {
+        return Ok(text);
     }
+    let mut out = String::new();
+    if !has_room(out.try_reserve_exact(text.len())) {
+        return Err(Failure::Limit);
+    }
+    for (index, part) in split(&text, "\r").enumerate() {
+        if index > 0 && !part.starts_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(part);
+    }
+    Ok(out)
 }
 
+/// The rows of a table with `N` columns.
+type Rows<const N: usize> = Kept<Vec<[page::Cell; N]>>;
+
 fn write_values(json: &str, output: &mut Output) -> Result<(), Failure> {
-    let tape = JsonTape::parse_with_max_values(json.as_bytes(), MAX_VALUES).map_err(|error| {
-        if error.is_too_deep() || error.is_too_many_values() {
-            Failure::Limit
+    json::read(json.as_bytes(), MAX_VALUES, |root| {
+        if openapi::is_supported(root) {
+            openapi::write(root, output)
+        } else if asyncapi::is_supported(root) {
+            asyncapi::write(root, output)
         } else {
-            Failure::Malformed
+            Err(Failure::UnknownFormat)
         }
-    })?;
-    let root = tape.root();
-    if openapi::is_supported(root) {
-        openapi::write(root, output)
-    } else if asyncapi::is_supported(root) {
-        asyncapi::write(root, output)
-    } else {
-        Err(Failure::UnknownFormat)
-    }
+    })
 }
 
 #[cfg(test)]

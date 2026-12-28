@@ -1,221 +1,180 @@
-use super::*;
+use std::ops::Range;
+
+use weavon_ast::Inline;
 use weavon_ast::slicing::CellExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_commonmark_cold::cold_helpers::add_inline_attrs;
+use weavon_core::shared::text_from;
 
-impl<'a, 'e> Parser<'a, 'e> {
-    /// Emits the nodes from `first` up to `until`, and applies attribute nodes
-    /// to the node before them. Returns the inlines and their nesting depth.
-    pub(super) fn emit_seq(
-        &mut self,
-        first: Option<usize>,
-        until: Option<usize>,
-        unlink: bool,
-    ) -> (Vec<Inline>, usize) {
-        let mut out = Inlines(Vec::with_capacity(self.count_up_to(first, until)));
-        let check_attrs = self.env.config.attributes;
-        let mut depth = 0;
-        let mut cursor = first;
-        while let Some(index) = cursor {
-            crate::steps::add(1);
-            if Some(index) == until {
-                break;
+use super::Parser;
+use super::tape::{Event, Gap, Piece};
+use crate::attrs::Pairs;
+use crate::builder::Inlines;
+
+impl Parser<'_, '_> {
+    pub(super) fn emit(&mut self, from: usize, until: usize, capacity: usize) -> Vec<Inline> {
+        let mut out = Inlines(Vec::with_capacity(capacity));
+        let mut at = from;
+        if self.positions.is_some() || !self.tape.attrs.is_empty() {
+            while at < until {
+                crate::steps::add(1);
+                at = self.emit_token(at, until, &mut out);
             }
-            cursor = self.nodes.get(index).and_then(|n| n.next);
-            depth = depth.max(self.node_depth(index));
-            if check_attrs
-                && cursor != until
-                && let Some(Node {
-                    kind: Kind::Attrs(pairs),
-                    ..
-                }) = cursor.and_then(|c| self.nodes.get(c))
-            {
-                let pairs = (**pairs).clone();
-                let bang = matches!(
-                    self.nodes.get(index).map(|n| &n.kind),
-                    Some(Kind::Bracket("!["))
-                );
-                if bang && self.positions.is_some() {
-                    let node = &mut self.nodes[index];
-                    node.kind = Kind::Removed;
-                    let start = node.source.start;
-                    let positions = self.positions.as_ref();
-                    for (offset, symbol) in [(start, "!"), (start + 1, "[")] {
-                        let pairs_pos = vec![(
-                            "data-pos".into(),
-                            positions.map_or_else(String::new, |p| p.render(offset..offset + 1)),
-                        )];
-                        let inline = add_inline_attrs(&pairs_pos, Inline::Str(symbol.into_text()));
-                        out.push(if offset == start {
-                            inline
-                        } else {
-                            add_inline_attrs(&pairs, inline)
-                        });
-                    }
-                } else if bang {
-                    if let Some(node) = self.nodes.get_mut(index) {
-                        node.kind = Kind::Removed;
-                    }
-                    out.text("!");
-                    out.push(add_inline_attrs(&pairs, Inline::Str("[".into())));
+            return out.into_vec();
+        }
+        let text = self.text;
+        let mut joins = true;
+        while at < until {
+            for event in self.tape.events.get(at..until).unwrap_or(&[]) {
+                let Event::Word { gap, start, end } = *event else {
+                    break;
+                };
+                crate::steps::add(1);
+                at += 1;
+                let word = text.get(start as usize..end as usize).unwrap_or("");
+                if joins {
+                    out.word(word);
                 } else {
-                    let mut one = Inlines::new();
-                    self.emit(index, &mut one);
-                    for inline in one.into_vec() {
-                        out.push(add_inline_attrs(&pairs, inline));
-                    }
+                    out.0.push(Inline::Str(weavon_ast::Text::new(word)));
                 }
-            } else {
-                self.emit(index, &mut out);
+                joins = gap == Gap::None;
+                if let Some(inline) = gap.inline() {
+                    out.0.push(inline);
+                }
             }
-            if unlink {
-                self.unlink(index);
+            if at < until {
+                crate::steps::add(1);
+                self.emit_event(self.tape.events.copy_at(at), &mut out);
+                at = self.tape.next(at);
+                joins = true;
             }
         }
-        (out.into_vec(), depth)
+        out.into_vec()
     }
 
-    /// Returns an O(nodes) capacity estimate for the inlines that `emit_seq`
-    /// makes from `first` up to `until` without rescanning every text byte.
-    fn count_up_to(&self, first: Option<usize>, until: Option<usize>) -> usize {
-        let mut count = 0;
-        let mut cursor = first;
-        while let Some(index) = cursor {
-            if Some(index) == until {
-                break;
+    fn emit_token(&mut self, at: usize, until: usize, out: &mut Inlines) -> usize {
+        let next = self.tape.next(at);
+        let pairs = match self.tape.events.get(next) {
+            Some(&Event::Attrs(index)) if next < until => {
+                Some(std::mem::take(self.tape.attrs.at_mut(index as usize)))
             }
-            let Some(node) = self.nodes.get(index) else {
-                break;
-            };
-            count += match &node.kind {
-                Kind::Slice(s, e) => (e - s) / 3 + 2,
-                Kind::OwnedText(text) | Kind::Token(text) => text.len() / 3 + 2,
-                // An image opener that stays text can be two inlines.
-                Kind::Bracket(_) => 2,
-                Kind::Many(inlines, _) => inlines.len(),
-                Kind::Inline(..) | Kind::Delim(_) => 1,
-                Kind::Attrs(_) | Kind::Removed => 0,
-            };
-            cursor = node.next;
-        }
-        count
-    }
-
-    /// Splits the last token of a text node into its own node, so that attributes apply to it only.
-    pub(super) fn split_last_token(&mut self) {
-        if self.positions.is_some() {
-            return;
-        }
-        let Some(tail) = self.tail else { return };
-        let split_kind = match self.nodes.get_mut(tail).map(|n| &mut n.kind) {
-            Some(Kind::Slice(s, e)) => {
-                let text = self.text.get(*s..*e).unwrap_or("");
-                let Some(last) = text.chars().next_back() else {
-                    return;
-                };
-                let split = if last == ' ' {
-                    text.trim_end_matches(' ').len()
-                } else if is_word_char(last) {
-                    text.trim_end_matches(is_word_char).len()
-                } else {
-                    text.len() - last.len_utf8()
-                };
-                if split == 0 {
-                    return;
-                }
-                let mid = *s + split;
-                let end = *e;
-                *e = mid;
-                Kind::Slice(mid, end)
-            }
-            Some(Kind::OwnedText(owned)) => {
-                let Some(last) = owned.chars().next_back() else {
-                    return;
-                };
-                let split = if last == ' ' {
-                    owned.trim_end_matches(' ').len()
-                } else if is_word_char(last) {
-                    owned.trim_end_matches(is_word_char).len()
-                } else {
-                    owned.len() - last.len_utf8()
-                };
-                if split == 0 {
-                    return;
-                }
-                let suffix = text_from(owned.get(split..).unwrap_or(""));
-                owned.truncate(split);
-                Kind::OwnedText(suffix)
-            }
-            _ => return,
+            _ => None,
         };
-        self.append(split_kind);
+        let mut event = self.tape.events.copy_at(at);
+        if pairs.is_none() && self.positions.is_none() {
+            self.emit_event(event, out);
+            return next;
+        }
+        if let Event::Bracket { image: true, start } = event {
+            // The `!` and the `[` are two tokens.
+            let bang = Event::Word {
+                gap: Gap::None,
+                start,
+                end: start + 1,
+            };
+            self.emit_with(bang, None, out);
+            event = Event::Bracket {
+                image: false,
+                start: start + 1,
+            };
+        }
+        self.emit_with(event, pairs.as_ref(), out);
+        next
     }
 
-    pub(super) fn emit(&mut self, index: usize, out: &mut Inlines) {
-        let Some(node) = self.nodes.get_mut(index) else {
-            return;
-        };
-        let mut kind = std::mem::replace(&mut node.kind, Kind::Removed);
-        if let (Some(sink), Kind::Inline(inline, _)) = (self.env.spans, &kind)
-            && !matches!(inline, Inline::Str(_) | Inline::Space | Inline::SoftBreak)
+    fn emit_with(&mut self, event: Event, pairs: Option<&Pairs>, out: &mut Inlines) {
+        let mut position = self
+            .positions
+            .as_ref()
+            .map(|p| p.render(self.source_of(event)));
+        if let Event::Made(index) = event
+            && let Piece::One(Inline::Link(b) | Inline::Image(b)) =
+                &mut self.tape.made.at_mut(index as usize).piece
+            && let Some(position) = position.take()
         {
-            sink.write_ref().push((
-                weavon_core::NodeKind::of_inline(inline),
-                node.source.clone(),
-            ));
+            b.0.attributes
+                .push(("data-pos".into(), text_from(&position)));
         }
-        let all_text = self.text;
-        if let Some(positions) = &self.positions {
-            let mut range = node.source.clone();
-            if matches!(kind, Kind::Inline(Inline::LineBreak | Inline::SoftBreak, _))
-                && self.text.as_bytes().get(range.end.saturating_sub(1)) == Some(&b'\n')
-            {
-                range.end -= 1;
+        let position = position.map(|p| vec![("data-pos".to_owned(), p)]);
+        let mut inlines = Inlines::new();
+        self.emit_event(event, &mut inlines);
+        for mut inline in inlines.into_vec() {
+            for pairs in [position.as_ref(), pairs].into_iter().flatten() {
+                inline = add_inline_attrs(pairs, inline);
             }
-            let position = ("data-pos".to_owned(), positions.render(range));
-            match &mut kind {
-                Kind::Bracket("![") => {
-                    let start = node.source.start;
-                    for (offset, symbol) in [(start, "!"), (start + 1, "[")] {
-                        let pairs = vec![("data-pos".into(), positions.render(offset..offset + 1))];
-                        out.push(add_inline_attrs(&pairs, Inline::Str(symbol.into_text())));
-                    }
-                }
-                Kind::Inline(Inline::Link(b) | Inline::Image(b), _) => {
-                    b.0.attributes
-                        .push(("data-pos".into(), text_from(&position.1)));
-                    Self::emit_kind(all_text, kind, out);
-                }
-                _ => {
-                    let mut inlines = Inlines::new();
-                    Self::emit_kind(all_text, kind, &mut inlines);
-                    let pairs = vec![position];
-                    for inline in inlines.0 {
-                        out.push(add_inline_attrs(&pairs, inline));
-                    }
-                }
-            }
-        } else {
-            Self::emit_kind(all_text, kind, out);
+            out.push(inline);
         }
     }
 
-    fn emit_kind(all_text: &str, kind: Kind, out: &mut Inlines) {
-        match kind {
-            Kind::Slice(s, e) => out.text(all_text.get(s..e).unwrap_or("")),
-            Kind::OwnedText(text) => out.text(&text),
-            Kind::Bracket(text) => out.text(text),
-            Kind::Token(text) => out.text(&text),
-            Kind::Inline(inline, _) => out.push(inline),
-            Kind::Many(inlines, _) => out.extend(inlines),
-            Kind::Attrs(_) => {}
-            // The delimiter characters are not white space, so the run is one word.
-            Kind::Delim(run) if run.count > 0 => {
-                out.push(Inline::Str(
-                    std::iter::repeat_n(run.spec.unmatched, run.count).collect(),
-                ));
+    fn source_of(&self, event: Event) -> Range<usize> {
+        match event {
+            Event::Word { start, end, .. } => start as usize..end as usize,
+            // The line ending is not a part of the position.
+            Event::Gap { gap, start, end } => {
+                start as usize..end as usize - usize::from(gap == Gap::SoftBreak)
             }
-            Kind::Delim(_) => {}
-            Kind::Removed => {}
+            Event::Bracket { start, .. } => start as usize..start as usize + 1,
+            Event::Delim(index) => {
+                let run = self.tape.delims.at(index as usize);
+                run.start..run.start + run.count
+            }
+            Event::Made(index) => {
+                let made = self.tape.made.at(index as usize);
+                let mut source = made.source.clone();
+                if matches!(made.piece, Piece::One(Inline::LineBreak))
+                    && self.byte(source.end.saturating_sub(1)) == b'\n'
+                {
+                    source.end -= 1;
+                }
+                source
+            }
+            Event::Char(_) | Event::Attrs(_) => 0..0,
+        }
+    }
+
+    fn emit_event(&mut self, event: Event, out: &mut Inlines) {
+        match event {
+            Event::Word { gap, start, end } => {
+                out.word(self.slice(start as usize, end as usize));
+                if let Some(inline) = gap.inline() {
+                    out.push(inline);
+                }
+            }
+            Event::Gap { gap, .. } => {
+                if let Some(inline) = gap.inline() {
+                    out.push(inline);
+                }
+            }
+            Event::Char(c) => out.word(c.encode_utf8(&mut [0; 4])),
+            Event::Bracket { image, .. } => out.word(if image { "![" } else { "[" }),
+            Event::Delim(index) => {
+                let run = self.tape.delims.at(index as usize);
+                if run.count > 0 {
+                    out.push(Inline::Str(
+                        std::iter::repeat_n(run.spec.unmatched, run.count).collect(),
+                    ));
+                }
+            }
+            Event::Made(index) => {
+                let made = self.tape.made.at_mut(index as usize);
+                match std::mem::replace(&mut made.piece, Piece::Taken) {
+                    Piece::One(inline) => {
+                        if let Some(sink) = self.env.spans
+                            && !matches!(inline, Inline::Str(_) | Inline::Space | Inline::SoftBreak)
+                        {
+                            sink.write_ref().push((
+                                weavon_core::NodeKind::of_inline(&inline),
+                                made.source.clone(),
+                            ));
+                        }
+                        out.push(inline);
+                    }
+                    Piece::Many(inlines) => out.extend(inlines),
+                    Piece::Text(text) => out.text(&text),
+                    Piece::Taken => {}
+                }
+            }
+            Event::Attrs(_) => {}
         }
     }
 }

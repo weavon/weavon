@@ -8,7 +8,7 @@
 use mlua::Value;
 
 use crate::construct::Call;
-use crate::peek::{Cx, Peek, PeekError, mismatch};
+use crate::peek::{Peek, PeekError};
 use crate::push;
 use crate::utils::is_space;
 
@@ -16,39 +16,63 @@ use crate::utils::is_space;
 pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let lua = cx.lua;
-    let text = |value: &str| -> Peek<Vec<Value>> { Ok(vec![push::text(lua, value)?]) };
-    let input = |parameter: &str| call.text(0, parameter);
+    let text = |value: &str| -> Peek<Vec<Value>> { push::one(push::text(lua, value)?) };
+    let input = |parameter: &str| {
+        let text = call.text(0, parameter)?;
+        crate::runtime::charge_host_work(lua, (text.len() as u64).max(1))?;
+        Ok::<_, PeekError>(text)
+    };
     weavon_ast::match_name! { name,
         "len" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
-            Ok(vec![Value::Integer(s.chars().count() as i64)])
+            push::one(Value::Integer(s.chars().count() as i64))
         },
         "lower" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
-            text(&s.chars().flat_map(char::to_lowercase).collect::<String>())
+            let out_len: usize = s
+                .chars()
+                .flat_map(char::to_lowercase)
+                .map(char::len_utf8)
+                .sum();
+            crate::tree::check_can_alloc_lua(lua, out_len.saturating_mul(2))?;
+            let mut out = String::with_capacity(out_len);
+            for c in s.chars() {
+                out.extend(c.to_lowercase());
+            }
+            text(&out)
         },
         "upper" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
-            text(&s.chars().flat_map(char::to_uppercase).collect::<String>())
+            let out_len: usize = s
+                .chars()
+                .flat_map(char::to_uppercase)
+                .map(char::len_utf8)
+                .sum();
+            crate::tree::check_can_alloc_lua(lua, out_len.saturating_mul(2))?;
+            let mut out = String::with_capacity(out_len);
+            for c in s.chars() {
+                out.extend(c.to_uppercase());
+            }
+            text(&out)
         },
         "reverse" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
-            text(&s.chars().rev().collect::<String>())
+            crate::tree::check_can_alloc_lua(lua, s.len().saturating_mul(2))?;
+            let mut out = String::with_capacity(s.len());
+            out.extend(s.chars().rev());
+            text(&out)
         },
         "sub" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             let start = call.integral(1, "i")?;
             let end = call.opt_integral(2, "j")?;
-            text(&substring(&s, start, end.unwrap_or(-1)))
+            let slice = substring(&s, start, end.unwrap_or(-1));
+            crate::tree::check_can_alloc_lua(lua, slice.len())?;
+            text(slice)
         },
         "subscript" | "superscript" => {
             let s = input("input")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
+            crate::tree::check_can_alloc_lua(lua, s.len().saturating_mul(3))?;
             let table = if name == "subscript" {
                 &SUBSCRIPTS
             } else {
@@ -57,13 +81,15 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let mapped: Option<String> = s.chars().map(|c| script(table, c)).collect();
             match mapped {
                 Some(mapped) => text(&mapped),
-                None => Ok(vec![Value::Nil]),
+                None => push::one(Value::Nil),
             }
         },
         "fromencoding" => {
-            let bytes = call.required(0, "s", |v| string_bytes(cx, v))?;
+            let bytes = call.required(0, "s", |v| cx.bytes(v))?;
+            let bytes = bytes.as_bytes();
             crate::runtime::charge_host_work(lua, (bytes.len() as u64).max(1))?;
             let encoding = call.opt_text(1, "encoding")?;
+            crate::tree::check_can_alloc_lua(lua, bytes.len().saturating_mul(3))?;
             let decoded = match encoding {
                 None => decode_lenient(&bytes),
                 Some(name) => Encoding::parse(&name)?.decode(&bytes)?,
@@ -72,13 +98,13 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
         },
         "toencoding" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             let encoding = call.opt_text(1, "enc")?;
+            crate::tree::check_can_alloc_lua(lua, s.len().saturating_mul(4))?;
             let bytes = match encoding {
                 None => s.into_string().into_bytes(),
                 Some(name) => Encoding::parse(&name)?.encode(&s)?,
             };
-            Ok(vec![Value::String(lua.create_string(bytes)?)])
+            push::one(push::bytes(lua, &bytes)?)
         },
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown function ",
@@ -87,22 +113,10 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     }
 }
 
-/// The bytes of a string or a number, as `lua_tolstring` gives them.
-fn string_bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
-    match value {
-        Value::String(text) => Ok(text.as_bytes().to_vec()),
-        Value::Integer(_) | Value::Number(_) => match cx.lua.coerce_string(value.clone())? {
-            Some(text) => Ok(text.as_bytes().to_vec()),
-            None => Err(mismatch("string", value)),
-        },
-        _ => Err(mismatch("string", value)),
-    }
-}
-
 /// A substring with the index rules of `string.sub` of Lua, on characters.
-fn substring(s: &str, start: i64, end: i64) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let length = chars.len() as i64;
+fn substring(s: &str, start: i64, end: i64) -> &str {
+    let total = s.chars().count();
+    let length = total as i64;
     let from_start = if start >= 0 {
         start.wrapping_sub(1)
     } else {
@@ -115,9 +129,17 @@ fn substring(s: &str, start: i64, end: i64) -> String {
     };
     let first = usize::try_from(from_start.max(0)).unwrap_or(usize::MAX);
     let dropped_end = usize::try_from(from_end.max(0)).unwrap_or(usize::MAX);
-    let rest = chars.get(first..).unwrap_or_default();
-    let keep = rest.len().saturating_sub(dropped_end);
-    rest.iter().take(keep).collect()
+    let last = total.saturating_sub(dropped_end);
+    if first >= last {
+        return "";
+    }
+    let start_byte = s.char_indices().nth(first).map_or(s.len(), |(idx, _)| idx);
+    let end_byte = if last >= total {
+        s.len()
+    } else {
+        s.char_indices().nth(last).map_or(s.len(), |(idx, _)| idx)
+    };
+    s.get(start_byte..end_byte).unwrap_or("")
 }
 
 const SUBSCRIPTS: [(char, char); 16] = [

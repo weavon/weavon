@@ -541,14 +541,136 @@ ar	volume	long	مجلد	مجلدات				linguistic
 ar	volume	short	مج.					linguistic
 ar	webpage	long	صفحة ويب					linguistic
 ar	working-paper	long	ورقة عمل					linguistic
+bal-PK	accessed	long	چارگ بوتگ					linguistic
+bal-PK	act	long	قانون					linguistic
+bal-PK	act	short	قانون					linguistic
+bal-PK	ad	long	 میلادی					linguistic
+bal-PK	advance-online-publication	long	آنلائن ءِ پیشی شنگ کاری					linguistic
+bal-PK	album	long	البم					linguistic
+bal-PK	and	long	ءُ					linguistic
 bal-PK	and	short	&					linguistic
 bal-PK	and	symbol	&					linguistic
+bal-PK	and others	long	ءُ دگہ					linguistic
+bal-PK	anonymous	long	بے نام					linguistic
+bal-PK	anonymous	short	بے نام					linguistic
+bal-PK	appendix	long	ضمیمہ					linguistic
+bal-PK	appendix	short	ضمیمہ					linguistic
+bal-PK	article	long	نبشتانک					linguistic
+bal-PK	article-journal	long	تاکبند ءِ نبشتانک					linguistic
+bal-PK	article-locator	long	دفعہ					linguistic
+bal-PK	article-locator	short	دفعہ					linguistic
+bal-PK	article-magazine	long	ماہتاک ءِ نبشتانک					linguistic
+bal-PK	article-newspaper	long	روتاک ءِ نبشتانک					linguistic
+bal-PK	at	long	مان					linguistic
+bal-PK	audio-recording	long	توار ءِ ریکارڈنگ					linguistic
 bal-PK	author	long						linguistic
+bal-PK	author	verb	نبشتہ کار					linguistic
+bal-PK	available at	long	ادا دست کپیت					linguistic
+bal-PK	bc	long	 پیش میلاد					linguistic
+bal-PK	bce	long	 پیش میلاد					linguistic
+bal-PK	bill	long	قانونی بل					linguistic
+bal-PK	book	long	کتاب					linguistic
+bal-PK	book	short	کتاب					linguistic
+bal-PK	broadcast	long	نشریات					linguistic
+bal-PK	by	long	چہ					linguistic
+bal-PK	canon	long	مذہبی قانون					linguistic
+bal-PK	ce	long	 میلادی					linguistic
+bal-PK	chair	long	سروک					linguistic
+bal-PK	chapter	long	باب					linguistic
+bal-PK	chapter	short	ب.					linguistic
+bal-PK	chapter-number	long	باب ءِ نمبر					linguistic
+bal-PK	circa	long	کساس					linguistic
+bal-PK	circa	short	کساس					linguistic
+bal-PK	citation-number	long	حوالہ ءِ نمبر					linguistic
+bal-PK	cited	long	حوالہ داتگیں					linguistic
+bal-PK	classic	long	کلاسیک					linguistic
 bal-PK	close-inner-quote	long	’					linguistic
 bal-PK	close-quote	long	”					linguistic
+bal-PK	collection	long	مجموعہ					linguistic
+bal-PK	collection-editor	long	سلسلہ ءِ شونکار					linguistic
+bal-PK	collection-number	long	سلسلہ ءِ نمبر					linguistic
 bal-PK	colon	long	:					linguistic
+bal-PK	column	long	کالم					linguistic
+bal-PK	column	short	کالم					linguistic
 bal-PK	comma	long	،					linguistic
+bal-PK	compiler	long	رد ءُ بند کنوک					linguistic
+bal-PK	compiler	short	رد ءُ بند					linguistic
+bal-PK	compiler	verb	رد ءُ بند					linguistic
+bal-PK	composer	long	زیمل جوڑ کنوک					linguistic
+bal-PK	composer	verb	زیمل					linguistic
+bal-PK	container-author	long	کتاب ءِ نبشتہ کار					linguistic
+bal-PK	contributor	long	کمک کار					linguistic
+bal-PK	curator	long	کیوریٹر					linguistic
+bal-PK	dataset	long	ڈیٹا سیٹ					linguistic
+bal-PK	director	long	ہدایت کار					linguistic
+bal-PK	director	short	ہدایت کار					linguistic
+bal-PK	director	verb	ہدایت کاری					linguistic
+bal-PK	director	verb-short	ہدایت کاری					linguistic
+bal-PK	document	long	دستاویز					linguistic
+bal-PK	edition	long	چاپ					linguistic
+bal-PK	edition	short	چاپ					linguistic
+bal-PK	editor	long	شونکار					linguistic
+bal-PK	editor	short	شونکار					linguistic
+bal-PK	editor	verb	شونکاری					linguistic
+bal-PK	editor	verb-short	شونکاری					linguistic
+bal-PK	editor-translator	long	شونکار ءُ رجانکار					linguistic
+bal-PK	editorial-director	long	مسترین شونکار					linguistic
+bal-PK	editortranslator	long	شونکار ءُ رجانکار					linguistic
+bal-PK	editortranslator	short	شونکار ءُ رجانکار					linguistic
+bal-PK	editortranslator	verb	شونکاری ءُ رجانک					linguistic
+bal-PK	editortranslator	verb-short	شونکاری ءُ رجانک					linguistic
+bal-PK	elocation	long	الیکٹرانک جاگہ					linguistic
+bal-PK	entry	long	اندراج					linguistic
+bal-PK	entry-dictionary	long	لبزبلد ءِ اندراج					linguistic
+bal-PK	entry-encyclopedia	long	انسائیکلوپیڈیا ءِ اندراج					linguistic
+bal-PK	equation	long	مساوات					linguistic
+bal-PK	equation	short	مساوات					linguistic
+bal-PK	et-al	long	ءُ دگہ					linguistic
+bal-PK	event	long	دیوان					linguistic
+bal-PK	executive-producer	long	ایگزیکٹو پروڈیوسر					linguistic
+bal-PK	figure	long	شکل					linguistic
+bal-PK	figure	short	شکل					linguistic
+bal-PK	film	long	فلم					linguistic
+bal-PK	first-reference-note-number	long	اولی حوالہ ءِ نوٹ ءِ نمبر					linguistic
+bal-PK	folio	long	تاک					linguistic
+bal-PK	folio	short	تاک					linguistic
+bal-PK	forthcoming	long	شنگ بوئگی					linguistic
+bal-PK	from	long	چہ					linguistic
+bal-PK	graphic	long	گرافک					linguistic
+bal-PK	guest	long	مہمان					linguistic
+bal-PK	hearing	long	سماعت					linguistic
+bal-PK	henceforth	long	چد ءُ رند					linguistic
+bal-PK	host	long	میزبان					linguistic
+bal-PK	ibid	long	ہمدا					linguistic
+bal-PK	illustrator	long	تصویرگر					linguistic
+bal-PK	illustrator	short	تصویرگر					linguistic
+bal-PK	illustrator	verb	تصویرگری					linguistic
+bal-PK	in	long	مان					linguistic
+bal-PK	in press	long	چاپ ءِ تہا					linguistic
+bal-PK	internet	long	انٹرنیٹ					linguistic
+bal-PK	interview	long	انٹرویو					linguistic
+bal-PK	interviewer	long	انٹرویو گروک					linguistic
+bal-PK	interviewer	verb	انٹرویو گروک					linguistic
+bal-PK	issue	long	شمارہ					linguistic
+bal-PK	issue	short	ش.					linguistic
+bal-PK	legal_case	long	عدالتی کیس					linguistic
+bal-PK	legislation	long	قانون سازی					linguistic
+bal-PK	letter	long	کاگد					linguistic
+bal-PK	line	long	رد					linguistic
+bal-PK	line	short	رد					linguistic
 bal-PK	loc-cit	long	loc. cit.					linguistic
+bal-PK	long-ordinal-01	long	اولی					linguistic
+bal-PK	long-ordinal-02	long	دومی					linguistic
+bal-PK	long-ordinal-03	long	سیمی					linguistic
+bal-PK	long-ordinal-04	long	چارمی					linguistic
+bal-PK	long-ordinal-05	long	پنچمی					linguistic
+bal-PK	long-ordinal-06	long	ششمی					linguistic
+bal-PK	long-ordinal-07	long	ہپتمی					linguistic
+bal-PK	long-ordinal-08	long	ہشتمی					linguistic
+bal-PK	long-ordinal-09	long	نہمی					linguistic
+bal-PK	long-ordinal-10	long	دہمی					linguistic
+bal-PK	manuscript	long	دست نبشتہ					linguistic
+bal-PK	map	long	نقشہ					linguistic
 bal-PK	month-01	long	جنوری					linguistic
 bal-PK	month-01	short	جنوری					linguistic
 bal-PK	month-02	long	فروری					linguistic
@@ -573,15 +695,122 @@ bal-PK	month-11	long	نومبر					linguistic
 bal-PK	month-11	short	نومبر					linguistic
 bal-PK	month-12	long	دسمبر					linguistic
 bal-PK	month-12	short	دسمبر					linguistic
+bal-PK	motion_picture	long	فلم					linguistic
+bal-PK	musical_score	long	موسیقی ءِ نوٹیشن					linguistic
+bal-PK	narrator	long	راوی					linguistic
+bal-PK	narrator	verb	راوی					linguistic
+bal-PK	no date	long	بے تاریخ					linguistic
+bal-PK	no date	short	ب.ت.					linguistic
+bal-PK	no-place	long	بے جاگہ					linguistic
+bal-PK	no-place	short	ب.ج.					linguistic
+bal-PK	no-publisher	long	بے شنگ کار					linguistic
+bal-PK	no-publisher	short	ب.ش.					linguistic
+bal-PK	note	long	نوٹ					linguistic
+bal-PK	note	short	نوٹ					linguistic
+bal-PK	number	long	نمبر					linguistic
+bal-PK	number	short	نمبر					linguistic
+bal-PK	number-of-pages	long	تاکدیمانی شمار					linguistic
+bal-PK	number-of-volumes	long	جلدانی شمار					linguistic
+bal-PK	on	long	پہ					linguistic
+bal-PK	online	long	آنلائن					linguistic
 bal-PK	op-cit	long	op. cit.					linguistic
 bal-PK	open-inner-quote	long	‘					linguistic
 bal-PK	open-quote	long	“					linguistic
+bal-PK	opus	long	اوپس					linguistic
+bal-PK	opus	short	اوپس					linguistic
+bal-PK	ordinal	long	می					linguistic
+bal-PK	organizer	long	برجم داروک					linguistic
+bal-PK	organizer	verb	برجم داروک					linguistic
+bal-PK	original-author	long	اسلی نبشتہ کار					linguistic
+bal-PK	original-work-published	long	اسلی نبشتہ ءِ شنگ کاری					linguistic
 bal-PK	page	long	تاکدیم	تاکدیم				observed
 bal-PK	page	short	تاکدیم	تاکدیم				observed
+bal-PK	page-first	long	اولی تاکدیم					linguistic
 bal-PK	page-range-delimiter	long	–					linguistic
+bal-PK	pamphlet	long	پمفلٹ					linguistic
+bal-PK	paper-conference	long	کانفرنس ءِ نبشتانک					linguistic
+bal-PK	paragraph	long	پیراگراف					linguistic
+bal-PK	paragraph	short	پیرا					linguistic
 bal-PK	paragraph	symbol	¶					linguistic
+bal-PK	part	long	بہر					linguistic
+bal-PK	part	short	بہر					linguistic
+bal-PK	patent	long	پیٹنٹ					linguistic
+bal-PK	performance	long	پرفارمنس					linguistic
+bal-PK	performer	long	فنکار					linguistic
+bal-PK	performer	verb	فنکار					linguistic
+bal-PK	periodical	long	تاکبند					linguistic
+bal-PK	personal-communication	long	جندی گپ ءُ تران					linguistic
+bal-PK	personal_communication	long	جندی گپ ءُ تران					linguistic
+bal-PK	podcast	long	پوڈکاسٹ					linguistic
+bal-PK	podcast-episode	long	پوڈکاسٹ ءِ قسط					linguistic
+bal-PK	post	long	پوسٹ					linguistic
+bal-PK	post-weblog	long	بلاگ ءِ پوسٹ					linguistic
+bal-PK	preprint	long	پری پرنٹ					linguistic
+bal-PK	presented at	long	پیش کتگ مان					linguistic
+bal-PK	printing	long	چاپ					linguistic
+bal-PK	producer	long	پروڈیوسر					linguistic
+bal-PK	producer	verb	پروڈیوسر					linguistic
+bal-PK	radio-broadcast	long	ریڈیو ءِ پروگرام					linguistic
+bal-PK	radio-series	long	ریڈیو ءِ سلسلہ					linguistic
+bal-PK	radio-series-episode	long	ریڈیو ءِ سلسلہ ءِ قسط					linguistic
+bal-PK	recipient	long	گروک					linguistic
+bal-PK	recipient	verb	پہ					linguistic
+bal-PK	reference	long	حوالہ					linguistic
+bal-PK	reference	short	حوالہ					linguistic
+bal-PK	regulation	long	ضابطہ					linguistic
+bal-PK	report	long	رپورٹ					linguistic
+bal-PK	retrieved	long	دست کپتگ					linguistic
+bal-PK	review	long	تبصرہ					linguistic
+bal-PK	review-book	long	کتاب ءِ سرا تبصرہ					linguistic
+bal-PK	review-of	long	تبصرہ					linguistic
+bal-PK	reviewed-author	long	تبصرہ بوتگیں نبشتہ ءِ نبشتہ کار					linguistic
+bal-PK	rule	long	رہبند					linguistic
+bal-PK	scale	long	پیمانہ					linguistic
+bal-PK	scene	long	سین					linguistic
+bal-PK	script-writer	long	اسکرپٹ ءِ نبشتہ کار					linguistic
+bal-PK	script-writer	verb	اسکرپٹ ءِ نبشتہ کار					linguistic
+bal-PK	season-01	long	بہارگاہ					linguistic
+bal-PK	season-02	long	گرماگ					linguistic
+bal-PK	season-03	long	تیرماہ					linguistic
+bal-PK	season-04	long	زمستان					linguistic
+bal-PK	section	long	سیکشن					linguistic
+bal-PK	section	short	سیکشن					linguistic
 bal-PK	section	symbol	§	§§				linguistic
 bal-PK	semicolon	long	؛					linguistic
+bal-PK	series-creator	long	سلسلہ ءِ جوڑ کنوک					linguistic
+bal-PK	software	long	سافٹ ویئر					linguistic
+bal-PK	song	long	سوت					linguistic
+bal-PK	special-issue	long	خاصیں شمارہ					linguistic
+bal-PK	special-section	long	خاصیں سیکشن					linguistic
+bal-PK	speech	long	تران					linguistic
+bal-PK	standard	long	معیار					linguistic
+bal-PK	sub-verbo	long	لبز ءِ چیرا					linguistic
+bal-PK	sub-verbo	short	لبز					linguistic
+bal-PK	supplement	long	گیشی بہر					linguistic
+bal-PK	supplement	short	گیشی بہر					linguistic
+bal-PK	table	long	جدول					linguistic
+bal-PK	table	short	جدول					linguistic
+bal-PK	television-broadcast	long	ٹی وی ءِ پروگرام					linguistic
+bal-PK	television-series	long	ٹی وی ءِ سلسلہ					linguistic
+bal-PK	television-series-episode	long	ٹی وی ءِ سلسلہ ءِ قسط					linguistic
+bal-PK	thesis	long	تھیسس					linguistic
+bal-PK	timestamp	long	وہد ءِ نشان					linguistic
+bal-PK	title-locator	long	سرگال					linguistic
+bal-PK	title-locator	short	سرگال					linguistic
+bal-PK	translator	long	رجانکار					linguistic
+bal-PK	translator	short	رجانکار					linguistic
+bal-PK	translator	verb	رجانک					linguistic
+bal-PK	translator	verb-short	رجانک					linguistic
+bal-PK	treaty	long	معاہدہ					linguistic
+bal-PK	verse	long	بند					linguistic
+bal-PK	verse	short	بند					linguistic
+bal-PK	version	long	نسخہ					linguistic
+bal-PK	version	short	نسخہ					linguistic
+bal-PK	video	long	ویڈیو					linguistic
+bal-PK	volume	long	جلد					linguistic
+bal-PK	volume	short	ج.					linguistic
+bal-PK	webpage	long	ویب تاکدیم					linguistic
+bal-PK	working-paper	long	کاری نبشتانک					linguistic
 bg-BG	accessed	long	посетен на					linguistic
 bg-BG	act	long	закон	закони				linguistic
 bg-BG	act	short	закон	закони				linguistic
@@ -860,14 +1089,136 @@ bg-BG	volume	long	том	томове				linguistic
 bg-BG	volume	short	т.					linguistic
 bg-BG	webpage	long	уебстраница					linguistic
 bg-BG	working-paper	long	работен документ					linguistic
+brh-PK	accessed	long	خننگا					linguistic
+brh-PK	act	long	قانون	قانونک				linguistic
+brh-PK	act	short	قانون					linguistic
+brh-PK	ad	long	 میلادی					linguistic
+brh-PK	advance-online-publication	long	آنلائن نا مستی شینک کاری					linguistic
+brh-PK	album	long	البم					linguistic
+brh-PK	and	long	و					linguistic
 brh-PK	and	short	&					linguistic
 brh-PK	and	symbol	&					linguistic
+brh-PK	and others	long	و ایلوک					linguistic
+brh-PK	anonymous	long	بے نام					linguistic
+brh-PK	anonymous	short	بے نام					linguistic
+brh-PK	appendix	long	ضمیمہ	ضمیمہ‌غاک				linguistic
+brh-PK	appendix	short	ضمیمہ					linguistic
+brh-PK	article	long	نوشتانک					linguistic
+brh-PK	article-journal	long	رسالہ نا نوشتانک					linguistic
+brh-PK	article-locator	long	دفعہ	دفعہ‌غاک				linguistic
+brh-PK	article-locator	short	دفعہ					linguistic
+brh-PK	article-magazine	long	ماہتاک نا نوشتانک					linguistic
+brh-PK	article-newspaper	long	اخبار نا نوشتانک					linguistic
+brh-PK	at	long	جاگہ					linguistic
+brh-PK	audio-recording	long	آواز نا ریکارڈنگ					linguistic
 brh-PK	author	long						linguistic
+brh-PK	author	verb	نوشتہ کار					linguistic
+brh-PK	available at	long	داڑے دو بریک					linguistic
+brh-PK	bc	long	 قبل میلاد					linguistic
+brh-PK	bce	long	 قبل میلاد					linguistic
+brh-PK	bill	long	قانونی بل					linguistic
+brh-PK	book	long	کتاب	کتابک				linguistic
+brh-PK	book	short	کتاب					linguistic
+brh-PK	broadcast	long	نشریات					linguistic
+brh-PK	by	long	پارہ غان					linguistic
+brh-PK	canon	long	مذہبی قانون	مذہبی قانونک				linguistic
+brh-PK	ce	long	 میلادی					linguistic
+brh-PK	chair	long	سروک	سروکاک				linguistic
+brh-PK	chapter	long	باب	بابک				linguistic
+brh-PK	chapter	short	ب.					linguistic
+brh-PK	chapter-number	long	باب نا نمبر					linguistic
+brh-PK	circa	long	تقریباً					linguistic
+brh-PK	circa	short	تق.					linguistic
+brh-PK	citation-number	long	حوالہ نا نمبر					linguistic
+brh-PK	cited	long	حوالہ تروک					linguistic
+brh-PK	classic	long	کلاسیک					linguistic
 brh-PK	close-inner-quote	long	’					linguistic
 brh-PK	close-quote	long	”					linguistic
+brh-PK	collection	long	مجموعہ					linguistic
+brh-PK	collection-editor	long	سلسلہ نا ایڈیٹر	سلسلہ نا ایڈیٹرک				linguistic
+brh-PK	collection-number	long	سلسلہ نا نمبر					linguistic
 brh-PK	colon	long	:					linguistic
+brh-PK	column	long	کالم	کالمک				linguistic
+brh-PK	column	short	کالم					linguistic
 brh-PK	comma	long	،					linguistic
+brh-PK	compiler	long	مرتب کروک	مرتب کروکاک				linguistic
+brh-PK	compiler	short	مرتب					linguistic
+brh-PK	compiler	verb	مرتب کروک					linguistic
+brh-PK	composer	long	موسیقار	موسیقارک				linguistic
+brh-PK	composer	verb	موسیقی					linguistic
+brh-PK	container-author	long	کتاب نا نوشتہ کار	کتاب نا نوشتہ کارک				linguistic
+brh-PK	contributor	long	کمک کار	کمک کارک				linguistic
+brh-PK	curator	long	کیوریٹر	کیوریٹرک				linguistic
+brh-PK	dataset	long	ڈیٹا سیٹ					linguistic
+brh-PK	director	long	ہدایت کار	ہدایت کارک				linguistic
+brh-PK	director	short	ہدایت کار					linguistic
+brh-PK	director	verb	ہدایت کاری					linguistic
+brh-PK	director	verb-short	ہدایت کاری					linguistic
+brh-PK	document	long	دستاویز					linguistic
+brh-PK	edition	long	چھاپ	چھاپک				linguistic
+brh-PK	edition	short	چھاپ					linguistic
+brh-PK	editor	long	ایڈیٹر	ایڈیٹرک				linguistic
+brh-PK	editor	short	ایڈیٹر					linguistic
+brh-PK	editor	verb	ایڈیٹری					linguistic
+brh-PK	editor	verb-short	ایڈیٹری					linguistic
+brh-PK	editor-translator	long	ایڈیٹر و ترجمہ کار	ایڈیٹر و ترجمہ کارک				linguistic
+brh-PK	editorial-director	long	بھلا ایڈیٹر	بھلا ایڈیٹرک				linguistic
+brh-PK	editortranslator	long	ایڈیٹر و ترجمہ کار	ایڈیٹر و ترجمہ کارک				linguistic
+brh-PK	editortranslator	short	ایڈیٹر و ترجمہ کار					linguistic
+brh-PK	editortranslator	verb	ایڈیٹری و ترجمہ					linguistic
+brh-PK	editortranslator	verb-short	ایڈیٹری و ترجمہ					linguistic
+brh-PK	elocation	long	الیکٹرانک جاگہ	الیکٹرانک جاگہ‌غاک				linguistic
+brh-PK	entry	long	اندراج					linguistic
+brh-PK	entry-dictionary	long	لوزبلد نا اندراج					linguistic
+brh-PK	entry-encyclopedia	long	انسائیکلوپیڈیا نا اندراج					linguistic
+brh-PK	equation	long	مساوات	مساواتک				linguistic
+brh-PK	equation	short	مساوات					linguistic
+brh-PK	et-al	long	و ایلوک					linguistic
+brh-PK	event	long	دیوان					linguistic
+brh-PK	executive-producer	long	ایگزیکٹو پروڈیوسر	ایگزیکٹو پروڈیوسرک				linguistic
+brh-PK	figure	long	شکل	شکلک				linguistic
+brh-PK	figure	short	شکل					linguistic
+brh-PK	film	long	فلم					linguistic
+brh-PK	first-reference-note-number	long	اولیکو حوالہ نا نوٹ نا نمبر					linguistic
+brh-PK	folio	long	ورق	ورقک				linguistic
+brh-PK	folio	short	ورق					linguistic
+brh-PK	forthcoming	long	شینک مروک					linguistic
+brh-PK	from	long	آن					linguistic
+brh-PK	graphic	long	گرافک					linguistic
+brh-PK	guest	long	مہمان	مہمانک				linguistic
+brh-PK	hearing	long	سماعت					linguistic
+brh-PK	henceforth	long	داکان پد					linguistic
+brh-PK	host	long	میزبان	میزبانک				linguistic
+brh-PK	ibid	long	ہموڑے					linguistic
+brh-PK	illustrator	long	تصویرگر	تصویرگرک				linguistic
+brh-PK	illustrator	short	تصویرگر					linguistic
+brh-PK	illustrator	verb	تصویرگری					linguistic
+brh-PK	in	long	تہٹی					linguistic
+brh-PK	in press	long	چھاپ نا تہٹی					linguistic
+brh-PK	internet	long	انٹرنیٹ					linguistic
+brh-PK	interview	long	انٹرویو					linguistic
+brh-PK	interviewer	long	انٹرویو ہلوک	انٹرویو ہلوکاک				linguistic
+brh-PK	interviewer	verb	انٹرویو ہلوک					linguistic
+brh-PK	issue	long	شمارہ	شمارہ‌غاک				linguistic
+brh-PK	issue	short	ش.					linguistic
+brh-PK	legal_case	long	عدالتی کیس					linguistic
+brh-PK	legislation	long	قانون سازی					linguistic
+brh-PK	letter	long	خط					linguistic
+brh-PK	line	long	سطر	سطرک				linguistic
+brh-PK	line	short	سطر					linguistic
 brh-PK	loc-cit	long	loc. cit.					linguistic
+brh-PK	long-ordinal-01	long	اولیکو					linguistic
+brh-PK	long-ordinal-02	long	ارٹمیکو					linguistic
+brh-PK	long-ordinal-03	long	مسٹمیکو					linguistic
+brh-PK	long-ordinal-04	long	چارمیکو					linguistic
+brh-PK	long-ordinal-05	long	پنچمیکو					linguistic
+brh-PK	long-ordinal-06	long	ششمیکو					linguistic
+brh-PK	long-ordinal-07	long	ہفتمیکو					linguistic
+brh-PK	long-ordinal-08	long	ہشتمیکو					linguistic
+brh-PK	long-ordinal-09	long	نہمیکو					linguistic
+brh-PK	long-ordinal-10	long	دہمیکو					linguistic
+brh-PK	manuscript	long	دست نوشتہ					linguistic
+brh-PK	map	long	نقشہ					linguistic
 brh-PK	month-01	long	جنوری					linguistic
 brh-PK	month-01	short	جنوری					linguistic
 brh-PK	month-02	long	فروری					linguistic
@@ -892,15 +1243,122 @@ brh-PK	month-11	long	نومبر					linguistic
 brh-PK	month-11	short	نومبر					linguistic
 brh-PK	month-12	long	دسمبر					linguistic
 brh-PK	month-12	short	دسمبر					linguistic
+brh-PK	motion_picture	long	فلم					linguistic
+brh-PK	musical_score	long	موسیقی نا نوٹیشن					linguistic
+brh-PK	narrator	long	راوی	راویک				linguistic
+brh-PK	narrator	verb	راوی					linguistic
+brh-PK	no date	long	بے تاریخ					linguistic
+brh-PK	no date	short	ب.ت.					linguistic
+brh-PK	no-place	long	بے جاگہ					linguistic
+brh-PK	no-place	short	ب.ج.					linguistic
+brh-PK	no-publisher	long	بے شینک کار					linguistic
+brh-PK	no-publisher	short	ب.ش.					linguistic
+brh-PK	note	long	نوٹ	نوٹک				linguistic
+brh-PK	note	short	نوٹ					linguistic
+brh-PK	number	long	نمبر	نمبرک				linguistic
+brh-PK	number	short	نمبر					linguistic
+brh-PK	number-of-pages	long	پنہ‌غاتا تعداد					linguistic
+brh-PK	number-of-volumes	long	جلداتا تعداد					linguistic
+brh-PK	on	long	زیا					linguistic
+brh-PK	online	long	آنلائن					linguistic
 brh-PK	op-cit	long	op. cit.					linguistic
 brh-PK	open-inner-quote	long	‘					linguistic
 brh-PK	open-quote	long	“					linguistic
+brh-PK	opus	long	اوپس					linguistic
+brh-PK	opus	short	اوپس					linguistic
+brh-PK	ordinal	long	میکو					linguistic
+brh-PK	organizer	long	انتظام کروک	انتظام کروکاک				linguistic
+brh-PK	organizer	verb	انتظام کروک					linguistic
+brh-PK	original-author	long	اصل نوشتہ کار	اصل نوشتہ کارک				linguistic
+brh-PK	original-work-published	long	اصل نوشتہ نا شینک کاری					linguistic
 brh-PK	page	long	پنہ	پنہ‌غاک				observed
 brh-PK	page	short	پنہ	پنہ‌غاک				observed
+brh-PK	page-first	long	اولیکو پنہ					linguistic
 brh-PK	page-range-delimiter	long	–					linguistic
+brh-PK	pamphlet	long	پمفلٹ					linguistic
+brh-PK	paper-conference	long	کانفرنس نا نوشتانک					linguistic
+brh-PK	paragraph	long	پیراگراف	پیراگرافک				linguistic
+brh-PK	paragraph	short	پیرا					linguistic
 brh-PK	paragraph	symbol	¶					linguistic
+brh-PK	part	long	بشخ	بشخک				linguistic
+brh-PK	part	short	بشخ					linguistic
+brh-PK	patent	long	پیٹنٹ					linguistic
+brh-PK	performance	long	پرفارمنس					linguistic
+brh-PK	performer	long	فنکار	فنکارک				linguistic
+brh-PK	performer	verb	فنکار					linguistic
+brh-PK	periodical	long	رسالہ					linguistic
+brh-PK	personal-communication	long	ذاتی گپ و تران					linguistic
+brh-PK	personal_communication	long	ذاتی گپ و تران					linguistic
+brh-PK	podcast	long	پوڈکاسٹ					linguistic
+brh-PK	podcast-episode	long	پوڈکاسٹ نا قسط					linguistic
+brh-PK	post	long	پوسٹ					linguistic
+brh-PK	post-weblog	long	بلاگ نا پوسٹ					linguistic
+brh-PK	preprint	long	پری پرنٹ					linguistic
+brh-PK	presented at	long	پیش کننگا					linguistic
+brh-PK	printing	long	چھاپ	چھاپک				linguistic
+brh-PK	producer	long	پروڈیوسر	پروڈیوسرک				linguistic
+brh-PK	producer	verb	پروڈیوسر					linguistic
+brh-PK	radio-broadcast	long	ریڈیو نا پروگرام					linguistic
+brh-PK	radio-series	long	ریڈیو نا سلسلہ					linguistic
+brh-PK	radio-series-episode	long	ریڈیو نا سلسلہ نا قسط					linguistic
+brh-PK	recipient	long	ہلوک	ہلوکاک				linguistic
+brh-PK	recipient	verb	کن					linguistic
+brh-PK	reference	long	حوالہ	حوالہ‌غاک				linguistic
+brh-PK	reference	short	حوالہ					linguistic
+brh-PK	regulation	long	ضابطہ					linguistic
+brh-PK	report	long	رپورٹ					linguistic
+brh-PK	retrieved	long	دو بس					linguistic
+brh-PK	review	long	تبصرہ					linguistic
+brh-PK	review-book	long	کتاب آ تبصرہ					linguistic
+brh-PK	review-of	long	تبصرہ					linguistic
+brh-PK	reviewed-author	long	تبصرہ مروک نوشتہ نا نوشتہ کار	تبصرہ مروک نوشتہ نا نوشتہ کارک				linguistic
+brh-PK	rule	long	قاعدہ	قاعدہ‌غاک				linguistic
+brh-PK	scale	long	پیمانہ					linguistic
+brh-PK	scene	long	سین	سینک				linguistic
+brh-PK	script-writer	long	اسکرپٹ نا نوشتہ کار	اسکرپٹ نا نوشتہ کارک				linguistic
+brh-PK	script-writer	verb	اسکرپٹ نا نوشتہ کار					linguistic
+brh-PK	season-01	long	ہتم					linguistic
+brh-PK	season-02	long	باسنی					linguistic
+brh-PK	season-03	long	سہیل					linguistic
+brh-PK	season-04	long	سیلھ					linguistic
+brh-PK	section	long	سیکشن	سیکشنک				linguistic
+brh-PK	section	short	سیکشن					linguistic
 brh-PK	section	symbol	§	§§				linguistic
 brh-PK	semicolon	long	؛					linguistic
+brh-PK	series-creator	long	سلسلہ نا جوڑ کروک	سلسلہ نا جوڑ کروکاک				linguistic
+brh-PK	software	long	سافٹ ویئر					linguistic
+brh-PK	song	long	گیت					linguistic
+brh-PK	special-issue	long	خاص شمارہ					linguistic
+brh-PK	special-section	long	خاص سیکشن					linguistic
+brh-PK	speech	long	تران					linguistic
+brh-PK	standard	long	معیار					linguistic
+brh-PK	sub-verbo	long	لوز نا کیرغ					linguistic
+brh-PK	sub-verbo	short	لوز					linguistic
+brh-PK	supplement	long	زیاتی بشخ	زیاتی بشخک				linguistic
+brh-PK	supplement	short	زیاتی بشخ					linguistic
+brh-PK	table	long	جدول	جدولک				linguistic
+brh-PK	table	short	جدول					linguistic
+brh-PK	television-broadcast	long	ٹی وی نا پروگرام					linguistic
+brh-PK	television-series	long	ٹی وی نا سلسلہ					linguistic
+brh-PK	television-series-episode	long	ٹی وی نا سلسلہ نا قسط					linguistic
+brh-PK	thesis	long	تھیسس					linguistic
+brh-PK	timestamp	long	وخت نا نشان	وخت نا نشانک				linguistic
+brh-PK	title-locator	long	عنوان	عنوانک				linguistic
+brh-PK	title-locator	short	عنوان					linguistic
+brh-PK	translator	long	ترجمہ کار	ترجمہ کارک				linguistic
+brh-PK	translator	short	ترجمہ کار					linguistic
+brh-PK	translator	verb	ترجمہ					linguistic
+brh-PK	translator	verb-short	ترجمہ					linguistic
+brh-PK	treaty	long	معاہدہ					linguistic
+brh-PK	verse	long	بند	بندک				linguistic
+brh-PK	verse	short	بند					linguistic
+brh-PK	version	long	نسخہ	نسخہ‌غاک				linguistic
+brh-PK	version	short	نسخہ					linguistic
+brh-PK	video	long	ویڈیو					linguistic
+brh-PK	volume	long	جلد	جلدک				linguistic
+brh-PK	volume	short	ج.					linguistic
+brh-PK	webpage	long	ویب پنہ					linguistic
+brh-PK	working-paper	long	کاری نوشتانک					linguistic
 ca-AD	accessed	long	consultat					linguistic
 ca-AD	act	long	llei	lleis				linguistic
 ca-AD	act	short	llei	lleis				linguistic

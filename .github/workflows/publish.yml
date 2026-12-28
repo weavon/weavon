@@ -16,12 +16,12 @@ name: Publish
 
 on:
   push:
-    # A prerelease tag (for example v0.3.2-rc.1) never starts this workflow.
+    # A prerelease tag (for example v0.3.3-rc.1) never starts this workflow.
     tags: ['v*', '!v*-*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to publish or to check in a dry run (for example v0.3.2)
+        description: Release tag to publish or to check in a dry run (for example v0.3.3)
         type: string
         required: false
         default: ""
@@ -58,6 +58,16 @@ env:
   WEAVON_ZOPFLI: "1"
   # A tag push publishes for real. A manual run follows its dry-run input.
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && 'true' || 'false' }}
+  # A manual run checks an existing tag with these files of its own commit.
+  # The packages are built from the tag, with the build flags of dist_build.py.
+  GATE_FILES: >-
+    .github/workflows/ci.yml .github/workflows/recipes.yml
+    scripts/gate.py scripts/test_gate.py
+    tools/verify_versions.py tools/test_verify_versions.py
+    tools/same_behaviour/api_breaks.py tools/same_behaviour/test_api_breaks.py
+    tools/same_behaviour/part_api.py tools/same_behaviour/test_api.py
+    tools/measure/dist_build.py tools/measure/tests/test_dist_build.py
+    spec/api-baseline.toml spec/api-approvals.toml docs/CONTRIBUTING.md
 
 jobs:
   verify-version:
@@ -73,6 +83,19 @@ jobs:
           ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Use the gate files of the workflow commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          # The user of the manylinux container does not own the checkout.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: "*"
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git checkout "$GITHUB_SHA" -- $GATE_FILES
+          fi
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
@@ -144,7 +167,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.pypi) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_PYPI == 'true')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +193,19 @@ jobs:
         with:
           ref: ${{ needs.verify-version.outputs.sha }}
           persist-credentials: false
+      - name: Use the gate files of the workflow commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          # The user of the manylinux container does not own the checkout.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: "*"
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git checkout "$GITHUB_SHA" -- $GATE_FILES
+          fi
       - name: Install the Rust toolchain and target
         shell: bash
         run: |
@@ -185,16 +221,9 @@ jobs:
             export MACOSX_DEPLOYMENT_TARGET=12.0
           elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
-          elif [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
-            export RUSTFLAGS="-C target-feature=+crt-static"
           fi
-          if [[ "$TARGET" == aarch64-* ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          fi
-          if [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python -B tools/measure/dist_build.py library-rustflags --target "$TARGET")"
+          export RUSTFLAGS
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
           cp "target/$TARGET/dist-lib/$LIB_NAME" "bindings/python/weavon/$LIB_NAME"
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/python/
@@ -204,7 +233,18 @@ jobs:
           cp third_party/licences/*.txt bindings/python/weavon/third_party/licences/
       - name: Build the platform wheel
         shell: bash
+        env:
+          # The wheel fails when the native extension does not build.
+          WEAVON_PYTHON_NATIVE: "1"
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: |
+          if [[ "$TARGET" == aarch64-apple-darwin ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=12.0
+          elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+          elif [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
           python - <<'PY'
           from pathlib import Path
 
@@ -238,7 +278,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.pypi) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_PYPI == 'true')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     container: ${{ matrix.container }}
     strategy:
       fail-fast: false
@@ -263,6 +303,19 @@ jobs:
         with:
           ref: ${{ needs.verify-version.outputs.sha }}
           persist-credentials: false
+      - name: Use the gate files of the workflow commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          # The user of the manylinux container does not own the checkout.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: "*"
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git checkout "$GITHUB_SHA" -- $GATE_FILES
+          fi
       - name: Configure Python 3.12 and install the Rust toolchain
         shell: bash
         run: |
@@ -277,10 +330,8 @@ jobs:
       - name: Build libweavon_c with unwind support
         shell: bash
         run: |
-          if [[ "$TARGET" == aarch64-* ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python -B tools/measure/dist_build.py library-rustflags --target "$TARGET")"
+          export RUSTFLAGS
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
           cp "target/$TARGET/dist-lib/$LIB_NAME" "bindings/python/weavon/$LIB_NAME"
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/python/
@@ -290,6 +341,10 @@ jobs:
           cp third_party/licences/*.txt bindings/python/weavon/third_party/licences/
       - name: Build the manylinux_2_28 wheel
         shell: bash
+        env:
+          # The wheel fails when the native extension does not build.
+          WEAVON_PYTHON_NATIVE: "1"
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: |
           python - <<'PY'
           from pathlib import Path
@@ -331,6 +386,19 @@ jobs:
         with:
           ref: ${{ needs.verify-version.outputs.sha }}
           persist-credentials: false
+      - name: Use the gate files of the workflow commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          # The user of the manylinux container does not own the checkout.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: "*"
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git checkout "$GITHUB_SHA" -- $GATE_FILES
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -370,10 +438,11 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The pypi environment accepts only v* tags, so a dry run does not enter it.
   publish-pypi:
     needs: [check-python-dist]
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.pypi) ||
+      (github.event_name == 'workflow_dispatch' && inputs.pypi && !inputs.dry-run) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_PYPI == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -386,7 +455,6 @@ jobs:
           name: python-dist
           path: dist
       - name: Publish to PyPI with Trusted Publishing
-        if: env.DRY_RUN != 'true'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
@@ -412,8 +480,9 @@ jobs:
           rustup target add wasm32-unknown-unknown
       - name: Build the WebAssembly module
         run: |
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
-          cargo build --locked -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features pdf
+          RUSTFLAGS="$(python3 -B tools/measure/dist_build.py library-rustflags --target wasm32-unknown-unknown)"
+          export RUSTFLAGS
+          cargo build --locked -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features all-formats
           cp target/wasm32-unknown-unknown/dist/weavon_wasm.wasm bindings/node/
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/node/
           mkdir -p bindings/node/third_party/licences

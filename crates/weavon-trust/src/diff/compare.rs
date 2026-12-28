@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use weavon_cos::{CosDoc, Dict, Indirect, ObjRef, Object, StreamRef};
 
 use super::Diff;
-use crate::error::Result;
+use crate::budget::Step;
 
 impl Diff<'_> {
-    pub(super) fn same(&mut self, before: Option<&Object>, after: Option<&Object>) -> Result<bool> {
+    pub(super) fn same(&mut self, before: Option<&Object>, after: Option<&Object>) -> Step<bool> {
         let mut seen: HashSet<(ObjRef, ObjRef)> = HashSet::new();
         let value = |object: Option<&Object>| object.cloned().unwrap_or(Object::Null);
         let mut open = vec![(value(before), value(after))];
@@ -50,14 +50,12 @@ impl Diff<'_> {
         Ok(true)
     }
 
-    fn read(&mut self, doc: &CosDoc<'_>, object: Object) -> Result<Option<Indirect>> {
+    fn read(&mut self, doc: &CosDoc<'_>, object: Object) -> Step<Option<Indirect>> {
         if !matches!(object, Object::Ref(_)) {
             return Ok(Some(Indirect::Object(object)));
         }
-        match self.budget.resolve(doc, &object) {
-            Err(error) if error.is_damage() => Ok(None),
-            found => found.map(Some),
-        }
+        let found = self.budget.resolve(doc, &object);
+        self.budget.unless_damaged(found)
     }
 
     fn data(&self, stream: &StreamRef) -> Option<&[u8]> {
@@ -66,16 +64,16 @@ impl Diff<'_> {
         self.file.get(start..start.checked_add(len)?)
     }
 
-    pub(super) fn changed_keys(
+    pub(super) fn changed_keys<'d>(
         &mut self,
-        before: &Dict,
-        after: &Dict,
+        before: &'d Dict,
+        after: &'d Dict,
         ignored: &[&[u8]],
-    ) -> Result<Vec<Vec<u8>>> {
+    ) -> Step<Vec<&'d [u8]>> {
         let mut changed = Vec::new();
         for key in keys(before, after) {
             if !ignored.contains(&key) && !self.same(before.get(key), after.get(key))? {
-                changed.push(key.to_vec());
+                changed.push(key);
             }
         }
         Ok(changed)

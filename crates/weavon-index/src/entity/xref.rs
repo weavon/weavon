@@ -4,7 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::parse_roman_numeral;
 
 use super::{EntityKind, Found, Scan, digits_end, spaces_end};
-use crate::error::IndexError;
+use crate::error::Result;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdForm {
@@ -65,10 +65,9 @@ const WORDS: [RefWord; 7] = [
     },
 ];
 const LIST_JOINS: [&str; 5] = [", and ", ", or ", ", ", " and ", " or "];
-const SECTION_SIGN: &str = "\u{A7}";
-const SECTION_SIGNS: &str = "\u{A7}\u{A7}";
+const SECTION_SIGN: char = '\u{A7}';
 
-pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     for entry in &WORDS {
         for (word, list) in [(entry.singular, false), (entry.plural, true)] {
             for start in scan.words(word) {
@@ -82,9 +81,10 @@ pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result
     }
     for (start, _) in scan.text.match_indices(SECTION_SIGN) {
         if !scan.text.at(..start).ends_with(SECTION_SIGN) {
-            let list = scan.text.at(start..).starts_with(SECTION_SIGNS);
-            let label = if list { SECTION_SIGNS } else { SECTION_SIGN };
-            let at = spaces_end(scan.text, start + label.len());
+            let after = start + SECTION_SIGN.len_utf8();
+            let list = scan.text.at(after..).starts_with(SECTION_SIGN);
+            let label_end = after + usize::from(list) * SECTION_SIGN.len_utf8();
+            let at = spaces_end(scan.text, label_end);
             references(scan, &WORDS[0], start..at, list, found)?;
         }
     }
@@ -97,7 +97,7 @@ fn references(
     label: Range<usize>,
     list: bool,
     found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let Some((key, mut end)) = identifier(scan, label.end, entry.form) else {
         return Ok(());
     };

@@ -1,4 +1,4 @@
-//! Black-box comparisons with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The command catalog reads Markdown only.
+//! Black-box comparisons with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The command catalog reads Markdown only.
 
 #![allow(
     clippy::panic,

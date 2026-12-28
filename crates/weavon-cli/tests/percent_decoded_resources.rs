@@ -579,7 +579,7 @@ fn file_uri_authority_malformed_escapes_and_unknown_schemes() {
         &[("a%20b.png", 18), ("a b.png", 19)],
         "file://server.example{dir}/a%20b.png",
     );
-    remote_host.assert_embeds_by(Mode::Compat, unless_ipynb(18));
+    remote_host.assert_embeds_by(Mode::Compat, unless_ipynb(19));
     remote_host.assert_embeds(Mode::Native, &[]);
 
     let localhost = Work::new(
@@ -587,8 +587,9 @@ fn file_uri_authority_malformed_escapes_and_unknown_schemes() {
         &[("a%20b.png", 18), ("a b.png", 19)],
         "file://LOCALHOST{dir}/a%20b.png",
     );
-    localhost.assert_embeds_by(Mode::Compat, unless_ipynb(18));
-    localhost.assert_embeds_by(Mode::Native, unless_ipynb(19));
+    for mode in [Mode::Compat, Mode::Native] {
+        localhost.assert_embeds_by(mode, unless_ipynb(19));
+    }
 
     let malformed = Work::new(
         "file-malformed-escape",
@@ -716,7 +717,7 @@ fn compat_file_uri_suffixes_and_missing_absolute_pptx_exit_code() {
     assert!(
         zip_entries(&docx_bytes, "word/media/")
             .iter()
-            .any(|(name, w)| name.ends_with(".so") && *w == 18)
+            .any(|(name, w)| name.ends_with(".so") && *w == 19)
     );
 
     let epub = work.run(Mode::Compat, &["-t", "epub", "-o", "out.epub"]);
@@ -725,7 +726,7 @@ fn compat_file_uri_suffixes_and_missing_absolute_pptx_exit_code() {
     assert!(
         zip_entries(&epub_bytes, "EPUB/media/")
             .iter()
-            .any(|(name, w)| name.ends_with(".png") && *w == 18)
+            .any(|(name, w)| name.ends_with(".png") && *w == 19)
     );
 
     for fmt in ["rtf", "fb2"] {
@@ -779,7 +780,7 @@ fn compat_file_uri_suffixes_and_missing_absolute_pptx_exit_code() {
     assert_eq!(sandboxed.code, Some(99), "{}", sandboxed.stderr);
 }
 
-/// Outside `--sandbox` <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads `../secret.png`. An encoded
+/// Outside `--sandbox` <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads `../secret.png`. An encoded
 /// name reads exactly the file of its literal form and no other file.
 #[test]
 fn an_encoded_traversal_reads_only_what_its_literal_form_reads() {
@@ -793,12 +794,12 @@ fn an_encoded_traversal_reads_only_what_its_literal_form_reads() {
     }
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads the path of a `file:` URL with its escapes, so
-/// `file:///w/a%20b/1.png` is the file `a%20b/1.png`. Native mode decodes the
-/// path as RFC 8089 says. The ipynb writer leaves a URL with a scheme alone.
+/// The path of a `file:` URL is decoded as RFC 8089 says, so
+/// `file:///w/a%20b/1.png` is the file `a b/1.png`. The ipynb writer leaves a
+/// URL with a scheme alone.
 #[cfg(unix)]
 #[test]
-fn a_file_url_keeps_its_escapes_in_compat_mode_and_decodes_in_native_mode() {
+fn a_file_url_names_the_decoded_path_in_both_modes() {
     let unless_ipynb = |width: u32| {
         move |format: &str| {
             if format == "ipynb" {
@@ -813,12 +814,13 @@ fn a_file_url_keeps_its_escapes_in_compat_mode_and_decodes_in_native_mode() {
         &[("a b/1.png", 13), ("a%20b/1.png", 35)],
         "file://{dir}/a%20b/1.png",
     );
-    work.assert_embeds_by(Mode::Compat, unless_ipynb(35));
-    work.assert_embeds_by(Mode::Native, unless_ipynb(13));
+    for mode in [Mode::Compat, Mode::Native] {
+        work.assert_embeds_by(mode, unless_ipynb(13));
+    }
     let relative = Work::new(
         "file-url-relative",
         &[("a b.png", 15), ("a%20b.png", 14)],
         "file:a%20b.png",
     );
-    relative.assert_embeds_by(Mode::Compat, unless_ipynb(14));
+    relative.assert_embeds_by(Mode::Compat, unless_ipynb(15));
 }

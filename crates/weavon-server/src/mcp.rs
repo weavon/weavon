@@ -3,7 +3,8 @@
 //! HTTP.
 //!
 //! Each tool call gets a new [`Context`] with a deadline. With a root, a
-//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root.
+//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root,
+//! which is a [`PinnedRoot`] from the start of the server.
 //! Without a root (sandbox mode), the host has no files and no network.
 
 use std::io;
@@ -16,11 +17,11 @@ use weavon::memory::MemoryLimit;
 use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
-    LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
+    LOCAL_SERVER_INPUT, NetworkPolicy, PinnedRoot, PolicyHost, PureHost, Reader, formats,
 };
 
 use crate::rpc::{
-    self, Call, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
+    self, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
 };
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
@@ -30,6 +31,7 @@ mod edit;
 mod find;
 mod handlers;
 mod lock;
+mod resources;
 mod tools;
 mod transport;
 
@@ -131,9 +133,11 @@ impl McpConfig {
 /// server with the input limit `max_input`.
 fn too_large(what: &str, limit: u64, max_input: u64) -> String {
     if max_input.is_multiple_of(MIB) {
-        format!(
-            "the {what} is larger than {limit} bytes, the limit that --max-input {} sets",
-            max_input / MIB
+        say!(
+            "the {} is larger than {} bytes, the limit that --max-input {} sets",
+            what,
+            &limit.to_string(),
+            &(max_input / MIB).to_string()
         )
     } else {
         weavon_ast::join_text!("the ", what, " is larger than ", limit, " bytes")
@@ -175,6 +179,7 @@ impl Default for McpConfig {
 pub struct McpServer {
     config: McpConfig,
     root: Option<String>,
+    pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
     scan: InjectionScan,
 }
@@ -233,11 +238,11 @@ impl ProtocolVersion {
             return None;
         }
         if self >= Self::V2025_06_18 {
-            return Some("protocol version 2025-06-18 has no batches");
+            return Some(cold!("protocol version 2025-06-18 has no batches"));
         }
         root.items()
             .any(|message| message.lookup("method").and_then(|m| m.as_str()) == Some("initialize"))
-            .then_some("an initialize request cannot be in a batch")
+            .then_some(cold!("an initialize request cannot be in a batch"))
     }
 }
 
@@ -268,7 +273,8 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// The server cannot resolve the configured root path.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn new(config: McpConfig) -> io::Result<Self> {
         Self::with_scan(config, scan_injection)
     }
@@ -277,18 +283,26 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// The server cannot resolve the configured root path.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn with_scan(config: McpConfig, scan: InjectionScan) -> io::Result<Self> {
-        let root = match &config.root {
-            Some(root) => Some(std::fs::canonicalize(root)?.to_string_lossy().into_owned()),
-            None => None,
+        let Some(root) = &config.root else {
+            return Ok(Self::with_root(config, None, scan));
         };
-        Ok(McpServer {
+        let root = PinnedRoot::new(root)?;
+        Ok(Self::with_root(config, Some(root), scan))
+    }
+
+    fn with_root(config: McpConfig, pinned_root: Option<PinnedRoot>, scan: InjectionScan) -> Self {
+        let root = pinned_root.as_ref();
+        let root = root.map(|root| root.path().to_string_lossy().into_owned());
+        McpServer {
             config,
             root,
+            pinned_root,
             children: AtomicUsize::new(0),
             scan,
-        })
+        }
     }
 
     /// Returns the settings.
@@ -346,17 +360,22 @@ impl McpServer {
                     if call.id.is_some() {
                         negotiated = Some(offered);
                     }
-                    Ok(initialize(offered))
+                    Ok(self.initialize(offered))
                 }
                 "ping" => Ok("{}".to_owned()),
                 "tools/list" => Ok(tools::list(version)),
-                "tools/call" => match session {
-                    Some(version) => self.tools_call(call, deadline, message_len, version),
-                    None => Err((
-                        INVALID_REQUEST,
-                        "send initialize before tools/call".to_owned(),
-                    )),
-                },
+                "tools/call" | "resources/list" | "resources/templates/list" | "resources/read" => {
+                    match session {
+                        None => Err((
+                            INVALID_REQUEST,
+                            weavon_data::concat2("send initialize before ", call.method),
+                        )),
+                        Some(version) if call.method == "tools/call" => {
+                            self.tools_call(call.params, deadline, message_len, version)
+                        }
+                        Some(_) => self.resources(call, deadline),
+                    }
+                }
                 method => Err((
                     METHOD_NOT_FOUND,
                     weavon_data::concat2("unknown method ", method),
@@ -372,14 +391,25 @@ impl McpServer {
         Ok(Response { json, negotiated })
     }
 
+    fn initialize(&self, version: ProtocolVersion) -> String {
+        let resources = match self.root {
+            Some(_) => cold!(r#","resources":{"subscribe":false,"listChanged":false}"#),
+            None => "",
+        };
+        say!(
+            r#"{"protocolVersion":"{}","capabilities":{"tools":{"listChanged":false}{}},"serverInfo":{"name":"weavon","version":"{}"},"instructions":{}}"#,
+            version.as_str(),
+            resources,
+            weavon::WEAVON_VERSION,
+            &q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
+        )
+    }
+
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
-        let mut context = match &self.root {
-            None => Context::pure(),
+        let mut context = match &self.pinned_root {
+            None => Context::new(PureHost::sandboxed().boxed()),
             Some(root) => {
-                let mut policy = CapabilityPolicy::deny_all().allow_read_root(root.as_str());
-                if self.config.allow_write && tool.writes() {
-                    policy = policy.allow_write_root(root.as_str());
-                }
+                let mut policy = CapabilityPolicy::deny_all();
                 let mut network = NetworkPolicy::Disabled;
                 if self.config.allow_network && tool.open_world() {
                     network = NetworkPolicy::Enabled;
@@ -387,11 +417,17 @@ impl McpServer {
                         policy = policy.allow_network_host(*host);
                     }
                 }
-                let host = PolicyHost::new(ConfiguredNativeHost::new(network), policy);
+                let mut host = PolicyHost::new(ConfiguredNativeHost::new(network), policy)
+                    .allow_pinned_read_root(root);
+                if self.config.allow_write && tool.writes() {
+                    host = host.allow_pinned_write_root(root);
+                }
                 Context::new(Box::new(host))
             }
         };
         context.set_compat_mode(CompatMode::Native);
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").ok();
+        context.set_source_date_epoch(epoch.and_then(|value| value.trim().parse().ok()));
         context.set_conversion_limits(ConversionLimits::local_server(self.config.max_input));
         context.set_deadline(deadline);
         context
@@ -399,15 +435,15 @@ impl McpServer {
 
     fn tools_call(
         &self,
-        call: Call<'_>,
+        params: Option<JsonValue<'_>>,
         deadline: Option<Instant>,
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
         match &self.config.isolation {
-            Isolation::InProcess => self.call_tool(call.params, deadline, version),
+            Isolation::InProcess => self.call_tool(params, deadline, version),
             Isolation::Children(program) => {
-                self.call_in_child(program, call.params, deadline, message_len, version)
+                self.call_in_child(program, params, deadline, message_len, version)
             }
         }
     }
@@ -449,15 +485,6 @@ fn repeats_a_key(value: JsonValue<'_>) -> bool {
         || value
             .entries()
             .any(|(key, item)| !keys.insert(key) || repeats_a_key(item))
-}
-
-fn initialize(version: ProtocolVersion) -> String {
-    format!(
-        r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
-        version.as_str(),
-        weavon::WEAVON_VERSION,
-        q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
-    )
 }
 
 #[cfg(test)]
@@ -550,6 +577,38 @@ mod tests {
             assert_eq!(offered(params), "2025-06-18", "{params}");
         }
         assert_eq!(PROTOCOL_VERSION, "2025-06-18");
+    }
+
+    #[test]
+    fn deterministic_mcp_conversion_inherits_the_process_epoch() {
+        const CHILD: &str = "WEAVON_MCP_EPOCH_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("deterministic_mcp_conversion_inherits_the_process_epoch")
+                .env(CHILD, "1")
+                .env("SOURCE_DATE_EPOCH", " 1700000000 ")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let mut context = server.context(None, tools::find("convert").unwrap());
+        assert_eq!(context.source_date_epoch(), Some(1_700_000_000));
+        assert_eq!(
+            context.host().environment_variable("SOURCE_DATE_EPOCH"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_server_with_no_root_gives_each_tool_a_sandbox() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        assert!(server.root.is_none());
+        for name in ["convert", "edit", "extract", "lint"] {
+            let tool = tools::find(name).unwrap();
+            assert!(server.context(None, tool).is_sandboxed(), "{name}");
+        }
     }
 
     #[test]

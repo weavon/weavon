@@ -7,6 +7,10 @@ use std::sync::OnceLock;
 pub(crate) fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+            continue;
+        }
         let code = u32::from(c);
         if (0x13A0..=0x13F5).contains(&code) {
             out.push(c);

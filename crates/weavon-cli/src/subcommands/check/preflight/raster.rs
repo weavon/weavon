@@ -1,4 +1,5 @@
-use crate::CliResult as Result;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_font::{Face, FontLimits};
 use weavon_pages::{Color, Page, PageItem, PathOp, VectorPath};
@@ -50,7 +51,7 @@ fn path(path: &VectorPath) -> Item {
             paint: paint(s.color),
             width: s.width.into(),
             opacity: s.opacity.into(),
-            dash_array: s.dash.iter().copied().map(f64::from).collect(),
+            dash_array: s.dash.iter().copied().map(f64::from).collect_vec(),
             dash_offset: s.dash_phase.into(),
             ..Default::default()
         }),
@@ -172,7 +173,7 @@ pub(super) fn scene(
                         index,
                         image.bbox,
                         UNSUPPORTED,
-                        "The preview cannot decode this image.",
+                        cold!("The preview cannot decode this image."),
                         findings,
                     )?;
                 }

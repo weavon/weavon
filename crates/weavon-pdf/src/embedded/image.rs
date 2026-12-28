@@ -17,15 +17,17 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use weavon_archive::fetch::fetch_resource;
 use weavon_archive::image::image_size;
-use weavon_ast::Attr;
+use weavon_archive::media::base64_encode;
 use weavon_core::shared::sha256_hex;
 use weavon_core::{Context, Diagnostic, Error};
 
 use crate::{BoxError, PdfResult as Result};
-use weavon_vector::{PdfResources, SvgLimits, parse_svg};
+use weavon_vector::{PdfResources, SvgLimits, parse_svg_with_effects};
 
+use super::fragment::compile_page;
 use super::image_decode::{self, DecodedImage, check_input_dimensions, target_dimensions};
 use super::page_import::ImportedPage;
+use weavon_typeset::graphics::{Graphic, Graphics, MAX_POINTS, MIN_POINTS};
 
 mod jpeg_info;
 mod png;
@@ -52,11 +54,6 @@ pub(super) const MAX_IMAGES: usize = 4096;
 /// The largest number of image sources that fail in one document, so many
 /// broken images cannot repeat the work.
 pub(super) const MAX_FAILED_SOURCES: usize = 1024;
-/// The largest width or height of an image on the page, in points. It is
-/// the largest page side.
-pub(super) const MAX_POINTS: f64 = 14_400.0;
-/// The smallest width or height of an image on the page, in points.
-const MIN_POINTS: f64 = 0.5;
 /// The largest initial buffer for decompressed PNG data. The buffer grows
 /// only when the data is really there.
 const INFLATE_RESERVE: usize = 256 * 1024;
@@ -122,7 +119,8 @@ pub(super) enum Form {
         limits: SvgLimits,
         source: String,
     },
-    /// A content stream of `width` × `height` units.
+    /// A content stream of `width` × `height` units. The image samples in
+    /// `resources` are zlib data.
     Vector {
         ops: String,
         width: f64,
@@ -295,10 +293,9 @@ impl Budget {
     /// least `color` bytes of color samples.
     fn decode(self, work: u64, color: u64) -> std::result::Result<(), Failure> {
         if work > self.work {
-            return Err(over_budget(weavon_ast::join_text!(
-                "the images of the document tried to decode more than ",
-                mib(self.limit.work),
-                " MiB"
+            return Err(over_budget(say!(
+                "the images of the document tried to decode more than {} MiB",
+                mib(self.limit.work)
             )));
         }
         // Deflate makes data at most 1032 times smaller, and zlib adds 6 bytes.
@@ -308,19 +305,14 @@ impl Budget {
     /// Fails when the PDF cannot store `stored` more bytes.
     fn store(self, stored: u64) -> std::result::Result<(), Failure> {
         if stored > self.document {
-            return Err(over_budget(weavon_ast::join_text!(
-                "the images of the document need more than ",
-                mib(self.limit.document),
-                " MiB in the PDF"
+            return Err(over_budget(say!(
+                "the images of the document need more than {} MiB in the PDF",
+                mib(self.limit.document)
             )));
         }
         Ok(())
     }
 }
-
-/// Cached outcome of compiling and importing one LaTeX fragment: either
-/// `(image_index, natural_size_pt)` or the diagnostic failure reason.
-pub(super) type FragmentCacheEntry = std::result::Result<(usize, (f64, f64)), String>;
 
 /// The images of one document. Each different image loads one time, and
 /// identical image bytes share one PDF object.
@@ -328,9 +320,8 @@ pub(super) struct ImageStore {
     images: Vec<Image>,
     by_digest: HashMap<String, usize>,
     by_url: Vec<(String, Option<usize>)>,
-    /// Cached LaTeX fragment imports keyed by `(preamble, source)` digest so
-    /// multi-pass layout reuses imported pages without double-counting slots.
-    by_fragment: Vec<(String, FragmentCacheEntry)>,
+    by_fragment: Vec<(String, std::result::Result<Graphic, String>)>,
+    fragment_preamble: String,
     /// The stored bytes of the images in `images`.
     stored: u64,
     /// The decoded bytes of all images that passed the budget check before
@@ -352,12 +343,13 @@ pub(super) struct ImageStore {
 impl ImageStore {
     /// Returns an empty store. With `pdfa`, a CMYK image gives
     /// `W_PDF_PDFA_CMYK_IMAGE` and the PDF shows its alt text.
-    pub(super) fn new(pdfa: bool, limit: ImageLimit) -> Self {
+    pub(super) fn new(pdfa: bool, limit: ImageLimit, fragment_preamble: String) -> Self {
         ImageStore {
             images: Vec::new(),
             by_digest: HashMap::new(),
             by_url: Vec::new(),
             by_fragment: Vec::new(),
+            fragment_preamble,
             stored: 0,
             work: 0,
             limit,
@@ -372,12 +364,7 @@ impl ImageStore {
     /// the PDF must show the alt text. A failed image gives the warning
     /// `W_PDF_IMAGE_FALLBACK` one time for each URL. Returns an error only
     /// when the conversion must stop.
-    pub(super) fn load(
-        &mut self,
-        context: &mut Context,
-        url: &str,
-        alt: &str,
-    ) -> Result<Option<usize>> {
+    fn load(&mut self, context: &mut Context, url: &str, alt: &str) -> Result<Option<usize>> {
         // A long data URI keys the cache by its digest, so the cache does
         // not keep a second copy of the image.
         let key = if url.len() > 1024 {
@@ -396,17 +383,13 @@ impl ImageStore {
             if !self.stopped {
                 self.stopped = true;
                 let limit = if self.failed_sources >= MAX_FAILED_SOURCES {
-                    weavon_ast::join_text!(MAX_FAILED_SOURCES, " image sources that fail")
+                    say!("{} image sources that fail", MAX_FAILED_SOURCES)
                 } else {
                     weavon_ast::join_text!(MAX_IMAGES, " images")
                 };
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_IMAGE_FALLBACK",
-                    weavon_ast::join_text!(
-                        "The document has more than ",
-                        limit,
-                        ". The PDF shows the alt text for each later image."
-                    ),
+                    say!("The document has more than {}. The PDF shows the alt text for each later image.", limit),
                 ));
             }
             return Ok(None);
@@ -419,9 +402,9 @@ impl ImageStore {
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_PDFA_CMYK_IMAGE",
-                            weavon_ast::join_text!("The image ", short_url(url), " is a CMYK JPEG, and PDF/A with an sRGB output intent cannot show CMYK colors. The PDF shows the alt text."),
+                            say!("The image {} is a CMYK JPEG, and PDF/A with an sRGB output intent cannot show CMYK colors. The PDF shows the alt text.", short_url(url)),
                         )
-                        .with_help("Convert the image to RGB, or use --pdf-standard=none or pdfua-1 for a PDF without PDF/A."),
+                        .with_help(cold!("Convert the image to RGB, or use --pdf-standard=none or pdfua-1 for a PDF without PDF/A.")),
                     );
                     None
                 }
@@ -430,27 +413,31 @@ impl ImageStore {
                     sandbox_network,
                 } => {
                     let help = if sandbox_network {
-                        "Pass a local image file or embed the image as a data URI, or run without --sandbox."
+                        cold!(
+                            "Pass a local image file or embed the image as a data URI, or run without --sandbox."
+                        )
                     } else {
-                        "Check that the image path exists and is readable, or pass --resource-path."
+                        cold!(
+                            "Check that the image path exists and is readable, or pass --resource-path."
+                        )
                     };
                     warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Skip(reason) => {
-                    let help = "Use a JPEG, PNG, GIF, WebP or SVG image within the size limits.";
+                    let help =
+                        cold!("Use a JPEG, PNG, GIF, WebP or SVG image within the size limits.");
                     warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Budget(reason) => {
                     let help = if self.limit.can_raise {
-                        weavon_ast::join_text!(
-                            "Raise the limit with -V pdf-max-image-mib=N (up to ",
-                            MAX_IMAGE_MIB,
-                            ")."
+                        say!(
+                            "Raise the limit with -V pdf-max-image-mib=N (up to {}).",
+                            MAX_IMAGE_MIB
                         )
                     } else {
-                        "Use smaller or fewer images.".to_owned()
+                        say!("Use smaller or fewer images.")
                     };
                     warn_fallback(context, url, alt, &reason, help);
                     None
@@ -483,7 +470,7 @@ impl ImageStore {
             || lower.starts_with("https:")
             || lower.starts_with("ftp:");
         if remote && context.host().is_sandboxed() {
-            return fetch_fail("the sandbox does not allow network access", true);
+            return fetch_fail(cold!("the sandbox does not allow network access"), true);
         }
         let resource_path = context.state.resource_path.clone();
         let limit = context.limits.max_resource_size;
@@ -497,11 +484,7 @@ impl ImageStore {
             return Ok(index);
         }
         if self.images.len() >= MAX_IMAGES {
-            return skip(weavon_ast::join_text!(
-                "the document has more than ",
-                MAX_IMAGES,
-                " images"
-            ));
+            return skip(say!("the document has more than {} images", MAX_IMAGES));
         }
         let budget = Budget {
             document: self.limit.document.saturating_sub(self.stored),
@@ -515,13 +498,10 @@ impl ImageStore {
                 max_bytes: usize::try_from(limit).unwrap_or(usize::MAX),
                 ..SvgLimits::default()
             };
-            let (scene, unsupported) = match parse_svg(&bytes, &limits) {
+            let (scene, unsupported) = match parse_svg_with_effects(&bytes, &limits) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    return skip(weavon_ast::join_text!(
-                        "the SVG image does not parse: ",
-                        error
-                    ));
+                    return skip(say!("the SVG image does not parse: {}", error));
                 }
             };
             let mut seen: Vec<&str> = Vec::new();
@@ -535,20 +515,14 @@ impl ImageStore {
                 context.emit_diagnostic(
                     Diagnostic::warning(
                         "W_SVG_FEATURE_UNSUPPORTED",
-                        weavon_ast::join_text!(
-                            "The SVG image ",
-                            short_url(url),
-                            " uses features that the embedded PDF engine does not draw: ",
-                            seen.join(", "),
-                            "."
-                        ),
+                        say!("The SVG image {} uses features that the embedded PDF engine does not draw: {}.", short_url(url), seen.join(", ")),
                     )
-                    .with_help("Simplify the SVG image, or convert it to PNG."),
+                    .with_help(cold!("Simplify the SVG image, or convert it to PNG.")),
                 );
             }
             let (w, h) = (scene.width, scene.height);
             if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-                return skip("the SVG image has no size");
+                return skip(note!("the SVG image has no size"));
             }
             // One CSS pixel is 0.75 points.
             let natural = (
@@ -578,46 +552,75 @@ impl ImageStore {
         Ok(index)
     }
 
-    pub(super) fn get(&self, index: usize) -> &Image {
-        self.images.at(index)
-    }
-
-    /// Adds a form XObject image, for example an imported page. Returns
-    /// `None` when the document has too many images.
-    pub(super) fn add_form(&mut self, form: Form, natural: (f64, f64)) -> Option<usize> {
+    fn add_fragment(
+        &mut self,
+        context: &mut Context,
+        source: &str,
+    ) -> std::result::Result<Graphic, String> {
+        let page = compile_page(context, &self.fragment_preamble, source)?;
+        let [x1, y1, x2, y2] = page.bbox;
+        let natural = (x2 - x1, y2 - y1);
         if self.images.len() >= MAX_IMAGES {
-            return None;
+            return Err(say!("the document has too many images"));
         }
-        let natural = (
-            natural.0.clamp(MIN_POINTS, MAX_POINTS),
-            natural.1.clamp(MIN_POINTS, MAX_POINTS),
-        );
-        self.images.push(Image::form(form, natural));
-        Some(self.images.len() - 1)
+        self.images
+            .push(Image::form(Form::Page(Box::new(page)), natural));
+        Ok(Graphic {
+            index: self.images.len() - 1,
+            natural,
+            baseline: None,
+        })
     }
 
-    /// Looks up a previously compiled/imported LaTeX fragment by content key.
-    pub(super) fn fragment_cached(&self, key: &str) -> Option<&FragmentCacheEntry> {
-        self.by_fragment
-            .binary_search_by(|(k, _)| k.as_str().cmp(key))
-            .ok()
-            .map(|i| &self.by_fragment[i].1)
+    /// Moves the images out of the store.
+    pub(super) fn into_images(self) -> Vec<Image> {
+        self.images
+    }
+}
+
+impl Graphics for ImageStore {
+    fn image(&mut self, context: &mut Context, url: &str, alt: &str) -> Result<Option<Graphic>> {
+        Ok(self.load(context, url, alt)?.map(|index| {
+            let image = self.images.at(index);
+            Graphic {
+                index,
+                natural: image.natural,
+                baseline: image.baseline,
+            }
+        }))
     }
 
-    /// Stores a compiled/imported LaTeX fragment result under its content key.
-    pub(super) fn cache_fragment(&mut self, key: String, result: FragmentCacheEntry) {
+    fn data_uri(&mut self, context: &mut Context, url: &str) -> Option<String> {
+        // The load gives the diagnostic of an image that the PDF cannot show.
+        self.load(context, url, "").ok()??;
+        let resource_path = context.state.resource_path.clone();
+        let limit = context.limits.max_resource_size;
+        let (bytes, mime) = fetch_resource(context, url.trim(), &resource_path, &[], limit).ok()?;
+        Some(weavon_ast::join_text!(
+            "data:",
+            mime,
+            ";base64,",
+            base64_encode(&bytes)
+        ))
+    }
+
+    fn fragment(
+        &mut self,
+        context: &mut Context,
+        source: &str,
+    ) -> std::result::Result<Graphic, String> {
+        let key = sha256_hex(source.as_bytes());
         match self
             .by_fragment
             .binary_search_by(|(k, _)| k.as_str().cmp(key.as_str()))
         {
-            Ok(i) => self.by_fragment[i].1 = result,
-            Err(i) => self.by_fragment.insert(i, (key, result)),
+            Ok(i) => self.by_fragment[i].1.clone(),
+            Err(i) => {
+                let result = self.add_fragment(context, source);
+                self.by_fragment.insert(i, (key, result.clone()));
+                result
+            }
         }
-    }
-
-    /// Moves the images out of the store.
-    pub(super) fn take_images(&mut self) -> Vec<Image> {
-        std::mem::take(&mut self.images)
     }
 }
 
@@ -708,8 +711,11 @@ fn decode(
                     Err(err)
                 }
                 Err(_) if convert_cmyk => Err(Failure(Box::new(FailureKind::PdfaCmyk))),
-                Err(_) if oversized => skip(format!(
-                    "the image is {orig_w} x {orig_h} pixels, and the limit is {MAX_DIMENSION} pixels for each side"
+                Err(_) if oversized => skip(say!(
+                    "the image is {} x {} pixels, and the limit is {} pixels for each side",
+                    orig_w,
+                    orig_h,
+                    MAX_DIMENSION
                 )),
                 Err(err) => Err(err),
             };
@@ -741,7 +747,7 @@ fn decode(
     }
     if image_decode::is_webp(&bytes) {
         let Ok(size) = image_size(&bytes, 72) else {
-            return skip("the WebP file has no valid size");
+            return skip(note!("the WebP file has no valid size"));
         };
         return decode_raster(
             &bytes,
@@ -752,7 +758,7 @@ fn decode(
             image_decode::decode_webp,
         );
     }
-    skip("the image is not a JPEG, PNG, GIF, or WebP file")
+    skip(note!("the image is not a JPEG, PNG, GIF, or WebP file"))
 }
 
 /// Gives the warning `W_PDF_IMAGE_FALLBACK` for the image at `url`.
@@ -760,8 +766,10 @@ fn warn_fallback(context: &mut Context, url: &str, alt: &str, reason: &str, help
     let url = short_url(url);
     let mut diagnostic = Diagnostic::warning(
         "W_PDF_IMAGE_FALLBACK",
-        format!(
-            "The embedded PDF engine cannot show the image {url}: {reason}. The PDF shows the alt text."
+        say!(
+            "The embedded PDF engine cannot show the image {}: {}. The PDF shows the alt text.",
+            url,
+            reason
         ),
     )
     .with_help(help);
@@ -817,81 +825,35 @@ fn be32(bytes: &[u8], at: usize) -> Option<u32> {
 
 /// Compresses bytes with zlib. The output depends on the input only.
 fn zlib(bytes: &[u8]) -> std::result::Result<Vec<u8>, Failure> {
-    deflate(bytes).map_or_else(|_| skip("the image data did not compress"), Ok)
+    deflate(bytes).map_or_else(|_| skip(note!("the image data did not compress")), Ok)
 }
 
 /// Compresses bytes with zlib at the default level. The output depends on
 /// the input only.
 pub(super) fn deflate(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut encoder = ZlibEncoder::new(
-        Vec::with_capacity(bytes.len() / 2 + 64),
-        Compression::default(),
-    );
-    encoder.write_all(bytes)?;
-    encoder.finish()
+    Deflater::default().compress(bytes)
 }
 
-// Size.
+pub(super) struct Deflater(ZlibEncoder<Vec<u8>>);
 
-/// Returns the width and the height that the attributes of an image ask
-/// for, in points. `content` is the width and the height of the page
-/// content area, for percentages. A missing dimension keeps the aspect
-/// ratio, and no dimension gives the natural size. Each side is at most
-/// [`MAX_POINTS`], with the same aspect ratio.
-pub(super) fn requested_size(attr: &Attr, natural: (f64, f64), content: (f64, f64)) -> (f64, f64) {
-    let attribute = |name: &str, whole: f64| {
-        attr.attributes
-            .iter()
-            .find(|(key, _)| key == name)
-            .and_then(|(_, value)| attribute_length(value, whole))
-    };
-    let (natural_w, natural_h) = (natural.0.max(0.01), natural.1.max(0.01));
-    let ratio = natural_h / natural_w;
-    let size = match (
-        attribute("width", content.0),
-        attribute("height", content.1),
-    ) {
-        (Some(w), Some(h)) => (w, h),
-        (Some(w), None) => (w, w * ratio),
-        (None, Some(h)) => (h / ratio, h),
-        (None, None) => (natural_w, natural_h),
-    };
-    fit(size, MAX_POINTS, MAX_POINTS)
+impl Default for Deflater {
+    fn default() -> Self {
+        Self(ZlibEncoder::new(Vec::new(), Compression::default()))
+    }
 }
 
-/// Reads an image dimension: a length with a unit, a percentage of
-/// `whole`, or a number of pixels at 96 pixels for each inch. The result
-/// is at most [`MAX_POINTS`].
-fn attribute_length(value: &str, whole: f64) -> Option<f64> {
-    let value = value.trim();
-    let points = if let Some(percent) = value.strip_suffix('%') {
-        percent.trim().parse::<f64>().ok()? / 100.0 * whole
-    } else if let Ok(pixels) = value.parse::<f64>() {
-        pixels * 0.75
-    } else {
-        super::parse_points(value)?
-    };
-    (points.is_finite() && points > 0.0).then(|| points.min(MAX_POINTS))
-}
-
-/// Scales a size down to fit in `max_w` x `max_h`, with the same aspect
-/// ratio. A size that fits stays the same. The result is always finite and
-/// at least [`MIN_POINTS`] on each side: a side that is not a positive
-/// number counts as [`MIN_POINTS`], and a limit that is not a positive
-/// number counts as [`MAX_POINTS`].
-pub(super) fn fit((w, h): (f64, f64), max_w: f64, max_h: f64) -> (f64, f64) {
-    let positive = |value: f64| value.is_finite() && value > 0.0;
-    let side = |value: f64| if positive(value) { value } else { MIN_POINTS };
-    let limit = |value: f64| {
-        if positive(value) {
-            value.min(MAX_POINTS)
-        } else {
-            MAX_POINTS
+impl Deflater {
+    pub(super) fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+        let encoder = &mut self.0;
+        encoder.get_mut().reserve_exact(bytes.len() / 2 + 64);
+        let compressed = (encoder.write_all(bytes))
+            .and_then(|()| encoder.try_finish())
+            .and_then(|()| encoder.reset(Vec::new()));
+        if compressed.is_err() {
+            *self = Self::default();
         }
-    };
-    let (w, h) = (side(w), side(h));
-    let scale = (limit(max_w) / w).min(limit(max_h) / h).min(1.0);
-    ((w * scale).max(MIN_POINTS), (h * scale).max(MIN_POINTS))
+        compressed
+    }
 }
 
 #[cfg(test)]
@@ -925,84 +887,6 @@ mod tests {
         assert_eq!(to_8_bits(1, 1), 255);
         assert_eq!(to_8_bits(2, 2), 170);
         assert_eq!(to_8_bits(0xABCD, 16), 0xAB);
-    }
-
-    #[test]
-    fn reads_size_attributes() {
-        let attr = |pairs: &[(&str, &str)]| {
-            Attr::new(
-                "",
-                vec![],
-                pairs
-                    .iter()
-                    .map(|(key, value)| ((*key).into(), (*value).into()))
-                    .collect(),
-            )
-        };
-        let natural = (200.0, 100.0);
-        let content = (400.0, 600.0);
-        assert_eq!(requested_size(&attr(&[]), natural, content), (200.0, 100.0));
-        assert_eq!(
-            requested_size(&attr(&[("width", "1in")]), natural, content),
-            (72.0, 36.0)
-        );
-        assert_eq!(
-            requested_size(&attr(&[("height", "50%")]), natural, content),
-            (600.0, 300.0)
-        );
-        assert_eq!(
-            requested_size(
-                &attr(&[("width", "100"), ("height", "2cm")]),
-                natural,
-                content
-            ),
-            (75.0, 72.0 / 2.54 * 2.0)
-        );
-        assert_eq!(
-            requested_size(&attr(&[("width", "huge")]), natural, content),
-            natural
-        );
-        assert_eq!(fit((800.0, 400.0), 400.0, 1000.0), (400.0, 200.0));
-        assert_eq!(fit((100.0, 50.0), 400.0, 1000.0), (100.0, 50.0));
-    }
-
-    #[test]
-    fn extreme_sizes_stay_finite_and_bounded() {
-        let attr = |key: &str, value: &str| Attr::new("", vec![], vec![(key.into(), value.into())]);
-        let natural = (10.0, 20.0);
-        let content = (468.0, 648.0);
-        for (key, value) in [
-            ("width", "1e308"),
-            ("height", "1e308"),
-            ("width", "inf"),
-            ("width", "-5"),
-            ("height", "0"),
-            ("width", "NaN"),
-            ("width", "1e308%"),
-        ] {
-            let (w, h) = requested_size(&attr(key, value), natural, content);
-            assert!(w.is_finite() && h.is_finite(), "{key}={value}: {w} x {h}");
-            assert!((MIN_POINTS..=MAX_POINTS).contains(&w), "{key}={value}: {w}");
-            assert!((MIN_POINTS..=MAX_POINTS).contains(&h), "{key}={value}: {h}");
-        }
-        // A huge width keeps the aspect ratio of the image.
-        assert_eq!(
-            requested_size(&attr("width", "1e308"), natural, content),
-            (7200.0, 14_400.0)
-        );
-        for size in [
-            (f64::INFINITY, 10.0),
-            (f64::NAN, f64::NAN),
-            (0.0, 0.0),
-            (-1.0, 5.0),
-            (1e308, 1e308),
-        ] {
-            let (w, h) = fit(size, 468.0, 648.0);
-            assert!(w.is_finite() && h.is_finite() && w >= MIN_POINTS && h >= MIN_POINTS);
-            assert!(w <= 468.0 && h <= 648.0, "{size:?}: {w} x {h}");
-        }
-        let (w, h) = fit((100.0, 50.0), f64::NAN, 0.0);
-        assert_eq!((w, h), (100.0, 50.0));
     }
 
     #[test]

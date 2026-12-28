@@ -1,4 +1,4 @@
-harfrust 0.13.3 (https://github.com/harfbuzz/harfrust), licence MIT.
+harfrust 0.16.2 (https://github.com/harfbuzz/harfrust), licence MIT.
 The text of LICENSE of the release follows.
 
 The MIT License (MIT)

@@ -4,28 +4,39 @@ use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::csljson::reference_to_meta;
 use weavon_citeproc::reference::{Date, DateParts, Reference, Val, Variable, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
-use weavon_core::Limits;
+use weavon_core::shared::PushCold as _;
+use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::{Context, Limits};
 use weavon_latex_reader::FieldOptions;
 
-use crate::{Fields, Locations, charge, depth_error, names, parse_field, string, syntax};
+use crate::{
+    Fields, Located, Locations, charge, depth_error, names, parse_field, sorted, string, syntax,
+    words,
+};
 
 pub(crate) fn read(
     text: &str,
     limits: &Limits,
     latex: bool,
     locations: &Locations<'_>,
-) -> Result<Vec<MetaValue>> {
-    let (entries, mut budget) = syntax::parse(text, limits, latex, locations)?;
+    context: &Context,
+    language: Option<&weavon_citeproc::Lang>,
+) -> Result<Vec<Located>> {
+    let (entries, mut budget) = syntax::parse(text, limits, latex, locations, context)?;
     let mut out = Vec::with_capacity(entries.len());
     for entry in &entries {
         if entry.kind == "xdata" {
             continue;
         }
+        crate::check_deadline(context)?;
         // Count each use of an inherited field before conversion.
         for value in entry.fields.values() {
             charge(&mut budget, value.len())?;
         }
-        out.push(convert(entry, latex, limits)?);
+        out.push((
+            entry.place.clone(),
+            convert(entry, latex, limits, language)?,
+        ));
     }
     Ok(out)
 }
@@ -47,11 +58,13 @@ impl<'a> Record<'a> {
         })
     }
 
+    fn raw(&self, key: &str) -> Option<&'a str> {
+        self.entry.fields.get(key).map(|value| &**value)
+    }
+
     fn get(&self, key: &str) -> Option<&'a str> {
-        self.entry
-            .fields
-            .get(key)
-            .map(|value| value.trim())
+        self.raw(key)
+            .map(str::trim)
             .filter(|value| !value.is_empty())
     }
 
@@ -68,7 +81,11 @@ impl<'a> Record<'a> {
     }
 
     fn parsed_field(&self, text: &str) -> Result<Option<Vec<Inline>>> {
-        let text = field_tex(&names::normalized(text));
+        let text = names::normalized(text);
+        if text.split(' ').all(crate::is_plain_latex_word) {
+            return Ok(Some(words(&text)));
+        }
+        let text = field_tex(text);
         let Some(mut parts) = parse_field(
             &text,
             FieldOptions {
@@ -132,7 +149,7 @@ impl<'a> Record<'a> {
                 if let Inline::Span(b) = item
                     && b.0.classes.is_empty()
                     && b.1.iter().any(|item| matches!(item, Inline::Str(text)
-                        if text.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(char::is_lowercase))))
+                        if text.split(|c: char| !is_haskell_alphanum(c)).any(|word| word.starts_with(char::is_lowercase))))
                 {
                     b.0.classes.push(weavon_core::shared::text_from("nocase"));
                 }
@@ -201,7 +218,12 @@ impl<'a> Record<'a> {
     }
 }
 
-fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaValue> {
+fn convert(
+    entry: &syntax::Entry,
+    latex: bool,
+    limits: &Limits,
+    document_language: Option<&weavon_citeproc::Lang>,
+) -> Result<MetaValue> {
     let mut record = Record {
         entry,
         latex,
@@ -221,7 +243,13 @@ fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaVa
         }
         language(lang)
     });
-    record.english = lang.is_none_or(|lang| lang == "en" || lang.starts_with("en-"));
+    record.english = lang
+        .or_else(|| document_language.map(|tag| tag.language.as_str()))
+        .is_none_or(|tag| {
+            tag.split('-')
+                .next()
+                .is_some_and(|base| base.eq_ignore_ascii_case("en"))
+        });
     let kind = kind(&entry.kind);
     let mut map = Fields::new();
     string(&mut map, "id", &entry.id);
@@ -239,7 +267,7 @@ fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaVa
     publication_fields(&record, &mut map, kind)?;
     identifier_fields(&record, &mut map, kind);
     date_fields(&record, &mut map);
-    Ok(MetaValue::MetaMap(map))
+    Ok(sorted(map))
 }
 
 fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
@@ -247,7 +275,7 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
         || record
             .get("options")
             .is_some_and(|options| options.split(',').any(|part| part.trim() == "useprefix"));
-    for (key, field) in [
+    for &(key, field) in &[
         ("author", "author"),
         ("editor", "editor"),
         ("bookauthor", "container-author"),
@@ -269,7 +297,7 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
 }
 
 fn plain_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
-    for (key, field) in [
+    for &(key, field) in &[
         ("abstract", "abstract"),
         ("edition", "edition"),
         ("chapter", "chapter-number"),
@@ -306,7 +334,7 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
         let parts = if localized != value {
             vec![Inline::Str(weavon_core::shared::text_from(localized))]
         } else if kind == "article-journal"
-            && let Ok(number) = value.parse::<u64>()
+            && let Some(number) = weavon_data::parse_u64(value)
         {
             let suffix = match (number % 100, number % 10) {
                 (11..=13, _) => "th",
@@ -332,11 +360,13 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
 }
 
 fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
-    let genre = record.get("type").or(match record.entry.kind.as_str() {
-        "phdthesis" => Some("phdthesis"),
-        "mastersthesis" => Some("mathesis"),
-        _ => None,
-    });
+    let genre = record
+        .get("type")
+        .or(weavon_ast::match_name! { record.entry.kind.as_str(),
+            "phdthesis" => Some("phdthesis"),
+            "mastersthesis" => Some("mathesis"),
+            _ => None,
+        });
     if let Some(genre) = genre {
         string(map, "genre", bibstring(genre));
     }
@@ -360,13 +390,12 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
     if let Some(number) = record.get("number") {
         match kind {
             "article-journal" => issue = record.field(number, false)?,
-            "report" | "patent" | "legislation" => {
-                insert(map, "number", record.field(number, false)?)
+            _ => {
+                let part = !weavon_ast::is_name!(kind, "report" | "patent" | "legislation")
+                    && record.get("series").is_some();
+                let target = if part { "collection-number" } else { "number" };
+                insert(map, target, record.field(number, false)?);
             }
-            _ if record.get("series").is_some() => {
-                insert(map, "collection-number", record.field(number, false)?)
-            }
-            _ => insert(map, "number", record.field(number, false)?),
         }
     }
     if let Some(value) = record.get("issue") {
@@ -374,7 +403,7 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
     }
     insert(map, "issue", issue);
     let mut publisher = Vec::new();
-    for field in [
+    for &field in &[
         "school",
         "institution",
         "organization",
@@ -430,10 +459,10 @@ fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
             _ => None,
         };
         if let Some(base) = base {
-            string(map, "url", weavon_data::concat2(base, id));
+            string(map, "url", &weavon_data::concat2(base, id));
         }
     }
-    for key in ["doi", "isbn", "issn", "url", "pmid", "pmcid"] {
+    for &key in &["doi", "isbn", "issn", "url", "pmid", "pmcid"] {
         let show = !record.option(key, "false") || key == "url" && kind == "webpage";
         if show && let Some(value) = record.get(key) {
             string(map, key, value);
@@ -442,13 +471,9 @@ fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
 }
 
 fn date_fields(record: &Record<'_>, map: &mut Fields) {
-    if let Some(date) = record
-        .get("date")
-        .and_then(date_string)
-        .or_else(|| year_month_day(record))
-    {
-        string(map, "issued", date);
-    } else if let Some(year) = record.get("year") {
+    if let Some(date) = date_field(record, "date").or_else(|| year_month_day(record)) {
+        string(map, "issued", &date);
+    } else if let Some(year) = record.raw("year") {
         string(map, "issued", year);
         if year == "forthcoming" {
             insert(
@@ -458,19 +483,21 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
             );
         }
     }
-    for (key, target) in [
+    for &(key, target) in &[
         ("origdate", "original-date"),
         ("urldate", "accessed"),
         ("eventdate", "event-date"),
     ] {
-        if let Some(date) = record.get(key).and_then(date_string) {
-            string(map, target, date);
+        if let Some(date) = date_field(record, key) {
+            string(map, target, &date);
         }
     }
     if !map.contains_key("original-date")
-        && let Some(date) = record.get("origyear").and_then(date_string)
+        && let Some(year) = record.raw("origyear")
     {
-        string(map, "original-date", date);
+        let date = date_string(year.trim()).filter(|date| !date.is_empty());
+        let date = date.unwrap_or_else(|| year.into());
+        string(map, "original-date", &date);
     }
     if let Some(value) = record.get("pubstate") {
         insert(
@@ -495,7 +522,7 @@ fn titles(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     } else {
         record.compound(["journal", "journalsubtitle", "journaltitleaddon"], false)?
     };
-    if matches!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
+    if weavon_ast::is_name!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
         container = record.compound(["title", "subtitle", "titleaddon"], false)?;
         title = record.compound(["issuetitle", "issuesubtitle", "issuetitleaddon"], true)?;
     }
@@ -600,12 +627,20 @@ fn join(out: &mut Vec<Inline>, next: Vec<Inline>, separator: &str) {
     }
     if !out.is_empty() {
         match out.last_mut() {
-            Some(Inline::Str(text)) => text.push_str(separator),
+            Some(Inline::Str(text)) => text.push_str_cold(separator),
             _ => out.push(Inline::Str(weavon_core::shared::text_from(separator))),
         }
         out.push(Inline::Space);
     }
     out.extend(next);
+}
+
+/// Oracle: an empty field is an empty date.
+fn date_field(record: &Record<'_>, key: &str) -> Option<Text> {
+    match record.raw(key)?.trim() {
+        "" => Some(Text::default()),
+        date => date_string(date),
+    }
 }
 
 fn date_string(value: &str) -> Option<Text> {
@@ -631,7 +666,7 @@ pub(crate) const MONTHS: [&str; 12] = [
 
 fn year_month_day(record: &Record<'_>) -> Option<Text> {
     let year = record.get("year")?;
-    if let Ok(number) = year.parse::<i64>() {
+    if let Some(number) = weavon_data::parse_i64(year) {
         let mut parts = vec![number];
         if let Some(month) = record.get("month").and_then(|month| {
             weavon_data::parse_i64(month).or_else(|| {
@@ -655,7 +690,10 @@ fn year_month_day(record: &Record<'_>) -> Option<Text> {
     }
 }
 
-fn field_tex(text: &str) -> String {
+fn field_tex(text: String) -> String {
+    if text.is_ascii() && !text.contains('\\') {
+        return text;
+    }
     let text = text
         .replace("\\hyphen ", "-")
         .replace("\\hyphen{}", "-")

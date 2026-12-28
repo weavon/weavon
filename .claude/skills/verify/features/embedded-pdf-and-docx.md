@@ -8,7 +8,7 @@ Weavon generates PDF 1.7 files directly with its pure Rust engine (no TeX instal
 - `pdf-a2u` applies the `report` preset, emits PDF/A-2u, and passes `--pdf-check=pdfa-2u`.
 - `pdf-ua1-stamped` applies a diagonal watermark and sequential Bates numbers and passes `--pdf-check=pdfua-1`.
 - `pdf-render` renders the default PDF and the stamped PDF to PNG files with `pdftoppm`, and each page has dark pixels.
-- `pdf-compat-boundary` keeps <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode looking for `pdflatex` (exit code 47 when absent) rather than silently switching to the embedded engine.
+- `pdf-compat-boundary` keeps <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode looking for `pdflatex` (exit code 47 when absent) rather than silently switching to the embedded engine.
 - `docx-roundtrip` writes a valid DOCX ZIP archive containing `word/document.xml` and converts it back to Markdown without losing headings, table values, or text.
 - `docx-redline` compares two DOCX files and writes tracked changes (`<w:ins` and `<w:del`) into `word/document.xml`, alongside CriticMarkup diff output for Markdown.
 

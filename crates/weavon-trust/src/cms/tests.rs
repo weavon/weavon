@@ -85,7 +85,7 @@ fn a_change_of_one_bit_makes_a_signature_invalid() {
             assert!(check(&cms, &message).is_err(), "{name}, byte {at}");
             message[at] ^= 1 << (at % 8);
         }
-        let mut signed_parts = vec![parsed.signer.signature.clone()];
+        let mut signed_parts = vec![parsed.signer.signature.to_vec()];
         signed_parts.extend(
             parsed
                 .signer
@@ -117,13 +117,11 @@ fn a_weak_or_an_old_algorithm_is_not_valid() {
 #[test]
 fn an_ecdsa_signature_with_numbers_out_of_range_is_not_valid() {
     let key = certificate("p256");
-    let whole = SignedData::from_der(&data("p256-no-attributes.p7s"))
-        .unwrap()
-        .signer
-        .signature;
-    let mut parts = Reader::new(&whole).enter(SEQUENCE).unwrap();
-    let r = parts.expect(INTEGER).unwrap().whole;
-    let s = parts.expect(INTEGER).unwrap().whole;
+    let cms = data("p256-no-attributes.p7s");
+    let whole = SignedData::from_der(&cms).unwrap().signer.signature;
+    let mut parts = Reader::new(whole).enter(SEQUENCE).unwrap();
+    let r = parts.whole(INTEGER).unwrap();
+    let s = parts.whole(INTEGER).unwrap();
     let verify = |signature: &[u8]| {
         BuiltinVerifier.verify(
             key.public_key(),
@@ -168,10 +166,8 @@ fn a_malformed_key_does_not_pass() {
     let PublicKey::Rsa { modulus, exponent } = certificate("rsa").public_key().clone() else {
         panic!("the certificate has an RSA key");
     };
-    let signature = SignedData::from_der(&data("rsa-pkcs1.p7s"))
-        .unwrap()
-        .signer
-        .signature;
+    let cms = data("rsa-pkcs1.p7s");
+    let signature = SignedData::from_der(&cms).unwrap().signer.signature;
     let mut even = modulus.clone();
     even[255] &= 0xFE;
     let rsa = |modulus: &[u8], exponent: &[u8]| PublicKey::Rsa {
@@ -195,7 +191,7 @@ fn a_malformed_key_does_not_pass() {
         (PublicKey::Other(Vec::new()), RSA, Unsupported),
         (rsa(&modulus, &exponent), ECDSA, Unsupported),
     ] {
-        let found = BuiltinVerifier.verify(&key, algorithm, MESSAGE, &signature);
+        let found = BuiltinVerifier.verify(&key, algorithm, MESSAGE, signature);
         assert_eq!(found, Err(error), "{key:?}");
     }
     let key = rsa(&modulus, &exponent);
@@ -210,7 +206,7 @@ fn a_malformed_key_does_not_pass() {
         salt_len: usize::MAX,
     };
     assert_eq!(
-        BuiltinVerifier.verify(&key, salt_too_long, MESSAGE, &signature),
+        BuiltinVerifier.verify(&key, salt_too_long, MESSAGE, signature),
         Err(Invalid)
     );
 }
@@ -230,7 +226,8 @@ fn zeros_in_front_do_not_change_an_rsa_key() {
     let PublicKey::Rsa { modulus, exponent } = certificate("rsa").public_key().clone() else {
         panic!("the certificate has an RSA key");
     };
-    let signature = SignedData::from_der(&data("rsa-pkcs1.p7s")).unwrap().signer;
+    let cms = data("rsa-pkcs1.p7s");
+    let signature = SignedData::from_der(&cms).unwrap().signer;
     let signed = signature.attributes.unwrap().signed;
     let verify = |modulus: &[u8], exponent: &[u8], algorithm, message: &[u8], signature: &[u8]| {
         let (modulus, exponent) = (modulus.to_vec(), exponent.to_vec());
@@ -240,7 +237,7 @@ fn zeros_in_front_do_not_change_an_rsa_key() {
     let with_zeros = |number: &[u8]| [&[0; 3], number].concat();
     let long_key = (with_zeros(&modulus), with_zeros(&exponent));
     assert_eq!(
-        verify(&long_key.0, &long_key.1, RSA, &signed, &signature.signature),
+        verify(&long_key.0, &long_key.1, RSA, &signed, signature.signature),
         Ok(())
     );
 
@@ -313,7 +310,9 @@ fn a_signature_of_another_certificate_is_not_valid() {
     let cms = data("rsa-pkcs1-sha512.p7s");
     let mut parsed = SignedData::from_der(&cms).unwrap();
     let attributes = parsed.signer.attributes.as_mut().unwrap();
-    attributes.certificates[0].digest[0] ^= 1;
+    let mut digest = attributes.certificates[0].digest.to_vec();
+    digest[0] ^= 1;
+    attributes.certificates[0].digest = &digest;
     let found = parsed.verify(oid::DATA, MESSAGE, &BuiltinVerifier);
     assert_eq!(found.unwrap_err(), CmsError::WrongCertificate);
 
@@ -328,17 +327,18 @@ fn a_signature_of_another_certificate_is_not_valid() {
 
 #[test]
 fn a_timestamp_of_openssl_covers_the_digest_of_the_message() {
-    let token = SignedData::from_der(&data("timestamp.p7s")).unwrap();
-    let content = token.content.clone().unwrap();
+    let cms = data("timestamp.p7s");
+    let token = SignedData::from_der(&cms).unwrap();
+    let content = token.content.unwrap();
     let signer = token
-        .verify(oid::TST_INFO, &content, &BuiltinVerifier)
+        .verify(oid::TST_INFO, content, &BuiltinVerifier)
         .unwrap();
     assert!(signer.certificate.stamps_time());
     assert!(!certificate("rsa").stamps_time());
-    let stamp = TimeStamp::from_der(&content).unwrap();
+    let stamp = TimeStamp::from_der(content).unwrap();
     assert_eq!(stamp.hash, Some(HashAlgorithm::Sha256));
     assert_eq!(stamp.digest, HashAlgorithm::Sha256.digest(MESSAGE));
-    let error = token.verify(oid::DATA, &content, &BuiltinVerifier);
+    let error = token.verify(oid::DATA, content, &BuiltinVerifier);
     assert_eq!(error.unwrap_err(), CmsError::WrongContentType);
 }
 
@@ -410,7 +410,7 @@ fn attribute(cms: &[u8], id: &[u8]) -> usize {
     let signed = attributes.unwrap().signed;
     let mut parts = Reader::new(&signed).enter(SET).unwrap();
     (0..)
-        .find(|_| parts.enter(SEQUENCE).unwrap().expect(OID).unwrap().value == id)
+        .find(|_| parts.enter(SEQUENCE).unwrap().value(OID).unwrap() == id)
         .unwrap()
 }
 
@@ -503,7 +503,8 @@ fn a_signature_can_name_the_certificates_of_its_path() {
     let list = [ATTRIBUTES, &[of_certificate, 1, 0, 0]].concat();
     let length_with = |digest: &[u8]| {
         let id = sequence(&[&writer::octets(digest)]);
-        let cms = SignedData::from_der(&sign_again(&append(&cms, &list, &id))).unwrap();
+        let signed = sign_again(&append(&cms, &list, &id));
+        let cms = SignedData::from_der(&signed).unwrap();
         let signer = cms.verify(oid::DATA, MESSAGE, &BuiltinVerifier).unwrap();
         TrustAnchors::new([certificate("root")])
             .path(
@@ -532,9 +533,10 @@ fn a_damaged_certificate_other_than_the_one_of_the_signer_is_left_out() {
 
 #[test]
 fn a_time_stamp_has_the_form_of_rfc_3161() {
-    let token = SignedData::from_der(&data("timestamp.p7s")).unwrap();
+    let cms = data("timestamp.p7s");
+    let token = SignedData::from_der(&cms).unwrap();
     let info = token.content.unwrap();
-    let time = |text: &[u8]| TimeStamp::from_der(&edit(&info, &[4], &|_| text.to_vec()));
+    let time = |text: &[u8]| TimeStamp::from_der(&edit(info, &[4], &|_| text.to_vec()));
     let whole = time(b"20260602000000Z").unwrap();
     assert_eq!(time(b"20260602000000.5Z").unwrap(), whole);
     assert_eq!(time(b"20260602000000.123456Z").unwrap(), whole);
@@ -546,19 +548,19 @@ fn a_time_stamp_has_the_form_of_rfc_3161() {
         ("no zone", time(b"20260602000000.5")),
         (
             "version 99",
-            TimeStamp::from_der(&edit(&info, &[0], &|_| vec![99])),
+            TimeStamp::from_der(&edit(info, &[0], &|_| vec![99])),
         ),
         (
             "more data in the imprint",
-            TimeStamp::from_der(&append(&info, &[2], &[NULL, 0])),
+            TimeStamp::from_der(&append(info, &[2], &[NULL, 0])),
         ),
         (
             "more data at the end",
-            TimeStamp::from_der(&append(&info, &[], &[NULL, 0])),
+            TimeStamp::from_der(&append(info, &[], &[NULL, 0])),
         ),
         (
             "more data after the value",
-            TimeStamp::from_der(&[&info[..], &[NULL, 0]].concat()),
+            TimeStamp::from_der(&[info, &[NULL, 0]].concat()),
         ),
     ]
     .into_iter()
@@ -598,13 +600,31 @@ fn path(signer: &str, others: &[&str], time: i64) -> std::result::Result<usize, 
 
 #[test]
 fn a_path_leads_through_the_issuers_to_a_trusted_certificate() {
-    for signer in ["rsa", "rsa2049", "p256", "p384", "p521", "signer", "tsa"] {
+    for signer in ["rsa", "rsa2049", "p256", "p384", "p521", "signer"] {
         assert_eq!(
             path(signer, &["rsa", "issuing"], IN_2026),
             Ok(3),
             "{signer}"
         );
     }
+    assert_eq!(
+        path("tsa", &["rsa", "issuing"], IN_2026),
+        Err(PathError::WrongPurpose)
+    );
+    let anchors = TrustAnchors::new([certificate("root")]);
+    let others = vec![certificate("rsa"), certificate("issuing")];
+    assert_eq!(
+        anchors
+            .path_for(
+                &certificate("tsa"),
+                &others,
+                IN_2026,
+                &BuiltinVerifier,
+                crate::x509::Purpose::Timestamp,
+            )
+            .map(|p| p.len()),
+        Ok(3)
+    );
 }
 
 #[test]
@@ -635,4 +655,147 @@ fn a_path_with_a_fault_is_not_trusted() {
         anchors.path(&forged, &[], IN_2026, &BuiltinVerifier),
         Err(PathError::Signature(VerifyError::Invalid))
     );
+}
+
+#[test]
+fn compressed_ecdsa_keys_verify_and_reject_invalid_points() {
+    use HashAlgorithm::{Sha256, Sha384, Sha512};
+    use SignatureAlgorithm::Ecdsa;
+
+    let anchors = TrustAnchors::new([certificate("root-compressed")]);
+    for (name, algorithm, expected_prefix, expected_len) in [
+        ("p256-compressed", Ecdsa(Sha256), 0x02u8, 33usize),
+        ("p384-compressed", Ecdsa(Sha384), 0x03u8, 49usize),
+        ("p521-compressed", Ecdsa(Sha512), 0x03u8, 67usize),
+    ] {
+        let cert = certificate(name);
+        let PublicKey::Ecdsa { point, .. } = cert.public_key() else {
+            panic!("expected ECDSA key for {name}");
+        };
+        assert_eq!(point.first().copied(), Some(expected_prefix), "{name}");
+        assert_eq!(point.len(), expected_len, "{name}");
+
+        let found = check(&data(&format!("{name}.p7s")), MESSAGE).unwrap();
+        assert_eq!(found.algorithm, algorithm, "{name}");
+        assert_eq!(found.certificate, cert, "{name}");
+
+        let chain = anchors.path(&cert, &[], IN_2026, &BuiltinVerifier).unwrap();
+        assert_eq!(chain.len(), 2, "{name}");
+    }
+
+    for (name, curve, algorithm, len, non_residue_byte) in [
+        ("p256", Curve::P256, Ecdsa(Sha256), 32usize, 1u8),
+        ("p384", Curve::P384, Ecdsa(Sha384), 48usize, 1u8),
+        ("p521", Curve::P521, Ecdsa(Sha512), 66usize, 3u8),
+    ] {
+        let cert = certificate(name);
+        let PublicKey::Ecdsa { point, .. } = cert.public_key() else {
+            panic!("expected ECDSA key for {name}");
+        };
+        let cms = data(&format!("{name}.p7s"));
+        let parsed = SignedData::from_der(&cms).unwrap();
+        let signed = parsed.signer.attributes.unwrap().signed;
+        let signature = parsed.signer.signature;
+
+        let mut compressed = Vec::with_capacity(1 + len);
+        compressed.push(0x02 | (point[2 * len] & 1));
+        compressed.extend_from_slice(&point[1..1 + len]);
+        assert_eq!(
+            curve.uncompressed_point(&compressed).as_deref(),
+            Some(point.as_slice()),
+            "{name} decompresses to exact uncompressed point"
+        );
+        assert_eq!(
+            curve.uncompressed_point(point).as_deref(),
+            Some(point.as_slice()),
+            "{name} validates uncompressed point"
+        );
+        let compressed_key = PublicKey::Ecdsa {
+            curve,
+            point: compressed.clone(),
+        };
+        assert_eq!(
+            BuiltinVerifier.verify(&compressed_key, algorithm, &signed, signature),
+            Ok(()),
+            "{name} compressed"
+        );
+
+        let mut flipped_parity = compressed.clone();
+        flipped_parity[0] ^= 1;
+        assert_eq!(
+            BuiltinVerifier.verify(
+                &PublicKey::Ecdsa {
+                    curve,
+                    point: flipped_parity,
+                },
+                algorithm,
+                &signed,
+                signature,
+            ),
+            Err(VerifyError::Invalid),
+            "{name} flipped parity"
+        );
+
+        let mut non_residue = vec![0u8; 1 + len];
+        non_residue[0] = 0x02;
+        non_residue[len] = non_residue_byte;
+        let mut non_residue_odd = non_residue.clone();
+        non_residue_odd[0] = 0x03;
+
+        let mut x_ge_p = vec![0xFFu8; 1 + len];
+        x_ge_p[0] = 0x02;
+        let mut x_ge_p_odd = x_ge_p.clone();
+        x_ge_p_odd[0] = 0x03;
+
+        let mut inf_uncompressed = vec![0u8; 1 + 2 * len];
+        inf_uncompressed[0] = 0x04;
+
+        for bad_point in [
+            non_residue,
+            non_residue_odd,
+            x_ge_p,
+            x_ge_p_odd,
+            inf_uncompressed,
+        ] {
+            assert_eq!(curve.uncompressed_point(&bad_point), None, "{name}");
+            assert_eq!(
+                BuiltinVerifier.verify(
+                    &PublicKey::Ecdsa {
+                        curve,
+                        point: bad_point,
+                    },
+                    algorithm,
+                    &signed,
+                    signature,
+                ),
+                Err(VerifyError::Invalid),
+                "{name} invalid point"
+            );
+        }
+
+        let mut bad_prefix_00 = compressed.clone();
+        bad_prefix_00[0] = 0x00;
+        let mut bad_prefix_05 = compressed.clone();
+        bad_prefix_05[0] = 0x05;
+        let short = compressed[..len].to_vec();
+        let mut long = compressed.clone();
+        long.push(0);
+
+        for unsupported_point in [vec![0x00], bad_prefix_00, bad_prefix_05, short, long] {
+            assert_eq!(curve.uncompressed_point(&unsupported_point), None, "{name}");
+            assert_eq!(
+                BuiltinVerifier.verify(
+                    &PublicKey::Ecdsa {
+                        curve,
+                        point: unsupported_point,
+                    },
+                    algorithm,
+                    &signed,
+                    signature,
+                ),
+                Err(VerifyError::Unsupported),
+                "{name} unsupported encoding"
+            );
+        }
+    }
 }

@@ -63,13 +63,13 @@ impl State<'_> {
                 }
                 i += 1;
             }
-            let text = lines
-                .get(begin..i)
-                .unwrap_or_default()
-                .iter()
-                .map(|s| s.trim())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut text = String::new();
+            for (index, line) in lines.get(begin..i).unwrap_or_default().iter().enumerate() {
+                if index > 0 {
+                    text.push('\n');
+                }
+                text.push_str(line.trim());
+            }
             if let Some(frame) = frames.last_mut() {
                 frame.push(Block::Para(self.inline.parse(&text, depth + tabs)?));
             }
@@ -115,13 +115,18 @@ impl State<'_> {
                 }
             }
             let mut text = if format == Format::T2t {
-                lines
-                    .get(begin..i)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|line| line.get(margin..))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let mut out = String::new();
+                let mut first = true;
+                for line in lines.get(begin..i).unwrap_or_default() {
+                    if let Some(rest) = line.get(margin..) {
+                        if !first {
+                            out.push('\n');
+                        }
+                        first = false;
+                        out.push_str(rest);
+                    }
+                }
+                out
             } else {
                 joined(
                     trim_line(format, definition),

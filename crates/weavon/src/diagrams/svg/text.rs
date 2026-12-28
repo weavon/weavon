@@ -30,6 +30,12 @@ pub(crate) fn bold_text_width(text: &str) -> f64 {
     text_width(text) * BOLD_WIDTH_SCALE
 }
 
+/// Returns the estimated width of one line of monospace text in pixels.
+pub(crate) fn mono_text_width(text: &str) -> f64 {
+    const CHARACTER: f64 = 8.45;
+    text.chars().map(weavon_layout::char_width).sum::<usize>() as f64 * CHARACTER
+}
+
 /// The estimated width of one character at the default font size.
 fn char_width(c: char) -> f64 {
     match weavon_layout::char_width(c) {
@@ -62,4 +68,16 @@ pub(crate) fn label_lines(label: &str) -> Vec<String> {
     text.split('\n')
         .map(|line| line.trim().to_owned())
         .collect()
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    #[test]
+    fn text_width_uses_the_measured_table() {
+        assert_eq!(text_width(""), 0.0);
+        assert!(text_width("中") > text_width("a"));
+        assert_eq!(text_width("a\u{0301}"), text_width("a"));
+    }
 }

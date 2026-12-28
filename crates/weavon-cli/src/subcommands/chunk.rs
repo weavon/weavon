@@ -1,6 +1,7 @@
 //! `weavon chunk`: JSON Lines chunks for retrieval (ADR 34 item 6).
 
-use weavon::Result;
+use crate::Result;
+use crate::cold_text::MessageId;
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 
 use crate::envelope::Facts;
@@ -12,7 +13,8 @@ use super::document::{
 };
 use super::extract::load_scanned;
 
-const KNOWN: &str = "from max-tokens overlap main-content clean base-url output envelope help";
+const KNOWN: MessageId =
+    text_id!("from max-tokens overlap main-content clean base-url output envelope help");
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
@@ -26,7 +28,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => load_options.from = Some(args.value(name, value)?),
+                "-f" | "--from" => load_options.from = Some(args.text(name, value)?),
                 "--max-tokens" => chunk_options.max_tokens = args.number(name, value)?,
                 "--overlap" => {
                     chunk_options.overlap_tokens = args.number(name, value)?;
@@ -40,24 +42,24 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     args.flag(name, value)?;
                     load_options.clean = true;
                 },
-                "--base-url" => load_options.base_url = Some(args.value(name, value)?),
+                "--base-url" => load_options.base_url = Some(args.text(name, value)?),
                 "--envelope" => {
                     args.flag(name, value)?;
                     envelope = true;
                 },
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     check_chunk_options("chunk", &chunk_options, overlap_given)?;
     let mut context = native_context();
     let input = input.filter(|path| !is_stdin(Some(path)));
-    refuse_output_over_input(input.as_deref().unwrap_or("-"), output.as_deref())?;
-    let bytes = read_bytes(input.as_deref(), &mut context)?;
-    let name = input.as_deref().unwrap_or_default();
+    refuse_output_over_input(input.unwrap_or("-"), output)?;
+    let bytes = read_bytes(input, &mut context)?;
+    let name = input.unwrap_or_default();
     let mut facts = envelope.then(|| Facts::of_input(&bytes, name));
     let (doc, _) = load_scanned(&bytes, name, &load_options, facts.as_mut(), &mut context)?;
     drop(bytes);
@@ -65,9 +67,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let chunks = chunk_document(&doc, &chunk_options, &mut context)?;
     let mut jsonl = chunks_to_jsonl(&chunks);
     if let Some(facts) = facts {
-        jsonl = crate::envelope::wrap(&jsonl, &facts.into_meta(), input.as_deref(), true)?;
+        jsonl = crate::envelope::wrap(&jsonl, &facts.into_meta(), input, true)?;
     }
-    write_regular_output(output.as_deref(), jsonl.as_bytes(), "-o takes")?;
+    write_regular_output(output, jsonl.as_bytes(), "-o takes")?;
     Ok(0)
 }
 
@@ -84,16 +86,20 @@ pub(super) fn check_chunk_options(
         ..
     } = *options;
     if max_tokens == 0 {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon {command}: --max-tokens must be 1 or more."
-        )));
+        return Err(opt_err!(
+            "weavon {}: --max-tokens must be 1 or more.",
+            command
+        ));
     }
     // The default overlap (64) is at most half of a smaller chunk, so only
     // an explicit --overlap must be less than --max-tokens.
     if overlap_given && overlap_tokens >= max_tokens {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon {command}: --overlap ({overlap_tokens}) must be less than --max-tokens ({max_tokens})."
-        )));
+        return Err(opt_err!(
+            "weavon {}: --overlap ({}) must be less than --max-tokens ({}).",
+            display: command,
+            overlap_tokens,
+            max_tokens
+        ));
     }
     Ok(())
 }

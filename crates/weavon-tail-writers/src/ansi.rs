@@ -1,3 +1,6 @@
+mod raw;
+
+use raw::RawStyle;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Write;
@@ -11,7 +14,9 @@ use weavon_ast::{
 };
 use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
-use weavon_core::{Context, FormatId, LogMessage, WrapOption, WriterOptions};
+use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, WriterOptions};
+use weavon_core::{terminal_line, terminal_text};
+use weavon_highlight::{Registry, Style, TokenStyle};
 use weavon_layout::{
     Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
     literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined, vcat, vfill, vsep,
@@ -32,7 +37,7 @@ pub(super) fn write(
         options,
         width: width.min(limit),
         notes: Vec::new(),
-        registry: None,
+        highlighter: None,
         padding: 0,
         table_limit_exceeded: false,
         raw_ansi,
@@ -97,16 +102,16 @@ pub(super) fn write(
             } else {
                 titleblock
             };
-            scope.insert("titleblock", Val::Simple(titleblock));
+            scope.insert("titleblock", Val::from(titleblock));
         }
-        scope.insert("body", Val::Simple(body));
+        scope.insert("body", Val::from(body));
         let output_limit =
             usize::try_from(render.context.limits.max_output_size).unwrap_or(usize::MAX);
         let output = template.render_doc_until(&scope, limit.min(output_limit), || {
             render.context.check_deadline().is_err()
         });
         render.context.check_deadline()?;
-        output.ok_or_else(super::output_limit_error)?
+        output.ok_or_else(super::output_limit_error)?.into_layout()
     } else {
         body
     };
@@ -137,9 +142,11 @@ pub(super) fn write(
         render.context.layout_stop(),
     );
     render.context.check_deadline()?;
-    output
-        .ok_or_else(super::output_limit_error)
-        .map_err(Into::into)
+    let mut output = output.ok_or_else(super::output_limit_error)?;
+    if raw_ansi {
+        raw::finish_document(&mut output);
+    }
+    Ok(output)
 }
 
 fn inlines_write_nothing(items: &[Inline], raw_ansi: bool) -> bool {
@@ -267,7 +274,7 @@ fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
 
 fn as_doc(value: &Val) -> Option<&Doc> {
     if let Val::Simple(doc) = value {
-        Some(doc)
+        Some(doc.as_layout())
     } else {
         None
     }
@@ -288,7 +295,7 @@ struct Renderer<'a> {
     /// Each note's body, whether it has no text at all, and whether it ends
     /// with a line break.
     notes: Vec<(Doc, bool, bool)>,
-    registry: Option<Cow<'static, weavon_highlight::Registry>>,
+    highlighter: Option<(Cow<'static, Registry>, Style)>,
     padding: usize,
     table_limit_exceeded: bool,
     /// Pandoc leaves out raw `ansi` content.
@@ -296,6 +303,14 @@ struct Renderer<'a> {
 }
 
 impl Renderer<'_> {
+    fn document_text<'a>(&self, value: &'a str) -> Cow<'a, str> {
+        if self.raw_ansi {
+            terminal_text(value)
+        } else {
+            Cow::Borrowed(value)
+        }
+    }
+
     fn separator(&self) -> Doc {
         center(self.width, separator())
     }
@@ -346,8 +361,9 @@ impl Renderer<'_> {
                     title
                 };
                 let number = if self.options.number_sections && !attr.has_class("unnumbered") {
-                    attr.get("number")
-                        .map_or_else(Doc::default, |number| style(text(number)) + space())
+                    attr.get("number").map_or_else(Doc::default, |number| {
+                        style(text(self.document_text(number))) + space()
+                    })
                 } else {
                     Doc::default()
                 };
@@ -355,7 +371,7 @@ impl Renderer<'_> {
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
-                self.code_block(attr, code)
+                self.code_block(attr, &self.document_text(code))
             }
             Block::BlockQuote(blocks) => cr() + prefixed("│ ", self.chomped(blocks)) + blankline(),
             Block::HorizontalRule => blankline() + text("────────────────────") + blankline(),
@@ -392,7 +408,9 @@ impl Renderer<'_> {
             }
             Block::Table(table) => self.table(table),
             Block::RawBlock(b) if self.raw_ansi && b.0 == FormatId::Ansi => {
-                literal(&b.1) + blankline()
+                let mut style = RawStyle::default();
+                let body = style.render(&b.1);
+                style.finish(body) + blankline()
             }
             Block::RawBlock(..) => Doc::default(),
         }
@@ -470,25 +488,37 @@ impl Renderer<'_> {
     }
 
     fn highlights(&self, attr: &weavon_ast::Attr) -> bool {
-        self.options.highlight_method != weavon_core::HighlightMethod::None
-            && !attr.classes.is_empty()
-            && (attr.has_class("html")
-                || self
-                    .registry
-                    .as_deref()
-                    .is_some_and(|registry| registry.lookup_classes(&attr.classes).is_some()))
+        !matches!(
+            self.options.highlight_method,
+            HighlightMethod::None | HighlightMethod::Idiomatic
+        ) && !attr.classes.is_empty()
+            && self
+                .highlighter
+                .as_ref()
+                .is_some_and(|(registry, _)| registry.lookup_classes_lazy(&attr.classes).is_some())
     }
 
     fn code_block(&mut self, attr: &weavon_ast::Attr, code: &str) -> Doc {
-        if !attr.classes.is_empty()
-            && self.options.highlight_method != weavon_core::HighlightMethod::None
+        if self.options.highlight_method == HighlightMethod::Idiomatic {
+            self.context.report(LogMessage::CouldNotHighlight(
+                "no idiomatic highlighting in ANSI".into(),
+            ));
+        } else if !attr.classes.is_empty() && self.options.highlight_method != HighlightMethod::None
         {
-            let registry = self.registry.get_or_insert_with(|| {
-                super::highlight::registry(self.options).unwrap_or_else(|error| {
+            let (registry, style) = self.highlighter.get_or_insert_with(|| {
+                let mut report = |error: crate::BoxError| {
                     self.context
                         .report(LogMessage::CouldNotHighlight(error.to_string().into()));
-                    Cow::Borrowed(weavon_highlight::Registry::embedded())
-                })
+                };
+                let registry = super::highlight::registry(self.options).unwrap_or_else(|error| {
+                    report(error);
+                    Cow::Borrowed(Registry::embedded())
+                });
+                let style = super::highlight::theme(self.options).unwrap_or_else(|error| {
+                    report(error);
+                    Style::default()
+                });
+                (registry, style)
             });
             match super::highlight::code(
                 registry,
@@ -498,15 +528,11 @@ impl Renderer<'_> {
                 self.context.limits.max_nesting_depth,
             ) {
                 Some(Ok(result)) => {
-                    return nest(4, literal(highlighted(&result.lines, attr))) + blankline();
+                    return nest(4, literal(highlighted(&result.lines, attr, style))) + blankline();
                 }
                 Some(Err(error)) => self
                     .context
                     .report(LogMessage::CouldNotHighlight(error.into())),
-                None if attr.has_class("html") => {
-                    return nest(4, literal(highlighted(&super::highlight::html(code), attr)))
-                        + blankline();
-                }
                 None => {}
             }
         }
@@ -692,20 +718,26 @@ impl Renderer<'_> {
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {
-        hcat(items.iter().map(|item| self.inline(item)))
+        let mut style = RawStyle::default();
+        let body = self.span(items, &mut style);
+        style.finish(body)
     }
 
-    fn inline(&mut self, item: &Inline) -> Doc {
+    fn span(&mut self, items: &[Inline], style: &mut RawStyle) -> Doc {
+        hcat(items.iter().map(|item| self.inline(item, style)))
+    }
+
+    fn inline(&mut self, item: &Inline, style: &mut RawStyle) -> Doc {
         match item {
-            Inline::Str(value) => text(value),
+            Inline::Str(value) => text(self.document_text(value)),
             Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
             Inline::SoftBreak => space(),
             Inline::LineBreak => cr(),
-            Inline::Strong(items) => bold(self.inlines(items)),
-            Inline::Emph(items) => italic(self.inlines(items)),
-            Inline::Underline(items) => underlined(self.inlines(items)),
-            Inline::Strikeout(items) => strikeout(self.inlines(items)),
+            Inline::Strong(items) => bold(self.span(items, style)),
+            Inline::Emph(items) => italic(self.span(items, style)),
+            Inline::Underline(items) => underlined(self.span(items, style)),
+            Inline::Strikeout(items) => strikeout(self.span(items, style)),
             Inline::Subscript(items) | Inline::Superscript(items) => {
                 let superscript = matches!(item, Inline::Superscript(_));
                 let translated: Option<String> = items
@@ -715,16 +747,16 @@ impl Renderer<'_> {
                         _ => None,
                     })
                     .collect();
-                translated.map_or_else(|| text("(") + self.inlines(items) + text(")"), text)
+                translated.map_or_else(|| text("(") + self.span(items, style) + text(")"), text)
             }
-            Inline::SmallCaps(items) => self.inlines(items),
+            Inline::SmallCaps(items) => self.span(items, style),
             Inline::Span(b) => {
                 let (_, items) = &**b;
-                self.inlines(items)
+                self.span(items, style)
             }
             Inline::Cite(b) => {
                 let (_, items) = &**b;
-                self.inlines(items)
+                self.span(items, style)
             }
             Inline::Quoted(kind, items) => {
                 let (left, right) = if *kind == QuoteType::SingleQuote {
@@ -732,10 +764,11 @@ impl Renderer<'_> {
                 } else {
                     ("“", "”")
                 };
-                text(left) + self.inlines(items) + text(right)
+                text(left) + self.span(items, style) + text(right)
             }
             Inline::Code(b) => {
                 let (_, code) = &**b;
+                let code = self.document_text(code);
                 let words: Vec<&str> = code
                     .split(is_haskell_space)
                     .filter(|word| !word.is_empty())
@@ -745,16 +778,21 @@ impl Renderer<'_> {
             }
             Inline::Link(b) => {
                 let (_, items, target) = &**b;
-                let label = self.inlines(items);
-                link(&target.url, fg(Color::Cyan, underlined(label)))
+                let label = self.span(items, style);
+                let url = if self.raw_ansi {
+                    Cow::Owned(terminal_line(&target.url))
+                } else {
+                    Cow::Borrowed(target.url.as_str())
+                };
+                link(&url, fg(Color::Cyan, underlined(label)))
             }
             Inline::Image(b) => {
                 let (_, items, _) = &**b;
-                text("[image: ") + self.inlines(items) + text("]")
+                text("[image: ") + self.span(items, style) + text("]")
             }
             Inline::Math(kind, tex) => {
                 match weavon_math::to_inlines(*kind, tex, self.context.limits.max_nesting_depth) {
-                    Ok(items) => self.inlines(&items),
+                    Ok(items) => self.span(&items, style),
                     Err(error) => {
                         self.context.report(LogMessage::CouldNotConvertTexMath(
                             tex.clone(),
@@ -765,7 +803,11 @@ impl Renderer<'_> {
                         } else {
                             "$"
                         };
-                        text(weavon_data::concat3(delimiter, tex, delimiter))
+                        text(weavon_data::concat3(
+                            delimiter,
+                            &self.document_text(tex),
+                            delimiter,
+                        ))
                     }
                 }
             }
@@ -784,7 +826,7 @@ impl Renderer<'_> {
                 let label = (index + 1).to_string();
                 text(script(&label, true).unwrap_or(label))
             }
-            Inline::RawInline(b) if self.raw_ansi && b.0 == FormatId::Ansi => literal(&b.1),
+            Inline::RawInline(b) if self.raw_ansi && b.0 == FormatId::Ansi => style.render(&b.1),
             Inline::RawInline(..) => Doc::default(),
         }
     }
@@ -808,63 +850,103 @@ fn script(value: &str, superscript: bool) -> Option<String> {
         .collect()
 }
 
-fn highlighted(lines: &[weavon_highlight::SourceLine], attr: &weavon_ast::Attr) -> String {
-    const RESET: &str = "\x1b[0m";
-    const BASE: &str = "\x1b[22;23;24m";
+fn highlighted(
+    lines: &[weavon_highlight::SourceLine],
+    attr: &weavon_ast::Attr,
+    style: &Style,
+) -> String {
+    let plain = TokenStyle::default();
+    let base = style_escape(style, &plain);
+    let number_escape = style_escape(
+        style,
+        &TokenStyle {
+            color: style.line_number_color,
+            background: style.line_number_background_color,
+            ..plain
+        },
+    );
     let numbered = attr.has_class("numberLines") || attr.has_class("number-lines");
     let mut number: i64 = attr
         .get("startFrom")
         .and_then(|n| n.parse().ok())
         .unwrap_or(1);
-    let mut out = weavon_data::concat3(RESET, RESET, BASE);
+    let mut out = weavon_data::concat2(RESET, &base);
     for (i, line) in lines.iter().enumerate() {
         if i > 0 {
             out.push('\n');
         }
         if numbered {
-            let _ = write!(out, "\x1b[37;22;23;24m{number}{RESET}{BASE}\t");
+            let _ = write!(out, "{number_escape}{number}{base}\t");
             number = number.saturating_add(1);
         }
         for (token, source) in line {
-            let (color, bold, italic) = token_ansi(*token);
-            if color == 0 {
-                out.push_str(RESET);
-            } else {
-                let _ = write!(
-                    out,
-                    "\x1b[{color};{};{};24m",
-                    if bold { 1 } else { 22 },
-                    if italic { 3 } else { 23 }
-                );
-            }
-            if color == 0 {
-                out.push_str(BASE);
-            }
+            out.push_str(&style_escape(
+                style,
+                style.token_styles.get(token).unwrap_or(&plain),
+            ));
             out.push_str(source);
-            out.push_str(RESET);
-            out.push_str(BASE);
+            out.push_str(&base);
         }
     }
     out.push_str(RESET);
     out
 }
 
-fn token_ansi(token: weavon_highlight::TokenType) -> (u8, bool, bool) {
-    use weavon_highlight::TokenType::*;
-    match token {
-        Keyword | ControlFlow | Import => (32, true, false),
-        BuiltIn | Other => (32, false, false),
-        DecVal | BaseN | Float | String | Char | SpecialChar | VerbatimString => (36, false, false),
-        Comment | Documentation => (90, false, true),
-        Annotation | CommentVar | Information | Warning => (90, true, true),
-        Function | Variable => (34, false, false),
-        Constant | DataType => (31, false, false),
-        Error | Alert => (31, true, false),
-        Attribute | Preprocessor => (33, false, false),
-        Operator => (90, false, false),
-        SpecialString => (35, false, false),
-        Extension | RegionMarker | Normal => (0, false, false),
+const RESET: &str = "\x1b[0m";
+
+fn style_escape(style: &Style, token: &TokenStyle) -> String {
+    let mut out = String::new();
+    let colors = [
+        (token.color.or(style.default_color), 0),
+        (token.background.or(style.background_color), 10),
+    ];
+    if colors.iter().all(|(color, _)| color.is_none()) {
+        out.push_str(RESET);
     }
+    out.push_str("\x1b[");
+    for (color, offset) in colors {
+        if let Some(color) = color {
+            let _ = write!(out, "{};", terminal_color(color) + offset);
+        }
+    }
+    let _ = write!(
+        out,
+        "{};{};{}m",
+        if token.bold { 1 } else { 22 },
+        if token.italic { 3 } else { 23 },
+        if token.underline { 4 } else { 24 }
+    );
+    out
+}
+
+fn terminal_color(color: weavon_highlight::Color) -> u8 {
+    const COLORS: [(u8, u32); 16] = [
+        (30, 0x00_00_00),
+        (31, 0x80_00_00),
+        (32, 0x00_80_00),
+        (33, 0x80_80_00),
+        (34, 0x00_00_80),
+        (35, 0x80_00_80),
+        (36, 0x00_80_80),
+        (37, 0xc0_c0_c0),
+        (90, 0x80_80_80),
+        (91, 0xff_00_00),
+        (92, 0x00_ff_00),
+        (93, 0xff_ff_00),
+        (94, 0x00_00_ff),
+        (95, 0xff_00_ff),
+        (96, 0x00_ff_ff),
+        (97, 0xff_ff_ff),
+    ];
+    COLORS
+        .iter()
+        .min_by_key(|(_, hex)| {
+            let other = weavon_highlight::Color::from_hex(*hex);
+            u16::from(color.r.abs_diff(other.r))
+                + u16::from(color.g.abs_diff(other.g))
+                + u16::from(color.b.abs_diff(other.b))
+        })
+        .map_or(30, |(code, _)| *code)
 }
 
 #[cfg(test)]

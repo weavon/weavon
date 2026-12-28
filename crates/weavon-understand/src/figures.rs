@@ -1,5 +1,6 @@
+use crate::Result;
 use weavon_ast::{Attr, Block, Caption, Inline, Target};
-use weavon_core::Result;
+
 use weavon_pages::{PageImage, Rect};
 
 use crate::BlockKind;
@@ -75,7 +76,11 @@ pub(crate) fn attach_captions(drafts: Vec<Draft>, em: f32) -> Result<Vec<Draft>>
             attach(target, caption)?;
         }
     }
-    Ok(drafts.into_iter().flatten().collect())
+    let mut kept = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        kept.extend(draft);
+    }
+    Ok(kept)
 }
 
 fn attach(target: &mut Draft, caption: Draft) -> Result<()> {

@@ -10,7 +10,6 @@
 //! The reader uses [`parse`]. The writer uses [`encode`].
 
 use std::collections::HashMap;
-use std::fmt::Write;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -33,7 +32,7 @@ const SCHEMA: &str =
 /// The rules that the reader applies to a citation field.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rules {
-    /// The rules of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The keywords are case-sensitive. A value
+    /// The rules of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The keywords are case-sensitive. A value
     /// of the wrong JSON type makes the field plain text.
     Pandoc,
     /// The rules of native mode. The keywords are not case-sensitive, a
@@ -120,7 +119,7 @@ pub(crate) fn parse(instruction: &str, max_depth: usize, rules: Rules) -> Option
             None => return None,
         }
     }
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives a `Cite` with no citations for an empty list.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives a `Cite` with no citations for an empty list.
     // Native mode keeps the field text.
     (rules == Rules::Pandoc || !out.is_empty()).then_some(out)
 }
@@ -194,7 +193,7 @@ fn item(value: JsonValue<'_>, max_depth: usize, rules: Rules) -> Option<Item> {
     })
 }
 
-/// Reads the strings of a `uris` array. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read it.
+/// Reads the strings of a `uris` array. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not read it.
 fn uris(value: Option<JsonValue<'_>>, rules: Rules) -> Vec<String> {
     match value {
         Some(array) if rules == Rules::Native && array.is_array() => array
@@ -226,7 +225,7 @@ fn flag(value: Option<JsonValue<'_>>, rules: Rules) -> Option<bool> {
     }
 }
 
-/// Shows a JSON number as text, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> shows an `id` or a
+/// Shows a JSON number as text, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> shows an `id` or a
 /// `locator` number. An integer value, such as `5.0` or `1e3`, gives the
 /// integer (`5`, `1000`). Pandoc keeps the integer in a 64-bit `Int`, so a
 /// larger integer wraps (`2^64 + 1` gives `1`). Native mode shows an
@@ -256,7 +255,7 @@ fn number_text(number: &str, rules: Rules) -> Option<Text> {
         }
         return Some(out);
     }
-    let _ = write!(out, "{}", integer.wrapped());
+    out.push_str(&weavon_data::i64_str(integer.wrapped()));
     Some(out)
 }
 
@@ -496,14 +495,35 @@ pub(crate) struct Source {
     pub(crate) uris: Vec<String>,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct Sources {
+    index: HashMap<String, usize>,
+    items: Vec<Source>,
+}
+
+impl Sources {
+    pub(crate) fn get(&self, id: &str) -> Option<&Source> {
+        self.items.get(*self.index.get(id)?)
+    }
+
+    fn insert_if_absent(&mut self, id: String, source: Source) {
+        if !self.index.contains_key(&id) {
+            let idx = self.items.len();
+            self.items.push(source);
+            self.index.insert(id, idx);
+        }
+    }
+}
+
 /// Returns each reference in the `references` metadata field, by `id`.
-pub(crate) fn sources(meta: &Meta, context: &mut Context) -> HashMap<String, Source> {
-    let mut out = HashMap::new();
+pub(crate) fn sources(meta: &Meta, context: &mut Context) -> Sources {
+    let mut out = Sources::default();
     let Some(references) = meta.get("references") else {
         return out;
     };
     // The URIs are no CSL variable: they go in the item, not in `itemData`.
-    let mut uris: HashMap<String, Vec<String>> = HashMap::new();
+    let mut uri_index: HashMap<String, usize> = HashMap::new();
+    let mut uri_lists: Vec<Vec<String>> = Vec::new();
     let mut references = references.clone();
     if let MetaValue::MetaList(items) = &mut references {
         for item in items {
@@ -514,8 +534,11 @@ pub(crate) fn sources(meta: &Meta, context: &mut Context) -> HashMap<String, Sou
                 continue;
             };
             if let Some(id) = map.get("id").map(meta_text) {
-                uris.entry(id.into_string())
-                    .or_insert_with(|| uri_list(&value));
+                uri_index.entry(id.into_string()).or_insert_with(|| {
+                    let idx = uri_lists.len();
+                    uri_lists.push(uri_list(&value));
+                    idx
+                });
             }
         }
     }
@@ -531,11 +554,19 @@ pub(crate) fn sources(meta: &Meta, context: &mut Context) -> HashMap<String, Sou
         return out;
     };
     for item in tape.root().items() {
-        if let Some(id) = item.lookup("id").and_then(|id| id.as_str()) {
-            out.entry(id.to_owned()).or_insert_with(|| Source {
-                item_data: item.to_compact_json(),
-                uris: uris.remove(id).unwrap_or_default(),
-            });
+        if let Some(id) = item.lookup("id").and_then(|id| id.as_str())
+            && !out.index.contains_key(id)
+        {
+            let uris = uri_index
+                .remove(id)
+                .map_or_else(Vec::new, |idx| std::mem::take(&mut uri_lists[idx]));
+            out.insert_if_absent(
+                id.to_owned(),
+                Source {
+                    item_data: item.to_compact_json(),
+                    uris,
+                },
+            );
         }
     }
     out
@@ -571,7 +602,8 @@ fn local_uri(id: &str) -> String {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             out.push(char::from(byte));
         } else {
-            let _ = write!(out, "%{byte:02X}");
+            out.push('%');
+            weavon_data::push_hex(&mut out, u64::from(byte), 2, true);
         }
     }
     out
@@ -583,7 +615,7 @@ fn encoded_size(
     citation_id: &str,
     citations: &[CitationText<'_>],
     display: &str,
-    sources: &HashMap<String, Source>,
+    sources: &Sources,
 ) -> usize {
     let text = |value: &str| value.len().saturating_mul(6);
     let mut size = 256usize
@@ -621,7 +653,7 @@ pub(crate) fn encode(
     citation_id: &str,
     citations: &[CitationText<'_>],
     display: &str,
-    sources: &HashMap<String, Source>,
+    sources: &Sources,
     limit: usize,
 ) -> Option<String> {
     if encoded_size(citation_id, citations, display, sources) > limit {
@@ -658,7 +690,7 @@ pub(crate) fn encode(
 
 /// Writes the fields of one item of `citationItems`. Zotero reads
 /// `uris.length` of each item, so each item has a `uris` array.
-fn citation_item(w: &mut JsonWriter, text: &CitationText<'_>, sources: &HashMap<String, Source>) {
+fn citation_item(w: &mut JsonWriter, text: &CitationText<'_>, sources: &Sources) {
     let id = text.citation.id.as_str();
     let source = sources.get(id);
     w.field_str("id", id);
@@ -823,7 +855,7 @@ mod tests {
     #[test]
     fn integer_ids_stay_exact() {
         let pandoc = |number: &str| number_text(number, Rules::Pandoc).unwrap().into_string();
-        // The values that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives (oracle): an integer wraps in a 64-bit
+        // The values that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives (oracle): an integer wraps in a 64-bit
         // `Int`, and another number is a `Double`.
         let cases = [
             ("9007199254740993", "9007199254740993"),
@@ -871,19 +903,18 @@ mod tests {
         }
     }
 
-    fn sources(entries: &[(&str, &str, &[&str])]) -> HashMap<String, Source> {
-        entries
-            .iter()
-            .map(|(id, data, uris)| {
-                (
-                    (*id).to_owned(),
-                    Source {
-                        item_data: (*data).to_owned(),
-                        uris: uris.iter().map(|uri| (*uri).to_owned()).collect(),
-                    },
-                )
-            })
-            .collect()
+    fn sources(entries: &[(&str, &str, &[&str])]) -> Sources {
+        let mut out = Sources::default();
+        for (id, data, uris) in entries {
+            out.insert_if_absent(
+                (*id).to_owned(),
+                Source {
+                    item_data: (*data).to_owned(),
+                    uris: uris.iter().map(|uri| (*uri).to_owned()).collect(),
+                },
+            );
+        }
+        out
     }
 
     #[test]
@@ -910,7 +941,7 @@ mod tests {
             ["http://zotero.org/users/local/weavon/items/b%20c"]
         );
         assert!(items[0].item_data.is_some());
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> rules do not read the URIs.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> rules do not read the URIs.
         let items = parse(&instruction, 64, Rules::Pandoc).unwrap();
         assert!(items[0].uris.is_empty());
     }

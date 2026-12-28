@@ -1,5 +1,8 @@
 use flate2::read::DeflateDecoder;
 
+use weavon_cos::RawObject;
+use weavon_cos::read::{ImportFault, import_value_at, into_raw_entries};
+
 use super::*;
 
 /// The largest number of cross-reference sections that the importer reads
@@ -19,8 +22,8 @@ pub(super) struct Source<'a> {
 
 /// Returns the bytes from the `%PDF-` header, from which each offset counts.
 pub(super) fn file_of(data: &[u8]) -> IResult<SliceSource<&[u8]>> {
-    let base =
-        find(&data[..data.len().min(1024)], b"%PDF-", 0).ok_or("the input is not a PDF file")?;
+    let base = find(&data[..data.len().min(1024)], b"%PDF-", 0)
+        .ok_or_else(|| cold!("the input is not a PDF file"))?;
     Ok(SliceSource(data.get(base..).unwrap_or_default()))
 }
 
@@ -30,9 +33,47 @@ impl From<CosError> for StrErr {
     fn from(error: CosError) -> Self {
         match error {
             CosError::Malformed { reason, .. } => reason.into(),
-            CosError::Encrypted => "the file is encrypted".into(),
+            CosError::Encrypted => cold!("the file is encrypted").into(),
             CosError::Limit(Limit::DecodedLen | Limit::TotalDecodedLen) => TOO_MANY_BYTES.into(),
             error => error.to_string().into(),
+        }
+    }
+}
+
+impl From<ImportFault> for StrErr {
+    #[cold]
+    #[inline(never)]
+    fn from(error: ImportFault) -> Self {
+        match error {
+            ImportFault::EndObject => cold!("the file ends in an object").into(),
+            ImportFault::EndString => cold!("the file ends in a string").into(),
+            ImportFault::Depth => cold!("the objects nest too deeply").into(),
+            ImportFault::Key => cold!("a dictionary key is not a name").into(),
+            ImportFault::EndArray => cold!("the file ends in an array").into(),
+            ImportFault::BadNumber(None) => "a bad number".into(),
+            ImportFault::BadNumber(Some(at)) => say!("a bad number at byte {}", at).into(),
+            ImportFault::Unexpected(at) => say!("an unexpected token at byte {}", at).into(),
+            _ => "an invalid PDF object".into(),
+        }
+    }
+}
+
+impl From<RawObject> for Obj {
+    fn from(value: RawObject) -> Self {
+        match value {
+            RawObject::Null => Self::Null,
+            RawObject::Bool(value) => Self::Bool(value),
+            RawObject::Number(number) => Self::Num(number.as_str().to_owned()),
+            RawObject::Name(name) => Self::Name(name.into_bytes()),
+            RawObject::String(string) => Self::Str(string.bytes),
+            RawObject::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
+            RawObject::Dict(dict) => Self::Dict(
+                into_raw_entries(dict)
+                    .into_iter()
+                    .map(|(name, value)| (name.into_bytes(), Self::from(value)))
+                    .collect(),
+            ),
+            RawObject::Ref(reference) => Self::Ref(reference.num),
         }
     }
 }
@@ -54,7 +95,7 @@ impl<'a> Source<'a> {
             .revisions()
             .iter()
             .find_map(|revision| revision.trailer.get_ref(b"Root"))
-            .ok_or("the trailer has no /Root reference")?;
+            .ok_or_else(|| cold!("the trailer has no /Root reference"))?;
         let mut source = Source {
             data: file.0,
             doc,
@@ -93,10 +134,11 @@ impl<'a> Source<'a> {
         self.doc.limit_decoded_len(self.budget as u64);
         if let Some(bytes) = self.doc.compressed_bytes(number)? {
             self.charge_document()?;
-            return Ok((parse_object(&mut lexer(bytes.as_ref(), 0), 0)?, None));
+            let (value, _) = import_value_at(bytes.as_ref(), 0, MAX_DEPTH)?;
+            return Ok((value.into(), None));
         }
         let Some(XrefEntry::InUse { offset, .. }) = self.doc.xref_entry(number) else {
-            return Err(weavon_ast::join_text!("the object ", number, " is missing").into());
+            return Err(say!("the object {} is missing", number).into());
         };
         let data = self.data;
         let mut lexer = lexer(data, usize::try_from(offset).unwrap_or(usize::MAX));
@@ -104,14 +146,11 @@ impl<'a> Source<'a> {
         if !matches!(numbers, (Some(Token::Int(found)), Some(Token::Int(_))) if found == i64::from(number))
             || !eat_prefix(&mut lexer, b"obj")
         {
-            return Err(weavon_ast::join_text!(
-                "the cross-reference offset ",
-                offset,
-                " has no object header"
-            )
-            .into());
+            return Err(say!("the cross-reference offset {} has no object header", offset).into());
         }
-        let value = parse_object(&mut lexer, 0)?;
+        let (value, end) = import_value_at(data, lexer.pos, MAX_DEPTH)?;
+        lexer.pos = end;
+        let value = Obj::from(value);
         if !eat_prefix(&mut lexer, b"stream") {
             return Ok((value, None));
         }
@@ -125,10 +164,10 @@ impl<'a> Source<'a> {
         let length = match value.get("Length") {
             Some(Obj::Ref(target)) => {
                 if length_depth >= 4 {
-                    return Err("stream /Length indirection nests too deeply".into());
+                    return Err(cold!("stream /Length indirection nests too deeply").into());
                 }
                 if !self.contains(*target) {
-                    return Err("the stream length object is missing".into());
+                    return Err(cold!("the stream length object is missing").into());
                 }
                 self.read(*target, length_depth + 1)?.0.number()
             }
@@ -137,11 +176,11 @@ impl<'a> Source<'a> {
         };
         let length = length
             .filter(|length| *length >= 0.0 && length.fract() == 0.0)
-            .ok_or("a stream has no valid /Length")? as usize;
+            .ok_or_else(|| cold!("a stream has no valid /Length"))? as usize;
         let end = start
             .checked_add(length)
             .filter(|end| *end <= data.len())
-            .ok_or("a stream runs past the end of the file")?;
+            .ok_or_else(|| cold!("a stream runs past the end of the file"))?;
         let ends = data
             .get(end..)
             .unwrap_or_default()
@@ -152,7 +191,7 @@ impl<'a> Source<'a> {
                     .is_some_and(|s| s.starts_with(b"endstream"))
             });
         if !ends {
-            return Err("a stream /Length does not end at endstream".into());
+            return Err(cold!("a stream /Length does not end at endstream").into());
         }
         Ok((value, data.get(start..end)))
     }
@@ -173,7 +212,7 @@ impl<'a> Source<'a> {
             .is_some_and(|parms| !matches!(parms, Obj::Null))
             && dict.get("Filter").is_some()
         {
-            return Err("a stream uses decode parameters".into());
+            return Err(cold!("a stream uses decode parameters").into());
         }
         let filters: Vec<Obj> = match dict.get("Filter") {
             None | Some(Obj::Null) => Vec::new(),
@@ -187,7 +226,7 @@ impl<'a> Source<'a> {
         let mut data = raw.to_vec();
         for filter in filters {
             if !(filter.is_name("FlateDecode") || filter.is_name("Fl")) {
-                return Err("a stream uses a filter other than FlateDecode".into());
+                return Err(cold!("a stream uses a filter other than FlateDecode").into());
             }
             let mut out = Vec::new();
             let limit = self.budget as u64 + 1;
@@ -197,7 +236,7 @@ impl<'a> Source<'a> {
             if let Err(error) = zlib
                 && !(out.is_empty() && inflate_raw(&data, limit, &mut out))
             {
-                return Err(weavon_ast::join_text!("a stream does not decompress: ", error).into());
+                return Err(say!("a stream does not decompress: {}", error).into());
             }
             self.charge(out.len())?;
             data = out;

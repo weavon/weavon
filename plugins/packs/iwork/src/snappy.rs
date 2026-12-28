@@ -10,6 +10,7 @@
 //! Each element after it is a literal or a copy of earlier output of the
 //! same stream. The low 2 bits of the tag byte give the element type.
 
+use weavon_plugin_kit::work::{check_fuel, push};
 use weavon_plugin_sdk::Failure;
 
 use crate::proto::{take, varint};
@@ -30,6 +31,7 @@ fn streams(data: &[u8], cap: u64) -> Result<(Vec<Stream<'_>>, usize), Failure> {
         if streams.len() == MAX_CHUNKS {
             return Err(Failure::Limit);
         }
+        check_fuel(0)?;
         let header = take(data, &mut pos, CHUNK_HEADER as u64)?;
         let [0, low, middle, high] = *header else {
             return Err(Failure::Malformed);
@@ -45,10 +47,11 @@ fn streams(data: &[u8], cap: u64) -> Result<(Vec<Stream<'_>>, usize), Failure> {
         if len > MAX_CHUNK_BYTES || total > cap {
             return Err(Failure::Limit);
         }
-        streams.push(Stream {
+        let stream = Stream {
             len: usize::try_from(len).map_err(|_| Failure::Limit)?,
             elements: chunk.get(start..).unwrap_or_default(),
-        });
+        };
+        push(&mut streams, stream)?;
     }
     Ok((streams, usize::try_from(total).map_err(|_| Failure::Limit)?))
 }
@@ -64,11 +67,17 @@ pub(crate) fn decompress(data: &[u8], cap: u64) -> Result<Vec<u8>, Failure> {
 }
 
 fn decompress_stream(stream: &Stream<'_>, out: &mut Vec<u8>) -> Result<(), Failure> {
+    const ELEMENTS_PER_QUESTION: usize = 64;
     let input = stream.elements;
     let start = out.len();
     let end = start + stream.len;
     let mut pos = 0;
+    let mut count = 0usize;
     while pos < input.len() {
+        if count.is_multiple_of(ELEMENTS_PER_QUESTION) {
+            check_fuel(0)?;
+        }
+        count += 1;
         let tag = *input.get(pos).ok_or(Failure::Malformed)?;
         pos += 1;
         let (len, offset) = match tag & 3 {

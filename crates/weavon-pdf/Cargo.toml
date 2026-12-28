@@ -9,9 +9,12 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[features]
+# Full OpenType shaping of complex scripts in the embedded engine.
+shaper-harfrust = ["weavon-typeset/shaper-harfrust"]
+
 [dependencies]
 weavon-embed = { workspace = true }
-weavon-align = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-cos = { workspace = true }
@@ -20,10 +23,9 @@ weavon-data = { workspace = true }
 weavon-font = { workspace = true }
 weavon-highlight = { workspace = true }
 weavon-vector = { workspace = true }
-weavon-math = { workspace = true }
 weavon-pages = { workspace = true }
 weavon-scene = { workspace = true }
-weavon-tagsoup = { workspace = true }
+weavon-typeset = { workspace = true }
 flate2 = { workspace = true }
 
 [dev-dependencies]
@@ -31,7 +33,6 @@ serde_json = { workspace = true }
 
 [build-dependencies]
 weavon-buildutil.workspace = true
-flate2.workspace = true
 
 [lints]
 workspace = true

@@ -59,7 +59,7 @@ fn attaches_following_scripts_to_a_pair_with_an_empty_base() {
 
 #[test]
 fn accent_operands_keep_the_annotation() {
-    // Each expected value is the StarMath annotation of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // Each expected value is the StarMath annotation of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     for (tex, star) in [
         (r"\acute{\sqrt{x}}", r"\acute{\sqrt{x}}"),
         (r"\acute{\sqrt[3]{x}}", r"\acute{\sqrt[3]{x}}"),
@@ -96,4 +96,17 @@ fn accent_operands_keep_the_annotation() {
             "{tex}: {xml}"
         );
     }
+    let multiline = to_mathml_flavor(
+        MathType::DisplayMath,
+        "\na + b\n= c\n",
+        128,
+        MathMlFlavor::Odt,
+    )
+    .unwrap();
+    assert!(
+        multiline.contains(
+            "<annotation encoding=\"StarMath 5.0\">a + b = c\n%% TeX: \n%% a + b\n%% = c</annotation>"
+        ),
+        "{multiline}"
+    );
 }

@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Proves that weavon converts with no child process and no network call.
+"""Proves that weavon converts with no child process, no network call and no write outside the output folder.
+
+Each conversion runs in its own output folder. HOME and TMPDIR name two empty
+folders outside it, so a hidden cache or temporary file is a write outside. By
+default weavon keeps its index of the system fonts in the cache folder of the
+user. WEAVON_FONT_CACHE puts that index in the output folder for these runs. A
+run that only lists formats or options has no output folder.
 
 On macOS each run is in `sandbox-exec`, which denies each fork, each exec of a
-different program and each use of the network. It also kills the program, so an
-attempt that the program would hide fails the run. It does not kill for an exec
-of a file in the work folder, or for a local socket there. On Linux each run is under `strace -f`, and each such system call counts.
+different program, each use of the network and each write outside the output
+folder. It also kills the program, so an attempt that the program would hide
+fails the run. It does not kill for an exec of a file in the output folder, or for
+a local socket there. On Linux each run is under `strace -f`, and each such
+system call counts, also when it fails.
 
-Before the first run, small programs do each forbidden act and two permitted
+Before the first run, small programs do each forbidden act and some permitted
 acts in the same sandbox. When a control gives a different result, the tool
 proves nothing and stops with exit 2.
 
@@ -15,13 +23,14 @@ proves nothing and stops with exit 2.
 --each-command also runs each job of `tools/verapdf/each_command.py`, but not
 the servers. That tool reports a job that gives no PDF, so this tool only
 counts it. CMD is a command line with one program. The default is WEAVON_BIN,
-then the debug build. Exit 1 is a child process, a network call or a failed
-conversion. Exit 77 is a missing sandbox-exec or strace.
+then the debug build. Exit 1 is a forbidden act or a failed conversion. Exit 77
+is a missing weavon, sandbox-exec or strace.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -42,17 +51,33 @@ from tool_missing import EXIT_TOOL_MISSING, ToolMissing  # noqa: E402
 EXIT_NO_PROOF = 2
 SECONDS = 180
 KILLED = -9
-CHILD, NETWORK, UNKNOWN = "child process", "network call", "kill of unknown cause"
-SYSTEM_CALLS = "execve,execveat,?fork,?vfork,clone,?clone3,socket,connect"
-SYSTEM_CALL = re.compile(r"^(?:\d+\s+)?(\w+)\((.*)", re.MULTILINE)
+CHILD, NETWORK, WRITE, UNKNOWN = "child process", "network call", "write outside the output folder", "kill of unknown cause"
+DEVICES = ("/dev/null", "/dev/tty", "/dev/dtracehelper")
+# The Linux system calls that change a file by its name, and which of their strings name it.
+WRITE_CALLS = {
+    **dict.fromkeys(("open", "openat", "openat2", "creat", "truncate", "mkdir", "mkdirat", "mknod", "mknodat", "rmdir"), slice(1)),
+    **dict.fromkeys(("unlink", "unlinkat", "chmod", "fchmodat", "fchmodat2", "chown", "lchown", "fchownat"), slice(1)),
+    **dict.fromkeys(("utime", "utimes", "futimesat", "utimensat", "setxattr", "lsetxattr", "removexattr", "lremovexattr"), slice(1)),
+    **dict.fromkeys(("rename", "renameat", "renameat2"), slice(2)),
+    **dict.fromkeys(("link", "linkat", "symlink", "symlinkat"), slice(1, 2)),
+}
+SYSTEM_CALLS = ",".join(["execve,execveat,?fork,?vfork,clone,?clone3,socket,connect", *(f"?{name}" for name in WRITE_CALLS)])
+SYSTEM_CALL = re.compile(r"(\w+)\((.*)")
+NAMED_FILE = re.compile(r'(?:(?:AT_FDCWD|\d+)(?:<([^>]*)>)?, )?"((?:[^"\\]|\\.)*)"')
+OPENED_TO_WRITE = re.compile(r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC)\b")
+OPENED_FILE = re.compile(r"= \d+<(/[^>]*)>$")
 SERVERS = {"mcp", "preview", "server"}
 CONTROLS = [
     ("a program that does nothing", ("/bin/bash", "-c", ":"), frozenset()),
     ("a hard link", ("/bin/ln", "made", "linked"), frozenset()),
+    ("a write in the output folder", ("/bin/bash", "-c", ": > written"), frozenset()),
     ("a fork", ("/bin/bash", "-c", "(:)"), frozenset({CHILD})),
     ("an exec", ("/bin/bash", "-c", "exec /usr/bin/true"), frozenset({CHILD})),
     ("a connection", ("/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9"), frozenset({NETWORK})),
     ("a name lookup", ("/bin/bash", "-c", "exec 3<>/dev/tcp/example.invalid/80"), frozenset({NETWORK})),
+    ("a write to HOME", ("/bin/bash", "-c", ': > "$HOME/planted"'), frozenset({WRITE})),
+    ("a write to TMPDIR", ("/bin/bash", "-c", ': > "$TMPDIR/planted"'), frozenset({WRITE})),
+    ("a write next to the output folder", ("/bin/bash", "-c", ": > ../planted"), frozenset({WRITE})),
 ]
 
 
@@ -74,38 +99,68 @@ def profile(program: Path, folder: Path, killed: set[str]) -> str:
     # its output with a hard link. The plain denials have no such exception.
     elsewhere = f"(require-not (subpath {quoted(folder)}))"
     kill = "(with send-signal SIGKILL)"
+    writable = " ".join([f"(subpath {quoted(folder)})", *(f'(literal "{device}")' for device in DEVICES)])
     rules = ["(version 1)", "(allow default)", "(deny process-fork)", "(deny process-exec*)", "(deny network*)"]
     if CHILD in killed:
         rules += [f"(deny process-fork {kill})", f"(deny process-exec* {elsewhere} {kill})"]
     if NETWORK in killed:
         rules.append(f"(deny network* {elsewhere} {kill})")
-    return "\n".join([*rules, f"(allow process-exec* (literal {quoted(program)}))"])
+    rules.append(f"(deny file-write* {elsewhere} {kill})" if WRITE in killed else "(deny file-write*)")
+    return "\n".join([*rules, f"(allow file-write* {writable})", f"(allow process-exec* (literal {quoted(program)}))"])
 
 
-def run_in_sandbox(argv: list[str], cwd: Path) -> Outcome:
+def run_in_sandbox(argv: list[str], cwd: Path, writable: Path, env: dict[str, str]) -> Outcome:
     program = Path(argv[0]).resolve()
 
     def run(*killed: str) -> subprocess.CompletedProcess:
-        command = ["sandbox-exec", "-p", profile(program, cwd.resolve(), set(killed)), str(program), *argv[1:]]
-        return subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS)
+        command = ["sandbox-exec", "-p", profile(program, writable, set(killed)), str(program), *argv[1:]]
+        return subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS)
 
-    proc = run(CHILD, NETWORK)
+    forbidden = (CHILD, NETWORK, WRITE)
+    proc = run(*forbidden)
     acts = frozenset()
     if proc.returncode == KILLED:
-        acts = frozenset(act for act in (CHILD, NETWORK) if run(act).returncode == KILLED) or frozenset({UNKNOWN})
+        acts = frozenset(act for act in forbidden if run(act).returncode == KILLED) or frozenset({UNKNOWN})
     return Outcome(proc.returncode, proc.stdout, proc.stderr, acts)
 
 
-def acts_in_trace(trace: str) -> frozenset[str]:
+def system_calls(trace: str) -> list[tuple[str, str]]:
+    """strace cuts a call in two lines when a different thread runs before its end."""
+    calls, started = [], {}
+    for line in trace.splitlines():
+        thread, _, text = line.partition(" ") if line[:1].isdigit() else ("", "", line)
+        text = text.strip()
+        if text.endswith("<unfinished ...>"):
+            started[thread] = text.removesuffix("<unfinished ...>")
+            continue
+        if text.startswith("<... "):
+            text = started.pop(thread, "") + text.partition(" resumed>")[2]
+        calls.append(text)
+    return [call.groups() for text in [*calls, *started.values()] if (call := SYSTEM_CALL.match(text))]
+
+
+def writes_outside(name: str, arguments: str, cwd: Path, writable: Path) -> bool:
+    if name.startswith("open") and not OPENED_TO_WRITE.search(arguments):
+        return False
+    files = [os.path.join(cwd, folder, file) for folder, file in NAMED_FILE.findall(arguments)[WRITE_CALLS[name]]]
+    files = [os.path.join(os.path.realpath(os.path.dirname(file)), os.path.basename(file)) for file in files]
+    files += OPENED_FILE.findall(arguments)
+    return any(file not in DEVICES and not Path(os.path.normpath(file)).is_relative_to(writable) for file in files)
+
+
+def acts_in_trace(trace: str, cwd: Path, writable: Path) -> frozenset[str]:
     # The first execve starts the program, and a clone with CLONE_THREAD is a
     # thread. The C library asks the local nscd socket for the name of the user,
     # so a connection to that socket is not a network call.
     acts = set()
-    calls = SYSTEM_CALL.findall(trace)
+    calls = system_calls(trace)
     for name, arguments in calls[1:]:
         if name in ("socket", "connect"):
             if arguments.startswith("AF_INET") or (name == "connect" and "/nscd/socket" not in arguments):
                 acts.add(NETWORK)
+        elif name in WRITE_CALLS:
+            if writes_outside(name, arguments, cwd, writable):
+                acts.add(WRITE)
         elif "CLONE_THREAD" not in arguments:
             acts.add(CHILD)
     if not calls or calls[0][0] != "execve":
@@ -113,11 +168,11 @@ def acts_in_trace(trace: str) -> frozenset[str]:
     return frozenset(acts)
 
 
-def run_in_strace(argv: list[str], cwd: Path) -> Outcome:
+def run_in_strace(argv: list[str], cwd: Path, writable: Path, env: dict[str, str]) -> Outcome:
     with tempfile.NamedTemporaryFile("r", encoding="utf-8", errors="replace") as log:
-        command = ["strace", "-f", "-qq", "-o", log.name, "-e", f"trace={SYSTEM_CALLS}", *argv]
-        proc = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS)
-        return Outcome(proc.returncode, proc.stdout, proc.stderr, acts_in_trace(log.read()))
+        command = ["strace", "-f", "-y", "-qq", "-o", log.name, "-e", f"trace={SYSTEM_CALLS}", *argv]
+        proc = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS)
+        return Outcome(proc.returncode, proc.stdout, proc.stderr, acts_in_trace(log.read(), cwd, writable))
 
 
 TRACERS = {"darwin": ("sandbox-exec", run_in_sandbox), "linux": ("strace", run_in_strace)}
@@ -132,11 +187,20 @@ def tracer(platform: str = sys.platform):
     return run
 
 
-def failed_controls(trace, cwd: Path) -> list[str]:
+def outside_env(folder: Path) -> dict[str, str]:
+    places = {name: folder / name.lower() for name in ("HOME", "TMPDIR")}
+    for place in places.values():
+        place.mkdir()
+    kept = {name: value for name, value in os.environ.items() if not name.startswith(("XDG_", "WEAVON_"))}
+    return {**kept, **{name: str(place) for name, place in places.items()}, "WEAVON_FONT_CACHE": "font-index.bin"}
+
+
+def failed_controls(trace, cwd: Path, env: dict[str, str]) -> list[str]:
     failed = []
+    cwd.mkdir()
     (cwd / "made").touch()
     for name, command, expected in CONTROLS:
-        outcome = trace(list(command), cwd)
+        outcome = trace(list(command), cwd, cwd, env)
         if outcome.acts != expected or (not expected and outcome.exit != 0):
             seen = ", ".join(sorted(outcome.acts)) or "no forbidden act"
             failed.append(f"{name} gave exit {outcome.exit} and {seen}: {outcome.stderr.strip()[-200:]}")
@@ -144,16 +208,19 @@ def failed_controls(trace, cwd: Path) -> list[str]:
 
 
 class TracedBench(ec.Bench):
-    def __init__(self, weavon: list[str], folder: Path, trace) -> None:
+    def __init__(self, weavon: list[str], folder: Path, trace, env: dict[str, str]) -> None:
         super().__init__(weavon, folder)
+        folder.mkdir()
         self.trace = trace
+        self.env = env
         self.lock = threading.Lock()
         self.runs = 0
         self.acts: Counter[str] = Counter()
         self.problems: list[str] = []
 
     def run(self, cwd: Path, *args: object) -> str:
-        outcome = self.trace([*self.weavon, *map(str, args)], cwd)
+        writable = cwd if cwd.is_relative_to(self.folder) else self.folder / "no-output"
+        outcome = self.trace([*self.weavon, *map(str, args)], cwd, writable, self.env)
         with self.lock:
             self.runs += 1
             self.acts.update(outcome.acts)
@@ -238,18 +305,19 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_TOOL_MISSING
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp).resolve()
-        if failed := failed_controls(trace, folder):
+        env = outside_env(folder)
+        if failed := failed_controls(trace, folder / "controls", env):
             for line in failed:
                 print(f"prove_offline: no proof, the control failed. {line}", file=sys.stderr)
             return EXIT_NO_PROOF
         print(f"controls: {len(CONTROLS)} of {len(CONTROLS)} give the expected result")
-        bench = TracedBench(weavon, folder, trace)
+        bench = TracedBench(weavon, folder / "work", trace, env)
         passed = prove_core(bench)
         if args.each_command:
             passed += prove_each_command(bench)
         for name, count in passed.items():
             print(f"{name}: {count}")
-        acts = f"{bench.acts[CHILD]} child processes, {bench.acts[NETWORK]} network calls"
+        acts = f"{bench.acts[CHILD]} child processes, {bench.acts[NETWORK]} network calls, {bench.acts[WRITE]} writes outside the output folder"
         print(f"{bench.runs} runs: {acts}, {len(bench.problems)} failures")
         for problem in bench.problems:
             print(f"prove_offline: {problem}", file=sys.stderr)

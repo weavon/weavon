@@ -42,7 +42,7 @@ Keep internal implementation details out of the map. Name only user entry points
 
 ## Features
 
-- [CLI conversion and workflows](./cli-conversion-and-workflows.md) covers Markdown conversion, <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drop-in mode, lint, check, format, audit, chunk, extract, redact, project init and build, and CSV merge.
+- [CLI conversion and workflows](./cli-conversion-and-workflows.md) covers Markdown conversion, <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> drop-in mode, lint, check, format, audit, chunk, extract, redact, project init and build, and CSV merge.
 - [Embedded PDF and DOCX](./embedded-pdf-and-docx.md) covers built-in PDF 1.7 presets, PDF/A-2u, PDF/UA-1, watermarks, Bates numbers, compliance checks, page renders, DOCX roundtrips, and semantic redline diffs.
 - [Office and PDF edits](./office-and-pdf-edits.md) covers `weavon edit` on DOCX, XLSX, and PPTX files, `weavon pdf` page edits, stamps, and redaction, and `weavon check --preflight`.
 - [Folder search](./folder-search.md) covers `weavon grep`, `weavon index`, and `weavon read`.

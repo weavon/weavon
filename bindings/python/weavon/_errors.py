@@ -39,3 +39,18 @@ class WeavonUtf8Error(WeavonError):
 
 class WeavonLibraryNotFoundError(WeavonError):
     """The ``libweavon_c`` shared library is not available."""
+
+
+class CtypesUnsupportedOptionError(WeavonError, NotImplementedError):
+    """The option needs the native extension, and the ctypes backend runs the call."""
+
+
+def native_only(name: str) -> CtypesUnsupportedOptionError:
+    return CtypesUnsupportedOptionError(
+        f"{name} requires the native PyO3 extension (weavon._native) and is not supported on the ctypes fallback.",
+        1,
+    )
+
+
+class CompatError(WeavonError, RuntimeError):
+    """An error of ``weavon.compat``. It is a ``RuntimeError``, like the errors of pypandoc."""

@@ -4,6 +4,7 @@
 //! an entry of its path. A program that a bare name finds on the `PATH` has
 //! no hash, and the rule does not apply to it.
 
+use crate::lists::CollectVec as _;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
@@ -59,29 +60,27 @@ impl Refusal {
     pub(super) fn fact(&self) -> String {
         let entry = &self.entry;
         match &self.cause {
-            Cause::Owner(owner) => weavon::ast::join_text!(entry, " is owned by ", owner),
-            Cause::OtherUsers => weavon::ast::join_text!(entry, " is writable by all users"),
-            Cause::Group(group) => weavon::ast::join_text!(entry, " is writable by group ", group),
+            Cause::Owner(owner) => say!("{} is owned by {}", entry, owner),
+            Cause::OtherUsers => say!("{} is writable by all users", entry),
+            Cause::Group(group) => say!("{} is writable by group {}", entry, group),
             Cause::Acl(account) => {
-                weavon::ast::join_text!(
+                say!(
+                    "{} is writable by {} through its access control list",
                     entry,
-                    " is writable by ",
-                    account,
-                    " through its access control list"
+                    account
                 )
             }
-            Cause::IgnoredOwners => weavon::ast::join_text!(
-                entry,
-                " is on a volume that ignores the owners of files, and this computer has another login account or a directory binding"
+            Cause::IgnoredOwners => say!(
+                "{} is on a volume that ignores the owners of files, and this computer has another login account or a directory binding",
+                entry
             ),
             Cause::Unknown(error) => {
-                weavon::ast::join_text!("Weavon cannot check who can change ", entry, ": ", error)
+                say!("Weavon cannot check who can change {}: {}", entry, error)
             }
-            Cause::Links => weavon::ast::join_text!(
-                entry,
-                " has more than ",
-                MAX_LINKS,
-                " symbolic links in its path"
+            Cause::Links => say!(
+                "{} has more than {} symbolic links in its path",
+                display: entry,
+                MAX_LINKS
             ),
         }
     }
@@ -91,16 +90,18 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let fix = match &self.cause {
             Cause::Owner(_) => {
-                " Move the program to a folder that only you or an administrator can change."
+                cold!(" Move the program to a folder that only you or an administrator can change.")
             }
             Cause::OtherUsers => {
-                " Remove that permission, for example with 'chmod o-w', or move the program."
+                cold!(" Remove that permission, for example with 'chmod o-w', or move the program.")
             }
             Cause::Group(_) => {
-                " Remove the write permission of the group, for example with 'chmod g-w', or move the program."
+                cold!(
+                    " Remove the write permission of the group, for example with 'chmod g-w', or move the program."
+                )
             }
-            Cause::Acl(_) => " Remove that entry of the list, or move the program.",
-            Cause::IgnoredOwners => " Move the program to a volume with owners.",
+            Cause::Acl(_) => cold!(" Remove that entry of the list, or move the program."),
+            Cause::IgnoredOwners => cold!(" Move the program to a volume with owners."),
             Cause::Unknown(_) => return f.write_str(&self.fact()),
             Cause::Links => "",
         };
@@ -310,7 +311,7 @@ fn unknown(entry: &str, error: &io::Error) -> Refusal {
 }
 
 fn no_facts() -> io::Error {
-    io::Error::other("the system gave no facts of the entry")
+    io::Error::other(cold!("the system gave no facts of the entry"))
 }
 
 /// Checks each entry that the system visits to open `path`: each folder
@@ -404,7 +405,7 @@ fn check_windows(
     let mut links = 0;
     'path: loop {
         let entries = windows_entries(&path);
-        let paths: Vec<&str> = entries.iter().map(String::as_str).collect();
+        let paths: Vec<&str> = entries.iter().map(String::as_str).collect_vec();
         let facts = host
             .entry_access(&paths)
             .map_err(|error| unknown(&path, &error))?;

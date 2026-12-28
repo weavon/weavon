@@ -1,6 +1,6 @@
 //! `init.lua` of the data folder runs at the start of each filter, custom
 //! reader and custom writer. Each expected result in compat mode is the
-//! output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same command line.
+//! output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same command line.
 
 #![cfg(feature = "lua")]
 #![allow(clippy::unwrap_used, reason = "a failed step stops the test")]

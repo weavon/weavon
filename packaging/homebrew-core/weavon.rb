@@ -1,10 +1,10 @@
 # Source-build formula template for upstream homebrew-core submission.
 # Update `url` and `sha256` with the tagged source tarball checksum after release.
 class Weavon < Formula
-  desc "Convert documents between formats, compatible with Pandoc 3.14"
+  desc "Convert documents between formats, compatible with Pandoc 3.15"
   homepage "https://weavon.org/"
-  url "https://github.com/weavon/weavon/archive/refs/tags/v0.3.2.tar.gz"
-  sha256 "d3eec6c49d6f8d04fdffb032c20537b8307f8208cec0c0fa5926d18ca5e72486"
+  url "https://github.com/weavon/weavon/archive/refs/tags/v0.3.3.tar.gz"
+  sha256 "b2e427eb121cd146214db509d34926a54cb3411af24405555a76ab40d5c30d61"
   license any_of: ["MIT", "Apache-2.0"]
   head "https://github.com/weavon/weavon.git", branch: "main"
 
@@ -17,7 +17,7 @@ class Weavon < Formula
 
   def caveats
     <<~EOS
-      Weavon runs in Pandoc 3.14 mode when you start it with the name pandoc.
+      Weavon runs in Pandoc 3.15 mode when you start it with the name pandoc.
       Turn on drop-in mode by running
         weavon setup pandoc
       Remove the pandoc link later by running

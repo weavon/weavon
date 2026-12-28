@@ -1,8 +1,11 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ops::Range;
 
 use weavon_ast::json::write_escaped_str;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::work::{can_hold, check_fuel, push, push_text};
+use weavon_plugin_sdk::{Failure, fueled, has_room, proceed};
 
 pub(crate) const MAX_DEPTH: usize = 48;
 
@@ -10,18 +13,23 @@ pub(crate) const MAX_DEPTH: usize = 48;
 /// than the YAML text.
 pub(crate) const MAX_JSON_BYTES: usize = 4 << 20;
 
+/// The room for the marks and the `null` that one node writes around its text.
+const MARK_BYTES: usize = 16;
+
 type Result<T> = std::result::Result<T, Failure>;
 
 pub(crate) fn to_json(text: &str) -> Result<String> {
     let mut reader = Reader {
         text,
         at: 0,
+        steps: Cell::new(0),
         line_start: 0,
         column: None,
-        out: String::with_capacity(text.len()),
+        out: String::new(),
         anchors: Vec::new(),
         depth: 0,
     };
+    reader.keep_room(text.len())?;
     reader.document()?;
     Ok(reader.out)
 }
@@ -41,6 +49,8 @@ struct Anchor<'t> {
 struct Reader<'t> {
     text: &'t str,
     at: usize,
+    /// The small steps of the reader after the last question to the host.
+    steps: Cell<usize>,
     line_start: usize,
     column: Option<usize>,
     out: String,
@@ -78,7 +88,28 @@ fn is_json_number(text: &str) -> bool {
         && exponent.is_none_or(|text| all_digits(text.strip_prefix(['+', '-']).unwrap_or(text)))
 }
 
+/// The number of bytes that a search reads between two questions to the host. The
+/// fuel that is always left is sufficient for them.
+const ASKED_STEPS: usize = 4 << 10;
+
+/// The largest text that does not ask for its own fuel. The room for its JSON has this
+/// fuel in its steps.
+const SHORT_BYTES: usize = 128;
+
 impl<'t> Reader<'t> {
+    /// Adds small steps, and asks the host after some of them.
+    fn has_fuel_for(&self, steps: usize) -> bool {
+        let steps = self.steps.get() + steps;
+        if steps < ASKED_STEPS {
+            self.steps.set(steps);
+            return true;
+        }
+        let has_fuel = proceed(0);
+        // Without fuel, the subsequent steps ask again and get the same answer.
+        self.steps.set(if has_fuel { 0 } else { ASKED_STEPS });
+        has_fuel
+    }
+
     fn byte(&self, at: usize) -> Option<u8> {
         self.text.as_bytes().get(at).copied()
     }
@@ -91,9 +122,64 @@ impl<'t> Reader<'t> {
         self.text.get(range).unwrap_or_default()
     }
 
+    /// The first place from `at` with a byte that `stop` names. Without this byte, and
+    /// without fuel, this is the end of the text.
     fn find(&self, at: usize, stop: impl Fn(u8) -> bool) -> usize {
+        const STEPS_PER_SEARCH: usize = 32;
+        const STEPS_PER_BYTE: usize = 16;
         let rest = self.text.as_bytes().get(at..).unwrap_or_default();
-        at + rest.iter().position(|&b| stop(b)).unwrap_or(rest.len())
+        if rest.first().is_none_or(|&b| stop(b)) {
+            let has_fuel = self.has_fuel_for(STEPS_PER_BYTE);
+            return if has_fuel { at } else { at + rest.len() };
+        }
+        let mut start = at;
+        for part in rest.chunks(ASKED_STEPS) {
+            let found = part.iter().position(|&b| stop(b));
+            if !self.has_fuel_for(found.unwrap_or(part.len()) + STEPS_PER_SEARCH) {
+                break;
+            }
+            if let Some(found) = found {
+                return start + found;
+            }
+            start += part.len();
+        }
+        at + rest.len()
+    }
+
+    /// Makes room for `len` more bytes of JSON text.
+    fn keep_room(&mut self, len: usize) -> Result<()> {
+        const STEPS: usize = 32;
+        const STEPS_PER_BYTE: usize = 2;
+        let steps = STEPS + len * STEPS_PER_BYTE;
+        if self.out.capacity() - self.out.len() >= len && self.has_fuel_for(steps) {
+            return Ok(());
+        }
+        check_fuel(0)?;
+        let has_room = has_room(self.out.try_reserve(len));
+        has_room.then_some(()).ok_or(Failure::Limit)
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<()> {
+        const UNITS_PER_BYTE: u64 = 60;
+        const UNITS_PER_ESCAPE: u64 = 180;
+        const ESCAPE: &str = "\\u0000";
+        if text.len() <= SHORT_BYTES {
+            self.keep_room(text.len() * ESCAPE.len() + 2)?;
+            write_escaped_str(&mut self.out, text);
+            return Ok(());
+        }
+        check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+        let is_escaped = |byte: &u8| *byte < b' ' || matches!(byte, b'"' | b'\\' | 0x7F);
+        let escapes = text.bytes().filter(is_escaped).count();
+        check_fuel(text.len() as u64 * UNITS_PER_BYTE + escapes as u64 * UNITS_PER_ESCAPE)?;
+        let room = text.len() + escapes * ESCAPE.len() + 2;
+        self.keep_room(room)?;
+        // A text with an escape has a copy, which grows.
+        if escapes > 0 && !can_hold(2 * room) {
+            return Err(Failure::Limit);
+        }
+        write_escaped_str(&mut self.out, text);
+        Ok(())
     }
 
     fn line_end(&self, at: usize) -> usize {
@@ -127,12 +213,11 @@ impl<'t> Reader<'t> {
                 Some(b'\n') => self.at = at + 1,
                 Some(b'#') => self.at = (self.line_end(at) + 1).min(self.text.len()),
                 Some(b'\t') => {
-                    let end = self.line_end(at);
-                    let line = self.slice(at..end).trim_start();
-                    if !line.is_empty() && !line.starts_with('#') {
+                    self.skip_blanks();
+                    if !self.is_at_line_end() {
                         return Err(Failure::Malformed);
                     }
-                    self.at = (end + 1).min(self.text.len());
+                    self.at = (self.line_end(self.at) + 1).min(self.text.len());
                 }
                 Some(_) => {
                     if at > start || !self.is_marker(at) {
@@ -184,10 +269,11 @@ impl<'t> Reader<'t> {
     }
 
     fn block_node(&mut self, parent: Option<usize>, column: usize) -> Result<()> {
+        self.keep_room(MARK_BYTES)?;
         let first = self.at;
         let properties = self.properties()?;
         let has_properties = self.at != first;
-        let anchor = self.open_anchor(&properties);
+        let anchor = self.open_anchor(&properties)?;
         if self.is_at_line_end() {
             self.end_line()?;
             match self.column {
@@ -196,7 +282,7 @@ impl<'t> Reader<'t> {
                     self.block_node(parent, column)?;
                     self.depth -= 1;
                 }
-                _ => self.write_plain("", properties.is_text),
+                _ => self.write_plain("", properties.is_text)?,
             }
         } else if self.is_at_item() {
             self.sequence(column)?;
@@ -220,7 +306,8 @@ impl<'t> Reader<'t> {
         loop {
             self.out.push(open);
             open = ',';
-            write_escaped_str(&mut self.out, &key);
+            self.write_text(&key)?;
+            self.keep_room(MARK_BYTES)?;
             self.out.push(':');
             self.mapping_value(column)?;
             match self.column {
@@ -239,14 +326,14 @@ impl<'t> Reader<'t> {
     fn mapping_value(&mut self, column: usize) -> Result<()> {
         self.skip_blanks();
         let properties = self.properties()?;
-        let anchor = self.open_anchor(&properties);
+        let anchor = self.open_anchor(&properties)?;
         if self.is_at_line_end() {
             self.end_line()?;
             match self.column {
                 Some(next) if next > column || (next == column && self.is_at_item()) => {
                     self.block_node(Some(column), next)?;
                 }
-                _ => self.write_plain("", properties.is_text),
+                _ => self.write_plain("", properties.is_text)?,
             }
         } else {
             self.inline_node(Some(column), properties.is_text)?;
@@ -301,14 +388,17 @@ impl<'t> Reader<'t> {
 
     /// Starts the anchor of a node. An inner node can use the same name, and
     /// then an alias refers to the inner node.
-    fn open_anchor(&mut self, properties: &Properties<'t>) -> Option<usize> {
-        let name = properties.anchor?;
-        self.anchors.push(Anchor {
+    fn open_anchor(&mut self, properties: &Properties<'t>) -> Result<Option<usize>> {
+        let Some(name) = properties.anchor else {
+            return Ok(None);
+        };
+        let anchor = Anchor {
             name,
             start: self.out.len(),
             end: None,
-        });
-        Some(self.anchors.len() - 1)
+        };
+        push(&mut self.anchors, anchor)?;
+        Ok(Some(self.anchors.len() - 1))
     }
 
     fn close_anchor(&mut self, anchor: Option<usize>) {
@@ -323,13 +413,19 @@ impl<'t> Reader<'t> {
             matches!(b, b' ' | b'\t' | b'\n') || is_flow_mark(b)
         });
         let name = self.slice(start..self.at);
-        let mut anchors = self.anchors.iter().rev();
-        let anchor = anchors.find(|anchor| anchor.name == name);
+        let is_named = |anchor: &&Anchor<'t>| {
+            const UNITS_PER_BYTE: u64 = 10;
+            anchor.name.len() == name.len()
+                && proceed(name.len() as u64 * UNITS_PER_BYTE)
+                && anchor.name == name
+        };
+        let anchor = fueled(self.anchors.iter().rev()).find(is_named);
         let anchor = anchor.ok_or(Failure::Malformed)?;
         let range = anchor.start..anchor.end.ok_or(Failure::Malformed)?;
         if self.out.len() + range.len() > MAX_JSON_BYTES {
             return Err(Failure::Limit);
         }
+        self.keep_room(range.len())?;
         self.out.extend_from_within(range);
         Ok(())
     }
@@ -356,7 +452,7 @@ impl<'t> Reader<'t> {
                     return Ok(None);
                 };
                 self.at = colon;
-                Cow::Borrowed(self.slice(start..colon).trim_end())
+                Cow::Borrowed(self.trimmed(start..colon)?)
             }
         };
         if !is_blank(self.byte(self.at + 1)) {
@@ -384,7 +480,7 @@ impl<'t> Reader<'t> {
         match self.peek() {
             Some(b'"' | b'\'') => {
                 let text = self.quoted()?;
-                write_escaped_str(&mut self.out, &text);
+                self.write_text(&text)?;
             }
             Some(b'[' | b'{') => self.flow_node()?,
             Some(b'*') => self.alias()?,
@@ -394,21 +490,29 @@ impl<'t> Reader<'t> {
             }
             _ => {
                 let text = self.plain(parent)?;
-                self.write_plain(&text, is_text);
+                self.write_plain(&text, is_text)?;
             }
         }
         self.end_line()
     }
 
-    fn write_plain(&mut self, text: &str, is_text: bool) {
+    fn write_plain(&mut self, text: &str, is_text: bool) -> Result<()> {
+        const UNITS_PER_BYTE: u64 = 60;
+        if text.len() > SHORT_BYTES {
+            check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+        }
         match text {
-            _ if is_text => write_escaped_str(&mut self.out, text),
+            _ if is_text => self.write_text(text)?,
             "" | "~" | "null" | "Null" | "NULL" => self.out.push_str("null"),
             "true" | "True" | "TRUE" => self.out.push_str("true"),
             "false" | "False" | "FALSE" => self.out.push_str("false"),
-            _ if is_json_number(text) => self.out.push_str(text),
-            _ => write_escaped_str(&mut self.out, text),
+            _ if is_json_number(text) => {
+                self.keep_room(text.len())?;
+                self.out.push_str(text);
+            }
+            _ => self.write_text(text)?,
         }
+        Ok(())
     }
 
     fn plain_line(&mut self) -> Result<&'t str> {
@@ -424,7 +528,16 @@ impl<'t> Reader<'t> {
             }
         }
         self.at = at;
-        Ok(self.slice(start..at).trim_end())
+        self.trimmed(start..at)
+    }
+
+    /// The text in `range` with no blanks at its end.
+    fn trimmed(&self, range: Range<usize>) -> Result<&'t str> {
+        const UNITS_PER_BYTE: u64 = 35;
+        if range.len() > SHORT_BYTES {
+            check_fuel(range.len() as u64 * UNITS_PER_BYTE)?;
+        }
+        Ok(self.slice(range).trim_end())
     }
 
     fn plain(&mut self, parent: Option<usize>) -> Result<Cow<'t, str>> {
@@ -432,8 +545,7 @@ impl<'t> Reader<'t> {
         while let Some((breaks, next)) = self.continuation(parent) {
             self.at = next;
             let line = self.plain_line()?;
-            push_fold(text.to_mut(), breaks);
-            text.to_mut().push_str(line);
+            fold(&mut text, breaks, line)?;
         }
         Ok(text)
     }
@@ -498,13 +610,13 @@ impl<'t> Reader<'t> {
             } else {
                 let is_deeper = line.starts_with([' ', '\t']);
                 if text.is_empty() {
-                    text.extend(std::iter::repeat_n('\n', breaks));
+                    push_breaks(&mut text, breaks)?;
                 } else if is_folded && !is_deeper && !was_deeper {
-                    push_fold(&mut text, breaks + 1);
+                    push_fold(&mut text, breaks + 1)?;
                 } else {
-                    text.extend(std::iter::repeat_n('\n', breaks + 1));
+                    push_breaks(&mut text, breaks + 1)?;
                 }
-                text.push_str(line);
+                push_text(&mut text, line)?;
                 was_deeper = is_deeper;
                 breaks = 0;
             }
@@ -516,8 +628,8 @@ impl<'t> Reader<'t> {
             Some(_) => breaks + has_text,
             None => has_text,
         };
-        text.extend(std::iter::repeat_n('\n', end_breaks));
-        write_escaped_str(&mut self.out, &text);
+        push_breaks(&mut text, end_breaks)?;
+        self.write_text(&text)?;
         self.next_line()
     }
 
@@ -536,12 +648,13 @@ impl<'t> Reader<'t> {
         self.at = start;
         loop {
             let next = self.find(self.at, |b| b == quote || b == b'\\' || b == b'\n');
-            text.push_str(self.slice(self.at..next));
+            push_text(&mut text, self.slice(self.at..next))?;
             self.at = next + 1;
             match self.byte(next).ok_or(Failure::Malformed)? {
                 b'\n' => {
-                    let length = text.trim_end_matches([' ', '\t']).len().max(kept);
-                    text.truncate(length);
+                    let line = text.get(kept..).unwrap_or_default();
+                    let length = line.trim_end_matches([' ', '\t']).len();
+                    text.truncate(kept + length);
                     let mut breaks = 1;
                     loop {
                         self.skip_blanks();
@@ -551,7 +664,7 @@ impl<'t> Reader<'t> {
                         self.at += 1;
                         breaks += 1;
                     }
-                    push_fold(&mut text, breaks);
+                    push_fold(&mut text, breaks)?;
                 }
                 b'\\' if is_double => {
                     self.escape(&mut text)?;
@@ -635,20 +748,21 @@ impl<'t> Reader<'t> {
     }
 
     fn flow_node(&mut self) -> Result<()> {
+        self.keep_room(MARK_BYTES)?;
         let properties = self.properties()?;
         self.skip_flow_space();
-        let anchor = self.open_anchor(&properties);
+        let anchor = self.open_anchor(&properties)?;
         match self.peek().ok_or(Failure::Malformed)? {
             b'[' => self.flow_collection(b']')?,
             b'{' => self.flow_collection(b'}')?,
             b'"' | b'\'' => {
                 let text = self.quoted()?;
-                write_escaped_str(&mut self.out, &text);
+                self.write_text(&text)?;
             }
             b'*' => self.alias()?,
             _ => {
                 let text = self.flow_plain()?;
-                self.write_plain(&text, properties.is_text);
+                self.write_plain(&text, properties.is_text)?;
             }
         }
         self.close_anchor(anchor);
@@ -661,6 +775,7 @@ impl<'t> Reader<'t> {
         self.at += 1;
         let mut is_first = true;
         loop {
+            self.keep_room(MARK_BYTES)?;
             self.skip_flow_space();
             if self.peek() == Some(close) {
                 break;
@@ -699,7 +814,8 @@ impl<'t> Reader<'t> {
         if key.is_empty() && !is_quoted {
             return Err(Failure::Malformed);
         }
-        write_escaped_str(&mut self.out, &key);
+        self.write_text(&key)?;
+        self.keep_room(MARK_BYTES)?;
         self.out.push(':');
         self.skip_flow_space();
         if self.peek() != Some(b':') {
@@ -737,31 +853,52 @@ impl<'t> Reader<'t> {
                 }
             }
             self.at = at;
-            let line = self.slice(start..at).trim_end();
+            let line = self.trimmed(start..at)?;
             if text.is_empty() {
                 text = Cow::Borrowed(line);
             } else if !line.is_empty() {
-                push_fold(text.to_mut(), breaks);
-                text.to_mut().push_str(line);
+                fold(&mut text, breaks, line)?;
             }
             if self.peek() != Some(b'\n') {
                 return Ok(text);
             }
             let end = self.at;
             self.skip_flow_space();
+            const UNITS_PER_SPACE: u64 = 30;
             let space = self.slice(end..self.at);
+            check_fuel(space.len() as u64 * UNITS_PER_SPACE)?;
             if space.contains('#') {
                 return Ok(text);
             }
-            breaks = space.matches('\n').count();
+            breaks = space.bytes().filter(|&byte| byte == b'\n').count();
         }
     }
 }
 
-fn push_fold(text: &mut String, breaks: usize) {
-    if breaks == 1 {
-        text.push(' ');
-    } else {
-        text.extend(std::iter::repeat_n('\n', breaks - 1));
+/// Adds a line to a scalar of more lines.
+fn fold(text: &mut Cow<'_, str>, breaks: usize, line: &str) -> Result<()> {
+    if let Cow::Borrowed(first) = text {
+        *text = Cow::Owned(copy(first));
     }
+    let text = text.to_mut();
+    push_fold(text, breaks)?;
+    push_text(text, line)
+}
+
+fn push_fold(text: &mut String, breaks: usize) -> Result<()> {
+    if breaks == 1 {
+        push_text(text, " ")
+    } else {
+        push_breaks(text, breaks - 1)
+    }
+}
+
+fn push_breaks(text: &mut String, breaks: usize) -> Result<()> {
+    const UNITS_PER_BREAK: u64 = 30;
+    check_fuel(breaks as u64 * UNITS_PER_BREAK)?;
+    if !has_room(text.try_reserve(breaks)) {
+        return Err(Failure::Limit);
+    }
+    text.extend(std::iter::repeat_n('\n', breaks));
+    Ok(())
 }

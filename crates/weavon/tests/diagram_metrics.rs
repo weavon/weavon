@@ -48,9 +48,39 @@ fn reports_the_metrics_of_the_corpus() {
         let source = corpus::source(&entry);
         let svg = render_diagram_svg(&entry.kind, &source, &options)
             .unwrap_or_else(|error| panic!("{}: {error}", entry.file));
+        if let Ok(folder) = std::env::var("WEAVON_DIAGRAM_OUT") {
+            std::fs::write(format!("{folder}/{}.svg", entry.file), &svg).expect("write the SVG");
+        }
         let measured = metrics::of(&svg);
+        let bridges = svg.matches(" A6 6 0 0 ").count();
+        assert_eq!(measured.box_overlaps, 0, "{}", entry.file);
+        match entry.file.as_str() {
+            "flowchart-crossing.mmd" => {
+                assert!(measured.crossings <= 17, "{} crossings", measured.crossings);
+                assert_eq!(bridges, measured.crossings);
+            }
+            "flowchart-fanout.mmd" => assert_eq!((measured.crossings, bridges), (3, 3)),
+            "flowchart-group-endpoint.mmd" => assert_eq!((measured.crossings, bridges), (0, 0)),
+            "state-basic.mmd" => {
+                let geometry = metrics::geometry(&svg);
+                for pair in [1, 5] {
+                    let [a, b] = geometry.edges[pair].as_slice() else {
+                        panic!("expected a straight transition")
+                    };
+                    let [c, d] = geometry.edges[pair + 1].as_slice() else {
+                        panic!("expected a straight return")
+                    };
+                    assert_eq!((a.0, c.0, a.1, b.1), (b.0, d.0, d.1, c.1));
+                    assert_ne!(a.0, c.0);
+                }
+                for label in ["start", "stop", "block", "resume"] {
+                    assert!(svg.contains(&format!(">{label}</text>")));
+                }
+            }
+            _ => {}
+        }
         println!(
-            "{:<24} boxes={:<3} edges={:<3} overlaps={} crossings={} bends={} length={:.1} size={:.0}x{:.0}",
+            "{:<24} boxes={:<3} edges={:<3} overlaps={} crossings={} bridges={bridges} bends={} length={:.1} size={:.0}x{:.0}",
             entry.file,
             measured.boxes,
             measured.edges,

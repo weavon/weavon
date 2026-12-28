@@ -10,7 +10,7 @@ use super::tree::{Differ, Part, Side as Tree};
 use super::{Change, ChangeType, Unit};
 use crate::address::Address;
 use crate::compare::mix;
-use crate::similar::{How, Side, Units, pair_gap};
+use crate::similar::{How, Positional, Side, Units, pair_gap};
 
 const MOVE_PERCENT: u32 = 60;
 const MOVE_WORDS: usize = 3;
@@ -124,7 +124,7 @@ impl Differ<'_, '_, '_, '_> {
                 },
                 &all(deleted.len()),
                 &all(inserted.len()),
-                false,
+                Positional::None,
                 &mut |side, index, budget| match side {
                     Side::Source => deleted.at(index as usize).1.bag(old, budget).clone(),
                     Side::Tree => inserted.at(index as usize).1.bag(new, budget).clone(),

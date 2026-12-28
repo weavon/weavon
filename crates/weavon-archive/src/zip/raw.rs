@@ -286,5 +286,7 @@ fn offset_slot(central: &[u8]) -> Option<OffsetSlot> {
     (at + 8 <= extra_start + zip64.end).then_some(OffsetSlot::Zip64At(at))
 }
 
+#[cfg(kani)]
+mod proofs;
 #[cfg(test)]
 mod tests;

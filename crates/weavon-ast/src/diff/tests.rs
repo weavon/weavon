@@ -249,6 +249,68 @@ fn table_cell_and_row_edits() {
 }
 
 #[test]
+fn only_added_and_deleted_rows_get_change_marks() {
+    let absent = doc(vec![table(&[])]);
+    let full = doc(vec![table(&[["Apple", "1"]])]);
+    let mut empty = full.clone();
+    let Block::Table(t) = &mut empty.blocks[0] else {
+        unreachable!()
+    };
+    t.bodies[0].body[0].cells.fill(Cell::default());
+
+    for (old, new, expected) in [
+        (&absent, &full, mark(INSERTION_CLASS)),
+        (&full, &absent, mark(DELETION_CLASS)),
+        (&absent, &empty, mark(INSERTION_CLASS)),
+        (&empty, &absent, mark(DELETION_CLASS)),
+        (&full, &empty, Attr::default()),
+        (&empty, &full, Attr::default()),
+    ] {
+        let result = diff_documents(old, new, &DiffOptions::default());
+        let Block::Table(t) = &result.document.blocks[0] else {
+            panic!("expected a table");
+        };
+        let rows = &t.bodies[0].body;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].attr, expected);
+        assert_eq!(result.stats.blocks_modified, 1);
+    }
+}
+
+#[test]
+fn a_row_mark_keeps_unrelated_attributes_and_uses_the_diff_author_and_date() {
+    let mut old = doc(vec![table(&[["Apple", "1"]])]);
+    let Block::Table(t) = &mut old.blocks[0] else {
+        unreachable!()
+    };
+    t.bodies[0].body[0].attr = Attr::new(
+        "apple",
+        vec!["fruit".into(), INSERTION_CLASS.into()],
+        vec![
+            ("unit".into(), "kg".into()),
+            ("author".into(), "Ben".into()),
+        ],
+    );
+    let options = DiffOptions {
+        author: Some("Ana".into()),
+        date: Some("2026-11-30".into()),
+        ..DiffOptions::default()
+    };
+    let result = diff_documents(&old, &doc(vec![table(&[])]), &options);
+    let Block::Table(t) = &result.document.blocks[0] else {
+        panic!("expected a table");
+    };
+    let attr = &t.bodies[0].body[0].attr;
+    assert_eq!(attr.id, "apple");
+    assert!(attr.has_class("fruit"));
+    assert!(attr.has_class(DELETION_CLASS));
+    assert!(!attr.has_class(INSERTION_CLASS));
+    assert_eq!(attr.get("unit"), Some("kg"));
+    assert_eq!(attr.get("author"), Some("Ana"));
+    assert_eq!(attr.get("date"), Some("2026-11-30"));
+}
+
+#[test]
 fn a_code_block_edit_is_a_deletion_and_an_insertion() {
     let (text, stats) = run(
         vec![Block::code_block(Attr::default(), "let x = 1;".into())],

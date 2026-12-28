@@ -139,7 +139,7 @@ pub fn convert_bytes(
     options: &PipelineOptions,
     context: &mut Context,
 ) -> Result<PipelineResult> {
-    context.office_shadow = None;
+    context.set_office_shadow(None);
     let mode = options.compat;
     context.set_compat_mode(mode);
     let from_text = match &options.from {
@@ -161,7 +161,7 @@ pub fn convert_bytes(
         );
     }
     let result = convert_with_formats(bytes, source_name, options, context, from_spec, to_spec);
-    context.office_shadow = None;
+    context.set_office_shadow(None);
     if mode.is_native() {
         context.set_preserve_office_shadow(previous);
     }
@@ -181,7 +181,7 @@ fn convert_with_formats(
     context.report_progress(&ProgressEvent::new(Stage::Read));
     context.check_deadline()?;
     // The error names the format without extensions and in lowercase, as
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. So `-f PDF` and `-f pdf+smart` both give `pdf`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does. So `-f PDF` and `-f pdf+smart` both give `pdf`.
     let reader = formats::reader_with_mode(&from, mode)
         .ok_or_else(|| Error::UnknownReader(weavon_core::shared::text_from(&from)))?;
     let mut reader_options = options.reader_options.clone();
@@ -208,7 +208,7 @@ fn convert_with_formats(
             }
         }
     };
-    let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
+    let mut read_blocks = None;
     // A failed step drops the tree without recursion, as a deep tree can
     // overflow the stack in the normal recursive drop.
     let mut transform_and_write = || -> Result<_> {
@@ -226,6 +226,9 @@ fn convert_with_formats(
                     ..IncludeOptions::default()
                 };
                 included_files = expand_includes(&mut doc, &include, context)?;
+            }
+            if !context.span_table().is_empty() {
+                read_blocks = Some(copy_blocks(&doc.blocks, context)?);
             }
             if (options.enable_diagrams || extensions.contains(Extension::XDiagrams))
                 && let Some(output) = DiagramOutput::for_writer(&to_spec.name)
@@ -496,7 +499,7 @@ mod tests {
         options.reader_options.track_changes = TrackChanges::AllChanges;
         let result = convert_bytes(&original, None, &options, &mut context).unwrap();
         assert_eq!(result.output.into_bytes(), original);
-        assert!(context.office_shadow.is_none());
+        assert!(context.office_shadow().is_none());
         assert!(!context.preserve_office_shadow());
 
         context.set_preserve_office_shadow(true);
@@ -509,13 +512,13 @@ mod tests {
         })));
         let invalid = convert_bytes(&original, None, &options, &mut context);
         assert!(matches!(invalid, Err(Error::Cancelled)));
-        assert!(context.office_shadow.is_none());
+        assert!(context.office_shadow().is_none());
         assert!(context.preserve_office_shadow());
 
-        context.office_shadow = Some(OfficeShadow::new(
+        context.set_office_shadow(Some(OfficeShadow::new(
             OfficeFamily::Docx,
             Arc::new(SourcePackage::default()),
-        ));
+        )));
         options.from = Some("markdown".into());
         context.set_cancel_token(None);
         context.set_progress_sink(None);
@@ -528,7 +531,7 @@ mod tests {
                 Inline::Str("paragraph".into())
             ])]
         );
-        assert!(context.office_shadow.is_none());
+        assert!(context.office_shadow().is_none());
         assert!(context.preserve_office_shadow());
     }
 }
@@ -590,11 +593,16 @@ mod span_tests {
     use super::*;
 
     /// Returns the path and the source text of each span of `context`.
-    fn spans(context: &Context, source: &str) -> Vec<String> {
+    fn spans(context: &Context) -> Vec<String> {
         context
             .span_table()
             .iter()
-            .map(|(path, entry)| format!("{path} {}", &source[entry.span.range()]))
+            .map(|(path, entry)| {
+                let sources = context.source_map();
+                let span = sources.map_reader_span(entry.span).unwrap();
+                let text = sources.file_content(span.file).unwrap();
+                format!("{path} {}", &text[span.start as usize..span.end as usize])
+            })
             .collect()
     }
 
@@ -611,7 +619,45 @@ mod span_tests {
         let source = "::: {.include file=\"part.md\"}\n:::\n\nAfter *x*\n";
         let result = convert_bytes(source.as_bytes(), Some("main.md"), &options, &mut context);
         assert_eq!(result.unwrap().document.blocks.len(), 3);
-        assert_eq!(spans(&context, source), ["/2 After *x*", "/2/2 *x*"]);
+        assert_eq!(
+            spans(&context),
+            ["/0 One", "/1 Two", "/2 After *x*", "/2/2 *x*"]
+        );
+    }
+
+    #[test]
+    fn repeated_includes_keep_their_own_origin_chains() {
+        let mut host = PureHost::sandboxed();
+        host.files.insert(
+            "outer.md".into(),
+            b"\n\n!include part.md lines=2..2\n".to_vec(),
+        );
+        host.files
+            .insert("part.md".into(), b"Intro\nSelected\n".to_vec());
+        let mut context = Context::new(Box::new(host));
+        context.set_track_source_spans(true);
+        let mut options = PipelineOptions::new(CompatMode::Native, "markdown");
+        options.from = Some("markdown+x_include".into());
+        let source = b"!include outer.md\n\n!include outer.md\n";
+        convert_bytes(source, Some("main.md"), &options, &mut context).unwrap();
+        let sources = context.source_map();
+        let mut sites = Vec::new();
+        for (_, entry) in context.span_table().iter() {
+            let span = sources.map_reader_span(entry.span).unwrap();
+            let range = sources.lookup_range(span).unwrap();
+            assert_eq!((range.file_name.as_str(), range.start.line), ("part.md", 2));
+            assert_eq!(sources.line_text(span.file, 2), Some("Selected"));
+            let chain: Vec<_> = sources
+                .include_chain(span.file)
+                .into_iter()
+                .map(|site| (site.file_name, site.start.line))
+                .collect();
+            sites.push(chain);
+        }
+        assert_eq!(
+            sites,
+            [1, 3].map(|line| vec![("outer.md".to_owned(), 3), ("main.md".to_owned(), line)])
+        );
     }
 
     #[test]
@@ -628,6 +674,6 @@ mod span_tests {
             &mut context,
         );
         assert_eq!(read.unwrap().document.blocks.len(), 1);
-        assert_eq!(spans(&context, source), ["/0 After *x*", "/0/2 *x*"]);
+        assert_eq!(spans(&context), ["/0 After *x*", "/0/2 *x*"]);
     }
 }

@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use weavon_ast::slicing::SliceExt as _;
@@ -56,46 +55,12 @@ impl Captures<'_> {
     }
 }
 
-/// A hasher for keys that are addresses or characters: one multiplication
-/// instead of SipHash.
-#[derive(Default)]
-pub(super) struct AddressHasher(u64);
-
-impl Hasher for AddressHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
-        }
-    }
-
-    fn write_u32(&mut self, n: u32) {
-        self.write_u64(u64::from(n));
-    }
-
-    fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0 ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-
-    fn write_usize(&mut self, n: usize) {
-        self.write_u64(n as u64);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 29
-    }
-}
-
-pub(super) type AddressMap<K, V> = HashMap<K, V, BuildHasherDefault<AddressHasher>>;
-
-type DynamicCache = AddressMap<*const Re, Option<Rc<Dynamic>>>;
+pub(super) type DynamicMap = regex::AddressMap<*const Re, Option<Rc<Dynamic>>>;
 
 pub(super) struct Frame<'s, 'l> {
     pub(super) context: &'s Context,
     pub(super) captures: Captures<'l>,
-    /// The dynamic patterns of the context with these captures, by the
-    /// address of the rule pattern. Lazily allocated only when a dynamic
-    /// regex actually runs in this frame.
-    pub(super) dynamic: Option<Box<DynamicCache>>,
+    pub(super) dynamic: Option<Box<DynamicMap>>,
     /// Cached stop mask for this frame (`None` = uncomputed, `Some(mask)` = cached).
     pub(super) stop_mask: Option<Option<u128>>,
 }
@@ -192,4 +157,5 @@ impl<'s, 'l> FrameStack<'s, 'l> {
 pub(super) struct Dynamic {
     pub(super) re: regex::Regex,
     pub(super) groups: HashMap<usize, regex::Regex>,
+    pub(super) program: regex::ProgramCell,
 }

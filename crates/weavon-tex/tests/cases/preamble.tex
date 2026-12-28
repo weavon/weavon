@@ -1,0 +1,60 @@
+\input latex.inc
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath, amssymb}
+\title[Short]{A title with {braces} and \emph{a command}}
+\author{A. Author \and B. Author}
+
+% Number sets, vectors and operators.
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\ensuremath{\mathbb{N}}}
+\newcommand\vect[1]{\boldsymbol{#1}}
+\newcommand*{\abs}[1]{\left\lvert#1\right\rvert}
+\renewcommand{\vec}[1]{\mathbf{#1}}
+\newcommand{\norm}[2][2]{\left\|#2\right\|_{#1}}
+\newcommand{\inner}[2]{\langle #1, #2\rangle}
+\newcommand {\deriv} [3] [d] {\frac{#1 #2}{#1 #3}}
+\DeclareMathOperator{\tr}{tr}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\def\ie{\emph{i.e.}\ } \def\eg/{\emph{e.g.}\ }
+\let\eps\varepsilon
+\newcommand{\todo}[1]{{\color{red}#1}}
+\providecommand{\keywords}[1]{\textbf{Keywords:} #1}
+
+% Expansion of the definitions above.
+\edef\x{\unexpanded{\norm}}\say{\meaning\x}
+\def\text#1{\detokenize{#1}}
+\long\def\show#1{\toks0={#1}\say{\the\toks0}}
+\show{\norm{x}+\norm[1]{y}}
+\expandafter\show\expandafter{\inner{a}{b}\R}
+\expandafter\show\expandafter{\vect{x}}
+
+% Theorems, environments, counters, lengths and switches.
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem*{remark}{Remark}
+\newenvironment{proofof}[1]{\par\noindent\say{proof of #1}}{\say{end of the proof}\par}
+\newenvironment{boxed}[2][black]{\say{box #1/#2}}{\say{end of the box}}
+\begin{proofof}{Lemma 1}text\end{proofof}
+\begin{boxed}{one}\end{boxed}
+\begin{boxed}[red]{two}\end{boxed}
+\newcounter{step}\newcounter{substep}[step]
+\setcounter{step}{4}\addtocounter{step}{-1}\say{\thestep}
+\newlength{\gap}\setlength{\gap}{2.5pt plus 1fil}\addtolength{\gap}{1pt}\say{\the\gap}
+\newif\ifdraft \ifdraft\say{draft}\else\say{final}\fi
+\drafttrue \ifdraft\say{draft}\else\say{final}\fi
+\newcount\n \newdimen\w \newtoks\t \newbox\b
+
+% Commands of authors that use the primitives.
+\makeatletter
+\newcommand{\eqnum}{\refstepcounter{equation}\textup{\tagform@{\theequation}}}
+\def\@list#1,#2;{\say{item #1}\ifx\relax#2\relax\else\@list#2;\fi}
+\@list a,b,c,;
+\newcommand{\pair}{\@ifnextchar({\@pair}{\@pair(0,0)}}
+\def\@pair(#1,#2){\langle#1|#2\rangle}
+\makeatother
+\def\do#1{\expandafter\def\csname b#1\endcsname{\mathbf{#1}}\expandafter\mean\csname b#1\endcsname}
+\def\alphabet#1{\ifx#1\relax\else\do{#1}\expandafter\alphabet\fi}
+\alphabet ABC\relax
+\begin{document}

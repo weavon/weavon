@@ -17,6 +17,7 @@ mod dita;
 mod s1000d;
 mod xbrl;
 
+use weavon_plugin_kit::text::has_part;
 use weavon_plugin_kit::{read, read_all, xml};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -48,12 +49,6 @@ const DITA_TOPICS: [&str; 7] = [
     "troubleshooting",
 ];
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
 impl Format {
     /// Each format, in the order of `plugin.json`.
     pub const ALL: [Format; 5] = [
@@ -83,13 +78,13 @@ impl Format {
     fn of_root(name: &str, head: &[u8]) -> Option<Format> {
         match xml::local(name) {
             local if DITA_TOPICS.contains(&local) => Some(Format::Dita),
-            "map" | "bookmap" if contains(head, b"DITA") || contains(head, b"ditaarch") => {
+            "map" | "bookmap" if has_part(head, b"DITA") || has_part(head, b"ditaarch") => {
                 Some(Format::Dita)
             }
             "dmodule" => Some(Format::S1000d),
             "akomaNtoso" => Some(Format::AkomaNtoso),
-            "xbrl" if contains(head, xbrl::INSTANCE.as_bytes()) => Some(Format::Xbrl),
-            "html" if xbrl::INLINE.iter().any(|ns| contains(head, ns.as_bytes())) => {
+            "xbrl" if has_part(head, xbrl::INSTANCE.as_bytes()) => Some(Format::Xbrl),
+            "html" if xbrl::INLINE.iter().any(|ns| has_part(head, ns.as_bytes())) => {
                 Some(Format::Ixbrl)
             }
             _ => None,
@@ -124,7 +119,7 @@ pub fn convert(input: &Input, output: &mut Output, format: Option<Format>) -> Re
         input.len().min(xml::SNIFF_BYTES),
         xml::SNIFF_BYTES,
     )?;
-    let found = xml::root_name(&head)
+    let found = xml::root_name(&head)?
         .and_then(|name| Format::of_root(&name, &head))
         .ok_or(Failure::UnknownFormat)?;
     if format.is_some_and(|format| format != found) {

@@ -5,7 +5,7 @@
 //! paragraph of the note, and text from the body never moves into a note.
 //! Moved text keeps the space that joins it to an empty paragraph.
 //! Each expected shape is the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same document.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline};
@@ -208,7 +208,7 @@ fn a_removed_mark_in_a_note_keeps_the_text_in_the_note() -> TestResult {
         let mut options = ReaderOptions::default();
         options.track_changes = track_changes;
         for (index, case) in cases(mark).iter().enumerate() {
-            let mut context = Context::pure().with_compat(CompatMode::Pandoc3_14);
+            let mut context = Context::pure().with_compat(CompatMode::Pandoc);
             let doc = reader.read(&docx(case)?, &options, &mut context)?;
             let got = shape(&doc.blocks);
             if got != case.want {

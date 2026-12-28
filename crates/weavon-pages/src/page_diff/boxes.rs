@@ -1,12 +1,15 @@
 //! The boxes of a page: lines of text, paths, images and annotations.
 
+use std::slice;
+
 use super::fingerprint::Hash;
 use super::{BoxKind, BoxSide};
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::page::{
     Annotation, AnnotationKind, Color, GlyphRun, Page, PageImage, PageItem, PathOp, VectorPath,
     WritingDirection,
 };
+use crate::sort::{sort_by_keys, total_cmp_key};
 
 /// The part of the lower line that two runs of one line share.
 const SAME_LINE: f32 = 0.6;
@@ -80,8 +83,10 @@ fn text_lines(mut runs: Vec<(u32, &GlyphRun)>, out: &mut Vec<PageBox>) {
     runs.retain(|(_, run)| !run.text.trim().is_empty());
     let (mut level, turned): (Vec<_>, Vec<_>) =
         runs.into_iter().partition(|(_, run)| is_upright(run));
-    let middle = |run: &GlyphRun| run.bbox.center().y();
-    level.sort_by(|(_, a), (_, b)| middle(a).total_cmp(&middle(b)));
+    sort_by_keys(
+        &mut level,
+        &[&|(_, run)| total_cmp_key(run.bbox.center().y())],
+    );
     let mut line: Vec<(u32, &GlyphRun)> = Vec::new();
     for next in level {
         let same_line = line.first().is_none_or(|(_, first)| {
@@ -102,7 +107,7 @@ fn text_lines(mut runs: Vec<(u32, &GlyphRun)>, out: &mut Vec<PageBox>) {
 
 /// Splits a line at each wide gap, for example between two columns.
 fn finish_line(line: &mut Vec<(u32, &GlyphRun)>, out: &mut Vec<PageBox>) {
-    line.sort_by(|(_, a), (_, b)| a.bbox.x0().total_cmp(&b.bbox.x0()));
+    sort_by_keys(line, &[&|(_, run)| total_cmp_key(run.bbox.x0())]);
     let near = |a: &(u32, &GlyphRun), b: &(u32, &GlyphRun)| {
         let size = a.1.font_size.max(b.1.font_size).max(1.0);
         b.1.bbox.x0() - a.1.bbox.x1() <= COLUMN_GAP * size
@@ -191,14 +196,18 @@ fn path_box(index: u32, path: &VectorPath) -> PageBox {
     };
     let mut content = Hash::new().number(2);
     for op in &path.ops {
-        let points = match *op {
-            PathOp::MoveTo { to } => (1, vec![to]),
-            PathOp::LineTo { to } => (2, vec![to]),
-            PathOp::CubicTo { c1, c2, to } => (3, vec![c1, c2, to]),
-            PathOp::Close => (4, Vec::new()),
+        let cubic;
+        let (kind, points): (u64, &[Point]) = match op {
+            PathOp::MoveTo { to } => (1, slice::from_ref(to)),
+            PathOp::LineTo { to } => (2, slice::from_ref(to)),
+            &PathOp::CubicTo { c1, c2, to } => {
+                cubic = [c1, c2, to];
+                (3, &cubic)
+            }
+            PathOp::Close => (4, &[]),
         };
-        content = content.number(points.0);
-        for point in points.1 {
+        content = content.number(kind);
+        for point in points {
             content = content.number(part(point.x(), x, width));
             content = content.number(part(point.y(), y, height));
         }

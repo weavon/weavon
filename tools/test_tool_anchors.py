@@ -28,6 +28,9 @@ LOOKUPS = {
     "crates/weavon-align/tools/mutate.py": lambda tool: [
         tool.Source(tool.__file__, ROOT / path).index(old) for _, _, path, old, _, _ in tool.MUTANTS
     ],
+    "crates/weavon-tex/tools/mutate.py": lambda tool: [
+        tool.Source(tool.__file__, ROOT / tool.SRC / file).index(old) for _, _, file, old, _ in tool.FAULTS
+    ],
 }
 
 

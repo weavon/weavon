@@ -17,7 +17,7 @@ mod po;
 mod tmx;
 mod units;
 
-use weavon_core::decode_text;
+use weavon_plugin_kit::text::{decode_text, skip_chars};
 use weavon_plugin_kit::xml;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -39,13 +39,13 @@ weavon_plugin_sdk::export_plugin!(run);
 /// write.
 pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = weavon_plugin_kit::read_all(input, MAX_INPUT_BYTES)?;
-    let decoded = decode_text(bytes).map_err(|_| Failure::Malformed)?;
+    let decoded = decode_text(bytes, Failure::Malformed)?;
     let text = decoded.text.as_str();
-    if !text.trim_start().starts_with('<') {
+    if !skip_chars(text, char::is_whitespace).starts_with('<') {
         return po::write(&decoded, output);
     }
     charset::check(&decoded, charset::of_xml(text))?;
-    let root = xml::root_name(text.as_bytes()).ok_or(Failure::UnknownFormat)?;
+    let root = xml::root_name(text.as_bytes())?.ok_or(Failure::UnknownFormat)?;
     let write = match xml::local(&root) {
         "xliff" => units::write,
         "tmx" => tmx::write,

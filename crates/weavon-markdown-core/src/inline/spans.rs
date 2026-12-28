@@ -1,236 +1,8 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::text_from;
 
 impl<'s> Inl<'_, 's> {
-    /// Returns the exclusive end index from `from` up to the next `>` (included),
-    /// but not past the next `<`. A tag or an automatic link fits in this window.
-    fn tag_window_end(&mut self, from: usize) -> usize {
-        let end = if self.s.starts_with_at(from + 1, "!--") {
-            self.find_pattern("-->", from + 4)
-                .map_or(from + 4, |k| k + 3)
-        } else if self.s.byte(from + 1) == Some(b'?') {
-            self.find(Find::Char('>'), from + 2)
-                .map_or(from + 2, |k| k + 1)
-        } else {
-            // Fast bounded scan for common short autolinks and tags without
-            // running four separate paragraph-wide `find` scans.
-            let bytes = self.s.bytes();
-            let hi = self.s.hi;
-            let limit = (from + 1 + 256).min(hi);
-            let mut k = from + 1;
-            while k < limit {
-                match bytes.copy_at(k) {
-                    b'>' => return (k + 1).min(hi),
-                    b'<' => return k.min(hi),
-                    b'"' | b'\'' => break,
-                    _ => k += 1,
-                }
-            }
-            if k == hi {
-                return hi;
-            }
-            loop {
-                let gt = self.find(Find::Char('>'), k).unwrap_or(self.s.len());
-                let lt = self.find(Find::Char('<'), k).unwrap_or(self.s.len());
-                let dq = self.find(Find::Char('"'), k).unwrap_or(self.s.len());
-                let sq = self.find(Find::Char('\''), k).unwrap_or(self.s.len());
-                let quote = dq.min(sq);
-                if quote < gt && quote < lt {
-                    let mark = if quote == dq { '"' } else { '\'' };
-                    match self.find(Find::Char(mark), quote + 1) {
-                        Some(close) => k = close + 1,
-                        None => break if gt < lt { gt + 1 } else { lt },
-                    }
-                    continue;
-                }
-                break if gt < lt { gt + 1 } else { lt };
-            }
-        };
-        end.min(self.s.len())
-    }
-
-    /// Returns the start of the `</span>` tag that closes the `<span>` tag at `open`.
-    /// One pass over the tags of the text matches each opening tag.
-    fn span_close(&mut self, open: usize) -> Option<usize> {
-        if self.ix.tables.borrow().spans.is_none() {
-            let spans = self.widened(|inl| inl.span_tags(0, |_, _| false));
-            self.ix.tables.borrow_mut().spans = Some(spans);
-        }
-        let close = self.ix.tables.borrow().spans.as_ref()?.get(&open).copied();
-        #[cfg(test)]
-        crate::check_cache(&close, || {
-            let mut plain = None;
-            self.widened(|inl| {
-                inl.span_tags(open, |o, c| {
-                    if o == open {
-                        plain = Some(c);
-                    }
-                    o == open
-                })
-            });
-            plain
-        });
-        close.filter(|c| *c < self.s.hi)
-    }
-
-    /// Matches the `<span>` tags from `from` on, with the token boundaries of
-    /// the inline parse: a tag in an escape, a code span, a math span, a
-    /// comment or an attribute value does not count. `done` gets each
-    /// opening tag and the start of its closing tag; the scan stops when it
-    /// returns true.
-    fn span_tags(
-        &mut self,
-        from: usize,
-        mut done: impl FnMut(usize, usize) -> bool,
-    ) -> FastHashMap<usize, usize> {
-        let mut matches = FastHashMap::default();
-        let mut stack: Vec<usize> = Vec::new();
-        let text = self.slice(self.s.lo, self.s.hi);
-        let lines: Vec<crate::block::Ln> = text
-            .split('\n')
-            .map(|t| crate::block::Ln::new(t, 0))
-            .collect();
-        let mut offsets = Vec::with_capacity(lines.len());
-        let mut offset = 0;
-        for line in &lines {
-            offsets.push(offset);
-            offset += line.t().len() + 1;
-        }
-        let view = crate::tokens::View {
-            lines: &lines,
-            at: 0,
-        };
-        let rules = crate::tokens::TokenRules::from_extensions(self.p.exts, true);
-        let mut tokens = crate::tokens::TokenIndex::default();
-        let mut k = from;
-        let mut j = 0;
-        while let Some(b) = self.s.byte(k) {
-            crate::step(1);
-            let byte = k - self.s.lo;
-            while offsets.get(j + 1).is_some_and(|start| *start <= byte) {
-                j += 1;
-            }
-            let here = (j, byte - offsets.copy_at(j));
-            let to_pos = |(line, at): (usize, usize)| self.s.lo + offsets.copy_at(line) + at;
-            if let Some(end) = tokens.end(view, here, rules) {
-                k = to_pos(end);
-                continue;
-            }
-            match b {
-                b'\\' => k = self.s.next_pos(k + 1),
-                b'<' => {
-                    let Some(end) = tokens.tag_end(view, here) else {
-                        k += 1;
-                        continue;
-                    };
-                    let end_byte = offsets.copy_at(end.0) + end.1;
-                    let tag = text.get(byte..end_byte).unwrap_or("");
-                    let lower = tag.to_ascii_lowercase();
-                    if names_tag(&lower, "</span") {
-                        if let Some(o) = stack.pop() {
-                            matches.insert(o, k);
-                            if done(o, k) {
-                                break;
-                            }
-                        }
-                    } else if names_tag(&lower, "<span") && !tag.ends_with("/>") {
-                        stack.push(k);
-                    }
-                    k = to_pos(end);
-                }
-                _ => k = self.s.next_pos(k),
-            }
-        }
-        matches
-    }
-
-    fn fill_brackets(&mut self) {
-        const BRACKET_SCAN: [bool; 256] = {
-            let mut t = [false; 256];
-            t[b'\\' as usize] = true;
-            t[b'`' as usize] = true;
-            t[b'<' as usize] = true;
-            t[b'$' as usize] = true;
-            t[b'[' as usize] = true;
-            t[b']' as usize] = true;
-            t
-        };
-        let mut matches = {
-            let mut tables = self.ix.tables.borrow_mut();
-            let mut buf = std::mem::take(&mut tables.brackets);
-            buf.clear();
-            buf.resize(self.s.len(), u32::MAX);
-            buf
-        };
-        let mut stack = {
-            let mut tables = self.ix.tables.borrow_mut();
-            let mut s = std::mem::take(&mut tables.pair_stack);
-            s.clear();
-            s
-        };
-        let bytes = self.s.bytes();
-        let hi = self.s.hi;
-        let mut k = 0;
-        while k < hi {
-            while k < hi && !BRACKET_SCAN[usize::from(bytes.copy_at(k))] {
-                k += 1;
-            }
-            if k >= hi {
-                break;
-            }
-            match bytes[k] {
-                b'\\' => {
-                    k = self.s.next_pos(k + 1);
-                    continue;
-                }
-                b'`' => {
-                    let mut n = 0;
-                    while k + n < hi && bytes[k + n] == b'`' {
-                        n += 1;
-                    }
-                    k = (1..=n)
-                        .rev()
-                        .find_map(|size| self.code_closer(k + n - 1, size).map(|end| end + size))
-                        .unwrap_or(k + n);
-                    continue;
-                }
-                b'<' => {
-                    let end = self.tag_window_end(k);
-                    let slice = self.slice(k, end);
-                    if let Some(advance) = (self.p.cold.html_tag_len)(slice)
-                        .or_else(|| autolink_len(slice, self.p.cold.html_tag_len))
-                    {
-                        k += advance;
-                        continue;
-                    }
-                }
-                // A `]` in math is no bracket (oracle: `[link $(0,1]$](url)`
-                // and `[a $$x $ y] z$$ b](u)`).
-                b'$' if self.ext(Extension::TexMathDollars) => {
-                    if let Some(span) = self.math_span(k) {
-                        k = span.end;
-                        continue;
-                    }
-                }
-                b'[' => stack.push(k),
-                b']' => {
-                    if let Some(open) = stack.pop()
-                        && let Some(slot) = matches.get_mut(open)
-                    {
-                        *slot = u32::try_from(k).unwrap_or(u32::MAX);
-                    }
-                }
-                _ => {}
-            }
-            k += 1;
-        }
-        let mut tables = self.ix.tables.borrow_mut();
-        tables.brackets = matches;
-        tables.pair_stack = stack;
-        tables.brackets_ready = true;
-    }
-
+    #[inline(always)]
     pub fn trailing_attr(&mut self, extension: Extension) -> Option<Attr> {
         if !self.ext(extension) || self.cur_byte() != Some(b'{') {
             return None;
@@ -251,7 +23,7 @@ impl<'s> Inl<'_, 's> {
 
     pub fn matching_bracket(&mut self, open: usize) -> Option<usize> {
         if !self.ix.tables.borrow().brackets_ready {
-            self.widened(Self::fill_brackets);
+            (self.p.cold.inline_fill_brackets)(self);
         }
         let close = *self.ix.tables.borrow().brackets.get(open)?;
         self.inside(close)
@@ -264,7 +36,7 @@ impl<'s> Inl<'_, 's> {
         let limit = (open + 1 + 96).min(self.s.hi);
         let mut k = open + 1;
         while k < limit {
-            match bytes.copy_at(k) {
+            match bytes[k] {
                 b']' => return Some(k),
                 b'\\' | b'`' | b'<' | b'$' | b'[' => return None,
                 _ => k += 1,
@@ -327,7 +99,7 @@ impl<'s> Inl<'_, 's> {
             && self.ext(Extension::BracketedSpans)
             && let Some((attr, end)) = self.attrs_at(close + 1)
         {
-            let inline = self.bracketed_span(attr, open + 1..close);
+            let inline = (self.p.cold.inline_bracketed_span)(self, attr, open + 1..close);
             self.i = end;
             out.push(inline);
             return true;
@@ -338,10 +110,9 @@ impl<'s> Inl<'_, 's> {
             && let Some((_, end)) = self.attrs_at(close + 1)
         {
             self.count_label_notes(open);
-            let mut local = vec![Inline::Str("!".into())];
-            local.extend(self.bracket_text(open + 1..close));
+            out.push(Inline::Str("!".into()));
+            self.bracket_text(open + 1..close, out);
             self.i = end;
-            out.extend(merge(local));
             return true;
         }
         if (self.ext(Extension::WikilinksTitleAfterPipe)
@@ -358,7 +129,6 @@ impl<'s> Inl<'_, 's> {
             return true;
         }
         if !image
-            && (after != Some(b'[') || self.s.byte(close + 2) == Some(b']'))
             && self.ext(Extension::Citations)
             && if close - open <= 128 {
                 self.slice(open + 1, close).as_bytes().contains(&b'@')
@@ -366,20 +136,20 @@ impl<'s> Inl<'_, 's> {
                 self.find(Find::Char('@'), open + 1)
                     .is_some_and(|at| at < close)
             }
+            // Oracle: `[@a]` is a citation group in `![@a][b]`, but not in `[@a][b]`.
+            && (after == Some(b'[') && self.prev() == Some('!') && !self.escaped(self.i - 1)
+                || !self.bracket_continues(close))
+            && let Some(group) = self.cite_group(open, close, false)
         {
-            let label = self.slice(open + 1, close);
-            let cites = if label.contains(';') {
-                let parts = split_citations(label);
-                self.citations(&parts)
-            } else {
-                self.citations(&[label])
-            };
-            if let Some(cites) = cites {
-                let fallback = raw_content(self.slice(self.i, close + 1));
-                self.i = close + 1;
-                out.push(Inline::cite(cites, fallback));
-                return true;
-            }
+            let fallback = raw_content(self.slice(open, close + 1));
+            self.i = close + 1;
+            self.word_end = (self.i, false);
+            out.push(Inline::cite(group.cites, fallback));
+            return true;
+        }
+        if self.drops_cite_group() {
+            self.i = close + 1;
+            return true;
         }
         if image || self.in_link {
             return false;
@@ -392,38 +162,29 @@ impl<'s> Inl<'_, 's> {
     fn note_bracket(&mut self, open: usize, close: usize, out: &mut Vec<Inline>) -> NoteBracket {
         let key_str = self.slice(open + 2, close);
         if self.p.in_note {
-            if let Some((k, _)) = self.p.notes.get_key_value(key_str) {
-                self.p.used_notes.push(Rc::clone(k));
+            if self.p.known().notes.contains(key_str) {
+                self.p.used_notes.push(text_from(key_str));
             }
             return NoteBracket::Rejected;
         }
-        if let Some((k, (body, bytes))) = self.p.notes.get_key_value(key_str) {
-            let bytes = *bytes;
-            let key_rc = Rc::clone(k);
+        let found = self.p.known().notes.get(key_str).map(|(body, bytes)| {
+            let plain = match body {
+                crate::block::NoteBody::PlainLine(src, start, end) => {
+                    Some((std::sync::Arc::clone(src), *start, *end))
+                }
+                crate::block::NoteBody::Blocks(_) => None,
+            };
+            (plain, *bytes)
+        });
+        if let Some((plain, bytes)) = found {
             self.i = close + 1;
-            self.p.used_notes.push(key_rc);
+            self.p.used_notes.push(Text::new(key_str));
             if self.p.counting {
                 self.p.note_number += 1;
                 return NoteBracket::Read;
             }
-            if let Some(left) = self.p.expansion_left.checked_sub(bytes) {
-                self.p.expansion_left = left;
-            } else {
-                let _ = self.p.charge_expansion(bytes);
-                return NoteBracket::Read;
-            }
-            let entry = match body {
-                crate::block::NoteBody::Blocks(blocks) => Ok(blocks.clone()),
-                crate::block::NoteBody::PlainLine(src, start, end) => {
-                    Err((Rc::clone(src), *start, *end))
-                }
-            };
-            match entry {
-                Ok(blocks) => {
-                    let note = self.note(blocks);
-                    out.push(note);
-                }
-                Err((src, start, end)) => {
+            if self.p.charge_expansion(bytes) {
+                if let Some((src, start, end)) = plain {
                     self.p.note_number += 1;
                     let text = src.get(start..end).unwrap_or("");
                     let saved_depth = self.p.depth;
@@ -431,6 +192,12 @@ impl<'s> Inl<'_, 's> {
                     let inlines = self.p.parse_inlines(text);
                     self.p.depth = saved_depth;
                     out.push(Inline::Note(vec![Block::Para(inlines)]));
+                } else if let Some((crate::block::NoteBody::Blocks(blocks), _)) =
+                    self.p.known().notes.get(key_str)
+                {
+                    let blocks = blocks.clone();
+                    let note = self.note(blocks);
+                    out.push(note);
                 }
             }
             return NoteBracket::Read;
@@ -445,6 +212,7 @@ impl<'s> Inl<'_, 's> {
             text.push_str(key_str);
             text.push(']');
             self.i = close + 1;
+            self.word_end = (self.i, false);
             self.p.note_number += 1;
             out.push(Inline::Str(text));
             return NoteBracket::Read;
@@ -477,13 +245,13 @@ impl<'s> Inl<'_, 's> {
     /// is text in the same way, so that `[a][b](u)` has no link.
     #[inline]
     fn plain_bracket(&mut self, open: usize, close: usize, out: &mut Vec<Inline>) {
-        let mut local = self.bracket_text(open + 1..close);
+        self.bracket_text(open + 1..close, out);
         let mut last = close;
         // An empty second label stays for the next parse when the empty
         // reference exists: `[a][]` is the text `[a]` and a link.
         let second = self
             .second_label(close)
-            .filter(|&(start, end)| end > start + 1 || !self.p.refs.contains_key(""));
+            .filter(|&(start, end)| end > start + 1 || !self.p.known().refs.contains(""));
         if let Some((start, label_end)) = second {
             if start > close + 1
                 && !self
@@ -491,9 +259,9 @@ impl<'s> Inl<'_, 's> {
                     .slice(close + 1..start)
                     .is_some_and(|sl| sl.contains('\n'))
             {
-                local.push(Inline::Space);
+                out.push(Inline::Space);
             }
-            local.extend(self.bracket_text(start + 1..label_end));
+            self.bracket_text(start + 1..label_end, out);
             last = label_end;
         }
         // With link attributes, a reference link with no definition keeps
@@ -508,7 +276,6 @@ impl<'s> Inl<'_, 's> {
             None
         };
         self.i = end.unwrap_or(last + 1);
-        out.extend(merge(local));
     }
 
     pub fn window(&self, range: Range<usize>) -> Slice<'s> {
@@ -524,41 +291,6 @@ impl<'s> Inl<'_, 's> {
         Index {
             tables: Rc::clone(&self.ix.tables),
             memo,
-        }
-    }
-
-    fn bracketed_span(&mut self, mut attr: Attr, range: Range<usize>) -> Inline {
-        let limit = self.p.max_depth.saturating_sub(self.depth) + 1;
-        let mut wrappers = Vec::new();
-        attr.classes.retain(|class| {
-            let wrap = weavon_ast::match_name! { class.as_str(),
-                "smallcaps" => Inline::SmallCaps as fn(Vec<Inline>) -> Inline,
-                "underline" | "ul" => Inline::Underline,
-                _ => return true,
-            };
-            if wrappers.len() == limit {
-                return true;
-            }
-            wrappers.push(wrap);
-            false
-        });
-        let keep_span = attr != Attr::default();
-        let extra_depth = (wrappers.len() + usize::from(keep_span)).saturating_sub(1);
-        self.depth += extra_depth;
-        let inner = self.sub_window(range, false, Window::Content);
-        self.depth -= extra_depth;
-        let Some(first) = wrappers.first().copied() else {
-            return make_span(attr, inner);
-        };
-        let inner = wrappers[1..]
-            .iter()
-            .rev()
-            .fold(inner, |content, wrap| vec![wrap(content)]);
-        let inline = first(inner);
-        if keep_span {
-            Inline::span(attr, vec![inline])
-        } else {
-            inline
         }
     }
 
@@ -583,125 +315,6 @@ impl<'s> Inl<'_, 's> {
         self.p
             .parse_inlines_in(text, in_link || self.in_link, self.depth, true)
     }
-
-    pub fn angle(&mut self, out: &mut Vec<Inline>) -> bool {
-        let win_end = self.tag_window_end(self.i);
-        let rest = self.slice(self.i, win_end);
-        if let Some((len, email)) = links::autolink_info(rest, self.p.cold.html_tag_len) {
-            let Some(raw) = rest.get(..len) else {
-                return false;
-            };
-            self.i += len;
-            if self.in_link {
-                out.push(Inline::Str(text_from(raw)));
-                return true;
-            }
-            let Some(body) = raw.get(1..len - 1) else {
-                return false;
-            };
-            let inner = if body.as_bytes().contains(&b'&') {
-                text_from(decode_entities_cow(body).as_ref())
-            } else {
-                text_from(body)
-            };
-            let (class, url) = if !email {
-                ("uri", text_from(escape_uri_cow(&inner).as_ref()))
-            } else {
-                let esc = escape_uri_cow(&inner);
-                let mut u = Text::with_capacity(7 + esc.len());
-                u.push_str("mailto:");
-                u.push_str(&esc);
-                ("email", u)
-            };
-            let mut attr = Attr::new("", vec![class.into_text()], vec![]);
-            if let Some(extra) = self.trailing_attr(Extension::LinkAttributes) {
-                attr = extra;
-            }
-            out.push(Inline::link(
-                attr,
-                vec![Inline::Str(inner)],
-                Target::new(url, ""),
-            ));
-            return true;
-        }
-        if !self.ext(Extension::RawHtml) && !self.ext(Extension::NativeSpans) {
-            return false;
-        }
-        if self.window != Window::Text && (self.p.cold.ends_inline_text)(self.p, rest) {
-            self.s.hi = self.i;
-            self.p.block_tag_cuts += 1;
-            return true;
-        }
-        let Some(len) = (self.p.cold.html_tag_len)(rest) else {
-            return false;
-        };
-        let Some(tag_slice) = rest.get(..len) else {
-            return false;
-        };
-        if self.ext(Extension::NativeSpans)
-            && names_tag(&tag_slice.to_ascii_lowercase(), "<span")
-            && !tag_slice.ends_with("/>")
-        {
-            let tag_end = self.i + len;
-            if let Some(close) = self.span_close(self.i) {
-                let close_end = self
-                    .find(Find::Char('>'), close)
-                    .map_or(self.s.len(), |k| k + 1);
-                let counts =
-                    |p: &Parser| (p.emphasis_failures, p.block_tag_cuts, p.crossing_closers);
-                let failures = counts(self.p);
-                let content = self.sub_window(tag_end..close, false, Window::Element);
-                // An emphasis with no closer, a bracket or a quote whose
-                // closer follows would take the closing tag, and a block tag
-                // ends the content before it, so the tags stay raw HTML.
-                if counts(self.p) == failures {
-                    let attr = (self.p.cold.html_attr)(tag_slice);
-                    self.i = close_end;
-                    out.push(make_span(attr, content));
-                    return true;
-                }
-            }
-        }
-        if !self.ext(Extension::RawHtml) {
-            return false;
-        }
-        self.i += len;
-        out.push(Inline::raw_inline(
-            Format::new("html"),
-            text_from(tag_slice),
-        ));
-        true
-    }
-}
-
-/// Tells whether the lowercase tag text `lower` starts with `start` (`<span`
-/// or `</span`) and the tag name ends there.
-fn names_tag(lower: &str, start: &str) -> bool {
-    lower.strip_prefix(start).is_some_and(|rest| {
-        rest.chars()
-            .next()
-            .is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '>'))
-    })
-}
-
-/// Makes a span, or `Underline` or `SmallCaps` for the classes that Pandoc maps to them.
-fn make_span(attr: Attr, inner: Vec<Inline>) -> Inline {
-    if attr.id.is_empty() && attr.attributes.is_empty() {
-        match attr.classes.as_slice() {
-            [c] if c == "underline" || c == "ul" => return Inline::Underline(inner),
-            [c] if c == "smallcaps" => return Inline::SmallCaps(inner),
-            _ => {}
-        }
-    }
-    if attr.id.is_empty()
-        && attr.classes.is_empty()
-        && let [(k, v)] = attr.attributes.as_slice()
-        && k == "style"
-        && v.replace(' ', "").trim_end_matches(';') == "font-variant:small-caps"
-    {
-        return Inline::SmallCaps(inner);
-    }
-    Inline::span(attr, inner)
 }
 
 enum NoteBracket {

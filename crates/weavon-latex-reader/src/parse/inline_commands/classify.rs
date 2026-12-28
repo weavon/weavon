@@ -31,10 +31,16 @@ pub(in super::super) fn is_latex_block_only(name: &str) -> bool {
         return false;
     }
     is_block_only(name)
-        || weavon_ast::is_name!(name, "minisec" | "endinput" | "subfile" | "epigraph")
+        || weavon_ast::is_name!(
+            name,
+            "minisec" | "endinput" | "subfile" | "epigraph" | "and"
+        )
 }
 
 pub(in super::super) fn is_latex_unknown_command(name: &str, native: bool) -> bool {
+    if !known_words::is_maybe_known_word_for(name.as_bytes(), native) {
+        return true;
+    }
     is_unknown_command_for_mode(name, native)
         && !is_latex_block_only(name)
         && !weavon_ast::is_name!(
@@ -58,6 +64,7 @@ pub(in super::super) fn is_meta_command(name: &str) -> bool {
         "title"
             | "subtitle"
             | "author"
+            | "institute"
             | "date"
             | "address"
             | "dedication"
@@ -76,8 +83,6 @@ pub(crate) fn is_block_only(name: &str) -> bool {
         || weavon_ast::is_name!(
             name,
             "item"
-                | "rule"
-                | "centerline"
                 | "maketitle"
                 | "caption"
                 | "documentclass"
@@ -103,10 +108,14 @@ pub(crate) fn is_block_only(name: &str) -> bool {
                 | "blockquote"
                 | "blockcquote"
                 | "foreignblockquote"
+                | "newcolumntype"
+                | "newtcolorbox"
+                | "renewtcolorbox"
+                | "titleformat"
         )
 }
 
-pub(super) fn is_size_or_fill(name: &str) -> bool {
+pub(in super::super) fn is_size_or_fill(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
         "small"
@@ -125,12 +134,22 @@ pub(super) fn is_size_or_fill(name: &str) -> bool {
     )
 }
 
+pub(in super::super) fn is_unknown_to_pandoc(name: &str) -> bool {
+    weavon_ast::is_name!(name, "Citep" | "Citet" | "faRemove" | "faTimes")
+}
+
 /// A command that the reader does not know. With `raw_tex`, it is raw TeX.
 pub(crate) fn is_unknown_command(name: &str) -> bool {
     is_unknown_command_for_mode(name, false)
 }
 
 fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
+    if !known_words::is_maybe_known_word_for(name.as_bytes(), native) {
+        return true;
+    }
+    if !native && is_unknown_to_pandoc(name) {
+        return true;
+    }
     acronym_form(name).is_none()
         && language_command(name, native).is_none()
         && caption_term(name).is_none()
@@ -170,6 +189,7 @@ fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
                 | "textnormal"
                 | "vbox"
                 | "nolinkurl"
+                | "path"
                 | "hyperlink"
                 | "hyperref"
                 | "hypertarget"
@@ -212,8 +232,19 @@ fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
                 | "hskip"
                 | "vskip"
                 | "kern"
+                | "font"
+                | "resizebox"
+                | "scalebox"
+                | "rotatebox"
+                | "adjustbox"
                 | "mbox"
                 | "hbox"
+                | "rule"
+                | "centerline"
+                | "noindent"
+                | "newpage"
+                | "clearpage"
+                | "pagebreak"
                 | "LaTeX"
                 | "TeX"
                 | "ldots"

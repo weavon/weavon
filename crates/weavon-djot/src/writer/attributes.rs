@@ -1,61 +1,87 @@
 use weavon_ast::Attr;
-use weavon_ast::slicing::EditExt as _;
-use weavon_layout::{self as layout, Doc};
 
-pub(super) fn block_attr(attr: &Attr) -> Doc {
-    layout::literal(attributes(attr))
-}
+use super::Render;
+use super::out::Held;
 
-pub(super) fn link_attributes(attr: &Attr, title: &str) -> Doc {
-    let mut parts = attribute_parts(attr);
-    if !title.is_empty() {
-        parts.insert_at(
-            0,
-            weavon_data::concat3("title=\"", &escape_attribute(title), "\""),
-        );
+impl Render<'_> {
+    pub(super) fn block_attr(&mut self, attr: &Attr) -> bool {
+        self.braces(&attr.id, attr, "", Some(1), None)
     }
-    if parts.is_empty() {
-        layout::empty()
-    } else {
-        layout::literal("{")
-            + layout::hsep(parts.into_iter().map(layout::literal))
-            + layout::literal("}")
-    }
-}
 
-pub(super) fn attributes(attr: &Attr) -> String {
-    if attr.is_empty() {
-        String::new()
-    } else {
-        weavon_data::concat3("{", &(attribute_parts(attr).join(" ")), "}")
+    pub(super) fn attributes(&mut self, attr: &Attr, title: &str) {
+        self.braces(&attr.id, attr, title, None, None);
     }
-}
 
-fn attribute_parts(attr: &Attr) -> Vec<String> {
-    let mut parts = Vec::new();
-    if !attr.id.is_empty() {
-        parts.push(weavon_data::concat2("#", &attr.id));
-    }
-    parts.extend(
-        attr.classes
-            .iter()
-            .map(|class| weavon_data::concat2(".", class)),
-    );
-    parts.extend(
-        attr.attributes
-            .iter()
-            .map(|(k, v)| weavon_data::concat4(k, "=\"", &escape_attribute(v), "\"")),
-    );
-    parts
-}
-
-fn escape_attribute(text: &str) -> String {
-    let mut result = String::new();
-    for c in text.chars() {
-        if matches!(c, '\\' | '"' | ':') {
-            result.push('\\');
+    pub(super) fn braces(
+        &mut self,
+        id: &str,
+        attr: &Attr,
+        title: &str,
+        nest: Option<usize>,
+        hidden_key: Option<&str>,
+    ) -> bool {
+        let mut wrote = false;
+        if !title.is_empty() {
+            self.pair("title", title, nest, &mut wrote);
         }
-        result.push(c);
+        if !id.is_empty() {
+            self.part(&["#", id], nest, &mut wrote);
+        }
+        for class in &attr.classes {
+            self.part(&[".", class], nest, &mut wrote);
+        }
+        for (key, value) in &attr.attributes {
+            if hidden_key != Some(key.as_str()) {
+                self.pair(key, value, nest, &mut wrote);
+            }
+        }
+        if wrote {
+            self.out.text("}");
+            if nest.is_some() {
+                self.out.put(Held::Close);
+            }
+        }
+        wrote
     }
-    result
+
+    fn pair(&mut self, key: &str, value: &str, nest: Option<usize>, wrote: &mut bool) {
+        let mut escaped = String::with_capacity(value.len());
+        for c in value.chars() {
+            if matches!(c, '\\' | '"' | ':') {
+                escaped.push('\\');
+            }
+            escaped.push(c);
+        }
+        self.part(&[key, "=\"", &escaped, "\""], nest, wrote);
+    }
+
+    fn part(&mut self, texts: &[&str], nest: Option<usize>, wrote: &mut bool) {
+        if std::mem::replace(wrote, true) {
+            self.out.put(Held::Space);
+        } else {
+            self.out.text("{");
+            if let Some(indent) = nest {
+                self.out.put(Held::Nest(indent));
+            }
+        }
+        self.out.text(&weavon_data::concat_slices(texts));
+    }
+}
+
+pub(super) fn section_attr(section: &Attr, heading: &Attr) -> Attr {
+    let mut merged = section.clone();
+    if merged.id.is_empty() {
+        merged.id = heading.id.clone();
+    }
+    merged.attributes.retain(|(key, _)| {
+        key != "wrapper" && !heading.attributes.iter().any(|(other, _)| other == key)
+    });
+    merged.attributes.extend(heading.attributes.iter().cloned());
+    merged.classes = heading.classes.clone();
+    for class in &section.classes {
+        if class != "section" && !merged.classes.contains(class) {
+            merged.classes.push(class.clone());
+        }
+    }
+    merged
 }

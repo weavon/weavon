@@ -1212,3 +1212,24 @@ q
         expected
     );
 }
+
+#[test]
+fn code_in_a_table_makes_a_frame_fragile() {
+    let input = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Header", "c": [1, ["t", [], []], [{"t": "Str", "c": "T"}]]}, {"t": "Para", "c": [{"t": "Str", "c": "text"}]}, {"t": "Table", "c": [["", [], []], [null, []], [[{"t": "AlignDefault"}, {"t": "ColWidthDefault"}]], [["", [], []], [[["", [], []], [[["", [], []], {"t": "AlignDefault"}, 1, 1, [{"t": "Plain", "c": [{"t": "Str", "c": "a"}]}]]]]]], [[["", [], []], 0, [], [[["", [], []], [[["", [], []], {"t": "AlignDefault"}, 1, 1, [{"t": "Plain", "c": [{"t": "Code", "c": [["", [], []], "b"]}]}]]]]]]], [["", [], []], []]]}]}"###;
+    let expected = r###"\begin{frame}[fragile]{T}
+\protect\phantomsection\label{t}
+text
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}l@{}}
+\toprule\noalign{}
+a \\
+\midrule\noalign{}
+\endhead
+\texttt{b} \\
+\bottomrule\noalign{}
+\end{longtable}
+}
+\end{frame}"###;
+    assert_eq!(render(input, "beamer", |_| {}), expected);
+}

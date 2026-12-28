@@ -2,6 +2,7 @@
 
 use crate::diagrams::budget::Budget;
 use crate::diagrams::metrics::Metrics;
+use weavon_ast::SortCold as _;
 
 use super::coordinate::node_centers;
 use super::route::{self, OrthogonalInput};
@@ -11,9 +12,9 @@ use crate::diagrams::graph::{Direction, orthogonal_rect_boundary};
 /// The number of nodes and edges below which the search is worth its cost.
 const MAX_NODES: usize = 24;
 const MAX_EDGES: usize = 48;
-const SEARCH_PASSES: usize = 2;
+const SEARCH_PASSES: usize = 4;
 
-/// Shifts single-node ranks to other existing columns when that removes
+/// Shifts single-node ranks within the current width when that removes
 /// crossings between routed edges.
 pub(super) fn optimize_columns(
     ranks: &Ranks,
@@ -37,45 +38,33 @@ pub(super) fn optimize_columns(
         .iter()
         .filter_map(|&(layer, slot)| grid.centers.get(layer)?.get(slot).map(|point| point.0))
         .collect();
-    columns.sort_by(f64::total_cmp);
-    columns.dedup_by(|a, b| (*a - *b).abs() < 0.5);
-    let mut real_in_layer = vec![0usize; ranks.layers.len()];
-    let mut real_slot = vec![None; ranks.layers.len()];
-    for (layer_index, layer) in ranks.layers.iter().enumerate() {
-        for (slot, item) in layer.iter().enumerate() {
-            if item.node.is_some()
-                && let Some(count) = real_in_layer.get_mut(layer_index)
-            {
-                *count += 1;
-                if *count == 1
-                    && let Some(entry) = real_slot.get_mut(layer_index)
-                {
-                    *entry = Some(slot);
-                }
-            }
-        }
+    if let (Some(&left), Some(&right)) = (
+        columns.iter().min_by(|a, b| a.total_cmp(b)),
+        columns.iter().max_by(|a, b| a.total_cmp(b)),
+    ) {
+        let step = (right - left) / sizes.len() as f64;
+        columns.extend((1..sizes.len()).map(|i| left + step * i as f64));
     }
-    for _ in 0..SEARCH_PASSES {
-        if budget.spent() {
-            break;
-        }
+    columns.sort_cold_by(f64::total_cmp);
+    columns.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    let singles: Vec<_> = ranks
+        .layers
+        .iter()
+        .enumerate()
+        .filter_map(|(layer, items)| {
+            let mut real = items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.node.is_some());
+            let (slot, _) = real.next()?;
+            real.next().is_none().then_some((layer, slot))
+        })
+        .collect();
+    for pass in 0..SEARCH_PASSES {
         let mut improved = false;
-        for layer in 0..ranks.layers.len() {
-            if real_in_layer.get(layer).copied() != Some(1) {
-                continue;
-            }
-            let Some(slot) = real_slot.get(layer).copied().flatten() else {
-                continue;
-            };
-            let Some(point) = grid
-                .centers
-                .get(layer)
-                .and_then(|points| points.get(slot))
-                .copied()
-            else {
-                continue;
-            };
-            let original = point.0;
+        for i in 0..singles.len() {
+            let (layer, slot) = singles[if pass == 0 { i } else { singles.len() - 1 - i }];
+            let original = grid.centers[layer][slot].0;
             let mut best_x = original;
             for &column in &columns {
                 if budget.spent() {
@@ -84,11 +73,7 @@ pub(super) fn optimize_columns(
                 if (column - original).abs() < 0.5 {
                     continue;
                 }
-                if let Some(points) = grid.centers.get_mut(layer)
-                    && let Some(target) = points.get_mut(slot)
-                {
-                    target.0 = column;
-                }
+                grid.centers[layer][slot].0 = column;
                 let Some(cost) = evaluate(ranks, reversed, edges, sizes, metrics, grid, budget)
                 else {
                     break;
@@ -99,11 +84,7 @@ pub(super) fn optimize_columns(
                     improved = true;
                 }
             }
-            if let Some(points) = grid.centers.get_mut(layer)
-                && let Some(target) = points.get_mut(slot)
-            {
-                target.0 = best_x;
-            }
+            grid.centers[layer][slot].0 = best_x;
         }
         if !improved {
             break;
@@ -138,8 +119,9 @@ fn evaluate(
         layers: &ranks.layers,
         grid,
         metrics,
+        budget,
     };
-    let middle = route::orthogonal_edge_middle(&input);
+    let middle = route::orthogonal_edge_middle(&input).ok()?;
     let mut routes: Vec<Vec<(f64, f64)>> = Vec::with_capacity(edges.len());
     for (index, &(from, to)) in edges.iter().enumerate() {
         let (Endpoint::Node(from), Endpoint::Node(to)) = (from, to) else {
@@ -213,35 +195,10 @@ fn evaluate(
             }
         }
     }
-    let mut crossings = 0usize;
-    for (index, points) in routes.iter().enumerate() {
-        for pair in points.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            if (a.1 - b.1).abs() >= 0.05 || (a.0 - b.0).abs() < 0.05 {
-                continue;
-            }
-            let (low, high) = if a.0 < b.0 { (a.0, b.0) } else { (b.0, a.0) };
-            for (other_index, other) in routes.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                if budget.spent() {
-                    return None;
-                }
-                for other_pair in other.windows(2) {
-                    let (c, d) = (other_pair[0], other_pair[1]);
-                    if (c.0 - d.0).abs() >= 0.05 || (c.1 - d.1).abs() < 0.05 {
-                        continue;
-                    }
-                    let x = c.0;
-                    let y = a.1;
-                    let (bottom, top) = if c.1 < d.1 { (c.1, d.1) } else { (d.1, c.1) };
-                    if x > low + 0.5 && x < high - 0.5 && y > bottom + 0.5 && y < top - 0.5 {
-                        crossings += 1;
-                    }
-                }
-            }
-        }
-    }
+    let crossings = super::super::geometry::edge_bridges(&routes, budget)
+        .ok()?
+        .iter()
+        .map(Vec::len)
+        .sum::<usize>();
     Some((crossings + 2 * overlaps, crossings, bends, length))
 }

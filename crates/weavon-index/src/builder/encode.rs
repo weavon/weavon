@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use weavon_ast::SortCold as _;
 use weavon_core::shared::FastHashMap;
 
@@ -7,25 +5,27 @@ use super::{AnalyzedDoc, FieldTf};
 use crate::codec::bytes::ByteWriter;
 use crate::codec::{EntityOrder, frame};
 use crate::document::DocPath;
-use crate::error::IndexError;
+use crate::error::Result;
 use crate::limits::{IndexLimits, Interrupt, check_limit};
 use crate::segment::SegmenterId;
 
 const TERMS_PER_CHECK: usize = 4096;
 
 pub(super) fn encode(
-    docs: &BTreeMap<DocPath, AnalyzedDoc>,
+    docs: &[(DocPath, AnalyzedDoc)],
     segmenter: &SegmenterId,
     limits: &IndexLimits,
     interrupt: &Interrupt,
-) -> Result<Vec<u8>, IndexError> {
-    interrupt.check()?;
+) -> Result<Vec<u8>> {
+    interrupt.poll()?;
     check_limit(
         "max_documents",
         docs.len() as u64,
         u64::from(limits.max_documents),
     )?;
-    let block_count: usize = docs.values().map(|doc| doc.blocks.len()).sum();
+    let mut docs: Vec<&(DocPath, AnalyzedDoc)> = docs.iter().collect();
+    docs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    let block_count: usize = docs.iter().map(|(_, doc)| doc.blocks.len()).sum();
     let mut doc_section = ByteWriter::default();
     let mut block_section = ByteWriter::default();
     let mut text = ByteWriter::default();
@@ -35,7 +35,7 @@ pub(super) fn encode(
     let mut postings: FastHashMap<&str, Vec<(u32, FieldTf)>> = FastHashMap::default();
     let mut entities: Vec<EntityOrder<'_>> = Vec::new();
     for (id, (path, doc)) in docs.iter().enumerate() {
-        interrupt.check()?;
+        interrupt.poll()?;
         let id = id as u32;
         doc_section.str(path.as_str());
         doc_section.raw(&doc.content_hash);
@@ -94,18 +94,20 @@ pub(super) fn encode(
     term_section.u32(terms.len() as u32);
     for (index, (term, list)) in terms.iter().enumerate() {
         if index % TERMS_PER_CHECK == 0 {
-            interrupt.check()?;
+            interrupt.poll()?;
         }
         let start = posting_section.bytes.len();
         let mut previous = 0;
         for &(doc, tf) in list {
             posting_section.varint(u64::from(doc - previous));
             previous = doc;
-            let fields = tf.fields();
-            let present = || fields.iter().filter(|(_, count)| *count > 0);
-            posting_section.u8(present().fold(0u8, |mask, (kind, _)| mask | 1 << kind.code()));
-            for (_, count) in present() {
-                posting_section.varint(u64::from(*count));
+            let mask_at = posting_section.bytes.len();
+            posting_section.u8(0);
+            for (kind, count) in tf.fields() {
+                if count > 0 {
+                    posting_section.bytes[mask_at] |= 1 << kind.code();
+                    posting_section.varint(u64::from(count));
+                }
             }
         }
         term_section.str(term);

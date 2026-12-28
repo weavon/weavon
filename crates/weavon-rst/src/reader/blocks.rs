@@ -46,11 +46,14 @@ pub(super) fn indented<'a>(
 }
 
 pub(super) fn joined(input: &[Line<'_>]) -> String {
-    input
-        .iter()
-        .map(|line| line.text)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(input.iter().map(|line| line.text.len() + 1).sum());
+    for (i, line) in input.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.text);
+    }
+    out
 }
 
 fn adornment(text: &str) -> Option<(char, usize)> {
@@ -352,7 +355,6 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    #[inline(always)]
     fn heading_block(
         &mut self,
         style: (char, bool),
@@ -384,7 +386,6 @@ impl Parser<'_> {
         Block::header(level as i64 + 1, attr(id, &[]), label)
     }
 
-    #[inline(always)]
     fn line_block(&mut self, input: &[Line<'_>], start: usize) -> (Block, usize) {
         let mut i = start;
         let mut rows = Vec::new();
@@ -412,7 +413,6 @@ impl Parser<'_> {
         (Block::LineBlock(rows), i)
     }
 
-    #[inline(always)]
     fn field_list_block(
         &mut self,
         input: &[Line<'_>],
@@ -438,6 +438,7 @@ impl Parser<'_> {
         let block = if self.options.standalone
             && preceding.iter().all(|b| matches!(b, Block::Header(..)))
         {
+            self.has_field_div = true;
             Block::div(
                 attr("", &["\0rst-fields"]),
                 vec![Block::DefinitionList(fields)],
@@ -448,7 +449,6 @@ impl Parser<'_> {
         Ok((block, i))
     }
 
-    #[inline(always)]
     fn definition_block(
         &mut self,
         input: &[Line<'_>],
@@ -484,7 +484,6 @@ impl Parser<'_> {
         Ok((Block::DefinitionList(items), i))
     }
 
-    #[inline(always)]
     fn paragraph_block(
         &mut self,
         input: &[Line<'_>],
@@ -520,7 +519,7 @@ impl Parser<'_> {
                 para.truncate_at(if para.trim() == "::" { 0 } else { end - 1 });
             }
         }
-        let inlines = if literal.is_none() && para.contains("``") {
+        let inlines = if literal.is_none() && para.contains('`') && para.contains("``") {
             let (source, offsets) = paragraph_source.get_or_insert_with(|| {
                 let mut offsets = Vec::with_capacity(input.len() + 1);
                 let mut source = String::new();
@@ -708,18 +707,19 @@ fn bird_track_end(input: &[Line<'_>], start: usize, run_end: &mut usize) -> Opti
         .then_some(*run_end)
 }
 
-#[inline(always)]
 fn bird_tracks(content: &[Line<'_>]) -> Block {
     let margin = usize::from(
         content
             .iter()
             .all(|l| l.text.len() == 1 || l.text.starts_with("> ")),
     );
-    let body = content
-        .iter()
-        .map(|l| l.text.get(1 + margin..).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut body = String::new();
+    for (index, line) in content.iter().enumerate() {
+        if index > 0 {
+            body.push('\n');
+        }
+        body.push_str(line.text.get(1 + margin..).unwrap_or_default());
+    }
     Block::code_block(
         attr("", &["haskell", "literate"]),
         weavon_core::shared::text_owned(body),

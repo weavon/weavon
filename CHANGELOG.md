@@ -5,6 +5,634 @@ This file records each notable change to Weavon. The version numbers follow
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-26
+
+### Fixed
+
+- Keep the same spaces and punctuation as Pandoc between adjacent citations that a CSL style writes as footnotes or superscripts.
+- Apply the archive entry limit to the package that Weavon opens, and not to an archive inside that package.
+- Ignore the archive comment when Weavon applies the archive entry limit.
+- Store a new package part when its compressed form is above the compression ratio limit, so that Weavon can read the package that it writes.
+- Refuse an archive whose ZIP64 end records are damaged, name more than one disk, or describe a different directory than the end record.
+- The default style of an HTML book shows small capitals, and it puts a space between a section number and the text of the heading.
+- A build that joins inputs reads the data of a chart from the folder of the input that has the chart, and it draws charts only for the inputs that set `x_charts`.
+- A build that joins inputs and writes more than one output reads each input in its own format for each output.
+- `weavon build` refuses to replace an output that you changed when the file `.weavon-generated` of the output folder is missing. Before, the build replaced the output. A folder that an earlier version made gets a new record one time, with a notice.
+- `weavon build` reports an error when it cannot save the hash of an output during the build.
+- Start the static Linux arm64 program on a kernel with large memory pages (`CONFIG_ARM64_64K_PAGES`).
+- Build the `dist` profile in the Homebrew formula that compiles from source.
+- Read a Markdown citation group as one text, so that a semicolon in a quotation, code, math, a link or a nested bracket does not split the group.
+- Read a locator on the line after an author-in-text citation, and keep the space before a locator in the text of the citation.
+- Read a citation key with paired braces, and read a citation after an emphasis or an ellipsis.
+- With `autolink_bare_uris`, end a URI at the same bracket, punctuation mark or Unicode symbol as Pandoc.
+- Read a citation in each level of deeply nested citation groups, and apply the limit on expanded text to nested author-in-text citations.
+- Read link destinations, link titles, nested brackets, open emphasis and citation groups in less time.
+- Join the text in an emphasis that opens with three marks and closes with one or two, for example `***a]*`, as Pandoc does.
+- Read a CSL style whose document type declaration has a comment or an instruction as Pandoc reads it.
+- With `--citeproc`, print the `year` of a BibTeX or BibLaTeX entry that is no date, for example `in press`, the range `1996_2004` or an empty text, as Pandoc prints it.
+- Read an empty date field of a BibTeX or BibLaTeX entry, for example `date = {}`, as an empty date and not as a missing field, as Pandoc does.
+- Read CSL styles with no space between two attributes, with a space after the slash of an empty element, or with CDATA in an entity as Pandoc reads them.
+- Report every undefined entity of a CSL style in one error.
+- The date labels of a Gantt chart do not overlap. A label without room is left out, and its grid line stays.
+- A comparison shows a paragraph as new when it has almost no words in common with the paragraph in the same place of the other document.
+- Join tracked changes, comments and link fields in a DOCX paragraph as Pandoc does with `--compat=pandoc`, at each depth of nesting. The runs in bold, italic and code text join as in Pandoc too.
+- Break the line at a `w:br` outside a run when native mode reads a Word file. Weavon dropped the break and joined the two parts of the text.
+- Read text and list labels in Symbol, Wingdings, Wingdings 2, Wingdings 3, and Webdings as the Unicode symbols that Word shows. A list label in a PDF takes the symbol from an installed font. When no font has it, the label takes the nearest symbol of the text font. A PDF of a Word file showed `?` for many of them.
+- Match the symbols and the list bullets of Pandoc for these fonts in compat mode.
+- Give the paragraphs of a table cell the spacing, the indents, and the text format of the table style when Weavon writes a PDF of a Word file.
+- Put the text after a positional tab of a Word header or footer at the centre or the right of the PDF page.
+- Keep the pictures, tables, text boxes, and group drawings of Word headers and footers in the layout model that the PDF writer reads.
+- Give a table cell the fill, the lines, and the text format that its table style sets for the header row, the first and last rows and columns, and the bands, when Weavon writes a PDF of a Word file.
+- Apply the table style to a Word table that has no `w:tblGrid` when Weavon writes a PDF.
+- Keep the format of the paragraphs of a Word list or table cell that also has a paragraph with no text when Weavon writes a PDF. Each paragraph of such a list or cell lost its size, colour, spacing, and indents.
+- Use the levels of `w:lvlOverride` for the labels and the indents of a Word list when Weavon writes a PDF.
+- `--embed-resources` applies the resource limits, the time limit and a cancel to all of its work, also inside a long style sheet.
+- `--compat=pandoc` writes the EPUB package metadata in the order of Pandoc. It reads the accessibility keys, the collection, the subject refinements, the creator roles, and the ONIX identifier types as Pandoc does.
+- `--compat=pandoc` writes the EPUB title from a list of titles, the notes of the title page, the `abstract-title`, the `dir` attribute, and the citation CSS as Pandoc does.
+- The links of an EPUB with `--id-prefix` equal the links of Pandoc in `--compat=pandoc`. Images in the title of an EPUB go into the package before the title is written.
+- `--compat=pandoc` gives a file in an EPUB the media type of Pandoc when the file is not an image, audio, or video. A cover image whose size Pandoc does not find gets the size of Pandoc.
+- The EPUB writers of native mode give books that EPUBCheck 5.4.0 accepts for raw HTML, attributes, identifiers, languages, and metadata that EPUB does not permit.
+- A native EPUB 2 book shows math as SVG, because EPUB 2 has no MathML. It writes the numbers of a list that does not start at 1, the state of a task list, and the other elements of HTML5 with elements of XHTML 1.1.
+- A native EPUB has no link to a page or an identifier that the book does not have, and Weavon reports each such link. A raw HTML link to a heading in another chapter goes to that chapter.
+- A native EPUB shows the description of an image that Weavon cannot find. The navigation page shows the images of the headings.
+- The stylesheet of a native EPUB brings the files of `url()` and `@import` into the book.
+- A native EPUB has a fallback for each image type that a reading system can refuse, such as BMP and TIFF.
+- The notes of a native EPUB title go after the title page. Each chapter page has the title of its first heading.
+- A native OpenDocument file with `--toc` is valid for the ODF 1.3 schema.
+- A figure of a native EPUB book shows the description of each missing image one time, and its caption keeps its attributes.
+- A CommonMark format with `fenced_divs` and without `attributes` accepts the attributes of a fenced div on more than one line, as Pandoc does.
+- Read each `outline`, `title`, `ownerName` and `dateModified` element of an OPML file at any place. A file without `opml` or `body`, with more than one top-level element, or with text before the first element keeps all of its outlines, as in Pandoc.
+- PDF text keeps the parts of a character together by the rules of Unicode 16.0.
+- PDF text in an Arabic font uses the isolated forms and the ligatures of the font.
+- The HTML reader writes MathML that Pandoc does not read as the text of its elements, as Pandoc does.
+- The HTML reader uses the `name` attribute as the identifier of each element that has no `id` attribute, as Pandoc does.
+- The HTML reader reads the notes, lists, tables, headings, and code blocks of malformed pages as Pandoc does.
+- The HTML reader keeps the alternative text of an image in a `code` element as code, and it reads a `style` element after white space as inline content with `raw_html`, as Pandoc does.
+- The HTML reader reads the metadata of a page with an unfinished list one time.
+- Give the headings of a PDF structure levels with no gap, so that a document with a skipped heading level can pass PDF/UA-1. The look of the headings stays the same.
+- Use the title, the `alt` attribute or the caption of an image as its alternate text in a PDF when its other text has no visible character.
+- Keep the alternate text of an image in OpenDocument files.
+- Lay out the header and the footer of a sheet one time when their text has no page number.
+- The PDF of the project templates `resume`, `slides` and `invoice` claims PDF/UA-1. Their sections start at heading level 1.
+- Keep the ID of a JATS display equation, and keep the image or the text that `alternatives` supplies when it has no math.
+- In compatibility mode, give JATS display equations the paragraphs and the wrapper that Pandoc gives them.
+- Native JATS conversion keeps references in their original lists when generating a bibliography.
+- The LaTeX reader gives an apostrophe for `\textquotesingle`, as Pandoc does.
+- The time limit applies while the LaTeX reader reads a table.
+- Read a LaTeX `description` with content before its first `\item`, such as `\tightlist`, as a `Div`, as Pandoc does. In a different list, leave out such a `description`, as Pandoc does.
+- Read a LaTeX list or table that is not valid again as an unknown environment, and leave it out up to the first `\end` of its name, as Pandoc does.
+- Count the notes, theorems, figures, tables and header identifiers of a LaTeX environment that the reader reads again one time.
+- Stop at the time limit also while the LaTeX reader splits a long text into tokens and while it reads a long option.
+- Write one space, not two, around an empty word in a standalone LaTeX document and in a Beamer frame.
+- Write `\strut` before a line break after a note whose table ends in a cell with only code or no text.
+- `weavon trust` on Linux reads the access control list of a program and of each folder of its path.
+- `PolicyHost::entry_access` reads the access control list of the entry of the open folder on macOS and Linux.
+- The live preview gives the correct source lines for a document with CRLF line ends.
+- On Windows, `weavon lsp` keeps the folder of the workspace and the folders above it in their place while it runs.
+- The language server reads each bibliography file in one pass, also when an entry has no closing brace.
+- The language server sends no message after a change or a save of a document that is not open.
+- The language server reads a document in Org, reStructuredText, AsciiDoc, MediaWiki or Djot when a line starts with a letter outside ASCII, for example `É`.
+- A rename in the language server keeps the values of attributes, and changes an identifier from `id=name`.
+- When the client opens a workspace through a symbolic link or a short Windows path, a definition in the language server gives the path that the client uses.
+- `pandoc.scaffolding.Writer` handles options, separators, templates and errors as Pandoc does.
+- A custom format can give its `Extensions` and `Template` as functions.
+- A template that a Lua script fills keeps its line breaks and indentation.
+- A classic custom writer gets the format of raw text in lower case.
+- `pandoc.write_classic` appends the result of `Doc` to a `body` of the metadata or of the variables.
+- A custom format with a large `Extensions` table loads faster, and the time limit applies while it loads.
+- A custom reader or writer that reaches the step limit gives the exit code 83, as a filter does.
+- The run limits of a Lua script and the captures of LPeg stay in force when the script changes metatables with the `debug` library.
+- An argument error of a `pandoc.List` function now names the function and the line of the filter, as in Pandoc.
+- The traceback of a filter that sets a read-only property, or that sets an attribute to a wrong value, now has the frames that Pandoc shows.
+- In Lua filters, `element:walk()` without a filter returns the element.
+- `pandoc.walk_block` and `pandoc.walk_inline` accept the same values as Pandoc, for example a string or a list of inlines.
+- When a filter function inside `walk` returns a wrong value, the error is a `PandocError` object, as in Pandoc.
+- `pandoc.template.default()` without a format uses the global `FORMAT`.
+- `pandoc.json.encode` checks the result of a `__tojson` metamethod and writes it in the normal form of Pandoc. Its errors tell where the wrong value is.
+- `pandoc.WriterOptions` fills in the default URL when `html_math_method` is `mathjax`, `katex` or `webtex` without a URL.
+- In restricted and sandboxed mode, `pandoc.List` keeps a protected metatable and gives the error of `setmetatable`.
+- In restricted and sandboxed mode, an argument error of a `pandoc.List` function also names the function when `pcall` starts it.
+- The `..` operator of a `pandoc.List` reads the length of each list one time, before it copies the items, as in Pandoc.
+- The `pandoc.List` functions `find`, `find_if` and `includes` accept each start position.
+- `pandoc.json.encode` counts its working memory and the digits that it writes toward the limits of a filter.
+- The Markdown reader removes the leading spaces of a lazy block quote line, as Pandoc does.
+- The Markdown reader ends a table cell, a heading, and other one-line texts at a block tag such as `<div>`, as Pandoc does.
+- The Markdown reader keeps the folders of `\graphicspath` in a title, an author, a date, a table cell, a line block, and a definition term, also after a raw TeX block, as Pandoc does.
+- The Markdown reader ends a one-line text at a raw TeX block, such as `\section{x}` of any length, as Pandoc does.
+- The Markdown reader reads `\par` as a raw block that ends the text before it, as Pandoc does.
+- The Markdown reader ends a raw TeX block before an unknown command that has text after it on its line, as Pandoc does.
+- The Markdown reader reads `\hl{x}` as inline text at the start of a paragraph, as Pandoc does.
+- The Markdown reader no longer reads a bracket in a code span as the end of a link in a one-line text.
+- The Markdown reader stops at the deadline while it searches for block tags and reads raw TeX or long paragraphs.
+- The LaTeX reader stops at the deadline and at a cancellation while it reads. The raw TeX of a Markdown document has the deadline, the cancellation, and the limits of its conversion.
+- The `plain` writer converts inline math as Pandoc does. For example, `$x_{\mathit{1}}$` is now `x₁` and not `x¹`.
+- The HTML, ODT, DocBook, and JATS readers write the TeX that Pandoc writes for MathML scripts before and after a base, actions, labelled rows, empty rows, and error elements.
+- The same readers write `\left`, `\middle`, and `\right` for MathML fences where Pandoc does. A fence in a script has none of them, and a fence around a table gets a matrix environment such as `pmatrix`.
+- The ODT, DocBook, and JATS readers keep a MathML formula without content as an empty formula, as Pandoc does.
+- The DocBook and JATS readers get the math type from the element around the MathML formula, and not from its `display` attribute. The DocBook reader reads a `math` element outside an equation as text, as Pandoc does.
+- The HTML reader counts one nesting level for each MathML element, and it no longer drops a formula at the nesting limit.
+- The HTML reader applies the deadline, the cancellation, and the XML memory limit to MathML, and the deadline to long elements.
+- An edit in place in `weavon mcp` reads the source again after it writes the undo copy. When a different program changed the file before that read, or put a symbolic link in its place, Weavon refuses the edit and keeps the file of the other program.
+- On Unix, an edit in place in `weavon mcp` syncs the folder after it writes the undo copy and after it replaces the file. When the permissions or the file system do not allow this sync, the edit continues without it.
+- On Unix, `weavon mcp` refuses an edit in place when a symbolic link takes the place of the folder of the file before the edit replaces the file.
+- `weavon mcp --root DIR` refuses a symbolic link that takes the place of a file during a read. On Linux and macOS, it also refuses a symbolic link or a different folder that takes the place of a folder during a call of `find`, `read` or `edit`.
+- On Linux and macOS, the tool `edit` makes its temporary file, its undo copy and its lock in the folder that it opened at the start of the edit. When that folder is no longer at its path, `edit` refuses the edit.
+- On Linux and macOS, `weavon mcp --root DIR` gives access only to the folder that was the root when the server started. When a different folder takes its place, or the place of a folder above it, the tools refuse each file path until the first folder is back in its place or you start the server again. The server also refuses to start when `DIR` is not a folder.
+- `--metadata-file` now gives the error of Pandoc for a file whose first YAML document is empty and has another document after it. The error of a file that is not a YAML object names line 1, column 1, as Pandoc does.
+- Native ODT output does not write an empty country for a document language that has no region.
+- The hint for a missing input file gives the folder as you typed it. On Windows, `weavon check notes/sorce.md` now names `notes/source.md` and not `notes\source.md`.
+- Keep each image of an OpenDocument text file in native conversions to Word, EPUB, and other formats that embed images.
+- Stop with an error when an image of an OpenDocument text file is over an archive limit, as the Word reader does.
+- Keep each property that an OpenDocument style gets from its parents, and resolve the styles faster.
+- Keep paragraph breaks between the lines of OpenDocument text boxes in native conversions. In compatibility mode, omit plain text boxes and keep the captioned image of a text box as Pandoc does.
+- Convert a workbook with many print areas, or with fills in many columns, in much less time and memory.
+- Keep the text of a merged range on its own page when a sheet prints on more than one page.
+- Read a long chain of nested Word comments in time that grows with the number of comments.
+- Share one drawing limit between all pages of a workbook. A workbook above the limit gives an error that names the sheet.
+- Check the depth of nested blocks before a table caption or a similar part becomes inline text.
+- Keep the text of Word comments when the reader extension `docx+styles` is on.
+- Keep the text of quotes, lists, headings, code, and tables in a Word comment.
+- `--sandbox` reads the file of `--epub-cover-image`, and it uses the date of the system or of `SOURCE_DATE_EPOCH`. In the sandbox, an EPUB stylesheet is read when `--epub-embed-font` names the same file.
+- An input, an included file, a template or an image can be a `file:` URI with percent escapes.
+- The LaTeX reader accepts more input, for example `\newcolumntype` and `tcolorbox` definitions in the body, `\newcommand` with a name in two braces, active characters, signs before a dimension, `\path`, `xltabular`, `\titleformat`, `\algnewcommand` and `cleveref` labels. `\rule` and `\centerline` inside a paragraph stay in the paragraph.
+- The DOCX reader keeps the text direction of `w:dir` and `w:bdo` and reads `w:ruby`. It gives a warning when it skips content.
+- The ODT reader keeps the spaces in inline code and in code blocks.
+- PPTX output hides the slide of a heading with the class `hidden`, and the indents of ordered lists come from the reference document.
+- The man and mdoc readers accept more input, for example a table with no `.TE`, `.ig` blocks and a `SYNOPSIS` section at the end of the file. Man and ms output changed for lists, table cells, table spans, header rows and notes.
+- HTML, Markdown and LaTeX output keep a comment at the end of inline math and write math environments on their own lines.
+- MediaWiki templates at the start of a table row, `include` directives of reStructuredText in nested folders, and implicit closing tags in `markdown_strict` give the document tree of Pandoc.
+- A DocBook, JATS or FictionBook file with an end tag that does not match gives the position and the names of the two tags. An entity without a declaration gives its name and position. When the file has an external DTD, the entity gives no text.
+- The metadata of reStructuredText, Org, Typst and txt2tags input has the order of Pandoc. Metadata options replace a value in its place. The DocBook reader keeps the copyright as text, and it reads the attributes of index terms.
+- The XLSX reader shows numbers and dates in their number formats and reads charts as tables. The PPTX reader takes the bullets and the numbers of a list from the slide layout and the slide master.
+- The DOCX reader finds the numbering that a list style defines and joins the paragraphs of a code block with a custom style. A paragraph whose numbering has no level continues the open list item.
+- The RTF reader takes the list of a paragraph from its style and reads numbering groups that come before a paragraph.
+- The mdoc reader keeps the words, the spaces and the punctuation of nested macros. The notebook reader removes the terminal colours of an error message.
+- MediaWiki tables keep the text around a closing tag with no start tag, and an empty table has one empty row.
+- MathML input keeps the `mathvariant` of letters and styles, and the letters of the mathematical alphabets.
+- EPUB output keeps the sections of an EPUB or HTML input. OpenDocument output encodes the names of custom styles.
+- Typst math puts the scripts of a relation above and below it. A symbol with an argument is an accent, a pair of delimiters or a function, as in Pandoc. The math spaces, the letters of the mathematical alphabets and the widths of `#h` have their TeX or Unicode forms. Parentheses can hold rows with alignment points, and an element with an empty body stays in the document.
+- Text in the header row of a man or ms table is bold. With `--ascii`, man and ms output has a groff escape for each character outside ASCII.
+- In a Markdown table caption, attributes directly after a span, a link or inline code belong to that element and not to the table.
+- LaTeX output repeats the caption of a table with the class `repeat-caption` also when the caption is below the table.
+- The server reads `metadata` as an object or as an array of pairs, and the first of two equal fields counts. It checks the type of each field that Pandoc checks, and the error text names the same field as Pandoc.
+- Use the colours of the selected highlight style or theme file in ANSI output. The writer used the `pygments` colours for each style.
+- Give a warning and plain code for `--syntax-highlighting=idiomatic` in ANSI output, as Pandoc does.
+- Find the highlight language of a class that is a file name extension, as Pandoc does. For example, `htm`, `inc` and `tmac` now name a language, and `man` and `wiki` do not.
+- Highlighted YAML code gives the same tokens as Pandoc for keys, plain text, quoted scalars, block scalars and flow collections. Highlighted Lua code gives the same tokens for blocks, local variables, open strings and invalid operators.
+- Highlighted C, C++ and Objective-C code gives the same tokens as Pandoc for macro definitions, attributes, number suffixes, escape sequences and format strings. Highlighted Python code gives the same tokens for string prefixes, replacement fields, docstrings and number suffixes. Highlighted CSS code gives the same tokens for functions, media queries and nested rules.
+- Highlighted Markdown code gives the same tokens as Pandoc for lists, tables, block quotes, links and fenced code blocks of each embedded language. Highlighted HTML and Vue code gives the same tokens for the names of elements and attributes.
+- Highlighted LaTeX code gives the same tokens as Pandoc for tables, text in formulas, listings and `minted` code in each language.
+- Highlighted Ruby and RHTML code gives the same tokens as Pandoc for heredocs, member names, operators and `%` literals. Highlighted C and C++ code between `#if 0` and `#endif` is a comment.
+- Highlighted Bash, JavaScript, TOML and XML code gives the same tokens as Pandoc for arithmetic, quoted patterns, function names, quoted table keys and entity values.
+- Highlight Log File and AsciiDoc code in much less time. The tokens stay the same.
+- Highlight long lines of code in less time, and stop at the time limit also inside a line.
+- Highlight CSV code, and code of a syntax file with many patterns or with nested repetitions, in less time and with less memory. The tokens stay the same.
+- Highlight long lines of code with the dynamic patterns of a syntax file in the same time as with its static patterns.
+- Highlight long lines of code with the dynamic patterns of a syntax file to the end of the line, as Pandoc does.
+- Highlight malformed CSV code as Pandoc does.
+- Highlight the first code block of a document in much less time, for example C++, JavaScript, TypeScript and Java code.
+- The LaTeX reader handles incomplete commands as Pandoc does. An option without its `]` is text, or an error for a command that needs its argument. A footnote or a definition without its `}` stops with the error message of Pandoc. An accent command without an argument, such as `\H` or `\'`, gives its mark.
+- The LaTeX reader keeps the spaces at the ends of a citation option such as `\cite[see ]{key}`, as Pandoc does.
+- The LaTeX reader keeps the text after a `[` without its `]` that follows `\\`, `\par` or `\item`, as Pandoc does.
+- The LaTeX reader pairs the braces of `$` math only, and reads a `$$` without its end in the same group as empty math, as Pandoc does.
+- Read LaTeX options in less time, and read an option of each length in `\cites`, as Pandoc does.
+- The LaTeX reader looks for the end of an option, a group and a formula only in the branch that a conditional chooses, as Pandoc does.
+- The LaTeX reader ends a conditional at its `\fi` when a command such as `\ifthenelse` or `\ifpdf` comes before the `\fi`, as Pandoc does.
+- The LaTeX reader reads a `(...)` note of `\cites` as inlines without a length limit, and gives the source text of a citation without repeated letters, as Pandoc does.
+- The LaTeX reader keeps an open `[` after `\begin{otherlanguage}` as text, and does not expand a macro with an optional argument before an open `[`, as Pandoc does.
+- The LaTeX reader reports a `}` without its `{` in `$` math, as Pandoc does. In a figure it leaves out the figure and reads the text after it. It also reads a `$$` without its end before a macro as empty math.
+- The LaTeX reader reads a blank line after the option of `\\` as a part of the line break, as Pandoc does.
+- The LaTeX reader applies the conditional of a macro such as `\def\t{\iftrue}` in an option, as Pandoc does.
+- The LaTeX reader reads `\ifthenelse` and `\ifpdf` as commands also after many `\newif` definitions, as Pandoc does.
+- A character after an option that ends in a branch of a conditional is no longer a citation key, as in Pandoc.
+- The LaTeX reader looks for the end of `$` math in macros in less time, and stops at the time limit also inside a paragraph.
+- The LaTeX reader reads the next argument when a `\fi` or an `\else` comes after an option, as in `\cite[\iftrue a ] \fi {k}`. An error in such a command has the position that Pandoc gives.
+- The LaTeX reader counts a macro such as `\def\t{\iffalse}` as a conditional in a branch that it skips, as Pandoc does.
+- The LaTeX reader reads a `\fi` in the text of a `\verb` in a skipped branch, as Pandoc does.
+- The LaTeX reader reads macros that open conditionals in less time, and stops at the time limit also before the first step.
+- The LaTeX reader uses each `\fi` for one conditional only, and keeps a conditional that starts in a skipped branch, as Pandoc does.
+- The LaTeX reader reads a word with letters outside ASCII in the text of a `\verb`, and an error after it has the position that Pandoc gives.
+- The LaTeX reader stops at the time limit also inside a long option.
+- Read page locators in BibLaTeX citation suffixes as Pandoc does. This includes roman numerals with other text, locators after `;`, and labels in formatted text. Remove one leading punctuation character and all braces from the suffix.
+- Select Babel names from language tags as Pandoc does, for example `en_GB`, `zh-Hant-HK` and `en-US-u-co-phonebk`.
+- Write Beamer frames as Pandoc does when a div starts with a heading, holds a rule or changes the list steps.
+- Give a frame the option `fragile` when it holds code, also in a title or a note.
+- Write tables with no rows, no columns or a caption without text, and line breaks in table cells, as Pandoc writes them.
+- Split emphasis at a note with more than one paragraph also in headings, table cells and line blocks.
+- Write code at the end of a note, and code after a note in a note, as Pandoc writes it.
+- Write headings that hold notes, and lists in definitions, as Pandoc writes them.
+- Write the text of an Org link with all its spaces, also at its ends.
+- Write each block of a caption in Org output, not only its first block.
+- Give an Org code block with the class `numberLines` the same language as Pandoc gives it.
+- Write the name, the attributes and the other classes of an Org drawer or admonition block when its Div has more than one class.
+- Keep Org list items together or apart as Pandoc does when an item is empty or starts with a list.
+- Number the notes inside Org notes in the same order as Pandoc.
+- Write empty Org table rows, and the caption of a table without columns.
+- End the result of `pandoc.write` for Org without a line break when the text ends with plain text, a raw block or a notebook result, as Pandoc does.
+- Write `man` and `ms` output that matches Pandoc for blocks in table cells, table captions, nested lists, nested font styles, notes, line wrapping and the space at the end of a sentence.
+- Write `rst` output that matches Pandoc for blocks in table cells, column widths, column and row spans, nested lists, headings in other blocks, nested inline markup, notes, reference links, images and the title block.
+- Write one line for each row of an `rst` table that has no columns, as Pandoc does.
+- Apply the output size limit and the time limit to `man`, `ms` and `rst` output, also in tables and in nested inline markup.
+- Count an `rst` table as two levels of the nesting depth limit.
+- Read `#h(1em)` in a Typst equation as a space, and bare names such as `arrow` as their commands, as Pandoc does.
+- Write the TeX of Typst operators, relations, brackets, texts, accents, limits and nested fractions with the same spaces and braces as Pandoc.
+- Read Typst equations with more than one row or column as Pandoc reads them, also with a line break at the end.
+- Join the numbers of a Typst code block as text, and compare Typst types, arrays and dictionaries by value.
+- Keep the next lines of a Typst list item in the item when they have a larger indent than its marker.
+- Keep a Typst paragraph in one piece when a line in it holds only a comment, and start a new paragraph between two files or content blocks that end with a line break.
+- Join the arrays that a Typst loop gives into one array, and write an array or a dictionary in the text as Pandoc does.
+- Keep the text that a Typst loop joins as text, so that `len` and `type` give the results that Pandoc gives. Insert `none` when `insert` gets no value.
+- Compare Typst values of different types as not equal, and round to zero digits as an integer.
+- Escape Jira characters, emoticons and citation marks by the text on both sides of them, as Pandoc does. This includes inline code and link labels.
+- Write Jira links, image descriptions, panels, nested lists, tables and notes as Pandoc writes them.
+- Keep the blank lines between MediaWiki blocks as Pandoc does, and add no line break after `<references />` or after a last block of plain text, code or a quotation.
+- Write the classes of a MediaWiki image, and select the first class that names a highlight language.
+- Escape only `**`, `//` and `__` in DokuWiki text, also in text that holds an address.
+- Write the second line break before a list in a definition in a DokuWiki table cell.
+- Write DokuWiki figure captions, line breaks in cells and `<WRAP>` items as Pandoc writes them.
+- Read centered, colored and commented TikiWiki text, `~hs~` and character codes such as `~65~` as Pandoc reads them.
+- Read the attributes of a TikiWiki `{img}` tag as Pandoc reads them.
+- Write nested DokuWiki, MediaWiki, XWiki and ZimWiki lists in less time, and check the size of the output while Weavon writes each list.
+- Report the error text and the position of Pandoc for YAML metadata that is not valid.
+- Read YAML metadata with a value whose anchor and tag are on separate lines, and with an anchor name that has a Unicode space.
+- Refuse a tab between a YAML indicator and a block collection, and a key of more than one line in a flow sequence, as Pandoc does.
+- Report a collection as a YAML key when an alias in the key names an anchor of a later position in the same key.
+- Count the tags and the inner anchor names of a YAML node that an alias copies, as Pandoc does, and limit the size of the report of YAML errors.
+- Write the same line breaks, attributes, notes, tables and definition lists as Pandoc in AsciiDoc, Djot, DocBook, JATS, TEI, FB2 and RTF.
+- Read lists, code blocks, anchors, labels and table cells of AsciiDoc as Pandoc does.
+- Read paragraphs, quotes, lists, attributes and automatic identifiers of Djot as Pandoc does.
+- Read marks, headings, lists and code of RTF as Pandoc does.
+- Read spaces, empty paragraphs and adjacent marks of DocBook, JATS and FB2 as Pandoc does.
+- Use the record key of an EndNote XML reference as its identifier.
+- Keep the time limit, the cancel request and the output limit in the readers and writers for AsciiDoc, Djot, RTF, Jupyter notebooks, BibTeX, DocBook, JATS, TEI and FB2, and the time limit in the reader for Pod.
+- Refuse a PDF/A-2 file with an annotation appearance that the standard does not permit.
+- Check each part of a long object in a PDF/A file, so a valid file no longer fails with `pdf.limits`.
+- Write a PDF for a document with many links.
+- A PDF with `--pdf-prepend` or `--pdf-append` pages keeps the structure tags of each file in page order, and it claims PDF/UA-1 when each file claims it. The warning `W_PDF_ASSEMBLY_UNTAGGED` names a file that does not claim it, and `--pdf-standard=pdfua-1` gives an error only for such a file.
+- A PDF with `--pdf-prepend` or `--pdf-append` pages claims PDF/A-2 only when each file claims it and the combined file passes the built-in check. The warning `W_PDF_ASSEMBLY_NON_PDFA` names a file that does not claim it, and an explicit `--pdf-standard=pdfa-2u` or `--pdf-standard=pdfa-2b` gives an error.
+- `--pdf-check=pdfua-1` reads the marked content of the form XObjects that a page draws, and it needs a structure tag for each visible annotation.
+- `--pdf-check=pdfa-2u` and `--pdf-check=pdfa-2b` check the flags and the appearance of each annotation. They also check that each XMP property belongs to a schema and has a value of the correct type, and that each extension schema has a full description.
+- `--pdf-check=pdfa-2u` and `--pdf-check=pdfa-2b` check the transfer functions, the halftones, the blend modes and the rendering intents. They also refuse an image with interpolation, a form with PostScript and metadata of an image that is not valid.
+- `--pdf-check` refuses XMP metadata with a document type, with a character data section or with a form that is not valid RDF.
+- A change to a PDF keeps a valid PDF/A-2a claim.
+- `weavon redact --verify` finds a term in the XMP metadata when a line break element or a block element divides it.
+- In a PDF, a link to the identifier of a code block goes to the code block, also in a table cell.
+- Tag the heading of a table of contents, a list of figures and a list of tables as a caption in a PDF. PDF/UA-1 permits only entries, lists and a caption in these lists, and the heading was a paragraph. `--pdf-check` now checks this rule and names each element that does not agree with it.
+- `weavon pdf fill` keeps PDF/A and PDF/UA-1 in a file that claims them. Each new value shows in an embedded font.
+- `weavon pdf fill --flatten` keeps each value of a tagged form in a `Form` structure element with the role, the state and the name of the field.
+- `weavon pdf fill --flatten` shows a password field as asterisks in an embedded font, and no character of the password stays in the file.
+- A wrapped value in the font that `weavon pdf fill` adds shows a space between the words of a line.
+- `--pdf-check` also checks the fonts of form fields and other annotations.
+- Keep the size of a heading in a PDF between 4 pt and 96 pt, the range of the body text, when a style sheet asks for a different size. The line height of a heading has limits too. A heading with `font-size: 0` had no size in the PDF, and one with `line-height: 0` covered the text below it.
+- Place a PDF page when its Flate data has no zlib header.
+- Keep each entry after a dictionary that ends with one `>` when a PDF page is placed.
+- Place pages of a PDF file whose cross-reference stream or object streams use LZW, ASCII or run-length filters, or a predictor in an object stream.
+- Stop in the middle of a long paragraph when the deadline passes or the conversion is cancelled.
+- The embedded PDF engine gives the warning `W_PDF_MATH_TAG_IGNORED` for a formula with a `\tag`. Before, the PDF did not show the tag and the program gave no message.
+- Read PDF streams that use a TIFF predictor with components of 1, 2 or 4 bits, or a PNG predictor with pixels of 12, 20 or 28 bits.
+- A PDF that `weavon redact` or `weavon pdf redact` writes keeps PDF/UA-1. The boxes over the removed areas are artifacts, and a figure or a formula that loses its description gets the description `Redacted`.
+- `weavon pdf redact --rect` also removes the description of a picture or a drawing that it removes.
+- `weavon redact --term` and `weavon pdf redact --term` accept a term that is also in the license text of an embedded font. They remove the names of that font and keep its glyphs.
+- `weavon redact` also finds a match in the form fields, the annotations, the marked content, the metadata, the names, the scripts, the XFA form, the attached text files and the comments of a PDF, and removes it from each of these places. It writes no file when a match remains, and it names each attached file that is not text.
+- `weavon redact` and `weavon pdf redact` remove a term from each property list of the page content and from each name that is not a word of the PDF syntax, such as the name of an image or of a font.
+- `weavon redact` and `weavon pdf redact` remove a date, a language or a typed XMP property when a part of it matches a term. The metadata stays valid.
+- `weavon redact` removes the comments and the Exif, XMP, Photoshop and ICC segments of each JPEG image in a PDF. It also removes the comments and the metadata boxes of each JPEG 2000 image.
+- `weavon redact --verify` and `weavon pdf verify-redaction` read each stream, name and comment of a PDF, and they read the XMP metadata with and without its comments.
+- `weavon redact` and `weavon pdf redact` find a term in the XMP metadata when a comment divides it, and they remove each comment that holds a term.
+- `weavon redact` and `weavon pdf redact` find a term in an XFA form or a rich text when a tag for bold, italic or another style divides it.
+- `weavon redact` and `weavon pdf redact` give new names in one pass when many names of a PDF hold a term.
+- `weavon redact` and `weavon pdf redact` read each part of a JPEG and of a JPEG 2000 image, also in an inline image. They write no file when a match remains in a JPEG 2000 image.
+- `weavon redact --scrub-metadata` also empties the metadata of each page, form, image and font of a PDF, and `--verify` reads them.
+- `weavon redact` and `weavon pdf redact` find a term that a comment or an inline element of HTML divides in rich text, metadata and binary data.
+- `weavon pdf verify-redaction` tells you that the space of a removed text can keep its width, and that the check does not read text in the pixels of an image.
+- `weavon pdf merge` keeps a PDF/A or PDF/UA claim only when each source makes the claim and the merged file passes the built-in check.
+- `weavon redact` keeps the PDF/A claim of a PDF when it removes the metadata.
+- `weavon pdf extract`, `weavon pdf reorder` and `weavon pdf merge` remove the PDF/UA-1 claim when the new page list breaks a rule of PDF/UA-1, for example when the first heading is not at level 1. A message gives the reason.
+- `weavon pdf fill`, `weavon pdf stamp`, `weavon pdf redact` and `weavon redact` remove a PDF/A-2 or PDF/UA-1 claim that the edit breaks, for example when a redaction removes the whole title. A message gives the reason.
+- `weavon pdf set-info`, `weavon pdf rotate`, `weavon pdf crop`, `weavon pdf optimize` and `weavon pdf repair` also remove a PDF/A-2 or PDF/UA-1 claim that the new file does not satisfy.
+- Each `weavon pdf` command removes the name of a standard from XMP metadata that has no valid claim, for example metadata with a document type or with two parts of PDF/A.
+- The PDF/A-2 check also reads the filters and the metadata of each object, the entries of the catalog and the header of each JPEG 2000 image. It permits the filter `/Crypt` only with the name `/Identity`.
+- The PDF/UA-1 check also reads the language of the document, of each structure element and of each marked content, also in appearances and glyphs. It follows the complete `/RoleMap`.
+- Each `weavon pdf` command keeps a claim of PDF/A-2a only for a tagged file.
+- A new PDF has the PDF/UA-1 claim only when the `lang` of the document is a language tag.
+- The rows of a tagged PDF table span the same number of columns, also when a source row is short, has empty cells, or is split across column bands.
+- A table from a Word document shows only the borders and the fills of the source, and repeats only the rows that the source marks as header rows.
+- The rows of a Word table keep the row heights and the empty paragraphs of the source. A row that does not fit on the page splits there, unless the source keeps the row together.
+- Lists and indented paragraphs in a Word table cell keep their labels and indents.
+- Word paragraphs with contextual spacing have no space between two paragraphs of the same style.
+- Accept a valid bag whose tar headers have a path that stops before its last letters.
+- Refuse a tar header path that stops before the name field is full.
+- Accept a quiz that has the name of a YAML tag line in a title or a comment.
+- Refuse a certificate that has a name which is not text.
+- WebAssembly format plugin packs check remaining host fuel directly and return a limit error instead of trapping on large or complex inputs.
+- The program gives the deprecation warning for `markdown_github` one time, before it opens the input, as Pandoc does.
+- Standalone XML output ends with a line feed, as in Pandoc.
+- The program reads the files of `--syntax-definition` one time when the document has no code to highlight.
+- The C library checks the length of an input before it uses the buffer. A length above the limit gives `WEAVON_ERR_INVALID_ARG`.
+- Count a match next to a markup of a PDF text one time in the report of `weavon redact`.
+- Redact a match in the names of a color profile of a JPEG 2000 image. Before, `weavon redact` stopped with an error for such a file.
+- Find a match in PDF metadata that a style tag divides.
+- `weavon check --sandbox` reads no file that the document includes. The error of an include that fails gives its code, for example `E_INCLUDE_READ`.
+- `weavon check --sandbox` reads `FILE` and the files of `--source`, `--trust`, and `--signing-key` only from the current folder. The same rule applies to the folder of `--data-dir`, to a font file of `-V` or `-M`, and to a Lua script of `-f` or `-t`.
+- `weavon check --sandbox` does not read the default user data folder or the folders of `PANDOC_DATA_DIRS`. To use font packs, give `--data-dir` a folder in the current folder.
+- `weavon check --sandbox` uses no installed plugin pack, and no command uses the installed OCR pack with `--sandbox`.
+- `weavon scan` reads the text of a PDF stream with a PNG predictor for each number of color components and for 1, 2, 4, 8 and 16 bits per component.
+- `weavon scan` applies the predictor of a PDF stream to the filter that its parameters belong to, and also reads the short name `/DP` of the parameters.
+- `weavon scan` reads a PDF file with the predictor and without it when viewers do not agree about the predictor.
+- `weavon scan` also reads the short name `/F` of the filters of a PDF stream.
+- `weavon scan` reads a PDF object stream that needs an object of a different object stream, and reports an incomplete scan when it cannot read an object stream.
+- `weavon scan` uses the cross-reference data of a PDF file to select the objects of an object stream, and reports an incomplete scan when the file has no such data and viewers do not agree about the copy of an object.
+- `weavon scan` gives its two readings of a PDF file the same limits.
+- `weavon scan` reads an object that the cross-reference data of a PDF file marks as free when a page still refers to the object.
+- `Document.parse` of the Node.js addon takes the same options as the WebAssembly module.
+- An error of a `progress` callback does not change the `CancelToken` of the caller.
+- `Document.toFormat` and `Document.to_format` write the metadata of a standalone `native`, `xml` or `llm-markdown` output.
+- A `SOURCE_DATE_EPOCH` option gives a standalone LaTeX output its trailer identifier.
+- `formatsAsync` works without an argument on the WebAssembly module.
+- A stopped call on a Python `Document` releases the document.
+- `weavon pdf sign` accepts an ECDSA certificate that stores its public key in the compressed form, and the signature check reads such a certificate.
+- Keep each drawn math symbol, such as the gradient sign, in the text that a PDF reader extracts from an embedded PDF.
+- Keep the kerning between two words of one line that use different fonts in an embedded PDF.
+- Read the full width of an `/ActualText` span that has more than one string, so that the text after the span gets no wrong space.
+- Keep emphasis marks that are characters, such as `※`, free of the line above in an embedded PDF.
+- The rules of a named `@page` win over `@page :left`, `@page :right` and `@page :first` for the margin boxes, as they do for the margins. A cover page with `content: none` shows no page number from `@page :right`.
+- `@page :nth(An+B of name)` sets the page size and the margins.
+- Accept a long Typst book that uses a template. The Typst reader applies fixed limits to the texts, arrays and dictionaries that a document makes.
+- The Typst reader reads a standalone Typst file with an author again, also a file that Weavon or Pandoc wrote. It supports the method `has` of a content value for the fields `body`, `children` and `text`, and the field `text` of raw text.
+- `weavon build` runs one build at a time in an output folder. A second build of the same folder waits for the first one.
+- `weavon build` finishes the work of a build that stopped in the middle. The next build knows each file that the stopped build wrote, and it removes the temporary files.
+- A new version of an output file keeps the access mode of the old file. An output with a long file name no longer gives an error.
+- `weavon build` uses `SOURCE_DATE_EPOCH` also for a project with no trust record.
+- A preview page that does not read its updates no longer delays the other pages of `weavon preview`.
+- `weavon preview` no longer stops when a pipe or a device takes the place of the previewed file. The page shows the error, and it shows the document again after the next change of the file.
+- `weavon preview` answers a page only when the page comes from the same address and port. A page of a different local port gets the status 403.
+- `weavon preview` stays available when many clients open a connection and do not send a complete request. It closes such a client after two seconds.
+- `weavon preview` gives the place of a closed page to the next page at once. Before, a page could get the status 503 after some fast reloads.
+- `weavon preview` sends a scroll or cursor position from a WebSocket client to the other clients only when the message is valid JSON with a valid line number.
+- `weavon /dev/stdin < FILE` gives the same output as `weavon - < FILE` on macOS. Before, the output was empty. Commands with more than one output, and paths such as `/dev/fd/3`, are also correct.
+- A command with more than one output that must read a pipe such as `/dev/stdin` two times now stops with an error that asks for a file. Standard input as `-` gives the same error.
+- With `--compat=pandoc`, the program ends with exit code 1 when the reader of its output closes the pipe, as Pandoc does.
+- `weavon diff` shows Word changes in headers, footers, footnotes and metadata, and it counts a change in a text box one time.
+- A document comparison marks an inserted or deleted table row as a row change.
+- `weavon redact` names each file of an archive that it did not check, and it reports Word comments and tracked changes separately.
+- `weavon redact` finds a value that the document writes with a no-break space, a no-break hyphen, a soft hyphen, a dash or curly quotation marks. Examples are `Mr. Smith` in a Markdown file, `John&nbsp;Smith` in an HTML file and `123-45-6789` with the no-break hyphens of Word. `--verify` finds such a value too. Before, the value stayed in the output and `--verify` printed `PASS`.
+- `weavon redact` and `--verify` recognize a value split at a hyphen and a line break even when invisible characters surround the break.
+- `weavon redact --verify` ignores deleted Word text, comments and removed metadata with fewer than three visible characters. A single visible character still works with `--term`.
+- `weavon redact` uses less memory on long lines with Unicode spaces or percent escapes.
+- `weavon redact` refuses an empty `--term` and a `--terms-file` that has no terms. Before, it changed nothing and `--verify` printed `PASS`.
+- Read a PDF with comments or default filter parameters in an object stream.
+- Read `\resizebox`, `\scalebox`, `\rotatebox` and `adjustbox` with block content in LaTeX, and keep the content of `\csname` groups, rules and centered lines, as Pandoc does.
+- Read a LaTeX table with an unknown column type as Pandoc does, and keep a URL with `&` in one cell.
+- Read each language command of LaTeX that Pandoc knows.
+- Read `mdoc` functions on more than one line and the SYNOPSIS section, and keep the spacing mode of `.Sm` in them.
+- Write `man` and `ms` tables with cells that span rows or columns, bold header cells, and rows with too many cells.
+- Read a MediaWiki table row that starts with a comment or a template.
+- Put Hebrew and Arabic text in PDF math in the correct order, also with digits and Latin letters.
+- Keep a symbol as text in a PDF when a color font also has it as an emoji.
+- Give a warning for Syriac, N'Ko, Adlam, Mongolian, Balinese, Javanese and Chakma text in a PDF, because the letters do not join.
+- Detect and redact PDF text across line-end hyphens, font ligatures, Unicode equivalent forms, tiling patterns, escaped XMP markup, and percent-encoded URIs while keeping unaffected drawings, surrounding XMP text, and numeric-prefix compound hyphens intact.
+- Report matching PDF `--term` counts in `weavon redact -t pdf --report` for both `--dry-run` and written outputs when PDF redaction matches through Unicode case folding, line breaks, or hyphen normalization.
+- `weavon redact` finds a phone number, a card number, an SSN and a key in a PDF when a line end divides the value at a hyphen, also when it writes another format. Before, the value stayed and `--verify` printed `PASS`.
+- `weavon pdf redact --term SECRETCODE` also removes the word when a line end divides it into `SECRET-` and `CODE`.
+- A PPTX output keeps the footnotes, images, code and nested tables of a table caption, and it keeps the alternative text of an image without a caption. `weavon audit -t pptx` no longer reports the footnote of a caption as lost.
+- An RTF table cell keeps its footnotes, and an RST grid table keeps a table inside a cell.
+- A chunked HTML output keeps the caption and the footer of a table that it splits.
+- Read DOCX, ODT, PPTX and XLSX files whose XML parts use UTF-16 or ISO-8859-1.
+- `--syntax-definition` accepts a file in UTF-16 or ISO-8859-1.
+- Read block attributes on more than one line in Djot.
+- Read a list marker alone between two HTML tags as text in Markdown.
+- Read an emoji that a double-quoted YAML string writes as two `\u` escapes.
+- `--bibliography`, `--csl` and `--citation-abbreviations` accept `file:` addresses and escaped paths.
+- Read the locator words of a citation, such as `p.` or `ch.`, in the language of the document, as Pandoc does.
+- An EPUB 2 output with `--compat=pandoc` leaves out the attributes that EPUB 2 does not permit and stays well-formed.
+- An EPUB 3 output has the property `svg` only on a page with an inline SVG image.
+- A DOCX output with `dir: rtl` in compatibility mode writes right-to-left runs, also in footnotes.
+- An ODT output with a subscript inside a superscript is valid, and formulas with tables and large brackets look correct.
+- `weavon server` and `weavon mcp --http` answer `/healthz` also while other clients send their requests slowly or not at all. `weavon mcp --http` needs no token for this request.
+- `weavon mcp --http` returns HTTP 405 for `POST /healthz` even when the request has a body.
+- `weavon mcp --http` answers a web page of a different local port with the status 403.
+- `weavon server` and `weavon mcp --http` give the status 400, 417, 431 or 501 for a request that they cannot read.
+- `weavon lsp` gives an error for a request before `initialize`, and for a position or a range that is not valid.
+- With `--sandbox`, citation files and links in the media folder, the build folder and the diagram cache stay inside the permitted folders. The error for such a file does not show its content.
+- With `--sandbox`, a DOCX output with an SVG image does not start `rsvg-convert`.
+- `--extract-media` does not overwrite an input file, a configuration file or a file outside the media folder. In native mode, it also keeps each file that already exists.
+- The memory limit of `--sandbox` also applies to the functions of Weavon that a Lua filter calls, and a Lua filter cannot leave code that runs in the next conversion.
+- An EPUB chapter, a DOCX note and a DOCX link that expand to a very large document stop with an error at the memory limit.
+- `weavon merge` refuses a field value that adds a folder to the output name, and a name that Windows reserves, for example `CON`.
+- Move a tall line or formula to the next page when the floats of a page leave no room for it. The line covered the bottom margin of the PDF page.
+- Show only the cropped part of a Word picture in the body, the headers and the footers of a PDF. The page had the full picture in the box of the crop.
+- Put a Word table at the start, in the centre or at the end of the text in a PDF, with its indent and its own width. Each table was at the start margin, and a table wider than the text became narrower.
+- Move a tab in a Word header or footer to the next default tab stop in a PDF when the paragraph has no tab stops. The tab went to the centre. A tab character in the text of a Word file is now a tab and not a space.
+- Give each section of a Word file its own page size and side margins in a PDF. All pages had the page size and the side margins of the first section, so a landscape section was on portrait pages. An option or a style sheet that sets the page still applies to all pages.
+- Keep the font, the alignment and the border of a Word paragraph that has a bottom border in a PDF. The PDF drew a grey rule after the text and used the default format. Paragraphs with the same borders now share one box with the empty paragraphs between them, as in Word.
+- Put a Word paragraph with a negative indent into the page margin in a PDF. The text started at the margin.
+- Give a Word picture the alignment of its paragraph in a PDF, and give a floating picture its own horizontal place. Each picture was in the centre.
+- Use one HTML auto space between two Word paragraphs in a PDF, and none between two list items. The PDF had two of them.
+- The Windows program starts on a system that does not have the Visual C++ runtime (`VCRUNTIME140.dll`).
+- Keep adjacent strings apart in the XML writer, as Pandoc does.
+- Write an image file name such as `logo@2x.png` as it is in Texinfo, and escape a comma in the code of an image text.
+- Keep the `role` of links in the DocBook reader and the exact text of authors in the FB2 reader, as Pandoc does.
+- Define the `raw-latex` role in a standalone reStructuredText page when raw TeX is only in the caption of a table.
+- Respect the output size limit in the ANSI, BBCode, ConTeXt, ICML, Texinfo, XML, Typst, reStructuredText and wiki writers.
+- Convert hexadecimal and octal numbers of any length in YAML metadata, as Pandoc does.
+- The limit for the text of `%TAG` prefixes in YAML is the limit of Pandoc.
+- The error for an empty explicit key or a single question mark in YAML gives the position and the text of Pandoc.
+
+### Added
+
+- The crate `weavon-align` compares two documents. Each change record has a type, the address and the text of both sides, and one identifier for the two ends of a move. A changed table cell tells a new formula from a new value.
+- The crate `weavon-align` merges two edited copies of one document. Changes that collide become marked conflicts that keep the content of both sides.
+- The crate `weavon-align` puts the clauses of many documents in one matrix, as JSON or as a table.
+- The crate `weavon-align` checks quotes and references against their sources. It finds altered numbers, negations and words, quotes of a different source, wrong pages and references with no source.
+- The crate `weavon-pages` compares the boxes of two lists of pages with a tolerance in points, and it gives each page a layout fingerprint.
+- The library crate `weavon-vector` has the module `barcode`, which draws QR, Code 128, EAN-13 and UPC-A symbols as SVG documents and as scenes for PDF and PNG output.
+- `weavon build INPUT... -o FILE` joins Markdown, CSV, HTML, Word, image, and other files into one document and reads each file in its own format.
+- Give the warnings of a conversion and an event at the start of each stage through the C ABI, with `weavon_convert_with_diagnostics`. Programs that use the 0.3.2 header need no change.
+- Add `weavon.convert_with_diagnostics` to the Python package, on both backends.
+- Read iCalendar (`ics`), vCard (`vcf`), WebVTT (`webvtt`), and SubRip (`srt`) files in native mode. An event, a task, or a contact gives a heading with a list of its fields. A subtitle cue gives a `Div` that keeps its times, speaker, and emphasis.
+- Write WebVTT and SubRip subtitles in native mode. Cues keep their times. Other text becomes cues that follow each other at reading speed.
+- `x_charts` draws stacked bar, pie, donut, histogram and box charts.
+- A bar, line, scatter or area chart can have a second axis at the right side. Set `axis: right` on a series, or list the names of the series in `y2`.
+- `data_labels: true` prints the values on a chart.
+- `weavon check FILE --citations` finds a citation that the bibliography does not have and a cross-reference with no target. With `--source KEY=FILE`, it also compares each quote of the citation `KEY` with the text of `FILE`. With `--sandbox`, each `FILE` must be in the current folder.
+- `--citeproc` accepts the citation-key aliases of a reference. An alias comes from the BibTeX or BibLaTeX field `ids` or from the variable `other-ids`.
+- Give the Balochi (`bal-PK`) and Brahui (`brh-PK`) locales of the Cargo feature `full-csl-locales` all the terms of a full locale. No native speaker has examined these terms yet.
+- Sort bibliographies in the alphabet order of the document language for 64 more languages, for example Czech, Polish, Hungarian, Turkish, Vietnamese, Arabic, Hindi, and Thai. Language tags can select a second order, for example `de-u-co-phonebk` or `es-u-co-trad`.
+- Add the Cargo feature `cjk-collations` of `weavon-citeproc`. It adds the Chinese orders `pinyin`, `stroke`, `zhuyin`, `gb2312`, and `big5han`.
+- Add the Cargo feature `full-csl-locales` with citation terms, month names, and date formats for 53 more languages. The example program `csl_locales` writes these locales as files for a data directory.
+- Draw the Mermaid types `pie`, `mindmap`, `gitGraph`, `timeline`, `quadrantChart`, `xychart`, `sankey`, and the C4 diagrams with the extension `x_diagrams`. Before, these code blocks stayed as source text.
+- Draw code blocks with the class `pikchr` as SVG with the extension `x_diagrams`. The renderer reads all objects, positions, blocks, variables, and macros of the Pikchr language. Before, these code blocks stayed as source text.
+- `weavon diff --matrix FILE...` puts the clauses of two or more documents side by side, also when the formats differ. For PDF files, it also gives the changed boxes of each page.
+- The EPUB accessibility check finds form controls without a label, videos without captions, audio without a transcript, and text with low contrast when the book sets both colors.
+- `weavon_epub::accessibility::check` checks an EPUB book against EPUB Accessibility 1.1. It finds problems in the metadata, the navigation, the languages, the image descriptions, the headings, the tables, and the links. Each finding has a stable rule identifier such as `epub-a11y-image-alt`, a severity, the path of the file, the requirement, and the correction.
+- `accessibilityConformsTo` and `accessibilityCertifiedBy` in the document metadata write the conformance claim of a native EPUB and the name of the evaluator.
+- `weavon selftest` checks that macOS has each system function that the program for Apple silicon finds at its first call. `weavon --json selftest` prints the result as JSON, and `weavon help selftest` describes the command.
+- The `weavon-font` library reads the OpenType `MATH` table. `Face::math` gives the constants, the glyph corrections, the corner kerning, and the parts of a stretched glyph.
+- The `weavon-font` library reads the axes, the named instances, and the normalized coordinates of a variable font with `Face::variations`.
+- The `weavon-font` library reads color glyphs. `Face::color_glyph` gives the paint steps of `COLR` version 0 and 1 with the colors of `CPAL`, and `Face::glyph_bitmap` gives the PNG images of `sbix` and `CBDT`.
+- The `weavon-font` library reads the embedding permissions of a font. `EmbeddingRights::method` tells a program to embed a subset, the whole font, or outlines.
+- The optional feature `shaper-harfrust` of the `weavon-font` library adds `shape_harfrust`, which shapes complex scripts such as Devanagari, Thai, and Hebrew with all `GSUB` and `GPOS` lookups. The `weavon` program does not use this feature.
+- `weavon setup git` lets Git merge Word files. When two branches change one `.docx` file, `git merge` puts the text changes of both branches in the file. The paragraphs keep their format and their list numbers. When both branches change the same words, the file gets both texts as tracked changes of the author `theirs`, and Git reports the conflict. Reject a change to keep your text, or accept it to take the text of the other branch. The file gets the comments of both branches. When both branches change one comment, the file has both texts, and Git reports a conflict. Git also reports a conflict when Weavon must write a part of the file again, for example a new picture, so that you can check that part. A merge does not add a header, a footer, a chart or a shape that the other branch changed. Git then reports a conflict, and the message names what you must compare. Run the command again in a repository that already uses `weavon git-setup`. `weavon setup git` is the same command as `weavon git-setup`.
+- Add the `legacy-office` plugin. It reads the binary Word `.doc`, Excel `.xls`, and PowerPoint `.ppt` documents of Office 97 to 2003, and gives their headings, paragraphs, lists, tables, links, notes, and metadata. The `weavon` program does not contain the plugin.
+- The language server accepts incremental text changes, so an editor sends only the changed part of a document.
+- The language server renames heading identifiers, labels, citation keys and footnotes, together with each use in the workspace. It gives an error when the target or the new name is not valid.
+- The language server gives folding ranges, semantic tokens and workspace symbols.
+- The language server shows inlay hints for the author and the year of a citation, the start of a footnote, and a link to an identifier that its file does not have.
+- The formatting request of the language server also works for reStructuredText, Org, Djot, AsciiDoc, CommonMark and GitHub Markdown. A document that the writer cannot keep in full stays as it is.
+- Definitions, references and hover of the language server find identifiers and bibliography keys in the workspace files that no editor opened.
+- `weavon mcp --root DIR` gives documents as MCP resources. `resources/templates/list` lists `weavon://doc/{path}` and `weavon://doc/{path}#{locator}`, and `resources/read` returns the text of the document or of the part. A DOCX, PDF or other binary document gives Markdown. The root folder and the limits of `read` apply. The resource methods need `initialize` first and are off with `--sandbox`.
+- With protocol version `2025-06-18`, the results of `find` and `edit` have a `resource_link` for each document that has a match and for the file that the edit wrote.
+- `--print-default-data-file init.lua` prints a start file for the user data folder. It defines a `trace` helper for Lua scripts.
+- `--print-default-data-file creole.lua` prints a sample custom reader and writer for Creole 1.0 wiki text.
+- Read OpenDocument spreadsheets (`ods`, `fods`) and presentations (`odp`, `fodp`) in native mode. A sheet gives a heading and a table with its merged cells, links, and formulas. A slide gives a heading, its text, lists, tables, images, and speaker notes.
+- `weavon setup plugin` and `weavon setup ocr` default to the `packs` release on GitHub. This build has no official root key. Use `--from DIR` and `--root-key FILE` from a source you trust. Without a key, `weavon setup plugin list` shows only installed plugins.
+- `--compat=pandoc-3.15` selects compat mode. `pandoc-3.14` and `pandoc-3.13` stay as aliases. The Rust library has `CompatMode::Pandoc` and `CompatMode::Pandoc3_15`, the C library has `WEAVON_MODE_COMPAT_PANDOC`, and the Python package has `CompatMode.PANDOC` and `CompatMode.PANDOC_3_15`.
+- `weavon_ast::PANDOC_API_VERSION` gives the API version of the document model, and `weavon_ast::OrderedMap` is a map that keeps the order of its keys.
+- Import names from a Typst file or a Typst module, such as `#import "file.typ": a, b as c`, `#import "file.typ": *` and `#import "file.typ" as m`. A file keeps its own names and settings. Weavon still refuses absolute paths, parent folders, packages and links that lead out of the folder of the document.
+- Evaluate more Typst functions, such as `type`, `repr`, `assert.eq`, `str.to-unicode` and the number functions of `calc`. Also evaluate more methods of texts, arrays and dictionaries, such as `enumerate`, `flatten`, `slice`, `push`, `pop`, `insert` and `remove`.
+- Change an item inside Typst arrays and dictionaries, also when they are nested, such as `data.rows.at(0).name = "x"` and `data.rows.push(1)`.
+- Record exact source spans in the readers for AsciiDoc, Djot, Pod, RTF, Jupyter notebooks, BibTeX, BibLaTeX, RIS, EndNote XML, DocBook, JATS, BITS and FB2. `weavon lint` and `weavon lsp` then give the line and the column of the headings, paragraphs, lists, code blocks, links and references of these formats.
+- Add the function `check_pdfa_2a` to `weavon-pdf`. It checks PDF/A-2a apart from PDF/UA-1.
+- `weavon check FILE --pdfx` checks a PDF file against the PDF/X profile that it names. `--pdfx=x-4` checks it against one profile.
+- `weavon check FILE --facturx` checks how a PDF file embeds a Factur-X or ZUGFeRD invoice.
+- The embedded PDF engine reads the `pre` rule of a stylesheet for code blocks. It takes the font, the text size, the line height, the colors, the borders and `display: none`.
+- Set the number of threads of the PDF writer with `EmbeddedPdfOptions::threads`.
+- `weavon check FILE --signatures` checks each signature of a PDF file, its certificate, and each change after the signature. `--trust FILE` names the certificates that you trust.
+- `weavon pdf sign FILE --key KEY --cert FILE` signs a PDF file with a P-384 or an Ed25519 key. A P-256 key needs `--allow-p256`.
+- Add the library crate `weavon-trust`, which checks the signatures of a PDF file. It reports each change after a signature that can hide, replace or cover signed content, and it names the changes that the signature permits. It can also sign a PDF file with a key in a file, a hardware module or a service.
+- `--pdf-check` tests that the rows of each table span the same number of columns. A PDF that fails the test does not claim PDF/UA-1.
+- The foot rows of a table repeat at the bottom of each page of the table, as the head rows repeat at the top.
+- A PDF from a Word document shows the full headers and footers of each section, with their tables, pictures, text boxes and page numbers. It selects the header of the first page and of the even pages as the source tells.
+- Check a PDF file against PDF/X-1a, PDF/X-3, PDF/X-4 or PDF/X-6 with `weavon_cos::check_pdfx`. Each finding has a rule identifier, a severity, a page and an object.
+- Check how a PDF file embeds a Factur-X or ZUGFeRD invoice with `weavon_cos::check_facturx`.
+- Add the `apiref` plugin. It reads OpenAPI 3, AsyncAPI 2 and 3, GraphQL, Protocol Buffers, and SQL definitions, and gives a reference document with headings, tables, links between the definitions, and code examples. The `weavon` program does not contain the plugin.
+- Add the `provenance` plugin. It reads Concordance `.dat`, Opticon `.opt`, and EDRM XML load files, BagIt bags, PREMIS and METS metadata, C2PA Content Credentials, and audit trails with privilege logs. It checks the digests, Bates numbers, and links of each file, and gives the results in a table. The `weavon` program does not contain the plugin.
+- Add the `regional` plugin. It reads HWP 5 `.hwp`, OFD `.ofd`, and Ichitaro `.jtd` documents, and gives their paragraphs, tables, and metadata. For HWP it also gives the headings, lists, links, notes, and equations. For OFD it also gives the fields of electronic invoices, and warnings for the rules of GB/T 33190 that a document breaks. The `weavon` program does not contain the plugin.
+- A WebAssembly plugin can call `weavon::remaining_fuel` to read the fuel that its run can still use.
+- Add the `study` plugin. It reads Anki packages (`.apkg` and `.colpkg`) as tables of notes, with a heading for each deck. It also reads quiz files (`.omr`, in YAML) and gives the questions, a printable answer sheet with bubbles, and the answer key. The `weavon` program does not contain the plugin.
+- Add the `xliff` plugin. It reads XLIFF 1.2 and 2.0, gettext PO and POT, and TMX translation files, and gives tables with the source text, the translation, the state, and the notes of each segment. The `weavon` program does not contain the plugin.
+- `weavon lint --sandbox` and `weavon diff --sandbox` read only the inputs, and only from the current folder. `weavon diff --matrix` also accepts the option.
+- The scene model of `weavon-scene` holds the shapes, background, layout, master, theme and speaker notes of a slide.
+- The scene model holds the cells, merged ranges, cell styles, conditional formats and print setup of a sheet.
+- The scene model holds shape geometry, fills, outlines and text fit, and the wrap side, wrap distance and wrap outline of a floating Word drawing.
+- The WebAssembly module, the Node.js package and the Python package take `readFile` and `fetch` callbacks (`read_file` and `fetch` in Python). Without a callback, a conversion has no access to files or to the network.
+- The three packages run a function of the host language or a WebAssembly filter as a document filter. A Lua filter needs the native addon or the native extension, and the WebAssembly module gives an error for it.
+- The three packages take a template, a reference document, a bibliography, a citation style, and the other options of a conversion. The `weavon.compat` module of Python takes them as Pandoc options.
+- `edit` changes the text of a document at an address in the three packages.
+- The Node.js and Python packages read and write each format of the program, and `formats` lists the names.
+- A call takes a cancel token and a time limit. In Node.js without the native addon, such a call runs in a worker thread.
+- `createWeavonOnDemand` starts with a small WebAssembly module and loads the complete module on the first call that needs it.
+- A Python wheel that you build from the repository contains the native extension.
+- SVG pictures that Weavon converts to PNG show their `<mask>` and `<filter>` effects and the PNG and JPEG files that an `<image>` element embeds as a `data:` URI. The filter primitives are `feGaussianBlur`, `feDropShadow`, `feOffset`, `feColorMatrix`, `feFlood`, `feComposite`, `feMerge` and `feBlend` in its normal mode. An element whose filter has another primitive is drawn without the filter, and the warning `W_SVG_FEATURE_UNSUPPORTED` names it.
+- An SVG `<clipPath>` with `clipPathUnits="objectBoundingBox"` clips groups and text.
+- The library crate `weavon-vector` has `parse_svg_with_effects` and `emit_pdf_with_effects`, which write masks, filters and images as PDF XObjects.
+- `weavon-tex` runs documents in the PDF mode of pdfTeX. Pictures, forms, links, destinations, annotations, outlines and color stacks become parts of the display page.
+- In the DVI mode, `weavon-tex` reads the specials of `hyperref`, `breakurl`, HyperTeX and `graphics`.
+- Lay out formulas in an embedded PDF with the OpenType `MATH` table when a font of the document has one, for example STIX Two Math or Latin Modern Math. Fences, radicals, braces, and arrows then grow with the glyphs of the font.
+- Draw color emoji and other color glyphs in an embedded PDF. The engine reads the `COLR`, `sbix`, and `CBDT` tables, and it selects an installed emoji font such as Apple Color Emoji or Noto Color Emoji.
+- Add the Cargo feature `shaper-harfrust` to `weavon-pdf`. The embedded PDF engine then shapes Arabic, Hebrew, Devanagari, Bengali, Tamil, Thai, Khmer, and other complex scripts with all `GSUB` and `GPOS` lookups of the font. The release programs do not use the feature.
+- Set Chinese and Japanese text in vertical lines in an embedded PDF. The metadata field `writing-mode: vertical-rl`, or the same CSS property on `body`, starts the lines at the top right of the page. Punctuation takes its vertical form, Latin words lie on their side, and a number of one or two digits stands upright in one cell.
+- Put ruby annotations at the right of a vertical line, centered on their base.
+- The PDF engine draws the gradients of an SVG image as PDF shadings, and it shows SVG masks, filters and embedded images.
+- The native PDF engine places floating figures. A figure with a `latex-placement` attribute such as `htbp`, which the LaTeX reader gives, stays in the text when it fits. Otherwise the text goes on, and the figure goes to the top, to the foot or to a page of its own. `H` keeps the figure in the text. Floats keep their order, and a forced page break puts them before it.
+- The PDF style sheet accepts `float: top` and `float: bottom` for figures and tables.
+- The PDF style sheet accepts `string(name, first-except)` in a margin box, which leaves the running string out of the page that sets it. It also accepts the values `recto` and `verso` of `break-before`.
+- The PDF of an XLSX workbook shows the printed pages of the workbook in native mode. The pages have the column widths, borders, fills, number formats, conditional formats and merged cells of each sheet. The page setup of the sheet gives the print areas, the scale, the page breaks, the repeated titles and the headers. A filter that changes the document, a style sheet or an option for the page layout gives the document flow as before.
+- The PDF engine draws a slide scene with the size, the background, the shapes, the text boxes, the tables and the pictures of each slide.
+- `weavon-core` adds `pack::UnverifiedPack` for the bytes of a pack file that no check accepted yet. It has no method that reads a file of the pack. `UnverifiedPack::verify` makes the same checks as `verify_pack` and gives a `VerifiedPack`.
+- Read the `siunitx` commands for units, quantities, angles, lists and ranges in math.
+- The C header has the constant `WEAVON_MODE_COMPAT_PANDOC_3_15`.
+- The function `emit_pdf_with_effects` of `weavon-vector` writes linear and radial gradients as axial and radial PDF shadings, with the opacity of each color stop.
+- Give each paragraph of a Word file its own font in a PDF. Weavon takes the font that the file names when it is installed, then an open font with the same widths, and then the core font at the size that gives the text the width of the named font. The PDF had one font for all the text, so its lines and pages broke at other places than in Word.
+- New crate `weavon-tex`. It reads TeX input, expands macros, runs assignments and builds boxes and pages with the primitives of TeX and e-TeX. It loads plain TeX and the source of the LaTeX kernel with no reported problem. No other `weavon` crate uses it now.
+- `weavon_tex::Limits` limits the steps, the nesting, the input levels, the open groups, the names, the memory and the output of a run. Each step makes the step budget smaller, so each run ends. The memory limit counts macros, token lists, names, open files, fonts, registers, code tables, saved values, boxes and pages. Each job reads the clock at its first step, so a short job also obeys the deadline. The crate reads files only through the `Host` trait, and the files that a TeX program writes stay in memory.
+- `weavon-tex` builds boxes, paragraphs, formulas, alignments and pages with the metrics of TeX fonts. `Engine::next_page` gives each page as a typed list of characters, rules and specials with their positions, which are the same as the positions of `etex`.
+- `Engine::save_format` and `Engine::load_format` of `weavon-tex` save and load the state after a program such as `latex.ltx`, so a document does not have to run the LaTeX kernel first. A load checks the version, the digest and each value of the format.
+- The PGF driver `packs/latex/pgfsys-weavon.def` and the typed drawings of `weavon-tex` show the pictures of PGF and TikZ, with paths, colors, transformations, clips, patterns, shadings and opacity. A drawing also has the colors that the package `xcolor` names with its option `prologue`.
+- The folder `packs/latex/shims` has the packages `comment`, `nicefrac`, `units`, `mathrsfs`, `CJK`, `CJKutf8` and `xy` with the MIT licence for `weavon-tex`. A document that loads one of these packages runs without the original package.
+- `weavon-tex` has the commands of pdfTeX that the LaTeX package `microtype` needs, with characters in the margins of a line (`\pdfprotrudechars`), letter space (`\letterspacefont`), `\pdfmatch` and `\partokencontext`. The commands for font expansion have no effect. The parameters of the PDF file, for example `\pdfminorversion`, keep their values, and a command that only writes a PDF file stops the run as pdfTeX does in its DVI mode.
+- `weavon-tex` has `\pdfsavepos`, and the PGF driver uses it for the option `remember picture` of TikZ. A picture can thus use a node of a different picture and the corners of the page after two runs.
+- `weavon-tex` gives display pages with text runs, links and destinations, and a cancel token stops a run.
+- New crate `weavon-typeset`. It has the page layout of the embedded PDF engine, and it gives each page as a typed display list. `weavon-pdf` uses it to write the same PDF files as before.
+- The XLSX reader can fill the scene model of `weavon-scene` for a page writer. The scene holds the page setup, print areas, print titles, page breaks, headers and footers of each sheet, and the sizes of its columns and rows.
+- The scene of a workbook holds the fonts, fills, borders, alignment and number formats of each cell, the text that the number format shows, and the result of conditional formats with fixed values. The document tree and the output of the CLI stay the same.
+
+### Changed
+
+- The released programs are smaller. The build makes the standard library again without the code for stack traces. An internal error still prints its message and gives exit code 62, but it names no source line, and `RUST_BACKTRACE` prints no stack.
+- On the ctypes backend of the Python package, `progress` now gets the real stages of the conversion.
+- Compile templates with less work. The writers for `icml`, `xml`, `bbcode`, `texinfo`, `context` and `native`, and the readers for `xml` and `native`, also use fewer instructions and less program code.
+- Read `native` text with less memory.
+- Start a conversion with less work. The program reads its option names without the compressed lookup tables, and it decompresses the embedded templates, the locales and the MIME types faster.
+- Read CommonMark and HTML faster, write JSON faster, and use fewer instructions for each memory allocation.
+- Cross-references take less time in a document with many targets that do not exist.
+- Citations in most languages other than English take less time.
+- Diagrams from Mermaid, DOT, and D2 sources have fewer crossed lines. Long lines are straight, lines go around the boxes, and the group boxes do not overlap.
+- Two lines between the same two boxes are drawn beside each other, and their labels do not cover each other. A label with more than one line has room on its line. This applies to flowcharts and to class, entity-relationship, and state diagrams.
+- The accessibility metadata of a native EPUB describes the content of the book. The package claims `alternativeText` only when each image has a description, and it has an `accessibilitySummary`. A native EPUB 2 book has the same metadata.
+- The landmarks of a native EPUB have a link to the start of the content.
+- `weavon grep --index` uses less processor time to open an index.
+- Read CommonMark, GFM, Markdown, HTML, EPUB, LaTeX, AsciiDoc, reStructuredText, Typst, MediaWiki, Org, man pages, mdoc, Djot, RTF, Textile, Muse, txt2tags and Haddock faster.
+- Write HTML, slides, EPUB, LaTeX, Beamer, Markdown, ANSI, BBCode, Texinfo, reStructuredText, Typst, MediaWiki, Org, man pages, ms, Djot, RTF, Textile, Muse, txt2tags, Haddock, PowerPoint, DocBook, JATS, TEI, FB2, BibTeX, OPML and Vim help faster.
+- Read a long Markdown document on more than one thread. The document and the messages stay the same.
+- Read an XLSX workbook, and CSV and TSV tables, in less time and with less memory.
+- Process citations, bibliographies and TeX math in less time.
+- The program for Apple silicon starts faster. It finds most macOS functions at their first call and not at its start.
+- Convert text with `:name:`, a path such as `tokio::io::`, a typographic character in a GitHub heading, or a common HTML entity such as `&middot;` with less work. The program decompresses the emoji and entity tables only when a text can need them.
+- `lookup("javascript").lists` no longer has the lists `builtins` and `constants`. A syntax definition that includes these lists now gives the result of Pandoc.
+- The live preview renders only the changed parts of a Markdown, Typst or LaTeX document when the edit cannot change the rest of the page.
+- The live preview shows a saved file sooner.
+- The live preview changes only the edited parts of the open page. The scroll position and a selection in the other parts stay.
+- The language server takes the bibliography files of a document from its metadata, as the converter does.
+- Lua filters that change elements in place use less processor time, mostly in deeply nested documents.
+- With protocol version `2025-06-18`, `tools/list` of `weavon mcp` gives an `outputSchema` for each tool with the type of each member that the tool adds to its result. The complete list has at most 1,800 tokens.
+- Each tool that `weavon mcp` lists has a `title`, `readOnlyHint` and `openWorldHint`. The tool `edit` also has `destructiveHint` and `idempotentHint`, because it is the only tool that writes files.
+- ODT files without a reference document have a font, a heading scale, shaded code, and table rules in compatibility mode also. Styles have names that LibreOffice shows correctly, and percentage widths match the page.
+- PPTX files without a reference document have bold titles, colored bullets, a table style with rules and a header fill, and `Courier New` for code.
+- The default EPUB style sheets cover title pages, figures, captions, task lists, columns, line blocks, small caps, and notes.
+- Use fewer instructions for each memory allocation when the program converts on the command line and then ends. The servers, `weavon watch` and the libraries keep the system allocator.
+- Write decimal numbers, words and spaces in JSON faster.
+- JSON output, JSON filters and Lua filters now give API version 1.24, as Pandoc 3.15 does. The JSON reader accepts versions 1.23 and 1.24. `--filter-api=1.24` names the default version of JSON filters, and `1.23` stays as an alias.
+- Metadata keeps the order of the source in JSON, native and Markdown output, in templates, and in Lua filters. The order was alphabetical before.
+- `Meta`, `MetaValue::MetaMap` and the template `Context` hold an `OrderedMap` in place of a `BTreeMap`. Code that builds them from a `BTreeMap` can use `.into()`.
+- The JSON reader takes the last value of a repeated key and gives the error messages of Pandoc.
+- When `--citation-abbreviations` occurs more than once, the last file applies.
+- DOCX and PPTX output write the document properties in the order of Pandoc, and `category` is a core property.
+- The resolution of a PNG image is rounded to the nearest number of dots per inch. The fraction was dropped before.
+- Compat mode gives the output, the messages and the exit codes of Pandoc 3.15. It gave those of Pandoc 3.14 before.
+- Each defaults file is read as YAML, also a file in JSON syntax. An error gives the file, the line and the column.
+- A file error in compat mode prints one line with exit code 1. The prefix `pandoc:` and the call stack no longer appear.
+- An output folder that exists stops chunked HTML with exit code 4. A `--syntax-definition` file that is not UTF-8 gives exit code 67 and the position of the first bad byte.
+- `PANDOC_USER_DATA_DIR` names the user data folder. An empty value means that there is no user data folder.
+- When `--title-prefix` occurs more than once, the last one applies. A `title-prefix` variable replaces it.
+- The default CSL style, the Spanish locale and the default templates have the changes of Pandoc 3.15.
+- `--pdf-standard=pdfa-2u` and `--pdf-standard=pdfa-2b` also claim PDF/UA-1 when the document passes the built-in check.
+- `weavon pdf fill` draws the check mark of a check box that has no appearance as a line, so the mark needs no font.
+- Write long PDF documents faster. The program breaks paragraphs and compresses pages on up to eight threads, and the file has the same bytes for each number of threads.
+- Write the glyph codes of a PDF page as literal strings, which makes long files smaller.
+- The playground of the site offers each input and output format of its WebAssembly module.
+- A WebAssembly plugin has a higher fuel limit outside `--sandbox`, so a plugin can read a larger file. The fuel limit in `--sandbox` stays the same.
+- The plugins use less fuel to read a ZIP archive or compressed data, so `weavon` converts larger files with them.
+- `Fill` of `weavon-scene` is an enum. `Fill::solid` makes a fill of one colour.
+- `Line` of `weavon-scene` has a `paint` in place of a `color`.
+- `TextBoxFormat` of `weavon-scene` holds its fill and its outline in `shape`, and `writing_mode` replaces `vertical`.
+- The WebAssembly module makes a new instance after an internal error, so the next call works.
+- The program for Apple silicon is smaller. The build leaves out code that makes no conversion faster.
+- An SVG picture with an embedded image that is larger than its place shows the mean of the image pixels.
+- Draw the text of a font as outlines when the license field of the font does not permit a copy of the font in the PDF. The text stays searchable, and the warning `W_PDF_FONT_OUTLINED` names the font.
+- Put a complete font in the PDF when the license field of the font does not permit a subset.
+- The default step limit of `weavon-tex` is higher, so long papers run to the end.
+- The Windows program loads the Windows network library at its first network call, not at each start.
+
+### Deprecated
+
+- `weavon_docx::word_fonts` is deprecated. The scene model holds the font of each run, and `weavon_docx::stored_page_count` gives the page count.
+- `weavon_ast::API_VERSION` keeps its old value. Use `weavon_ast::PANDOC_API_VERSION`.
+- `weavon_core::Error::uncaught_io` returns the error as it is. Remove the call.
+- Flat ODT output declares the MathML namespace before the attributes of a formula.
+- In compat mode, a small column letter in a cell reference of an XLSX file gives the same column as in Pandoc.
+- A `Div` and the heading that starts it become one section in linear time, also with many classes and attributes.
+
 ## [0.3.2] - 2026-12-21
 
 ### Added
@@ -2604,7 +3232,8 @@ Some formats, options, and default data give different results from Pandoc
 3.13. The [README](README.md) lists the differences that users can see, and
 [`docs/ISSUES.md`](docs/ISSUES.md) lists all known differences.
 
-[Unreleased]: https://github.com/weavon/weavon/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/weavon/weavon/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/weavon/weavon/releases/tag/v0.3.3
 [0.3.2]: https://github.com/weavon/weavon/releases/tag/v0.3.2
 [0.3.1]: https://github.com/weavon/weavon/releases/tag/v0.3.1
 [0.3.0]: https://github.com/weavon/weavon/releases/tag/v0.3.0

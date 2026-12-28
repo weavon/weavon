@@ -743,3 +743,89 @@ fn table_cite_prefix_and_suffix_line_break_uses_paragraph_column() {
         );
     }
 }
+
+#[test]
+fn data_uri_image_before_line_break_emits_strut() {
+    let data_img = |alt: Vec<Inline>| {
+        Inline::image(
+            Attr::default(),
+            alt,
+            Target::new("data:image/png;base64,iVBORw0KGgo=", ""),
+        )
+    };
+    let cases: [(&str, weavon_ast::Block, &str); 6] = [
+        (
+            "leading data image + break",
+            weavon_ast::Block::Para(vec![data_img(vec![]), Inline::LineBreak, text("text")]),
+            "\\strut \\\\\ntext",
+        ),
+        (
+            "alt data image + break",
+            weavon_ast::Block::Para(vec![
+                data_img(vec![text("alt")]),
+                Inline::LineBreak,
+                text("text"),
+            ]),
+            "\\strut \\\\\ntext",
+        ),
+        (
+            "data image on second line + break",
+            weavon_ast::Block::Para(vec![
+                text("a"),
+                Inline::LineBreak,
+                data_img(vec![]),
+                Inline::LineBreak,
+                text("text"),
+            ]),
+            "a\\\\\n\\strut \\\\\ntext",
+        ),
+        (
+            "text before data image + break",
+            weavon_ast::Block::Para(vec![
+                text("foo"),
+                data_img(vec![]),
+                Inline::LineBreak,
+                text("text"),
+            ]),
+            "foo\\\\\ntext",
+        ),
+        (
+            "emphasized data image + break",
+            weavon_ast::Block::Para(vec![
+                Inline::Emph(vec![data_img(vec![])]),
+                Inline::LineBreak,
+                text("text"),
+            ]),
+            "\\emph{}\\strut \\\\\ntext",
+        ),
+        (
+            "line block starting with data image",
+            weavon_ast::Block::LineBlock(vec![vec![data_img(vec![])], vec![text("text")]]),
+            "\\strut \\\\\ntext",
+        ),
+    ];
+    let mut opts = options();
+    opts.wrap_text = WrapOption::WrapNone;
+    for (label, block, expected) in cases {
+        let doc = weavon_ast::Pandoc {
+            meta: weavon_ast::Meta::default(),
+            blocks: vec![block],
+        };
+        let rendered = crate::write_latex(&doc, &opts, &mut Context::pure()).unwrap();
+        assert_eq!(rendered, expected, "{label}");
+    }
+    let regular_img = weavon_ast::Block::Para(vec![
+        Inline::image(Attr::default(), vec![], Target::new("pic.png", "")),
+        Inline::LineBreak,
+        text("text"),
+    ]);
+    let doc = weavon_ast::Pandoc {
+        meta: weavon_ast::Meta::default(),
+        blocks: vec![regular_img],
+    };
+    let rendered = crate::write_latex(&doc, &opts, &mut Context::pure()).unwrap();
+    assert_eq!(
+        rendered,
+        "\\pandocbounded{\\includegraphics[keepaspectratio]{pic.png}}\\\\\ntext"
+    );
+}

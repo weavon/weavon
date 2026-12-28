@@ -1,0 +1,27 @@
+\input fonts.inc
+\rm
+\S{\hbox{Hello world, AVAST. fi ffi office ``quotes'' -- and --- To}}
+\S{\hbox to 100pt{a\hfil b\hskip 3pt plus 2fill minus 1pt c\kern 4pt d\/ \it f\/}}
+\S{\vbox{\hbox{a}\hbox{g}\vskip 3pt plus 1fil\hrule\hbox{x}\kern2pt\penalty33}}
+\S{\vtop{\hbox{a}\hbox{g}\hbox{b}}}
+\S{\vbox to 50pt{\hsize=100pt \noindent Some text that is long enough to break into lines, I hope. This is good.\par More text here in a second paragraph.}}
+\S{\hbox{\raise3pt\hbox{a}\lower2pt\hbox{b}\vrule\vrule width 2pt height 1pt depth 3pt}}
+\S{\hbox{\leaders\hbox{.}\hfil\cleaders\hrule\hskip 10pt\xleaders\hbox{ab}\hskip30pt}}
+\S{\hbox{\accent 94 e\accent94 A\accent 94 \char16 \accent10 b\accent94 \char`\%}}
+\S{\hbox{a\discretionary{b-}{c}{def}g\-h}}
+\S{\hbox{$a+b=c^2_3$}}
+\S{\hbox{qaqbqcqdqeqfqgqhqi dog cat obstacles sun son on b}}
+\S{\hbox{\noboundary b\noboundary c s\noboundary\ s\relax\ n\/{}n t}}
+\S{\hbox spread 10pt{a\hskip 1pt plus 2pt b\hskip 1pt plus 3fil}\hbox spread -5pt{a\hskip 1pt minus 2pt\hskip1pt minus1filll}}
+\S{\hbox spread -5pt{a\hskip 1pt minus 2pt}\hbox to 0pt{\hss ab}}
+\S{\vbox spread 10pt{\hbox{a}\vskip 1pt plus 2pt\vss}\vtop to 20pt{\hbox{a}\vss}\vtop{\vskip 3pt\hbox{a}}}
+\S{\vbox{\hbox{g}\moveleft 3pt\hbox{abc}\moveright 4pt\vbox{\hbox{x}}\nointerlineskip\hbox{a}\unskip\unpenalty\kern3pt\unkern\hbox{b}}}
+\S{\hbox{\unhbox1 a\setbox1\lastbox\hbox{x}\setbox1\lastbox\copy1\box1\setbox2\vbox{\hbox{y}}\unhcopy2\unhbox2}}
+\S{\hbox{a\vadjust{\hbox{x}}\insert3{\hbox{y}}\mark{z}\special{w}\write1{\relax v}\openout2=f \closeout2 \penalty5\kern1pt}}
+\S{\vbox{\hsize=60pt \leftskip=5pt \noindent a\vadjust{\hbox{x}}\insert3{\hbox{y}}\mark{z} \ \  b.  c, d\par}}
+\S{\hbox{\boxmaxdepth=1pt \vbox{\hbox{g}}\vbox{\hbox{g}\kern2pt}\vbox{\hbox{g}\vskip0pt}}}
+\showboxbreadth=3 \showboxdepth=1 \S{\vbox{\hbox{abc}\hbox{\hbox{d}e}\hbox{f}\hbox{g}\hbox{h}}}
+\setbox4\hbox to 40pt{\hskip 3pt plus 1fil\leaders\hbox{a}\hskip 23pt\cleaders\hbox{b}\hskip 23pt\xleaders\hbox{c}\hskip 23pt\leaders\vrule height2pt\hfil\special{one}\vrule}
+\setbox5\vbox to 90pt{\hbox{a}\leaders\hbox{d}\vskip 20pt\cleaders\vbox{\hbox{e}\kern1pt}\vfil\xleaders\hbox{f}\vskip 21pt\leaders\hrule\vskip 2pt\moveright 3pt\hbox{g}\hrule height 1pt depth 2pt width 5pt\special{two}}
+\hoffset=3pt \voffset=-4pt \count2=7 \shipout\vtop{\box4\box5\hbox{\raise3pt\hbox{a}\lower 2pt\vbox{\hbox{fi}}\vrule width 1pt\hskip-3pt minus 1fil}\hrule}
+\end

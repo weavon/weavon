@@ -1,6 +1,6 @@
 use weavon_cos::{
-    CosError, CosLimits, Dict, Lexer, Limit, Name, ObjRef, Object, ParsePolicy, PdfString,
-    StringForm, Token, parse_object, write_object,
+    CosError, CosLimits, Dict, Lexer, Limit, Name, ObjRef, Object, OpenString, ParsePolicy,
+    PdfString, StringForm, Token, object_header, parse_object, write_object,
 };
 
 fn parse(text: &[u8]) -> Object {
@@ -34,6 +34,10 @@ fn a_literal_string_keeps_balanced_parentheses_and_decodes_escapes() {
         b"abcdefgh"
     );
     assert_eq!(string_bytes(&parse(b"(a\r\nb\rc\nd)")), b"a\nb\nc\nd");
+    let mut lexer = Lexer::new(b"(a\r\nb\rc)", 0, ParsePolicy::Strict);
+    lexer.keep_line_ends = true;
+    let kept = lexer.next_token().unwrap();
+    assert_eq!(kept, Some(Token::String(PdfString::literal(b"a\r\nb\rc"))));
     assert_eq!(parse(b"(x)").as_string().unwrap().form, StringForm::Literal);
 }
 
@@ -58,6 +62,59 @@ fn a_name_decodes_hex_escapes_and_keeps_a_lone_number_sign() {
 fn comments_and_each_form_of_end_of_line_separate_tokens() {
     let items = parse(b"[1%comment\r2\n3\r\n%x\n4\x0c5\t6\x007]");
     assert_eq!(items, Object::Array((1..=7).map(Object::Int).collect()));
+}
+
+#[test]
+fn token_ranges_skip_comments_and_keep_the_original_name() {
+    let data = b"xx % a\r\n/#41#20B % b\n+.25(hi)";
+    let mut lexer = Lexer::new(data, 2, ParsePolicy::Strict);
+    let (span, name) = lexer.next_spanned().unwrap().unwrap();
+    assert_eq!(span, 8..16);
+    assert_eq!(name, Token::Name(Name::from("A B")));
+    assert_eq!(&data[span.clone()], b"/#41#20B");
+    let (number, value) = lexer.next_spanned().unwrap().unwrap();
+    assert_eq!(&data[number], b"+.25");
+    assert_eq!(value, Token::Real(0.25));
+    assert_eq!(
+        lexer.next_token().unwrap(),
+        Some(Token::String(PdfString::literal(b"hi")))
+    );
+    assert_eq!(lexer.next_spanned().unwrap(), None);
+    lexer.pos = span.start;
+    assert_eq!(lexer.next_raw(), Some((span, &b"/#41#20B"[..])));
+}
+
+#[test]
+fn a_raw_scan_keeps_words_strings_and_delimiters_intact() {
+    let data = b"% skip\n<</#41[12x -1.2.3 / (a\\)(b)%c)<4 1>]>> } > (open\\";
+    let mut lexer = Lexer::new(data, 0, ParsePolicy::Repair);
+    let expected: &[&[u8]] = &[
+        b"<<",
+        b"/#41",
+        b"[",
+        b"12x",
+        b"-1.2.3",
+        b"/",
+        b"(a\\)(b)%c)",
+        b"<4 1>",
+        b"]",
+        b">>",
+        b"}",
+        b">",
+        b"(open\\",
+    ];
+    for &want in expected {
+        let (span, bytes) = lexer.next_raw().unwrap();
+        assert_eq!(bytes, want);
+        assert_eq!(span.end, lexer.pos);
+        assert_eq!(&data[span], want);
+    }
+    assert_eq!(lexer.next_raw(), None);
+    let mut lexer = Lexer::new(b" <41", 0, ParsePolicy::Strict);
+    assert_eq!(lexer.next_raw(), Some((1..4, &b"<41"[..])));
+    lexer.pos = usize::MAX;
+    assert_eq!(lexer.next_raw(), None);
+    assert_eq!(lexer.next_spanned().unwrap(), None);
 }
 
 #[test]
@@ -349,4 +406,73 @@ fn a_number_past_the_range_of_a_real_is_never_infinite() {
         );
         assert_eq!(tokens(text.as_bytes(), ParsePolicy::Strict), [Err(())]);
     }
+}
+
+#[test]
+fn the_caller_chooses_what_a_string_without_an_end_gives() {
+    let read = |text: &'static [u8], open_string| {
+        let mut lexer = Lexer::new(text, 0, ParsePolicy::Repair);
+        lexer.open_string = open_string;
+        std::iter::from_fn(|| lexer.next_token().transpose()).collect::<Result<Vec<_>, _>>()
+    };
+    let literal = |text: &str| Token::String(PdfString::literal(text));
+    let word = |text: &'static str| Token::Keyword(text.as_bytes());
+    for text in [&b"(a (b) c"[..], b"(a\\", b"<41 4"] {
+        assert!(read(text, OpenString::Refuse).is_err(), "{text:?}");
+    }
+    let to_end = |text| read(text, OpenString::ToEnd).unwrap();
+    assert_eq!(to_end(b"(a (b) c"), [literal("a (b) c")]);
+    assert_eq!(to_end(b"(a\\"), [literal("a")]);
+    assert_eq!(to_end(b"<41 4"), [Token::String(PdfString::hex("A@"))]);
+    assert_eq!(
+        read(b"(a (b (c", OpenString::GoOn(2)).unwrap(),
+        [
+            literal(""),
+            word("a"),
+            literal(""),
+            word("b"),
+            word("("),
+            word("c"),
+        ]
+    );
+    assert_eq!(
+        read(b"(a) (b", OpenString::GoOn(1)).unwrap(),
+        [literal("a"), literal(""), word("b")],
+        "a string with an end does not count"
+    );
+}
+
+#[test]
+fn comments_and_words_read_on_their_own() {
+    let mut lexer = Lexer::new(b" %one\r\n%\n% two\n12x/N", 0, ParsePolicy::Strict);
+    assert_eq!(lexer.next_comment(), Some(&b"one"[..]));
+    assert_eq!(lexer.next_comment(), Some(&b""[..]));
+    assert_eq!(lexer.next_comment(), Some(&b" two"[..]));
+    assert_eq!(lexer.next_comment(), None);
+    assert_eq!(lexer.word(), b"12x");
+    assert_eq!(lexer.word(), b"");
+    assert_eq!(
+        lexer.next_token().unwrap(),
+        Some(Token::Name(Name::from("N")))
+    );
+}
+
+#[test]
+fn an_object_header_gives_the_places_of_its_two_numbers() {
+    let white = |bytes: &[u8], end: usize| {
+        let space = bytes[..end].iter().rev().take_while(|&&b| b == b' ');
+        end - space.count()
+    };
+    let header = |text: &[u8]| {
+        let at = text.windows(3).position(|word| word == b"obj").unwrap();
+        object_header(text, at, white)
+    };
+    assert_eq!(header(b"x12 0  obj"), Some((1..3, 4..5)));
+    assert_eq!(header(b"12 0obj"), Some((0..2, 3..4)));
+    for text in [&b"obj"[..], b"0 obj", b"120 obj", b"x 0 obj", b"1 x obj"] {
+        assert_eq!(header(text), None, "{text:?}");
+    }
+    assert_eq!(object_header(b"1 0 obj", 99, |_, end| end), None);
+    assert_eq!(object_header(b"x12 0 ", 99, white), Some((1..3, 4..5)));
+    assert_eq!(object_header(b"1 0", 3, |_, _| 99), None);
 }

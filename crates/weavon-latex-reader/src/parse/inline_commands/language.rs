@@ -1,61 +1,165 @@
 use super::*;
 use weavon_core::shared::IntoText;
 
+/// The tag of a language that a document names, such as in
+/// `\foreignlanguage{french}`. Native mode knows more names than Pandoc, and
+/// gives `norsk` the tag of Bokmål.
 pub(in super::super) fn babel_language(name: &str, native: bool) -> Option<&'static str> {
-    match name {
-        "french" => Some("fr"),
-        "german" => Some("de-DE-1901"),
-        "ngerman" => Some("de-DE"),
-        "swissgerman" => Some("de-CH-1901"),
-        "nswissgerman" => Some("de-CH"),
-        "italian" => Some("it"),
-        "english" => Some("en"),
-        "spanish" => Some("es"),
-        _ if !native => None,
-        "persian" | "farsi" => Some("fa"),
-        "urdu" => Some("ur"),
-        "bengali" => Some("bn"),
-        "tamil" => Some("ta"),
-        "marathi" => Some("mr"),
-        "sanskrit" => Some("sa"),
-        "malayalam" => Some("ml"),
-        "telugu" => Some("te"),
-        "kannada" => Some("kn"),
-        "gujarati" => Some("gu"),
-        "punjabi" => Some("pa"),
-        "armenian" => Some("hy"),
-        "georgian" => Some("ka"),
-        "amharic" => Some("am"),
-        "khmer" => Some("km"),
-        "lao" => Some("lo"),
-        "tibetan" => Some("bo"),
-        "syriac" => Some("syr"),
-        "coptic" => Some("cop"),
-        "malay" => Some("ms"),
-        "irish" => Some("ga"),
-        "welsh" => Some("cy"),
-        "esperanto" => Some("eo"),
-        "estonian" => Some("et"),
-        "icelandic" => Some("is"),
-        "latvian" => Some("lv"),
-        "lithuanian" => Some("lt"),
-        "macedonian" => Some("mk"),
-        "albanian" => Some("sq"),
+    if native && name == "norsk" {
+        return Some("nb");
+    }
+    let tag = pandoc_language(name);
+    if tag.is_some() || !native {
+        return tag;
+    }
+    weavon_ast::match_name! { name,
         "belarusian" => Some("be"),
+        "georgian" => Some("ka"),
+        "macedonian" => Some("mk"),
+        "malay" => Some("ms"),
+        "persian" => Some("fa"),
         _ => weavon_data::terms::babel_language_tag(name),
     }
 }
 
+fn pandoc_language(name: &str) -> Option<&'static str> {
+    command_text! { name,
+        "afrikaans" => "af",
+        "albanian" => "sq",
+        "american" => "en-US",
+        "amharic" => "am",
+        "arabic" => "ar",
+        "armenian" => "hy",
+        "assamese" => "as",
+        "asturian" => "ast",
+        "australian" => "en-AU",
+        "austrian" => "de-AT-1901",
+        "basque" => "eu",
+        "bengali" => "bn",
+        "breton" => "br",
+        "british" => "en-GB",
+        "bulgarian" => "bg",
+        "canadian" => "en-CA",
+        "catalan" => "ca",
+        "classiclatin" => "la-x-classic",
+        "coptic" => "cop",
+        "croatian" => "hr",
+        "czech" => "cs",
+        "danish" => "da",
+        "divehi" => "dv",
+        "dutch" => "nl",
+        "english" => "en",
+        "esperanto" => "eo",
+        "estonian" => "et",
+        "ethiopic" => "gez",
+        "farsi" => "fa",
+        "finnish" => "fi",
+        "french" => "fr",
+        "friulan" => "fur",
+        "galician" => "gl",
+        "german" => "de-DE-1901",
+        "greek" => "el",
+        "gujarati" => "gu",
+        "hebrew" => "he",
+        "hindi" => "hi",
+        "icelandic" => "is",
+        "indonesian" => "id",
+        "interlingua" => "ia",
+        "irish" => "ga",
+        "italian" => "it",
+        "japanese" => "ja",
+        "kannada" => "kn",
+        "khmer" => "km",
+        "korean" => "ko",
+        "kurmanji" => "kmr",
+        "lao" => "lo",
+        "latin" => "la",
+        "latvian" => "lv",
+        "lithuanian" => "lt",
+        "lowersorbian" | "lsorbian" => "dsb",
+        "magyar" => "hu",
+        "malayalam" => "ml",
+        "marathi" => "mr",
+        "mongolian" => "mn",
+        "naustrian" => "de-AT",
+        "newzealand" => "en-NZ",
+        "ngerman" => "de-DE",
+        "nko" => "nqo",
+        "norsk" => "no",
+        "nswissgerman" => "de-CH",
+        "nynorsk" => "nn",
+        "occitan" => "oc",
+        "oriya" => "or",
+        "piedmontese" => "pms",
+        "pinyin" => "zh-Latn-pinyin",
+        "polish" => "pl",
+        "polutonikogreek" | "polytonicgreek" => "el-polyton",
+        "portuguese" => "pt",
+        "punjabi" => "pa",
+        "romanian" => "ro",
+        "romansh" => "rm",
+        "russian" => "ru",
+        "samin" => "se",
+        "sanskrit" => "sa",
+        "scottish" => "gd",
+        "serbian" => "sr",
+        "serbianc" => "sr-Cyrl",
+        "slovak" => "sk",
+        "slovene" | "slovenian" => "sl",
+        "spanish" => "es",
+        "swedish" => "sv",
+        "swissgerman" => "de-CH-1901",
+        "syriac" => "syr",
+        "tamil" => "ta",
+        "telugu" => "te",
+        "thai" => "th",
+        "tibetan" => "bo",
+        "turkish" => "tr",
+        "turkmen" => "tk",
+        "ukrainian" => "uk",
+        "uppersorbian" | "usorbian" => "hsb",
+        "urdu" => "ur",
+        "vietnamese" => "vi",
+        "welsh" => "cy",
+    }
+}
+
+/// The tag of a command such as `\textfrench`.
 #[inline]
 pub(super) fn language_command(name: &str, native: bool) -> Option<&'static str> {
-    let rest = name.strip_prefix("text")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_lowercase()) {
+    let language = name.strip_prefix("text")?;
+    if language.is_empty() || !language.bytes().all(|b| b.is_ascii_lowercase()) {
         return None;
     }
-    match rest {
+    match language {
         "german" => Some("de"),
-        language => babel_language(language, native),
+        _ if !native && has_no_command(language) => None,
+        _ => babel_language(language, native),
     }
+}
+
+/// True for a language that Pandoc knows only by its name. It does not know a
+/// command such as `\textbritish`.
+fn has_no_command(language: &str) -> bool {
+    weavon_ast::is_name!(
+        language,
+        "american"
+            | "australian"
+            | "austrian"
+            | "british"
+            | "canadian"
+            | "classiclatin"
+            | "lowersorbian"
+            | "naustrian"
+            | "newzealand"
+            | "ngerman"
+            | "nswissgerman"
+            | "polutonikogreek"
+            | "polytonicgreek"
+            | "slovene"
+            | "swissgerman"
+            | "uppersorbian"
+    )
 }
 
 pub(in super::super) fn language_attr(language: &str) -> Attr {

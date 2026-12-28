@@ -51,6 +51,23 @@ impl Matrix {
         (a * x + c * y + e, b * x + d * y + f)
     }
 
+    pub(crate) fn invert(self) -> Option<Matrix> {
+        let [a, b, c, d, e, f] = self.0;
+        let det = a * d - b * c;
+        if !det.is_finite() || det.abs() < 1e-12 {
+            return None;
+        }
+        let inv = [
+            d / det,
+            -b / det,
+            -c / det,
+            a / det,
+            -(d * e - c * f) / det,
+            -(-b * e + a * f) / det,
+        ];
+        inv.iter().all(|v| v.is_finite()).then_some(Matrix(inv))
+    }
+
     pub(crate) fn bounds(self, bounds: Bounds) -> Bounds {
         Bounds::around(
             [

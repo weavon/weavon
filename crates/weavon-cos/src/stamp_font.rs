@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use weavon_core::shared::sha256;
 
@@ -8,7 +8,9 @@ use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::geometry::number;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
+use crate::output::{push_hex4, push_u64};
 use crate::overlay::{Node, Overlay, Stream};
+use crate::sort::sorted_by;
 
 /// The font of a text stamp.
 #[derive(Debug, Clone, PartialEq)]
@@ -180,10 +182,10 @@ impl EmbeddedFont {
         }
         let name = Name::from(self.tagged_name().as_str());
         let mut program = Dict::new();
-        program.insert("Filter", Object::Name(Name::from("FlateDecode")));
+        program.insert_name("Filter", "FlateDecode");
         let (file, cid_type) = match self.format {
             FontFormat::Cff => {
-                program.insert("Subtype", Object::Name(Name::from("CIDFontType0C")));
+                program.insert_name("Subtype", "CIDFontType0C");
                 ("FontFile3", "CIDFontType0")
             }
             FontFormat::TrueType => {
@@ -194,7 +196,7 @@ impl EmbeddedFont {
         let program = Stream::owned(program, flate_encode(&self.program)?);
         let program = overlay.add(Node::Stream(program))?;
         let mut descriptor = Dict::new();
-        descriptor.insert("Type", Object::Name(Name::from("FontDescriptor")));
+        descriptor.insert_name("Type", "FontDescriptor");
         descriptor.insert("FontName", Object::Name(name.clone()));
         descriptor.insert("Flags", Object::Int(4));
         descriptor.insert("FontBBox", Object::Array(self.bbox.map(number).to_vec()));
@@ -212,7 +214,7 @@ impl EmbeddedFont {
         let by_glyph = self.by_glyph();
         let widths = by_glyph
             .iter()
-            .flat_map(|(&glyph, &(_, width))| {
+            .flat_map(|&(glyph, _, width)| {
                 [
                     Object::Int(i64::from(glyph)),
                     Object::Array(vec![number(width)]),
@@ -220,25 +222,25 @@ impl EmbeddedFont {
             })
             .collect();
         let mut cid_font = Dict::new();
-        cid_font.insert("Type", Object::Name(Name::from("Font")));
-        cid_font.insert("Subtype", Object::Name(Name::from(cid_type)));
+        cid_font.insert_name("Type", "Font");
+        cid_font.insert_name("Subtype", cid_type);
         cid_font.insert("BaseFont", Object::Name(name.clone()));
         cid_font.insert("CIDSystemInfo", Object::Dict(system));
         cid_font.insert("FontDescriptor", Object::Ref(descriptor));
         cid_font.insert("W", Object::Array(widths));
         if self.format == FontFormat::TrueType {
-            cid_font.insert("CIDToGIDMap", Object::Name(Name::from("Identity")));
+            cid_font.insert_name("CIDToGIDMap", "Identity");
         }
         let cid_font = overlay.add(Node::Object(Object::Dict(cid_font)))?;
         let mut cmap = Dict::new();
-        cmap.insert("Filter", Object::Name(Name::from("FlateDecode")));
+        cmap.insert_name("Filter", "FlateDecode");
         let cmap = Stream::owned(cmap, flate_encode(&to_unicode(&by_glyph))?);
         let to_unicode = overlay.add(Node::Stream(cmap))?;
         let mut font = Dict::new();
-        font.insert("Type", Object::Name(Name::from("Font")));
-        font.insert("Subtype", Object::Name(Name::from("Type0")));
+        font.insert_name("Type", "Font");
+        font.insert_name("Subtype", "Type0");
         font.insert("BaseFont", Object::Name(name));
-        font.insert("Encoding", Object::Name(Name::from("Identity-H")));
+        font.insert_name("Encoding", "Identity-H");
         font.insert(
             "DescendantFonts",
             Object::Array(vec![Object::Ref(cid_font)]),
@@ -247,11 +249,14 @@ impl EmbeddedFont {
         overlay.add(Node::Object(Object::Dict(font)))
     }
 
-    fn by_glyph(&self) -> BTreeMap<u16, (char, f64)> {
-        let mut out = BTreeMap::new();
-        for (&c, &(glyph, width)) in &self.glyphs {
-            out.entry(glyph).or_insert((c, width));
-        }
+    fn by_glyph(&self) -> Vec<(u16, char, f64)> {
+        let mut out: Vec<(u16, char, f64)> = self
+            .glyphs
+            .iter()
+            .map(|(&c, &(glyph, width))| (glyph, c, width))
+            .collect();
+        out = sorted_by(out, |a, b| a.0.cmp(&b.0));
+        out.dedup_by_key(|entry| entry.0);
         out
     }
 
@@ -275,28 +280,26 @@ impl EmbeddedFont {
 }
 
 /// See ISO 32000-1, 9.10.3.
-fn to_unicode(by_glyph: &BTreeMap<u16, (char, f64)>) -> Vec<u8> {
-    let mut out = String::from(
-        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+fn to_unicode(by_glyph: &[(u16, char, f64)]) -> Vec<u8> {
+    let mut out = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
          /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
-    );
-    let entries: Vec<(u16, char)> = by_glyph
-        .iter()
-        .map(|(&glyph, &(c, _))| (glyph, c))
-        .collect();
-    for block in entries.chunks(100) {
-        let _ = writeln!(out, "{} beginbfchar", block.len());
-        for (glyph, c) in block {
-            let _ = write!(out, "<{glyph:04X}> <");
+         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+        .to_vec();
+    for block in by_glyph.chunks(100) {
+        push_u64(&mut out, block.len() as u64);
+        out.extend_from_slice(b" beginbfchar\n");
+        for &(glyph, c, _) in block {
+            out.push(b'<');
+            push_hex4(&mut out, glyph);
+            out.extend_from_slice(b"> <");
             for unit in c.encode_utf16(&mut [0; 2]) {
-                let _ = write!(out, "{unit:04X}");
+                push_hex4(&mut out, *unit);
             }
-            out.push_str(">\n");
+            out.extend_from_slice(b">\n");
         }
-        out.push_str("endbfchar\n");
+        out.extend_from_slice(b"endbfchar\n");
     }
-    out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
-    out.into_bytes()
+    out.extend_from_slice(b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    out
 }

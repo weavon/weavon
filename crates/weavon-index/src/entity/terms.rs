@@ -3,7 +3,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{EntityKind, Found, Scan, ceil_boundary, floor_boundary, key_text};
-use crate::error::IndexError;
+use crate::error::Result;
 
 const MAX_TERM_CHARS: usize = 100;
 const MAX_PARENTHETICAL_BYTES: usize = 240;
@@ -11,29 +11,8 @@ const MAX_PARTY_SEGMENT_BYTES: usize = 400;
 const MAX_PARTY_NAME_BYTES: usize = 120;
 const MAX_PARTIES: usize = 8;
 
-const FILLER: [&str; 21] = [
-    "a",
-    "also",
-    "an",
-    "and",
-    "as",
-    "called",
-    "collectively",
-    "each",
-    "hereinafter",
-    "herein",
-    "individually",
-    "jointly",
-    "known",
-    "or",
-    "referred",
-    "separately",
-    "severally",
-    "the",
-    "this",
-    "to",
-    "together",
-];
+const FILLER: &str = "a also an and as called collectively each hereinafter herein individually \
+    jointly known or referred separately severally the this to together";
 const MEANS: [&str; 6] = [
     "means",
     "shall mean",
@@ -42,10 +21,8 @@ const MEANS: [&str; 6] = [
     "has the meaning",
     "refers to",
 ];
-const NAME_CONNECTORS: [&str; 12] = [
-    "of", "and", "&", "de", "du", "la", "le", "von", "van", "der", "den", "for",
-];
-const LOWERCASE_FORMS: [&str; 2] = ["plc", "p.l.c."];
+const NAME_CONNECTORS: &str = "of and & de du la le von van der den for";
+const LOWERCASE_FORMS: &str = "plc p.l.c.";
 
 struct Quoted {
     open: usize,
@@ -59,17 +36,23 @@ struct Parenthetical {
     terms: Vec<Range<usize>>,
 }
 
-pub(super) fn defined_terms_and_parties(
-    scan: &Scan<'_>,
-    found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+fn has_word(list: &str, word: &str) -> bool {
+    list.split(' ').any(|listed| listed == word)
+}
+
+fn only_filler(text: &str, marks: &[char]) -> bool {
+    text.split(|c: char| c.is_whitespace() || marks.contains(&c))
+        .all(|word| word.is_empty() || has_word(FILLER, &word.to_ascii_lowercase()))
+}
+
+pub(super) fn defined_terms_and_parties(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     let text = scan.text;
     let quoted = quoted_texts(text);
     let parentheticals = parentheticals(text, &quoted);
-    let mut defined: Vec<Range<usize>> = parentheticals
-        .iter()
-        .flat_map(|paren| paren.terms.iter().cloned())
-        .collect();
+    let mut defined: Vec<Range<usize>> = Vec::new();
+    for paren in &parentheticals {
+        defined.extend_from_slice(&paren.terms);
+    }
     for quote in &quoted {
         if means_follows(scan, quote.end) || hereinafter_before(scan, quote.open) {
             defined.push(quote.content.clone());
@@ -140,32 +123,23 @@ fn parentheticals(text: &str, quoted: &[Quoted]) -> Vec<Parenthetical> {
         };
         let close = open + 1 + close;
         let first = quoted.partition_point(|q| q.open <= open);
-        let inside: Vec<&Quoted> = quoted[first..]
-            .iter()
-            .take_while(|q| q.open < close)
-            .collect();
-        if inside.is_empty() || inside.iter().any(|q| q.end > close) {
-            continue;
-        }
+        let mut terms = Vec::new();
         let mut cursor = open + 1;
-        let mut only_filler = true;
-        for (gap_end, next) in inside
-            .iter()
-            .map(|q| (q.open, q.end))
-            .chain([(close, close)])
-        {
-            let between = text.at(cursor..gap_end);
-            only_filler &= between
-                .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-                .filter(|word| !word.is_empty())
-                .all(|word| FILLER.contains(&word.to_ascii_lowercase().as_str()));
-            cursor = next;
+        let mut fits = true;
+        for quote in &quoted[first..] {
+            if quote.open >= close {
+                break;
+            }
+            fits =
+                fits && quote.end <= close && only_filler(text.at(cursor..quote.open), &[',', ';']);
+            cursor = quote.end;
+            terms.push(quote.content.clone());
         }
-        if only_filler {
+        if !terms.is_empty() && fits && only_filler(text.at(cursor..close), &[',', ';']) {
             found.push(Parenthetical {
                 open,
                 end: close + 1,
-                terms: inside.iter().map(|q| q.content.clone()).collect(),
+                terms,
             });
         }
     }
@@ -191,11 +165,7 @@ fn hereinafter_before(scan: &Scan<'_>, open: usize) -> bool {
     let Some(at) = before.rfind("hereinafter") else {
         return false;
     };
-    before
-        .at(at + "hereinafter".len()..)
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|word| !word.is_empty())
-        .all(|word| FILLER.contains(&word))
+    only_filler(before.at(at + "hereinafter".len()..), &[','])
 }
 
 fn parties(
@@ -203,7 +173,7 @@ fn parties(
     after: usize,
     parentheticals: &[Parenthetical],
     found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let first = parentheticals.partition_point(|paren| paren.open < after);
     let mut cursor = after;
     let mut count = 0;
@@ -254,7 +224,7 @@ fn party_name(text: &str, segment: Range<usize>) -> Option<Range<usize>> {
     let mut offset = 0;
     for word in rest.at(..end).split(' ') {
         let first = word.chars().next();
-        let name_word = NAME_CONNECTORS.contains(&word) || LOWERCASE_FORMS.contains(&word);
+        let name_word = has_word(NAME_CONNECTORS, word) || has_word(LOWERCASE_FORMS, word);
         if first.is_some_and(char::is_lowercase) && !name_word {
             end = offset;
             break;
@@ -264,14 +234,12 @@ fn party_name(text: &str, segment: Range<usize>) -> Option<Range<usize>> {
     let mut name = rest.at(..end.min(rest.len())).trim_end();
     loop {
         let trimmed = name.trim_end_matches([',', ';', ':', ' ']);
-        let without = NAME_CONNECTORS
-            .iter()
-            .find_map(|word| {
-                trimmed
-                    .strip_suffix(word)
-                    .filter(|head| head.ends_with(' '))
-            })
-            .unwrap_or(trimmed);
+        let last = trimmed.rfind(' ').map_or(0, |space| space + 1);
+        let without = if last > 0 && has_word(NAME_CONNECTORS, trimmed.at(last..)) {
+            trimmed.at(..last)
+        } else {
+            trimmed
+        };
         if without.len() == name.len() {
             break;
         }

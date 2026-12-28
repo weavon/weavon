@@ -33,10 +33,8 @@ impl AttrRange {
 
 #[inline]
 pub(super) fn to_byte_span(start: usize, end: usize) -> (u32, u32) {
-    (
-        u32::try_from(start).unwrap_or(u32::MAX),
-        u32::try_from(end).unwrap_or(u32::MAX),
-    )
+    let clamp = |offset: usize| offset.min(u32::MAX as usize) as u32;
+    (clamp(start), clamp(end))
 }
 
 /// High bit of [`TextSpan::start`]: `0` = slice of source input, `1` = slice of `CompactTokens::arena`.
@@ -129,6 +127,25 @@ pub(super) fn encode_span(
     if len == 0 {
         return TextSpan::EMPTY;
     }
+    if start + len > MAX_COMPACT_OFFSET {
+        return encode_long_span(start, len, is_arena, wide_spans);
+    }
+    if is_arena {
+        TextSpan::arena(start, len)
+    } else {
+        TextSpan::source(start, len)
+    }
+}
+
+/// Encodes a span that ends after [`MAX_COMPACT_OFFSET`].
+#[cold]
+#[inline(never)]
+fn encode_long_span(
+    start: usize,
+    len: usize,
+    is_arena: bool,
+    wide_spans: &mut Vec<(usize, usize)>,
+) -> TextSpan {
     if start <= MAX_COMPACT_OFFSET && len <= MAX_COMPACT_LEN {
         if is_arena {
             TextSpan::arena(start, len)

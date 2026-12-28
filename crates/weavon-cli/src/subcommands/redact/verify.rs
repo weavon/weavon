@@ -1,8 +1,9 @@
 //! The check that a redacted output keeps no sensitive text.
 
 use super::markup::{
-    collect_xml_dom_text_and_attrs, decode_html_and_xml_entities, extract_markup_text_and_attrs,
-    extract_xml_comments, unescape_markdown_punctuation, unwrap_cdata_markers, walk_xml_elements,
+    collect_xml_dom_text_and_attrs, collect_xmp_dom_text_and_attrs, decode_html_and_xml_entities,
+    decode_markup, extract_markup_text_and_attrs, extract_xml_comments,
+    unescape_markdown_punctuation, walk_xml_elements,
 };
 use super::*;
 use weavon::ast::slicing::SliceExt as _;
@@ -25,13 +26,13 @@ impl VerificationReport {
     pub fn format_human(&self) -> String {
         let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
-        let _ = writeln!(
-            out,
-            "Verification: {status} (format: {}, {} leak(s), {} check(s))",
+        out.push_str(&say!(
+            "Verification: {} (format: {}, {} leak(s), {} check(s))\n",
+            display: status,
             self.format,
             self.leaks.len(),
             self.checks.len()
-        );
+        ));
         for leak in &self.leaks {
             let _ = writeln!(
                 out,
@@ -53,7 +54,7 @@ pub fn verify_redacted_output(
     options: &RedactOptions,
     redacted_tokens: &[String],
     removed_metadata: &[String],
-) -> Result<VerificationReport> {
+) -> weavon::Result<VerificationReport> {
     let mut verifier = RedactionVerifier::new(options, redacted_tokens, removed_metadata)?;
     let mut leaks = Vec::new();
     let mut checks = Vec::new();
@@ -148,19 +149,22 @@ fn verify_pdf(
                 leaks,
                 &loc,
                 "PDF_METADATA",
-                weavon::ast::join_text!(
-                    "PDF /Info /",
-                    key,
-                    " must be empty when metadata scrubbing is enabled."
+                say!(
+                    "PDF /Info /{} must be empty when metadata scrubbing is enabled.",
+                    key
                 ),
             );
         }
     }
     if let Some(xmp) = &surface.xmp_metadata {
-        scan_xmp_metadata("pdf:xmp", xmp, true, verifier, leaks);
+        scan_xmp_metadata("pdf:xmp", xmp, verifier, leaks);
     }
     for (loc, xmp) in &surface.extra_xmp {
-        scan_xmp_metadata(loc, xmp, false, verifier, leaks);
+        scan_xmp_metadata(loc, xmp, verifier, leaks);
+    }
+    push_check(checks, "pdf", ".hidden_text");
+    for text in &surface.hidden_texts {
+        verifier.scan_text("pdf:hidden", text, leaks);
     }
     push_check(checks, "pdf", ".embedded_images");
     for (loc, img_bytes) in &surface.embedded_jpegs {
@@ -177,7 +181,7 @@ fn image_leaks(location: &str, bytes: &[u8], leaks: &mut Vec<RedactionLeak>) {
 }
 
 fn push_unchecked_image(location: &str, leaks: &mut Vec<RedactionLeak>) {
-    let detail = "redact cannot check this image. Convert the image to PNG or JPEG.";
+    let detail = cold!("redact cannot check this image. Convert the image to PNG or JPEG.");
     push_leak(leaks, location, "AUDIT_INCOMPLETE", detail.to_owned());
 }
 
@@ -204,19 +208,23 @@ fn push_leak(leaks: &mut Vec<RedactionLeak>, location: &str, category: &str, det
 fn scan_xmp_metadata(
     loc: &str,
     xmp: &str,
-    check_creator_scrubbed: bool,
     verifier: &mut RedactionVerifier,
     leaks: &mut Vec<RedactionLeak>,
 ) {
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(xmp));
+    let start = leaks.len();
+    let decoded = decode_markup(xmp);
     verifier.scan_metadata_text(loc, &decoded, leaks);
     for comment in extract_xml_comments(xmp) {
-        verifier.scan_metadata_text(&weavon_data::concat2(loc, ":comment"), &comment, leaks);
+        verifier.scan_metadata_text(&weavon_data::concat2(loc, ":comment"), comment, leaks);
     }
     if let Ok(doc) = xml::parse(xmp, &XmlLimits::default(), XmlOptions::default()) {
-        let dom_text = collect_xml_dom_text_and_attrs(&doc.root);
-        verifier.scan_metadata_text(loc, &dom_text, leaks);
-        if check_creator_scrubbed && verifier.scrubs_metadata() {
+        let break_text = collect_xml_dom_text_and_attrs(&doc.root);
+        verifier.scan_metadata_text(loc, &break_text, leaks);
+        let inline_text = collect_xmp_dom_text_and_attrs(&doc.root);
+        if inline_text != break_text {
+            verifier.scan_metadata_text(loc, &inline_text, leaks);
+        }
+        if verifier.scrubs_metadata() {
             for name in ["creator", "title"] {
                 let mut present = false;
                 walk_xml_elements(&doc.root, |elem| {
@@ -231,11 +239,7 @@ fn scan_xmp_metadata(
                         leaks,
                         &weavon_data::concat3(loc, ":dc:", name),
                         "PDF_METADATA",
-                        weavon_data::concat3(
-                            "XMP <dc:",
-                            name,
-                            "> survived despite metadata scrubbing.",
-                        ),
+                        say!("XMP <dc:{}> survived despite metadata scrubbing.", name),
                     );
                 }
             }
@@ -245,9 +249,16 @@ fn scan_xmp_metadata(
             leaks,
             loc,
             "AUDIT_INCOMPLETE",
-            "XMP metadata XML could not be parsed cleanly during verification.".to_owned(),
+            cold!("XMP metadata XML could not be parsed cleanly during verification.").to_owned(),
         );
     }
+    let mut unique = Vec::with_capacity(leaks.len().saturating_sub(start));
+    for leak in leaks.drain(start..) {
+        if !unique.contains(&leak) {
+            unique.push(leak);
+        }
+    }
+    leaks.extend(unique);
 }
 
 fn verify_zip_container(
@@ -258,10 +269,13 @@ fn verify_zip_container(
     leaks: &mut Vec<RedactionLeak>,
 ) -> Result<()> {
     push_check(checks, format, ".zip_parts");
-    let failure = weavon_data::concat3("Cannot re-open written ", format, " archive");
+    let failure = say!("Cannot re-open written {} archive", format);
     let mut archive = open_package(bytes, &failure)?;
     let names = part_names(&archive);
-    let is_docx = format == FormatId::Docx || names.iter().any(|n| n == "word/document.xml");
+    let is_docx = format == FormatId::Docx
+        || names
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("word/document.xml"));
     if is_docx {
         push_check(checks, "docx", ".revisions_and_comments");
         push_check(checks, "docx", ".docprops_metadata");
@@ -275,6 +289,9 @@ fn verify_zip_container(
     };
 
     for name in names {
+        if name.ends_with('/') {
+            continue;
+        }
         let Some(data) = read_part(&mut archive, format, &name)? else {
             continue;
         };
@@ -290,29 +307,35 @@ fn verify_zip_container(
         }
         let is_xml_part = weavon::ast::is_name!(
             extension,
-            ".xml" | ".rels" | ".xhtml" | ".opf" | ".ncx" | ".svg"
+            ".xml" | ".rdf" | ".rels" | ".xhtml" | ".opf" | ".ncx" | ".svg"
         );
         let is_html_part = weavon::ast::is_name!(extension, ".html" | ".htm");
         let is_text_part = is_xml_part
             || is_html_part
             || weavon::ast::is_name!(extension, ".txt" | ".css" | ".json")
             || name == "mimetype";
+        let loc = weavon_data::concat3(format, ":", &name);
         if !is_text_part {
+            push_leak(
+                leaks,
+                &loc,
+                "AUDIT_INCOMPLETE",
+                cold!("Cannot check the contents of this archive entry.").to_owned(),
+            );
             continue;
         }
-        let loc = weavon_data::concat3(format, ":", &name);
         let Some(text) = decode_xml_bytes(&data) else {
             push_leak(
                 leaks,
                 &loc,
                 "AUDIT_INCOMPLETE",
-                "Archive text/XML entry could not be decoded as UTF-8 or UTF-16.".to_owned(),
+                cold!("Archive text/XML entry could not be decoded as UTF-8 or UTF-16.").to_owned(),
             );
             continue;
         };
-        let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+        let decoded = decode_markup(&text);
         data_image_leaks(&decoded, &loc, 0, Some(verifier), leaks);
-        let is_meta_part = name.starts_with("docProps/") || name == "meta.xml";
+        let is_meta_part = lower.starts_with("docprops/") || name == "meta.xml";
         let scan_surface = |verifier: &mut RedactionVerifier,
                             loc: &str,
                             content: &str,
@@ -325,7 +348,7 @@ fn verify_zip_container(
         };
 
         for comment in extract_xml_comments(&text) {
-            let decoded_comment = decode_html_and_xml_entities(&comment);
+            let decoded_comment = decode_html_and_xml_entities(comment);
             scan_surface(
                 verifier,
                 &weavon_data::concat2(&loc, ":comment"),
@@ -338,7 +361,7 @@ fn verify_zip_container(
             match xml::parse(&text, &xml_limits, xml_options) {
                 Ok(doc) => {
                     if is_docx {
-                        docx_part_leaks(&doc.root, &name, &loc, verifier.scrubs_metadata(), leaks);
+                        docx_part_leaks(&doc.root, &lower, &loc, verifier.scrubs_metadata(), leaks);
                     }
                     let plain = collect_xml_dom_text_and_attrs(&doc.root);
                     scan_surface(verifier, &loc, &plain, leaks);
@@ -348,10 +371,7 @@ fn verify_zip_container(
                         leaks,
                         &loc,
                         "AUDIT_INCOMPLETE",
-                        weavon::ast::join_text!(
-                            "XML part failed bounded parse during verification: ",
-                            err
-                        ),
+                        say!("XML part failed bounded parse during verification: {}", display: err),
                     );
                     let fallback = extract_markup_text_and_attrs(&text);
                     scan_surface(verifier, &loc, &fallback, leaks);
@@ -382,12 +402,12 @@ fn docx_part_leaks(
     let mut seen: HashSet<String> = HashSet::new();
     walk_xml_elements(root, |elem| {
         let (category, before, part) = if is_wml_element(elem, WML_FORBIDDEN_REVISIONS) {
-            ("DOCX_REVISION", "Revision element <", "DOCX XML")
+            ("DOCX_REVISION", cold!("Revision element <"), "DOCX XML")
         } else if is_wml_element(elem, WML_FORBIDDEN_COMMENTS) {
             ("DOCX_COMMENT", "Word comment element <", "DOCX XML")
         } else if scrubs_metadata
-            && (name == "docProps/core.xml" && is_core_metadata(elem)
-                || name == "docProps/app.xml" && is_app_metadata(elem))
+            && (name == "docprops/core.xml" && is_core_metadata(elem)
+                || name == "docprops/app.xml" && is_app_metadata(elem))
             && !elem.all_text().trim().is_empty()
         {
             ("DOCX_METADATA", "Non-empty <", name)
@@ -402,7 +422,7 @@ fn docx_part_leaks(
             "DOCX_METADATA" => &weavon_data::concat3(loc, ":", local),
             _ => loc,
         };
-        let start = weavon_data::concat3(before, local, "> survived in ");
+        let start = say!("{}{}> survived in ", before, local);
         push_leak(
             leaks,
             location,
@@ -437,7 +457,7 @@ fn text_leaks(
     let loc = weavon_data::concat2(name, ":output");
     verifier.scan_text(&loc, text, leaks);
 
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(text));
+    let decoded = decode_markup(text);
     if decoded != text {
         verifier.scan_text(&weavon_data::concat2(&loc, ":decoded"), &decoded, leaks);
     }
@@ -463,7 +483,7 @@ fn text_leaks(
         let markup_plain = extract_markup_text_and_attrs(text);
         verifier.scan_text(&weavon_data::concat2(&loc, ":markup"), &markup_plain, leaks);
         for comment in extract_xml_comments(text) {
-            let decoded_comment = decode_html_and_xml_entities(&comment);
+            let decoded_comment = decode_html_and_xml_entities(comment);
             verifier.scan_text(
                 &weavon_data::concat2(&loc, ":comment"),
                 &decoded_comment,
@@ -518,7 +538,7 @@ fn data_image_leaks(
                         text_leaks(&svg, "xml", &location, depth + 1, verifier, leaks);
                     }
                     None => {
-                        let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&svg));
+                        let decoded = decode_markup(&svg);
                         data_image_leaks(&decoded, &location, depth + 1, None, leaks);
                     }
                 }
@@ -566,7 +586,7 @@ pub(super) fn has_unchecked_data_image(svg: &[u8]) -> bool {
         return true;
     };
     let mut leaks = Vec::new();
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+    let decoded = decode_markup(&text);
     data_image_leaks(&decoded, "", 0, None, &mut leaks);
     !leaks.is_empty()
 }

@@ -1,3 +1,4 @@
+use crate::lists::CollectVec as _;
 use weavon::Host;
 use weavon::ast::slicing::SliceExt as _;
 
@@ -107,7 +108,7 @@ impl PathStyle {
             .split(|c: char| self.is_separator(c))
             .filter(|part| !part.is_empty())
             .map(str::to_owned)
-            .collect();
+            .collect_vec();
         (root, parts)
     }
 

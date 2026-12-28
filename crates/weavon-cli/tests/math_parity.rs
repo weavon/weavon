@@ -51,7 +51,7 @@ fn weavon(args: &[String], input: &[u8], compat: bool) -> (i64, Vec<u8>, String)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if compat {
-        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         command.env("WEAVON_COMPAT", "pandoc-3.14");
     } else {
         command.env("WEAVON_COMPAT", "native");

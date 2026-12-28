@@ -12,10 +12,15 @@ Usage:
   python3 tools/math_email.py record
 """
 import json, os, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "src", "math_email.jsonl")
 P = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(P)
 
 FORMULAS = ["x", "\\text{a@b}", "a\"b'c\u21a9<d&", "a < b > c", "\\frac{1}{2}", "\u21a9", "\\text{\u21a9}",
             "x^2 + y_i", "\\mathrm{d}x", "\\z", "a&b", "\\{ q \\}"]

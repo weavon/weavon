@@ -4,10 +4,13 @@ use weavon_ast::{Block, Inline};
 use weavon_core::{
     Context, Extension, Extensions, PureHost, Reader, ReaderOptions, Sources, TextReader,
 };
-use weavon_plugin_kit::doc::{push_words, trim_end};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::{push_words, trim_end, words};
+use weavon_plugin_kit::markdown;
+use weavon_plugin_kit::text::{find, lines, split};
+use weavon_plugin_kit::work::push;
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
-use crate::page::code;
+use crate::page::{code, extend_facts};
 
 const MAX_NESTING: usize = 12;
 
@@ -51,6 +54,7 @@ impl Markdown {
     }
 
     pub(crate) fn read(&mut self, text: &str) -> Result<Vec<Block>, Failure> {
+        markdown::check(text)?;
         if self.0.is_none() {
             self.0 = Parser::new();
         }
@@ -80,18 +84,63 @@ fn has_inline_syntax(text: &str) -> bool {
         at.and_then(|at| bytes.get(at))
             .is_some_and(u8::is_ascii_alphanumeric)
     };
+    let starts = |at, mark| bytes.get(at..).is_some_and(|rest| rest.starts_with(mark));
     bytes.iter().enumerate().any(|(at, byte)| match byte {
         b'*' | b'[' | b'<' | b'|' | b'\\' | b'~' | b'@' | b'&' => true,
         b'_' => !is_letter(at.checked_sub(1)) || !is_letter(at.checked_add(1)),
+        b':' => starts(at, b"://"),
+        b'w' => starts(at, b"www."),
         _ => false,
-    }) || text.contains("://")
-        || text.contains("www.")
+    })
+}
+
+/// Tells whether `paragraph` has only plain text and code spans.
+fn has_only_spans(paragraph: &str) -> bool {
+    /// The measured fuel to look for a span in one byte.
+    const UNITS_PER_BYTE: u64 = 75;
+    /// The measured fuel to look at the text before or after a mark.
+    const UNITS_PER_MARK: u64 = 600;
+    if !proceed(paragraph.len() as u64 * UNITS_PER_BYTE) {
+        return false;
+    }
+    let marks = paragraph.bytes().filter(|&byte| byte == b'`').count();
+    // A span needs its second mark.
+    if marks % 2 == 1 || !proceed(marks as u64 * UNITS_PER_MARK) {
+        return false;
+    }
+    let is_plain = |(at, part): (usize, &str)| {
+        let is_span = at % 2 == 1;
+        if !is_span {
+            return !has_inline_syntax(part);
+        }
+        let is_edge = |c: char| c.is_whitespace();
+        !part.is_empty() && !part.contains(['\n', '\t']) && part.trim_matches(is_edge) == part
+    };
+    paragraph.split('`').enumerate().all(is_plain)
+}
+
+/// Tells whether `text` is one short line of letters, digits, spaces, and commas, with a
+/// full stop at its end or without it. Most descriptions are such a line.
+fn is_short_line(text: &str) -> bool {
+    const SHORT_BYTES: usize = 256;
+    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b',');
+    text.len() <= SHORT_BYTES
+        && text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text.strip_suffix('.').unwrap_or(text).bytes().all(is_plain)
 }
 
 /// Most descriptions are only paragraphs and code spans. The `CommonMark` reader
 /// uses much more fuel for them, so it reads only the text that gives `None` here.
 pub(crate) fn simple_paragraphs(text: &str) -> Option<Vec<Block>> {
-    let is_simple = text.lines().all(|line| {
+    /// The measured fuel to look for syntax in one byte.
+    const UNITS_PER_BYTE: u64 = 60;
+    if is_short_line(text) {
+        return Some(vec![Block::Para(words(text))]);
+    }
+    if !proceed(text.len() as u64 * UNITS_PER_BYTE) {
+        return None;
+    }
+    let is_simple = lines(text).all(|line| {
         let content = line.trim_start();
         let indent = line.len() - content.len();
         indent <= 3
@@ -100,31 +149,19 @@ pub(crate) fn simple_paragraphs(text: &str) -> Option<Vec<Block>> {
             && !line.ends_with("  ")
             && (!content.is_empty() || line.is_empty())
     });
-    if !is_simple || text.contains("``") {
+    let mut paragraphs = split(text, "\n\n");
+    if !is_simple || find(text, "``").is_some() || !paragraphs.all(has_only_spans) {
         return None;
     }
     let mut blocks = Vec::new();
-    for paragraph in text.split("\n\n") {
+    for paragraph in split(text, "\n\n") {
         let mut inlines = Vec::new();
-        let mut parts = paragraph.split('`');
-        while let Some(plain) = parts.next() {
-            if has_inline_syntax(plain) {
-                return None;
-            }
-            push_words(&mut inlines, plain);
-            let Some(content) = parts.next() else {
+        for (at, part) in fueled(paragraph.split('`')).enumerate() {
+            if at % 2 == 0 {
+                push_words(&mut inlines, part);
+            } else if push(&mut inlines, code(part)).is_err() {
                 break;
-            };
-            let is_edge = |c: char| c.is_whitespace();
-            if content.is_empty()
-                || content.contains(['\n', '\t'])
-                || content.trim_matches(is_edge) != content
-            {
-                return None;
             }
-            inlines.push(code(content));
-            // A span needs its second mark.
-            parts.clone().next()?;
         }
         trim_end(&mut inlines);
         if !inlines.is_empty() {
@@ -134,7 +171,7 @@ pub(crate) fn simple_paragraphs(text: &str) -> Option<Vec<Block>> {
     Some(blocks)
 }
 
-pub(crate) fn append_sentences(blocks: &mut Vec<Block>, mut inlines: Vec<Inline>) {
+pub(crate) fn append_sentences(blocks: &mut Vec<Block>, inlines: Vec<Inline>) {
     if inlines.is_empty() {
         return;
     }
@@ -143,10 +180,9 @@ pub(crate) fn append_sentences(blocks: &mut Vec<Block>, mut inlines: Vec<Inline>
             if let Some(Inline::Str(word)) = last.last()
                 && !word.ends_with(['.', ',', ';', ':', '?', '!'])
             {
-                last.push(Inline::Str(".".into()));
+                let _ = push(last, Inline::Str(".".into()));
             }
-            last.push(Inline::Space);
-            last.append(&mut inlines);
+            extend_facts(last, inlines);
         }
         _ => blocks.push(Block::Para(inlines)),
     }

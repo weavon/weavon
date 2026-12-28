@@ -4,9 +4,14 @@ import hashlib
 import html
 import io
 import json
+import math
+import os
 import re
+import selectors
+import struct
 import subprocess
 import tempfile
+import time
 import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
@@ -16,7 +21,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import fixtures
-from core import Upload
+from core import MAX_OUTPUT, Upload
 
 
 class BackendUnavailable(Exception):
@@ -25,6 +30,16 @@ class BackendUnavailable(Exception):
 
 class ConversionFailed(Exception):
     pass
+
+
+class OutputTooLarge(Exception):
+    pass
+
+
+MAX_ZIP_ENTRIES = 10_000
+MAX_ZIP_CD_BYTES = 16 << 20
+MAX_STDERR = 64 << 10
+ZIP_READERS = frozenset({"docx", "odt", "pptx", "xlsx", "epub"})
 
 
 @dataclass(frozen=True)
@@ -64,16 +79,59 @@ MAGIC = (
 OOXML = (("word/", "docx"), ("ppt/", "pptx"), ("xl/", "xlsx"))
 
 
+def _zip_within_limits(data: bytes, max_entries: int = MAX_ZIP_ENTRIES) -> bool:
+    end = len(data)
+    search_start = max(0, end - 65557)
+    pos = data.rfind(b"PK\x05\x06", search_start)
+    while pos != -1:
+        if pos + 22 <= end:
+            comment_len = struct.unpack_from("<H", data, pos + 20)[0]
+            if pos + 22 + comment_len == end:
+                break
+        pos = data.rfind(b"PK\x05\x06", search_start, pos)
+    if pos == -1:
+        return False
+    _, _, _, total_entries, cd_size, cd_offset = struct.unpack_from("<HHHHII", data, pos + 4)
+    if total_entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+        if pos < 20 or data[pos - 20:pos - 16] != b"PK\x06\x07":
+            return False
+        z64_offset = struct.unpack_from("<Q", data, pos - 12)[0]
+        if z64_offset + 56 > end or data[z64_offset:z64_offset + 4] != b"PK\x06\x06":
+            return False
+        total_entries, cd_size, cd_offset = struct.unpack_from("<QQQ", data, z64_offset + 32)
+    if total_entries > max_entries or cd_size > MAX_ZIP_CD_BYTES or cd_offset + cd_size > end:
+        return False
+    cursor = cd_offset
+    cd_end = cd_offset + cd_size
+    seen = 0
+    while cursor < cd_end:
+        if cursor + 46 > cd_end or data[cursor:cursor + 4] != b"PK\x01\x02":
+            return False
+        seen += 1
+        if seen > max_entries:
+            return False
+        name_len, extra_len, comment_len = struct.unpack_from("<HHH", data, cursor + 28)
+        cursor += 46 + name_len + extra_len + comment_len
+    return cursor == cd_end
+
+
+def _check_archive(upload: Upload, source: Format) -> None:
+    if source.reader in ZIP_READERS and upload.data.startswith(b"PK\x03\x04") and not _zip_within_limits(upload.data):
+        raise ConversionFailed(f"the {source.reader} archive is invalid or has more than {MAX_ZIP_ENTRIES} entries")
+
+
 def _zip_type(data: bytes) -> str:
+    if not _zip_within_limits(data):
+        return "application/zip"
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-        names = archive.namelist()
-        if "mimetype" in names and archive.getinfo("mimetype").file_size < 256:
-            return archive.read("mimetype").decode("ascii", "replace").strip()
-        if "[Content_Types].xml" in names:
-            for prefix, reader in OOXML:
-                if any(name.startswith(prefix) for name in names):
-                    return next(f.mime for f in FORMATS if f.reader == reader)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = archive.namelist()
+            if "mimetype" in names and archive.getinfo("mimetype").file_size < 256:
+                return archive.read("mimetype").decode("ascii", "replace").strip()
+            if "[Content_Types].xml" in names:
+                for prefix, reader in OOXML:
+                    if any(name.startswith(prefix) for name in names):
+                        return next(f.mime for f in FORMATS if f.reader == reader)
     except (zipfile.BadZipFile, EOFError, RuntimeError, ValueError, zlib.error):
         pass
     return "application/zip"
@@ -198,36 +256,89 @@ def _table_rows(content: list) -> tuple[tuple[str, ...], ...]:
     return tuple(tuple(_text(cell[4]).strip() for cell in row[1]) for row in rows)
 
 
-def _blocks(nodes: list, pointer: str) -> Iterator[Block]:
+def _metadata(ast: Mapping[str, object]) -> dict[str, str]:
+    meta = ast.get("meta", {})
+    raw = {key: _meta_text(value) for key, value in meta.items()} if isinstance(meta, dict) else {}
+    return {key: value for key, value in raw.items() if value}
+
+
+def _block_from_node(node: object, where: str, box: Box | None = None, ast_pointer: bool = True) -> Iterator[Block]:
+    if not isinstance(node, dict):
+        return
+    kind, content = node.get("t"), node.get("c")
+    if kind == "Header":
+        yield Block(Kind.TITLE, _text(content[2]).strip(), where, level=content[0], box=box)
+    elif kind in ("Para", "Plain", "LineBlock", "CodeBlock", "DefinitionList"):
+        if text := _text(content).strip():
+            yield Block(Kind.NARRATIVE, text, where, box=box)
+    elif kind in ("BulletList", "OrderedList"):
+        items = content if kind == "BulletList" else content[1]
+        base = (f"{where}/c" if kind == "BulletList" else f"{where}/c/1") if ast_pointer else where
+        for number, item in enumerate(items):
+            if text := " ".join(_text(block).strip() for block in item).strip():
+                yield Block(Kind.LIST_ITEM, text, f"{base}/{number}", box=box)
+    elif kind == "Table":
+        rows = _table_rows(content)
+        yield Block(Kind.TABLE, "\n".join(" ".join(row) for row in rows), where, rows=rows, box=box)
+    elif kind == "BlockQuote":
+        yield from _blocks(content, f"{where}/c" if ast_pointer else where, box, ast_pointer)
+    elif kind == "Div":
+        yield from _blocks(content[1], f"{where}/c/1" if ast_pointer else where, box, ast_pointer)
+    elif kind == "Figure":
+        yield from _blocks(content[2], f"{where}/c/2" if ast_pointer else where, box, ast_pointer)
+
+
+def _blocks(nodes: list, pointer: str, box: Box | None = None, ast_pointer: bool = True) -> Iterator[Block]:
     for index, node in enumerate(nodes):
-        where = f"{pointer}/{index}"
-        kind, content = node.get("t"), node.get("c")
-        if kind == "Header":
-            yield Block(Kind.TITLE, _text(content[2]).strip(), where, level=content[0])
-        elif kind in ("Para", "Plain", "LineBlock", "CodeBlock", "DefinitionList"):
-            if text := _text(content).strip():
-                yield Block(Kind.NARRATIVE, text, where)
-        elif kind in ("BulletList", "OrderedList"):
-            items, base = (content, f"{where}/c") if kind == "BulletList" else (content[1], f"{where}/c/1")
-            for number, item in enumerate(items):
-                if text := " ".join(_text(block).strip() for block in item).strip():
-                    yield Block(Kind.LIST_ITEM, text, f"{base}/{number}")
-        elif kind == "Table":
-            rows = _table_rows(content)
-            yield Block(Kind.TABLE, "\n".join(" ".join(row) for row in rows), where, rows=rows)
-        elif kind == "BlockQuote":
-            yield from _blocks(content, f"{where}/c")
-        elif kind == "Div":
-            yield from _blocks(content[1], f"{where}/c/1")
-        elif kind == "Figure":
-            yield from _blocks(content[2], f"{where}/c/2")
+        where = f"{pointer}/{index}" if ast_pointer or len(nodes) > 1 else pointer
+        yield from _block_from_node(node, where, box, ast_pointer)
+
+
+def _stream_box(record: Mapping[str, object]) -> Box | None:
+    bbox = record.get("bbox")
+    if not isinstance(bbox, dict):
+        return None
+    try:
+        page = int(record.get("original_page") or record.get("page") or 0)
+        page_w = float(record["page_w"])
+        page_h = float(record["page_h"])
+        left = float(bbox["l"])
+        top = float(bbox["t"])
+        right = float(bbox["r"])
+        bottom = float(bbox["b"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if page < 1 or page_w <= 0 or page_h <= 0:
+        return None
+    origin = str(record.get("coord_origin", "top-left")).strip().lower()
+    if origin == "bottom-left":
+        top, bottom = page_h - top, page_h - bottom
+    return Box(page, min(left, right), min(top, bottom), max(left, right), max(top, bottom), page_w, page_h)
+
+
+def stream_document(raw: str, mime: str, digest: str, metadata: Mapping[str, str] | None = None) -> Document:
+    blocks: list[Block] = []
+    for line in raw.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            record = json.loads(text)
+        except ValueError:
+            raise ConversionFailed("weavon wrote a JSON line that does not parse") from None
+        if not isinstance(record, dict) or record.get("record") != "block" or record.get("furniture"):
+            continue
+        node = record.get("block")
+        if not isinstance(node, dict):
+            continue
+        locator = str(record.get("locator") or "").removeprefix("./") or f"/blocks/{len(blocks)}"
+        blocks.extend(_block_from_node(node, locator, _stream_box(record), ast_pointer=False))
+    return Document(mime, digest, dict(metadata or {}), tuple(blocks))
 
 
 def ast_document(ast: Mapping[str, object], mime: str, digest: str) -> Document:
-    meta = ast.get("meta", {})
-    metadata = {key: _meta_text(value) for key, value in meta.items()} if isinstance(meta, dict) else {}
     blocks = ast.get("blocks", [])
-    return Document(mime, digest, {key: value for key, value in metadata.items() if value},
+    return Document(mime, digest, _metadata(ast),
                     tuple(_blocks(blocks if isinstance(blocks, list) else [], "/blocks")))
 
 
@@ -244,22 +355,76 @@ class Backend(Protocol):
 
 
 class CliBackend:
-    def __init__(self, program: str, timeout: float = 120.0) -> None:
+    def __init__(self, program: str, timeout: float = 120.0, max_output: int = MAX_OUTPUT) -> None:
         self.program = program
         self.timeout = timeout
+        self.max_output = max_output
 
-    def _run(self, args: list[str], cwd: Path | None = None) -> bytes:
+    def _run(self, args: list[str], cwd: Path | None = None, env: Mapping[str, str] | None = None,
+             output_path: Path | None = None) -> bytes:
         try:
-            done = subprocess.run([self.program, *args], cwd=cwd, stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=self.timeout, check=False)
-        except subprocess.TimeoutExpired:
-            raise BackendUnavailable(f"weavon did not finish within {self.timeout:g} seconds") from None
+            proc = subprocess.Popen(
+                [self.program, *args], cwd=cwd, env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
         except OSError as error:
             raise BackendUnavailable(f"cannot run {self.program}: {error.strerror}") from None
-        if done.returncode != 0:
-            lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
-            raise ConversionFailed(f"weavon could not convert the input: {lines[0] if lines else done.returncode}")
-        return done.stdout
+        assert proc.stdout is not None and proc.stderr is not None
+        stdout = bytearray()
+        stderr = bytearray()
+        deadline = time.monotonic() + self.timeout
+        selector = selectors.DefaultSelector()
+        try:
+            selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
+            selector.register(proc.stderr, selectors.EVENT_READ, "stderr")
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    proc.kill()
+                    proc.wait()
+                    raise BackendUnavailable(f"weavon did not finish within {self.timeout:g} seconds")
+                wait = min(remaining, 0.2) if output_path is not None else remaining
+                for key, _ in selector.select(timeout=wait):
+                    chunk = os.read(key.fd, 1 << 16)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    if key.data == "stdout":
+                        if len(stdout) + len(chunk) > self.max_output:
+                            proc.kill()
+                            proc.wait()
+                            raise OutputTooLarge(f"weavon output exceeded {self.max_output} bytes")
+                        stdout += chunk
+                    elif len(stderr) < MAX_STDERR:
+                        stderr += chunk[:MAX_STDERR - len(stderr)]
+                if output_path is not None:
+                    try:
+                        if output_path.stat().st_size > self.max_output:
+                            proc.kill()
+                            proc.wait()
+                            raise OutputTooLarge(f"weavon output file exceeded {self.max_output} bytes")
+                    except FileNotFoundError:
+                        pass
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                returncode = proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise BackendUnavailable(f"weavon did not finish within {self.timeout:g} seconds") from None
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            raise
+        finally:
+            selector.close()
+            proc.stdout.close()
+            proc.stderr.close()
+        if returncode != 0:
+            lines = bytes(stderr).decode("utf-8", "replace").strip().splitlines()
+            raise ConversionFailed(f"weavon could not convert the input: {lines[0] if lines else returncode}")
+        return bytes(stdout)
 
     def version(self) -> str:
         return self._run(["--version"]).decode("utf-8", "replace").splitlines()[0]
@@ -272,30 +437,49 @@ class CliBackend:
         return [f"./{upload.name}" for upload in sources]
 
     def convert(self, sources: Sequence[Upload], source: Format, to: Target) -> bytes:
+        for upload in sources:
+            _check_archive(upload, source)
         with tempfile.TemporaryDirectory(prefix="weavon-compat-") as tmp:
             work = Path(tmp)
             names = self._inputs(work, sources)
             output = work / f"output.{SUFFIX[to]}"
-            self._run(["--sandbox", "-f", source.reader, "-t", to, *names, "-o", str(output)], work / "in")
+            self._run(["--sandbox", "-f", source.reader, "-t", to, *names, "-o", str(output)],
+                      work / "in", output_path=output)
+            if output.stat().st_size > self.max_output:
+                raise OutputTooLarge(f"weavon output file exceeded {self.max_output} bytes")
             return output.read_bytes()
 
     def read(self, upload: Upload, source: Format) -> Document:
+        _check_archive(upload, source)
         with tempfile.TemporaryDirectory(prefix="weavon-compat-") as tmp:
             work = Path(tmp)
             names = self._inputs(work, [upload])
             raw = self._run(["--sandbox", "-f", source.reader, "-t", "json", *names], work / "in")
-        try:
-            ast = json.loads(raw)
-        except ValueError:
-            raise ConversionFailed("weavon wrote JSON that does not parse") from None
+            try:
+                ast = json.loads(raw)
+            except ValueError:
+                raise ConversionFailed("weavon wrote JSON that does not parse") from None
+            if source is PDF:
+                timeout = str(max(1, math.ceil(self.timeout)))
+                stream_raw = self._run(
+                    ["extract", "--stream", "-f", source.reader, "--timeout", timeout, "--", *names],
+                    work / "in",
+                    env={**os.environ, "WEAVON_OFFLINE": "1"},
+                )
+                return stream_document(stream_raw.decode("utf-8", "replace"), source.mime,
+                                       revision(upload.data), _metadata(ast))
         return ast_document(ast, source.mime, revision(upload.data))
 
 
 def _mock_lines(upload: Upload, source: Format) -> str:
     if source.reader in ("docx", "odt"):
+        _check_archive(upload, source)
         try:
-            archive = zipfile.ZipFile(io.BytesIO(upload.data))
-            xml = archive.read("word/document.xml" if source.reader == "docx" else "content.xml").decode()
+            with zipfile.ZipFile(io.BytesIO(upload.data)) as archive:
+                member = "word/document.xml" if source.reader == "docx" else "content.xml"
+                if archive.getinfo(member).file_size > MAX_OUTPUT:
+                    raise OutputTooLarge(f"the {source.reader} XML part exceeded {MAX_OUTPUT} bytes")
+                xml = archive.read(member).decode()
         except (zipfile.BadZipFile, KeyError, UnicodeDecodeError):
             raise ConversionFailed(f"the input is not a valid {source.reader} package") from None
         paragraphs = re.findall(r"<(w:p|text:[ph])\b([^>]*)>(.*?)</\1>", xml)

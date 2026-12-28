@@ -1,5 +1,5 @@
 //! The `latex` reader: LaTeX text to the document tree, with the results of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! The module `tokens` splits the input into TeX tokens. The module `parse`
 //! expands the macros of the input (`latex_macros`) and builds the tree with
@@ -13,6 +13,8 @@ mod parse;
 mod raw;
 #[cfg(test)]
 mod span_tests;
+#[cfg(test)]
+mod step_tests;
 #[cfg(test)]
 mod stress;
 
@@ -30,8 +32,9 @@ use weavon_core::{
 use crate::parse::{Cold, Stop, new_parser};
 
 pub use crate::raw::{
-    CommandClass, Macros, RawKind, RawTex, command_class, graphicspath_folders, raw_tex_block,
-    raw_tex_inline,
+    CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders,
+    graphicspath_folders_by_use, graphicspath_folders_within, raw_tex_block, raw_tex_block_until,
+    raw_tex_inline, raw_tex_inline_until,
 };
 
 /// Returns the reader when the format name is `latex`.
@@ -42,7 +45,10 @@ pub fn reader(format: &str) -> Option<Reader> {
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let input = sources.as_cow();
     let native = options.native_features || context.compat_mode().is_native();
-    let mut parser = new_parser(&input, options.extensions, context).map_err(parse_error)?;
+    let mut parser = match new_parser(&input, options.extensions, context) {
+        Ok(parser) => parser,
+        Err(stop) => return Err(parse_error(stop, context)),
+    };
     parser.native_features = native;
     if let [source] = sources.0.as_slice() {
         parser.source_name.clone_from(&source.name);
@@ -51,11 +57,14 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         if matches!(stop, Stop::Loop(_)) && parser.budget_spent.get() {
             report_macro_limit(parser.context);
         }
-        parse_error(stop)
+        parse_error(stop, parser.context)
     })?;
     let spans = parser.spans.take();
     let meta = std::mem::take(&mut parser.meta);
     drop(parser);
+    // A loop can stop at the deadline after the last round. The blocks then
+    // have no meaning.
+    context.check_deadline()?;
     context.store_spans(spans, &blocks);
     Ok(Pandoc { meta, blocks })
 }
@@ -79,7 +88,7 @@ pub fn parse_field_inlines(
     let extensions = Extensions::from_list(&[Extension::Smart, Extension::RawTex]);
     new_parser(text, extensions, &mut context)
         .and_then(|mut parser| Cold(&mut parser).field_inlines(options))
-        .map_err(parse_error)
+        .map_err(|stop| parse_error(stop, &context))
 }
 
 /// Adds the diagnostic of a document whose macro expansions used their
@@ -104,7 +113,10 @@ fn report_macro_limit(context: &mut Context) {
     );
 }
 
-fn parse_error(stop: Stop) -> Error {
+fn parse_error(stop: Stop, context: &Context) -> Error {
+    if let Err(late) = context.check_deadline() {
+        return late;
+    }
     match stop {
         Stop::NestedDocument => Error::Parse(text_from("unexpected nested document")),
         Stop::TableLimit => Error::Parse(text_from("the table has too many cells")),
@@ -113,6 +125,7 @@ fn parse_error(stop: Stop) -> Error {
         Stop::Loop(name) => Error::MacroLoop(name),
         Stop::Unexpected(message) => Error::Parse(message),
         Stop::Stuck(message) => Error::ShouldNeverHappen(message),
+        Stop::Late => Error::Timeout,
     }
 }
 
@@ -219,7 +232,7 @@ mod tests {
         assert!(parse_field_inlines("é", options, &limits).is_err());
     }
 
-    fn options(format: &str) -> ReaderOptions {
+    pub(crate) fn options(format: &str) -> ReaderOptions {
         let mut options = ReaderOptions::default();
         options.extensions = FormatSpec::parse(format).extensions().expect("format");
         options
@@ -273,6 +286,97 @@ mod tests {
     }
 
     #[test]
+    fn text_macros_preserve_fractions_and_quotation_marks() {
+        let input = r#"Mit 3 {\textonehalf} Fakult\"aten.
+
+Er las \glq Robinson\grq{} und {\quotedblbase}Faust{\textquotedblleft}.
+
+Mir{\textquotesingle}s ist {\textquotedbl}recht{\textquotedbl}.
+"#;
+        for read in [convert, convert_native] {
+            let doc = read(input, "latex").unwrap();
+            let paragraphs: Vec<_> = doc
+                .blocks
+                .chunks(1)
+                .map(weavon_core::shared::stringify_blocks)
+                .collect();
+            assert_eq!(
+                paragraphs,
+                [
+                    "Mit 3 ½ Fakultäten.",
+                    "Er las ‚Robinson‘ und „Faust“.",
+                    r#"Mir's ist "recht"."#,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn text_macros_distinguish_low_quotes_and_aliases() {
+        for (input, expected) in [
+            (
+                r"Test {\quotesinglbase}quoted{\textquoteleft} and \quotesinglbase{}x.",
+                "Test ,quoted‘ and ,x.",
+            ),
+            (
+                r"\glqq A\grqq{} \glq B\grq{} \lq C\rq{} \dq D\dq",
+                r#"„A“ ‚B‘ ‘C’ "D""#,
+            ),
+            (r"\flqq A\frqq{} \flq B\frq{}", "«A» ‹B›"),
+            (
+                r"\guillemetleft A\guillemetright{} \guilsinglleft B\guilsinglright{}",
+                "«A» ‹B›",
+            ),
+            (
+                r"\textonequarter{} \textonehalf{} \textthreequarters{}",
+                "¼ ½ ¾",
+            ),
+            (
+                r"x\textonesuperior{} y\texttwosuperior{} z\textthreesuperior{} 5\textpertenthousand",
+                "x y² z³ 5‱",
+            ),
+        ] {
+            for read in [convert, convert_native] {
+                let doc = read(input, "latex").unwrap();
+                assert_eq!(
+                    weavon_core::shared::stringify_blocks(&doc.blocks),
+                    expected,
+                    "{input}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unit_macros_only_override_letters_inside_measurements() {
+        let input = r"\L{}\l{} \si{\L} \unit{\l} \SI{5}{\kg} \qty{50}{\Hz} \SIrange{1}{2}{\MPa} \qtyrange{3}{4}{\us} \SIlist{5;6}{\mL} \qtylist{7;8}{\dB}";
+        let doc = convert(input, "latex").unwrap();
+        let expected = "Łł L l 5 kg 50 Hz 1 MPa–2 MPa 3 μs–4 μs 5 mL, & 6 mL 7 dB, & 8 dB";
+        assert_eq!(weavon_core::shared::stringify_blocks(&doc.blocks), expected);
+    }
+
+    #[test]
+    fn a_unit_slash_needs_a_preceding_factor() {
+        let doc = convert(r"X\si[per-mode=symbol]{\per\s\per\m}Y", "latex").unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![Inline::Str("X\u{a0}s/mY".into())])]
+        );
+    }
+
+    #[test]
+    fn consecutive_per_commands_apply_to_the_last_power() {
+        let doc = convert(r"\si{\kg\per\s\per\m\squared}", "latex").unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::Str("kg\u{a0}s\u{a0}m".into()),
+                Inline::Superscript(vec![Inline::Str("−−2".into())]),
+            ])]
+        );
+    }
+
+    #[test]
     fn a_measurement_range_keeps_both_units_and_their_powers() {
         let doc = convert(
             r"\SI{2}[\$]{\euro} \SIrange{1}{3}{\milli\metre\tothe{4}}",
@@ -316,19 +420,19 @@ mod tests {
     #[test]
     fn an_expanded_conditional_reports_an_error_at_the_macro_call() {
         let input = concat!(
-            "\\def\\branch{\\fi\\global\\advance\\count by1}\n",
+            "\\def\\branch{\\fi\\def| b}\n",
             "\\def\\test{\\ifdim\\wd0>0pt\\let\\choice\\branch\\fi}\n",
             "\\test\n",
         );
         let error = convert(input, "latex").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Error at (line 3, column 1):\nunexpected \\advance\n\\test\n^"
+            "Error at (line 3, column 1):\nunexpected |\n\\test\n^"
         );
     }
 
     #[test]
-    fn a_block_in_a_control_group_keeps_the_environment_definition_in_scope() {
+    fn a_block_in_a_control_group_scopes_its_environment_definition() {
         let input = concat!(
             "\\begin{document}\n",
             "\\begingroup\n",
@@ -337,9 +441,8 @@ mod tests {
             "\\endgroup\n",
             "\\end{document}\n",
         );
-        let error = convert(input, "latex").unwrap_err();
-        assert_eq!(error.exit_code(), 64);
-        assert!(error.to_string().contains("expecting \\end{document}"));
+        let doc = convert(input, "latex").expect("control group scopes renewenvironment");
+        assert!(doc.blocks.is_empty());
     }
 
     /// Runs `test` on a thread with a 2 MB stack, as a library user has.
@@ -520,7 +623,7 @@ mod tests {
         }
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> stops with a parse error when a command that needs an
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> stops with a parse error when a command that needs an
     /// argument group, or a definition that needs a name, has another token.
     #[test]
     fn a_missing_argument_group_is_the_parse_error_of_pandoc() {
@@ -532,14 +635,7 @@ mod tests {
             ("\\cite[p][q]| b", "\\cite[p][q]| b", 12, "|"),
             ("\\emph{\\section|}", "\\emph{\\section|}", 15, "|"),
             ("\\footnote{\\label|}", "\\footnote{\\label|}", 17, "|"),
-            (
-                "\\newcommand{\\x y}{z}\\x",
-                "\\newcommand{\\x y}{z}\\x",
-                16,
-                "y",
-            ),
             ("\\newcommand~{y}", "\\newcommand~{y}", 12, "~"),
-            ("\\def-{x}", "\\def-{x}", 5, "-"),
             ("a \\input@path b", "a \\input@path b", 9, "@"),
         ] {
             let caret = " ".repeat(column - 1);
@@ -551,6 +647,13 @@ mod tests {
                 other => panic!("{input}: {other:?}"),
             }
         }
+        assert_eq!(
+            convert("\\newcommand{\\x y}{z}\\x", "latex")
+                .unwrap_err()
+                .to_string(),
+            "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\x y}{z}\\x\n                 ^"
+        );
+        assert!(convert("\\def-{x}", "latex").unwrap().blocks.is_empty());
     }
 
     #[test]
@@ -619,7 +722,7 @@ mod tests {
             ("\\newcommand{\\x}[1]{y}\\x".to_owned(), vec![]),
             (
                 "\\newcommand{\\x}[1]{y}\\x\n\nb".to_owned(),
-                para(vec![str("y")]),
+                para(vec![str("yb")]),
             ),
             (
                 "\\newcommand{\\x}[10]{y}\\x {a} {b} c".to_owned(),
@@ -635,7 +738,7 @@ mod tests {
     }
 
     /// A declaration in a table cell ends at the end of the cell, as in
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Before, it read the rest of the document into the cell.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Before, it read the rest of the document into the cell.
     #[test]
     fn a_declaration_ends_at_the_end_of_a_cell() {
         let tree = convert(
@@ -716,12 +819,12 @@ mod tests {
                 "Error at (line 3, column 1):\nunexpected ()\n\n^",
             ),
             (
-                "a \\label\n{a}\n",
-                "Error at (line 1, column 9):\nunexpected \n\na \\label\n        ^",
+                "a \\label\n\n{a}\n",
+                "Error at (line 3, column 1):\nunexpected ()\n{a}\n^",
             ),
             (
-                "a \\url%c\n{a}\n",
-                "Error at (line 1, column 7):\nunexpected %c\na \\url%c\n      ^",
+                "a \\url%c\n%d\n{a}\n",
+                "Error at (line 2, column 3):\nunexpected \n\n%d\n  ^",
             ),
         ] {
             let error = convert(input, "latex").expect_err(input);
@@ -757,15 +860,16 @@ mod tests {
             "\\includegraphics[width=1cm]%c\n  {a.png}\n",
             "\\includegraphics[width=1cm] %c\n{a.png}\n",
             "\\includegraphics[width=1cm]\n{a.png}\n",
+            "\\includegraphics[width=1cm]\n%c\n{a.png}\n",
         ] {
             let tree = convert(input, "latex").expect(input);
             assert_eq!(tree.blocks, image("a.png"), "{input:?}");
         }
-        let error = convert("\\includegraphics[width=1cm]\n%c\n{a.png}\n", "latex")
-            .expect_err("second line end");
+        let error =
+            convert("\\includegraphics[width=1cm]\n\n{a.png}\n", "latex").expect_err("blank line");
         assert_eq!(
             error,
-            Error::Parse("Error at (line 2, column 3):\nunexpected \n\n%c\n  ^".into())
+            Error::Parse("Error at (line 3, column 1):\nunexpected ()\n{a.png}\n^".into())
         );
         let tree = convert("\\section%c\n[s]{t}\n", "latex").expect("section");
         assert!(
@@ -990,14 +1094,19 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_splits_a_paragraph() {
+    fn inline_rule_stays_in_paragraph_and_block_rule_is_horizontal_rule() {
         let input = r"\begin{center}A\rule[1pt]{1em}{2pt}B\end{center}";
-        for format in ["latex", "latex+raw_tex"] {
-            let tree = convert(input, format).expect("document");
-            assert!(matches!(tree.blocks.as_slice(), [Block::Div(b)]
-                if matches!(b.1.as_slice(), [first, Block::HorizontalRule, last]
-                    if *first == para("A")[0] && *last == para("B")[0])));
-        }
+        let plain = convert(input, "latex").expect("document");
+        assert!(matches!(plain.blocks.as_slice(), [Block::Div(b)]
+            if b.1.as_slice() == para("AB").as_slice()));
+        let raw = convert(input, "latex+raw_tex").expect("document");
+        assert!(matches!(raw.blocks.as_slice(), [Block::Div(b)]
+            if matches!(b.1.as_slice(), [Block::Para(inlines)]
+                if matches!(inlines.as_slice(),
+                    [Inline::Str(a), Inline::RawInline(_), Inline::Str(c)]
+                    if a.as_str() == "A" && c.as_str() == "B"))));
+        let block = convert(r"\rule[1pt]{1em}{2pt}", "latex").expect("document");
+        assert_eq!(block.blocks, vec![Block::HorizontalRule]);
         for malformed in [r"A\rule{x}", r"A\rule{x}{unfinished"] {
             assert!(convert(malformed, "latex").is_err());
         }
@@ -1110,7 +1219,7 @@ mod tests {
             let (result, codes) = read_with(input, Some(0), CompatMode::Native);
             assert!(matches!(result, Err(Error::MacroLoop(_))), "{result:?}");
             assert_eq!(codes, ["E_LATEX_MACRO_LIMIT"]);
-            let (result, codes) = read_with(input, Some(0), CompatMode::Pandoc3_14);
+            let (result, codes) = read_with(input, Some(0), CompatMode::Pandoc);
             assert!(matches!(result, Err(Error::MacroLoop(_))), "{result:?}");
             assert!(codes.is_empty());
         }
@@ -1118,6 +1227,61 @@ mod tests {
         let (result, codes) = read_with("\\def\\z{\\z}\\z", None, CompatMode::Native);
         assert!(matches!(result, Err(Error::MacroLoop(_))), "{result:?}");
         assert!(codes.is_empty());
+    }
+
+    #[test]
+    fn the_reader_stops_at_the_deadline_and_at_a_cancel() {
+        let mut doubling = String::from("\\def\\aa{xx}");
+        for level in 1..16 {
+            let (inner, outer) = (letter_name(level - 1), letter_name(level));
+            doubling.push_str(&format!("\\def\\{outer}{{\\{inner}\\{inner}}}"));
+        }
+        doubling.push_str(&format!("\\{}", letter_name(15)));
+        let list = "\\item a\n".repeat(5_000);
+        let table = "a & b \\\\\n".repeat(5_000);
+        for input in [
+            doubling,
+            "word\n\n".repeat(10_000),
+            "$x$ ".repeat(10_000),
+            "{\\bf x} ".repeat(10_000),
+            "\\section{x} ".repeat(10_000),
+            format!("\\begin{{itemize}}\n{list}\\end{{itemize}}"),
+            format!("\\begin{{tabular}}{{ll}}\n{table}\\end{{tabular}}"),
+        ] {
+            let start = input.get(..20).unwrap_or(&input);
+            let options = options("latex");
+            let steps = |stop: &dyn Fn(&mut Context)| {
+                let mut context = Context::pure();
+                let mut parser = new_parser(&input, options.extensions, &mut context)
+                    .expect("the tokenizer runs before the stop");
+                stop(parser.context);
+                let _ = Cold(&mut parser).document();
+                Cold(&mut parser).steps()
+            };
+            let all = steps(&|_| ());
+
+            let set_late = |context: &mut Context| {
+                context.set_deadline(Some(std::time::Instant::now()));
+            };
+            let mut late = Context::pure();
+            set_late(&mut late);
+            let result = read(&Sources::from_text(&*input), &options, &mut late);
+            assert!(matches!(result, Err(Error::Timeout)), "{start}");
+            let done = steps(&set_late);
+            assert!(done < all / 4, "{start}: {done} of {all} steps");
+
+            let cancel = |context: &mut Context| {
+                let token = weavon_core::CancelToken::new();
+                token.cancel();
+                context.set_cancel_token(Some(token));
+            };
+            let mut cancelled = Context::pure();
+            cancel(&mut cancelled);
+            let result = read(&Sources::from_text(&*input), &options, &mut cancelled);
+            assert!(matches!(result, Err(Error::Cancelled)), "{start}");
+            let done = steps(&cancel);
+            assert!(done < all / 4, "{start}: {done} of {all} steps");
+        }
     }
 
     fn letter_name(level: usize) -> String {
@@ -1129,167 +1293,6 @@ mod tests {
     fn without_latex_macros_a_definition_is_not_expanded() {
         let tree = convert("\\newcommand{\\x}{y}\\x", "latex-latex_macros").expect("tree");
         assert!(!format!("{:?}", tree.blocks).contains("\"y\""));
-    }
-
-    /// The parser steps for each construct repeated: four times the input
-    /// takes at most five times the steps.
-    #[test]
-    fn repeated_constructs_take_linear_steps() {
-        for unit in LINEAR_UNITS {
-            let steps = |n: usize| {
-                let mut context = Context::pure();
-                let input = wrap_unit(unit, n);
-                let mut parser =
-                    new_parser(&input, options("latex+raw_tex").extensions, &mut context)
-                        .expect("parser");
-                let _ = Cold(&mut parser).document();
-                Cold(&mut parser).steps()
-            };
-            let (small, large) = (steps(1_000).max(1), steps(4_000));
-            assert!(large <= small * 5, "{unit:?}: {small} steps, then {large}");
-        }
-    }
-
-    const LINEAR_UNITS: &[&str] = &[
-        "\\emph{x} ",
-        "{a}",
-        "\\item x\n",
-        "a & b \\\\\n",
-        "\\verb|x| ",
-        "\\verb|x ",
-        "$x$ ",
-        "\\begin{quote}x\\end{quote}\n",
-        "\\begin{zz",
-        "\\section{x}\n",
-        "\\label{x} ",
-        "`` x ",
-        "\\cite[p]{k} ",
-        "\\newcommand{\\x}{y}\\x ",
-        "\\foo{a}[b] ",
-        "\\begin{verbatim}",
-        "x\n\n",
-        "{\\begin{quote}x\\end{quote}} y ",
-        "{a\n\n",
-        "{x ",
-        "\\emph{{x}} ",
-        "\\cites{a}[p]{b} ",
-        "\\cites[",
-        "\\cites{a}[",
-        "\\mbox{x y} ",
-        "\\iffalse ",
-        "\\iftrue a\\fi ",
-        "\\iffalse a\\else b\\fi ",
-        "\\newif\\iffoo \\footrue\\iffoo y\\fi ",
-        "\\enquote{x} ",
-        "\\char65 ",
-        "\\begin{itemize}\\item x}\\end{itemize}\n",
-        "\\begin{tabular}{l}a & b\\end{tabular}\n",
-        "\\begin{tabular}{l}a \\end{x} b\\\\\\end{tabular}\n",
-        "\\begin{zz} & x \\\\\n",
-        "\\documentclass{a}",
-        "MISSING ARGUMENTS",
-        "LETTER ARGUMENTS",
-        "VERB DELIMITERS",
-        "IF WITHOUT FI",
-        "SCOPED FLAGS",
-        "\\texttt{a--b} ",
-        "\\footnote [x] [y]{z} ",
-        "\\begin{enumerate}\\setcounter{enumi}{3}\\item x\\end{enumerate}\n",
-        "\\begin{itemize}\n\\end{itemize}\n",
-        "{{x}} ",
-        "{\\def\\x{a}}\\x ",
-        "\\'{\\emph{e}} ",
-        "a\\newline b ",
-        "\\section{x",
-        "\\foo[unclosed ",
-        "\\mintinline{c}|unclosed ",
-        "\\MakeUppercase{\\MakeLowercase{Two words}} ",
-        "\\begin{alltt}a b\\end{alltt}",
-        "MISSING DELIMITER",
-    ];
-
-    fn wrap_unit(unit: &str, n: usize) -> String {
-        match unit {
-            "\\item x\n" => format!("\\begin{{itemize}}{}\\end{{itemize}}", unit.repeat(n)),
-            "a & b \\\\\n" | "\\begin{zz} & x \\\\\n" => {
-                format!("\\begin{{tabular}}{{ll}}{}\\end{{tabular}}", unit.repeat(n))
-            }
-            "MISSING ARGUMENTS" => format!("\\newcommand{{\\x}}[100000]{{a}}{}", "\\x ".repeat(n)),
-            "MISSING DELIMITER" => format!("\\def\\x#1:::::!{{#1}}{}", "\\x :::::".repeat(n)),
-            "LETTER ARGUMENTS" => format!("\\newcommand{{\\x}}[{n}]{{#1}}\\x {}", "a".repeat(n)),
-            "VERB DELIMITERS" => (0..n)
-                .filter_map(|i| char::from_u32(0xe000 + u32::try_from(i).unwrap_or(0)))
-                .map(|delimiter| format!("\\verb{delimiter}x "))
-                .collect(),
-            "IF WITHOUT FI" => format!("\\def\\a{{{}}}\\a", "\\iftrue ".repeat(n)),
-            "SCOPED FLAGS" => format!("\\newif\\iffoo{}", "{\\footrue}".repeat(n)),
-            _ => unit.repeat(n),
-        }
-    }
-
-    /// Nested whole groups in an argument: four times the depth takes at
-    /// most five times the steps (the group ends are found once).
-    #[test]
-    fn nested_whole_groups_take_linear_steps() {
-        std::thread::Builder::new()
-            .stack_size(512 * 1024 * 1024)
-            .spawn(|| {
-                let steps = |n: usize| {
-                    let mut context = Context::pure();
-                    context.limits.max_nesting_depth = 100_000;
-                    let input = format!("\\emph{{{}x{}}}", "{".repeat(n), "}".repeat(n));
-                    let mut parser = new_parser(&input, options("latex").extensions, &mut context)
-                        .expect("parser");
-                    let _ = Cold(&mut parser).document();
-                    Cold(&mut parser).steps()
-                };
-                let (small, large) = (steps(500).max(1), steps(2_000));
-                assert!(large <= small * 5, "{small} steps, then {large}");
-            })
-            .expect("thread")
-            .join()
-            .expect("no stack overflow");
-    }
-
-    /// A paragraph of links whose macro opens a group that an inner macro
-    /// closes: each link gives its text, and four times the links takes at
-    /// most five times the steps.
-    #[test]
-    fn links_with_macro_closed_groups_take_linear_steps() {
-        const MACROS: &str = "\\providecommand\\href[0]{\\begingroup \\hrefa}\\providecommand\\hrefa[1]{\\hrefb}\\providecommand\\hrefb[1]{\\endgroup#1}\n";
-        for native in [false, true] {
-            let steps = |n: usize| {
-                let links: Vec<String> = (0..n)
-                    .map(|i| format!("a \\href{{u{i}}}{{t{i}}} b"))
-                    .collect();
-                let input = format!("{MACROS}{}\n", links.join(" "));
-                let mut context = Context::pure();
-                let mut parser =
-                    new_parser(&input, options("latex").extensions, &mut context).expect("parser");
-                parser.native_features = native;
-                let blocks = Cold(&mut parser).document().expect("document");
-                let mut text = Vec::new();
-                for i in 0..n {
-                    if i > 0 {
-                        text.push(Inline::Space);
-                    }
-                    text.extend([
-                        Inline::Str("a".into()),
-                        Inline::Space,
-                        Inline::Str(format!("t{i}").into()),
-                        Inline::Space,
-                        Inline::Str("b".into()),
-                    ]);
-                }
-                assert_eq!(blocks, vec![Block::Para(text)], "native={native} n={n}");
-                Cold(&mut parser).steps()
-            };
-            let (small, large) = (steps(1_000).max(1), steps(4_000));
-            assert!(
-                large <= small * 5,
-                "native={native}: {small} steps, then {large}"
-            );
-        }
     }
 
     /// Rule 15: each cache and index gives the result of its plain scan,
@@ -1326,6 +1329,26 @@ mod tests {
             "\\eg ",
             "\\begingroup ",
             "\\endgroup ",
+            "[",
+            "]",
+            "\\par",
+            "\\\\",
+            "\\linebreak",
+            "\\cite[{f] g}",
+            "\\def\\o{\\linebreak[h {\\par[i] \\linebreak}[}",
+            "\\o ",
+            "$",
+            "$$",
+            "\\else ",
+            "\\iftrue t[",
+            "\\newif\\ifq ",
+            "\\ifq ",
+            "{\\qtrue ",
+            "\\global\\qtrue ",
+            "\\foo[a \\ifq ]\\fi ",
+            "\\ifpdf ",
+            "\\newcommand{\\m}[1]{$#1}",
+            "\\m",
         ];
         let mut state = 12_345u64;
         let mut next = |bound: usize| {
@@ -1334,7 +1357,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             usize::try_from(state >> 33).unwrap_or(0) % bound
         };
-        for _ in 0..3_000 {
+        for _ in 0..6_000 {
             let length = 1 + next(12);
             let input: String = (0..length).map(|_| PARTS[next(PARTS.len())]).collect();
             let with_caches = format!("{:?}", convert(&input, "latex"));
@@ -1403,6 +1426,21 @@ mod tests {
     }
 
     #[test]
+    fn cites_reads_an_option_of_each_length() {
+        for length in [3, 300] {
+            let input = format!("\\cites{{a}}[{}]{{b}}", "x~".repeat(length));
+            let doc = convert(&input, "latex").expect("convert");
+            let [Block::Para(inlines)] = &doc.blocks[..] else {
+                panic!("{:?}", doc.blocks);
+            };
+            let [Inline::Cite(cite)] = &inlines[..] else {
+                panic!("{inlines:?}");
+            };
+            assert_eq!(cite.0.len(), 2);
+        }
+    }
+
+    #[test]
     fn make_lowercase_handles_mixed_script_greek_final_sigma() {
         let doc = convert(r"\MakeLowercase{AΣ}", "latex").expect("convert");
         assert_eq!(
@@ -1453,7 +1491,7 @@ mod tests {
             Inline::Space,
             Inline::Str("please.".into()),
         ])];
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             for format in ["latex", "latex+raw_tex"] {
                 let mut context = Context::pure().with_compat(mode);
                 let doc = read(&Sources::from_text(input), &options(format), &mut context)
@@ -1554,7 +1592,7 @@ mod tests {
 
     #[test]
     fn compat_mode_preserves_pandoc_314_parity_for_bidi_and_extended_languages() {
-        // \foreignlanguage{chinese}{中文} emits plain text in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode.
+        // \foreignlanguage{chinese}{中文} emits plain text in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode.
         let fl = convert(r"\foreignlanguage{chinese}{中文}", "latex").expect("parse");
         assert_eq!(
             fl.blocks,
@@ -1571,8 +1609,8 @@ mod tests {
             )])]
         );
 
-        // Under +raw_tex in compat mode, \RL, \LR, \textarabic, and RTL/LTR
-        // stay unknown/raw just as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> produces.
+        // Under +raw_tex in compat mode, \RL, \LR, and RTL/LTR stay unknown/raw
+        // just as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> produces.
         let raw_rl = convert(r"a \RL{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
             raw_rl.blocks,
@@ -1594,15 +1632,16 @@ mod tests {
             )]
         );
 
-        let raw_arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
+        // Pandoc reads \textarabic as a language command, with the tag `ar`.
+        let arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
-            raw_arabic.blocks,
+            arabic.blocks,
             vec![Block::Para(vec![
                 Inline::Str("a".into()),
                 Inline::Space,
-                Inline::raw_inline(
-                    weavon_ast::Format::new("latex"),
-                    r"\textarabic{مرحبا}".into(),
+                Inline::span(
+                    Attr::new("", vec![], vec![("lang".into(), "ar".into())]),
+                    vec![Inline::Str("مرحبا".into())],
                 ),
                 Inline::Space,
                 Inline::Str("b".into()),
@@ -1618,10 +1657,11 @@ mod tests {
             )]
         );
 
-        // Markdown raw_tex command_class keeps RL/LR/textarabic as Unknown for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // Markdown raw_tex command_class keeps RL/LR as Unknown for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         assert_eq!(command_class("RL"), CommandClass::Unknown);
         assert_eq!(command_class("LR"), CommandClass::Unknown);
-        assert_eq!(command_class("textarabic"), CommandClass::Unknown);
+        assert_eq!(command_class("textbritish"), CommandClass::Unknown);
+        assert_eq!(command_class("textarabic"), CommandClass::Inline);
     }
 
     #[test]
@@ -1907,10 +1947,8 @@ mod tests {
             vec![Block::Plain(vec![Inline::Str("Title".into())])]
         );
         assert_eq!(table.head.rows.len(), 1);
-        assert_eq!(table.bodies[0].body.len(), 2);
+        assert_eq!(table.bodies[0].body.len(), 1);
 
-        // Rows between `\endfirsthead` and `\endhead` are preserved in the body,
-        // matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
         let distinct = convert(
             "\\begin{longtable}{l} First\\\\\\endfirsthead Repeated\\\\\\endhead Body\\\\\\end{longtable}\n",
             "latex",
@@ -1924,14 +1962,76 @@ mod tests {
             table.head.rows[0].cells[0].content,
             vec![Block::Plain(vec![Inline::Str("First".into())])]
         );
-        assert_eq!(table.bodies[0].body.len(), 2);
+        assert_eq!(table.bodies[0].body.len(), 1);
         assert_eq!(
             table.bodies[0].body[0].cells[0].content,
-            vec![Block::Plain(vec![Inline::Str("Repeated".into())])]
-        );
-        assert_eq!(
-            table.bodies[0].body[1].cells[0].content,
             vec![Block::Plain(vec![Inline::Str("Body".into())])]
+        );
+    }
+
+    #[test]
+    fn pandoc_315_reader_constructs() {
+        let doc = convert(
+            "\\institute{I \\and J}\\begin{document}\\path{/a/b_c%d} \\font\\foo=cmr10 scaled 1200 a \\resizebox{\\textwidth}{!}{b} \\scalebox{2}{c} \\rotatebox{90}{d} \\adjustbox{x}{e}\\end{document}\n",
+            "latex",
+        )
+        .expect("path, font, institute, and box wrappers");
+        assert!(doc.meta.0.contains_key("institute"));
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::code(Attr::default(), "/a/b_c%d".into()),
+                Inline::Space,
+                Inline::Str("a".into()),
+                Inline::Space,
+                Inline::Str("b".into()),
+                Inline::Space,
+                Inline::Str("c".into()),
+                Inline::Space,
+                Inline::Str("d".into()),
+                Inline::Space,
+                Inline::Str("e".into()),
+            ])]
+        );
+
+        let tbl = convert(
+            "\\begin{xltabular}{\\textwidth}{lX} H & I \\\\ \\endfirsthead h & i \\\\ \\endhead f & g \\\\ \\endfoot l & m \\\\ \\endlastfoot a & b \\\\ \\end{xltabular}\n",
+            "latex",
+        )
+        .expect("xltabular head and foot");
+        let [Block::Table(table)] = tbl.blocks.as_slice() else {
+            panic!("expected table: {:?}", tbl.blocks);
+        };
+        assert_eq!(table.head.rows.len(), 1);
+        assert_eq!(table.bodies[0].body.len(), 1);
+        assert_eq!(table.foot.rows.len(), 1);
+
+        let cite = convert("\\cite<see>[p.~3]{a#b;c~d/e:f}\n", "latex")
+            .expect("apacite prefix and extended cite key");
+        let [Block::Para(inlines)] = cite.blocks.as_slice() else {
+            panic!("expected para: {:?}", cite.blocks);
+        };
+        let [Inline::Cite(b)] = inlines.as_slice() else {
+            panic!("expected cite: {inlines:?}");
+        };
+        assert_eq!(b.0[0].id.as_str(), "a#b;c~d/e:f");
+        assert_eq!(b.0[0].prefix, vec![Inline::Str("see".into())]);
+        assert_eq!(b.0[0].suffix, vec![Inline::Str("p.\u{a0}3".into())]);
+
+        let skipped = convert(
+            "\\newcolumntype{L}[1]{>{\\raggedright}p{#1}}\\newtcolorbox{mb}[1]{title=#1}\\titleformat*{\\section}{\\itshape}\\titleformat{\\section}[block]{\\bf}{\\thesection}{1em}{}[\\hrule] a\\vskip\\baselineskip b\\hskip - 2 true pt c\\kern+-3pt d\n",
+            "latex",
+        )
+        .expect("body defs, titleformat, signs, true, and length registers");
+        assert_eq!(
+            skipped.blocks,
+            vec![Block::Para(vec![
+                Inline::Str("ab".into()),
+                Inline::Space,
+                Inline::Str("c".into()),
+                Inline::Space,
+                Inline::Str("d".into()),
+            ])]
         );
     }
 }

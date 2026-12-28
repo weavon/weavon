@@ -6,33 +6,8 @@ use crate::reader::{i16_at, slice, tail, u16_at};
 /// The size of a `MathValueRecord`: a value and the offset of a device table.
 const VALUE_RECORD: usize = 4;
 
-struct ConstantReader<'a> {
-    data: &'a [u8],
-    pos: usize,
-}
-
-impl ConstantReader<'_> {
-    fn percent(&mut self) -> Option<i16> {
-        let v = i16_at(self.data, self.pos)?;
-        self.pos += 2;
-        Some(v)
-    }
-
-    fn height(&mut self) -> Option<u16> {
-        let v = u16_at(self.data, self.pos)?;
-        self.pos += 2;
-        Some(v)
-    }
-
-    fn value(&mut self) -> Option<i16> {
-        let record = slice(self.data, self.pos, VALUE_RECORD)?;
-        self.pos += VALUE_RECORD;
-        i16_at(record, 0)
-    }
-}
-
 macro_rules! math_constants {
-    ($($(#[$doc:meta])* $field:ident: $ty:ty = $read:ident,)*) => {
+    ($($(#[$doc:meta])* $field:ident: $ty:ty,)*) => {
         /// The layout constants of a math font (`MathConstants`).
         ///
         /// A field with `percent` in its name is a whole percentage. All other
@@ -44,128 +19,145 @@ macro_rules! math_constants {
 
         impl MathConstants {
             fn parse(data: &[u8]) -> Option<Self> {
-                let mut reader = ConstantReader { data, pos: 0 };
-                Some(Self { $($field: reader.$read()?,)* })
+                let [$($field),*] = constant_values(data)?;
+                Some(Self { $($field: $field as $ty,)* })
             }
         }
     };
 }
 
+/// Reads the values of the table in their order. The first four values and
+/// the last value are numbers, and each other value is a value record.
+fn constant_values<const N: usize>(data: &[u8]) -> Option<[i16; N]> {
+    let mut values = [0; N];
+    let mut pos = 0;
+    for (index, value) in values.iter_mut().enumerate() {
+        let size = if (4..N - 1).contains(&index) {
+            VALUE_RECORD
+        } else {
+            2
+        };
+        *value = i16_at(slice(data, pos, size)?, 0)?;
+        pos += size;
+    }
+    Some(values)
+}
+
 math_constants! {
     /// The size of a superscript or subscript, in percent of the base size.
-    script_percent_scale_down: i16 = percent,
+    script_percent_scale_down: i16,
     /// The size of a script on a script, in percent of the base size.
-    script_script_percent_scale_down: i16 = percent,
+    script_script_percent_scale_down: i16,
     /// The height from which a delimited expression is a formula of its own.
-    delimited_sub_formula_min_height: u16 = height,
+    delimited_sub_formula_min_height: u16,
     /// The minimum height of a large operator in display style.
-    display_operator_min_height: u16 = height,
+    display_operator_min_height: u16,
     /// The white space between two formulas.
-    math_leading: i16 = value,
+    math_leading: i16,
     /// The height of the math axis above the baseline.
-    axis_height: i16 = value,
+    axis_height: i16,
     /// The height up to which a base does not raise its accent.
-    accent_base_height: i16 = value,
+    accent_base_height: i16,
     /// The height from which a base needs a flat accent.
-    flattened_accent_base_height: i16 = value,
+    flattened_accent_base_height: i16,
     /// The normal distance that a subscript moves down.
-    subscript_shift_down: i16 = value,
+    subscript_shift_down: i16,
     /// The maximum height of the top of a subscript.
-    subscript_top_max: i16 = value,
+    subscript_top_max: i16,
     /// The minimum distance of a subscript baseline below the base.
-    subscript_baseline_drop_min: i16 = value,
+    subscript_baseline_drop_min: i16,
     /// The normal distance that a superscript moves up.
-    superscript_shift_up: i16 = value,
+    superscript_shift_up: i16,
     /// The distance that a superscript moves up in cramped style.
-    superscript_shift_up_cramped: i16 = value,
+    superscript_shift_up_cramped: i16,
     /// The minimum height of the bottom of a superscript.
-    superscript_bottom_min: i16 = value,
+    superscript_bottom_min: i16,
     /// The maximum distance of a superscript baseline below the base top.
-    superscript_baseline_drop_max: i16 = value,
+    superscript_baseline_drop_max: i16,
     /// The minimum gap between a superscript and a subscript.
-    sub_superscript_gap_min: i16 = value,
+    sub_superscript_gap_min: i16,
     /// The maximum height of the bottom of a superscript above a subscript.
-    superscript_bottom_max_with_subscript: i16 = value,
+    superscript_bottom_max_with_subscript: i16,
     /// The white space after a script.
-    space_after_script: i16 = value,
+    space_after_script: i16,
     /// The minimum gap between an operator and its upper limit.
-    upper_limit_gap_min: i16 = value,
+    upper_limit_gap_min: i16,
     /// The minimum height of an upper limit baseline above the operator.
-    upper_limit_baseline_rise_min: i16 = value,
+    upper_limit_baseline_rise_min: i16,
     /// The minimum gap between an operator and its lower limit.
-    lower_limit_gap_min: i16 = value,
+    lower_limit_gap_min: i16,
     /// The minimum distance of a lower limit baseline below the operator.
-    lower_limit_baseline_drop_min: i16 = value,
+    lower_limit_baseline_drop_min: i16,
     /// The distance that the top of a stack moves up.
-    stack_top_shift_up: i16 = value,
+    stack_top_shift_up: i16,
     /// The distance that the top of a stack moves up in display style.
-    stack_top_display_style_shift_up: i16 = value,
+    stack_top_display_style_shift_up: i16,
     /// The distance that the bottom of a stack moves down.
-    stack_bottom_shift_down: i16 = value,
+    stack_bottom_shift_down: i16,
     /// The distance that the bottom of a stack moves down in display style.
-    stack_bottom_display_style_shift_down: i16 = value,
+    stack_bottom_display_style_shift_down: i16,
     /// The minimum gap between the two parts of a stack.
-    stack_gap_min: i16 = value,
+    stack_gap_min: i16,
     /// The minimum gap between the two parts of a stack in display style.
-    stack_display_style_gap_min: i16 = value,
+    stack_display_style_gap_min: i16,
     /// The distance that the part above a stretched glyph moves up.
-    stretch_stack_top_shift_up: i16 = value,
+    stretch_stack_top_shift_up: i16,
     /// The distance that the part below a stretched glyph moves down.
-    stretch_stack_bottom_shift_down: i16 = value,
+    stretch_stack_bottom_shift_down: i16,
     /// The minimum gap between a stretched glyph and the part above it.
-    stretch_stack_gap_above_min: i16 = value,
+    stretch_stack_gap_above_min: i16,
     /// The minimum gap between a stretched glyph and the part below it.
-    stretch_stack_gap_below_min: i16 = value,
+    stretch_stack_gap_below_min: i16,
     /// The distance that a numerator moves up.
-    fraction_numerator_shift_up: i16 = value,
+    fraction_numerator_shift_up: i16,
     /// The distance that a numerator moves up in display style.
-    fraction_numerator_display_style_shift_up: i16 = value,
+    fraction_numerator_display_style_shift_up: i16,
     /// The distance that a denominator moves down.
-    fraction_denominator_shift_down: i16 = value,
+    fraction_denominator_shift_down: i16,
     /// The distance that a denominator moves down in display style.
-    fraction_denominator_display_style_shift_down: i16 = value,
+    fraction_denominator_display_style_shift_down: i16,
     /// The minimum gap between a numerator and the fraction bar.
-    fraction_numerator_gap_min: i16 = value,
+    fraction_numerator_gap_min: i16,
     /// The minimum gap above the fraction bar in display style.
-    fraction_num_display_style_gap_min: i16 = value,
+    fraction_num_display_style_gap_min: i16,
     /// The thickness of the fraction bar.
-    fraction_rule_thickness: i16 = value,
+    fraction_rule_thickness: i16,
     /// The minimum gap between the fraction bar and a denominator.
-    fraction_denominator_gap_min: i16 = value,
+    fraction_denominator_gap_min: i16,
     /// The minimum gap below the fraction bar in display style.
-    fraction_denom_display_style_gap_min: i16 = value,
+    fraction_denom_display_style_gap_min: i16,
     /// The horizontal gap in a skewed fraction.
-    skewed_fraction_horizontal_gap: i16 = value,
+    skewed_fraction_horizontal_gap: i16,
     /// The vertical gap in a skewed fraction.
-    skewed_fraction_vertical_gap: i16 = value,
+    skewed_fraction_vertical_gap: i16,
     /// The gap between a base and the bar over it.
-    overbar_vertical_gap: i16 = value,
+    overbar_vertical_gap: i16,
     /// The thickness of a bar over a base.
-    overbar_rule_thickness: i16 = value,
+    overbar_rule_thickness: i16,
     /// The white space above a bar over a base.
-    overbar_extra_ascender: i16 = value,
+    overbar_extra_ascender: i16,
     /// The gap between a base and the bar below it.
-    underbar_vertical_gap: i16 = value,
+    underbar_vertical_gap: i16,
     /// The thickness of a bar below a base.
-    underbar_rule_thickness: i16 = value,
+    underbar_rule_thickness: i16,
     /// The white space below a bar below a base.
-    underbar_extra_descender: i16 = value,
+    underbar_extra_descender: i16,
     /// The gap between a radicand and the bar of the radical.
-    radical_vertical_gap: i16 = value,
+    radical_vertical_gap: i16,
     /// The gap between a radicand and the bar in display style.
-    radical_display_style_vertical_gap: i16 = value,
+    radical_display_style_vertical_gap: i16,
     /// The thickness of the bar of a radical.
-    radical_rule_thickness: i16 = value,
+    radical_rule_thickness: i16,
     /// The white space above a radical.
-    radical_extra_ascender: i16 = value,
+    radical_extra_ascender: i16,
     /// The horizontal space before the degree of a radical.
-    radical_kern_before_degree: i16 = value,
+    radical_kern_before_degree: i16,
     /// The horizontal space after the degree of a radical. The value is
     /// negative in most fonts.
-    radical_kern_after_degree: i16 = value,
+    radical_kern_after_degree: i16,
     /// The height of the bottom of the degree, in percent of the height of
     /// the radical sign.
-    radical_degree_bottom_raise_percent: i16 = percent,
+    radical_degree_bottom_raise_percent: i16,
 }
 
 /// A corner of a glyph, for [`MathTable::kern`].

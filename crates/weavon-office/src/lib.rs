@@ -3,8 +3,13 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use]
+mod texts;
+
+mod chart_table;
 pub mod charts;
 pub mod edit;
+mod gather;
 mod package;
 mod pptx;
 mod xlsx;

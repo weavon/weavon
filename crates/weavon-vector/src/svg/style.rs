@@ -1,17 +1,18 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::scene::{ClipPath, Color, FillRule, LineCap, LineJoin, TextAnchor};
 use crate::svg_path::Cursor;
 
+use super::css::{Prop, Props};
+
 /// Inherited SVG presentation state during traversal.
 #[derive(Clone)]
-pub(super) struct StyleState {
+pub(super) struct StyleState<'a> {
     pub(super) color: Color,
-    pub(super) fill: Option<PaintSpec>,
+    pub(super) fill: Option<PaintSpec<'a>>,
     pub(super) fill_opacity: f64,
     pub(super) fill_rule: FillRule,
-    pub(super) stroke: Option<PaintSpec>,
+    pub(super) stroke: Option<PaintSpec<'a>>,
     pub(super) stroke_width: f64,
     pub(super) stroke_opacity: f64,
     pub(super) stroke_linecap: LineCap,
@@ -20,7 +21,7 @@ pub(super) struct StyleState {
     pub(super) stroke_dasharray: Vec<f64>,
     pub(super) stroke_dashoffset: f64,
     pub(super) opacity: f64,
-    pub(super) font_family: String,
+    pub(super) font_family: &'a str,
     pub(super) font_size: f64,
     pub(super) bold: bool,
     pub(super) italic: bool,
@@ -40,17 +41,17 @@ pub(super) enum BaselineAlign {
     TextAfterEdge,
 }
 
-#[derive(Clone)]
-pub(super) enum PaintSpec {
+#[derive(Clone, Copy)]
+pub(super) enum PaintSpec<'a> {
     Color(Color),
     CurrentColor,
-    Url(String, Option<Color>),
+    Url(&'a str, Option<Color>),
 }
 
 /// The font size that the SVG initial value gives to `em` and `ex` units.
 pub(super) const ROOT_FONT_SIZE: f64 = 16.0;
 
-impl Default for StyleState {
+impl Default for StyleState<'_> {
     fn default() -> Self {
         Self {
             color: Color::BLACK,
@@ -66,7 +67,7 @@ impl Default for StyleState {
             stroke_dasharray: Vec::new(),
             stroke_dashoffset: 0.0,
             opacity: 1.0,
-            font_family: "sans-serif".to_owned(),
+            font_family: "sans-serif",
             font_size: ROOT_FONT_SIZE,
             bold: false,
             italic: false,
@@ -80,124 +81,122 @@ impl Default for StyleState {
     }
 }
 
-pub(super) fn apply_properties(parent: &StyleState, props: &HashMap<String, String>) -> StyleState {
+pub(super) fn apply_properties<'a>(parent: &StyleState<'a>, props: &Props<'a>) -> StyleState<'a> {
     let mut s = parent.clone();
-    let value = |name: &str| props.get(name).map(String::as_str);
-    let keyword = |name: &str| value(name).map(str::to_ascii_lowercase).unwrap_or_default();
-    let fraction = |name: &str| Some(parse_fraction(value(name)?)?.clamp(0.0, 1.0));
+    let word = &mut String::new();
+    let value = |prop| props.get(prop);
+    let fraction = |prop| Some(parse_fraction(value(prop)?)?.clamp(0.0, 1.0));
 
-    if let Some(c) = value("color").and_then(Color::parse) {
+    if let Some(c) = value(Prop::Color).and_then(Color::parse) {
         s.color = c;
     }
-    if let Some(v) = value("font-family")
+    if let Some(v) = value(Prop::FontFamily)
         && !v.is_empty()
     {
-        s.font_family = v.to_owned();
+        s.font_family = v;
     }
-    if let Some(v) = value("font-size")
+    if let Some(v) = value(Prop::FontSize)
         && let Some(sz) = parse_length(v, parent.font_size, parent.font_size)
         && sz > 0.0
     {
         s.font_size = sz;
     }
-    if value("font-weight").is_some() {
-        let weight = keyword("font-weight");
-        s.bold = match weight.as_str() {
+    if value(Prop::FontWeight).is_some() {
+        s.bold = match props.keyword(Prop::FontWeight, word) {
             "bold" | "bolder" => true,
-            _ => weight.parse::<u32>().is_ok_and(|w| w >= 600),
+            weight => weight.parse::<u32>().is_ok_and(|w| w >= 600),
         };
     }
-    if value("font-style").is_some() {
-        s.italic = matches!(keyword("font-style").as_str(), "italic" | "oblique");
+    if value(Prop::FontStyle).is_some() {
+        s.italic = matches!(props.keyword(Prop::FontStyle, word), "italic" | "oblique");
     }
-    weavon_ast::match_name! { keyword("text-anchor").as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::TextAnchor, word),
         "start" => s.text_anchor = TextAnchor::Start,
         "middle" => s.text_anchor = TextAnchor::Middle,
         "end" => s.text_anchor = TextAnchor::End,
         _ => {}
     }
-    weavon_ast::match_name! { keyword("dominant-baseline").as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::DominantBaseline, word),
         "central" | "middle" | "mathematical" => s.dominant_baseline = BaselineAlign::Central,
         "hanging" | "text-before-edge" => s.dominant_baseline = BaselineAlign::Hanging,
         "text-after-edge" | "ideographic" => s.dominant_baseline = BaselineAlign::TextAfterEdge,
         "auto" | "alphabetic" | "baseline" => s.dominant_baseline = BaselineAlign::Auto,
         _ => {}
     }
-    let shift = keyword("baseline-shift");
-    weavon_ast::match_name! { shift.as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::BaselineShift, word),
         "baseline" => s.baseline_shift = 0.0,
         "sub" => s.baseline_shift += s.font_size * 0.28,
         "super" => s.baseline_shift += -s.font_size * 0.4,
-        _ => {
-            if let Some(len) = parse_length(&shift, s.font_size, s.font_size) {
+        shift => {
+            if let Some(len) = parse_length(shift, s.font_size, s.font_size) {
                 s.baseline_shift += -len;
             }
         }
     }
-    match keyword("xml:space").as_str() {
+    match props.keyword(Prop::XmlSpace, word) {
         "preserve" => s.preserve_space = true,
         "default" => s.preserve_space = false,
         _ => {}
     }
-    weavon_ast::match_name! { keyword("white-space").as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::WhiteSpace, word),
         "pre" | "pre-wrap" | "break-spaces" => s.preserve_space = true,
         "normal" | "nowrap" => s.preserve_space = false,
         _ => {}
     }
-    weavon_ast::match_name! { keyword("visibility").as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::Visibility, word),
         "hidden" | "collapse" => s.visible = false,
         "visible" => s.visible = true,
         _ => {}
     }
-    if let Some(v) = value("fill") {
+    if let Some(v) = value(Prop::Fill) {
         s.fill = parse_paint_spec(v);
     }
-    if let Some(opacity) = fraction("fill-opacity") {
+    if let Some(opacity) = fraction(Prop::FillOpacity) {
         s.fill_opacity = opacity;
     }
-    match keyword("fill-rule").as_str() {
+    match props.keyword(Prop::FillRule, word) {
         "evenodd" => s.fill_rule = FillRule::EvenOdd,
         "nonzero" => s.fill_rule = FillRule::NonZero,
         _ => {}
     }
-    if let Some(v) = value("stroke") {
+    if let Some(v) = value(Prop::Stroke) {
         s.stroke = parse_paint_spec(v);
     }
-    let stroke_length = |name: &str| parse_length(value(name)?, 100.0, s.font_size);
-    if let Some(width) = stroke_length("stroke-width")
+    let stroke_length = |prop| parse_length(value(prop)?, 100.0, s.font_size);
+    if let Some(width) = stroke_length(Prop::StrokeWidth)
         && width >= 0.0
     {
         s.stroke_width = width;
     }
-    if let Some(offset) = stroke_length("stroke-dashoffset") {
+    if let Some(offset) = stroke_length(Prop::StrokeDashoffset) {
         s.stroke_dashoffset = offset;
     }
-    if let Some(opacity) = fraction("stroke-opacity") {
+    if let Some(opacity) = fraction(Prop::StrokeOpacity) {
         s.stroke_opacity = opacity;
     }
-    weavon_ast::match_name! { keyword("stroke-linecap").as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::StrokeLinecap, word),
         "butt" => s.stroke_linecap = LineCap::Butt,
         "round" => s.stroke_linecap = LineCap::Round,
         "square" => s.stroke_linecap = LineCap::Square,
         _ => {}
     }
-    weavon_ast::match_name! { keyword("stroke-linejoin").as_str(),
+    weavon_ast::match_name! { props.keyword(Prop::StrokeLinejoin, word),
         "miter" => s.stroke_linejoin = LineJoin::Miter,
         "round" => s.stroke_linejoin = LineJoin::Round,
         "bevel" => s.stroke_linejoin = LineJoin::Bevel,
         _ => {}
     }
-    if let Some(v) = value("stroke-miterlimit")
+    if let Some(v) = value(Prop::StrokeMiterlimit)
         && let Ok(ml) = v.parse::<f64>()
         && ml.is_finite()
         && ml >= 1.0
     {
         s.stroke_miterlimit = ml;
     }
-    if let Some(dashes) = value("stroke-dasharray").and_then(parse_dashes) {
+    if let Some(dashes) = value(Prop::StrokeDasharray).and_then(parse_dashes) {
         s.stroke_dasharray = dashes;
     }
-    if let Some(opacity) = fraction("opacity") {
+    if let Some(opacity) = fraction(Prop::Opacity) {
         s.opacity = (parent.opacity * opacity).clamp(0.0, 1.0);
     }
     s
@@ -222,7 +221,7 @@ fn parse_dashes(raw: &str) -> Option<Vec<f64>> {
     (dashes.iter().sum::<f64>() > 0.0).then_some(dashes)
 }
 
-fn parse_paint_spec(raw: &str) -> Option<PaintSpec> {
+fn parse_paint_spec(raw: &str) -> Option<PaintSpec<'_>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
         return None;
@@ -240,14 +239,14 @@ fn parse_paint_spec(raw: &str) -> Option<PaintSpec> {
     Color::parse(trimmed).map(PaintSpec::Color)
 }
 
-pub(super) fn extract_url_id(raw: &str) -> Option<String> {
+pub(super) fn extract_url_id(raw: &str) -> Option<&str> {
     let (prefix, after) = raw.trim().split_once('(')?;
     if !prefix.trim().eq_ignore_ascii_case("url") {
         return None;
     }
     let (inner, _) = after.split_once(')')?;
     let inner = inner.trim().trim_matches(|c| c == '\'' || c == '"');
-    inner.strip_prefix('#').map(str::to_owned)
+    inner.strip_prefix('#')
 }
 
 pub(super) fn parse_view_box(raw: &str) -> Option<[f64; 4]> {

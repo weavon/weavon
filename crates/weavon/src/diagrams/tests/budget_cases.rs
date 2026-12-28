@@ -25,7 +25,7 @@ fn a_deadline_that_has_not_passed_keeps_the_output() {
     );
     let budget = budget::ending_at(deadline);
     let error =
-        render_diagram_svg_until("mermaid", "mindmap\n root", &options, &budget).unwrap_err();
+        render_diagram_svg_until("mermaid", "journey\n title x", &options, &budget).unwrap_err();
     assert!(matches!(error, RenderError::Unsupported(_)), "{error:?}");
 }
 
@@ -50,13 +50,15 @@ fn an_expired_deadline_stops_the_expansion() {
 fn the_layout_checks_the_budget() {
     let budget = budget::ending_at(budget::past());
     let Err(error) = graph::compute_layout(
-        graph::Direction::TopBottom,
+        graph::Layout {
+            direction: graph::Direction::TopBottom,
+            metrics: &metrics::Metrics::mermaid(),
+        },
         &[(40.0, 20.0)],
         &[],
         &[],
-        false,
+        0.0,
         graph::Limits::new(10, 10),
-        &metrics::Metrics::mermaid(),
         &budget,
     ) else {
         panic!("the layout ignores an expired budget");

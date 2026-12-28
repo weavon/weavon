@@ -75,13 +75,19 @@ pub fn append_row(out: &mut Vec<u8>, row: &[u8], width: usize, step: usize) -> b
 
 /// Decodes complete rows of single-byte PDF cross-reference fields.
 pub fn decode_rows(data: &[u8], width: usize) -> Option<Vec<u8>> {
+    decode_pixel_rows(data, width, 1)
+}
+
+/// Decodes complete rows of `width` bytes. `step` is the number of bytes of one
+/// pixel, and at least 1.
+pub fn decode_pixel_rows(data: &[u8], width: usize, step: usize) -> Option<Vec<u8>> {
     let stride = width.checked_add(1)?;
     if !data.len().is_multiple_of(stride) {
         return None;
     }
     let mut out = Vec::with_capacity(data.len() - data.len() / stride);
     for row in data.chunks_exact(stride) {
-        if !append_row(&mut out, row, width, 1) {
+        if !append_row(&mut out, row, width, step) {
             return None;
         }
     }
@@ -109,6 +115,14 @@ mod tests {
         assert_eq!(
             decode_rows(&[0, 8, 9, 2, 1, 255], 2),
             Some(vec![8, 9, 9, 8])
+        );
+        assert_eq!(
+            decode_pixel_rows(&[1, 8, 9, 1, 1], 4, 2),
+            Some(vec![8, 9, 9, 10])
+        );
+        assert_eq!(
+            decode_pixel_rows(&[1, 8, 9], 2, usize::MAX),
+            Some(vec![8, 9])
         );
     }
 }

@@ -130,17 +130,15 @@ enum Rule {
     /// the specification says. So the distances of a variable font can
     /// differ by one unit.
     Rounded,
-    /// `harfrust` 0.13.3 places the glyphs in another way when the font has
-    /// the Apple table `morx` or `kerx`, and when it must place marks on CFF
-    /// outlines without a `GPOS` table.
+    /// `harfrust` places the glyphs in another way when the font has the Apple
+    /// table `morx` or `kerx`.
     Glyphs,
 }
 
 impl Rule {
     fn of(face: &ttf_parser::RawFace<'_>, sample: &Sample) -> Self {
         let has = |tag: &[u8; 4]| face.table(Tag::from_bytes(tag)).is_some();
-        let is_cff = has(b"CFF ") || has(b"CFF2");
-        if has(b"morx") || has(b"kerx") || (is_cff && !has(b"GPOS")) {
+        if has(b"morx") || has(b"kerx") {
             Self::Glyphs
         } else if sample.variations.is_empty() {
             Self::Exact

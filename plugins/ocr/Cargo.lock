@@ -331,22 +331,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-alloc"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-ast"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast-core",
 ]
 
 [[package]]
 name = "weavon-ast-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "compact_str",
 ]
 
 [[package]]
+name = "weavon-base"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-buildutil"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "zopfli",
@@ -354,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "cpu-time",
  "exacl",
@@ -362,17 +370,18 @@ dependencies = [
  "memchr",
  "nix",
  "rustix",
+ "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
- "weavon-scene",
  "weavon-templates",
 ]
 
 [[package]]
 name = "weavon-data"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-buildutil",
@@ -380,14 +389,14 @@ dependencies = [
 
 [[package]]
 name = "weavon-layout"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-layout-core",
 ]
 
 [[package]]
 name = "weavon-layout-core"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-ocr"
@@ -399,15 +408,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "weavon-scene"
-version = "0.3.2"
-dependencies = [
- "weavon-ast",
-]
-
-[[package]]
 name = "weavon-templates"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-layout",

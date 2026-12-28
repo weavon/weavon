@@ -1,4 +1,4 @@
-//! Compares AsciiDoc conversions with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Compares AsciiDoc conversions with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use std::env;
 use std::fs;

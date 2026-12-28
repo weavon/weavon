@@ -863,6 +863,86 @@ fn the_kind_and_the_attributes_of_a_block_merge_with_its_text() {
 }
 
 #[test]
+fn large_attribute_lists_preserve_order_duplicates_and_conflicts() {
+    let make = |pairs: Vec<(String, String)>| {
+        let pairs = pairs
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        vec![Block::div(
+            Attr::new("d", vec![], pairs),
+            vec![p("body text here")],
+        )]
+    };
+    let n = 128;
+    let mut base_pairs = Vec::with_capacity(n + 2);
+    let mut ours_pairs = Vec::with_capacity(n + 4);
+    let mut theirs_pairs = Vec::with_capacity(n + 4);
+    for i in 0..n {
+        let key = format!("k{:04}", (i * 37) % n);
+        base_pairs.push((key.clone(), format!("b{i}")));
+        let ours_val = if i % 4 == 0 {
+            format!("o{i}")
+        } else {
+            format!("b{i}")
+        };
+        let theirs_val = if i % 4 == 1 {
+            format!("t{i}")
+        } else {
+            format!("b{i}")
+        };
+        if i % 4 != 2 {
+            ours_pairs.push((key.clone(), ours_val));
+        }
+        if i % 4 != 3 {
+            theirs_pairs.push((key, theirs_val));
+        }
+    }
+    base_pairs.push(("dup".into(), "first".into()));
+    base_pairs.push(("dup".into(), "second".into()));
+    ours_pairs.push(("dup".into(), "first".into()));
+    ours_pairs.push(("dup".into(), "ignored".into()));
+    ours_pairs.push(("only-ours".into(), "1".into()));
+    theirs_pairs.push(("dup".into(), "changed".into()));
+    theirs_pairs.push(("dup".into(), "ignored2".into()));
+    theirs_pairs.push(("only-theirs".into(), "2".into()));
+
+    let merged = clean(
+        make(base_pairs.clone()),
+        make(ours_pairs.clone()),
+        make(theirs_pairs.clone()),
+    );
+    let Block::Div(div) = &merged[0] else {
+        panic!("expected Div");
+    };
+    let mut expected = Vec::new();
+    for i in 0..n {
+        let key = format!("k{:04}", (i * 37) % n);
+        match i % 4 {
+            0 => expected.push((key, format!("o{i}"))),
+            1 => expected.push((key, format!("t{i}"))),
+            2 | 3 => {}
+            _ => unreachable!(),
+        }
+    }
+    expected.push(("dup".into(), "changed".into()));
+    expected.push(("only-ours".into(), "1".into()));
+    expected.push(("only-theirs".into(), "2".into()));
+    let got: Vec<(String, String)> = div
+        .0
+        .attributes
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    assert_eq!(got, expected);
+
+    let mut conflict_theirs = theirs_pairs;
+    conflict_theirs[0].1 = "clash".into();
+    let conflict = merged_blocks(make(base_pairs), make(ours_pairs), make(conflict_theirs));
+    assert_eq!(only(&conflict).kind, ConflictKind::EditEdit);
+}
+
+#[test]
 fn a_link_merges_its_text_and_its_target() {
     let link = |text: &str, url: &str| {
         let target = Target::new(url, "");

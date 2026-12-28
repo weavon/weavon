@@ -14,20 +14,17 @@
 pub(crate) struct Metrics {
     /// The space between the drawing and the edge of the canvas.
     pub(crate) canvas_margin: f64,
+    pub(crate) line_height: f64,
     /// The space between two ranks.
     pub(crate) rank_gap: f64,
     /// The space between two nodes of one rank.
     pub(crate) node_gap: f64,
-    /// The width of the virtual point of a long edge in one rank.
-    pub(crate) virtual_width: f64,
     /// The space between a group border and its members.
     pub(crate) group_pad: f64,
     /// The space between two sibling group borders.
     pub(crate) group_gap: f64,
     /// The extra rank gap where a group border has a title line.
     pub(crate) group_rank_extra: f64,
-    /// The horizontal padding before and after a group title.
-    pub(crate) group_title_pad: f64,
     /// The horizontal padding of a node label.
     pub(crate) node_pad_x: f64,
     /// The vertical padding of a node label.
@@ -48,18 +45,26 @@ pub(crate) struct Metrics {
     pub(crate) orthogonal_edges: bool,
 }
 
+pub(crate) const MERMAID_LINE_HEIGHT: f64 = 21.0;
+
 impl Metrics {
+    pub(crate) fn label_size(&self, lines: &[String]) -> (f64, f64) {
+        (
+            super::svg::label_size(lines).0,
+            lines.len().max(1) as f64 * self.line_height,
+        )
+    }
+
     /// The values of the default Mermaid 12.4.1 look.
     pub(crate) const fn mermaid() -> Metrics {
         Metrics {
             canvas_margin: 8.0,
+            line_height: MERMAID_LINE_HEIGHT,
             rank_gap: 40.0,
             node_gap: 40.0,
-            virtual_width: 12.0,
             group_pad: 24.0,
             group_gap: 24.0,
             group_rank_extra: 45.0,
-            group_title_pad: 8.0,
             node_pad_x: 16.0,
             node_pad_y: 12.0,
             node_min_width: 120.0,
@@ -75,17 +80,16 @@ impl Metrics {
     pub(crate) const fn weavon() -> Metrics {
         Metrics {
             canvas_margin: 16.0,
+            line_height: super::svg::LINE_HEIGHT,
             rank_gap: 60.0,
             node_gap: 36.0,
-            virtual_width: 12.0,
             group_pad: 14.0,
             group_gap: 12.0,
             group_rank_extra: 0.0,
-            group_title_pad: 8.0,
             node_pad_x: 14.0,
             node_pad_y: 9.0,
             node_min_width: 24.0,
-            bend_radius: 0.0,
+            bend_radius: 10.0,
             port_spacing: 0.0,
             bridge_radius: 0.0,
             lane_spacing: 0.0,

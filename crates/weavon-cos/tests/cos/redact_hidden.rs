@@ -1,5 +1,7 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, LeakPlace, ObjRef, RedactOptions, RedactStats, RedactionReport};
+use weavon_cos::{
+    CosDoc, Dict, LeakPlace, Name, ObjRef, RedactOptions, RedactStats, RedactionReport,
+};
 
 use crate::common::{Pdf, contains, no_repair, zlib};
 use crate::poppler::pdftotext;
@@ -292,6 +294,116 @@ fn the_check_and_the_redaction_read_xmp_in_each_unicode_encoding() {
     }
 }
 
+fn metadata_after_redaction(attributes: &str, properties: &str, term: &str) -> String {
+    let packet = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+         xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"{attributes}>{properties}</rdf:Description>\
+         </rdf:RDF></x:xmpmeta>"
+    );
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Metadata 40 0 R>>")
+        .object(2, NO_PAGES)
+        .stream(40, "/Type /Metadata /Subtype /XML", packet.as_bytes())
+        .object(41, "<</CreationDate (D:20260501103000Z) /Title (Zebra42)>>");
+    pdf.xref_table("/Root 1 0 R /Info 41 0 R");
+    let (out, _) = redacted(&pdf.bytes, &[text_target(term)], &RedactOptions::default());
+    String::from_utf8(stream_data(&out, &[b"Metadata"])).unwrap()
+}
+
+#[test]
+fn a_redaction_keeps_the_markup_of_the_xmp_metadata() {
+    let title = |text: &str| {
+        format!(
+            "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt></dc:title>"
+        )
+    };
+    let creator = |name: &str| {
+        format!(
+            "<dc:creator><rdf:Seq><rdf:li>{name}</rdf:li><rdf:li>Bo</rdf:li></rdf:Seq></dc:creator>"
+        )
+    };
+    let date = "<xmp:CreateDate>2026-05-01T10:30:00Z</xmp:CreateDate>";
+    let format = "<dc:format>application/pdf</dc:format>";
+    for (before, term, after) in [
+        (title("The Title page"), "title", title("The  page")),
+        (title("A default page"), "default", title("A  page")),
+        (creator("Ann Lee"), "Ann Lee", creator("")),
+        (creator("R&#38;D"), "R&D", creator("")),
+        (format!("{date}{format}"), "-05-01", format.to_owned()),
+        (format!("{date}{format}"), "T10:30", format.to_owned()),
+        (
+            format!("{date}{format}"),
+            "application/pdf",
+            date.to_owned(),
+        ),
+        (
+            format!("{date}<dc:source>b<!-- Ann --></dc:source>"),
+            "Ann",
+            format!("{date}<dc:source>b</dc:source>"),
+        ),
+        (
+            format!("{date}<xmp:Rating><!-- Ann -->3</xmp:Rating>"),
+            "Ann",
+            format!("{date}<xmp:Rating>3</xmp:Rating>"),
+        ),
+        (
+            format!("{date}<ex:Ann xmlns:ex=\"http://example.org/\">x</ex:Ann>"),
+            "Ann",
+            date.to_owned(),
+        ),
+    ] {
+        let found = metadata_after_redaction("", &before, term);
+        let (_, found) = found.split_once("pdf/1.3/\">").unwrap_or_default();
+        let found = found.split_once("</rdf:Description>").unwrap_or_default().0;
+        assert_eq!(found, after, "{before} {term}");
+    }
+
+    let keywords = metadata_after_redaction(" pdf:Keywords=\"a Ann b\"", date, "Ann");
+    assert!(keywords.contains(" pdf:Keywords=\"a  b\""), "{keywords}");
+    let outside = "</rdf:Description><!-- Ann --><rdf:Description rdf:about=\"Ann\">";
+    let outside = metadata_after_redaction("", outside, "Ann");
+    assert!(
+        outside.contains("</rdf:Description><rdf:Description rdf:about=\"\">"),
+        "{outside}"
+    );
+    let namespace = metadata_after_redaction(" xmlns:ex=\"http://ann.example/\"", date, "ann");
+    assert_eq!(namespace, "");
+}
+
+#[test]
+fn a_redaction_removes_a_date_that_holds_the_term() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Lang (en-GB)>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 99 99]>>",
+        )
+        .object(3, "<</Type /Page /Parent 2 0 R /Annots [4 0 R]>>")
+        .object(
+            4,
+            "<</Type /Annot /Subtype /Text /Rect [1 1 9 9] /M (D:20260501) /Contents (Kept)>>",
+        )
+        .object(
+            5,
+            "<</CreationDate (D:20260501103000Z) /ModDate (D:20270101) /Title (Kept 0501)>>",
+        );
+    pdf.xref_table("/Root 1 0 R /Info 5 0 R");
+    let targets = [text_target("0501"), text_target("GB")];
+    let (out, _) = redacted(&pdf.bytes, &targets, &RedactOptions::default());
+    for gone in [&b"/M "[..], b"/CreationDate", b"/Lang"] {
+        assert!(!contains(&out, gone), "{}", String::from_utf8_lossy(&out));
+    }
+    for kept in [
+        &b"/Contents (Kept)"[..],
+        b"/ModDate (D:20270101)",
+        b"/Title (Kept )",
+    ] {
+        assert!(contains(&out, kept), "{}", String::from_utf8_lossy(&out));
+    }
+}
+
 #[test]
 fn a_little_endian_string_or_stream_hides_no_term() {
     let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
@@ -379,6 +491,70 @@ fn a_name_with_an_escape_hides_no_term() {
             String::from_utf8_lossy(&content)
         );
     }
+}
+
+#[test]
+fn a_name_that_the_file_chooses_loses_the_term_and_keeps_its_object() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(2, PAGE_TREE)
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</AcmeFont 5 0 R>> \
+             /XObject <</AcmeLogo 6 0 R>> /Pattern <</Tile 7 0 R>>>>>>",
+        )
+        .stream(
+            4,
+            "",
+            b"/AcmeTag BMC /AcmeLogo Do EMC BT /AcmeFont 12 Tf 72 700 Td (Shown) Tj ET",
+        )
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /ABCDEF+AcmeSans \
+             /Encoding <</Type /Encoding /Differences [65 /acme]>>>>",
+        )
+        .stream(
+            6,
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9]",
+            b"0 0 9 9 re f",
+        )
+        .stream(
+            7,
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] \
+             /XStep 9 /YStep 9 /Resources <</XObject <</AcmeLogo 6 0 R>>>>",
+            b"/AcmeLogo Do",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    let (out, _) = redacted(
+        &pdf.bytes,
+        &[text_target("Acme")],
+        &RedactOptions::default(),
+    );
+    assert!(contains(&out, b"/acme]"), "the glyph name stays");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let page = &doc.pages().unwrap()[0];
+    let resources = page.dict.get(b"Resources").unwrap().as_dict().unwrap();
+    let content = crate::common::contents(&doc, page);
+    assert!(!contains(&content, b"Acme"));
+    assert!(contains(&content, b"BMC"));
+
+    let first = |dict: &Dict, key: &[u8]| {
+        let names = dict.get(key).unwrap().as_dict().unwrap();
+        names.iter().next().unwrap().0.clone()
+    };
+    let named = |name: &Name| [b"/", name.as_bytes(), b" "].concat();
+    for key in [&b"Font"[..], b"XObject"] {
+        let name = first(resources, key);
+        assert!(!contains(name.as_bytes(), b"Acme"));
+        assert!(contains(&content, &named(&name)));
+    }
+    let patterns = resources.get(b"Pattern").unwrap().as_dict().unwrap();
+    let tile = doc.resolve(patterns.get(b"Tile").unwrap()).unwrap();
+    let tile = tile.as_stream().unwrap();
+    let own = tile.dict.get(b"Resources").unwrap().as_dict().unwrap();
+    let drawn = doc.decode_stream(tile).unwrap();
+    assert!(contains(&drawn, &named(&first(own, b"XObject"))));
 }
 
 #[test]

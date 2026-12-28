@@ -173,7 +173,7 @@ CHANNELS = (
     Channel("winget", ("winget/Weavon.Weavon.yaml", "winget/Weavon.Weavon.installer.yaml", "winget/Weavon.Weavon.locale.en-US.yaml")),
     Channel("deb", release_step="cargo deb"),
     Channel("rpm", release_step="cargo generate-rpm"),
-    Channel("aur", ("aur/PKGBUILD",)),
+    Channel("aur", ("aur/PKGBUILD", "aur/.SRCINFO")),
 )
 TOOLS = {"update_manifests.py", "verify_scratch.py", "test_verify_scratch.py", "linux/install-check.sh"}
 MCP_FILES = {"mcp/README.md", "mcp/docker-catalog.yaml", "mcp/server.json", "mcp/test_mcp_manifests.py"}

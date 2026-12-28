@@ -1,3 +1,5 @@
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Component, Path};
@@ -6,14 +8,14 @@ use weavon::ast::slicing::EditExt as _;
 use weavon::error::io_error;
 use weavon::shared::{IntoText, text_from};
 
-use weavon::ast::{Inline, Meta, MetaValue, Pandoc};
+use weavon::ast::{Inline, Meta, MetaValue, OrderedMap, Pandoc};
 use weavon::{
-    Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Result, Sources, Text,
-    Verbosity, formats,
+    Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Sources, Text, Verbosity,
+    formats,
 };
 use weavon_yaml::{Entrance, Kind, Limits, Node, ResolveOptions, Value};
 
-use super::resources::{data_file, data_path, find_resource, resource_candidates};
+use super::resources::{citation_path, data_file, data_path, find_resource, resource_candidates};
 use crate::envelope::{Facts, scan_reads};
 use crate::node::NodeExt;
 use crate::settings::Settings;
@@ -31,7 +33,7 @@ fn yaml_to_meta(node: &Node, options: &ReaderOptions, context: &mut Context) -> 
             MetaValue::MetaList(out)
         }
         Value::Mapping(entries) => {
-            let mut map = BTreeMap::new();
+            let mut map = OrderedMap::new();
             for (key, value) in entries {
                 map.insert(
                     key.as_str().unwrap_or_default().into_text(),
@@ -98,7 +100,7 @@ fn yaml_quoted(text: &str) -> String {
 /// Without a Markdown reader the text becomes words and spaces.
 fn markdown_meta(text: &str, options: &ReaderOptions, context: &mut Context) -> Result<MetaValue> {
     if let Some(reader) = formats::text_reader("markdown") {
-        let source = weavon_data::concat3("---\nx: ", &(yaml_quoted(text)), "\n---\n");
+        let source = say!("---\nx: {}\n---\n", (yaml_quoted(text)));
         let mut doc = reader.read(&Sources::from_text(&source), options, context)?;
         return Ok(doc
             .meta
@@ -148,7 +150,7 @@ pub(super) fn read_metadata_file(
                     .data_dirs
                     .iter()
                     .map(|d| d.as_str().to_owned())
-                    .collect();
+                    .collect_vec();
                 let mut last = error;
                 for dir in std::iter::once(data_dir).chain(extra.iter().map(String::as_str)) {
                     match context.host().read_file(&data_metadata_file(path, dir)) {
@@ -167,28 +169,28 @@ pub(super) fn read_metadata_file(
         })?;
     let entrance = Entrance::MetadataFile { name: path };
     let text = crate::node::decode_text(&bytes)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     let limits = Limits {
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()
     };
-    let root = weavon_yaml::parse(&text, limits)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+    let documents = weavon_yaml::parse_all(&text, limits)
+        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
     let mut meta = Meta::default();
-    match &root.kind {
-        Kind::Mapping(entries) => {
+    match documents.as_slice() {
+        [] => {}
+        [only] if only.is_null() => {}
+        [first, ..] => {
+            let Kind::Mapping(entries) = &first.kind else {
+                return Err(parse_err!(
+                    "Error at \"{}\" (line 1, column 1):\nexpected YAML object",
+                    path
+                ));
+            };
             for (key, value) in entries {
                 let value = yaml_to_meta(value, options, context)?;
                 meta.insert(key.as_str().unwrap_or_default().to_owned(), value);
             }
-        }
-        _ if root.is_null() => {}
-        _ => {
-            let mark = root.mark;
-            return Err(crate::parse_err_fmt(format_args!(
-                "Error at \"{path}\" (line {}, column {}):\nexpected YAML object",
-                mark.line, mark.column
-            )));
         }
     }
     Ok(meta)
@@ -228,32 +230,39 @@ pub(super) fn read_metadata_files(
 }
 
 /// Adds the metadata of the metadata files and the `-M` values to the
-/// document metadata.
+/// document metadata. The keys of the files come first. A value of the
+/// document replaces the value of a file at the position of the file key.
 pub(super) fn apply_metadata(doc: &mut Pandoc, from_files: Meta, settings: &Settings) {
-    for (key, value) in from_files.0 {
-        doc.meta.0.entry(key).or_insert(value);
-    }
+    let from_document = std::mem::replace(&mut doc.meta, from_files);
+    doc.meta.0.extend(from_document.0);
     for (key, mut values) in group_by_key(
         settings
             .metadata
             .iter()
             .map(|(k, v)| (k.as_str(), v.clone())),
     ) {
-        let value = if values.len() == 1 {
-            values.remove_at(0)
+        let first = values.remove_at(0);
+        let value = if values.is_empty() {
+            first
         } else {
-            MetaValue::MetaList(values)
+            // A list of a defaults file takes the later values as its items.
+            let mut items = match first {
+                MetaValue::MetaList(items) => items,
+                first => vec![first],
+            };
+            items.append(&mut values);
+            MetaValue::MetaList(items)
         };
         doc.meta.insert(key, value);
     }
 }
 
-/// Groups the values of each key in the order of the input, with a sorted map,
-/// so that many keys do not take quadratic time.
-pub(super) fn group_by_key<K: Ord, V>(
+/// Groups the values of each key. The keys keep the order of their first
+/// values.
+pub(super) fn group_by_key<K: AsRef<str>, V>(
     entries: impl Iterator<Item = (K, V)>,
-) -> BTreeMap<K, Vec<V>> {
-    let mut grouped: BTreeMap<K, Vec<V>> = BTreeMap::new();
+) -> OrderedMap<Vec<V>, K> {
+    let mut grouped = OrderedMap::<Vec<V>, K>::default();
     for (key, value) in entries {
         grouped.entry(key).or_default().push(value);
     }
@@ -262,28 +271,23 @@ pub(super) fn group_by_key<K: Ord, V>(
 
 /// Sets the metadata fields of `--bibliography`, `--csl` and `--citation-abbreviations`.
 pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
-    if !settings.bibliography.is_empty() {
-        let files = settings
-            .bibliography
-            .iter()
-            .map(|file| MetaValue::MetaString(file.as_str().into_text()))
-            .collect();
-        doc.meta.insert("bibliography", MetaValue::MetaList(files));
-    }
-    if let Some(csl) = &settings.csl {
-        doc.meta
-            .insert("csl", MetaValue::MetaString(csl.as_str().into_text()));
-    }
-    // The key of a defaults file replaces the options. As for a repeated
-    // `-M`, one option is a string and more options are a list.
-    // The key of a defaults file replaces the options and `-M`. Each
-    // option is a `-M citation-abbreviations=FILE` in the order of the
-    // command line (`cli::apply`).
     if let Some(file) = &settings.citation_abbreviations {
         doc.meta.insert(
             "citation-abbreviations",
             MetaValue::MetaString(file.as_str().into_text()),
         );
+    }
+    if !settings.bibliography.is_empty() {
+        let files = settings
+            .bibliography
+            .iter()
+            .map(|file| MetaValue::MetaString(file.as_str().into_text()))
+            .collect_vec();
+        doc.meta.insert("bibliography", MetaValue::MetaList(files));
+    }
+    if let Some(csl) = &settings.csl {
+        doc.meta
+            .insert("csl", MetaValue::MetaString(csl.as_str().into_text()));
     }
 }
 
@@ -403,7 +407,7 @@ fn load_translation_table(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let mut table = None;
     let mut dirs = Vec::with_capacity(1 + extra.len());
     dirs.push(data_dir);
@@ -475,10 +479,6 @@ fn read_translation_file(path: &str, context: &mut Context) -> Option<BTreeMap<T
     Some(map)
 }
 
-/// Runs the citation filter of `weavon-citeproc` with the resource path
-/// and the Markdown reader of this program. Pandoc reads the style, the
-/// locales, the bibliographies and the abbreviations also with `--sandbox`,
-/// so the filter uses the host of the program for its duration.
 #[cold]
 #[inline(never)]
 pub(super) fn run_citeproc(
@@ -490,32 +490,42 @@ pub(super) fn run_citeproc(
     context: &mut Context,
 ) -> Result<()> {
     let options = metadata_options(reader_options, from);
-    let (abbrev_guard, abbrev_name) = CitationAbbrevGuard::new(doc);
-    let run = |sandbox, context: &mut Context| {
+    let (paths, abbrev_name) = CitationPaths::new(doc, context.compat_mode());
+    let run = |context: &mut Context| {
         with_citation_hooks(
             &settings.resource_path,
             &options,
-            sandbox,
-            settings.native.depfile.as_ref(),
+            false,
             abbrev_name.as_deref(),
+            document_language(paths.doc),
             context,
             |context, hooks| {
                 let mut hooks = Some(hooks);
                 scan_reads(facts, context, &mut |context| match hooks.take() {
-                    Some(hooks) => process_citations(abbrev_guard.doc, settings, hooks, context),
+                    Some(hooks) => process_citations(paths.doc, settings, hooks, context),
                     None => Ok(()),
                 })
             },
         )
     };
-    let Some(roots) = &settings.native.read_roots else {
-        return run(settings.sandbox, context);
+    let policy = match &settings.native.read_roots {
+        Some(roots) => super::build_read_policy(settings, roots, context),
+        None if settings.sandbox => {
+            let mut policy = super::build_read_policy(settings, &["."], context);
+            if let Some(dir) = &context.state.user_data_dir {
+                policy = policy.allow_read_file(weavon_data::concat2(dir, "/default.csl"));
+            }
+            policy
+        }
+        None => return run(context),
     };
-    let policy = super::build_read_policy(settings, roots, context);
     let cache = weavon::cache::BatchCache::new();
     context.with_host_layer(
         |lent| Box::new(weavon::cache::CachedHost::new(lent, cache).with_read_policy(policy)),
-        |context| run(false, context),
+        |context| match &settings.native.depfile {
+            Some(depfile) => context.with_host_layer(|lent| depfile.layer(lent), run),
+            None => run(context),
+        },
     )
 }
 
@@ -526,7 +536,9 @@ fn process_citations(
     context: &mut Context,
 ) -> Result<()> {
     if context.state.verbosity != Verbosity::Info {
-        return weavon_citeproc::filter::process_citations(context, doc, hooks);
+        return Ok(weavon_citeproc::filter::process_citations(
+            context, doc, hooks,
+        )?);
     }
 
     context.report(LogMessage::RunningFilter("citeproc".into_text()));
@@ -546,13 +558,9 @@ fn process_citations(
     Ok(())
 }
 
-/// Temporarily appends `.json` to `citation-abbreviations` when its
-/// stringified value contains no `.`, matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (I-CLI-40), and
-/// restores the original metadata entry on drop so the output AST keeps the
-/// caller's exact value.
-struct CitationAbbrevGuard<'a> {
+struct CitationPaths<'a> {
     doc: &'a mut Pandoc,
-    saved: Option<MetaValue>,
+    saved: Vec<(&'static str, MetaValue)>,
 }
 
 fn stringify_abbrev_meta(value: &MetaValue) -> String {
@@ -560,7 +568,7 @@ fn stringify_abbrev_meta(value: &MetaValue) -> String {
         MetaValue::MetaList(items) => items
             .iter()
             .map(stringify_abbrev_meta)
-            .collect::<Vec<_>>()
+            .collect_vec()
             .join(" "),
         other => weavon::shared::stringify_meta(other).into_string(),
     }
@@ -574,43 +582,49 @@ pub(super) fn abbreviations_file_name(name: &str) -> String {
     }
 }
 
-impl<'a> CitationAbbrevGuard<'a> {
-    fn new(doc: &'a mut Pandoc) -> (Self, Option<String>) {
-        let existing = doc.meta.get("citation-abbreviations").map(|value| {
-            let is_list = matches!(value, MetaValue::MetaList(_));
-            (stringify_abbrev_meta(value), is_list)
-        });
-        let (saved, normalized) = match existing {
-            Some((text, is_list)) => {
-                let normalized = abbreviations_file_name(&text);
-                let needs_replace = is_list
-                    || !matches!(
-                        doc.meta.get("citation-abbreviations"),
-                        Some(MetaValue::MetaString(s)) if s.as_str() == normalized
-                    );
-                let original = if needs_replace {
-                    doc.meta.0.insert(
-                        "citation-abbreviations".into_text(),
-                        MetaValue::MetaString(normalized.as_str().into_text()),
-                    )
-                } else {
-                    None
-                };
-                (original, Some(normalized))
-            }
-            None => (None, None),
+impl<'a> CitationPaths<'a> {
+    fn new(doc: &'a mut Pandoc, mode: weavon::CompatMode) -> (Self, Option<String>) {
+        let mut saved = Vec::new();
+        let mut abbrev_name = None;
+        let path = |value: &MetaValue| {
+            let text = weavon::shared::stringify_meta(value);
+            MetaValue::MetaString(citation_path(&text, mode).into_text())
         };
-        (CitationAbbrevGuard { doc, saved }, normalized)
+        for key in [
+            "bibliography",
+            "csl",
+            "citation-style",
+            "citation-abbreviations",
+        ] {
+            let Some(value) = doc.meta.get(key) else {
+                continue;
+            };
+            let resolved = match (key, value) {
+                ("bibliography", MetaValue::MetaList(items)) => {
+                    MetaValue::MetaList(items.iter().map(path).collect_vec())
+                }
+                ("citation-abbreviations", _) => {
+                    let name = abbreviations_file_name(&citation_path(
+                        &stringify_abbrev_meta(value),
+                        mode,
+                    ));
+                    abbrev_name = Some(name.clone());
+                    MetaValue::MetaString(name.into_text())
+                }
+                _ => path(value),
+            };
+            if let Some(original) = doc.meta.0.insert(key.into_text(), resolved) {
+                saved.push((key, original));
+            }
+        }
+        (Self { doc, saved }, abbrev_name)
     }
 }
 
-impl Drop for CitationAbbrevGuard<'_> {
+impl Drop for CitationPaths<'_> {
     fn drop(&mut self) {
-        if let Some(original) = self.saved.take() {
-            self.doc
-                .meta
-                .0
-                .insert("citation-abbreviations".into_text(), original);
+        for (key, original) in self.saved.drain(..) {
+            self.doc.meta.insert(key, original);
         }
     }
 }
@@ -633,7 +647,7 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
             .state
             .all_data_dirs()
             .map(ToOwned::to_owned)
-            .collect();
+            .collect_vec();
         dirs.into_iter().find_map(|dir| {
             let path = weavon::ast::join_text!(dir, "/csl/", name);
             context.host().file_exists(&path).then_some(path)
@@ -667,9 +681,13 @@ pub(crate) fn citation_keys(
         &options,
         false,
         None,
-        None,
+        document_language(&doc),
         context,
-        |context, mut hooks| weavon_citeproc::filter::collect_references(context, &doc, &mut hooks),
+        |context, mut hooks| {
+            Ok(weavon_citeproc::filter::collect_references(
+                context, &doc, &mut hooks,
+            )?)
+        },
     )?;
     let mut keys = std::collections::BTreeSet::new();
     for reference in references {
@@ -691,16 +709,18 @@ pub(crate) fn run_lua_citeproc(
         .map(ToString::to_string)
         .collect();
     let bypass_sandbox = environment.sandbox && environment.mode == weavon_lua::Mode::Full;
-    let (abbrev_guard, abbrev_name) = CitationAbbrevGuard::new(doc);
+    let (paths, abbrev_name) = CitationPaths::new(doc, context.compat_mode());
     with_citation_hooks(
         &resource_path,
         &options,
         bypass_sandbox,
-        None,
         abbrev_name.as_deref(),
+        document_language(paths.doc),
         context,
         |context, hooks| {
-            weavon_citeproc::filter::process_citations(context, abbrev_guard.doc, hooks)
+            Ok(weavon_citeproc::filter::process_citations(
+                context, paths.doc, hooks,
+            )?)
         },
     )
 }
@@ -749,7 +769,7 @@ fn find_citation_resource(
         .state
         .all_data_dirs()
         .map(ToOwned::to_owned)
-        .collect();
+        .collect_vec();
     for dir in dirs {
         let path = weavon::ast::join_text!(dir, "/csl/", name);
         if context.host().file_exists(&path) {
@@ -763,8 +783,8 @@ fn with_citation_hooks<T>(
     resource_path: &VecDeque<String>,
     options: &ReaderOptions,
     sandbox: bool,
-    depfile: Option<&super::Depfile>,
     abbrev_name: Option<&str>,
+    language: Option<Text>,
     context: &mut Context,
     run: impl FnOnce(&mut Context, weavon_citeproc::filter::Hooks<'_>) -> Result<T>,
 ) -> Result<T> {
@@ -772,18 +792,13 @@ fn with_citation_hooks<T>(
     let mut yaml = yaml_lookup(options);
     let saved = sandbox.then(|| context.replace_host(weavon::NativeHost.boxed()));
     let guard = RestoreHost { context, saved };
-    let mut bib = weavon_bibtex::references;
+    let mut bib = bib_lookup(language.as_deref());
     let hooks = weavon_citeproc::filter::Hooks {
         find_resource: &mut find,
         yaml_references: &mut yaml,
         bib_references: Some(&mut bib),
     };
-    match depfile.filter(|_| guard.saved.is_some()) {
-        Some(depfile) => guard
-            .context
-            .with_host_layer(|lent| depfile.layer(lent), |context| run(context, hooks)),
-        None => run(&mut *guard.context, hooks),
-    }
+    run(guard.context, hooks)
 }
 
 // The lookups do not depend on `T`, so each citation run shares one copy of
@@ -797,9 +812,23 @@ fn resource_lookup<'a>(
     }
 }
 
+fn bib_lookup(
+    language: Option<&str>,
+) -> impl FnMut(
+    &mut Context,
+    &str,
+    &str,
+    weavon_citeproc::filter::BibFormat,
+) -> weavon::Result<Vec<MetaValue>> {
+    let lang = language.and_then(|tag| weavon_citeproc::parse_lang(tag).ok());
+    move |context, text, file, format| {
+        weavon_bibtex::references_with_language(context, text, file, format, lang.as_ref())
+    }
+}
+
 fn yaml_lookup(
     options: &ReaderOptions,
-) -> impl FnMut(&mut Context, &str, &str) -> Result<Vec<MetaValue>> + '_ {
+) -> impl FnMut(&mut Context, &str, &str) -> weavon::Result<Vec<MetaValue>> + '_ {
     move |context: &mut Context, text: &str, path: &str| {
         yaml_references(text, path, options, context)
     }
@@ -828,20 +857,43 @@ pub(crate) fn yaml_references(
     path: &str,
     options: &ReaderOptions,
     context: &mut Context,
-) -> Result<Vec<MetaValue>> {
+) -> weavon::Result<Vec<MetaValue>> {
     let limits = Limits {
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()
     };
     let entrance = Entrance::MetadataFile { name: path };
-    let root = weavon_yaml::parse(text, limits)
-        .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;
+    let sandbox = context.host().is_sandboxed();
+    let redacted = || {
+        Error::Parse(
+            say!(
+                "Error parsing YAML metadata at \"{}\": invalid YAML data.",
+                path
+            )
+            .into_text(),
+        )
+    };
+    let root = weavon_yaml::parse(text, limits).map_err(|error| {
+        if sandbox {
+            redacted()
+        } else {
+            Error::Parse(error.report(entrance).into_text())
+        }
+    })?;
     if let Kind::Mapping(entries) = &root.kind {
         for (key, value) in entries {
-            if key.as_str() == Some("references")
-                && let MetaValue::MetaList(items) = yaml_to_meta(value, options, context)?
-            {
-                return Ok(items);
+            if key.as_str() == Some("references") {
+                let meta = yaml_to_meta(value, options, context).map_err(|error| {
+                    let error = Error::from(error);
+                    if sandbox && matches!(error, Error::Parse(_)) {
+                        redacted()
+                    } else {
+                        error
+                    }
+                })?;
+                if let MetaValue::MetaList(items) = meta {
+                    return Ok(items);
+                }
             }
         }
     }
@@ -851,6 +903,41 @@ pub(crate) fn yaml_references(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bibliography_titles_use_the_entry_language_then_the_document_language() {
+        for (lang, field, title) in [
+            ("de-DE", "", "Die Welt als Wille und Vorstellung"),
+            (
+                "en-US",
+                ", langid={ngerman}",
+                "Die Welt als Wille und Vorstellung",
+            ),
+            (
+                "de-DE",
+                ", langid={english}",
+                "Die Welt Als Wille Und Vorstellung",
+            ),
+            ("en-US", "", "Die Welt Als Wille Und Vorstellung"),
+        ] {
+            let input = format!("---\nlang: {lang}\n---\n\n[@s]\n");
+            let bib = format!(
+                "@book{{s, title={{Die Welt als Wille und Vorstellung}}, year={{1819}}{field}}}"
+            );
+            let (result, _) = super::super::tests::convert_files(
+                &[("in.md", &input), ("r.bib", &bib)],
+                &["in.md"],
+                |settings| {
+                    settings.from = Some("markdown".into());
+                    settings.to = Some("plain".into());
+                    settings.bibliography = vec!["r.bib".into()];
+                    settings.filters = vec![crate::settings::Filter::Citeproc];
+                },
+            );
+            let text = result.unwrap();
+            assert!(text.contains(title), "{lang} {field} {text}");
+        }
+    }
 
     /// The sandbox host must be restored after the citation run returns and
     /// also when it unwinds from a panic.
@@ -915,10 +1002,10 @@ mod tests {
             );
         }
 
-        // Compat mode preserves <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> behavior: zh/zh-CN/zh-TW do not
+        // Compat mode preserves <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> behavior: zh/zh-CN/zh-TW do not
         // fall back to zh-Hans/zh-Hant and emit the missing-translations log.
         for tag in ["zh", "zh-CN", "zh-TW"] {
-            let mut compat = Context::pure().with_compat(weavon::CompatMode::Pandoc3_14);
+            let mut compat = Context::pure().with_compat(weavon::CompatMode::Pandoc);
             load_translations(Some(tag), Phase::Reader, "/nonexistent", &mut compat);
             assert_eq!(
                 compat.term(weavon::Term::Figure).as_str(),
@@ -931,7 +1018,7 @@ mod tests {
                     LogMessage::CouldNotLoadTranslations(_, path)
                         if path.as_str() == "translations/zh.yaml"
                 )),
-                "compat mode must preserve Pandoc 3.14 translation warning for {tag}: {:?}",
+                "compat mode must preserve the Pandoc translation warning for {tag}: {:?}",
                 compat.log()
             );
         }

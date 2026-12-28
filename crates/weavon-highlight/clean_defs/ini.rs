@@ -18,6 +18,7 @@ pub(crate) fn syntax() -> Syntax {
                     opts().first_non_space(),
                 )
                 .rule(M::Char('='), Other, Push("Value"))
+                .rule(M::Re(r"[\w \t]+"), DataType, Stay)
         })
         .context("Value", String, |c| {
             c.rule_with(

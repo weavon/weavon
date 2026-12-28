@@ -26,7 +26,7 @@ fn an_alias_at_the_first_byte_with_text_after_it_is_an_error() {
     }
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives `unexpected '-'` at the same line and column for each text.
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives `unexpected '-'` at the same line and column for each text.
 #[test]
 fn a_dash_after_an_alias_without_a_colon_is_only_unexpected() {
     assert_eq!(refusal("*z -\n"), unexpected_dash(1, 4));

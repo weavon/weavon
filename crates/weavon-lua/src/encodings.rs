@@ -791,8 +791,8 @@ pub(crate) fn encode_legacy(
 mod tests {
     use super::{ErrorMode, LegacyKind, SINGLE_BYTE_COUNT, decode_legacy, encode_legacy};
 
-    const SHA256_OF_ALL_CONVERSIONS: &str =
-        "8b8933458bc097f80dc1c8e47882e347ea2e7b7fa03220f2eeb2e59264d3dd4e";
+    const SHA256_OF_CONVERSION_BYTES: &str =
+        "f44600306cfd89fa52e220fc9da1926bea39255597fa762080a7e1c73242b326";
 
     #[test]
     fn each_byte_pair_and_each_character_converts_as_in_the_standard_tables() {
@@ -808,17 +808,19 @@ mod tests {
                 };
                 for trail in trails {
                     let decoded = decode_legacy(kind, ErrorMode::Strict, &[lead, trail]);
-                    results.push_str(&format!("{decoded:?}\n"));
+                    let bytes = decoded.as_deref().map(str::as_bytes);
+                    results.push_str(&format!("{bytes:?}\n"));
                 }
             }
             for c in (0x80..=0xFFFF).filter_map(char::from_u32) {
-                let encoded = encode_legacy(kind, ErrorMode::Strict, c.encode_utf8(&mut [0; 4]));
+                let encoded = encode_legacy(kind, ErrorMode::Strict, c.encode_utf8(&mut [0; 4]))
+                    .map_err(u32::from);
                 results.push_str(&format!("{encoded:?}\n"));
             }
         }
         assert_eq!(
             weavon_core::shared::sha256_hex(results.as_bytes()),
-            SHA256_OF_ALL_CONVERSIONS
+            SHA256_OF_CONVERSION_BYTES
         );
     }
 

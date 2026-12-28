@@ -6,9 +6,9 @@ use weavon_archive::zip::ArchiveLimits;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
 use super::index::{DocxParagraph, FreshParaIds, Package, PackagePart};
-use super::output::{Budget, Sink};
+use super::output::{Budget, Sink, concat_parts, push_hex8, push_parts, push_u64};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
 use super::replace::{EditTarget, check_new_text, resolve};
 use super::scan::{Node, NodeKind};
@@ -108,6 +108,15 @@ pub fn insert_docx(
     insert: &DocxInsert,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
+    insert_docx_inner(bytes, source_id, insert, limits).map_err(|err| *err)
+}
+
+fn insert_docx_inner(
+    bytes: &[u8],
+    source_id: &str,
+    insert: &DocxInsert,
+    limits: ArchiveLimits,
+) -> EditResult<DocxEditOutput> {
     let package = Package::open(bytes, source_id, limits)?;
     let mut para_ids = package.index.fresh_para_ids();
     let new = match insert {
@@ -130,11 +139,7 @@ struct New<'p> {
 }
 
 impl<'p> New<'p> {
-    fn write(
-        self,
-        package: &'p Package<'_>,
-        limits: ArchiveLimits,
-    ) -> Result<PartEdit<'p>, DocxEditError> {
+    fn write(self, package: &'p Package<'_>, limits: ArchiveLimits) -> EditResult<PartEdit<'p>> {
         let part = self.part;
         let base = package.paragraphs(part);
         let mut budget = Budget::new(limits);
@@ -149,13 +154,14 @@ impl<'p> New<'p> {
         };
         let mut origins: Vec<Origin> = base.iter().enumerate().map(kept).collect();
         let before = base.partition_point(|paragraph| paragraph.xml_range.start < self.at);
-        origins.splice(
-            before..before,
-            self.texts.into_iter().map(|text_sha256| Origin {
+        let mut tail = origins.split_off(before);
+        for text_sha256 in self.texts {
+            origins.push(Origin {
                 source_paragraph: None,
                 text_sha256,
-            }),
-        );
+            });
+        }
+        origins.append(&mut tail);
         Ok(PartEdit {
             path: part.path.clone(),
             kind: part.kind,
@@ -172,7 +178,7 @@ fn paragraph<'p>(
     after: &ParagraphAnchor,
     text: &str,
     para_ids: &mut FreshParaIds,
-) -> Result<New<'p>, DocxEditError> {
+) -> EditResult<New<'p>> {
     check_new_text(text)?;
     let target = match after {
         ParagraphAnchor::Block(block) => EditTarget::Block(*block),
@@ -192,7 +198,7 @@ fn paragraph<'p>(
             Some((found.part, node))
         });
     let (part, node) =
-        anchor.ok_or_else(|| DocxEditError::verify(None, "the anchor names no paragraph"))?;
+        anchor.ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
     let mut xml = String::new();
     Source::of(part)?.paragraph(node, text, para_ids, &mut xml)?;
     Ok(New {
@@ -209,11 +215,17 @@ fn table_row<'p>(
     after_row: u32,
     cells: &[String],
     para_ids: &mut FreshParaIds,
-) -> Result<New<'p>, DocxEditError> {
+) -> EditResult<New<'p>> {
     for cell in cells {
         check_new_text(cell)?;
     }
-    let refuse = |detail: String| DocxEditError::TableRow { table, detail };
+    let refuse = |detail: String| Box::new(DocxEditError::TableRow { table, detail });
+    let refuse_num = |prefix: &str, n: usize, suffix: &str| {
+        let mut msg = String::from(prefix);
+        push_u64(&mut msg, n as u64);
+        msg.push_str(suffix);
+        Box::new(DocxEditError::TableRow { table, detail: msg })
+    };
     let part = package.main_part()?;
     let source = Source::of(part)?;
     let nodes = &part.tree.nodes;
@@ -224,35 +236,29 @@ fn table_row<'p>(
             .filter(|(_, node)| node.kind == NodeKind::Table)
     };
     let position = usize::try_from(table.get() - 1).unwrap_or(usize::MAX);
-    let (table_at, _) = tables().nth(position).ok_or_else(|| {
-        refuse(format!(
-            "the main document part has {} tables",
-            tables().count()
-        ))
-    })?;
+    let (table_at, _) = tables()
+        .nth(position)
+        .ok_or_else(|| refuse_num("the main document part has ", tables().count(), " tables"))?;
     let rows = children(nodes, table_at, NodeKind::Row);
     let after = usize::try_from(after_row).unwrap_or(usize::MAX);
     if after > rows.len() {
-        return Err(refuse(format!("the table has {} rows", rows.len())));
+        return Err(refuse_num("the table has ", rows.len(), " rows"));
     }
     if let Some(&(next, _)) = rows.get(after)
         && source.continues_merge(nodes, next)?
     {
-        return Err(refuse(format!(
-            "row {} continues a vertical merge",
-            after + 1
-        )));
+        return Err(refuse_num("row ", after + 1, " continues a vertical merge"));
     }
     let &(like_at, like) = rows
         .get(after.saturating_sub(1))
         .ok_or_else(|| refuse("the table has no row".to_owned()))?;
     let like_cells = children(nodes, like_at, NodeKind::Cell);
     if like_cells.len() != cells.len() {
-        return Err(refuse(format!(
-            "the row has {} cells, and the insert gives {}",
-            like_cells.len(),
-            cells.len()
-        )));
+        let mut msg = String::from("the row has ");
+        push_u64(&mut msg, like_cells.len() as u64);
+        msg.push_str(" cells, and the insert gives ");
+        push_u64(&mut msg, cells.len() as u64);
+        return Err(refuse(msg));
     }
     let mut xml = String::new();
     source.push_without_ids(source.unclosed_start_tag(like), &mut xml);
@@ -278,7 +284,7 @@ fn table_row<'p>(
         let (_, first) = children(nodes, cell_at, NodeKind::Paragraph)
             .into_iter()
             .next()
-            .ok_or_else(|| refuse(format!("cell {} has no paragraph", number + 1)))?;
+            .ok_or_else(|| refuse_num("cell ", number + 1, " has no paragraph"))?;
         source.paragraph(first, text, para_ids, &mut xml)?;
         push_end_tag(&source, cell, &mut xml);
     }
@@ -335,9 +341,9 @@ struct Source<'p> {
 }
 
 impl<'p> Source<'p> {
-    fn of(part: &'p PackagePart) -> Result<Self, DocxEditError> {
+    fn of(part: &'p PackagePart) -> EditResult<Self> {
         let text = std::str::from_utf8(&part.bytes)
-            .map_err(|_| DocxEditError::verify(Some(&part.path), "the part is not UTF-8"))?;
+            .map_err(|_| DocxEditError::verify_box(Some(&part.path), "the part is not UTF-8"))?;
         Ok(Source {
             path: &part.path,
             text,
@@ -350,7 +356,7 @@ impl<'p> Source<'p> {
 
     fn qname(&self, node: &Node, local: &str) -> String {
         match self.get(node.name.clone()).rsplit_once(':') {
-            Some((prefix, _)) => format!("{prefix}:{local}"),
+            Some((prefix, _)) => concat_parts(&[prefix, ":", local]),
             None => local.to_owned(),
         }
     }
@@ -365,7 +371,7 @@ impl<'p> Source<'p> {
         node.range.start..node.range.start + open.len()
     }
 
-    fn elements(&self, range: Range<usize>) -> Result<Vec<Element<'p>>, DocxEditError> {
+    fn elements(&self, range: Range<usize>) -> EditResult<Vec<Element<'p>>> {
         let offset = range.start;
         let text = self.get(range);
         let mut scanner = Scanner::new(text.as_bytes());
@@ -375,7 +381,7 @@ impl<'p> Source<'p> {
             let start = offset + scanner.position();
             let token = scanner
                 .read()
-                .map_err(|error| DocxEditError::verify(Some(self.path), error.message()))?;
+                .map_err(|error| DocxEditError::verify_box(Some(self.path), error.message()))?;
             let end = offset + scanner.position();
             match token.kind {
                 Kind::Eof => return Ok(found),
@@ -460,7 +466,7 @@ impl<'p> Source<'p> {
         out.push('>');
     }
 
-    fn continues_merge(&self, nodes: &[Node], row: usize) -> Result<bool, DocxEditError> {
+    fn continues_merge(&self, nodes: &[Node], row: usize) -> EditResult<bool> {
         for (_, cell) in children(nodes, row, NodeKind::Cell) {
             let elements = self.elements(cell.content.clone())?;
             let tc_pr = self.qname(cell, "tcPr");
@@ -489,12 +495,12 @@ impl<'p> Source<'p> {
         text: &str,
         para_ids: &mut FreshParaIds,
         out: &mut String,
-    ) -> Result<(), DocxEditError> {
+    ) -> EditResult<()> {
         let open = self.unclosed_start_tag(like);
         match &like.para_id_value {
             Some(value) => {
                 out.push_str(self.get(open.start..value.start));
-                out.push_str(&format!("{:08X}", para_ids.take(self.path)?));
+                push_hex8(out, para_ids.take(self.path)?);
                 out.push_str(self.get(value.end..open.end));
             }
             None => out.push_str(self.get(open)),
@@ -510,7 +516,7 @@ impl<'p> Source<'p> {
         }
         if !text.is_empty() {
             let (run, r_pr) = (self.qname(like, "r"), self.qname(like, "rPr"));
-            out.push_str(&format!("<{run}>"));
+            push_parts(out, &["<", &run, ">"]);
             let first = elements.iter().find(|element| element.name == run);
             let props = first.and_then(|first| {
                 elements.iter().find(|element| {
@@ -523,7 +529,7 @@ impl<'p> Source<'p> {
                 self.copy_without(props, &elements, &RUN_DROPS, out);
             }
             push_text(&self.qname(like, ""), text, out);
-            out.push_str(&format!("</{run}>"));
+            push_parts(out, &["</", &run, ">"]);
         }
         push_end_tag(self, like, out);
         Ok(())
@@ -533,11 +539,11 @@ impl<'p> Source<'p> {
 pub(super) fn push_text(prefix: &str, text: &str, out: &mut String) {
     for (line_at, line) in text.split('\n').enumerate() {
         if line_at > 0 {
-            out.push_str(&format!("<{prefix}br/>"));
+            push_parts(out, &["<", prefix, "br/>"]);
         }
         for (piece_at, piece) in line.split('\t').enumerate() {
             if piece_at > 0 {
-                out.push_str(&format!("<{prefix}tab/>"));
+                push_parts(out, &["<", prefix, "tab/>"]);
             }
             if piece.is_empty() {
                 continue;
@@ -547,9 +553,9 @@ pub(super) fn push_text(prefix: &str, text: &str, out: &mut String) {
             } else {
                 ""
             };
-            out.push_str(&format!("<{prefix}t{space}>"));
+            push_parts(out, &["<", prefix, "t", space, ">"]);
             escape_xml_text(piece, out);
-            out.push_str(&format!("</{prefix}t>"));
+            push_parts(out, &["</", prefix, "t>"]);
         }
     }
 }

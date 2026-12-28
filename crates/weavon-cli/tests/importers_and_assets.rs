@@ -1,7 +1,7 @@
 //! End-to-end CLI integration tests for Feature 8:
 //! - Native `-f notion` (ZIP + Markdown + HTML + ZIP traversal rejection)
 //! - Native `-f confluence` (Storage Format XML + HTML export)
-//! - Native Google Docs HTML normalization vs `--compat=pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->` invariance
+//! - Native Google Docs HTML normalization vs `--compat=pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->` invariance
 //! - `weavon build --optimize-assets` deduplication and oversized PNG resizing
 
 #![allow(

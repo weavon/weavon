@@ -1,5 +1,6 @@
 use weavon_ast::{Block, Inline};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Kept, append, check_fuel, push};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::Budget;
 use crate::bytes::{i32_at, u16_at, u32_at};
@@ -14,7 +15,7 @@ const HEADER_ROWS: usize = 1;
 
 enum Shape<'a> {
     Text(TextBody<'a>),
-    Table(Vec<TableCell<'a>>),
+    Table(Kept<Vec<TableCell<'a>>>),
 }
 
 struct TableCell<'a> {
@@ -26,7 +27,7 @@ struct TableCell<'a> {
 }
 
 pub(super) struct Shapes<'a, 'o> {
-    shapes: Vec<Shape<'a>>,
+    shapes: Kept<Vec<Shape<'a>>>,
     outline: &'o mut [Option<TextBody<'a>>],
 }
 
@@ -36,7 +37,7 @@ impl<'a, 'o> Shapes<'a, 'o> {
         outline: &'o mut [Option<TextBody<'a>>],
     ) -> Result<Self, Failure> {
         let mut shapes = Shapes {
-            shapes: Vec::new(),
+            shapes: Kept::default(),
             outline,
         };
         let path = [
@@ -47,8 +48,10 @@ impl<'a, 'o> Shapes<'a, 'o> {
         if let Some(group) = find_path(page, &path)? {
             shapes.group(group, 0)?;
         }
-        let rest = shapes.outline.iter_mut().filter_map(Option::take);
-        shapes.shapes.extend(rest.map(Shape::Text));
+        for text in shapes.outline.iter_mut().filter_map(Option::take) {
+            check_fuel(0)?;
+            push(&mut shapes.shapes, Shape::Text(text))?;
+        }
         Ok(shapes)
     }
 
@@ -57,23 +60,25 @@ impl<'a, 'o> Shapes<'a, 'o> {
             return Err(Failure::Limit);
         }
         if is_table(group)? {
-            let mut cells = Vec::new();
+            let mut cells = Kept::<Vec<_>>::default();
             for shape in records(group) {
                 let shape = shape?;
-                if shape.kind == kind::OFFICE_ART_SHAPE {
-                    cells.extend(self.table_cell(shape)?);
+                if shape.kind == kind::OFFICE_ART_SHAPE
+                    && let Some(cell) = self.table_cell(shape)?
+                {
+                    push(&mut cells, cell)?;
                 }
             }
-            self.shapes.push(Shape::Table(cells));
-            return Ok(());
+            return push(&mut self.shapes, Shape::Table(cells));
         }
         for child in records(group) {
             let child = child?;
             match child.kind {
                 kind::OFFICE_ART_GROUP => self.group(child.body, depth + 1)?,
                 kind::OFFICE_ART_SHAPE => {
-                    let texts = self.shape_text(child.body)?;
-                    self.shapes.extend(texts.map(Shape::Text));
+                    if let Some(text) = self.shape_text(child.body)? {
+                        push(&mut self.shapes, Shape::Text(text))?;
+                    }
                 }
                 _ => {}
             }
@@ -121,7 +126,8 @@ impl<'a, 'o> Shapes<'a, 'o> {
         if is_field {
             return Ok(None);
         }
-        let mut text = texts.finish().into_iter().next();
+        let mut texts = texts.finish();
+        let mut text = (!texts.is_empty()).then(|| texts.swap_remove(0));
         if let Some(text) = &mut text
             && let Some(tag) = powerpoint_9_tag(data)?
             && let Some(numbering) = find(tag, kind::STYLE_TEXT_PROP_9_ATOM)?
@@ -155,19 +161,24 @@ impl<'a, 'o> Shapes<'a, 'o> {
         context: &TextContext<'_>,
         budget: &mut Budget,
     ) -> Result<Vec<Block>, Failure> {
-        let mut blocks = Vec::new();
-        for shape in &self.shapes {
+        let mut blocks = Kept::<Vec<_>>::default();
+        for shape in self.shapes.iter() {
             match shape {
-                Shape::Text(text) => blocks.extend(context.blocks(text, budget)?),
+                Shape::Text(text) => {
+                    append(&mut blocks, context.blocks(text, budget)?)?;
+                }
                 Shape::Table(cells) => blocks.extend(table(cells, context, budget)?),
             }
         }
-        Ok(blocks)
+        Ok(Kept::into_inner(blocks))
     }
 
     pub(super) fn retain_notes(&mut self) {
-        self.shapes
-            .retain(|shape| matches!(shape, Shape::Text(text) if text.kind == TextKind::Notes));
+        const UNITS_PER_SHAPE: u64 = 300;
+        if proceed(self.shapes.len() as u64 * UNITS_PER_SHAPE) {
+            self.shapes
+                .retain(|shape| matches!(shape, Shape::Text(text) if text.kind == TextKind::Notes));
+        }
     }
 }
 
@@ -192,9 +203,8 @@ fn is_table(group: &[u8]) -> Result<bool, Failure> {
         return Ok(false);
     };
     let (options, _) = options.as_chunks::<6>();
-    let table = options
-        .iter()
-        .find(|option| u16_at(*option, 0) == Some(TABLE_PROPERTIES));
+    let mut options = fueled(options);
+    let table = options.find(|option| u16_at(*option, 0) == Some(TABLE_PROPERTIES));
     Ok(table
         .and_then(|option| u32_at(option, 2))
         .is_some_and(|flags| flags & IS_TABLE != 0))
@@ -208,10 +218,10 @@ fn table(
     /// In units of 1/576 inch.
     const EDGE_TOLERANCE: i32 = 4;
     let edges = |sides: fn(&TableCell<'_>) -> [i32; 2]| {
-        Edges::new(cells.iter().flat_map(sides).collect(), EDGE_TOLERANCE)
+        Edges::new(cells.iter().flat_map(sides), EDGE_TOLERANCE)
     };
-    let columns = edges(|cell| [cell.left, cell.right]);
-    let rows = edges(|cell| [cell.top, cell.bottom]);
+    let columns = edges(|cell| [cell.left, cell.right])?;
+    let rows = edges(|cell| [cell.top, cell.bottom])?;
     let size = Size {
         rows: rows.tracks(),
         columns: columns.tracks(),
@@ -219,20 +229,22 @@ fn table(
     if size.rows == 0 || size.columns == 0 {
         return Ok(None);
     }
-    let mut placed = Vec::new();
+    let mut placed = Kept::<Vec<_>>::default();
     for cell in cells {
+        check_fuel(0)?;
         let (row, column) = (rows.index(cell.top), columns.index(cell.left));
         let content = match &cell.text {
             Some(text) => cell_content(context.blocks(text, budget)?),
             None => Vec::new(),
         };
-        placed.push(Placed {
+        let cell = Placed {
             row,
             column,
             row_span: rows.index(cell.bottom).saturating_sub(row),
             col_span: columns.index(cell.right).saturating_sub(column),
             content,
-        });
+        };
+        push(&mut placed, cell)?;
     }
     grid::table(size, HEADER_ROWS, placed, budget).map(Some)
 }

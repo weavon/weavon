@@ -208,6 +208,26 @@ pub(super) fn copy_referenced_local_assets(
     allowed_input_roots: &[PathBuf],
     reservations: &Mutex<OutputPlanner>,
 ) -> Result<()> {
+    copy_assets(
+        doc,
+        source_dir,
+        out_dir,
+        approved_output_root,
+        allowed_input_roots,
+        reservations,
+        None,
+    )
+}
+
+pub(super) fn copy_assets(
+    doc: &mut Pandoc,
+    source_dir: &Path,
+    out_dir: &Path,
+    approved_output_root: &Path,
+    allowed_input_roots: &[PathBuf],
+    reservations: &Mutex<OutputPlanner>,
+    mut files: Option<&mut super::folder::receipts::Files>,
+) -> Result<()> {
     const MAX_COPY_BYTES: u64 = 64 << 20;
     let mut first_error: Option<Error> = None;
 
@@ -228,6 +248,9 @@ pub(super) fn copy_referenced_local_assets(
             return;
         }
         let candidate = source_dir.join(path_part);
+        if let Some(files) = &mut files {
+            files.read_asset(&candidate, allowed_input_roots);
+        }
         let Ok(real_src) = std::fs::canonicalize(&candidate) else {
             return;
         };
@@ -290,30 +313,34 @@ pub(super) fn copy_referenced_local_assets(
                 let guard = AssetCopyGuard::new(tracker);
                 match std::fs::read(&real_src) {
                     Ok(bytes) => {
-                        if let Err(err) = write_bytes_atomic(&dest, &bytes) {
+                        if let Err(err) = write_output(&dest, &bytes) {
                             let msg = err.to_string();
                             guard.finish(Err(msg));
-                            first_error = Some(err);
+                            first_error = Some(err.into());
                             return;
                         }
                         guard.finish(Ok(()));
                     }
                     Err(err) => {
                         let io_err =
-                            weavon::error::io_error(&real_src.to_string_lossy(), "readAsset", &err);
+                            crate::io_error(&real_src.to_string_lossy(), "readAsset", &err);
                         let msg = io_err.to_string();
                         guard.finish(Err(msg));
-                        first_error = Some(io_err);
+                        first_error = Some(io_err.into());
                         return;
                     }
                 }
             }
             Ok(AssetReservation::Wait(tracker)) => {
                 if let Err(msg) = tracker.wait() {
-                    first_error = Some(crate::app_err_fmt(format_args!(
-                        "weavon build: failed to copy shared asset '{}': {msg}",
-                        dest.display()
-                    )));
+                    first_error = Some(
+                        app_err!(
+                            "weavon build: failed to copy shared asset '{}': {}",
+                            display: dest.display(),
+                            msg
+                        )
+                        .into(),
+                    );
                     return;
                 }
             }
@@ -322,20 +349,23 @@ pub(super) fn copy_referenced_local_assets(
                 return;
             }
         }
+        if let Some(files) = &mut files {
+            files.product(&dest, hash_file_content(&dest), Some(&real_src));
+        }
         if let Some(new_url) = rewritten {
             target.url = new_url.into_text();
         }
     });
 
     match first_error {
-        Some(err) => Err(err),
+        Some(err) => Err(err.into()),
         None => Ok(()),
     }
 }
 
 fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
-    let from_parts: Vec<_> = from_dir.components().collect();
-    let to_parts: Vec<_> = to_file.components().collect();
+    let from_parts: Vec<_> = from_dir.components().collect_vec();
+    let to_parts: Vec<_> = to_file.components().collect_vec();
     let common = from_parts
         .iter()
         .zip(&to_parts)

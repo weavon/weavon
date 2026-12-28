@@ -436,6 +436,7 @@ fn main() -> std::io::Result<()> {
         "#include \"lutf8lib_inst.c\"\n",
         "#include \"linit.c\"\n",
         "#include \"weavon_finalizer.c\"\n",
+        "#include \"weavon_state.c\"\n",
     );
     std::fs::write(&lua_one, lua_one_src)?;
     let _ = SOURCES;
@@ -454,11 +455,14 @@ fn main() -> std::io::Result<()> {
     std::fs::write(&lpeg_one, lpeg_one_src)?;
     build.file(&lpeg_one);
     println!("cargo:rerun-if-changed=src/bridge.c");
+    println!("cargo:rerun-if-changed=src/list.c");
     println!("cargo:rerun-if-changed=src/debug_guard.c");
     println!("cargo:rerun-if-changed=src/weavon_debt.c");
     println!("cargo:rerun-if-changed=src/weavon_finalizer.c");
+    println!("cargo:rerun-if-changed=src/weavon_state.c");
     println!("cargo:rerun-if-changed=src/weavon_stack.c");
     build.file("src/bridge.c");
+    build.file("src/list.c");
     build.file("src/weavon_stack.c");
     optimize_for_size(&mut build);
     // rustc puts the archive directly after the rlib of this crate, before

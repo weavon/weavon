@@ -176,6 +176,7 @@ fn preflight_rejects_other_check_modes() -> Result {
             &["--checks", "pdf", "doc.pdf"],
             "without --checks or --evidence",
         ),
+        (&["--signatures", "doc.pdf"], "without another check"),
         (&["--overlay", "out", "doc.pdf"], "need --preflight"),
         (&["--contact-sheet", "doc.pdf"], "need --preflight"),
     ] {

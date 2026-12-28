@@ -1,33 +1,29 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
-use crate::error::IndexError;
+use crate::error::Result;
 
-const SIGNS: [(&str, &str); 10] = [
-    ("US$", "usd"),
-    ("HK$", "hkd"),
-    ("C$", "cad"),
-    ("A$", "aud"),
-    ("S$", "sgd"),
-    ("$", "usd"),
-    ("\u{20AC}", "eur"),
-    ("\u{A3}", "gbp"),
-    ("\u{A5}", "jpy"),
-    ("\u{20B9}", "inr"),
-];
-const CODES: [&str; 19] = [
-    "AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "INR", "JPY", "KRW", "MXN",
-    "NOK", "NZD", "SEK", "SGD", "USD", "ZAR",
-];
-const SCALES: [(&str, usize); 4] = [
+const SIGNS: &str =
+    "US$ usd HK$ hkd C$ cad A$ aud S$ sgd $ usd \u{20AC} eur \u{A3} gbp \u{A5} jpy \u{20B9} inr";
+const CODES: &str = "aud brl cad chf cny dkk eur gbp hkd inr jpy krw mxn nok nzd sek sgd usd zar";
+pub(crate) const SCALES: [(&str, u32); 4] = [
     ("thousand", 3),
     ("million", 6),
     ("billion", 9),
     ("trillion", 12),
 ];
+
+pub(crate) fn signs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let mut parts = SIGNS.split(' ');
+    std::iter::from_fn(move || Some((parts.next()?, parts.next()?)))
+}
+
+pub(crate) fn is_code(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_uppercase())
+        && CODES.split(' ').any(|code| code.eq_ignore_ascii_case(text))
+}
 
 struct Number {
     negative: bool,
@@ -36,24 +32,74 @@ struct Number {
     span: Range<usize>,
 }
 
-pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
-    let mut taken: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut push = |span: Range<usize>, code: &str, number: &Number, scale: usize| {
-        if taken
-            .range(..span.end)
-            .next_back()
-            .is_some_and(|(_, &end)| end > span.start)
-        {
+/// The spans of the amounts found so far, which never overlap, in two lists
+/// sorted by start. `run` holds the spans of the current pass over the text,
+/// so a new span can overlap only the last one. `settled` holds the spans of
+/// the earlier passes. A span that starts before the last span of `run`
+/// begins a new pass.
+#[derive(Default)]
+struct Taken {
+    settled: Vec<Range<usize>>,
+    run: Vec<Range<usize>>,
+}
+
+impl Taken {
+    fn take_if_free(&mut self, span: &Range<usize>) -> bool {
+        if self.run.last().is_some_and(|last| span.start < last.start) {
+            self.settle();
+        }
+        let after = self
+            .settled
+            .partition_point(|taken| taken.end <= span.start);
+        let in_settled = self
+            .settled
+            .get(after)
+            .is_some_and(|taken| taken.start < span.end);
+        if in_settled || self.run.last().is_some_and(|last| span.start < last.end) {
+            return false;
+        }
+        self.run.push(span.clone());
+        true
+    }
+
+    fn settle(&mut self) {
+        let (mut earlier, mut later) = (self.settled.len(), self.run.len());
+        self.settled.resize(earlier + later, 0..0);
+        while let Some(last) = later.checked_sub(1) {
+            let span = match earlier.checked_sub(1) {
+                Some(before) if self.settled[before].start > self.run[last].start => {
+                    earlier = before;
+                    self.settled[before].clone()
+                }
+                _ => {
+                    later = last;
+                    self.run[last].clone()
+                }
+            };
+            self.settled[earlier + later] = span;
+        }
+        self.run.clear();
+    }
+}
+
+pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
+    if !scan.has_digit {
+        return Ok(());
+    }
+    let mut taken = Taken::default();
+    let mut push = |span: Range<usize>, code: &str, number: &Number, scale: u32| {
+        if !taken.take_if_free(&span) {
             return Ok(());
         }
-        taken.insert(span.start, span.end);
         found.push(scan.entity(
             EntityKind::Amount,
-            format!("{code} {}", value(number, scale)),
+            format!("{code} {}", value(number, scale as usize)),
             span,
         ))
     };
-    for (sign, code) in SIGNS {
+    let ends_a_sign = |c| matches!(c, '$' | '\u{20AC}' | '\u{A3}' | '\u{A5}' | '\u{20B9}');
+    let has_sign = scan.text.contains(ends_a_sign);
+    for (sign, code) in signs().take_while(|_| has_sign) {
         for (start, _) in scan.text.match_indices(sign) {
             if !scan.boundary_before(start) {
                 continue;
@@ -79,25 +125,21 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), Inde
             push(start..end, code, &number, scale)?;
         }
     }
-    for code in CODES {
-        for (start, _) in scan.text.match_indices(code) {
-            if !scan.boundary_before(start) || !scan.boundary_after(start + code.len()) {
+    for code in CODES.split(' ') {
+        for start in scan.words(code) {
+            let end = start + code.len();
+            let written = scan.text.at(start..end);
+            if written.bytes().any(|byte| byte.is_ascii_lowercase()) {
                 continue;
             }
-            let lower = code.to_ascii_lowercase();
-            let at = spaces_end(scan.text, start + code.len());
-            if at > start + code.len()
+            let at = spaces_end(scan.text, end);
+            if at > end
                 && let Some(number) = number_at(scan, at)
             {
                 let (scale, end) = scale_after(scan, number.span.end);
-                push(start..end, &lower, &number, scale)?;
+                push(start..end, code, &number, scale)?;
             } else if let Some((number, scale)) = number_before(scan, start) {
-                push(
-                    number.span.start..start + code.len(),
-                    &lower,
-                    &number,
-                    scale,
-                )?;
+                push(number.span.start..end, code, &number, scale)?;
             }
         }
     }
@@ -147,7 +189,7 @@ fn number_at(scan: &Scan<'_>, at: usize) -> Option<Number> {
     })
 }
 
-fn scale_after(scan: &Scan<'_>, end: usize) -> (usize, usize) {
+fn scale_after(scan: &Scan<'_>, end: usize) -> (u32, usize) {
     let at = spaces_end(scan.text, end);
     if at == end {
         return (0, end);
@@ -160,7 +202,7 @@ fn scale_after(scan: &Scan<'_>, end: usize) -> (usize, usize) {
         .map_or((0, end), |&(word, power)| (power, at + word.len()))
 }
 
-fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, usize)> {
+fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, u32)> {
     let head = scan.text.at(..code).trim_end_matches(is_space);
     if head.len() == code {
         return None;

@@ -1,3 +1,4 @@
+mod claims;
 mod color;
 mod content;
 mod document;
@@ -9,6 +10,7 @@ mod report;
 mod rules;
 mod sweep;
 mod xml;
+mod xmp;
 
 use std::fmt;
 
@@ -19,9 +21,14 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
+pub(crate) use claims::shared_packet;
+pub use claims::{PdfAClaim, StandardClaims, remove_claims, unshared_claims};
 pub use facturx::{FacturXFinding, FacturXReport, FacturXRuleId, check_facturx};
+pub(crate) use intent::{IccHeader, Process};
 pub use report::{CheckFinding, CheckSeverity};
 pub use rules::PdfXRuleId;
+pub use xmp::Xmp;
+pub(crate) use xmp::{Property, replaced};
 
 use report::{Findings, Place};
 
@@ -196,11 +203,17 @@ struct Check<'a, 's> {
 
 impl Check<'_, '_> {
     fn report(&mut self, rule: PdfXRuleId, place: Place, message: impl Into<String>) {
+        self.report_inner(rule, place, message.into());
+    }
+
+    #[inline(never)]
+    fn report_inner(&mut self, rule: PdfXRuleId, place: Place, message: String) {
         self.findings
             .add(rule, rule.severity(self.profile), place, message);
     }
 }
 
+#[inline(never)]
 fn follow(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<(Option<ObjRef>, Indirect)>> {
     let Some(value) = value else {
         return Ok(None);
@@ -209,6 +222,7 @@ fn follow(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<(Option<Obj
         .filter(|(_, found)| *found != Indirect::Object(Object::Null)))
 }
 
+#[inline(never)]
 fn value_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Option<Object>> {
     Ok(match follow(doc, dict.get(key))? {
         Some((_, Indirect::Object(object))) => Some(object),
@@ -216,6 +230,7 @@ fn value_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Option<Object>>
     })
 }
 
+#[inline(never)]
 fn dict_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Option<Dict>> {
     Ok(match value_of(doc, dict, key)? {
         Some(Object::Dict(found)) => Some(found),
@@ -223,6 +238,7 @@ fn dict_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Option<Dict>> {
     })
 }
 
+#[inline(never)]
 fn text_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Option<String>> {
     Ok(match value_of(doc, dict, key)? {
         Some(Object::String(text)) => Some(text.to_text()),
@@ -230,6 +246,7 @@ fn text_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Option<String>> 
     })
 }
 
+#[inline(never)]
 fn list_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Vec<Object>> {
     Ok(match value_of(doc, dict, key)? {
         Some(Object::Array(items)) => items,
@@ -237,6 +254,10 @@ fn list_of(doc: &CosDoc<'_>, dict: &Dict, key: &[u8]) -> Result<Vec<Object>> {
     })
 }
 
+#[inline(never)]
 fn show(name: &[u8]) -> String {
-    format!("/{}", String::from_utf8_lossy(name))
+    let mut out = String::with_capacity(name.len() + 1);
+    out.push('/');
+    out.push_str(&String::from_utf8_lossy(name));
+    out
 }

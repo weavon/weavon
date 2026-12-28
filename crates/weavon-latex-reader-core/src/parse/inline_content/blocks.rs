@@ -1,5 +1,23 @@
 use super::*;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    /// In tests: the number of blocks that rules returned in a list, which
+    /// their callers move.
+    pub static RETURNED_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs a rule that adds to `blocks`. On an error, `blocks` holds only the
+/// blocks from before the rule.
+pub fn add_blocks(blocks: &mut Vec<Block>, rule: impl FnOnce(&mut Vec<Block>) -> R<()>) -> R<()> {
+    let before = blocks.len();
+    let result = rule(blocks);
+    if result.is_err() {
+        blocks.truncate(before);
+    }
+    result
+}
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn blocks(&mut self, end: End) -> R<Vec<Block>> {
@@ -9,6 +27,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             Vec::new()
         };
         self.blocks_into(&mut blocks, end)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        RETURNED_BLOCKS.set(RETURNED_BLOCKS.get() + blocks.len());
         Ok(blocks)
     }
 
@@ -26,7 +46,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 let mut pos = self.position;
                 let input_bytes = self.input.as_bytes();
-                while let Some(&tok) = self.tokens.get(pos) {
+                let tokens = self.scan_window();
+                while let Some(&tok) = tokens.get(pos) {
                     match tok.tag() {
                         KindTag::Space | KindTag::Newline | KindTag::Comment => pos += 1,
                         KindTag::Par
@@ -54,20 +75,20 @@ impl<'a, 'c> Parser<'a, 'c> {
                     .map(|(start, mark)| (start, blocks.len(), mark));
             }
             self.block_start = true;
-            let peeked = self.peek_kind();
+            let peeked = self.peek_tag();
             self.block_start = false;
-            let Some(kind) = peeked? else {
+            let Some(tag) = peeked? else {
                 break;
             };
             self.round(&mut rounds)?;
-            if kind == Kind::Word {
+            if tag == KindTag::Word {
                 match self.block_word(blocks, end)? {
                     LoopStep::Break => break,
                     LoopStep::Continue | LoopStep::Fallback => continue,
                 }
             }
-            match kind {
-                Kind::Par
+            match tag {
+                KindTag::Par
                     if self
                         .peek_raw()
                         .is_some_and(|tok| self.tok_text(tok) == "\\par") =>
@@ -76,62 +97,77 @@ impl<'a, 'c> Parser<'a, 'c> {
                     self.star();
                     self.skip_options()?;
                 }
-                Kind::Par | Kind::Space | Kind::Newline | Kind::Comment => {
+                KindTag::Par | KindTag::Space | KindTag::Newline | KindTag::Comment => {
                     self.bump();
                 }
-                // Pandoc reads a group word such as `\bgroup` at the start of
-                // a block as a command, and not as a group.
-                Kind::Open | Kind::Close
-                    if !self.native_features
-                        && (kind == Kind::Open || end != End::Close)
-                        && self.peek_raw().is_some_and(Tok::is_group_word) =>
-                {
-                    if !(self.cold.raw_block_command)(self, blocks)? {
-                        self.paragraph(blocks)?;
-                    }
-                }
-                Kind::Close => match end {
-                    End::Close => break,
-                    // LaTeX goes on after a `}` that closes no group.
-                    _ if self.native_features => {
+                KindTag::Close => match end {
+                    End::Close | End::BlockGroup => break,
+                    // LaTeX goes on after a `}` that closes no group; group
+                    // words (`\egroup`, `\endgroup`) are skipped when stray.
+                    _ if self.native_features
+                        || self.peek_raw().is_some_and(Tok::is_group_word) =>
+                    {
                         self.bump();
                     }
                     End::Environment(name) | End::Item(name) => {
-                        let message = format!("unexpected }}\nexpecting \\end{{{name}}}");
+                        let message =
+                            weavon_ast::join_text!("unexpected }\nexpecting \\end{", name, "}");
                         return Err(self
                             .peek_raw()
                             .map_or(Stop::Unexpected(Text::default()), |tok| {
                                 self.error_at(tok, &message)
                             }));
                     }
-                    _ if self.depth == self.top_depth
-                        && !self.peek_raw().is_some_and(Tok::is_group_word) =>
-                    {
+                    _ if self.depth == self.top_depth => {
                         return Err(self.unexpected());
                     }
                     _ => {
                         self.bump();
                     }
                 },
-                Kind::Open if self.unclosed_group_word_ahead() => {
+                KindTag::Open if self.unclosed_group_word_ahead() => {
                     self.bump();
                 }
-                Kind::Open if (self.cold.group_holds_block)(self) => {
-                    let control_group = self
-                        .bump()
-                        .is_some_and(|tok| self.tok_text(&tok).starts_with("\\begingroup"));
-                    let inner = if control_group {
-                        self.nested(|parser| parser.blocks(End::Close))?
+                KindTag::Open => {
+                    let mode = (self.cold.group_mode)(self);
+                    if mode == GroupMode::Inline {
+                        self.paragraph(blocks)?;
                     } else {
-                        self.group(|parser| parser.blocks(End::Close))?
-                    };
-                    self.close_group()?;
-                    blocks.extend(inner);
+                        let is_group_word = self.bump().is_some_and(|tok| tok.is_group_word());
+                        let inner_end = if is_group_word {
+                            End::Close
+                        } else {
+                            End::BlockGroup
+                        };
+                        add_blocks(blocks, |blocks| self.group_blocks(blocks, inner_end, mode))?;
+                    }
                 }
                 _ => self.paragraph(blocks)?,
             }
         }
         self.finish_span_round(span_round, blocks);
+        Ok(())
+    }
+
+    fn group_blocks(&mut self, blocks: &mut Vec<Block>, end: End, mode: GroupMode) -> R<()> {
+        self.group(|parser| parser.blocks_into(blocks, end))?;
+        if end != End::BlockGroup {
+            return self.close_group();
+        }
+        match self.peek_raw() {
+            Some(tok) if tok.tag() == KindTag::Close => {
+                self.bump();
+            }
+            Some(_) => {}
+            None => {
+                let message = if mode == GroupMode::UnclosedNoBlock {
+                    "unexpected ()\nexpecting \\end{document}"
+                } else {
+                    "unexpected end of input\nexpecting \\end{document}"
+                };
+                self.ends_inside(message)?;
+            }
+        }
         Ok(())
     }
 
@@ -144,27 +180,42 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.fast_is_active_definition(&word) {
             self.commit_body();
         }
-        self.check_argument(&word, 1)?;
+        if !(word == "write" && self.write_stream()) {
+            self.check_argument(&word, 1)?;
+        }
         if word == "end" {
             let ahead = self.environment_name_ahead_cow();
             if matches!(end, End::Environment(n) | End::Item(n) if Some(n) == ahead.as_deref()) {
+                return Ok(LoopStep::Break);
+            }
+            if end == End::BlockGroup
+                && !self.native_features
+                && ahead.as_deref() == Some("document")
+            {
                 return Ok(LoopStep::Break);
             }
             if self.native_features {
                 // In native mode, `\end` closes each open group, and
                 // `\end{document}` each open environment. Other `\end`
                 // commands that close no environment are skipped.
-                if end == End::Close || end != End::Input && ahead.as_deref() == Some("document") {
+                if matches!(end, End::Close | End::BlockGroup)
+                    || end != End::Input && ahead.as_deref() == Some("document")
+                {
                     return Ok(LoopStep::Break);
                 }
                 self.bump();
                 self.skip_argument_tokens();
                 return Ok(LoopStep::Continue);
             }
-            return Err(self.stray_end(end));
+            return Err((self.cold.stray_end)(self, end));
         }
-        if word == "item" && matches!(end, End::Item(_)) {
-            return Ok(LoopStep::Break);
+        if word == "item" {
+            if matches!(end, End::Item(_)) {
+                return Ok(LoopStep::Break);
+            }
+            if self.in_list && !self.native_features {
+                return Err(self.unexpected());
+            }
         }
         if word == "begin" {
             let environment = self.environment_name_ahead_cow().unwrap_or_default();
@@ -174,144 +225,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 return Err(Stop::NestedDocument);
             }
-            if !self.raw_tex()
-                && matches!(&*environment, "enumerate" | "itemize")
-                && !self.environments.contains_key(&environment)
-                && !self.theorems.contains(&environment)
-                && self.pending.is_empty()
-                && self.recorders.is_empty()
-                && self.skips.is_empty()
-                && self.spans.is_none()
-                && !self.finished
-            {
-                let saved_pos = self.position;
-                let saved_bumps = self.bumps;
-                let saved_quotes = self.quote_kinds.len();
-                let saved_sections = self.sections;
-                let prev_len = blocks.len();
-                let res = self.group(|parser| match parser.fast_list(&environment, blocks) {
-                    Ok(handled) => Ok(handled),
-                    Err(Stop::Unexpected(_)) => {
-                        blocks.truncate(prev_len);
-                        parser.position = saved_pos;
-                        parser.pending.clear();
-                        parser.pending_origins.clear();
-                        parser.last_origin = None;
-                        parser.expansion_call = None;
-                        parser.profile_valid = 0;
-                        parser.quote_kinds.truncate(saved_quotes);
-                        parser.sections = saved_sections;
-                        parser.skip_raw_environment(&environment)?;
-                        Ok(true)
-                    }
-                    Err(err) => Err(err),
-                });
-                match res {
-                    Ok(true) => return Ok(LoopStep::Continue),
-                    Ok(false) => {
-                        blocks.truncate(prev_len);
-                        self.position = saved_pos;
-                        self.bumps = saved_bumps;
-                        self.overlay_end = usize::MAX;
-                        self.pending.clear();
-                        self.pending_origins.clear();
-                        self.last_origin = None;
-                        self.expansion_call = None;
-                        self.profile_valid = 0;
-                        self.quote_kinds.truncate(saved_quotes);
-                        self.sections = saved_sections;
-                    }
-                    Err(err) => {
-                        blocks.truncate(prev_len);
-                        return Err(err);
-                    }
-                }
-            }
-            if !self.raw_tex()
-                && matches!(&*environment, "Shaded" | "Highlighting")
-                && !self.environments.contains_key(&environment)
-                && !self.theorems.contains(&environment)
-                && self.pending.is_empty()
-                && self.recorders.is_empty()
-                && self.skips.is_empty()
-                && self.spans.is_none()
-                && !self.finished
-            {
-                let saved_pos = self.position;
-                let saved_quotes = self.quote_kinds.len();
-                let saved_sections = self.sections;
-                let prev_len = blocks.len();
-                let res = self.group(|parser| {
-                    let body_res: R<()> = (|| {
-                        parser.bump();
-                        parser.skip_argument_tokens();
-                        parser.skip_options()?;
-                        let inner = parser.blocks(End::Environment(&environment))?;
-                        blocks.push(Block::div(
-                            Attr::new("", vec![text_from(&environment)], vec![]),
-                            inner,
-                        ));
-                        if parser.peek_raw().is_none() {
-                            parser.ends_inside(&format!(
-                                "unexpected end of input\nexpecting \\end{{{environment}}}"
-                            ))?;
-                        }
-                        parser.end_environment();
-                        Ok(())
-                    })();
-                    match body_res {
-                        Ok(()) => Ok(()),
-                        Err(Stop::Unexpected(_)) => {
-                            blocks.truncate(prev_len);
-                            parser.position = saved_pos;
-                            parser.pending.clear();
-                            parser.pending_origins.clear();
-                            parser.last_origin = None;
-                            parser.expansion_call = None;
-                            parser.profile_valid = 0;
-                            parser.quote_kinds.truncate(saved_quotes);
-                            parser.sections = saved_sections;
-                            parser.skip_raw_environment(&environment)
-                        }
-                        Err(err) => Err(err),
-                    }
-                });
-                if let Err(err) = res {
-                    blocks.truncate(prev_len);
-                    return Err(err);
-                }
-                return Ok(LoopStep::Continue);
-            }
-            let is_math = (self.cold.begin_environment)(
-                self,
-                &environment,
-                blocks,
-                matches!(end, End::Item(_)),
-            )?;
-            if is_math {
+            if (self.cold.begin_environment)(self, &environment, blocks)? {
                 self.paragraph(blocks)?;
             }
             return Ok(LoopStep::Continue);
         }
-        if let Some(unit) = SectionUnit::from_name(&word) {
-            self.bump();
-            self.skip_overlay(true);
-            self.skip_word_spaces();
-            let star = self.star();
-            self.skip_options()?;
-            let title = self.argument_inlines_untrimmed()?;
-            self.heading_fast(
-                unit.header_level() + self.level_offset,
-                Some(Sectioning { unit, star }),
-                title,
-                blocks,
-            )?;
-            return Ok(LoopStep::Continue);
-        }
-        if !weavon_ast::is_name!(
-            &*word,
-            "emph" | "textbf" | "textit" | "texttt" | "href" | "url" | "cite" | "footnote"
-        ) && (self.cold.block_command)(self, &word, blocks)?
+        if !weavon_ast::is_name!(&*word, "href" | "url" | "cite" | "footnote")
+            && (self.cold.block_command)(self, &word, blocks)?
         {
             return Ok(LoopStep::Continue);
         }
@@ -321,7 +241,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     fn finish_span_round(
         &mut self,
-        round: Option<(usize, usize, weavon_core::spans::RecorderMark)>,
+        round: Option<(usize, usize, weavon_core::RecorderMark)>,
         blocks: &[Block],
     ) {
         let Some((start, count, mark)) = round else {
@@ -338,34 +258,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    fn stray_end(&mut self, end: End) -> Stop {
-        match end {
-            End::Environment(name) | End::Item(name) => {
-                self.bump();
-                let expecting = format!("expecting \\end{{{name}}}");
-                self.skip_spaces();
-                match self.peek_raw() {
-                    Some(tok) if tok.tag() != KindTag::Open => self.error_at(
-                        tok,
-                        &format!("unexpected {}\n{expecting}", self.tok_first_text(tok)),
-                    ),
-                    _ => {
-                        self.argument_tokens();
-                        let SourcePos { line, column, .. } = self.position_of_next();
-                        self.error_at_position(line, column, &expecting)
-                    }
-                }
-            }
-            End::Input if self.copies == 0 => self.unexpected(),
-            End::Input | End::Close => self.unexpected_word(),
-        }
-    }
-
     /// A paragraph. It consumes one token at least, so that each loop
     /// that calls it ends.
     pub fn paragraph(&mut self, blocks: &mut Vec<Block>) -> R<()> {
         let before = self.bumps;
-        let mut inlines = self.take_inlines();
+        let mut inlines = self.take_inlines_cap(64);
         let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);
         let trimmed = self.finish_inlines_trimmed(inlines);
         if !trimmed.is_empty() {
@@ -405,6 +302,23 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// and is not empty. An overlay of only letters must be the name of one
     /// Beamer mode, such as `handout`.
     pub fn overlay_len(&self, skip: usize, after_word: bool) -> Option<usize> {
+        if !self.finished && self.pending.is_empty() && self.skips.is_empty() {
+            let mut at = self.position + skip;
+            if after_word {
+                while self
+                    .tokens
+                    .get(at)
+                    .is_some_and(|tok| tok.tag() == KindTag::Space)
+                {
+                    at += 1;
+                }
+            }
+            if !self.tokens.get(at).is_some_and(|tok| {
+                tok.tag() == KindTag::Other && tok.raw_payload() == u32::from(b'<')
+            }) {
+                return None;
+            }
+        }
         const MODES: [&str; 6] = [
             "beamer",
             "second",
@@ -413,14 +327,14 @@ impl<'a, 'c> Parser<'a, 'c> {
             "presentation",
             "article",
         ];
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         let mut spaces = 0;
         if after_word {
             while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
                 spaces += 1;
             }
         }
-        tokens.next_if(|tok| tok.kind() == Kind::Other('<'))?;
+        tokens.next_if(|tok| tok.is_other('<'))?;
         let mut inside = 0;
         let mut only_letters = true;
         let mut mode = false;
@@ -437,17 +351,17 @@ impl<'a, 'c> Parser<'a, 'c> {
                     let text = self.tok_text(tok);
                     mode = inside == 0 && MODES.contains(&text);
                     inside += 1;
-                    only_letters &= text.chars().all(char::is_alphabetic);
+                    only_letters &= text.chars().all(is_haskell_alpha);
                 }
                 Kind::Space => {
                     inside += 1;
                     only_letters = false;
                 }
                 Kind::Other(c)
-                    if c.is_alphanumeric() || matches!(c, ',' | '+' | '-' | '|' | '@' | ':') =>
+                    if is_haskell_alphanum(c) || matches!(c, ',' | '+' | '-' | '|' | '@' | ':') =>
                 {
                     inside += 1;
-                    only_letters &= c.is_alphabetic();
+                    only_letters &= is_haskell_alpha(c);
                 }
                 _ => return None,
             }

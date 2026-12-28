@@ -4,6 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::shared::{str_from, str_to};
 
+use super::reading::Offsets;
 use super::{Category, Hit};
 
 /// Sorts the spans and joins the spans that overlap. A joined span keeps
@@ -11,109 +12,87 @@ use super::{Category, Hit};
 pub(super) fn merge_hits(mut hits: Vec<Hit>) -> Vec<Hit> {
     use weavon_ast::SortCold as _;
     hits.sort_cold_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
-    let mut merged: Vec<Hit> = Vec::with_capacity(hits.len());
-    for hit in hits {
-        match merged.last_mut() {
-            Some(last) if hit.0 < last.1 => last.1 = last.1.max(hit.1),
-            _ => merged.push(hit),
+    hits.dedup_by(|hit, last| {
+        if hit.0 >= last.1 {
+            return false;
         }
-    }
-    merged
-}
-
-/// Decodes each `%XX` escape of `text`, and each `+` after the first `?`,
-/// which a URL query uses for a space. The second value gives, for each
-/// byte of the decoded text and for its end, the offset in `text`.
-/// Returns `None` when `text` has no escape. An escape that does not give
-/// UTF-8 text stays encoded unless it is ASCII.
-pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
-    let query = text.find('?').map_or(text.len(), |at| at + 1);
-    if !text.contains('%') && !text[query..].contains('+') {
-        return None;
-    }
-    let decode = |ascii_only: bool| {
-        let bytes = text.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut origin = Vec::with_capacity(bytes.len() + 1);
-        let mut at = 0;
-        while let Some(&b) = bytes.get(at) {
-            let escaped = (b == b'%')
-                .then(|| bytes.get(at + 1..at + 3))
-                .flatten()
-                .filter(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-                .and_then(|pair| std::str::from_utf8(pair).ok())
-                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .filter(|byte| !ascii_only || byte.is_ascii());
-            origin.push(at);
-            match escaped {
-                Some(byte) => {
-                    out.push(byte);
-                    at += 3;
-                }
-                None if b == b'+' && at >= query => {
-                    out.push(b' ');
-                    at += 1;
-                }
-                None => {
-                    out.push(b);
-                    at += 1;
-                }
-            }
-        }
-        origin.push(bytes.len());
-        (out, origin)
-    };
-    let (bytes, origin) = decode(false);
-    let (decoded, origin) = match String::from_utf8(bytes) {
-        Ok(decoded) => (decoded, origin),
-        Err(_) => {
-            let (bytes, origin) = decode(true);
-            (String::from_utf8(bytes).ok()?, origin)
-        }
-    };
-    (decoded != text).then_some((decoded, origin))
-}
-
-/// Maps fullwidth ASCII (`U+FF01..=U+FF5E`) to ASCII (`!`..=`~`) and strips
-/// zero-width obfuscation characters (`U+200B`, `U+200C`, `U+200D`, `U+FEFF`).
-/// Returns `None` when `text` contains none of those characters. The second
-/// and third vectors give, for each byte of the normalized string, the
-/// inclusive start and exclusive end byte offsets in `text`.
-pub(super) fn normalize_obfuscated(text: &str) -> Option<(String, Vec<usize>, Vec<usize>)> {
-    let needs_norm = text.chars().any(|ch| {
-        matches!(
-            ch,
-            '\u{FF01}'..='\u{FF5E}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'
-        )
+        last.1 = last.1.max(hit.1);
+        true
     });
-    if !needs_norm {
-        return None;
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut starts = Vec::with_capacity(text.len());
-    let mut ends = Vec::with_capacity(text.len());
-    for (idx, ch) in text.char_indices() {
-        let end = idx + ch.len_utf8();
-        match ch {
-            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' => {}
-            '\u{FF01}'..='\u{FF5E}' => {
-                if let Some(ascii) = char::from_u32(u32::from(ch) - 0xFEE0) {
-                    out.push(ascii);
-                    starts.push(idx);
-                    ends.push(end);
-                }
-            }
-            other => {
-                let before = out.len();
-                out.push(other);
-                for _ in before..out.len() {
-                    starts.push(idx);
-                    ends.push(end);
-                }
-            }
+    hits
+}
+
+fn percent_char(raw: &[u8]) -> Option<char> {
+    let mut bytes = [0; 4];
+    for (i, part) in raw.as_chunks::<3>().0.iter().take(4).enumerate() {
+        let [b'%', hi, lo] = part else {
+            return None;
+        };
+        *bytes.get_mut(i)? =
+            (char::from(*hi).to_digit(16)? * 16 + char::from(*lo).to_digit(16)?) as u8;
+        if let Ok(text) = std::str::from_utf8(bytes.get(..=i)?) {
+            return text.chars().next();
         }
     }
-    Some((out, starts, ends))
+    None
+}
+
+/// Invalid escapes stay literal. A plus sign denotes a space only in a URL query.
+pub(super) fn percent_decoded(text: &str) -> Option<(String, Offsets)> {
+    let query = text.find('?').map_or(text.len(), |at| at + 1);
+    let mut out = String::new();
+    let mut offsets = Offsets::default();
+    let mut start = 0;
+    for (at, mark) in text.bytes().enumerate() {
+        if at < start {
+            continue;
+        }
+        let (ch, end) = if mark == b'+' && at >= query {
+            (' ', at + 1)
+        } else if mark == b'%'
+            && let Some(ch) = percent_char(text.as_bytes().get(at..)?)
+        {
+            (ch, at + 3 * ch.len_utf8())
+        } else {
+            continue;
+        };
+        out.push_str(text.get(start..at)?);
+        let before = out.len();
+        out.push(ch);
+        if mark == b'%' {
+            offsets.record(before, out.len(), end);
+        }
+        start = end;
+    }
+    if start == 0 {
+        return None;
+    }
+    out.push_str(text.get(start..)?);
+    Some((out, offsets))
+}
+
+pub(super) const SOFT_HYPHEN: char = '\u{AD}';
+
+/// Returns the ASCII character for a fullwidth character, a space or a hyphen.
+/// Returns `None` for a soft hyphen, a direction mark and the
+/// zero-width obfuscation characters (`U+200B`, `U+200C`, `U+200D`, `U+FEFF`).
+/// An em dash stays, because it divides two phrases and not one value.
+pub(super) fn plain(ch: char) -> Option<char> {
+    match ch {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(ch) - 0xFEE0),
+        '\u{2010}'..='\u{2013}' | '\u{2212}' | '\u{FE63}' => Some('-'),
+        SOFT_HYPHEN
+        | '\u{34F}'
+        | '\u{61C}'
+        | '\u{180E}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' => None,
+        _ if !ch.is_ascii() && ch.is_whitespace() => Some(' '),
+        _ => Some(ch),
+    }
 }
 
 /// Returns the length of the user and the password of a URI such as

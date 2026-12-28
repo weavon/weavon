@@ -290,7 +290,14 @@ fn rewrite_links<'a>(
     chunks: impl IntoIterator<Item = (&'a str, &'a mut Vec<Block>)>,
     fragment: impl Fn(&str) -> Text,
 ) -> Vec<(Text, &'a str)> {
-    let mut chunks: Vec<_> = chunks.into_iter().collect();
+    rewrite_links_dyn(chunks.into_iter().collect(), &fragment)
+}
+
+#[inline(never)]
+fn rewrite_links_dyn<'a>(
+    mut chunks: Vec<(&'a str, &'a mut Vec<Block>)>,
+    fragment: &dyn Fn(&str) -> Text,
+) -> Vec<(Text, &'a str)> {
     let mut paths: Vec<(Text, &'a str)> = Vec::new();
     for (path, blocks) in &mut chunks {
         let mut record = |attr: &weavon_ast::Attr| {
@@ -324,7 +331,7 @@ fn rewrite_links<'a>(
                 && let Ok(idx) = paths.binary_search_by(|(k, _)| k.as_str().cmp(id))
                 && let Some(&(_, path)) = paths.get(idx)
             {
-                b.2.url = super::text_owned(format!("{path}#{}", fragment(id)));
+                b.2.url = super::text_owned(weavon_ast::join_text!(path, "#", fragment(id)));
             }
         });
     }

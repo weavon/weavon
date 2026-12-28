@@ -28,9 +28,12 @@
 
 #[cfg(target_arch = "wasm32")]
 mod abi;
+mod fuel;
 
 use std::fmt;
 use std::io;
+
+pub use fuel::{RESTRICTED_FUEL, fueled, has_fuel, has_room, proceed};
 
 /// The largest number of bytes of one `read_at` call of the host. It is
 /// below the read limit of `PluginLimits::restricted` of
@@ -148,6 +151,7 @@ impl From<Error> for io::Error {
 #[derive(Debug)]
 pub struct Input {
     len: u64,
+    fuel: u64,
     #[cfg(not(target_arch = "wasm32"))]
     bytes: Vec<u8>,
 }
@@ -157,15 +161,25 @@ impl Input {
     fn from_host() -> Self {
         Input {
             len: u64::try_from(abi::input_size()).unwrap_or(0),
+            fuel: fuel::start(),
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn from_bytes(bytes: Vec<u8>) -> Self {
+    fn from_bytes(bytes: Vec<u8>, fuel: u64) -> Self {
         Input {
             len: bytes.len() as u64,
+            fuel,
             bytes,
         }
+    }
+
+    /// Scales `units`, a budget that fits [`RESTRICTED_FUEL`], to the fuel that
+    /// the host had for the run at its start. So a budget below
+    /// `RESTRICTED_FUEL` stays below the limit of each host.
+    pub fn scale(&self, units: u64) -> u64 {
+        let units = u128::from(units) * u128::from(self.fuel) / u128::from(RESTRICTED_FUEL);
+        u64::try_from(units).unwrap_or(u64::MAX)
     }
 
     /// Returns the size of the input in bytes.
@@ -235,8 +249,8 @@ impl Input {
     ///
     /// # Errors
     ///
-    /// [`Error::TooLarge`] when `len` is larger than `cap`,
-    /// [`Error::UnexpectedEof`] when the input ends before `offset + len`,
+    /// [`Error::TooLarge`] when `len` is larger than `cap` or than the free
+    /// memory, [`Error::UnexpectedEof`] when the input ends before `offset + len`,
     /// and the error that the host gives.
     pub fn read_slice_at(&self, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, Error> {
         if len > cap {
@@ -246,8 +260,17 @@ impl Input {
             return Err(Error::UnexpectedEof);
         }
         let size = usize::try_from(len).map_err(|_| Error::TooLarge { len, cap })?;
-        let mut bytes = vec![0; size];
-        self.read_exact_at(offset, &mut bytes)?;
+        let mut bytes = Vec::new();
+        let memory = bytes.try_reserve_exact(size);
+        memory.map_err(|_| Error::TooLarge { len, cap })?;
+        // A `resize` to the full size uses more fuel than these parts.
+        let mut chunk = [0; 8 << 10];
+        while bytes.len() < size {
+            let count = chunk.len().min(size - bytes.len());
+            let part = chunk.get_mut(..count).unwrap_or_default();
+            self.read_exact_at(offset.saturating_add(bytes.len() as u64), part)?;
+            bytes.extend_from_slice(part);
+        }
         Ok(bytes)
     }
 }
@@ -314,15 +337,24 @@ impl io::Write for Output {
 }
 
 fn run_with(entry: Entry, input: &Input, output: &mut Output) -> i32 {
-    let result =
-        entry(input, output).and_then(|()| io::Write::flush(output).map_err(|_| Failure::Output));
+    let result = entry(input, output);
+    if fuel::is_stopped() {
+        return Failure::Limit.status();
+    }
+    let result = result.and_then(|()| io::Write::flush(output).map_err(|_| Failure::Output));
     result.map_or_else(Failure::status, |()| 0)
 }
 
 #[doc(hidden)]
 #[cfg(target_arch = "wasm32")]
 pub fn __run(entry: Entry) -> i32 {
-    run_with(entry, &Input::from_host(), &mut Output::default())
+    /// The fuel that a plugin can use before it asks the host for the first time.
+    const UNITS_TO_START: u64 = 300_000;
+    let input = Input::from_host();
+    if !has_fuel(UNITS_TO_START) {
+        return Failure::Limit.status();
+    }
+    run_with(entry, &input, &mut Output::default())
 }
 
 /// Exports `entry`, a function of type [`Entry`], as `weavon_plugin_run`
@@ -354,11 +386,20 @@ pub struct HostRun {
 }
 
 /// Runs `entry` on `input` in memory, with the status rules of
-/// `weavon_plugin_run`.
+/// `weavon_plugin_run` and the budgets of [`RESTRICTED_FUEL`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_on_bytes(entry: Entry, input: &[u8]) -> HostRun {
+    run_on_bytes_with_fuel(entry, input, RESTRICTED_FUEL)
+}
+
+/// Runs `entry` on `input` as [`run_on_bytes`] does, with the budgets of a host
+/// that has `fuel` at the start of the run. The run does not count the fuel that
+/// it uses.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_on_bytes_with_fuel(entry: Entry, input: &[u8], fuel: u64) -> HostRun {
+    let input = Input::from_bytes(input.to_vec(), fuel);
     let mut output = Output::default();
-    let status = run_with(entry, &Input::from_bytes(input.to_vec()), &mut output);
+    let status = run_with(entry, &input, &mut output);
     HostRun {
         status,
         output: output.sink,

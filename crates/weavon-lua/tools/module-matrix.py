@@ -984,6 +984,30 @@ GROUPS["lpeg-re-generated"] = [
     )
 ]
 
+GROUPS["list-length-and-errors"] = [
+    ("includes bad list", "return P.List.includes(123, 1)"),
+    ("includes no list", "return P.List.includes()"),
+    ("includes bad start", "return P.List.includes({}, 1, 'x')"),
+    ("includes traceback", "return select(2, xpcall(P.List.includes, debug.traceback, 123, 1))"),
+    ("find bad list", "return P.List.find(123, 1)"),
+    ("concat reads", "local l, x, y = logged_lists(1, 1) P.List.__concat(x, y) return table.concat(l, ' ')"),
+    ("concat short", "local _, x, y = logged_lists(2, 1) return P.List.__concat(x, y)"),
+    ("concat negative length", "local _, x, y = logged_lists(-3, 2) return P.List.__concat(x, y)"),
+    ("extend reads", "local l, x, y = logged_lists(1, 1) P.List.extend(x, y) return table.concat(l, ' ')"),
+    ("find at the last integer", "local l, x = logged_lists(math.maxinteger, 0) "
+        "return P.List.find(x, 'q', math.maxinteger), table.concat(l, ' ')"),
+    ("find_if at the last integer", "local l, x = logged_lists(math.maxinteger, 0) "
+        "return P.List.find_if(x, function() return false end, math.maxinteger), table.concat(l, ' ')"),
+    ("includes at the last integer", "local l, x = logged_lists(math.maxinteger, 0) "
+        "return P.List.includes(x, 'q', math.maxinteger), table.concat(l, ' ')"),
+    ("map negative length", "local _, x = logged_lists(-1, 0) return P.List.map(x, print)"),
+    ("new keeps the table", "local t = setmetatable({1}, {}) return rawequal(P.List(t), t), t"),
+    ("new with a metatable", "local m = {} return getmetatable(P.List.new(m, setmetatable({}, {}))) == m"),
+    ("new without a metatable", "return getmetatable(P.List.new(nil, setmetatable({}, {})))"),
+    ("new of a protected table", "local t = setmetatable({1}, {__metatable = 'locked'}) "
+        "return rawequal(P.List(t), t), t, getmetatable(t) == P.List"),
+]
+
 RAW_FILTERS = {
     "raw-bom":"﻿function Pandoc(d) d.meta.r = 'ok' return d end\n",
     "raw-bom-shebang": "﻿#!/usr/bin/env pandoc lua\nfunction Pandoc(d) d.meta.r = 'ok' return d end\n",
@@ -1001,6 +1025,18 @@ PRELUDES = {
     "structure": r'''
 local function doc()
   return {P.Para'intro', H(1,'a', P.Attr('ida')), P.Para'pa', H(2,'b'), H(1,'c', P.Attr('', {'unnumbered'})), H(2, 'd')}
+end
+''',
+    "list-length-and-errors": r'''
+local function logged_lists(first, second)
+  local l = {}
+  local function list(name, length)
+    return setmetatable({}, {
+      __len = function() l[#l + 1] = '#' .. name return length end,
+      __index = function(_, i) l[#l + 1] = name .. i return i end,
+    })
+  end
+  return l, list('x', first), list('y', second)
 end
 ''',
     "utils-blocks-to-inlines": BLOCKS,

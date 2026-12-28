@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
-use weavon_ast::json::JsonValue;
-use weavon_ast::{Attr, Inline, Meta, Target};
-use weavon_plugin_kit::doc::{DocumentWriter, words};
+use weavon_ast::{Attr, Inline, Target};
+use weavon_plugin_kit::doc::{DocumentWriter, concat, copy, words};
+use weavon_plugin_kit::json::JsonValue;
+use weavon_plugin_kit::work::{Kept, append, can_find_name, can_sort, collect};
 use weavon_plugin_kit::zip::Archive;
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_sdk::{Failure, Output, fueled, has_room, proceed};
 
 use crate::chat::{Chat, Edge, Message, Names, Style, Syntax, decode, utc};
 use crate::with_json;
@@ -48,20 +49,20 @@ fn token(text: &str, names: &Names) -> Option<Vec<Inline>> {
     let label = decode(label);
     let named = |id: &str| {
         if label.is_empty() {
-            names.get(id).cloned().unwrap_or_else(|| id.to_owned())
+            copy(names.get(id).unwrap_or(id))
         } else {
-            label.to_string()
+            copy(&label)
         }
     };
     let shown = match target.as_bytes().first() {
-        Some(b'@') => format!("@{}", named(&target[1..])),
-        Some(b'#') => format!("#{}", named(&target[1..])),
-        Some(b'!') if label.is_empty() => format!("@{}", &target[1..]),
+        Some(b'@') => concat(&["@", &named(&target[1..])]),
+        Some(b'#') => concat(&["#", &named(&target[1..])]),
+        Some(b'!') if label.is_empty() => concat(&["@", &target[1..]]),
         Some(b'!') => label.into_owned(),
         _ => {
             let url = decode(target);
             let text = if label.is_empty() { &url } else { &label };
-            let link = Inline::link(Attr::default(), words(text), Target::new(&*url, ""));
+            let link = Inline::link(Attr::default(), words(text), Target::new(copy(&url), ""));
             return Some(vec![link]);
         }
     };
@@ -84,25 +85,15 @@ fn conversations(
         return Ok(Vec::new());
     };
     with_json(archive, index, |root| {
-        let found = root.items().map(|item| {
-            let id = str_at(item, &["id"]).to_owned();
+        collect(root.items().map(|item| {
+            let id = copy(str_at(item, &["id"]));
             let name = str_at(item, &["name"]);
             let (folder, name) = if list == "dms.json" {
-                let members: Vec<String> = item
-                    .lookup("members")
-                    .map(|members| {
-                        members
-                            .items()
-                            .filter_map(|m| m.as_str())
-                            .map(|m| names.get(m).cloned().unwrap_or_else(|| m.to_owned()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                (id.clone(), members.join(", "))
+                (copy(&id), members(item, names))
             } else if list == "channels.json" {
-                (name.to_owned(), format!("#{name}"))
+                (copy(name), concat(&["#", name]))
             } else {
-                (name.to_owned(), name.to_owned())
+                (copy(name), copy(name))
             };
             let about = [
                 str_at(item, &["topic", "value"]),
@@ -110,22 +101,36 @@ fn conversations(
             ]
             .into_iter()
             .find(|text| !text.is_empty())
-            .unwrap_or_default()
-            .to_owned();
-            Conversation {
+            .unwrap_or_default();
+            Ok(Conversation {
                 id,
                 folder,
                 name,
-                about,
-            }
-        });
-        Ok(found.collect())
+                about: copy(about),
+            })
+        }))
     })
+}
+
+/// The names of the members of a direct message, with commas.
+fn members(conversation: JsonValue<'_>, names: &Names) -> String {
+    let mut all = String::new();
+    let members = conversation.lookup("members");
+    let members = members.iter().flat_map(JsonValue::items);
+    let members = members.filter_map(|member| member.as_str());
+    for (at, member) in members.enumerate() {
+        all.push_str(if at == 0 { "" } else { ", " });
+        let name = names.get(member).unwrap_or(member);
+        if has_room(all.try_reserve(name.len())) {
+            all.push_str(name);
+        }
+    }
+    all
 }
 
 fn users(archive: &mut Archive<'_>) -> Result<Names, Failure> {
     let Some(index) = archive.find(USERS) else {
-        return Ok(Names::new());
+        return Ok(Names::default());
     };
     with_json(archive, index, |root| {
         let names = root.items().map(|user| {
@@ -139,15 +144,19 @@ fn users(archive: &mut Archive<'_>) -> Result<Names, Failure> {
                 .into_iter()
                 .find(|name| !name.is_empty())
                 .unwrap_or_default();
-            (str_at(user, &["id"]).to_owned(), name.to_owned())
+            (copy(str_at(user, &["id"])), copy(name))
         });
-        Ok(names.collect())
+        Ok(Names::read(names))
     })
 }
 
-fn days(archive: &Archive<'_>) -> BTreeMap<String, Vec<(String, usize)>> {
-    let mut folders: BTreeMap<String, Vec<(String, usize)>> = BTreeMap::new();
-    for (index, entry) in archive.entries().iter().enumerate() {
+/// The days of each folder, with the entry of each day.
+type Days = BTreeMap<String, Vec<(String, usize)>>;
+
+fn days(archive: &Archive<'_>) -> Kept<Days> {
+    const UNITS_PER_COMPARED_DAY: u64 = 150;
+    let mut folders = Kept::new(Days::new());
+    for (index, entry) in fueled(archive.entries()).enumerate() {
         let Some((folder, file)) = entry.name.rsplit_once('/') else {
             continue;
         };
@@ -162,7 +171,7 @@ fn days(archive: &Archive<'_>) -> BTreeMap<String, Vec<(String, usize)>> {
                     byte.is_ascii_digit()
                 }
             });
-        if is_day {
+        if is_day && can_find_name(folder.len()) {
             folders
                 .entry(folder.to_owned())
                 .or_default()
@@ -170,10 +179,15 @@ fn days(archive: &Archive<'_>) -> BTreeMap<String, Vec<(String, usize)>> {
         }
     }
     for files in folders.values_mut() {
-        files.sort();
+        if can_sort(files, UNITS_PER_COMPARED_DAY) {
+            files.sort();
+        }
     }
     folders
 }
+
+/// The measured fuel to read one digit of a time.
+const UNITS_PER_TIME_BYTE: u64 = 120;
 
 fn write_day(chat: &mut Chat<'_, '_>, names: &Names, root: JsonValue<'_>) -> Result<(), Failure> {
     for item in root.items() {
@@ -182,6 +196,9 @@ fn write_day(chat: &mut Chat<'_, '_>, names: &Names, root: JsonValue<'_>) -> Res
             continue;
         }
         let ts = str_at(item, &["ts"]);
+        if !proceed(ts.len() as u64 * UNITS_PER_TIME_BYTE) {
+            break;
+        }
         let seconds = ts
             .split('.')
             .next()
@@ -192,7 +209,6 @@ fn write_day(chat: &mut Chat<'_, '_>, names: &Names, root: JsonValue<'_>) -> Res
         let user = str_at(item, &["user"]);
         let author = names
             .get(user)
-            .map(String::as_str)
             .into_iter()
             .chain([
                 str_at(item, &["user_profile", "real_name"]),
@@ -202,27 +218,20 @@ fn write_day(chat: &mut Chat<'_, '_>, names: &Names, root: JsonValue<'_>) -> Res
             .find(|name| !name.is_empty())
             .unwrap_or_default();
         let thread = str_at(item, &["thread_ts"]);
-        let files = item
-            .lookup("files")
-            .map(|files| {
-                files
-                    .items()
-                    .map(|file| {
-                        let name = [str_at(file, &["title"]), str_at(file, &["name"])]
-                            .into_iter()
-                            .find(|name| !name.is_empty())
-                            .unwrap_or_default();
-                        (name, str_at(file, &["url_private"]))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let files = item.lookup("files");
+        let files = files.iter().flat_map(JsonValue::items).map(|file| {
+            let name = [str_at(file, &["title"]), str_at(file, &["name"])]
+                .into_iter()
+                .find(|name| !name.is_empty())
+                .unwrap_or_default();
+            (name, str_at(file, &["url_private"]))
+        });
         let message = Message {
             day: &day,
             time: &time,
             author,
             text: str_at(item, &["text"]),
-            files,
+            files: collect(files.map(Ok))?,
             reply: !thread.is_empty() && thread != ts,
         };
         chat.message(&message, names)?;
@@ -232,16 +241,18 @@ fn write_day(chat: &mut Chat<'_, '_>, names: &Names, root: JsonValue<'_>) -> Res
 
 pub(crate) fn write(archive: &mut Archive<'_>, output: &mut Output) -> Result<(), Failure> {
     let names = users(archive)?;
-    let mut all = Vec::new();
+    let mut all = Kept::new(Vec::new());
     for list in LISTS {
-        all.extend(conversations(archive, list, &names)?);
+        append(&mut all, conversations(archive, list, &names)?)?;
     }
     let days = days(archive);
-    let mut doc = DocumentWriter::start(output, &Meta::default())?;
+    let mut doc = DocumentWriter::start(output, Kept::default())?;
     let mut chat = Chat::new(&mut doc, &SYNTAX);
-    for conversation in all {
+    for conversation in all.iter() {
         chat.conversation(&conversation.id, &conversation.name, &conversation.about)?;
-        for (_, index) in days.get(&conversation.folder).into_iter().flatten() {
+        let can_find = can_find_name(conversation.folder.len());
+        let days = can_find.then(|| days.get(&conversation.folder));
+        for (_, index) in days.into_iter().flatten().flatten() {
             with_json(archive, *index, |root| write_day(&mut chat, &names, root))?;
         }
     }

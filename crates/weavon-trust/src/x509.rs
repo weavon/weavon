@@ -2,7 +2,7 @@ mod path;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use weavon_core::SortCold as _;
 
 use crate::asn1::writer::{sequence, tlv};
 use crate::asn1::{
@@ -12,6 +12,7 @@ use crate::asn1::{
 use crate::cms::algorithm::{identifier, signature_algorithm};
 use crate::crypto::{Curve, PublicKey, SignatureAlgorithm};
 
+pub(crate) use path::Purpose;
 pub use path::{PathError, TrustAnchors};
 
 type Result<T> = std::result::Result<T, DerError>;
@@ -49,8 +50,14 @@ struct BasicConstraints {
     max_path_len: Option<u64>,
 }
 
-/// An X.509 certificate.
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct ExtendedKeyUsage {
+    critical: bool,
+    purposes: Vec<Vec<u8>>,
+}
+
+/// An X.509 certificate.
+#[derive(Debug, Clone, Eq)]
 pub struct Certificate {
     der: Vec<u8>,
     to_be_signed: Vec<u8>,
@@ -63,10 +70,16 @@ pub struct Certificate {
     basic_constraints: BasicConstraints,
     key_usage: Option<KeyUsage>,
     subject_key_id: Option<Vec<u8>>,
-    stamps_time: bool,
+    ext_key_usage: Option<ExtendedKeyUsage>,
     has_unknown_critical_extension: bool,
     algorithm: Option<SignatureAlgorithm>,
     signature: Vec<u8>,
+}
+
+impl PartialEq for Certificate {
+    fn eq(&self, other: &Self) -> bool {
+        self.der == other.der
+    }
 }
 
 impl Certificate {
@@ -81,29 +94,29 @@ impl Certificate {
         outer.finish()?;
         let to_be_signed = certificate.expect(SEQUENCE)?;
         let outer_algorithm = certificate.expect(SEQUENCE)?;
-        let signature = bit_string(certificate.expect(BIT_STRING)?.value)?;
+        let signature = bit_string(certificate.value(BIT_STRING)?)?;
         certificate.finish()?;
 
         let mut body = Reader::new(to_be_signed.value);
         let version = match body.optional(context(0))? {
             None => 1,
-            Some(field) => match Reader::only(field.value, INTEGER)?.value {
+            Some(field) => match Reader::only(field.value, INTEGER)? {
                 [1] => 2,
                 [2] => 3,
                 _ => return Err(DerError("a certificate has an unknown version")),
             },
         };
-        let serial = integer(body.expect(INTEGER)?.value)?;
-        if body.expect(SEQUENCE)?.whole != outer_algorithm.whole {
+        let serial = integer(body.value(INTEGER)?)?;
+        if body.whole(SEQUENCE)? != outer_algorithm.whole {
             return Err(DerError("a certificate names two signature algorithms"));
         }
-        let issuer = body.expect(SEQUENCE)?.whole;
+        let issuer = body.whole(SEQUENCE)?;
         let mut validity = body.enter(SEQUENCE)?;
         let not_before = read_time(validity.any()?)?;
         let not_after = read_time(validity.any()?)?;
         validity.finish()?;
-        let subject = body.expect(SEQUENCE)?.whole;
-        let public_key = public_key(body.expect(SEQUENCE)?.whole)?;
+        let subject = body.whole(SEQUENCE)?;
+        let public_key = public_key(body.whole(SEQUENCE)?)?;
         let mut found = Certificate {
             der: der.to_vec(),
             to_be_signed: to_be_signed.whole.to_vec(),
@@ -116,7 +129,7 @@ impl Certificate {
             basic_constraints: BasicConstraints::default(),
             key_usage: None,
             subject_key_id: None,
-            stamps_time: false,
+            ext_key_usage: None,
             has_unknown_critical_extension: false,
             algorithm: signature_algorithm(outer_algorithm.value, None)?,
             signature: signature.to_vec(),
@@ -132,11 +145,21 @@ impl Certificate {
                 return Err(later_field);
             }
             let mut extensions = Reader::enter_only(field.value, SEQUENCE)?;
-            let mut ids = HashSet::new();
-            while !extensions.is_empty() {
-                if !ids.insert(found.extension(extensions.enter(SEQUENCE)?)?) {
-                    return Err(DerError("an extension occurs two times"));
+            let mut ids = Vec::new();
+            let mut damage = None;
+            while damage.is_none() && !extensions.is_empty() {
+                let extension = extensions.enter(SEQUENCE);
+                match extension.and_then(|extension| found.extension(extension)) {
+                    Ok(id) => ids.push(id),
+                    Err(error) => damage = Some(error),
                 }
+            }
+            ids.sort_cold();
+            if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                damage = Some(DerError("an extension occurs two times"));
+            }
+            if let Some(error) = damage {
+                return Err(error);
             }
         }
         body.finish()?;
@@ -145,9 +168,9 @@ impl Certificate {
 
     fn extension<'a>(&mut self, mut extension: Reader<'a>) -> Result<&'a [u8]> {
         let flag = |value: Option<Tlv<'_>>| value.map_or(Ok(false), |flag| boolean(flag.value));
-        let id = extension.expect(OID)?.value;
+        let id = extension.value(OID)?;
         let critical = flag(extension.optional(BOOLEAN)?)?;
-        let value = extension.expect(OCTET_STRING)?.value;
+        let value = extension.value(OCTET_STRING)?;
         extension.finish()?;
         if id == oid::BASIC_CONSTRAINTS {
             let mut parts = Reader::enter_only(value, SEQUENCE)?;
@@ -160,17 +183,17 @@ impl Certificate {
             };
             parts.finish()?;
         } else if id == oid::KEY_USAGE {
-            let bits = Reader::only(value, BIT_STRING)?.value;
+            let bits = Reader::only(value, BIT_STRING)?;
             self.key_usage = Some(KeyUsage::read(bits)?);
         } else if id == oid::EXTENDED_KEY_USAGE {
             let mut list = Reader::enter_only(value, SEQUENCE)?;
             let mut purposes = Vec::new();
             while !list.is_empty() {
-                purposes.push(list.expect(OID)?.value);
+                purposes.push(list.value(OID)?.to_vec());
             }
-            self.stamps_time = critical && purposes == [oid::TIME_STAMPING];
+            self.ext_key_usage = Some(ExtendedKeyUsage { critical, purposes });
         } else if id == oid::SUBJECT_KEY_ID {
-            self.subject_key_id = Some(Reader::only(value, OCTET_STRING)?.value.to_vec());
+            self.subject_key_id = Some(Reader::only(value, OCTET_STRING)?.to_vec());
         } else {
             self.has_unknown_critical_extension |= critical;
         }
@@ -206,7 +229,33 @@ impl Certificate {
     /// Returns whether the key can sign time stamps. RFC 3161 (2.3) asks for
     /// a critical `extKeyUsage` with this one purpose.
     pub(crate) fn stamps_time(&self) -> bool {
-        self.stamps_time
+        self.ext_key_usage.as_ref().is_some_and(|eku| {
+            eku.critical
+                && eku.purposes.len() == 1
+                && eku.purposes[0].as_slice() == oid::TIME_STAMPING
+        })
+    }
+
+    pub(super) fn permits_document_signing(&self) -> bool {
+        self.ext_key_usage.as_ref().is_none_or(|eku| {
+            eku.purposes.iter().any(|purpose| {
+                matches!(
+                    purpose.as_slice(),
+                    oid::ANY_EXTENDED_KEY_USAGE | oid::DOCUMENT_SIGNING | oid::EMAIL_PROTECTION
+                )
+            })
+        })
+    }
+
+    pub(super) fn permits_timestamp_issuer(&self) -> bool {
+        self.ext_key_usage.as_ref().is_none_or(|eku| {
+            eku.purposes.iter().any(|purpose| {
+                matches!(
+                    purpose.as_slice(),
+                    oid::ANY_EXTENDED_KEY_USAGE | oid::TIME_STAMPING
+                )
+            })
+        })
     }
 
     pub(crate) fn issuer_and_serial(&self) -> Vec<u8> {
@@ -232,15 +281,15 @@ fn bit_string(value: &[u8]) -> Result<&[u8]> {
 fn public_key(info: &[u8]) -> Result<PublicKey> {
     let mut parts = Reader::new(info).enter(SEQUENCE)?;
     let (id, parameters) = identifier(parts.enter(SEQUENCE)?)?;
-    let bytes = bit_string(parts.expect(BIT_STRING)?.value)?;
+    let bytes = bit_string(parts.value(BIT_STRING)?)?;
     parts.finish()?;
     let other = || PublicKey::Other(info.to_vec());
     Ok(if id == oid::ED25519 {
         <[u8; 32]>::try_from(bytes).map_or_else(|_| other(), PublicKey::Ed25519)
     } else if id == oid::RSA {
         let mut numbers = Reader::enter_only(bytes, SEQUENCE)?;
-        let modulus = unsigned(numbers.expect(INTEGER)?.value)?.to_vec();
-        let exponent = unsigned(numbers.expect(INTEGER)?.value)?.to_vec();
+        let modulus = unsigned(numbers.value(INTEGER)?)?.to_vec();
+        let exponent = unsigned(numbers.value(INTEGER)?)?.to_vec();
         numbers.finish()?;
         PublicKey::Rsa { modulus, exponent }
     } else if id == oid::EC_PUBLIC_KEY {

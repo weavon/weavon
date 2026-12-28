@@ -1,5 +1,5 @@
 /// Sorted BMP canonical combining class ranges `(lo, hi, ccc)`.
-pub(super) const CCC_RANGES: &[(u16, u16, u8)] = &[
+pub(crate) const CCC_RANGES: &[(u16, u16, u8)] = &[
     (0x0300, 0x0314, 230),
     (0x0315, 0x0315, 232),
     (0x0316, 0x0319, 220),

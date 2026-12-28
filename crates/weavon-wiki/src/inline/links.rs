@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Target};
 use weavon_core::shared::stringify;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 use super::{Parsed, link, preserve_edge_space, url_end, url_end_with_pipe, url_start};
 use crate::Wiki;
@@ -109,21 +110,18 @@ impl Parser<'_> {
                 label
             }
         } else {
-            name.split_whitespace()
-                .enumerate()
-                .flat_map(|(index, word)| {
-                    (index != 0)
-                        .then_some(Inline::Space)
-                        .into_iter()
-                        .chain(std::iter::once(Inline::Str(
-                            weavon_core::shared::text_from(word),
-                        )))
-                })
-                .collect()
+            let mut label = Vec::new();
+            for word in name.split_whitespace() {
+                if !label.is_empty() {
+                    label.push(Inline::Space);
+                }
+                label.push(Inline::Str(weavon_core::shared::text_from(word)));
+            }
+            label
         };
         let suffix: usize = weavon_core::shared::str_range(scan.text, r.end, end)
             .chars()
-            .take_while(|c| c.is_alphabetic())
+            .take_while(|c| is_haskell_alpha(*c))
             .map(char::len_utf8)
             .sum();
         let title = stringify(&label);
@@ -134,7 +132,13 @@ impl Parser<'_> {
                 _ => label.push(Inline::Str(weavon_core::shared::text_from(suffix))),
             }
         }
-        let target = name.split_whitespace().collect::<Vec<_>>().join("_");
+        let mut target = String::with_capacity(name.len());
+        for (index, word) in name.split_whitespace().enumerate() {
+            if index > 0 {
+                target.push('_');
+            }
+            target.push_str(word);
+        }
         let node = link(
             Attr::new("", vec![weavon_core::shared::text_from("wikilink")], vec![]),
             label,
@@ -248,7 +252,9 @@ impl Parser<'_> {
             }
             let label = if rest.trim().is_empty() {
                 self.external_count += 1;
-                vec![Inline::Str(self.external_count.to_string().into())]
+                vec![Inline::Str(weavon_core::shared::text_owned(
+                    weavon_data::usize_str(self.external_count),
+                ))]
             } else {
                 self.inlines(scan, r.body + size, r.close, depth)?
             };
@@ -348,10 +354,10 @@ pub(super) fn angle_email(text: &str) -> Option<&str> {
         !part.is_empty()
             && part
                 .chars()
-                .all(|c| c.is_alphanumeric() || "!#$%&'*+-/=?^_`{}~".contains(c))
+                .all(|c| is_haskell_alphanum(c) || "!#$%&'*+-/=?^_`{}~".contains(c))
     }) && domain.split('.').all(|part| {
-        part.ends_with(char::is_alphanumeric)
-            && part.chars().all(|c| c.is_alphanumeric() || c == '-')
+        part.ends_with(is_haskell_alphanum)
+            && part.chars().all(|c| is_haskell_alphanum(c) || c == '-')
     }))
     .then_some(address)
 }

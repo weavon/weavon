@@ -1,5 +1,6 @@
 use weavon_ast::{Attr, Format, Inline, MathType};
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alpha;
 
 use super::index::Index;
 use super::{Token, TokenItem, entities, token};
@@ -34,7 +35,7 @@ impl Parser<'_> {
             return self.math_environment(text, index, pos);
         }
         let digits = command.bytes().take_while(u8::is_ascii_digit).count();
-        let digit_boundary = digits > 0 && !command.get(digits..)?.starts_with(char::is_alphabetic);
+        let digit_boundary = digits > 0 && !command.get(digits..)?.starts_with(is_haskell_alpha);
         let exact = (1..=4)
             .contains(&digits)
             .then(|| entities::get(text.get(pos + 1..end + digits)?))

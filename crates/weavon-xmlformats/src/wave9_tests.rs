@@ -398,16 +398,16 @@ fn jats_article_meta_root_reads_permissions() {
         parsed.meta.get("copyright"),
         Some(&map(&[
             ("holder", "A"),
-            ("year", "2025"),
-            ("statement", "© A")
+            ("statement", "© A"),
+            ("year", "2025")
         ]))
     );
     assert_eq!(
         parsed.meta.get("license"),
         Some(&map(&[
-            ("type", "open"),
             ("link", "https://example.org/license"),
-            ("text", "Free to share.")
+            ("text", "Free to share."),
+            ("type", "open")
         ]))
     );
 }
@@ -801,6 +801,6 @@ fn jats_native_keeps_linked_supplements() {
     assert!(matches!(&native.blocks[4], Block::Div(block)
         if matches!(&block.1[0], Block::Para(inlines)
             if matches!(inlines.as_slice(), [Inline::Link(link)] if link.2.url == "protocol.pdf"))));
-    let compat = parse(weavon_core::CompatMode::Pandoc3_14);
+    let compat = parse(weavon_core::CompatMode::Pandoc);
     assert!(matches!(&compat.blocks[2], Block::Div(caption) if caption.0.id.is_empty()));
 }

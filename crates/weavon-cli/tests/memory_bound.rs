@@ -126,7 +126,6 @@ fn field(out: &mut Vec<u8>, bytes: &[u8]) {
 fn mcp_settings() -> Vec<u8> {
     let mut settings = Vec::new();
     settings.extend_from_slice(&0_u64.to_le_bytes());
-    field(&mut settings, b"");
     settings.extend_from_slice(&0_u64.to_le_bytes());
     settings.extend_from_slice(&0_u64.to_le_bytes());
     settings.extend_from_slice(&60_000_u64.to_le_bytes());

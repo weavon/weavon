@@ -22,9 +22,9 @@ pub(super) fn replace(
     cx: &mut Context,
 ) -> Result<Edited, ToolError> {
     if a.str("address").or_else(|| a.str("analysis_id")).is_some() {
-        return Err(ToolError::option(
-            "`address` and `analysis_id` select a block of a text file only; for a DOCX file, give `old` with enough text for one match",
-        ));
+        return Err(ToolError::option(cold!(
+            "`address` and `analysis_id` select a block of a text file only; for a DOCX file, give `old` with enough text for one match"
+        )));
     }
     let mut edit = TextEdit::new(EditTarget::WholeDocument(EditScope::Body), old, new)
         .with_replace_all(a.flag("replace_all"));
@@ -88,7 +88,7 @@ fn changed_blocks(
         .enumerate()
         .filter(|(_, (before, after))| before != after)
         .filter_map(|(index, _)| source.address(index))
-        .map(|address| format!(r#"{{"address":{}}}"#, q(&address)))
+        .map(|address| weavon_data::concat3(r#"{"address":"#, &q(&address), "}"))
         .collect();
     (!addresses.is_empty()).then(|| addresses.join(","))
 }
@@ -110,7 +110,7 @@ fn refusal(path: &str, error: &DocxEditError) -> ToolError {
         ) => "E_LIMIT",
         _ => "E_PARSE",
     };
-    ToolError::new(code, format!("{path}: {error}")).untrusted()
+    ToolError::new(code, weavon_ast::join_text!(path, ": ", error)).untrusted()
 }
 
 #[cfg(test)]

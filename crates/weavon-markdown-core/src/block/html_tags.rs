@@ -5,6 +5,7 @@
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 /// Block-level HTML tag names, grouped by role.
 pub const BLOCK_TAGS: &[&str] = &[
@@ -195,7 +196,7 @@ fn html_tag_name_inner(s: &str) -> Option<(Text, bool)> {
                 // Non-ASCII continuation; fall back to char iteration.
                 let extra: usize = t[i..]
                     .chars()
-                    .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == ':' || *c == '_')
+                    .take_while(|c| is_haskell_alphanum(*c) || *c == '-' || *c == ':' || *c == '_')
                     .map(char::len_utf8)
                     .sum();
                 i += extra;
@@ -208,12 +209,12 @@ fn html_tag_name_inner(s: &str) -> Option<(Text, bool)> {
     } else {
         let mut chars = t.chars();
         let c0 = chars.next()?;
-        if !c0.is_alphabetic() {
+        if !is_haskell_alpha(c0) {
             return None;
         }
         c0.len_utf8()
             + chars
-                .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == ':' || *c == '_')
+                .take_while(|c| is_haskell_alphanum(*c) || *c == '-' || *c == ':' || *c == '_')
                 .map(char::len_utf8)
                 .sum::<usize>()
     };

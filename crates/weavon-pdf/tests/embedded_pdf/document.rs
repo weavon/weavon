@@ -61,7 +61,7 @@ fn an_untitled_pdf_ua_document_gets_a_title() {
         (
             vec![para("Body first."), header(2, "a", "First heading")],
             "First heading",
-            false,
+            true,
         ),
         (vec![para("No heading at all.")], "Untitled", true),
     ];

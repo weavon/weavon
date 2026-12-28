@@ -2,8 +2,7 @@ mod appearance;
 mod fill;
 pub(crate) mod flatten;
 pub(crate) mod merge;
-
-use std::collections::{BTreeMap, BTreeSet};
+mod tags;
 
 pub use fill::{FillOptions, FillValue, fill_form};
 
@@ -12,6 +11,7 @@ use crate::edit::Rect;
 use crate::error::{CosError, Result};
 use crate::geometry::Bounds;
 use crate::limits::Limit;
+use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::text;
@@ -115,9 +115,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
         overlay.limits().check()?;
         let mut widgets = Vec::with_capacity(field.widgets.len());
         for &widget in &field.widgets {
-            let dict = overlay
-                .dict(Some(&Object::Ref(widget)))?
-                .unwrap_or_default();
+            let dict = overlay.dict_at(widget)?;
             widgets.push(Widget {
                 page: pages.get(&widget).copied(),
                 rect: overlay
@@ -159,6 +157,43 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
     Ok(out)
 }
 
+/// Returns each text that [`fill_form`] can draw with `values`. These are
+/// the new values, and the values and the options that the form holds. A
+/// password field gives only the `*` that the page shows.
+///
+/// # Errors
+///
+/// The errors of [`list_form_fields`].
+pub fn drawn_text(doc: &CosDoc<'_>, values: &[(&str, FillValue)]) -> Result<String> {
+    let overlay = Overlay::new(doc);
+    let mut text = String::new();
+    for field in FieldTree::read(&overlay)?
+        .iter()
+        .flat_map(|tree| &tree.fields)
+    {
+        if field.is_password() {
+            text.push('*');
+            continue;
+        }
+        for (_, value) in values.iter().filter(|(name, _)| *name == field.name) {
+            match value {
+                FillValue::Text(one) | FillValue::Select(one) => text.push_str(one),
+                FillValue::SelectMany(many) => text.extend(many.iter().map(String::as_str)),
+                FillValue::Checked(_) => {}
+            }
+        }
+        match field_value(&overlay, field)? {
+            Some(FieldValue::Text(one)) => text.push_str(&one),
+            Some(FieldValue::Choices(many)) => text.extend(many),
+            _ => {}
+        }
+        for option in choice_options(&overlay, field)? {
+            text.push_str(&option.display);
+        }
+    }
+    Ok(text)
+}
+
 pub(crate) struct TerminalField {
     pub(crate) r: ObjRef,
     pub(crate) name: String,
@@ -175,26 +210,30 @@ impl TerminalField {
         self.flags & (1 << (bit - 1)) != 0
     }
 
+    /// Tells whether the text of the field must stay out of the file (ISO
+    /// 32000-1, Table 228).
+    pub(crate) fn is_password(&self) -> bool {
+        self.kind == FieldKind::Text && self.flag(14)
+    }
+
     pub(crate) fn signed(&self) -> bool {
         self.kind == FieldKind::Signature
             && matches!(self.inherited.get(b"V"), Some(Object::Dict(_)))
     }
 }
 
-const INHERITED: [&str; 6] = ["FT", "Ff", "V", "DA", "Q", "MaxLen"];
+const INHERITED: &str = "FT Ff V DA Q MaxLen";
 
 pub(crate) struct FieldTree {
     pub(crate) form_ref: Option<ObjRef>,
     pub(crate) form: Dict,
     pub(crate) fields: Vec<TerminalField>,
-    pub(crate) parents: BTreeMap<ObjRef, Option<ObjRef>>,
+    pub(crate) parents: CosMap<ObjRef, Option<ObjRef>>,
 }
 
 impl FieldTree {
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<FieldTree>> {
-        let catalog = overlay
-            .dict(Some(&Object::Ref(overlay.root()?)))?
-            .unwrap_or_default();
+        let catalog = overlay.dict_at(overlay.root()?)?;
         let form_ref = catalog.get_ref(b"AcroForm");
         let Some(form) = overlay.dict(catalog.get(b"AcroForm"))? else {
             return Ok(None);
@@ -203,10 +242,10 @@ impl FieldTree {
             form_ref,
             form,
             fields: Vec::new(),
-            parents: BTreeMap::new(),
+            parents: CosMap::new(),
         };
         let roots = overlay.array(tree.form.get(b"Fields"))?.unwrap_or_default();
-        let mut path = BTreeSet::new();
+        let mut path = Vec::new();
         for root in roots.iter().filter_map(Object::as_reference) {
             tree.walk(overlay, root, None, &Dict::new(), "", &mut path)?;
         }
@@ -220,22 +259,23 @@ impl FieldTree {
         parent: Option<ObjRef>,
         inherited: &Dict,
         prefix: &str,
-        path: &mut BTreeSet<ObjRef>,
+        path: &mut Vec<ObjRef>,
     ) -> Result<()> {
         overlay.limits().check()?;
-        if !path.insert(r) {
+        if path.contains(&r) {
             return Err(CosError::Cycle(r));
         }
+        path.push(r);
         if path.len() > overlay.limits().max_depth {
             return Err(CosError::Limit(Limit::Depth));
         }
         let Some(dict) = overlay.dict(Some(&Object::Ref(r)))? else {
-            path.remove(&r);
+            path.pop();
             return Ok(());
         };
         self.parents.insert(r, parent);
         let mut own = inherited.clone();
-        for key in INHERITED {
+        for key in INHERITED.split(' ') {
             if let Some(value) = overlay.object(dict.get(key.as_bytes()))? {
                 own.insert(key, value);
             }
@@ -283,7 +323,7 @@ impl FieldTree {
                 self.walk(overlay, kid, Some(r), &own, &name, path)?;
             }
         }
-        path.remove(&r);
+        path.pop();
         Ok(())
     }
 
@@ -362,9 +402,7 @@ pub(crate) fn choice_options(
     overlay: &Overlay<'_, '_>,
     field: &TerminalField,
 ) -> Result<Vec<ChoiceOption>> {
-    let dict = overlay
-        .dict(Some(&Object::Ref(field.r)))?
-        .unwrap_or_default();
+    let dict = overlay.dict_at(field.r)?;
     let items = overlay.array(dict.get(b"Opt"))?.unwrap_or_default();
     let mut options = Vec::with_capacity(items.len());
     for item in &items {
@@ -396,8 +434,8 @@ pub(crate) fn choice_options(
 /// Returns the 1-based number of the page whose `/Annots` holds each
 /// annotation. The `/P` entry of an annotation is optional, so the
 /// `/Annots` arrays are the record of the page (ISO 32000-1, Table 164).
-pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<BTreeMap<ObjRef, usize>> {
-    let mut pages = BTreeMap::new();
+pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<CosMap<ObjRef, usize>> {
+    let mut pages = CosMap::new();
     for (index, page) in overlay.doc().pages()?.iter().enumerate() {
         overlay.limits().check()?;
         let dict = match overlay.changed(page.r) {
@@ -410,7 +448,7 @@ pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<BTreeMap<Obj
             .iter()
             .filter_map(Object::as_reference)
         {
-            pages.entry(annot).or_insert(index + 1);
+            pages.get_or_insert(annot, index + 1);
         }
     }
     Ok(pages)
@@ -423,9 +461,7 @@ pub(crate) fn has_signature(overlay: &Overlay<'_, '_>, tree: Option<&FieldTree>)
     if tree.is_some_and(|tree| tree.fields.iter().any(TerminalField::signed)) {
         return Ok(true);
     }
-    let catalog = overlay
-        .dict(Some(&Object::Ref(overlay.root()?)))?
-        .unwrap_or_default();
+    let catalog = overlay.dict_at(overlay.root()?)?;
     Ok(overlay
         .dict(catalog.get(b"Perms"))?
         .is_some_and(|perms| !perms.is_empty()))
@@ -437,7 +473,7 @@ pub(crate) fn strip_signatures(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             let mut node = Some(field.r);
             while let Some(r) = node {
                 overlay.limits().check()?;
-                let dict = overlay.dict(Some(&Object::Ref(r)))?.unwrap_or_default();
+                let dict = overlay.dict_at(r)?;
                 if matches!(overlay.object(dict.get(b"V"))?, Some(Object::Dict(_))) {
                     fill::update(overlay, r, |dict| {
                         dict.remove(b"V");

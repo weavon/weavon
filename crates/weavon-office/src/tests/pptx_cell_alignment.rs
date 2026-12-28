@@ -26,7 +26,7 @@ fn pptx_native_keeps_explicit_cell_alignment() {
             "ppt/slides/slide1.xml",
             &format!(
                 r#"<p:sld xmlns:p="{P}" xmlns:a="{A}"><p:cSld><p:spTree>
-                <p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr>
+                <p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tr>
                 {plain}{center}{right}{mixed}
                 </a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
                 </p:spTree></p:cSld></p:sld>"#

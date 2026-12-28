@@ -1,7 +1,7 @@
 use super::*;
 
 const UNDRAWABLE_DUPLICATES: &str =
-    "```mermaid\nmindmap\n root\n```\n\n```mermaid\nmindmap\n root\n```\n";
+    "```mermaid\njourney\n title x\n```\n\n```mermaid\njourney\n title x\n```\n";
 
 /// Reads Markdown with the source map of its text, so a diagnostic span
 /// resolves.
@@ -49,7 +49,7 @@ fn a_warning_points_at_its_own_duplicate_code_block() {
     let second = UNDRAWABLE_DUPLICATES.rfind("```mermaid").unwrap();
     assert!(spans[0].start < second as u32, "{spans:?}");
     assert_eq!(spans[1].start as usize, second, "{spans:?}");
-    assert_eq!(spans[1].file, FileId(0));
+    assert_eq!(Some(spans[1].file), context.source_map().file_id(0));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn the_text_search_advances_past_each_duplicate() {
     expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
     let spans = warning_spans(&context);
     assert_eq!(spans.len(), 2, "{:?}", context.diagnostics());
-    let second = UNDRAWABLE_DUPLICATES.rfind("mindmap").unwrap();
+    let second = UNDRAWABLE_DUPLICATES.rfind("journey").unwrap();
     assert!(spans[0].start < spans[1].start, "{spans:?}");
     assert_eq!(spans[1].start as usize, second, "{spans:?}");
 }
@@ -67,17 +67,20 @@ fn the_text_search_advances_past_each_duplicate() {
 #[test]
 fn the_text_search_continues_after_a_match() {
     let source = "one\ntwo\none\n";
-    let (first, after) = find_span_from(source, "one", 0).unwrap();
+    let mut sources = weavon_core::SourceMap::new();
+    sources.add_file("input.md", source);
+    let mut from = 0;
+    let first = find_span(&sources, "one", &mut from).unwrap();
     assert_eq!((first.start, first.end), (0, 3));
-    let (second, _) = find_span_from(source, "one", after).unwrap();
+    let second = find_span(&sources, "one", &mut from).unwrap();
     assert_eq!(second.start, 8);
-    assert_eq!(find_span_from(source, "three", 0), None);
+    assert_eq!(find_span(&sources, "three", &mut from), None);
 }
 
 #[test]
 fn a_note_in_a_short_caption_keeps_the_next_warning_span() {
-    let figure = "![A figure](a.png)\n\n```mermaid\nmindmap\n root\n```\n";
-    let table = "| a |\n|---|\n| b |\n\n: A table\n\n```mermaid\nmindmap\n root\n```\n";
+    let figure = "![A figure](a.png)\n\n```mermaid\njourney\n title x\n```\n";
+    let table = "| a |\n|---|\n| b |\n\n: A table\n\n```mermaid\njourney\n title x\n```\n";
     for text in [figure, table] {
         let spans = edited_spans(text, |block| {
             let caption = match block {
@@ -95,7 +98,7 @@ fn a_note_in_a_short_caption_keeps_the_next_warning_span() {
 
 #[test]
 fn a_note_in_a_citation_keeps_the_next_warning_span() {
-    let text = "See [@doe].\n\n```mermaid\nmindmap\n root\n```\n";
+    let text = "See [@doe].\n\n```mermaid\njourney\n title x\n```\n";
     let spans = edited_spans(text, |block| {
         let Block::Para(inlines) = block else {
             panic!("{block:?}");
@@ -114,7 +117,7 @@ fn a_note_in_a_citation_keeps_the_next_warning_span() {
 
 #[test]
 fn a_moved_block_still_gets_its_warning_span() {
-    let text = "```mermaid\nmindmap\n root\n```\n\n```pikchr\nbox \"x\"\n```\n";
+    let text = "```mermaid\njourney\n title x\n```\n\n```pikchr\nrocket \"x\"\n```\n";
     let mut context = Context::pure();
     let mut doc = markdown(text, &mut context, false);
     doc.blocks.swap(0, 1);
@@ -123,6 +126,6 @@ fn a_moved_block_still_gets_its_warning_span() {
         .iter()
         .map(|span| span.start as usize)
         .collect();
-    let expected = [text.find("box").unwrap(), text.find("mindmap").unwrap()];
+    let expected = [text.find("rocket").unwrap(), text.find("journey").unwrap()];
     assert_eq!(starts, expected, "{:?}", context.diagnostics());
 }

@@ -1,8 +1,10 @@
 //! `weavon help licenses`, from the rows of `licenses.tsv` that `build.rs` packs.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
+use weavon::Error;
 use weavon::ast::json::JsonWriter;
 use weavon::shared::IntoText;
-use weavon::{Error, Result};
 use weavon_data::fonts::{FONT_PACKS, OFFICE_GROUP, OFFICE_PACK_LICENSE};
 
 static TABLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.bwt"));
@@ -27,11 +29,13 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     let json = match arguments {
         [] => false,
         [flag] if flag == "--json" => true,
-        _ => return Err(Error::Option(USAGE.into_text())),
+        _ => return Err(crate::opt_err(USAGE)),
     };
     let table = weavon::decompress_bwt(TABLE)
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or_else(|| Error::ShouldNeverHappen("the licence table does not decode".into_text()))?;
+        .ok_or_else(|| {
+            Error::ShouldNeverHappen(cold!("the licence table does not decode").into_text())
+        })?;
     let report = report(&table, texts_place());
     let out = if json {
         json_text(&report)
@@ -72,7 +76,7 @@ fn report(table: &str, texts: String) -> Report<'_> {
             version: "",
             license,
         })
-        .collect();
+        .collect_vec();
     Report {
         crates,
         works,
@@ -108,7 +112,7 @@ fn plain_text(report: &Report<'_>) -> String {
     let sections = [
         ("Crates", &report.crates),
         ("Works", &report.works),
-        ("Font packs (weavon setup --fonts)", &report.packs),
+        (cold!("Font packs (weavon setup --fonts)"), &report.packs),
     ];
     let width = sections
         .iter()
@@ -123,11 +127,7 @@ fn plain_text(report: &Report<'_>) -> String {
             out.push_str(&format!("  {:width$}  {}\n", label(entry), entry.license));
         }
     }
-    out.push_str(&weavon::ast::join_text!(
-        "\nLicence texts: ",
-        report.texts,
-        "\n"
-    ));
+    out.push_str(&say!("\nLicence texts: {}\n", report.texts));
     out
 }
 

@@ -3,27 +3,27 @@
   "receiptSchema": "https://weavon.org/data/proof.schema.json",
   "figures": [
     {
-      "text": "pandoc 3.14",
+      "text": "pandoc 3.15",
       "file": "spec/inventory/oracle.json",
       "pointer": "/version"
     },
     {
-      "text": "67,041",
+      "text": "67,395",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/passing"
     },
     {
-      "text": "67,041",
+      "text": "67,395",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/total"
     },
     {
-      "text": "66,908",
+      "text": "67,262",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/byte_identical"
     },
     {
-      "text": "67,041",
+      "text": "67,395",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/total"
     },
@@ -73,22 +73,22 @@
       "pointer": "/options"
     },
     {
-      "text": "2,228",
+      "text": "2,387",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/pass"
     },
     {
-      "text": "2,231",
+      "text": "2,419",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/run"
     },
     {
-      "text": "1,939",
+      "text": "1,998",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/unsupported"
     },
     {
-      "text": "690",
+      "text": "678",
       "file": "spec/corpus.json",
       "pointer": "/totals/pass"
     },
@@ -98,1978 +98,1978 @@
       "pointer": "/totals/units"
     },
     {
-      "text": "67,885",
+      "text": "68,137",
       "file": "spec/server-summary.json",
       "pointer": "/matrixEqual"
     },
     {
-      "text": "67,900",
+      "text": "68,150",
       "file": "spec/server-summary.json",
       "pointer": "/matrixTotal"
     },
     {
-      "text": "weavon 0.3.2 (compatible with Pandoc 3.14)",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "weavon 0.3.3 (compatible with Pandoc 3.15)",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/tools/weavon/version"
     },
     {
       "text": "macos15",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/machine/ci_runner"
     },
     {
-      "text": "2026-12-22",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "2026-12-27",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/measured_utc"
     },
     {
       "text": "15",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/settings/conversion_runs"
     },
     {
       "text": "2",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/settings/conversion_warmup"
     },
     {
-      "text": "11,359,856",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "11,332,080",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/weavon/binary_bytes"
     },
     {
       "text": "Cold start (--version)",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/label"
     },
     {
-      "text": "3.36",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "5.26",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/tools/weavon/median_ms"
     },
     {
-      "text": "2.66",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "4.12",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/tools/weavon/spread_ms/min"
     },
     {
-      "text": "7.00",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "13.85",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/tools/weavon/spread_ms/max"
     },
     {
-      "text": "55.21",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "101.04",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/tools/pandoc/median_ms"
     },
     {
-      "text": "16.4",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "19.2",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/comparison/speedup_median"
     },
     {
       "text": "2.5",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "34.2",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "34.7",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/0/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "CommonMark to JSON",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/label"
     },
     {
-      "text": "24.45",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "26.00",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/tools/weavon/median_ms"
     },
     {
-      "text": "21.41",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "14.71",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/tools/weavon/spread_ms/min"
     },
     {
-      "text": "36.25",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "44.47",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/tools/weavon/spread_ms/max"
     },
     {
-      "text": "979.22",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "796.95",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/tools/pandoc/median_ms"
     },
     {
-      "text": "40.0",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "30.6",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/comparison/speedup_median"
     },
     {
-      "text": "25.6",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "20.7",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "235.3",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "231.5",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/1/comparison/output_equal"
     },
     {
       "text": "HTML to JSON",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/label"
     },
     {
-      "text": "19.02",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "20.07",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/tools/weavon/median_ms"
     },
     {
-      "text": "14.35",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "12.87",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/tools/weavon/spread_ms/min"
     },
     {
-      "text": "48.61",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "29.42",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/tools/weavon/spread_ms/max"
     },
     {
-      "text": "1,160.53",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "788.89",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/tools/pandoc/median_ms"
     },
     {
-      "text": "61.0",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "39.3",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/comparison/speedup_median"
     },
     {
-      "text": "19.6",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "15.6",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "353.5",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "181.7",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/2/comparison/output_equal"
     },
     {
       "text": "JSON to JSON",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/label"
     },
     {
-      "text": "8.66",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "10.57",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/tools/weavon/median_ms"
     },
     {
-      "text": "6.22",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "6.63",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/tools/weavon/spread_ms/min"
     },
     {
-      "text": "15.05",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "18.07",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/tools/weavon/spread_ms/max"
     },
     {
-      "text": "190.35",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "175.65",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/tools/pandoc/median_ms"
     },
     {
-      "text": "22.0",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "16.6",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/comparison/speedup_median"
     },
     {
-      "text": "5.8",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "7.9",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "138.6",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "121.9",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/3/comparison/output_equal"
     },
     {
       "text": "JSON to HTML",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/label"
     },
     {
-      "text": "11.14",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "13.94",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/tools/weavon/median_ms"
     },
     {
-      "text": "9.82",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "8.70",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/tools/weavon/spread_ms/min"
     },
     {
-      "text": "12.07",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "18.53",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/tools/weavon/spread_ms/max"
     },
     {
-      "text": "298.29",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "278.49",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/tools/pandoc/median_ms"
     },
     {
-      "text": "26.8",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "20.0",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/comparison/speedup_median"
     },
     {
-      "text": "9.6",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "9.5",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "152.1",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "131.5",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/4/comparison/output_equal"
     },
     {
       "text": "JSON to HTML, no highlighting",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/label"
     },
     {
-      "text": "9.55",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "12.90",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/tools/weavon/median_ms"
     },
     {
-      "text": "7.36",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "9.37",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/tools/weavon/spread_ms/min"
     },
     {
-      "text": "16.42",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "21.72",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/tools/weavon/spread_ms/max"
     },
     {
-      "text": "293.47",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "235.73",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/tools/pandoc/median_ms"
     },
     {
-      "text": "30.7",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "18.3",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/comparison/speedup_median"
     },
     {
-      "text": "9.1",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "8.9",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "146.5",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "127.8",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/5/comparison/output_equal"
     },
     {
       "text": "JSON to LaTeX",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/label"
     },
     {
-      "text": "11.73",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "14.94",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/tools/weavon/median_ms"
     },
     {
-      "text": "10.99",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "10.13",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/tools/weavon/spread_ms/min"
     },
     {
-      "text": "14.91",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "28.12",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/tools/weavon/spread_ms/max"
     },
     {
-      "text": "317.62",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "296.93",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/tools/pandoc/median_ms"
     },
     {
-      "text": "27.1",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "19.9",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/comparison/speedup_median"
     },
     {
-      "text": "9.2",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "9.3",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "150.7",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "133.1",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/6/comparison/output_equal"
     },
     {
       "text": "JSON to LaTeX, no highlighting",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/label"
     },
     {
-      "text": "15.55",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "11.21",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/tools/weavon/median_ms"
     },
     {
-      "text": "9.36",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "7.65",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/tools/weavon/spread_ms/min"
     },
     {
-      "text": "69.59",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "18.35",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/tools/weavon/spread_ms/max"
     },
     {
-      "text": "354.46",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "227.68",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/tools/pandoc/median_ms"
     },
     {
-      "text": "22.8",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "20.3",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/comparison/speedup_median"
     },
     {
-      "text": "8.7",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "8.6",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "149.0",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "128.4",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/7/comparison/output_equal"
     },
     {
       "text": "Markdown to HTML",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/label"
     },
     {
-      "text": "30.99",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "52.29",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/tools/weavon/median_ms"
     },
     {
-      "text": "26.76",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "43.01",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/tools/weavon/spread_ms/min"
     },
     {
-      "text": "46.10",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "97.24",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/tools/weavon/spread_ms/max"
     },
     {
-      "text": "3,172.87",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "1,932.81",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/tools/pandoc/median_ms"
     },
     {
-      "text": "102.4",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "37.0",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/comparison/speedup_median"
     },
     {
-      "text": "29.1",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "30.3",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "290.5",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "224.3",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/8/comparison/output_equal"
     },
     {
       "text": "Markdown to HTML, no highlighting",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/label"
     },
     {
-      "text": "24.16",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "36.56",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/tools/weavon/median_ms"
     },
     {
-      "text": "21.58",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "21.77",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/tools/weavon/spread_ms/min"
     },
     {
-      "text": "48.61",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "53.66",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/tools/weavon/spread_ms/max"
     },
     {
-      "text": "2,768.92",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "1,578.00",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/tools/pandoc/median_ms"
     },
     {
-      "text": "114.6",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "43.2",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/comparison/speedup_median"
     },
     {
-      "text": "28.3",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "29.2",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "260.7",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "206.7",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/9/comparison/output_equal"
     },
     {
       "text": "LaTeX to JSON",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/label"
     },
     {
-      "text": "38.69",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "25.02",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/tools/weavon/median_ms"
     },
     {
-      "text": "34.74",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "18.79",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/tools/weavon/spread_ms/min"
     },
     {
-      "text": "43.74",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "50.56",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/tools/weavon/spread_ms/max"
     },
     {
-      "text": "898.55",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "969.23",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/tools/pandoc/median_ms"
     },
     {
-      "text": "23.2",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "38.7",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/comparison/speedup_median"
     },
     {
-      "text": "21.2",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "23.1",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "152.6",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "199.5",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/10/comparison/output_equal"
     },
     {
       "text": "DOCX (106 KB) to JSON",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/label"
     },
     {
-      "text": "32.57",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "34.19",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/tools/weavon/median_ms"
     },
     {
-      "text": "30.51",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "25.24",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/tools/weavon/spread_ms/min"
     },
     {
-      "text": "37.50",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "80.69",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/tools/weavon/spread_ms/max"
     },
     {
-      "text": "1,622.24",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "1,295.53",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/tools/pandoc/median_ms"
     },
     {
-      "text": "49.8",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "37.9",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/comparison/speedup_median"
     },
     {
-      "text": "15.8",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "15.7",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "361.7",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "207.9",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/11/comparison/output_equal"
     },
     {
       "text": "PDF engines cold start (--version)",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/12/label"
     },
     {
-      "text": "3.35",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "4.59",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/12/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "5.55",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "10.70",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/12/tools/typst/median_ms"
     },
     {
-      "text": "68.12",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "101.27",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/12/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "6.88",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "12.79",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/12/tools/tectonic/median_ms"
     },
     {
-      "text": "45.63",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "81.52",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/12/tools/pandoc-tectonic/median_ms"
     },
     {
       "text": "Short note (1 page)",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/13/label"
     },
     {
-      "text": "38.20",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "20.81",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/13/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "93.80",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "112.77",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/13/tools/typst/median_ms"
     },
     {
-      "text": "188.93",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "192.36",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/13/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "274.62",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "363.13",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/13/tools/tectonic/median_ms"
     },
     {
-      "text": "1,428.02",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "1,747.50",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/13/tools/pandoc-tectonic/median_ms"
     },
     {
       "text": "Technical report (8 sections, tables, code, math)",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/14/label"
     },
     {
-      "text": "61.89",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "34.90",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/14/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "124.69",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "168.20",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/14/tools/typst/median_ms"
     },
     {
-      "text": "221.84",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "285.60",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/14/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "309.41",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "419.17",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/14/tools/tectonic/median_ms"
     },
     {
-      "text": "1,541.75",
-      "file": "benchmarks/results/41bbdc4-macos-arm64.json",
+      "text": "2,052.90",
+      "file": "benchmarks/results/3960483-macos-arm64.json",
       "pointer": "/workloads/14/tools/pandoc-tectonic/median_ms"
     },
     {
-      "text": "weavon 0.3.2 (compatible with Pandoc 3.14)",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "weavon 0.3.3 (compatible with Pandoc 3.15)",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/tools/weavon/version"
     },
     {
       "text": "ubuntu24",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/machine/ci_runner"
     },
     {
-      "text": "2026-12-22",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "2026-12-27",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/measured_utc"
     },
     {
       "text": "15",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/settings/conversion_runs"
     },
     {
       "text": "2",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/settings/conversion_warmup"
     },
     {
-      "text": "14,357,928",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "14,805,200",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/weavon/binary_bytes"
     },
     {
       "text": "Cold start (--version)",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/label"
     },
     {
-      "text": "1.24",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "0.96",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/median_ms"
     },
     {
-      "text": "1.04",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "0.83",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/spread_ms/min"
     },
     {
-      "text": "1.73",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "2.16",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/spread_ms/max"
     },
     {
-      "text": "2.19",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1.58",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/tools/pandoc/median_ms"
     },
     {
-      "text": "1.8",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1.6",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/comparison/speedup_median"
     },
     {
-      "text": "5.8",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "5.7",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/peak_memory_mib"
     },
     {
       "text": "10.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/0/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "CommonMark to JSON",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/label"
     },
     {
-      "text": "40.96",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "18.87",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/median_ms"
     },
     {
-      "text": "39.78",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "17.70",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/spread_ms/min"
     },
     {
-      "text": "49.65",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "24.56",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/spread_ms/max"
     },
     {
-      "text": "910.42",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "496.03",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/tools/pandoc/median_ms"
     },
     {
-      "text": "22.2",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "26.3",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/comparison/speedup_median"
     },
     {
-      "text": "29.8",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "28.2",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "247.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "243.8",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/1/comparison/output_equal"
     },
     {
       "text": "HTML to JSON",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/label"
     },
     {
-      "text": "28.57",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "13.06",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/median_ms"
     },
     {
-      "text": "27.72",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "12.19",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/spread_ms/min"
     },
     {
-      "text": "35.64",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "15.68",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/spread_ms/max"
     },
     {
-      "text": "1,060.16",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "574.17",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/tools/pandoc/median_ms"
     },
     {
-      "text": "37.1",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "44.0",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/comparison/speedup_median"
     },
     {
-      "text": "24.9",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "23.5",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "358.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "195.4",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/2/comparison/output_equal"
     },
     {
       "text": "JSON to JSON",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/label"
     },
     {
-      "text": "6.03",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "4.10",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/median_ms"
     },
     {
-      "text": "5.15",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "3.56",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/spread_ms/min"
     },
     {
-      "text": "6.97",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "4.89",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/spread_ms/max"
     },
     {
-      "text": "155.23",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "66.97",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/tools/pandoc/median_ms"
     },
     {
-      "text": "25.8",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "16.3",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/comparison/speedup_median"
     },
     {
-      "text": "10.7",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "13.8",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "152.2",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "135.9",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/3/comparison/output_equal"
     },
     {
       "text": "JSON to HTML",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/label"
     },
     {
-      "text": "14.73",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "6.65",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/median_ms"
     },
     {
-      "text": "13.68",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "6.08",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/spread_ms/min"
     },
     {
-      "text": "17.56",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "8.57",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/spread_ms/max"
     },
     {
-      "text": "306.42",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "125.52",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/tools/pandoc/median_ms"
     },
     {
-      "text": "20.8",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "18.9",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/comparison/speedup_median"
     },
     {
-      "text": "16.9",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "17.2",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "169.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "145.4",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/4/comparison/output_equal"
     },
     {
       "text": "JSON to HTML, no highlighting",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/label"
     },
     {
-      "text": "11.80",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "5.46",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/median_ms"
     },
     {
-      "text": "9.97",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "4.65",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/spread_ms/min"
     },
     {
-      "text": "13.37",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "6.59",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/spread_ms/max"
     },
     {
-      "text": "249.72",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "95.54",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/tools/pandoc/median_ms"
     },
     {
-      "text": "21.2",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "17.5",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/comparison/speedup_median"
     },
     {
-      "text": "16.2",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "15.7",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "160.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "141.4",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/5/comparison/output_equal"
     },
     {
       "text": "JSON to LaTeX",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/label"
     },
     {
-      "text": "16.32",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "6.31",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/median_ms"
     },
     {
-      "text": "13.98",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "5.73",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/spread_ms/min"
     },
     {
-      "text": "18.49",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "7.77",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/spread_ms/max"
     },
     {
-      "text": "282.52",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "133.01",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/tools/pandoc/median_ms"
     },
     {
-      "text": "17.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "21.1",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/comparison/speedup_median"
     },
     {
       "text": "16.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "167.6",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "146.9",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/6/comparison/output_equal"
     },
     {
       "text": "JSON to LaTeX, no highlighting",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/label"
     },
     {
-      "text": "11.89",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "5.16",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/median_ms"
     },
     {
-      "text": "10.13",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "4.53",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/spread_ms/min"
     },
     {
-      "text": "15.28",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "6.99",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/spread_ms/max"
     },
     {
-      "text": "229.05",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "103.46",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/tools/pandoc/median_ms"
     },
     {
-      "text": "19.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "20.0",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/comparison/speedup_median"
     },
     {
-      "text": "15.7",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "14.5",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "162.4",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "141.5",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/7/comparison/output_equal"
     },
     {
       "text": "Markdown to HTML",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/label"
     },
     {
-      "text": "63.52",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "31.62",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/median_ms"
     },
     {
-      "text": "60.16",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "28.11",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/spread_ms/min"
     },
     {
-      "text": "73.55",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "34.58",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/spread_ms/max"
     },
     {
-      "text": "3,110.48",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1,319.68",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/tools/pandoc/median_ms"
     },
     {
-      "text": "49.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "41.7",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/comparison/speedup_median"
     },
     {
-      "text": "35.9",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "34.7",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "306.9",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "240.4",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/8/comparison/output_equal"
     },
     {
       "text": "Markdown to HTML, no highlighting",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/label"
     },
     {
-      "text": "58.06",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "28.13",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/median_ms"
     },
     {
-      "text": "56.62",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "25.77",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/spread_ms/min"
     },
     {
-      "text": "67.77",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "37.84",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/spread_ms/max"
     },
     {
-      "text": "2,791.40",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1,131.39",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/tools/pandoc/median_ms"
     },
     {
-      "text": "48.1",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "40.2",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/comparison/speedup_median"
     },
     {
-      "text": "35.2",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "33.9",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "273.6",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "222.5",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/9/comparison/output_equal"
     },
     {
       "text": "LaTeX to JSON",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/label"
     },
     {
-      "text": "57.73",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "25.49",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/median_ms"
     },
     {
-      "text": "55.67",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "24.08",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/spread_ms/min"
     },
     {
-      "text": "77.87",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "32.56",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/spread_ms/max"
     },
     {
-      "text": "868.70",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "854.73",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/tools/pandoc/median_ms"
     },
     {
-      "text": "15.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "33.5",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/comparison/speedup_median"
     },
     {
-      "text": "29.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "30.7",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "164.9",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "213.0",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/10/comparison/output_equal"
     },
     {
       "text": "DOCX (106 KB) to JSON",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/label"
     },
     {
-      "text": "40.90",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "21.24",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/median_ms"
     },
     {
-      "text": "39.51",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "20.51",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/spread_ms/min"
     },
     {
-      "text": "51.61",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "26.82",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/spread_ms/max"
     },
     {
-      "text": "1,810.96",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "815.31",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/tools/pandoc/median_ms"
     },
     {
-      "text": "44.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "38.4",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/comparison/speedup_median"
     },
     {
-      "text": "23.3",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "22.9",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "376.0",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "222.2",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/11/comparison/output_equal"
     },
     {
       "text": "PDF engines cold start (--version)",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/12/label"
     },
     {
-      "text": "1.36",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "0.91",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/12/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "2.25",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1.69",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/12/tools/typst/median_ms"
     },
     {
-      "text": "2.34",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1.60",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/12/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "0.62",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "0.44",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/12/tools/tectonic/median_ms"
     },
     {
-      "text": "2.05",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1.28",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/12/tools/pandoc-tectonic/median_ms"
     },
     {
       "text": "Short note (1 page)",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/13/label"
     },
     {
-      "text": "39.04",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "17.27",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/13/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "92.42",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "67.81",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/13/tools/typst/median_ms"
     },
     {
-      "text": "134.11",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "101.90",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/13/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "494.00",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "422.62",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/13/tools/tectonic/median_ms"
     },
     {
-      "text": "1,661.92",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1,496.53",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/13/tools/pandoc-tectonic/median_ms"
     },
     {
       "text": "Technical report (8 sections, tables, code, math)",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/14/label"
     },
     {
-      "text": "64.94",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "29.78",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/14/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "164.75",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "123.64",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/14/tools/typst/median_ms"
     },
     {
-      "text": "257.92",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "191.88",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/14/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "554.16",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "463.94",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/14/tools/tectonic/median_ms"
     },
     {
-      "text": "1,849.76",
-      "file": "benchmarks/results/41bbdc4-linux-x86_64.json",
+      "text": "1,628.19",
+      "file": "benchmarks/results/3960483-linux-x86_64.json",
       "pointer": "/workloads/14/tools/pandoc-tectonic/median_ms"
     },
     {
-      "text": "weavon 0.3.2 (compatible with Pandoc 3.14)",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "weavon 0.3.3 (compatible with Pandoc 3.15)",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/tools/weavon/version"
     },
     {
       "text": "win25-vs2026",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/machine/ci_runner"
     },
     {
-      "text": "2026-12-22",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "2026-12-27",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/measured_utc"
     },
     {
       "text": "15",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/settings/conversion_runs"
     },
     {
       "text": "2",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/settings/conversion_warmup"
     },
     {
-      "text": "15,788,544",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "16,939,008",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/weavon/binary_bytes"
     },
     {
       "text": "Cold start (--version)",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/label"
     },
     {
-      "text": "6.20",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "4.11",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/median_ms"
     },
     {
-      "text": "5.76",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "3.88",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/spread_ms/min"
     },
     {
-      "text": "8.54",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "4.83",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/spread_ms/max"
     },
     {
-      "text": "17.63",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "13.27",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/tools/pandoc/median_ms"
     },
     {
-      "text": "2.8",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "3.2",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/comparison/speedup_median"
     },
     {
-      "text": "4.6",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "4.1",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "14.0",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "14.1",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/0/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "CommonMark to JSON",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/label"
     },
     {
-      "text": "36.12",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "18.64",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/median_ms"
     },
     {
-      "text": "33.68",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "15.44",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/spread_ms/min"
     },
     {
-      "text": "43.99",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "21.40",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/spread_ms/max"
     },
     {
-      "text": "993.62",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "561.91",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/tools/pandoc/median_ms"
     },
     {
-      "text": "27.5",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "30.1",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/comparison/speedup_median"
     },
     {
-      "text": "24.1",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "21.2",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "206.9",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "202.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/1/comparison/output_equal"
     },
     {
       "text": "HTML to JSON",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/label"
     },
     {
-      "text": "24.60",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "12.19",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/median_ms"
     },
     {
-      "text": "23.09",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "11.19",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/spread_ms/min"
     },
     {
-      "text": "29.80",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "14.71",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/spread_ms/max"
     },
     {
-      "text": "1,313.88",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "524.62",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/tools/pandoc/median_ms"
     },
     {
-      "text": "53.4",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "43.0",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/comparison/speedup_median"
     },
     {
-      "text": "18.7",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "15.6",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "380.9",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "155.0",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/2/comparison/output_equal"
     },
     {
       "text": "JSON to JSON",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/label"
     },
     {
-      "text": "12.46",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "7.01",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/median_ms"
     },
     {
-      "text": "11.65",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "6.41",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/spread_ms/min"
     },
     {
-      "text": "13.43",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "7.65",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/spread_ms/max"
     },
     {
-      "text": "198.40",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "94.41",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/tools/pandoc/median_ms"
     },
     {
-      "text": "15.9",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "13.5",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/comparison/speedup_median"
     },
     {
-      "text": "8.6",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "111.5",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "92.8",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/3/comparison/output_equal"
     },
     {
       "text": "JSON to HTML",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/label"
     },
     {
-      "text": "15.38",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.86",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/median_ms"
     },
     {
-      "text": "14.47",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.05",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/spread_ms/min"
     },
     {
-      "text": "16.58",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "10.24",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/spread_ms/max"
     },
     {
-      "text": "367.43",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "144.96",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/tools/pandoc/median_ms"
     },
     {
-      "text": "23.9",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "16.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/comparison/speedup_median"
     },
     {
-      "text": "10.1",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "9.2",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "125.0",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "103.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/4/comparison/output_equal"
     },
     {
       "text": "JSON to HTML, no highlighting",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/label"
     },
     {
-      "text": "12.75",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.10",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/median_ms"
     },
     {
-      "text": "11.79",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "7.23",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/spread_ms/min"
     },
     {
-      "text": "13.48",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.94",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/spread_ms/max"
     },
     {
-      "text": "296.15",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "115.97",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/tools/pandoc/median_ms"
     },
     {
-      "text": "23.2",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "14.3",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/comparison/speedup_median"
     },
     {
-      "text": "9.2",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.5",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "118.8",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "99.2",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/5/comparison/output_equal"
     },
     {
       "text": "JSON to LaTeX",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/label"
     },
     {
-      "text": "15.75",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.62",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/median_ms"
     },
     {
-      "text": "14.91",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "7.69",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/spread_ms/min"
     },
     {
-      "text": "16.34",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "10.49",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/spread_ms/max"
     },
     {
-      "text": "340.03",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "153.30",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/tools/pandoc/median_ms"
     },
     {
-      "text": "21.6",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "17.8",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/comparison/speedup_median"
     },
     {
-      "text": "9.2",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "123.7",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "104.3",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/6/comparison/output_equal"
     },
     {
       "text": "JSON to LaTeX, no highlighting",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/label"
     },
     {
-      "text": "12.64",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "6.99",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/median_ms"
     },
     {
-      "text": "11.77",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "6.49",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/spread_ms/min"
     },
     {
-      "text": "13.82",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.00",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/spread_ms/max"
     },
     {
-      "text": "273.14",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "119.99",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/tools/pandoc/median_ms"
     },
     {
-      "text": "21.6",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "17.2",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/comparison/speedup_median"
     },
     {
-      "text": "8.6",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "121.5",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "99.1",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/7/comparison/output_equal"
     },
     {
       "text": "Markdown to HTML",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/label"
     },
     {
-      "text": "51.89",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "25.03",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/median_ms"
     },
     {
-      "text": "47.45",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "23.69",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/spread_ms/min"
     },
     {
-      "text": "53.74",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "26.76",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/spread_ms/max"
     },
     {
-      "text": "3,526.19",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "1,094.98",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/tools/pandoc/median_ms"
     },
     {
-      "text": "68.0",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "43.7",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/comparison/speedup_median"
     },
     {
-      "text": "32.3",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "30.7",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "267.1",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "195.6",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/8/comparison/output_equal"
     },
     {
       "text": "Markdown to HTML, no highlighting",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/label"
     },
     {
-      "text": "48.45",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "22.05",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/median_ms"
     },
     {
-      "text": "45.15",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "21.50",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/spread_ms/min"
     },
     {
-      "text": "51.56",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "23.38",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/spread_ms/max"
     },
     {
-      "text": "3,188.09",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "955.29",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/tools/pandoc/median_ms"
     },
     {
-      "text": "65.8",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "43.3",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/comparison/speedup_median"
     },
     {
-      "text": "31.0",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "29.0",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "234.2",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "176.8",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/9/comparison/output_equal"
     },
     {
       "text": "LaTeX to JSON",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/label"
     },
     {
-      "text": "47.01",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "18.41",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/median_ms"
     },
     {
-      "text": "46.18",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "17.43",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/spread_ms/min"
     },
     {
-      "text": "51.34",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "28.32",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/spread_ms/max"
     },
     {
-      "text": "992.90",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "707.82",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/tools/pandoc/median_ms"
     },
     {
-      "text": "21.1",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "38.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/comparison/speedup_median"
     },
     {
-      "text": "21.6",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "22.3",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "125.2",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "171.7",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/10/comparison/output_equal"
     },
     {
       "text": "DOCX (106 KB) to JSON",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/label"
     },
     {
-      "text": "41.56",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "15.22",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/median_ms"
     },
     {
-      "text": "40.10",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "14.30",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/spread_ms/min"
     },
     {
-      "text": "43.87",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "16.85",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/spread_ms/max"
     },
     {
-      "text": "2,078.96",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "751.17",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/tools/pandoc/median_ms"
     },
     {
-      "text": "50.0",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "49.4",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/comparison/speedup_median"
     },
     {
-      "text": "16.4",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "14.9",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/tools/weavon/peak_memory_mib"
     },
     {
-      "text": "334.9",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "179.9",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/tools/pandoc/peak_memory_mib"
     },
     {
       "text": "Yes",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/11/comparison/output_equal"
     },
     {
       "text": "PDF engines cold start (--version)",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/12/label"
     },
     {
-      "text": "5.68",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "4.04",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/12/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "9.31",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "7.57",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/12/tools/typst/median_ms"
     },
     {
-      "text": "15.81",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "12.79",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/12/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "10.28",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "8.18",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/12/tools/tectonic/median_ms"
     },
     {
-      "text": "15.67",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "12.66",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/12/tools/pandoc-tectonic/median_ms"
     },
     {
       "text": "Short note (1 page)",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/13/label"
     },
     {
-      "text": "43.46",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "19.84",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/13/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "96.26",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "76.74",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/13/tools/typst/median_ms"
     },
     {
-      "text": "186.95",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "167.23",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/13/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "457.07",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "365.33",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/13/tools/tectonic/median_ms"
     },
     {
-      "text": "1,715.69",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "1,324.88",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/13/tools/pandoc-tectonic/median_ms"
     },
     {
       "text": "Technical report (8 sections, tables, code, math)",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/14/label"
     },
     {
-      "text": "67.00",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "24.70",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/14/tools/weavon-embedded/median_ms"
     },
     {
-      "text": "147.76",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "116.19",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/14/tools/typst/median_ms"
     },
     {
-      "text": "289.03",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "228.07",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/14/tools/pandoc-typst/median_ms"
     },
     {
-      "text": "521.01",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "403.82",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/14/tools/tectonic/median_ms"
     },
     {
-      "text": "1,903.65",
-      "file": "benchmarks/results/41bbdc4-windows-x86_64.json",
+      "text": "1,439.14",
+      "file": "benchmarks/results/3960483-windows-x86_64.json",
       "pointer": "/workloads/14/tools/pandoc-tectonic/median_ms"
     },
     {
@@ -2093,22 +2093,22 @@
       "pointer": "/total"
     },
     {
-      "text": "24",
+      "text": "25",
       "file": "spec/proof/compat-docling.json",
       "pointer": "/passed"
     },
     {
-      "text": "24",
+      "text": "25",
       "file": "spec/proof/compat-docling.json",
       "pointer": "/total"
     },
     {
-      "text": "23",
+      "text": "24",
       "file": "spec/proof/compat-unstructured.json",
       "pointer": "/passed"
     },
     {
-      "text": "23",
+      "text": "24",
       "file": "spec/proof/compat-unstructured.json",
       "pointer": "/total"
     },

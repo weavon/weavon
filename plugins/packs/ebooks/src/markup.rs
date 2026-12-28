@@ -1,10 +1,12 @@
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Target};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::{concat, copy, parts, push_word, push_words, trim_end, words};
+use weavon_plugin_kit::text::{lines, parse_number, trim_chars};
+use weavon_plugin_kit::work::{Kept, can_sort, check_fuel, for_each, push, push_text};
+use weavon_plugin_sdk::{Failure, has_room, proceed};
 
 use crate::charset::Encoding;
 use crate::html::{Token, Tokens, attr, decode_entities};
-use crate::render::{is_space, push_words, trim_end, words};
-use crate::{MAX_DEPTH, MAX_INLINES};
+use crate::{MAX_DEPTH, MAX_INLINES, is_space};
 
 pub(crate) type Emit<'e> = dyn FnMut(Block) -> Result<(), Failure> + 'e;
 
@@ -96,49 +98,68 @@ impl Wrap {
             Wrap::Format(Format::Strikeout) => Inline::Strikeout(inlines),
             Wrap::Format(Format::Superscript) => Inline::Superscript(inlines),
             Wrap::Format(Format::Subscript) => Inline::Subscript(inlines),
-            Wrap::Format(Format::Code) => {
-                Inline::code(Attr::default(), plain_text(&inlines).into())
+            Wrap::Format(Format::Code) => Inline::code(Attr::default(), plain_text(inlines).into()),
+            Wrap::Link(Target { url, title }) => {
+                let target = Target::new(copy(url), copy(title));
+                Inline::link(Attr::default(), inlines, target)
             }
-            Wrap::Link(target) => Inline::link(Attr::default(), inlines, target.clone()),
         })
     }
 }
 
-fn plain_text(inlines: &[Inline]) -> String {
+/// The text of `inlines`, while the run has the fuel and the memory for it. This takes the
+/// marks apart, because the release of marks in marks uses calls for each level.
+fn plain_text(inlines: Vec<Inline>) -> String {
     let mut text = String::new();
-    for inline in inlines {
+    let mut levels = Kept::new(vec![inlines.into_iter()]);
+    while let Some(level) = levels.last_mut()
+        && proceed(0)
+    {
+        let Some(inline) = level.next() else {
+            levels.pop();
+            continue;
+        };
+        let more = match &inline {
+            Inline::Str(word) => word.as_str(),
+            Inline::Space => " ",
+            Inline::LineBreak | Inline::SoftBreak => "\n",
+            Inline::Code(code) => code.1.as_str(),
+            _ => "",
+        };
+        if push_text(&mut text, more).is_err() {
+            break;
+        }
         match inline {
-            Inline::Str(word) => text.push_str(word),
-            Inline::Space => text.push(' '),
-            Inline::LineBreak | Inline::SoftBreak => text.push('\n'),
-            Inline::Code(code) => text.push_str(&code.1),
             Inline::Strong(inner)
             | Inline::Emph(inner)
             | Inline::Underline(inner)
             | Inline::Strikeout(inner)
             | Inline::Superscript(inner)
-            | Inline::Subscript(inner) => text.push_str(&plain_text(inner)),
-            Inline::Link(link) => text.push_str(&plain_text(&link.1)),
+            | Inline::Subscript(inner) => levels.push(inner.into_iter()),
+            Inline::Link(link) => levels.push(link.1.into_iter()),
             _ => {}
         }
     }
     text
 }
 
+/// Adds `inlines` in `wrap` to `parent`. A failure stops the run, so no caller has to know it.
 fn wrap_into(parent: &mut Vec<Inline>, wrap: &Wrap, mut inlines: Vec<Inline>) {
     if matches!(inlines.first(), Some(Inline::Space)) {
         inlines.remove(0);
         if !matches!(parent.last(), None | Some(Inline::Space)) {
-            parent.push(Inline::Space);
+            let _ = push(parent, Inline::Space);
         }
     }
     let trailing = matches!(inlines.last(), Some(Inline::Space));
     if trailing {
         inlines.pop();
     }
-    parent.extend(wrap.apply(inlines));
+    if let Some(inline) = wrap.apply(inlines) {
+        let _ = push(parent, inline);
+    }
     if trailing {
-        parent.push(Inline::Space);
+        let _ = push(parent, Inline::Space);
     }
 }
 
@@ -172,7 +193,9 @@ impl Inlines {
         }
     }
 
-    fn count(&mut self) -> Result<(), Failure> {
+    #[inline]
+    fn push(&mut self, inline: Inline) -> Result<(), Failure> {
+        push(self.current(), inline)?;
         self.count += 1;
         if self.count > MAX_INLINES {
             return Err(Failure::Limit);
@@ -182,18 +205,17 @@ impl Inlines {
 
     fn content(&mut self, inline: Inline) -> Result<(), Failure> {
         if !self.anchors.is_empty() {
-            for id in std::mem::take(&mut self.anchors) {
-                let span = Inline::span(Attr::new(id, Vec::new(), Vec::new()), Vec::new());
-                self.current().push(span);
-                self.count()?;
-            }
+            for_each(std::mem::take(&mut self.anchors), |id| {
+                check_fuel(0)?;
+                self.push(Inline::span(
+                    Attr::new(id, Vec::new(), Vec::new()),
+                    Vec::new(),
+                ))
+            })?;
         }
-        match (self.current().last_mut(), &inline) {
-            (Some(Inline::Str(last)), Inline::Str(word)) => last.push_str(word),
-            _ => {
-                self.current().push(inline);
-                self.count()?;
-            }
+        match (self.current().last_mut(), inline) {
+            (Some(Inline::Str(last)), Inline::Str(word)) => push_word(last, &word),
+            (_, inline) => self.push(inline)?,
         }
         self.last = Last::Content;
         Ok(())
@@ -201,14 +223,19 @@ impl Inlines {
 
     fn space(&mut self) -> Result<(), Failure> {
         if self.last == Last::Content {
-            self.current().push(Inline::Space);
-            self.count()?;
+            self.push(Inline::Space)?;
             self.last = Last::Space;
         }
         Ok(())
     }
 
+    /// Adds a text of any length, in short parts. A part that starts in a word continues
+    /// that word.
     fn text(&mut self, text: &str) -> Result<(), Failure> {
+        parts(text).try_for_each(|part| self.part(part))
+    }
+
+    fn part(&mut self, text: &str) -> Result<(), Failure> {
         let mut space = text.starts_with(is_space);
         for word in text.split_ascii_whitespace() {
             if space {
@@ -230,8 +257,7 @@ impl Inlines {
         if matches!(self.current().last(), Some(Inline::Space)) {
             self.current().pop();
         }
-        self.current().push(Inline::LineBreak);
-        self.count()?;
+        self.push(Inline::LineBreak)?;
         self.last = Last::Break;
         Ok(())
     }
@@ -262,12 +288,16 @@ impl Inlines {
         let mut inner: Vec<Inline> = Vec::new();
         for frame in self.frames.iter_mut().rev() {
             let mut inlines = std::mem::take(&mut frame.inlines);
-            inlines.append(&mut inner);
+            if has_room(inlines.try_reserve(inner.len())) {
+                inlines.append(&mut inner);
+            }
             wrap_into(&mut inner, &frame.wrap, inlines);
         }
-        let mut inlines = Vec::with_capacity(self.root.len() + inner.len());
-        inlines.append(&mut self.root);
-        inlines.append(&mut inner);
+        let mut inlines = Vec::new();
+        if has_room(inlines.try_reserve_exact(self.root.len() + inner.len())) {
+            inlines.append(&mut self.root);
+            inlines.append(&mut inner);
+        }
         trim_end(&mut inlines);
         self.last = Last::Start;
         self.count = 0;
@@ -297,7 +327,7 @@ struct Builder<'e, 'f> {
 
 fn list_attributes(attrs: &[u8]) -> ListAttributes {
     let start = attr(attrs, "start")
-        .and_then(|start| std::str::from_utf8(start).ok()?.trim().parse().ok())
+        .and_then(|start| parse_number(std::str::from_utf8(start).ok()?.trim()))
         .unwrap_or(1);
     let style = match attr(attrs, "type") {
         Some(b"a") => ListNumberStyle::LowerAlpha,
@@ -316,11 +346,7 @@ fn list_attributes(attrs: &[u8]) -> ListAttributes {
 impl<'e, 'f> Builder<'e, 'f> {
     fn value(&self, attrs: &[u8], name: &str) -> Option<String> {
         let raw = attr(attrs, name)?;
-        Some(
-            decode_entities(&self.encoding.decode(raw))
-                .trim()
-                .to_owned(),
-        )
+        Some(copy(decode_entities(&self.encoding.decode(raw)).trim()))
     }
 
     fn depth_check(&self) -> Result<(), Failure> {
@@ -333,14 +359,8 @@ impl<'e, 'f> Builder<'e, 'f> {
     fn push_block(&mut self, block: Block) -> Result<(), Failure> {
         match self.containers.last_mut() {
             None => (self.emit)(block),
-            Some(Container::Quote(blocks) | Container::Item(blocks)) => {
-                blocks.push(block);
-                Ok(())
-            }
-            Some(Container::List { items, .. }) => {
-                items.push(vec![block]);
-                Ok(())
-            }
+            Some(Container::Quote(blocks) | Container::Item(blocks)) => push(blocks, block),
+            Some(Container::List { items, .. }) => push(items, vec![block]),
         }
     }
 
@@ -374,13 +394,8 @@ impl<'e, 'f> Builder<'e, 'f> {
                 self.push_block(Block::BlockQuote(blocks))
             }
             Some(Container::Item(blocks)) => match self.containers.last_mut() {
-                Some(Container::List { items, .. }) => {
-                    items.push(blocks);
-                    Ok(())
-                }
-                _ => blocks
-                    .into_iter()
-                    .try_for_each(|block| self.push_block(block)),
+                Some(Container::List { items, .. }) => push(items, blocks),
+                _ => for_each(blocks, |block| self.push_block(block)),
             },
             Some(Container::List { attributes, items }) if !items.is_empty() => {
                 self.push_block(match attributes {
@@ -467,7 +482,7 @@ impl<'e, 'f> Builder<'e, 'f> {
     fn image(&mut self, attrs: &[u8]) -> Result<(), Failure> {
         let url = match (self.value(attrs, "src"), self.value(attrs, "recindex")) {
             (Some(src), _) => src,
-            (None, Some(index)) => format!("recindex:{index}"),
+            (None, Some(index)) => concat(&["recindex:", &index]),
             (None, None) => return Ok(()),
         };
         let alt = words(&self.value(attrs, "alt").unwrap_or_default());
@@ -482,11 +497,11 @@ impl<'e, 'f> Builder<'e, 'f> {
             .or_else(|| self.value(attrs, "name"))
             && !id.is_empty()
         {
-            self.inlines.anchors.push(id);
+            push(&mut self.inlines.anchors, id)?;
         }
         let filepos = self
             .value(attrs, "filepos")
-            .and_then(|filepos| filepos.parse::<u64>().ok())
+            .and_then(|filepos| parse_number::<u64>(&filepos))
             .map(|filepos| format!("#filepos{filepos}"));
         if let (Some(url), false) = (filepos.or_else(|| self.value(attrs, "href")), closed) {
             self.depth_check()?;
@@ -528,23 +543,27 @@ impl<'e, 'f> Builder<'e, 'f> {
     }
 
     fn end_pre(&mut self) -> Result<(), Failure> {
+        const UNITS_PER_BYTE: u64 = 40;
         let Some(text) = self.pre.take() else {
             return Ok(());
         };
+        check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
         let text = text.strip_prefix('\n').unwrap_or(&text).trim_end();
         if text.is_empty() {
             return Ok(());
         }
-        self.push_block(Block::code_block(Attr::default(), text.into()))
+        self.push_block(Block::code_block(Attr::default(), copy(text).into()))
     }
 
     fn token(&mut self, token: Token<'_>) -> Result<(), Failure> {
+        /// To read some attributes of a tag, one after the other.
+        const UNITS_PER_ATTRS_BYTE: u64 = 250;
         match token {
             Token::Text(bytes) if !self.in_head => {
                 let text = self.encoding.decode(bytes);
                 let text = decode_entities(&text);
                 match &mut self.pre {
-                    Some(pre) => pre.push_str(&text),
+                    Some(pre) => push_text(pre, &text)?,
                     None => self.inlines.text(&text)?,
                 }
             }
@@ -553,13 +572,18 @@ impl<'e, 'f> Builder<'e, 'f> {
                 name,
                 attrs,
                 closed,
-            } => self.start(Tag::of(name), attrs, closed)?,
+            } => {
+                if !attrs.is_empty() {
+                    check_fuel(attrs.len() as u64 * UNITS_PER_ATTRS_BYTE)?;
+                }
+                self.start(Tag::of(name), attrs, closed)?;
+            }
             Token::End { name } => self.end(Tag::of(name))?,
         }
         Ok(())
     }
 
-    fn finish(mut self) -> Result<(), Failure> {
+    fn finish(&mut self) -> Result<(), Failure> {
         self.end_pre()?;
         self.flush()?;
         while !self.containers.is_empty() {
@@ -574,8 +598,11 @@ pub(crate) struct Anchors(Vec<u32>);
 
 impl Anchors {
     pub(crate) fn new(mut offsets: Vec<u32>) -> Anchors {
-        offsets.sort_unstable();
-        offsets.dedup();
+        const UNITS_PER_COMPARISON: u64 = 10;
+        if can_sort(&offsets, UNITS_PER_COMPARISON) {
+            offsets.sort_unstable();
+            offsets.dedup();
+        }
         Anchors(offsets)
     }
 }
@@ -586,7 +613,7 @@ pub(crate) fn blocks(
     anchors: &Anchors,
     emit: &mut Emit<'_>,
 ) -> Result<(), Failure> {
-    let mut builder = Builder {
+    let mut builder = Kept::new(Builder {
         encoding,
         emit,
         containers: Vec::new(),
@@ -601,11 +628,12 @@ pub(crate) fn blocks(
         pre: None,
         in_head: false,
         in_p: false,
-    };
+    });
     let mut anchors = anchors.0.iter().copied().peekable();
     for (offset, token) in Tokens::new(html) {
         while let Some(anchor) = anchors.next_if(|&anchor| anchor as usize <= offset) {
-            builder.inlines.anchors.push(format!("filepos{anchor}"));
+            check_fuel(0)?;
+            push(&mut builder.inlines.anchors, format!("filepos{anchor}"))?;
         }
         builder.token(token)?;
     }
@@ -613,16 +641,16 @@ pub(crate) fn blocks(
 }
 
 pub(crate) fn plain_blocks(text: &str, emit: &mut Emit<'_>) -> Result<(), Failure> {
-    let mut inlines = Vec::new();
-    for line in text.lines().map(|line| line.trim_matches(is_space)) {
+    let mut inlines = Kept::new(Vec::new());
+    for line in lines(text).map(|line| trim_chars(line, is_space)) {
         if line.is_empty() {
             if !inlines.is_empty() {
-                emit(Block::Para(std::mem::take(&mut inlines)))?;
+                emit(Block::Para(std::mem::take(&mut *inlines)))?;
             }
             continue;
         }
         if !inlines.is_empty() {
-            inlines.push(Inline::SoftBreak);
+            push(&mut inlines, Inline::SoftBreak)?;
         }
         push_words(&mut inlines, line);
         if inlines.len() > MAX_INLINES {
@@ -630,7 +658,7 @@ pub(crate) fn plain_blocks(text: &str, emit: &mut Emit<'_>) -> Result<(), Failur
         }
     }
     if !inlines.is_empty() {
-        emit(Block::Para(inlines))?;
+        emit(Block::Para(Kept::into_inner(inlines)))?;
     }
     Ok(())
 }

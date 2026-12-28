@@ -1,7 +1,7 @@
 //! The Lua entrances of the program: `pandoc.read` and `pandoc.write` in a
 //! filter, a custom reader (`-f FILE.lua`), a custom writer
 //! (`-t FILE.lua`) and the interpreter (`pandoc lua`). In compat mode each
-//! expected result is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same command line
+//! expected result is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same command line
 //! (`tools/oracle_tests.py lua_scripts`). The tests of the native mode and of
 //! the Weavon limits have no Pandoc result.
 
@@ -117,7 +117,7 @@ fn run_in(
         .args(args)
         .current_dir(folder)
         .env_clear()
-        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", folder)
@@ -238,6 +238,54 @@ fn a_custom_writer_has_one_state_a_template_and_extensions() {
     );
 }
 
+#[test]
+fn the_template_of_a_writer_script_takes_partials_from_the_data_folder_only() {
+    let folder = Folder::new("lua-writer-partials");
+    let write = |name: &str, text: &str| std::fs::write(folder.0.join(name), text).unwrap();
+    std::fs::create_dir_all(folder.0.join("data/templates")).unwrap();
+    write(
+        "partial.lua",
+        "Template = '${p.txt()}$body$'\n\
+         function Writer(doc, opts) return pandoc.write(doc, 'plain', opts) end\n",
+    );
+    write("p.txt", "NEAR\n");
+    assert_eq!(
+        folder.run(&["-s", "-t", "partial.lua"], "a\n"),
+        (
+            97,
+            String::new(),
+            "Could not find data file 'templates/p.txt'\n".to_owned()
+        )
+    );
+    write("data/templates/p.txt", "DATA\n");
+    assert_eq!(
+        folder.run(&["-s", "--data-dir=data", "-t", "partial.lua"], "a\n"),
+        ok("DATAa\n")
+    );
+}
+
+#[test]
+fn a_filter_sees_no_extra_extension_of_a_lua_format() {
+    let folder = Folder::new("lua-format-extensions");
+    let write = |name: &str, text: &str| std::fs::write(folder.0.join(name), text).unwrap();
+    write(
+        "reader.lua",
+        "function Reader(input) return pandoc.read(tostring(input), 'markdown') end\n",
+    );
+    write(
+        "seen.lua",
+        "function Pandoc(doc)\n\
+         local function names(options) return table.concat(options.extensions, ',') end\n\
+         return pandoc.Pandoc{pandoc.Plain('R=' .. names(PANDOC_READER_OPTIONS) .. \
+         ' W=' .. names(PANDOC_WRITER_OPTIONS))}\nend\n",
+    );
+    let run =
+        |from: &str, input: &str| folder.run(&["-f", from, "-t", "w.lua", "-L", "seen.lua"], input);
+    assert_eq!(run("reader.lua", "a\n"), ok("W:R= W=:72\n"));
+    let empty = r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}"#;
+    assert_eq!(run("json", empty), ok("W:R=auto_identifiers W=:72\n"));
+}
+
 /// A binary reader reads each input in one state; the metadata of a later
 /// input wins, also without `--file-scope`.
 #[test]
@@ -289,7 +337,7 @@ fn the_interpreter_supports_cli_flags_and_interactive_repl() {
     let folder = Folder::new("lua-interpreter-flags");
     std::fs::write(folder.0.join("mymod.lua"), "return { val = 42 }\n").expect("write mod");
     let banner = "Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n\
-                  Embedded in pandoc 3.14  Copyright (C) 2006-2024 John MacFarlane\n";
+                  Embedded in pandoc 3.15  Copyright (C) 2006-2024 John MacFarlane\n";
 
     assert_eq!(folder.run(&["lua", "-v"], ""), ok(banner));
     assert_eq!(folder.run(&["lua", "-e", "print(1+2)"], ""), ok("3\n"));
@@ -398,7 +446,7 @@ sys.stdout.write(f"RC={rc}\n{out.decode(errors='replace')}")
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.starts_with("RC=0\n"), "pty output={text}");
     assert!(
-        text.contains("Embedded in pandoc 3.14") && text.contains("> ") && text.contains("42"),
+        text.contains("Embedded in pandoc 3.15") && text.contains("> ") && text.contains("42"),
         "pty output={text}"
     );
 }

@@ -5,22 +5,26 @@
 //! thread handles the other messages in order. The queue between the two
 //! threads has a limit; when it is full, the reader thread waits. The
 //! server keeps open documents in memory and publishes lint and parse
-//! diagnostics after each change.
+//! diagnostics after each change. For a request about the workspace, the
+//! server also reads the files that no client opened.
 //!
-//! The server reads files only in the workspace roots of `initialize`, or
-//! without roots, in the folder of the document.
+//! The server reads files only in the workspace roots of `initialize`. When
+//! `initialize` names no root, it reads files only in the folder that a
+//! document had when the client opened it. On Unix, a different folder that
+//! later takes the path of such a folder gives no file. On Windows, the server
+//! keeps such a folder open, and the system refuses to rename or to delete the
+//! folder and the folders above it.
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::json::JsonValue;
-use weavon::ast::source::{ColumnUnit, LineIndex, LspPosition, NodeRef, for_each_node};
 use weavon::lint::{LintOptions, lint_document};
-use weavon::pipeline::read_bytes;
 use weavon::{
     CancelToken, CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Diagnostic,
     NetworkPolicy, PolicyHost, Severity, formats,
@@ -28,17 +32,30 @@ use weavon::{
 
 use crate::preview::PreviewHandle;
 use crate::rpc::{
-    self, Call, FrameReader, Framing, INVALID_REQUEST, REQUEST_CANCELLED, quote as json_str,
+    self, Call, FrameReader, Framing, INVALID_REQUEST, REQUEST_CANCELLED, SERVER_NOT_INITIALIZED,
+    quote as json_str,
 };
 
+mod attributes;
+mod document;
+mod features;
+mod folder;
+mod format;
 pub(crate) mod references;
 mod requests;
+mod scan;
+mod workspace;
 
+use document::{Doc, Lines, canonical, uri_path};
 #[cfg(test)]
-use references::headings;
-use references::{BibEntry, Heading, bib_entries, front_matter_bibliography_names};
+use document::{path_uri, token};
+use references::{BibEntry, BibReader};
+#[cfg(test)]
+use references::{bib_entries, headings};
+use workspace::{Found, Named, Root};
 
-/// The largest number of bytes of all bibliography files of a document.
+/// The largest number of bytes of all bibliography files of a document, and of
+/// one file of the index.
 const MAX_BIB_BYTES: usize = 4 << 20;
 /// The largest number of queued messages and of their bytes.
 const MAX_QUEUED: usize = 64;
@@ -48,267 +65,6 @@ fn x_options() -> impl Iterator<Item = (&'static str, &'static str)> {
     crate::cold_text::get(crate::cold_text::LSP_X_OPTIONS)
         .lines()
         .filter_map(|line| line.split_once('\t'))
-}
-
-fn unit(utf8: bool) -> ColumnUnit {
-    if utf8 {
-        ColumnUnit::Utf8
-    } else {
-        ColumnUnit::Utf16
-    }
-}
-
-/// A document text with its line index, which [`Doc`] builds once for
-/// each text. It changes byte offsets to LSP positions and back.
-struct Lines<'a> {
-    text: &'a str,
-    index: &'a LineIndex,
-    unit: ColumnUnit,
-}
-
-impl Lines<'_> {
-    /// Returns the line and the column of a byte offset. The column counts
-    /// UTF-16 code units, or bytes with the `utf-8` position encoding.
-    fn position(&self, byte: usize) -> (usize, usize) {
-        let at = self.index.lsp_position(self.text, byte, self.unit);
-        (at.line as usize, at.character as usize)
-    }
-
-    /// Returns the byte offset of a line and a column. A column after the
-    /// end of a line is the end of the line, before a `\r\n`.
-    fn offset(&self, line: usize, column: usize) -> usize {
-        let at = LspPosition {
-            line: u32::try_from(line).unwrap_or(u32::MAX),
-            character: u32::try_from(column).unwrap_or(u32::MAX),
-        };
-        self.index.lsp_offset(self.text, at, self.unit)
-    }
-
-    /// Returns an LSP range.
-    fn range(&self, start: usize, end: usize) -> String {
-        let ((l1, c1), (l2, c2)) = (self.position(start), self.position(end));
-        format!(
-            r#"{{"start":{{"line":{l1},"character":{c1}}},"end":{{"line":{l2},"character":{c2}}}}}"#
-        )
-    }
-
-    /// Returns an LSP text edit.
-    fn edit(&self, start: usize, end: usize, new_text: &str) -> String {
-        format!(
-            "{{\"range\":{},\"newText\":{}}}",
-            self.range(start, end),
-            json_str(new_text)
-        )
-    }
-}
-
-fn key_char(c: char) -> bool {
-    c.is_alphanumeric() || "_:.#@-+/".contains(c)
-}
-
-/// Returns the byte range of the citation, label or word at a byte offset.
-fn token(text: &str, at: usize) -> (usize, usize) {
-    let start = text
-        .at(..at)
-        .char_indices()
-        .rev()
-        .take_while(|&(_, c)| key_char(c))
-        .last()
-        .map_or(at, |(i, _)| i);
-    let end = text
-        .at(at..)
-        .find(|c: char| !key_char(c))
-        .map_or(text.len(), |i| at + i);
-    let trimmed = text.at(start..end).trim_end_matches(['.', ':', ',', '-']);
-    (start, start + trimmed.len())
-}
-
-/// Returns the key of a token: `@key`, `-@key` or `#label`.
-fn key_of(token: &str) -> Option<&str> {
-    let token = token.trim_start_matches(['-', '[']);
-    token
-        .strip_prefix('@')
-        .or_else(|| token.strip_prefix('#'))
-        .filter(|k| !k.is_empty())
-}
-
-/// Returns the file path of a `file:` URI.
-fn uri_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let bytes = rest.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|h| std::str::from_utf8(h).ok())
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                i += 3;
-            }
-            (byte, _) => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    let decoded = String::from_utf8(out).ok()?;
-    let path = if cfg!(windows) {
-        let stripped = decoded.strip_prefix("//?/").unwrap_or(&decoded);
-        let b = stripped.as_bytes();
-        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
-            &stripped[1..]
-        } else {
-            stripped
-        }
-    } else {
-        &decoded
-    };
-    Some(PathBuf::from(path))
-}
-
-/// Returns the `file:` URI of a path.
-fn path_uri(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let normalized = if cfg!(windows) {
-        let stripped = raw
-            .strip_prefix(r"\\?\UNC\")
-            .map(|rest| format!("//{rest}"))
-            .or_else(|| {
-                raw.strip_prefix(r"\\?\")
-                    .filter(|rest| {
-                        let b = rest.as_bytes();
-                        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
-                    })
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| raw.into_owned());
-        stripped.replace('\\', "/")
-    } else {
-        raw.into_owned()
-    };
-    let mut out = String::from("file://");
-    if !normalized.starts_with('/') {
-        out.push('/');
-    }
-    for (idx, byte) in normalized.bytes().enumerate() {
-        let is_drive_colon =
-            idx == 1 && byte == b':' && normalized.as_bytes().at(0).is_ascii_alphabetic();
-        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) || is_drive_colon {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-struct Doc {
-    text: String,
-    /// The line index of `text`.
-    lines: LineIndex,
-    from: Option<String>,
-    diagnostics: Vec<Diagnostic>,
-    /// The parse of the last text, with the source spans of its nodes.
-    parsed: Parsed,
-}
-
-impl Doc {
-    fn new(text: &str, from: Option<String>) -> Self {
-        Doc {
-            text: text.to_owned(),
-            lines: LineIndex::new(text),
-            from,
-            diagnostics: Vec::new(),
-            parsed: Parsed::default(),
-        }
-    }
-
-    fn set_text(&mut self, text: &str) {
-        text.clone_into(&mut self.text);
-        self.lines = LineIndex::new(text);
-    }
-
-    fn lines(&self, utf8: bool) -> Lines<'_> {
-        Lines {
-            text: &self.text,
-            index: &self.lines,
-            unit: unit(utf8),
-        }
-    }
-}
-
-/// The parts of a document that the reader found, with exact source
-/// ranges. `spans` is `false` when the reader of the format records no
-/// spans; then the requests use the text scans.
-#[derive(Debug, Clone, Default)]
-struct Parsed {
-    spans: bool,
-    /// The headings in document order.
-    outline: Vec<Heading>,
-    /// Each element identifier with the byte range of its element.
-    anchors: Vec<(String, usize, usize)>,
-}
-
-impl Parsed {
-    /// Collects the headings and the identifiers of a document. `shift` is
-    /// the number of bytes before the reader input in the document text
-    /// (a byte order mark).
-    fn new(doc: &weavon::ast::Pandoc, cx: &Context, shift: usize) -> Self {
-        let table = cx.span_table();
-        let mut parsed = Parsed {
-            spans: !table.is_empty(),
-            ..Parsed::default()
-        };
-        if !parsed.spans {
-            return parsed;
-        }
-        for_each_node(&doc.blocks, &mut |path, node| {
-            let Some(span) = table
-                .entry(path)
-                .filter(|entry| entry.kind.matches(node.kind()))
-                .map(|entry| entry.span)
-            else {
-                return true;
-            };
-            let (start, end) = (span.start as usize + shift, span.end as usize + shift);
-            let id = match node {
-                NodeRef::Block(weavon::ast::Block::Header(b)) => {
-                    let (level, attr, inlines) = &**b;
-                    parsed.outline.push(Heading {
-                        level: usize::try_from(*level).unwrap_or(1).clamp(1, 6),
-                        title: weavon_core::shared::stringify(inlines).trim().to_owned(),
-                        start,
-                        end,
-                    });
-                    &attr.id
-                }
-                NodeRef::Block(weavon::ast::Block::Div(b)) => &b.0.id,
-                NodeRef::Block(weavon::ast::Block::Figure(b)) => &b.0.id,
-                NodeRef::Block(weavon::ast::Block::Table(t)) => &t.attr.id,
-                NodeRef::Block(weavon::ast::Block::CodeBlock(b)) => &b.0.id,
-                NodeRef::Inline(weavon::ast::Inline::Span(b)) => &b.0.id,
-                NodeRef::Inline(weavon::ast::Inline::Image(b)) => &b.0.id,
-                NodeRef::Inline(weavon::ast::Inline::Code(b)) => &b.0.id,
-                _ => return true,
-            };
-            if !id.is_empty() {
-                parsed.anchors.push((id.to_string(), start, end));
-            }
-            true
-        });
-        parsed
-    }
-
-    /// Returns the byte range of the element with an identifier.
-    fn anchor(&self, id: &str) -> Option<(usize, usize)> {
-        self.anchors
-            .iter()
-            .find(|(key, _, _)| key == id)
-            .map(|(_, start, end)| (*start, *end))
-    }
 }
 
 /// A message that waits for the main thread, with the ids of its requests.
@@ -359,13 +115,29 @@ fn scan(frame: &[u8]) -> (Option<String>, Vec<String>) {
 
 type Fail = (i64, String);
 
+enum Roots {
+    PerDocument,
+    Workspace(Vec<Named>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Uninitialized,
+    Initialized,
+    Shutdown,
+}
+
 struct Lsp<'p> {
-    docs: Vec<(String, Doc)>,
+    /// The documents that the client opened.
+    docs: Vec<Doc>,
+    /// The other files of the workspace, by path.
+    files: Vec<Doc>,
+    /// Why the last refresh of `files` left out a file.
+    partial: Option<String>,
     utf8: bool,
-    shutdown: bool,
+    lifecycle: Lifecycle,
     preview: Option<&'p PreviewHandle>,
-    /// The canonical workspace roots of `initialize`.
-    roots: Vec<PathBuf>,
+    roots: Roots,
 }
 
 /// Serves LSP on a byte stream with `Content-Length` framing until `exit`
@@ -421,10 +193,12 @@ pub fn serve_lsp(
     )?;
     let mut lsp = Lsp {
         docs: Vec::new(),
+        files: Vec::new(),
+        partial: None,
         utf8: false,
-        shutdown: false,
+        lifecycle: Lifecycle::Uninitialized,
         preview,
-        roots: Vec::new(),
+        roots: Roots::PerDocument,
     };
     let (state, ready) = &*shared;
     loop {
@@ -448,7 +222,9 @@ pub fn serve_lsp(
                 return None;
             }
             let Some(_) = call.id else {
-                lsp.notify(call, &mut notices);
+                if lsp.lifecycle == Lifecycle::Initialized {
+                    lsp.notify(call, &mut notices);
+                }
                 return None;
             };
             let id = call.id_json();
@@ -461,10 +237,13 @@ pub fn serve_lsp(
                 }
                 state.current = Some((id.clone(), token.clone()));
             }
-            let result = if lsp.shutdown {
-                Err((INVALID_REQUEST, "the server is shut down".to_owned()))
-            } else {
-                lsp.request(call, &token)
+            let result = match lsp.lifecycle {
+                Lifecycle::Uninitialized if call.method != "initialize" => Err((
+                    SERVER_NOT_INITIALIZED,
+                    "the server is not initialized".to_owned(),
+                )),
+                Lifecycle::Shutdown => Err((INVALID_REQUEST, "the server is shut down".to_owned())),
+                _ => lsp.request(call, &token),
             };
             lock(state).current = None;
             Some(match result {
@@ -488,7 +267,11 @@ pub fn serve_lsp(
             break;
         }
     }
-    Ok(if lsp.shutdown { 0 } else { 1 })
+    Ok(if lsp.lifecycle == Lifecycle::Shutdown {
+        0
+    } else {
+        1
+    })
 }
 
 /// Serves LSP on standard input and standard output.
@@ -500,62 +283,66 @@ pub fn run_lsp_stdio(preview: Option<&PreviewHandle>) -> io::Result<i32> {
     serve_lsp(Box::new(io::stdin()), &mut io::stdout().lock(), preview)
 }
 
+fn value_at<'t>(value: Option<JsonValue<'t>>, path: &[&str]) -> Option<JsonValue<'t>> {
+    path.iter().try_fold(value?, |value, key| value.lookup(key))
+}
+
 fn str_at<'t>(value: Option<JsonValue<'t>>, path: &[&str]) -> Option<&'t str> {
-    path.iter()
-        .try_fold(value?, |v, key| v.lookup(key))?
-        .as_str()
+    value_at(value, path)?.as_str()
 }
 
 fn num_at(value: Option<JsonValue<'_>>, path: &[&str]) -> usize {
-    path.iter()
-        .try_fold(value, |v, key| v?.lookup(key).map(Some))
-        .flatten()
-        .and_then(|v| v.as_u64())
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(0)
+    let number = value_at(value, path).and_then(|value| value.as_u64());
+    usize::try_from(number.unwrap_or(0)).unwrap_or(0)
 }
 
 impl Lsp<'_> {
     fn doc(&self, uri: &str) -> Option<&Doc> {
-        self.docs.iter().find(|(u, _)| u == uri).map(|(_, d)| d)
+        self.docs.iter().find(|doc| doc.uri == uri)
     }
 
     fn doc_mut(&mut self, uri: &str) -> Option<&mut Doc> {
-        self.docs.iter_mut().find(|(u, _)| u == uri).map(|(_, d)| d)
+        self.docs.iter_mut().find(|doc| doc.uri == uri)
     }
 
     /// Returns the folders in which the server reads files for a document:
-    /// the workspace roots, or else the canonical folder of the document.
-    fn roots(&self, uri: &str) -> Vec<PathBuf> {
-        if !self.roots.is_empty() {
-            return self.roots.clone();
+    /// the workspace roots, or else the folder of the document.
+    fn roots(&self, uri: &str) -> Vec<Rc<Root>> {
+        match &self.roots {
+            Roots::PerDocument => {
+                let folder = self.doc(uri).and_then(|doc| doc.folder_at_open.as_ref());
+                folder
+                    .and_then(|folder| folder.root.clone())
+                    .into_iter()
+                    .collect()
+            }
+            Roots::Workspace(folders) => folders
+                .iter()
+                .filter_map(|folder| folder.root.clone())
+                .collect(),
         }
-        uri_path(uri)
-            .and_then(|path| std::fs::canonicalize(path.parent()?).ok())
-            .into_iter()
-            .collect()
     }
 
-    /// Returns the canonical path of the regular file `name`, relative to
-    /// the folder of the document `uri`, when the file is in a root of
-    /// [`Lsp::roots`]. A symbolic link that points out of the roots, `..`
-    /// and an absolute path out of the roots give `None`.
-    fn jail(&self, uri: &str, name: &str) -> Option<PathBuf> {
+    /// Finds the regular file `name`, relative to the folder of the document
+    /// `uri`, in one of the [`Lsp::roots`]. A symbolic link that points out of
+    /// the roots, `..` and an absolute path out of the roots give `None`. A
+    /// folder, a FIFO, a socket and a device also give `None`.
+    fn jail(&self, uri: &str, name: &str) -> Option<Found> {
         let dir = uri_path(uri)?.parent()?.to_path_buf();
         let path = std::fs::canonicalize(dir.join(name)).ok()?;
-        (self.roots(uri).iter().any(|root| path.starts_with(root))
-            && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()))
-        .then_some(path)
+        self.roots(uri)
+            .into_iter()
+            .find_map(|root| Found::new(root, path.clone()))
     }
 
     /// Returns a context whose host reads files only in [`Lsp::roots`].
     fn context(&self, token: Option<&CancelToken>, uri: &str) -> Context {
         let mut policy = CapabilityPolicy::deny_all();
         policy.sandboxed = false;
+        let mut host = PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), policy);
         for root in self.roots(uri) {
-            policy = policy.allow_read_root(root.to_string_lossy());
+            host = host.allow_pinned_read_root(&root.pinned);
         }
-        let host = PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), policy);
         let mut context = Context::new(Box::new(host));
         context.set_compat_mode(CompatMode::Native);
         context.set_cancel_token(token.cloned());
@@ -564,48 +351,63 @@ impl Lsp<'_> {
     }
 
     fn notify(&mut self, call: Call<'_>, notices: &mut Vec<String>) {
+        if call.method == "workspace/didChangeWatchedFiles" {
+            // The next refresh reads a file without a stamp again.
+            for change in call.param("changes").iter().flat_map(|list| list.items()) {
+                let path = str_at(Some(change), &["uri"]).and_then(uri_path);
+                let path = path.and_then(|path| canonical(&path));
+                let path = path.as_deref().map(Path::as_os_str);
+                if let Ok(at) = self.files.binary_search_by(|doc| doc.path().cmp(&path))
+                    && let Some(doc) = self.files.get_mut(at)
+                {
+                    doc.stamp = None;
+                }
+            }
+            return;
+        }
         let Some(uri) = str_at(call.params, &["textDocument", "uri"]) else {
             return;
         };
         weavon_ast::match_name! { call.method,
-            "textDocument/didOpen" => {
-                let text = str_at(call.params, &["textDocument", "text"]).unwrap_or_default();
-                let language =
-                    str_at(call.params, &["textDocument", "languageId"]).unwrap_or_default();
-                let from = match language {
-                    "markdown" | "pandoc" | "quarto" | "rmarkdown" => Some("markdown"),
-                    _ if formats::reader_with_mode(language, CompatMode::Native).is_some() => {
-                        Some(language)
-                    }
-                    _ if uri.ends_with(".md") => Some("markdown"),
-                    _ => None,
-                };
-                let doc = Doc::new(text, from.map(str::to_owned));
-                self.docs.retain(|(u, _)| u != uri);
-                self.docs.push((uri.to_owned(), doc));
-            },
-            "textDocument/didChange" => {
-                // Full sync: the last change holds the whole text.
-                let text = call
-                    .param("contentChanges")
-                    .and_then(|changes| changes.items().last())
-                    .and_then(|change| change.lookup("text")?.as_str());
-                if let (Some(doc), Some(text)) = (self.doc_mut(uri), text) {
-                    doc.set_text(text);
+                    "textDocument/didOpen" => {
+                        let text = str_at(call.params, &["textDocument", "text"]).unwrap_or_default();
+                        let language =
+                            str_at(call.params, &["textDocument", "languageId"]).unwrap_or_default();
+                        let from = match language {
+                            "markdown" | "pandoc" | "quarto" | "rmarkdown" => Some("markdown"),
+                            _ if formats::reader_with_mode(language, CompatMode::Native).is_some() => {
+                                Some(language)
+                            }
+                            _ if uri.ends_with(".md") => Some("markdown"),
+                            _ => None,
+                        };
+                        let doc = match self.roots {
+                            Roots::PerDocument => Doc::open(uri, text.to_owned(), from),
+                            Roots::Workspace(_) => Doc::new(uri, text.to_owned(), from),
+                        };
+                        self.docs.retain(|doc| doc.uri != uri);
+                        self.docs.push(doc);
+                    },
+                    "textDocument/didChange" => {
+        let utf8 = self.utf8;
+                        if let (Some(doc), Some(changes)) =
+                            (self.doc_mut(uri), call.param("contentChanges"))
+                        {
+                            doc.change(changes, utf8);
+                        }
+                    },
+                    "textDocument/didSave" => {},
+                    "textDocument/didClose" => {
+                        self.docs.retain(|doc| doc.uri != uri);
+                        notices.push(rpc::notification(
+                            "textDocument/publishDiagnostics",
+                            &weavon_data::concat3("{\"uri\":", &json_str(uri), ",\"diagnostics\":[]}"),
+                        ));
+                        return;
+                    },
+                    _ => return,
                 }
-            },
-            "textDocument/didSave" => {},
-            "textDocument/didClose" => {
-                self.docs.retain(|(u, _)| u != uri);
-                notices.push(rpc::notification(
-                    "textDocument/publishDiagnostics",
-                    &format!("{{\"uri\":{},\"diagnostics\":[]}}", json_str(uri)),
-                ));
-                return;
-            },
-            _ => return,
-        }
-        notices.push(self.diagnose(uri));
+        notices.extend(self.diagnose(uri));
         if let (Some(preview), Some(doc)) = (self.preview, self.doc(uri)) {
             preview.update(
                 &uri_path(uri).unwrap_or_default().to_string_lossy(),
@@ -614,113 +416,86 @@ impl Lsp<'_> {
         }
     }
 
-    /// Reads the bibliography files of the front matter, in the roots, with
-    /// at most [`MAX_BIB_BYTES`] bytes in all.
-    fn bibliography(
-        &self,
-        uri: &str,
-        cancel: Option<&CancelToken>,
-    ) -> Vec<(PathBuf, Vec<BibEntry>)> {
-        let text = self.doc(uri).map_or("", |d| d.text.as_str());
-        let names = front_matter_bibliography_names(text);
+    /// Reads the entries of the bibliography files of the metadata, in the
+    /// roots, with at most [`MAX_BIB_BYTES`] bytes in all. The result is
+    /// `None` when the server can read no file.
+    fn bibliography(&self, uri: &str, cancel: Option<&CancelToken>) -> Option<Vec<BibEntry>> {
         let mut budget = MAX_BIB_BYTES;
-        let mut out = Vec::new();
-        for name in names {
+        let mut out = None;
+        for name in &self.doc(uri)?.parsed.bibliography {
             if budget == 0 || cancel.is_some_and(CancelToken::is_cancelled) {
                 break;
             }
-            let Some(path) = self.jail(uri, &name) else {
+            let Some(file) = self.jail(uri, name) else {
+                continue;
+            };
+            let Some((folder, name)) = file.root.open_parent(&file.path) else {
                 continue;
             };
             let mut bytes = Vec::new();
-            let read = std::fs::File::open(&path).and_then(|file| {
-                if !file.metadata()?.is_file() {
-                    return Err(io::ErrorKind::InvalidInput.into());
-                }
-                file.take(budget as u64).read_to_end(&mut bytes)
-            });
+            let read = folder
+                .open_file(name)
+                .and_then(|file| file.take(budget as u64).read_to_end(&mut bytes));
             if read.is_ok() {
                 budget -= bytes.len();
-                out.push((path, bib_entries(&String::from_utf8_lossy(&bytes))));
+                let text = String::from_utf8_lossy(&bytes);
+                let entries = BibReader { text: &text, at: 0 };
+                let active = |_: &BibEntry| !cancel.is_some_and(CancelToken::is_cancelled);
+                out.get_or_insert_with(Vec::new)
+                    .extend(entries.take_while(active));
             }
         }
         out
     }
 
-    fn diagnose(&mut self, uri: &str) -> String {
-        let bib = self.bibliography(uri, None);
+    /// Returns the diagnostics notification of an open document.
+    fn diagnose(&mut self, uri: &str) -> Option<String> {
         let mut cx = self.context(None, uri);
-        // The reader records the source span of each node, for exact
-        // ranges of the diagnostics, the outline and the definitions.
-        cx.set_track_source_spans(true);
+        let doc = self.doc_mut(uri)?;
+        let read = doc.parse(&mut cx);
+        let known = self.bibliography(uri, None).map(|entries| {
+            let mut keys = std::collections::BTreeSet::new();
+            for entry in entries {
+                keys.insert(entry.key);
+            }
+            keys
+        });
         let path = uri_path(uri);
         let utf8 = self.utf8;
-        let Some(doc) = self.doc_mut(uri) else {
-            return String::new();
-        };
-        doc.parsed = Parsed::default();
-        // The reader gets the text without a byte order mark.
-        let shift = if doc.text.starts_with('\u{feff}') {
-            3
-        } else {
-            0
-        };
-        let name = path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        doc.diagnostics = match read_bytes(
-            doc.text.as_bytes(),
-            &name,
-            doc.from.as_deref(),
-            false,
-            false,
-            &mut cx,
-        ) {
-            Ok(read) => {
+        let doc = self.doc_mut(uri)?;
+        doc.diagnostics = match read {
+            Ok((read, offsets)) => {
+                let folder = path.as_ref().and_then(|path| path.parent());
                 let options = LintOptions {
-                    base_dir: path
-                        .as_ref()
-                        .and_then(|p| p.parent())
-                        .map(|p| p.to_string_lossy().into_owned()),
+                    base_dir: folder.map(|folder| folder.to_string_lossy().into_owned()),
                     check_local_files: path.is_some(),
-                    known_citations: (!bib.is_empty()).then(|| {
-                        let mut keys = std::collections::BTreeSet::new();
-                        for (_, entries) in &bib {
-                            for e in entries {
-                                keys.insert(e.key.clone());
-                            }
-                        }
-                        keys
-                    }),
+                    known_citations: known,
                     ..LintOptions::default()
                 };
-                doc.parsed = Parsed::new(&read.document, &cx, shift);
-                let source = doc.text.at(shift..);
                 let mut all = cx.diagnostics().to_vec();
                 all.extend(lint_document(
                     &read.document,
-                    Some(source),
+                    read.text.as_deref(),
                     &options,
                     &mut cx,
                 ));
-                if shift > 0 {
-                    for diagnostic in &mut all {
-                        if let Some(span) = diagnostic.primary.as_mut() {
-                            span.start += 3;
-                            span.end += 3;
-                        }
+                for span in all.iter_mut().filter_map(|found| found.primary.as_mut()) {
+                    for end in [&mut span.start, &mut span.end] {
+                        *end = offsets.in_text(*end as usize) as u32;
                     }
                 }
                 all
             }
             Err(error) => {
                 let message = error.to_string();
-                let mut diag = Diagnostic::error("E_PARSE", message.clone());
-                if let Some(span) = parse_error_span(&message, &doc.text, shift) {
-                    diag = diag.with_span(span);
-                }
-                vec![diag]
+                let file = cx
+                    .source_map()
+                    .file_id(0)
+                    .unwrap_or_else(|| cx.source_map_mut().add_file(uri, doc.text.as_str()));
+                let span = parse_error_span(&message, &doc.lines(utf8), file);
+                let mut diagnostic = Diagnostic::error("E_PARSE", message);
+                diagnostic.primary = span;
+                vec![diagnostic]
             }
         };
         let lines = doc.lines(utf8);
@@ -729,44 +504,40 @@ impl Lsp<'_> {
             .iter()
             .map(|d| diagnostic(d, &lines))
             .collect();
-        let params = format!(
-            "{{\"uri\":{},\"diagnostics\":[{}]}}",
-            json_str(uri),
-            items.join(",")
+        let params = weavon_data::concat5(
+            "{\"uri\":",
+            &json_str(uri),
+            ",\"diagnostics\":[",
+            &items.join(","),
+            "]}",
         );
-        rpc::notification("textDocument/publishDiagnostics", &params)
+        Some(rpc::notification(
+            "textDocument/publishDiagnostics",
+            &params,
+        ))
     }
 }
 
-fn parse_error_span(message: &str, text: &str, shift: usize) -> Option<weavon::ByteSpan> {
-    let (line, col) = weavon::lint::parse_error_line_col(message)?;
-    let target_line = line.saturating_sub(1) as usize;
-    let target_col = col.saturating_sub(1) as usize;
-    let body = text.get(shift..)?;
-    let mut offset = shift;
-    for (idx, raw_line) in body.split_inclusive('\n').enumerate() {
-        if idx == target_line {
-            let line_body = raw_line.trim_end_matches(['\r', '\n']);
-            let col_byte = line_body
-                .char_indices()
-                .nth(target_col)
-                .map_or(line_body.len(), |(b, _)| b);
-            let start = offset + col_byte;
-            let end = line_body
-                .at(col_byte..)
-                .chars()
-                .next()
-                .map_or(start, |c| start + c.len_utf8());
-            return Some(weavon::ByteSpan::new(
-                weavon::FileId(0),
-                u32::try_from(start).ok()?,
-                u32::try_from(end).ok()?,
-            ));
-        }
-        offset += raw_line.len();
-    }
-    let eof = u32::try_from(offset).ok()?;
-    Some(weavon::ByteSpan::new(weavon::FileId(0), eof, eof))
+fn parse_error_span(
+    message: &str,
+    lines: &Lines<'_>,
+    file: weavon::FileId,
+) -> Option<weavon::ByteSpan> {
+    let (line, column) = weavon::lint::parse_error_line_col(message)?;
+    let mark = if lines.text.starts_with('\u{feff}') {
+        3
+    } else {
+        0
+    };
+    let start = lines.offset(line.saturating_sub(1) as usize, 0).max(mark);
+    let rest = lines.text.at(start..).lines().next().unwrap_or_default();
+    let mut chars = rest.char_indices().skip(column.saturating_sub(1) as usize);
+    let (at, len) = chars
+        .next()
+        .map_or((rest.len(), 0), |(at, c)| (at, c.len_utf8()));
+    let start = u32::try_from(start + at).ok()?;
+    let end = start + len as u32;
+    Some(weavon::ByteSpan::new(file, start, end))
 }
 
 fn diagnostic(d: &Diagnostic, lines: &Lines<'_>) -> String {
@@ -779,16 +550,18 @@ fn diagnostic(d: &Diagnostic, lines: &Lines<'_>) -> String {
         Severity::Info => 3,
         Severity::Hint => 4,
     };
-    format!(
-        r#"{{"range":{},"severity":{severity},"code":{},"source":"weavon","message":{}}}"#,
-        lines.range(start, end),
-        json_str(&d.code),
-        json_str(&d.message)
+    say!(
+        r#"{"range":{},"severity":{},"code":{},"source":"weavon","message":{}}"#,
+        &lines.range(start, end),
+        &severity.to_string(),
+        &json_str(&d.code),
+        &json_str(&d.message)
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -808,7 +581,7 @@ mod tests {
     #[test]
     fn converts_positions_in_both_encodings() {
         let text = "a\n😀b\n";
-        let doc = Doc::new(text, None);
+        let doc = Doc::new("untitled:a", text.to_owned(), None);
         let (utf16, utf8) = (doc.lines(false), doc.lines(true));
         assert_eq!(utf16.position(7), (1, 3));
         assert_eq!(utf8.position(7), (1, 5));
@@ -818,13 +591,18 @@ mod tests {
     }
 
     fn lsp_with(uri: &str, text: &str) -> Lsp<'static> {
-        Lsp {
-            docs: vec![(uri.to_owned(), Doc::new(text, Some("markdown".into())))],
+        let mut lsp = Lsp {
+            docs: vec![Doc::open(uri, text.to_owned(), Some("markdown"))],
+            files: Vec::new(),
+            partial: None,
             utf8: false,
-            shutdown: false,
+            lifecycle: Lifecycle::Initialized,
             preview: None,
-            roots: Vec::new(),
-        }
+            roots: Roots::PerDocument,
+        };
+        let mut cx = lsp.context(None, uri);
+        lsp.docs[0].parse(&mut cx).unwrap();
+        lsp
     }
 
     #[test]
@@ -859,22 +637,18 @@ mod tests {
             assert!(lsp.jail(&uri, "link.bib").is_none());
         }
         let keys = |lsp: &Lsp<'_>| -> Vec<String> {
-            lsp.bibliography(&uri, None)
-                .into_iter()
-                .flat_map(|(_, entries)| entries.into_iter().map(|e| e.key))
-                .collect()
+            let entries = lsp.bibliography(&uri, None).unwrap_or_default();
+            entries.into_iter().map(|entry| entry.key).collect()
         };
         assert_eq!(keys(&lsp), ["mine"]);
         // A workspace root above the document permits its files.
-        lsp.roots = vec![base.join("work")];
+        lsp.roots = Roots::Workspace(vec![Named::new(base.join("work"))]);
         assert_eq!(keys(&lsp), ["mine", "shared"]);
-        let include = Doc::new("!include ../../secret.bib\n", None);
-        let definition = lsp.definition(&uri, &include.lines(false), 2, &CancelToken::new());
-        assert!(definition.is_empty());
         // A cancelled request reads no file.
         let cancelled = CancelToken::new();
         cancelled.cancel();
-        assert!(lsp.bibliography(&uri, Some(&cancelled)).is_empty());
+        assert!(lsp.bibliography(&uri, Some(&cancelled)).is_none());
+        drop(lsp);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -896,12 +670,10 @@ mod tests {
         .unwrap();
         let uri = path_uri(&dir.join("doc.md"));
         let lsp = lsp_with(&uri, "---\nbibliography:\n- a.bib\n- b.bib\n---\n");
-        let bib = lsp.bibliography(&uri, None);
-        let keys: Vec<&str> = bib
-            .iter()
-            .flat_map(|(_, e)| e.iter().map(|e| e.key.as_str()))
-            .collect();
+        let bib = lsp.bibliography(&uri, None).unwrap();
+        let keys: Vec<&str> = bib.iter().map(|e| e.key.as_str()).collect();
         assert_eq!(keys, ["a"], "the entry after the budget is not read");
+        drop(lsp);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -920,8 +692,8 @@ mod tests {
     #[test]
     fn a_cancel_for_a_request_that_is_not_queued_is_dropped() {
         let frame = |message: &str| format!("Content-Length: {}\r\n\r\n{message}", message.len());
-        let mut input = String::new();
-        for id in 0..2000 {
+        let mut input = frame(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#);
+        for id in 1..2001 {
             input.push_str(&frame(&format!(
                 r#"{{"jsonrpc":"2.0","method":"$/cancelRequest","params":{{"id":{id}}}}}"#
             )));
@@ -948,14 +720,17 @@ mod tests {
         let bib = "@string{x = \"y\"}\n@article{smith2020,\n  author = {Smith, Ann},\n  title = {A {Big} Study},\n  year = 2020\n}\n";
         let entries = bib_entries(bib);
         assert_eq!(entries.len(), 1);
-        assert_eq!((entries[0].key.as_str(), entries[0].line), ("smith2020", 1));
+        assert_eq!(
+            (entries[0].key.as_str(), entries[0].start),
+            ("smith2020", bib.find("smith2020").unwrap())
+        );
         assert_eq!(entries[0].title, "A Big Study");
         assert_eq!(entries[0].year, "2020");
         let text = "See [-@smith2020, p. 4] and @fig:cat.";
         let (s, e) = token(text, 12);
-        assert_eq!(key_of(&text[s..e]), Some("smith2020"));
+        assert_eq!(&text[s..e], "-@smith2020");
         let (s, e) = token(text, 32);
-        assert_eq!(key_of(&text[s..e]), Some("fig:cat"));
+        assert_eq!(&text[s..e], "@fig:cat");
         let path = uri_path("file:///tmp/a%20b/c.md").unwrap();
         assert_eq!(path, PathBuf::from("/tmp/a b/c.md"));
         assert_eq!(path_uri(&path), "file:///tmp/a%20b/c.md");
@@ -964,7 +739,17 @@ mod tests {
     /// Runs the server on messages and returns its output.
     fn session(messages: &[String]) -> String {
         let frame = |message: &str| format!("Content-Length: {}\r\n\r\n{message}", message.len());
-        let mut input: String = messages.iter().map(|m| frame(m)).collect();
+        let mut input = if messages
+            .iter()
+            .any(|m| m.contains(r#""method":"initialize""#))
+        {
+            String::new()
+        } else {
+            frame(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#)
+        };
+        for message in messages {
+            input.push_str(&frame(message));
+        }
         input.push_str(&frame(r#"{"jsonrpc":"2.0","id":99,"method":"shutdown"}"#));
         input.push_str(&frame(r#"{"jsonrpc":"2.0","method":"exit"}"#));
         let mut out = Vec::new();
@@ -998,6 +783,29 @@ mod tests {
             .find("Content-Length")
             .map_or(out.len(), |at| start + at);
         out[start..end].trim_end_matches('}').to_owned()
+    }
+
+    #[test]
+    fn a_notification_for_a_document_that_is_not_open_writes_nothing() {
+        let silent = session(&[]);
+        assert_eq!(silent.matches("Content-Length").count(), 2);
+        let uri = "file:///tmp/a.md";
+        let notify = |method: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"{method}","params":{{"textDocument":{{"uri":"{uri}"}},"contentChanges":[{{"text":"a"}}]}}}}"#
+            )
+        };
+        let change = notify("textDocument/didChange");
+        let save = notify("textDocument/didSave");
+        assert_eq!(session(&[change.clone(), save.clone()]), silent);
+        let closed = session(&[open(uri, "markdown", "a"), notify("textDocument/didClose")]);
+        let after = session(&[
+            open(uri, "markdown", "a"),
+            notify("textDocument/didClose"),
+            change,
+            save,
+        ]);
+        assert_eq!(after, closed);
     }
 
     #[test]

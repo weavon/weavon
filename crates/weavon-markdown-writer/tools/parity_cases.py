@@ -5,7 +5,7 @@ Each case is an original input (native, Markdown or LaTeX text), a format
 and options. `record` runs the oracle: the input to JSON, then the JSON to
 the format. It writes `tests/parity_cases.jsonl`, one object per line with
 `name`, `format`, `opts`, `doc` (the JSON tree), `expected` (standard
-output) and `warnings` (the first line of each warning). The test `tests/parity.rs` replays the file.
+output) and `warnings` (standard error). The test `tests/parity.rs` replays the file.
 
 Usage:
   python3 tools/parity_cases.py record
@@ -14,10 +14,15 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "tests", "parity_cases.jsonl")
-P = os.environ.get("WEAVON_ORACLE_PANDOC", "pandoc")
+P = os.environ.get("WEAVON_ORACLE_PANDOC")
+checked_oracle(P)
 
 # The command-line form of each option of `tests/parity.rs`.
 FLAGS = {
@@ -216,6 +221,25 @@ MARKUA_SPANS = {
 for shape, src in MARKUA_SPANS.items():
     case(f"markua span {shape}", src, "markua")
 
+FORMULAS = [
+    "x^2 + y_1", "\\alpha \\le \\beta", "\\mathbf{v}!w", "x_{a!b}", "\\mathit{x_1^2}",
+    "\\mathbf{\\mathit{x_1}}", "\\text{a!$b$}", " a + b ", "\\frac{a}{b}", "\\sqrt", "a &",
+    "\\frac{a\nb", "a\n+ \\frac{b}\n{c", "\\foo x", "x^", "\\begin{matrix}a\\\\\nb",
+]
+for number, tex in enumerate(FORMULAS):
+    for kind in ("InlineMath", "DisplayMath"):
+        for fmt in ("plain", "plain+gutenberg", "commonmark", "markdown_strict",
+                    "markdown-tex_math_dollars"):
+            quoted = tex.replace("\\", "\\\\").replace("\n", "\\n")
+            case(f"I-MDW-01 {fmt} {kind} {number}",
+                 f'[Para [Str "p", Space, Math {kind} "{quoted}", Space, Str "q"]]', fmt)
+
+DIVS = "Para [Str \"x\"]"
+for level in range(100):
+    DIVS = f'Div ("",["d{level}"],[]) [{DIVS}, Para [Str "y"]]'
+for fmt in ("markdown", "commonmark_x"):
+    case(f"I-MDW-12 nested divs {fmt}", f"[{DIVS}]", fmt)
+
 
 def oracle(args, data):
     out = subprocess.run([P, *args], input=data, capture_output=True, timeout=60)
@@ -229,9 +253,7 @@ def record():
         for name, src, fmt, frm, opts in CASES:
             tree, _ = oracle(["-f", frm, "-t", "json"], src.encode())
             args = [flag for key, value in opts.items() for flag in FLAGS[key](value)]
-            expected, stderr = oracle(["-f", "json", "-t", fmt, *args], tree.encode())
-            # The first line of a warning names it.
-            warnings = "".join(line + "\n" for line in stderr.splitlines() if line.startswith("["))
+            expected, warnings = oracle(["-f", "json", "-t", fmt, *args], tree.encode())
             row = {"name": name, "format": fmt, "opts": opts, "doc": tree.strip(),
                    "expected": expected, "warnings": warnings}
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")

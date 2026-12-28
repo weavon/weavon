@@ -5,13 +5,14 @@ mod inlines;
 mod postprocess;
 mod tables;
 
-use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, Pandoc};
-use weavon_core::shared::IdentifierSet;
+use weavon_core::shared::{IdentifierSet, IntoText as _};
 use weavon_core::{Context, Error, Extension, ReaderOptions, SourcePos, Sources};
 
 type Options = Vec<(String, String)>;
@@ -80,10 +81,10 @@ fn lines<'a>(text: &'a str, source: &'a str, start: u32) -> impl Iterator<Item =
     })
 }
 
-fn expand_tabs(text: &str, stop: i64) -> String {
+fn expand_tabs(text: &str, stop: i64) -> Cow<'_, str> {
     let stop = usize::try_from(stop).unwrap_or(4).clamp(1, 256);
     if !text.contains('\t') {
-        return text.to_owned();
+        return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut column = 0;
@@ -103,7 +104,7 @@ fn expand_tabs(text: &str, stop: i64) -> String {
             }
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 #[derive(Clone)]
@@ -128,27 +129,59 @@ struct Role {
 
 struct IncludeFrame {
     name: String,
+    path_key: PathBuf,
     source: String,
     pos: SourcePos,
 }
 
-struct VecMap<V>(Vec<(String, V)>);
+struct NameIndex(HashMap<weavon_ast::Text, usize>);
 
-impl<V> VecMap<V> {
+impl NameIndex {
     fn new() -> Self {
-        Self(Vec::new())
+        Self(HashMap::new())
+    }
+
+    #[inline(never)]
+    fn slot(&mut self, key: String, next: usize) -> Option<usize> {
+        if let Some(&existing) = self.0.get(key.as_str()) {
+            Some(existing)
+        } else {
+            self.0.insert(key.into(), next);
+            None
+        }
+    }
+
+    #[inline(never)]
+    fn get(&self, key: &str) -> Option<usize> {
+        self.0.get(key).copied()
+    }
+}
+
+struct NameMap<V> {
+    index: NameIndex,
+    values: Vec<V>,
+}
+
+impl<V> NameMap<V> {
+    fn new() -> Self {
+        Self {
+            index: NameIndex::new(),
+            values: Vec::new(),
+        }
     }
 
     fn insert(&mut self, key: String, value: V) {
-        if let Some((_, existing)) = self.0.iter_mut().find(|(k, _)| *k == key) {
-            *existing = value;
+        if let Some(existing) = self.index.slot(key, self.values.len())
+            && let Some(slot) = self.values.get_mut(existing)
+        {
+            *slot = value;
         } else {
-            self.0.push((key, value));
+            self.values.push(value);
         }
     }
 
     fn get(&self, key: &str) -> Option<&V> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.values.get(self.index.get(key)?)
     }
 }
 
@@ -157,10 +190,10 @@ struct Parser<'a> {
     context: &'a mut Context,
     adornments: Vec<(char, bool)>,
     ids: IdentifierSet,
-    targets: VecMap<TargetDef>,
+    targets: NameMap<TargetDef>,
     anonymous: VecDeque<TargetDef>,
-    substitutions: VecMap<Vec<Block>>,
-    notes: VecMap<Vec<Block>>,
+    substitutions: NameMap<Vec<Block>>,
+    notes: NameMap<Vec<Block>>,
     auto_notes: [VecDeque<Vec<Block>>; 2],
     citations: Vec<(String, Vec<Block>)>,
     roles: Vec<(String, Role)>,
@@ -174,13 +207,22 @@ struct Parser<'a> {
     cached_bytes: usize,
     bytes: u64,
     cells: usize,
+    has_field_div: bool,
 }
 
 fn key(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    let mut key = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !key.is_empty() {
+            key.push(' ');
+        }
+        key.push_str(word);
+    }
+    if key.is_ascii() {
+        key.make_ascii_lowercase();
+        return key;
+    }
+    key.to_lowercase()
 }
 
 fn attr(id: impl Into<weavon_ast::Text>, classes: &[&str]) -> weavon_ast::Attr {
@@ -227,7 +269,10 @@ impl Parser<'_> {
         let index = self.references.len();
         self.references
             .push((Some(reference), self.end_pos.clone()));
-        Inline::span(attr(index.to_string(), &["\0rst-reference"]), Vec::new())
+        Inline::span(
+            attr(crate::u64_str(index as u64), &["\0rst-reference"]),
+            Vec::new(),
+        )
     }
 }
 
@@ -272,12 +317,13 @@ pub(super) fn read(
         context,
         bytes,
         cells: 0,
+        has_field_div: false,
         adornments: Vec::new(),
         ids: IdentifierSet::new(),
-        targets: VecMap::new(),
+        targets: NameMap::new(),
         anonymous: VecDeque::new(),
-        substitutions: VecMap::new(),
-        notes: VecMap::new(),
+        substitutions: NameMap::new(),
+        notes: NameMap::new(),
         auto_notes: [VecDeque::new(), VecDeque::new()],
         citations: Vec::new(),
         roles: Vec::new(),
@@ -292,4 +338,53 @@ pub(super) fn read(
     };
     let blocks = parser.blocks(&input, 0)?;
     parser.finish(blocks)
+}
+
+fn include_loop(source: &str, pos: &SourcePos) -> Error {
+    Error::Parse(
+        crate::concat_slices(&[
+            "Include file loop at ",
+            &weavon_ast::json::show_string(source),
+            " (line ",
+            &crate::u64_str(u64::from(pos.line)),
+            ", column ",
+            &crate::u64_str(u64::from(pos.column)),
+            ")",
+        ])
+        .into_text(),
+    )
+}
+
+fn resolve_include_source(source: &str, arg: &str) -> String {
+    let arg_path = Path::new(arg);
+    let is_abs = arg.starts_with('/') || arg_path.is_absolute();
+    let keep_backslash = source.contains('\\') || arg.contains('\\');
+    let joined = if is_abs {
+        arg_path.to_path_buf()
+    } else {
+        let parent = Path::new(source).parent().unwrap_or_else(|| Path::new(""));
+        parent.join(arg_path)
+    };
+    let normalized = normalize_path(&joined);
+    if keep_backslash {
+        normalized.to_string_lossy().into_owned()
+    } else {
+        normalized.to_string_lossy().replace('\\', "/")
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            _ => out.push(part),
+        }
+    }
+    out
 }

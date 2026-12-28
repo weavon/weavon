@@ -52,7 +52,7 @@ fn compat_mode_answers_native_routes_with_the_pandoc_404() {
 fn native_mode_keeps_the_pandoc_routes() {
     let server = native_server();
     let reply = request(&server, "GET /version HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    assert_eq!((reply.status, reply.body()), (200, "3.14"));
+    assert_eq!((reply.status, reply.body()), (200, "3.15"));
     let reply = post(&server, "/", "application/json", json!({"text":"*hi*"}));
     assert_eq!(reply.json()["output"], "<p><em>hi</em></p>");
     let reply = raw_reply(
@@ -60,6 +60,25 @@ fn native_mode_keeps_the_pandoc_routes() {
         "GET /convert HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert_eq!(reply, NOT_FOUND);
+}
+
+#[test]
+fn a_response_ends_the_request_before_the_connection_drains() {
+    let server = native_server();
+    let mut stream = connect(&server);
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nBad header\r\n\r\n")
+        .unwrap();
+    assert_eq!(Reply::read(BufReader::new(&stream)).status, 400);
+    let reply = request(&server, "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(
+        reply
+            .body()
+            .lines()
+            .any(|line| line == "weavon_in_flight 1"),
+        "{}",
+        reply.body()
+    );
 }
 
 #[test]

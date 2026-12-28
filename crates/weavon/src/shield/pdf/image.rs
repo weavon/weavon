@@ -4,8 +4,8 @@ use std::io::Read;
 use flate2::read::ZlibDecoder;
 use weavon_ast::slicing::SliceExt as _;
 
-use super::filter::{FilterError, decode};
-use super::lex::{Dict, Object};
+use super::object::{Dict, Object};
+use super::streams::{FilterError, decode};
 use super::{Document, Message, Sink, Site};
 
 /// The scan reads this many bytes to find the images with one color, and more
@@ -89,7 +89,7 @@ impl Document<'_> {
         };
         let mut data = Cow::Borrowed(self.bytes.get(*start..*end).unwrap_or(&[]));
         let buffer = MIN_BUFFER + BUFFER_RATIO * data.len() as u64;
-        let mut filters = self.filters(dict);
+        let mut filters = self.filters(dict).names;
         let inflate = filters.pop_if(|name| matches!(*name, "FlateDecode" | "Fl"));
         for name in filters {
             let left = self.image_budget.get();

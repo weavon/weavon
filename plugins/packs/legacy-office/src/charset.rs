@@ -1,5 +1,8 @@
 mod windows;
 
+use weavon_plugin_kit::work::can_hold;
+use weavon_plugin_sdk::{has_room, proceed};
+
 use crate::bytes::units;
 
 const CODEPAGE_UTF16: u16 = 1200;
@@ -22,15 +25,34 @@ pub(crate) fn cp1252(byte: u8) -> char {
         .unwrap_or(char::from(byte))
 }
 
+/// Decodes `units` while the run has fuel and memory.
 pub(crate) fn utf16(units: impl Iterator<Item = u16>) -> String {
-    char::decode_utf16(units)
-        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
+    const PART: usize = 1 << 10;
+    const BYTES_PER_CHAR: usize = 4;
+    let mut chars = char::decode_utf16(units);
+    let mut text = String::new();
+    loop {
+        let len = text.len();
+        let part = chars.by_ref().take(PART);
+        text.extend(part.map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER)));
+        let is_at_end = text.len() < len + PART;
+        if is_at_end || !proceed(0) || !has_room(text.try_reserve(PART * BYTES_PER_CHAR)) {
+            return text;
+        }
+    }
 }
 
 /// Decodes the bytes before the first NUL. Returns `None` for a character
 /// in a code page that the plugin does not know, such as a page for Chinese.
 pub(crate) fn codepage_text(bytes: &[u8], codepage: u16) -> Option<String> {
+    const UNITS_PER_BYTE: u64 = 160;
+    /// A byte can become the longest character of the code pages, and a text doubles its
+    /// memory when it is full.
+    const MEMORY_PER_BYTE: usize = 6;
+    let has_fuel = proceed(bytes.len() as u64 * UNITS_PER_BYTE);
+    if !has_fuel || !can_hold(bytes.len().saturating_mul(MEMORY_PER_BYTE)) {
+        return None;
+    }
     if codepage == CODEPAGE_UTF16 {
         return Some(utf16(units(bytes).take_while(|&unit| unit != 0)));
     }

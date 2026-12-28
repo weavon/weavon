@@ -1,6 +1,8 @@
-local state, names, getters, override, pandoc_error = ...
-local known = {}
-for _, name in ipairs(names) do known[name] = true end
+local state, getters, override, pandoc_error = ...
+local known = {
+  input_files = true, output_file = true, log = true, request_headers = true,
+  resource_path = true, source_url = true, user_data_dir = true, trace = true, verbosity = true,
+}
 local error, pairs, type, setmetatable, getmetatable = error, pairs, type, setmetatable, getmetatable
 local function copy(value)
   if type(value) ~= 'table' then return value end

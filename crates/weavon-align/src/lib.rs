@@ -41,11 +41,19 @@
 //!    in the same gap. Else the nearest source with an equal key in the
 //!    same story class (body, text box, table cell, note, comment), the
 //!    earlier one on a tie. The second scope gives a format, never a place.
-//! 4. **Edited blocks in a gap.** Equal counts pair by position when the
-//!    roles agree. Else a tree block takes the source with the highest Dice
-//!    score of rarity-weighted tokens, at 0.40 or more, the later source on
-//!    a tie. Candidates come from an inverted index, and a token in more
-//!    than 32 sources of the gap finds none.
+//! 4. **Edited blocks in a gap.** When a gap has equal counts and matching
+//!    roles, a positional pair holds when its weighted Dice score is at
+//!    least 0.25. Leftover blocks match through the inverted index below,
+//!    with each tree block taking the source with the highest Dice score of
+//!    rarity-weighted tokens at 0.40 or more, the later source on a tie. A
+//!    token in more than 32 sources of the gap finds no candidate. When no
+//!    join occurred in the gap, remaining unmatched equal-count pairs with
+//!    matching roles pair by position when at least one side has at most
+//!    one token, when the role is a structural container (`Table`,
+//!    `BulletList`, `OrderedList`, or `DefinitionList`), when the sequence
+//!    is inside a paired table, or when fewer than half of the translatable
+//!    source units chained (excluding `Code`, `Rule`, and `Raw`, or all
+//!    source units when none are translatable).
 //! 5. **Splits and joins**, before the Dice score. A join holds at least
 //!    half of the own tokens (weighted) of two or more sources and takes
 //!    the last of them, because Word keeps the format of the last paragraph
@@ -160,6 +168,7 @@ pub mod matrix;
 pub mod merge3;
 mod outline;
 mod pairing;
+mod positions;
 mod seq;
 mod similar;
 #[cfg(test)]
@@ -500,6 +509,22 @@ pub struct Gap {
     pub index: u32,
 }
 
+impl Gap {
+    pub(crate) const TOP: Self = Self {
+        parent: None,
+        slot: Slot::Top,
+        index: 0,
+    };
+
+    pub(crate) fn start(parent: u32, slot: Slot) -> Self {
+        Self {
+            parent: Some(TreeIx(parent)),
+            slot,
+            index: 0,
+        }
+    }
+}
+
 /// A floating drawing that is drawn.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -582,7 +607,7 @@ impl<'a, 't> Iterator for Walk<'a, 't> {
 }
 
 /// The story class of rule 3.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Class {
     Body,
     TextBox,

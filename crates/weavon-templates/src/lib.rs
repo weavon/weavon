@@ -1,20 +1,19 @@
 //! The Pandoc template language for Weavon.
 //!
 //! This crate is a port of the Haskell library `doctemplates` 0.11.1, which
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for standalone output. [`Template::compile`] parses a
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses for standalone output. [`Template::compile`] parses a
 //! template, and [`Template::render`] fills it with the values of a
 //! [`Context`]. The result is a [`Doc`], which the writer renders at its
 //! line width.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-
-use std::collections::BTreeMap;
 use std::fmt;
 
-use weavon_ast::{Block, Inline, Meta, MetaValue};
-use weavon_layout::{Doc, literal};
+pub use doc::{Doc, Parts};
+use weavon_ast::{Block, Inline, Meta, MetaValue, OrderedMap};
 
 mod categories;
+mod doc;
 mod parsec;
 mod parser;
 mod render;
@@ -75,7 +74,7 @@ impl Val {
     /// Makes a text value from literal text, as Pandoc does for a `-V`
     /// value.
     pub fn text(text: impl Into<String>) -> Val {
-        Val::Simple(literal(text.into()))
+        Val::Simple(Doc::literal(text))
     }
 
     /// Converts a metadata value. `blocks` and `inlines` are the writer
@@ -88,7 +87,7 @@ impl Val {
     ) -> Val {
         match value {
             MetaValue::MetaMap(map) => {
-                let mut out = BTreeMap::new();
+                let mut out = OrderedMap::default();
                 for (k, v) in map {
                     out.insert(k.to_string(), Val::from_meta_value(v, blocks, inlines));
                 }
@@ -150,9 +149,9 @@ impl From<Doc> for Val {
     }
 }
 
-/// The variables that a template can use.
+/// The variables that a template can use, in the order of insertion.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Context(pub BTreeMap<String, Val>);
+pub struct Context(pub OrderedMap<Val, String>);
 
 impl Context {
     /// Makes an empty context.
@@ -182,7 +181,7 @@ impl Context {
         blocks: &mut dyn FnMut(&[Block]) -> Doc,
         inlines: &mut dyn FnMut(&[Inline]) -> Doc,
     ) -> Context {
-        let mut out = BTreeMap::new();
+        let mut out = OrderedMap::default();
         for (k, v) in &meta.0 {
             out.insert(k.to_string(), Val::from_meta_value(v, blocks, inlines));
         }
@@ -282,7 +281,7 @@ impl Template {
 
     /// Renders the template with the values of a context.
     pub fn render(&self, context: &Context) -> Doc {
-        render::render(&self.0.node, context)
+        Doc(render::render(&self.0.node, context))
     }
 
     /// Renders with limits on intermediate documents and the final text.
@@ -305,6 +304,7 @@ impl Template {
         deadline: Option<std::time::Instant>,
     ) -> Option<String> {
         self.render_doc_limited(context, work_bytes, deadline)?
+            .0
             .render_limited_until(width, output_bytes, deadline)
     }
 
@@ -327,7 +327,7 @@ impl Template {
         work_bytes: usize,
         mut stop: impl FnMut() -> bool,
     ) -> Option<Doc> {
-        render::render_with_budget(&self.0.node, context, Some(work_bytes), &mut stop)
+        render::render_with_budget(&self.0.node, context, Some(work_bytes), &mut stop).map(Doc)
     }
 
     /// Evaluates the template around the value of `name`, which the caller
@@ -372,17 +372,17 @@ impl Template {
             return None;
         }
         let mut around = |mark: &'static str| {
-            context.insert(name, Val::Simple(Doc::placeholder(mark)));
+            context.insert(name, weavon_layout::Doc::placeholder(mark));
             let doc = render::render_with_budget(&self.0.node, context, Some(work_bytes), stop);
             context.0.remove(name);
             doc
         };
         let (before, after) = around(MARK)?.split_at_placeholder()?;
         if self.0.node.holds_value_once(name) {
-            return (!after.holds_placeholder()).then_some((before, after));
+            return (!after.holds_placeholder()).then_some((Doc(before), Doc(after)));
         }
         let (wide_before, wide_after) = around(WIDE_MARK)?.split_at_placeholder()?;
-        (before == wide_before && after == wide_after).then_some((before, after))
+        (before == wide_before && after == wide_after).then_some((Doc(before), Doc(after)))
     }
 
     /// Estimates retained bytes for this compiled template.

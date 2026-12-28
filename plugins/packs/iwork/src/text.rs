@@ -13,11 +13,13 @@
 //! a section break (U+0004). U+2028 and the vertical tab are line breaks. U+FFFC marks
 //! the place of an attachment.
 
-use weavon_ast::{Attr, Block, Inline};
-use weavon_plugin_sdk::Failure;
+use weavon_ast::{Attr, Block, Inline, Text};
+use weavon_plugin_kit::doc::{parts, push_word};
+use weavon_plugin_kit::work::{Kept, abandon, collect, push, sort_by};
+use weavon_plugin_sdk::{Failure, fueled, has_room, proceed};
 
 use crate::MAX_INLINES;
-use crate::proto::{Message, Value};
+use crate::proto::{self, Message, Value};
 use crate::render::DocumentWriter;
 use crate::store::ObjectId;
 
@@ -33,28 +35,28 @@ pub(crate) struct Storage<'a> {
 }
 
 fn attribute_table(table: Option<Message<'_>>) -> Result<Vec<(u64, ObjectId)>, Failure> {
+    const UNITS_PER_COMPARISON: u64 = 12;
     let mut entries = Vec::new();
     if let Some(table) = table {
         for entry in table.messages(1) {
             let entry = entry?;
             if let (Some(index), Some(object)) = (entry.uint(1)?, entry.reference(2)?) {
-                entries.push((index, object));
+                push(&mut entries, (index, object))?;
             }
         }
     }
-    entries.sort_by_key(|(index, _)| *index);
+    sort_by(&mut entries, UNITS_PER_COMPARISON, |(a, _), (b, _)| {
+        a.cmp(b)
+    });
     Ok(entries)
 }
 
 impl<'a> Storage<'a> {
     pub(crate) fn read(message: Message<'a>) -> Result<Self, Failure> {
-        let text = message
-            .repeated(3)
-            .map(|value| match value? {
-                Value::Bytes(bytes) => std::str::from_utf8(bytes).map_err(|_| Failure::Malformed),
-                _ => Err(Failure::Malformed),
-            })
-            .collect::<Result<_, _>>()?;
+        let text = collect(message.repeated(3).map(|value| match value? {
+            Value::Bytes(bytes) => proto::text(bytes),
+            _ => Err(Failure::Malformed),
+        }))?;
         Ok(Storage {
             kind: message.uint(1)?.unwrap_or(KIND_TEXT_BOX),
             text,
@@ -64,21 +66,22 @@ impl<'a> Storage<'a> {
     }
 
     fn chars(&self) -> impl Iterator<Item = char> {
-        self.text.iter().flat_map(|piece| piece.chars())
+        let parts = fueled(&self.text).flat_map(|piece| parts(piece));
+        parts.flat_map(str::chars)
     }
 
     pub(crate) fn has_text(&self) -> bool {
         self.chars().any(|c| matches!(Char::of(c), Char::Text(_)))
     }
 
-    pub(crate) fn plain(&self) -> String {
-        self.chars()
-            .filter_map(|c| match Char::of(c) {
-                Char::Text(c) => Some(c),
-                Char::Space | Char::LineBreak | Char::ParagraphEnd => Some(' '),
-                Char::Attachment | Char::Ignored => None,
-            })
-            .collect()
+    pub(crate) fn push_plain(&self, text: &mut String) {
+        for c in self.chars() {
+            match Char::of(c) {
+                Char::Text(c) => push_char(text, c),
+                Char::Space | Char::LineBreak | Char::ParagraphEnd => push_char(text, ' '),
+                Char::Attachment | Char::Ignored => {}
+            }
+        }
     }
 
     fn style_at(&self, index: u64) -> Option<ObjectId> {
@@ -95,6 +98,14 @@ impl<'a> Storage<'a> {
             .binary_search_by_key(&index, |(start, _)| *start)
             .ok()?;
         self.attachments.get(at).map(|(_, object)| *object)
+    }
+}
+
+/// Adds `c` to `text` when the run has the memory for it.
+fn push_char(text: &mut String, c: char) {
+    const MAX_LEN: usize = 4;
+    if text.capacity() - text.len() >= MAX_LEN || has_room(text.try_reserve(MAX_LEN)) {
+        text.push(c);
     }
 }
 
@@ -127,7 +138,7 @@ pub(crate) fn inline_runs(
     mut emit: impl FnMut(Vec<Inline>) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     let mut words = Words::default();
-    for c in text.chars() {
+    for c in parts(text).flat_map(str::chars) {
         match Char::of(c) {
             Char::Text(c) => {
                 if words.is_full() {
@@ -144,28 +155,29 @@ pub(crate) fn inline_runs(
 }
 
 pub(crate) fn inlines(text: &str) -> Result<Vec<Inline>, Failure> {
-    let mut inlines = Vec::new();
+    let mut inlines = Kept::new(Vec::new());
     inline_runs(text, |run| {
         if inlines.is_empty() {
-            inlines = run;
+            *inlines = run;
             Ok(())
         } else {
+            abandon(run);
             Err(Failure::Limit)
         }
     })?;
-    Ok(inlines)
+    Ok(Kept::into_inner(inlines))
 }
 
 #[derive(Default)]
 struct Words {
-    inlines: Vec<Inline>,
+    inlines: Kept<Vec<Inline>>,
     word: String,
     separator: Option<Inline>,
 }
 
 impl Words {
     fn push(&mut self, c: char) {
-        self.word.push(c);
+        push_char(&mut self.word, c);
     }
 
     fn is_full(&self) -> bool {
@@ -173,7 +185,10 @@ impl Words {
     }
 
     fn end_word(&mut self) {
-        if self.word.is_empty() {
+        /// The number of inlines between two questions to the host.
+        const ASKED_INLINES: usize = 64;
+        let has_question = self.inlines.len() % ASKED_INLINES <= 1;
+        if self.word.is_empty() || (has_question && !proceed(0)) {
             return;
         }
         if !self.inlines.is_empty() {
@@ -181,7 +196,9 @@ impl Words {
                 .push(self.separator.take().unwrap_or(Inline::Space));
         }
         self.separator = None;
-        self.inlines.push(Inline::Str(self.word.as_str().into()));
+        let mut word = Text::default();
+        push_word(&mut word, &self.word);
+        self.inlines.push(Inline::Str(word));
         self.word.clear();
     }
 
@@ -197,7 +214,7 @@ impl Words {
 
     fn finish(mut self) -> Vec<Inline> {
         self.end_word();
-        self.inlines
+        Kept::into_inner(self.inlines)
     }
 }
 
@@ -238,7 +255,7 @@ where
                         .flatten()
                     {
                         self.paragraph(storage, start, &mut words)?;
-                        self.doc.block(&block)?;
+                        self.doc.block(block)?;
                     }
                 }
                 Char::Ignored => {}
@@ -254,6 +271,9 @@ where
         start: u64,
         words: &mut Words,
     ) -> Result<(), Failure> {
+        if !proceed(0) {
+            return Err(Failure::Limit);
+        }
         let inlines = std::mem::take(words).finish();
         if inlines.is_empty() {
             return Ok(());
@@ -266,6 +286,6 @@ where
             Some(level) => Block::header(level, Attr::default(), inlines),
             None => Block::Para(inlines),
         };
-        self.doc.block(&block)
+        self.doc.block(block)
     }
 }

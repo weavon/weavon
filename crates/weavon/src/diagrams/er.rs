@@ -8,13 +8,14 @@
 use std::collections::HashMap;
 
 use super::budget::Budget;
+use super::graph::Layout;
 use super::graph::{
-    BoxLayout, Direction, Endpoint, Limits, check_label, compute_layout, draw_edge_label,
-    node_boxes, orthogonal_rect_boundary, place_edge_labels, self_loop_points,
+    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_labels, label_room,
+    node_boxes, route,
 };
 use super::metrics::Metrics;
 use super::source::strip_comment as strip_inline_comment;
-use super::svg::{Anchor, Marker, Stroke, Svg, text_width};
+use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
 use super::theme::Theme;
 
 /// Maximum attributes allowed on a single entity box.
@@ -478,14 +479,70 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
     }
 }
 
-fn draw_entities(
-    svg: &mut Svg,
+fn layout_and_draw(
     diagram: &ErDiagram,
-    metrics: &[EntityMetrics],
-    layout: &BoxLayout,
+    ids: &str,
     theme: &Theme,
     budget: &Budget,
-) -> crate::StrResult<()> {
+) -> crate::StrResult<String> {
+    let metrics: Vec<EntityMetrics> = diagram.entities.iter().map(measure_entity).collect();
+    let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
+    let edge_pairs: Vec<(Endpoint, Endpoint)> = diagram
+        .relations
+        .iter()
+        .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
+        .collect();
+    let edge_labels: Vec<Option<&str>> = diagram
+        .relations
+        .iter()
+        .map(|relation| relation.label.as_deref())
+        .collect();
+
+    let layout = compute_layout(
+        Layout {
+            direction: diagram.direction,
+            metrics: &Metrics::mermaid(),
+        },
+        &sizes,
+        &edge_pairs,
+        &[],
+        label_room(&edge_labels),
+        diagram.limits,
+        budget,
+    )?;
+
+    let mut svg = Svg::new(ids, *theme).with_metrics(&Metrics::mermaid());
+    let mut labels = Vec::new();
+
+    // Draw relationship lines first (behind entity boxes).
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    let routes = route(
+        Layout {
+            direction: diagram.direction,
+            metrics: &Metrics::mermaid(),
+        },
+        &edge_pairs,
+        &layout.edge_middle,
+        &|end| layout.node_end(end.node()?, &sizes, Shape::Box),
+        &edge_labels,
+        &boxes,
+        budget,
+    )?;
+    for (rel, points) in diagram.relations.iter().zip(routes) {
+        budget.step()?;
+        svg.polyline_rounded(
+            &points,
+            Paint::default(),
+            rel.stroke,
+            Some(rel.left.marker()),
+            Some(rel.right.marker()),
+        );
+        if let Some(label) = &rel.label {
+            labels.push((points, label.clone()));
+        }
+    }
+
+    // Draw entity boxes.
     for (idx, entity) in diagram.entities.iter().enumerate() {
         budget.step()?;
         let Some(&(cx, cy)) = layout.node_center.get(idx) else {
@@ -610,85 +667,9 @@ fn draw_entities(
             }
         }
     }
-    Ok(())
-}
-
-fn layout_and_draw(
-    diagram: &ErDiagram,
-    ids: &str,
-    theme: &Theme,
-    budget: &Budget,
-) -> crate::StrResult<String> {
-    let metrics: Vec<EntityMetrics> = diagram.entities.iter().map(measure_entity).collect();
-    let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
-    let edge_pairs: Vec<(Endpoint, Endpoint)> = diagram
-        .relations
-        .iter()
-        .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
-        .collect();
-    let has_labels = diagram.relations.iter().any(|r| r.label.is_some());
-
-    let layout = compute_layout(
-        diagram.direction,
-        &sizes,
-        &edge_pairs,
-        &[],
-        has_labels,
-        diagram.limits,
-        &Metrics::mermaid(),
-        budget,
-    )?;
-
-    let mut svg = Svg::new(ids, *theme).with_margin(Metrics::mermaid().canvas_margin);
-    let mut labels = Vec::new();
-
-    // Draw relationship lines first (behind entity boxes).
-    for (idx, rel) in diagram.relations.iter().enumerate() {
-        budget.step()?;
-        let from_center = layout
-            .node_center
-            .get(rel.from)
-            .copied()
-            .unwrap_or_default();
-        let to_center = layout.node_center.get(rel.to).copied().unwrap_or_default();
-        let from_size = sizes.get(rel.from).copied().unwrap_or_default();
-        let to_size = sizes.get(rel.to).copied().unwrap_or_default();
-        let mut points = if rel.from == rel.to {
-            self_loop_points(from_center, from_size)
-        } else {
-            let middle = layout.edge_middle.get(idx).map_or(&[][..], Vec::as_slice);
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start =
-                orthogonal_rect_boundary(from_size, from_center, first_toward, diagram.direction);
-            let end = orthogonal_rect_boundary(to_size, to_center, last_from, diagram.direction);
-            let mut pts = vec![start];
-            pts.extend_from_slice(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.rounded_polyline(
-            &points,
-            Metrics::mermaid().bend_radius,
-            rel.stroke,
-            Some(rel.left.marker()),
-            Some(rel.right.marker()),
-        );
-        if let Some(label) = &rel.label {
-            labels.push((points, label.clone()));
-        }
-    }
-
-    draw_entities(&mut svg, diagram, &metrics, &layout, theme, budget)?;
 
     // Draw relationship labels on top.
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    let placed = place_edge_labels(labels, &boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
 
     svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }

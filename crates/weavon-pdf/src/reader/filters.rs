@@ -23,19 +23,19 @@ impl From<CosError> for FilterError {
     fn from(error: CosError) -> Self {
         match error {
             CosError::Malformed { reason, .. } => other(match reason {
-                "the Flate data is not valid" => "the compressed stream data is not valid",
+                "the Flate data is not valid" => cold!("the compressed stream data is not valid"),
                 "ASCIIHexDecode data has a byte that is not a hex digit" => {
-                    "the ASCIIHexDecode data is not valid"
+                    cold!("the ASCIIHexDecode data is not valid")
                 }
                 "ASCII85Decode data has a byte outside the alphabet" => {
-                    "the ASCII85Decode data is not valid"
+                    cold!("the ASCII85Decode data is not valid")
                 }
                 "ASCII85Decode data ends in a group of one character" => {
-                    "the ASCII85Decode data ends in a partial group"
+                    cold!("the ASCII85Decode data ends in a partial group")
                 }
-                "an ASCII85Decode group is too large" => "an ASCII85 group is too large",
+                "an ASCII85Decode group is too large" => cold!("an ASCII85 group is too large"),
                 "the predictor has a Colors, BitsPerComponent or Columns value out of range" => {
-                    "the predictor parameters are not valid"
+                    cold!("the predictor parameters are not valid")
                 }
                 reason => reason,
             }),
@@ -61,7 +61,7 @@ pub(crate) fn decode(
     budget: &mut usize,
 ) -> FilterResult {
     if filters.len() > MAX_FILTERS {
-        return Err(other("too many stream filters"));
+        return Err(other(note!("too many stream filters")));
     }
     if filters.is_empty() {
         if data.len() > max_stream.min(*budget) {
@@ -74,11 +74,8 @@ pub(crate) fn decode(
     for (index, name) in filters.iter().enumerate() {
         let input = current.as_deref().unwrap_or(data);
         let filter = Filter::from_name(name.as_bytes()).ok_or_else(|| {
-            other(weavon_ast::join_text!(
-                "the stream filter /",
-                &**name,
-                " is not supported"
-            ))
+            let name: String = name.chars().take(128).collect();
+            other(say!("the stream filter /{} is not supported", name))
         })?;
         let parms = parms.get(index).and_then(Option::as_ref);
         let int = |key: &str| parms?.get(key)?.as_i64();
@@ -100,11 +97,7 @@ pub(crate) fn decode(
                     reason: "the predictor is not 1, 2 or 10 to 15",
                     ..
                 },
-            ) => other(weavon_ast::join_text!(
-                "the predictor ",
-                predictor,
-                " is not supported"
-            )),
+            ) => other(say!("the predictor {} is not supported", predictor)),
             (_, error) => error.into(),
         })?);
     }
@@ -128,6 +121,33 @@ mod tests {
         let filters: Vec<Rc<str>> = filters.iter().map(|&name| name.into()).collect();
         let mut budget = usize::MAX;
         decode(data, &filters, parms, limit, &mut budget)
+    }
+
+    #[test]
+    fn filter_aliases_charge_the_same_partial_output() {
+        for (long, short, data, output) in [
+            (
+                "ASCIIHexDecode",
+                "AHx",
+                b"4 1 2>".as_slice(),
+                b"A ".as_slice(),
+            ),
+            ("ASCII85Decode", "A85", b"<~z~>", &[0; 4]),
+            ("RunLengthDecode", "RL", &[255, 65, 128], b"AA"),
+            ("LZWDecode", "LZW", &[128, 16, 96, 32], b"A"),
+            ("FlateDecode", "Fl", &zlib(b"AB"), b"AB"),
+        ] {
+            for filter in [long, short] {
+                let mut left = 8;
+                let bytes = decode(data, &[filter.into()], &[], 8, &mut left).unwrap();
+                assert_eq!(bytes, output);
+                assert_eq!(left, 8 - output.len());
+            }
+        }
+        let mut left = 8;
+        let error = decode(b"4142Q", &["AHx".into()], &[], 8, &mut left);
+        assert!(matches!(error, Err(FilterError::Other(text)) if text.contains("ASCIIHexDecode")));
+        assert_eq!(left, 6);
     }
 
     #[test]

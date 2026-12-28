@@ -10,8 +10,11 @@
 use std::io;
 use weavon_ast::slicing::SliceExt as _;
 
-use mlua::{Lua, MultiValue, Value, Variadic};
+use mlua::{Lua, Value};
 use weavon_core::{Context, Host, PathKind, StandardStream};
+
+use crate::peek::{Peek, PeekError};
+use crate::push;
 
 /// The C `errno` value and the C message of an error, as Lua shows them.
 fn errno(error: &io::Error) -> (i64, String) {
@@ -33,22 +36,18 @@ fn errno(error: &io::Error) -> (i64, String) {
 
 /// The three results of a failed operation, as `io.open` gives them: nil,
 /// the message with the path, and the error number.
-fn failure(lua: &Lua, path: &str, error: &io::Error) -> mlua::Result<MultiValue> {
+fn failure(lua: &Lua, path: &str, error: &io::Error) -> Peek<Vec<Value>> {
     let (code, text) = errno(error);
     let message = if path.is_empty() {
         text
     } else {
         weavon_ast::join_text!(path, ": ", text)
     };
-    Ok(MultiValue::from_iter([
+    Ok(vec![
         Value::Nil,
-        Value::String(lua.create_string(message)?),
+        push::text(lua, &message)?,
         Value::Integer(code),
-    ]))
-}
-
-fn success(values: impl IntoIterator<Item = Value>) -> mlua::Result<MultiValue> {
-    Ok(MultiValue::from_iter(values))
+    ])
 }
 
 /// Returns argument `index` as text: a path, a name or a format.
@@ -69,47 +68,63 @@ fn integer(arguments: &[Value], index: usize) -> Option<i64> {
     }
 }
 
-fn charge(lua: &Lua, steps: usize) -> mlua::Result<()> {
+fn charge(lua: &Lua, steps: usize) -> Peek<()> {
     crate::runtime::charge_host_work(lua, steps as u64)
-        .map_err(|error| mlua::Error::runtime(error.text()))
 }
 
 const BYTES_PER_STEP: usize = 64;
 
-pub(crate) fn charge_bytes(lua: &Lua, bytes: usize) -> mlua::Result<()> {
+pub(crate) fn charge_bytes(lua: &Lua, bytes: usize) -> Peek<()> {
     charge(lua, bytes / BYTES_PER_STEP)
 }
 
+enum Failure {
+    File(String, io::Error),
+    Raised(PeekError),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Failure::File(String::new(), error)
+    }
+}
+
+impl From<PeekError> for Failure {
+    fn from(error: PeekError) -> Self {
+        Failure::Raised(error)
+    }
+}
+
+impl From<mlua::Error> for Failure {
+    fn from(error: mlua::Error) -> Self {
+        Failure::Raised(error.into())
+    }
+}
+
 /// Runs one operation of the Lua code of sandboxed mode.
-pub(crate) fn call(
-    lua: &Lua,
-    context: &mut Context,
-    arguments: Variadic<Value>,
-) -> mlua::Result<MultiValue> {
-    let name = text(&arguments, 0).unwrap_or_default();
+pub(crate) fn call(lua: &Lua, context: &mut Context, arguments: &[Value]) -> Peek<Vec<Value>> {
+    match operation(lua, context, arguments) {
+        Ok(values) => Ok(values),
+        Err(Failure::File(path, error)) => failure(lua, &path, &error),
+        Err(Failure::Raised(error)) => Err(error),
+    }
+}
+
+fn operation(lua: &Lua, context: &mut Context, arguments: &[Value]) -> Result<Vec<Value>, Failure> {
+    let name = text(arguments, 0).unwrap_or_default();
     let arguments = arguments.get(1..).unwrap_or_default();
     let path = text(arguments, 0);
     let max_read = read_limit(lua, context);
     let host = context.host();
-    weavon_ast::match_name! { name.as_str(),
+    let value = weavon_ast::match_name! { name.as_str(),
         "read" => {
-            let path = match path {
-                Ok(path) => path,
-                Err(error) => return failure(lua, "", &error),
-            };
-            match read(host, &path, max_read) {
-                Ok(bytes) => {
-                    charge_bytes(lua, bytes.len())?;
-                    success([Value::String(lua.create_string(bytes)?)])
-                }
-                Err(error) => failure(lua, &path, &error),
-            }
+            let path = path?;
+            let bytes = read(host, &path, max_read).map_err(|error| Failure::File(path, error))?;
+            charge_bytes(lua, bytes.len())?;
+            push::bytes(lua, &bytes)?
         },
         "write" => {
-            let path = match path {
-                Ok(path) => path,
-                Err(error) => return failure(lua, "", &error),
-            };
+            let path = path?;
             let contents = match arguments.get(1) {
                 Some(Value::String(value)) => {
                     charge_bytes(lua, value.as_bytes().len())?;
@@ -117,65 +132,36 @@ pub(crate) fn call(
                 }
                 _ => Vec::new(),
             };
-            match write(host, &path, &contents) {
-                Ok(()) => success([Value::Boolean(true)]),
-                Err(error) => failure(lua, &path, &error),
-            }
+            write(host, &path, &contents).map_err(|error| Failure::File(path, error))?;
+            Value::Boolean(true)
         },
-        "exists" => {
-            let found = path.is_ok_and(|path| host.file_exists(&path));
-            success([Value::Boolean(found)])
-        },
+        "exists" => Value::Boolean(path.is_ok_and(|path| host.file_exists(&path))),
         "remove" => {
-            let path = match path {
-                Ok(path) => path,
-                Err(error) => return failure(lua, "", &error),
-            };
-            match remove(host, &path) {
-                Ok(()) => success([Value::Boolean(true)]),
-                Err(error) => failure(lua, &path, &error),
-            }
+            let path = path?;
+            remove(host, &path).map_err(|error| Failure::File(path, error))?;
+            Value::Boolean(true)
         },
         "rename" => {
-            let (from, to) = match (path, text(arguments, 1)) {
-                (Ok(from), Ok(to)) => (from, to),
-                (Err(error), _) | (_, Err(error)) => return failure(lua, "", &error),
-            };
-            match host.rename(&from, &to) {
-                Ok(()) => success([Value::Boolean(true)]),
-                Err(error) => failure(lua, &from, &error),
-            }
+            let (from, to) = (path?, text(arguments, 1)?);
+            host.rename(&from, &to)
+                .map_err(|error| Failure::File(from, error))?;
+            Value::Boolean(true)
         },
-        "getenv" => {
-            let value = match path {
-                Ok(name) => host.environment_variable(&name),
-                Err(_) => None,
-            };
-            match value {
-                Some(value) => success([Value::String(lua.create_string(value.as_str())?)]),
-                None => success([Value::Nil]),
-            }
+        "getenv" => match path.ok().and_then(|name| host.environment_variable(&name)) {
+            Some(value) => push::text(lua, &value)?,
+            None => Value::Nil,
         },
-        "time" => success([Value::Integer(host.current_time().unix_seconds)]),
-        "clock" => {
-            let time = host.processor_time().unwrap_or_default();
-            success([Value::Number(time.as_secs_f64())])
-        },
+        "time" => Value::Integer(host.current_time().unix_seconds),
+        "clock" => Value::Number(host.processor_time().unwrap_or_default().as_secs_f64()),
         "mktime" => {
             let offset = i64::from(host.current_time().utc_offset_minutes) * 60;
             let fields: Vec<i64> = (0..6)
                 .map(|index| integer(arguments, index).unwrap_or(0))
                 .collect();
-            match make_time(&fields, offset) {
-                Some(seconds) => success([Value::Integer(seconds)]),
-                None => success([Value::Nil]),
-            }
+            make_time(&fields, offset).map_or(Value::Nil, Value::Integer)
         },
-        "date" => date(lua, host, arguments),
-        "tmpname" => match temporary_name(host) {
-            Ok(path) => success([Value::String(lua.create_string(path)?)]),
-            Err(error) => failure(lua, "", &error),
-        },
+        "date" => return Ok(date(lua, host, arguments)?),
+        "tmpname" => push::text(lua, &temporary_name(host)?)?,
         "stdout" | "stderr" => {
             let stream = if name == "stdout" {
                 StandardStream::Output
@@ -186,13 +172,14 @@ pub(crate) fn call(
                 charge_bytes(lua, bytes.as_bytes().len())?;
                 host.write_standard_stream(stream, &bytes.as_bytes());
             }
-            success([Value::Boolean(true)])
+            Value::Boolean(true)
         },
-        other => Err(mlua::Error::runtime(weavon_ast::join_text!(
+        other => return Err(Failure::Raised(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown sandbox operation ",
             other
-        ))),
-    }
+        )))),
+    };
+    Ok(push::one(value)?)
 }
 
 /// The largest file that one read of a script loads: 32 MiB, half the
@@ -439,7 +426,7 @@ impl Sink for usize {
 
 /// Appends `value` as decimal digits, left-padded with `pad` to at least `width` characters.
 #[inline(never)]
-fn push_int(out: &mut impl Sink, value: i64, width: usize, pad: u8) {
+fn push_int(out: &mut dyn Sink, value: i64, width: usize, pad: u8) {
     let neg = value < 0;
     let mut n = value.unsigned_abs();
     let mut buf = [0u8; 20];
@@ -466,7 +453,7 @@ fn push_int(out: &mut impl Sink, value: i64, width: usize, pad: u8) {
     out.put(digits);
 }
 
-fn strftime(format: &[u8], tm: &Tm, offset: i64, out: &mut impl Sink) -> Result<(), usize> {
+fn strftime(format: &[u8], tm: &Tm, offset: i64, out: &mut dyn Sink) -> Result<(), usize> {
     let mut index = 0;
     while let Some(&byte) = format.get(index) {
         index += 1;
@@ -548,7 +535,7 @@ fn strftime(format: &[u8], tm: &Tm, offset: i64, out: &mut impl Sink) -> Result<
     Ok(())
 }
 
-fn date(lua: &Lua, host: &mut dyn Host, arguments: &[Value]) -> mlua::Result<MultiValue> {
+fn date(lua: &Lua, host: &mut dyn Host, arguments: &[Value]) -> Peek<Vec<Value>> {
     let now = host.current_time();
     let given = match arguments.first() {
         Some(Value::String(format)) => Some(format.as_bytes()),
@@ -575,22 +562,22 @@ fn date(lua: &Lua, host: &mut dyn Host, arguments: &[Value]) -> mlua::Result<Mul
             ("yday", Value::Integer(tm.yearday + 1)),
             ("isdst", Value::Boolean(false)),
         ] {
-            crate::push::set_value(&table, key, value)?;
+            push::set_value(&table, key, value)?;
         }
-        return success([Value::Table(table)]);
+        return push::one(Value::Table(table));
     }
     let mut length = 0;
     if let Err(at) = strftime(format, &tm, offset, &mut length) {
         let position = i64::try_from(at + skipped + 1).unwrap_or(i64::MAX);
-        return success([Value::Nil, Value::Integer(position)]);
+        return Ok(vec![Value::Nil, Value::Integer(position)]);
     }
     let output_and_lua_copy = length.saturating_mul(2);
     if crate::tree::check_can_alloc_lua(lua, output_and_lua_copy).is_err() {
-        return success([Value::Nil]);
+        return push::one(Value::Nil);
     }
     let mut out = Vec::with_capacity(length);
     let _ = strftime(format, &tm, offset, &mut out);
-    success([Value::String(lua.create_string(out)?)])
+    push::one(push::bytes(lua, &out)?)
 }
 
 #[cfg(test)]

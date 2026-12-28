@@ -23,6 +23,26 @@ file. [`CosDoc::value_span`] gives the raw bytes of `/Contents`, and
 [`CosDoc::revision_entries`] names the objects that a revision sets, and
 [`CosDoc::anomalies`] lists the parts that can hide a change.
 
+Use [`parse_raw_object`], [`CosDoc::get_raw_object`] or
+[`CosDoc::raw_trailer`] when every copy of a key matters. [`RawDict`]
+keeps all the entries in source order, including null values.
+[`write_raw_object`] keeps the spelling of each number. The separate
+[`RawObject`] type lets ordinary reads keep the compact [`Dict`] with
+one value per key and avoid storing number text.
+
+```
+use weavon_cos::{CosLimits, parse_raw_object, write_raw_object};
+
+let input = b"<</Scale +.25 /Scale 0.5000>>";
+let value = parse_raw_object(input, &CosLimits::default())?;
+let dict = value.as_dict().ok_or("expected a dictionary")?;
+assert_eq!(dict.values(b"Scale").count(), 2);
+let mut out = Vec::new();
+write_raw_object(&value, &mut out);
+assert_eq!(out, input);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
 ```
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, IncrementalWriter, Indirect, Object, ObjRef};

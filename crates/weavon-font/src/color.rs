@@ -1,8 +1,10 @@
 use crate::error::FontError;
 use crate::face::{Face, GlyphId, Rect, tag};
 use crate::reader::{
-    binary_search, find_range, i16_at, offset32_at, slice, tail, u8_at, u16_at, u24_at, u32_at,
+    KEY, RANGE, f2dot14_at, find_record, i16_at, offset32_at, slice, tail, u8_at, u16_at, u24_at,
+    u32_at,
 };
+use weavon_ast::sort::SortCold as _;
 
 const MAX_PAINT_STEPS: usize = 1 << 16;
 
@@ -30,6 +32,14 @@ impl Color {
         red: 0,
         green: 0,
         blue: 0,
+        alpha: 1.0,
+    };
+
+    /// Opaque white.
+    pub const WHITE: Self = Self {
+        red: 255,
+        green: 255,
+        blue: 255,
         alpha: 1.0,
     };
 
@@ -435,10 +445,6 @@ impl<'a> Face<'a> {
     }
 }
 
-fn f2dot14_at(data: &[u8], at: usize) -> Option<f32> {
-    i16_at(data, at).map(|v| f32::from(v) / 16384.0)
-}
-
 fn fixed_at(data: &[u8], at: usize) -> Option<f32> {
     u32_at(data, at).map(|v| (f64::from(v.cast_signed()) / 65536.0) as f32)
 }
@@ -493,9 +499,7 @@ impl<'a> ColrTable<'a> {
     fn paint_of(&self, glyph: GlyphId) -> Option<usize> {
         let start = self.base_glyph_list?;
         let list = tail(self.data, start)?;
-        let record = binary_search(list, 4, offset32_at(list, 0)?, 6, |at| {
-            Some(u16_at(list, at)?.cmp(&glyph.0))
-        })?;
+        let record = find_record(list, 4, offset32_at(list, 0)?, 6, KEY, glyph.0)?;
         start.checked_add(offset32_at(list, record + 2)?)
     }
 
@@ -511,16 +515,21 @@ impl<'a> ColrTable<'a> {
 
     fn layer_records(&self, glyph: GlyphId) -> Option<std::ops::Range<usize>> {
         let count = self.base_records.len() / 6;
-        let record = binary_search(self.base_records, 0, count, 6, |at| {
-            Some(u16_at(self.base_records, at)?.cmp(&glyph.0))
-        })?;
+        let record = find_record(self.base_records, 0, count, 6, KEY, glyph.0)?;
         let first = usize::from(u16_at(self.base_records, record + 2)?);
         let count = usize::from(u16_at(self.base_records, record + 4)?);
         Some(first..first + count)
     }
 
     fn clip_box(&self, glyph: GlyphId) -> Option<Rect> {
-        let record = find_range(self.clips, 5, offset32_at(self.clips, 1)?, 7, glyph.0)?;
+        let record = find_record(
+            self.clips,
+            5,
+            offset32_at(self.clips, 1)?,
+            7,
+            RANGE,
+            glyph.0,
+        )?;
         let clip = tail(self.clips, u24_at(self.clips, record + 4)?)?;
         if !matches!(u8_at(clip, 0)?, 1 | 2) {
             return None;
@@ -692,7 +701,7 @@ impl Painter<'_> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        stops.sort_cold_by(|a, b| a.offset.total_cmp(&b.offset));
         Some(ColorLine { stops, extend })
     }
 }

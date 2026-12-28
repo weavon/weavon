@@ -10,6 +10,7 @@
 use super::*;
 use std::collections::BTreeMap;
 use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 mod tex_index;
 
@@ -39,11 +40,25 @@ enum RawEnd {
 pub(crate) struct RawEnds {
     ends: HashMap<(usize, usize, Text), RawEnd>,
     /// The texts that the keys name, so that no later text reuses a name.
-    kept: Vec<Rc<str>>,
+    kept: Vec<Arc<str>>,
     /// The TeX environment markers of the slices of lines that the searches
     /// read, by the address of the first line. The slices do not overlap
     /// in memory.
     tex_indexes: BTreeMap<usize, Rc<TexIndex>>,
+}
+
+impl RawEnds {
+    pub(crate) fn clear(&mut self) {
+        if !self.ends.is_empty() {
+            self.ends.clear();
+        }
+        if !self.kept.is_empty() {
+            self.kept.clear();
+        }
+        if !self.tex_indexes.is_empty() {
+            self.tex_indexes.clear();
+        }
+    }
 }
 
 /// Tells whether the element `name` holds verbatim text: its first closing
@@ -98,7 +113,7 @@ pub(super) fn tag_end_in(lines: &[Ln], p: Pos) -> std::result::Result<Pos, (bool
     };
     let name_end = body
         .char_indices()
-        .take_while(|(_, c)| c.is_alphanumeric() || matches!(c, '-' | ':' | '_'))
+        .take_while(|(_, c)| is_haskell_alphanum(*c) || matches!(c, '-' | ':' | '_'))
         .last()
         .map_or(0, |(i, c)| i + c.len_utf8());
     let mut at = (p.0, p.1 + 1 + usize::from(closing) + name_end);
@@ -117,12 +132,12 @@ pub(super) fn tag_end_in(lines: &[Ln], p: Pos) -> std::result::Result<Pos, (bool
             crate::step(1);
             return Ok(after);
         }
-        if !(c.is_alphabetic() || c == '_') {
+        if !(is_haskell_alpha(c) || c == '_') {
             return Err((false, at));
         }
         at = next;
         while let Some((ch, n)) = next_char(lines, at) {
-            if !(ch.is_alphanumeric() || matches!(ch, '-' | ':' | '_' | '.')) {
+            if !(is_haskell_alphanum(ch) || matches!(ch, '-' | ':' | '_' | '.')) {
                 break;
             }
             crate::step(1);
@@ -194,25 +209,69 @@ fn marker_end(lines: &[Ln], mut p: Pos, marker: &str) -> Option<Pos> {
     }
 }
 
-/// Tells whether `s` starts with a tag of the element `name`, and whether
-/// it is a closing tag.
-fn element_tag(s: &str, name: &str) -> Option<bool> {
-    html_tag_name(s)
-        .filter(|(found, _)| found.as_str() == name)
-        .map(|(_, closing)| closing)
+/// Tells whether an opening tag of `inner` implicitly closes a raw `open`
+/// HTML element in Pandoc's Markdown reader.
+fn implicitly_closes(open: &str, inner: &str) -> bool {
+    match open {
+        "p" => weavon_ast::is_name!(
+            inner,
+            "address"
+                | "article"
+                | "aside"
+                | "blockquote"
+                | "dir"
+                | "div"
+                | "dl"
+                | "fieldset"
+                | "footer"
+                | "form"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "header"
+                | "hr"
+                | "main"
+                | "menu"
+                | "nav"
+                | "ol"
+                | "p"
+                | "pre"
+                | "section"
+                | "table"
+                | "ul"
+        ),
+        "li" => inner == "li",
+        "dt" | "dd" => weavon_ast::is_name!(inner, "dt" | "dd"),
+        "tr" => inner == "tr",
+        "td" | "th" => weavon_ast::is_name!(inner, "tr" | "td" | "th"),
+        "thead" => weavon_ast::is_name!(inner, "tbody" | "tfoot"),
+        "tbody" | "tfoot" => inner == "tbody",
+        "colgroup" => weavon_ast::is_name!(inner, "tr" | "thead" | "tbody" | "tfoot"),
+        "head" => inner == "body",
+        _ => false,
+    }
+}
+
+/// Records that a search in the index went past the last line of `lines`.
+fn read_last(lines: &[Ln]) {
+    if let Some(line) = lines.last() {
+        let _ = line.t();
+    }
 }
 
 impl RawEnds {
-    /// Returns the end of the raw element `name` whose opening tag starts
-    /// at `open` in `lines` and ends at `body`: the position after its
-    /// closing tag. The search reads only `lines`, so a slice that ends
-    /// early gives no end past it.
-    pub(super) fn end(&mut self, lines: &[Ln], open: Pos, body: Pos, name: &str) -> Option<Pos> {
-        let line = lines.get(open.0)?;
-        let key = (line.src_id(), line.off.get() + open.1, text_from(name));
-        let known = match self.ends.get(&key) {
+    fn lookup(
+        &self,
+        lines: &[Ln],
+        open_line: usize,
+        key: &(usize, usize, Text),
+    ) -> Option<Option<Pos>> {
+        match self.ends.get(key) {
             Some(RawEnd::At(distance, src, position)) => {
-                let index = open.0 + distance;
+                let index = open_line + distance;
                 match lines.get(index) {
                     None => Some(None),
                     Some(l) if l.src_id() == *src => position
@@ -221,9 +280,19 @@ impl RawEnds {
                     Some(_) => None,
                 }
             }
-            Some(RawEnd::Missing(n)) => (lines.len() - open.0 <= *n).then_some(None),
+            Some(RawEnd::Missing(n)) => (lines.len() - open_line <= *n).then_some(None),
             None => None,
-        };
+        }
+    }
+
+    /// Returns the end of the raw element `name` whose opening tag starts
+    /// at `open` in `lines` and ends at `body`: the position after its
+    /// closing tag. The search reads only `lines`, so a slice that ends
+    /// early gives no end past it.
+    pub(super) fn end(&mut self, lines: &[Ln], open: Pos, body: Pos, name: &str) -> Option<Pos> {
+        let line = lines.get(open.0)?;
+        let key = (line.src_id(), line.off.get() + open.1, text_from(name));
+        let known = self.lookup(lines, open.0, &key);
         #[cfg(test)]
         if let Some(known) = known {
             crate::check_cache(&known, || {
@@ -259,7 +328,17 @@ impl RawEnds {
             crate::step(k);
             at.1 += k;
             let rest = t.get(k..).unwrap_or("");
-            match element_tag(rest, name) {
+            let tag = html_tag_name(rest);
+            if !verbatim
+                && matches!(&tag, Some((inner, false)) if implicitly_closes(name, inner.as_str()))
+            {
+                break None;
+            }
+            let same_element = tag
+                .as_ref()
+                .filter(|(found, _)| found.as_str() == name)
+                .map(|(_, closing)| *closing);
+            match same_element {
                 Some(true) if verbatim => break Some(after_gt(lines, at)),
                 Some(true) => {
                     let end = after_gt(lines, at);
@@ -311,7 +390,7 @@ impl RawEnds {
                     }
                 }
                 _ if verbatim => at.1 += 1,
-                _ if html_tag_name(rest).is_some() => match tag_end_in(lines, at) {
+                _ if tag.is_some() => match tag_end_in(lines, at) {
                     Ok(end) => at = end,
                     Err((true, _)) => break None,
                     Err((false, _)) => at.1 += 1,
@@ -353,20 +432,7 @@ impl RawEnds {
             tag.push('\\');
         }
         let key = (line.src_id(), line.off.get() + open.1, tag.clone());
-        let known = match self.ends.get(&key) {
-            Some(RawEnd::At(distance, src, position)) => {
-                let index = open.0 + distance;
-                match scoped.get(index) {
-                    None => Some(None),
-                    Some(l) if l.src_id() == *src => position
-                        .checked_sub(l.off.get())
-                        .map(|byte| Some((index, byte))),
-                    Some(_) => None,
-                }
-            }
-            Some(RawEnd::Missing(n)) => (scoped.len() - open.0 <= *n).then_some(None),
-            None => None,
-        };
+        let known = self.lookup(scoped, open.0, &key);
         #[cfg(test)]
         if let Some(known) = known {
             crate::check_cache(&known, || {
@@ -378,14 +444,15 @@ impl RawEnds {
                 }
             });
         }
-        if let Some(known) = known {
-            return known;
+        let found = match known {
+            Some(known) => known,
+            None if checked => self.search_checked(lines, bound, open, name, &tag),
+            None => self.search_tex_env(lines, bound, open, name, &tag),
+        };
+        if found.is_none() {
+            read_last(scoped);
         }
-        if checked {
-            self.search_checked(lines, bound, open, name, &tag)
-        } else {
-            self.search_tex_env(lines, bound, open, name, &tag)
-        }
+        found
     }
 
     /// Searches the end of the environment, as `tex_env_end` does, with the
@@ -559,20 +626,29 @@ impl RawEnds {
         let end = (shift + lines.len())
             .min(blank)
             .min(index.byte_sums.partition_point(|&b| b < limit));
-        index
+        let closes = index
             .group_mins
             .first_at_most(at, end, start_sum - depth)
-            .is_some()
+            .is_some();
+        if !closes && end == shift + lines.len() {
+            read_last(lines);
+        }
+        closes
     }
 
     /// Returns the first line at or after line `from` of `lines` with an
     /// `\end{name}`, in a TeX comment or not.
     pub(super) fn first_tex_end(&mut self, lines: &[Ln], from: usize, name: &str) -> Option<usize> {
         let (index, shift) = self.tex_index(lines)?;
-        let ends = index.end_lines.get(name)?;
-        let line = *ends.get(ends.partition_point(|&j| j < from + shift))?;
         crate::step(1);
-        Some(line - shift).filter(|&j| j < lines.len())
+        let found = index.end_lines.get(name).and_then(|ends| {
+            let line = *ends.get(ends.partition_point(|&j| j < from + shift))?;
+            Some(line - shift).filter(|&j| j < lines.len())
+        });
+        if found.is_none() {
+            read_last(lines);
+        }
+        found
     }
 
     /// Returns the marker index that holds `lines` and the index of their
@@ -640,14 +716,14 @@ impl RawEnds {
         let Some(line) = lines.get(p.0) else {
             return;
         };
-        if self.kept.last().is_none_or(|s| !Rc::ptr_eq(s, &line.src)) {
-            self.kept.push(Rc::clone(&line.src));
+        if self.kept.last().is_none_or(|s| !Arc::ptr_eq(s, &line.src)) {
+            self.kept.push(Arc::clone(&line.src));
         }
         if let RawEnd::At(distance, ..) = value
             && let Some(l) = lines.get(p.0 + distance)
-            && !Rc::ptr_eq(&l.src, &line.src)
+            && !Arc::ptr_eq(&l.src, &line.src)
         {
-            self.kept.push(Rc::clone(&l.src));
+            self.kept.push(Arc::clone(&l.src));
         }
         self.ends
             .insert((line.src_id(), line.off.get() + p.1, name), value);

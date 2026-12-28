@@ -32,6 +32,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 /// The JSON-RPC error code for a failure in the server.
 pub const INTERNAL_ERROR: i64 = -32603;
+/// The LSP error code for a request received before `initialize`.
+pub const SERVER_NOT_INITIALIZED: i64 = -32002;
 /// The LSP error code for a cancelled request.
 pub const REQUEST_CANCELLED: i64 = -32800;
 
@@ -217,7 +219,9 @@ pub fn write_frame(out: &mut dyn Write, framing: Framing, message: &str) -> io::
             out.write_all(b"\n")?;
         }
         Framing::Headers => {
-            write!(out, "Content-Length: {}\r\n\r\n", message.len())?;
+            let head =
+                weavon_data::concat3("Content-Length: ", &message.len().to_string(), "\r\n\r\n");
+            out.write_all(head.as_bytes())?;
             out.write_all(message.as_bytes())?;
         }
     }
@@ -318,7 +322,13 @@ pub fn quote(text: &str) -> String {
 
 /// Returns a success response.
 pub fn response(id: &str, result: &str) -> String {
-    format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#)
+    weavon_data::concat5(
+        r#"{"jsonrpc":"2.0","id":"#,
+        id,
+        r#","result":"#,
+        result,
+        "}",
+    )
 }
 
 /// Returns an error response.

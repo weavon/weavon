@@ -1,0 +1,398 @@
+>>the job reload
+>>P
+>>1
+> \box0=
+\hbox(6.24995+0.0)x45.63129
+.\rm a
+.\kern 0.0
+.\glue 3.3333 plus 1.6666 minus 1.11108
+.\it V
+.\kern 3.0
+.\it ^^L (ligature fi)
+.\rule(*+*)x1.0
+.\hbox(3.87494+0.0)x3.50009, shifted -2.0
+..\it x
+.\glue 2.0 plus 3.0fil
+.\discretionary replacing 3
+..\it a
+..\it -
+.|\it ^^E (ligature |b)
+.\kern0.62999
+.\it c
+.\it d
+.\kern -0.49995 (for accent)
+.\it ^
+.\kern -4.00005 (for accent)
+.\it e
+> \box0=
+\vbox(90.0+0.0)x80.0, glue set - 12.34439fil
+.\hbox(6.9444+1.9444)x80.0, glue set - 1.0
+..\hbox(0.0+0.0)x5.0
+..\rm W
+..\rm o
+..\rm r
+..\rm d
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm p
+..\rm a
+..\rm r
+..\rm a
+..\rm g
+..\rm r
+..\rm a
+..\rm p
+..\rm h
+..\glue(\rightskip) 0.0
+.\penalty -9
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x80.0, glue set - 1.0
+..\rm w
+..\rm i
+..\rm t
+..\rm h
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm a
+..\discretionary replacing 1
+...\rm -
+..|\rm ^^E (ligature |b)
+..\rm b
+..\rm l
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue(\rightskip) 0.0
+.\penalty 41
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x80.0, glue set 2.7192fil
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm s
+..\rm e
+..\rm r
+..\rm t
+..\rm i
+..\rm o
+..\rm n
+..\rm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\insert9, natural size 7.9444; split(0.0,0.0); float cost 0
+..\hbox(6.9444+0.0)x6.38919
+...\rm i
+..\glue 1.0
+.\mark{m##}
+.\rule(0.4+0.0)x*
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 3.01004
+.\hbox(8.98996+2.5)x53.86163, shifted 26.13837
+..\hbox(8.98996+0.8333)x27.72327, display
+...\hbox(6.9444+0.0)x7.77818
+....\rm A
+...\glue(\medmuskip) 2.22223 plus 1.11111 minus 2.22223
+...\rm +
+...\glue(\medmuskip) 2.22223 plus 1.11111 minus 2.22223
+...\mi x
+...\hbox(4.86107+0.0)x4.00014, shifted -4.12889
+....\seven 2
+..\kern13.0824
+..\hbox(7.5+2.5)x13.05597, display
+...\rm (
+...\rm 1
+...\rm )
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue 0.0 plus 1.0fil
+.\xleaders 20.0
+..\hbox(6.9444+0.0)x6.9448
+...\rm l
+.\leaders 3.0 minus 1.0fil
+..\rule(0.4+0.0)x*
+.\penalty -5
+.\glue(\baselineskip) 2.5556
+.\vbox(6.9444+0.0)x6.96698, shifted 2.0
+..\hbox(6.9444+0.0)x6.96698
+...\rm t
+...\kern0.29999
+> \box0=
+\hbox(6.95114+3.4484)x8.23355
+.\write3{\pair 12}
+.\openout4=name
+.\closeout4
+.\special{sp}
+.\mathon
+.\hbox(6.95114+3.4484)x8.23355
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+..\vbox(6.95114+3.4484)x5.83356
+...\hbox(3.01384+0.0)x5.83356
+....\glue 1.16666
+....\seven a
+...\kern1.2373
+...\rule(0.4+0.0)x*
+...\kern0.88733
+...\hbox(4.86107+0.0)x5.83356, glue set 1.75009fil
+....\glue 0.0 plus 1.0fil minus 1.0fil
+....\seven b
+....\glue 0.0 plus 1.0fil minus 1.0fil
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+.\mathoff
+.\setlanguage5 (hyphenmin 1,1)
+.\cleaders 0.0 plus 1.0fill
+..\hbox(6.24995+0.0)x45.63129
+...\rm a
+...\kern 0.0
+...\glue 3.3333 plus 1.6666 minus 1.11108
+...\it V
+...\kern 3.0
+...\it ^^L (ligature fi)
+...\rule(*+*)x1.0
+...\hbox(3.87494+0.0)x3.50009, shifted -2.0
+....\it x
+...\glue 2.0 plus 3.0fil
+...\discretionary replacing 3
+....\it a
+....\it -
+...|\it ^^E (ligature |b)
+...\kern0.62999
+...\it c
+...\it d
+...\kern -0.49995 (for accent)
+...\it ^
+...\kern -4.00005 (for accent)
+...\it e
+> \box0=
+\hbox(6.9444+0.0)x26.39017
+.\rm v
+.\rm o
+.\rm i
+.\rm d
+>>\pair=macro:#1#2->(#1|#2)
+>>\long\outer macro:#1\end ->[#1]
+>>\safe=\protected macro:->s
+>>\frozen=macro:->\safe (a|b)
+>>\hash=macro:#1{-><#1>{
+>>\signs=macro:@1@2!->@2:@1
+>>~=macro:#1~->tie#1
+>>\open=begin-group character {
+>>\sup=superscript character ^
+>>\blank=blank space  
+>>\none=undefined
+>>\odd name=\relax
+>>same
+>>(1|2)\safe (a|b)tie3y:x<4>{}
+>>##1&$^_ {x}\par ~/##1&$^_ {x}\par ~/1.0pt plus 2.0fil minus 3.0filll/1.0pt plus 2.0fil minus 3.0filll/5.0mu plus -6.0mu/-7/-1.5pt/42/8235
+>>93907732768119304611
+>>4.5pt/42/1.0pt/3/wvtext at 20.0pt/\sy /\rm 
+>>2/60.0pt/5/-9/1000
+>>-2147483648/2147483646/2147483646
+>>0/8.39954pt/-1/
+>>\bigger=select font wvtext at 20.0pt
+>>wvtext at 9.0pt/wvtext+50ls/-1->/11->b
+> \box0=
+\hbox(6.9444+0.0)x61.25215
+.\again o
+.\again f
+.\again f
+.\again i
+.\again c
+.\again e
+.\glue 2.99997 plus 4.5 minus 0.99998
+.\loose o
+.\loose ^^N (ligature ffi)
+.\loose c
+.\loose e
+>>2/1
+> \box0=
+\vbox(174.2499+0.0)x15.0
+.\hbox(4.3055+0.0)x15.0, glue set - 0.7505
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 250
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x15.0
+..\rm ^^E (ligature |b)
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x15.0
+..\kern0.7
+..\rm c
+..\rm d
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+1.9444)x15.0
+..\rm x
+..\rm y
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.7501
+.\hbox(4.3055+0.0)x15.0
+..\rm z
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x15.0
+..\rm t
+..\rm a
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x15.0
+..\rm ^^E (ligature |b)
+..\rm l
+..\rm e
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x15.0
+..\rm u
+..\rm n
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x15.0
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm e
+..\rm a
+..\rm k
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x15.0
+..\rm a
+..\rm b
+..\rm l
+..\rm e
+..\rm .
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+1.9444)x15.0
+..\setlanguage7 (hyphenmin 1,1)
+..\rm q
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x15.0
+..\rm k
+..\discretionary
+...\rm -
+..\rm q
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.7501
+.\hbox(4.3055+1.9444)x15.0
+..\rm q
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.7501
+.\hbox(4.3055+1.9444)x15.0
+..\rm q
+..\discretionary
+..\rm -
+..\glue(\rightskip) 0.0
+.\penalty 251
+.\glue(\baselineskip) 5.7501
+.\hbox(4.3055+1.9444)x15.0, glue set 2.77722fil
+..\rm q
+..\discretionary
+...\rm -
+..\rm q
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+> \box0=
+\hbox(14.68327+5.87502)x50.04042
+.\mathon
+.\mi a
+.\glue(\medmuskip) 2.22223 plus 1.11111 minus 2.22223
+.\rm +
+.\glue(\medmuskip) 2.22223 plus 1.11111 minus 2.22223
+.\hbox(12.52496+5.87502)x11.09459
+..\hbox(0.4+17.59999)x5.0, shifted -11.72498
+...\ex ^^Y
+..\vbox(12.52496+3.4484)x6.09459
+...\kern0.4
+...\rule(0.4+0.0)x*
+...\kern2.9266
+...\hbox(8.79837+3.4484)x6.09459
+....\hbox(0.0+0.0)x1.2, shifted -2.5
+....\vbox(8.79837+3.4484)x3.6946
+.....\hbox(4.86107+0.0)x3.6946, glue set 0.68062fil
+......\glue 0.0 plus 1.0fil minus 1.0fil
+......\seven b
+......\glue 0.0 plus 1.0fil minus 1.0fil
+.....\kern1.2373
+.....\rule(0.4+0.0)x*
+.....\kern2.73456
+.....\hbox(3.01384+0.0)x3.6946
+......\seven c
+....\hbox(0.0+0.0)x1.2, shifted -2.5
+.\hbox(4.86107+0.0)x4.00014, shifted -9.8222
+..\seven 2
+.\glue(\thinmuskip) 1.66667
+.\hbox(7.5+2.5)x14.27827
+..\hbox(7.5+2.5)x6.66699
+...\rm (
+..\vbox(7.37494+0.0)x4.2779
+...\hbox(6.9444+0.0)x0.0, shifted -0.36105
+....\rm ^
+...\kern-4.3055
+...\hbox(4.73604+0.0)x4.2779
+....\mi x
+..\hbox(7.5+2.5)x3.33339
+...\rm )
+.\mathoff
+! 14: Too late for \patterns
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+455550 special 0 sp
+197515 wvtext 458752: 97@155101
+304817 rule 78643 382308 26214
+681544 wvtext 458752: 98@193337
+1241982 wvtext 655360: 84@1310720 101@1820471 120@2075340 116@2330209 111@2932432 102@3423978 116@3951923 104@4388851 101@4680132 112@5080636 97@5353711 103@5790639 101@6300390 44@6555259 119@6970327 105@7443667 116@7862389 104@8299317 97@8736233 102@9318796 111@9701106 111@10192652 116@10684198 110@11121126 111@11485231 116@11976777 101@12413705 46@12668574
+20181444 wvtext 655360: 87@327680 111@527931 114@1019477 100@1201522 6@1674862 105@2161284 110@2580006 3@2944111 97@3384657 112@3967220 97@4240295 114@4677223 97@4859268 103@5296196 114@5805947 97@5987992 112@6424920 104@6697995
+20967876 wvtext 655360: 119@0 105@473340 116@892062 104@1328990 97@1765906 116@2348469 97@2785397 98@3222325 108@3440782 101@3895916 97@4296420 110@4733348 100@5097453
+21754308 wvtext 655360: 97@0 110@436928 3@801033 105@1314395 110@1733117 115@2097222 101@2406709 114@2661578 116@2843623 105@3280551 111@3699273 110@4190819 46@4554924
+21780522 rule 0 5242880 26214
+23353386 wvtext 655360: 65@1713004 43@2368391
+23353386 wvtext 720896: 120@2987367
+23082795 wvtext 458752: 50@3267723
+23353386 wvtext 655360: 40@4387244 49@4824172 41@5024423
+24892271 wvtext 655360: 108@0
+25480883 wvtext 655360: 108@0
+25624576 wvtext 655360: 116@131072
+26411008 special 0 sp
+26152973 wvtext 458752: 97@155101
+26260275 rule 78643 382308 26214
+26637002 wvtext 458752: 98@193337

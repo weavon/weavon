@@ -7,10 +7,10 @@ mod child_stdin;
 #[test]
 fn an_argument_that_is_not_utf8_becomes_a_replacement_character() {
     use std::os::unix::ffi::OsStrExt;
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives the metadata value "a\u{fffd}b" and exit code 0.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives the metadata value "a\u{fffd}b" and exit code 0.
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["-f", "json", "-t", "json", "-M"])
-        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .arg(std::ffi::OsStr::from_bytes(b"t=a\xffb"))
         .stdin(std::process::Stdio::piped())
@@ -35,10 +35,10 @@ fn an_argument_that_is_not_utf8_becomes_a_replacement_character() {
 #[test]
 fn a_format_name_that_is_not_utf8_is_an_unknown_format() {
     use std::os::unix::ffi::OsStrExt;
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: exit 21 and `Unknown input format '\u{fffd}'`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: exit 21 and `Unknown input format '\u{fffd}'`.
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["-t", "json", "-f"])
-        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .arg(std::ffi::OsStr::from_bytes(b"\xff"))
         .stdin(std::process::Stdio::null())
@@ -49,4 +49,88 @@ fn a_format_name_that_is_not_utf8_is_an_unknown_format() {
         String::from_utf8_lossy(&output.stderr),
         "Unknown input format '\u{fffd}'\n"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn conversion_uses_the_original_path_bytes() -> std::io::Result<()> {
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let root = std::env::temp_dir().join(format!("weavon-args-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let input = OsStr::from_bytes(b"doc-\xff.md");
+    let output = OsStr::from_bytes(b"out-\xfe.html");
+    fs::write(root.join("doc-�.md"), "wrong")?;
+    fs::write(root.join("out-�.html"), "untouched")?;
+    let run = |args: &[&OsStr]| {
+        Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&root)
+            .env_remove("WEAVON_COMPAT")
+            .args(args)
+            .output()
+    };
+    let dumped = run(&[
+        OsStr::new("--compat=pandoc"),
+        OsStr::new("--dump-args"),
+        input,
+        OsStr::from_bytes(b"-oout-\xfe.html"),
+    ])?;
+    assert!(dumped.status.success(), "{dumped:?}");
+    assert_eq!(dumped.stdout, "out-�.html\ndoc-�.md\n".as_bytes());
+    match fs::write(root.join(input), "*right*") {
+        Ok(()) => {
+            let result = run(&[input, OsStr::new("-o"), output])?;
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(fs::read(root.join(output))?, b"<p><em>right</em></p>\n");
+            let result = run(&[
+                OsStr::new("--max-memory=256"),
+                input,
+                OsStr::new("-o"),
+                output,
+            ])?;
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(fs::read(root.join(output))?, b"<p><em>right</em></p>\n");
+            let resources = root.join(OsStr::from_bytes(b"assets-\xfb"));
+            fs::create_dir(&resources)?;
+            fs::write(resources.join("before.html"), "<div>Included</div>")?;
+            let included = run(&[
+                input,
+                OsStr::from_bytes(b"--resource-path=assets-\xfb"),
+                OsStr::new("--include-before-body=before.html"),
+            ])?;
+            assert!(included.status.success(), "{included:?}");
+            assert!(String::from_utf8_lossy(&included.stdout).contains("<div>Included</div>"));
+            let defaults = OsStr::from_bytes(b"opts-\xfc.yaml");
+            fs::write(root.join(defaults), "to: plain\n")?;
+            let convert = [
+                OsStr::new("convert"),
+                input,
+                OsStr::new("--defaults"),
+                defaults,
+                OsStr::from_bytes(b"--output-dir=dir-\xfd"),
+            ];
+            for _ in 0..2 {
+                let result = run(&convert)?;
+                assert!(result.status.success(), "{result:?}");
+            }
+            assert_eq!(
+                fs::read(root.join(OsStr::from_bytes(b"dir-\xfd/doc-\xff.txt")))?,
+                b"right\n"
+            );
+        }
+        Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EILSEQ as i32) => {
+            assert!(!run(&[input])?.status.success());
+            assert!(
+                !run(&[OsStr::new("doc-�.md"), OsStr::new("-o"), output])?
+                    .status
+                    .success()
+            );
+        }
+        Err(error) => return Err(error),
+    }
+    assert_eq!(fs::read(root.join("out-�.html"))?, b"untouched");
+    fs::remove_dir_all(root)
 }

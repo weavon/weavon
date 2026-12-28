@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "ansi#cmd": {
       "key": "e506ff76b5c6028a",
@@ -165,7 +165,7 @@
       "file_changes": {
         "result.zip": {
           "kind": "zip",
-          "sha256": "1bba2df1a38c08a34b9c359f59ec4ff955c4018a0ee876e07c7198ca22be25ca",
+          "sha256": "fb42dac61ec318aaba9a0119d9d09c5b434ae49b99399328c20080b62c0b8793",
           "first_stored_mimetype": false
         }
       }
@@ -277,7 +277,7 @@
       "file_changes": {
         "result.docx": {
           "kind": "zip",
-          "sha256": "be64384d0e87cad2646820e8732096855478690efb5eef50521635cc3305203e",
+          "sha256": "1fc4072bf2c04e7ae7946a348aab876b41af83d9925369863a1aa01ecefbd889",
           "first_stored_mimetype": false
         }
       }
@@ -377,7 +377,7 @@
       "file_changes": {
         "result.out": {
           "kind": "file",
-          "sha256": "991dc43746af3549c0d3a73882c317bb56b274fd8c8493f84d74671b9b3782e2"
+          "sha256": "33bddde488b8d39c47156a223c24097b956e84ea53633f01d264e04f0957c2b7"
         }
       }
     },
@@ -533,7 +533,7 @@
       "file_changes": {
         "result.out": {
           "kind": "file",
-          "sha256": "03b60ebba2747359db0a5c4d674fa6c28705f2740b68ac0a456e332f1ed20d3c"
+          "sha256": "8bbe653ab1c6b497a4d35bf354d348118fd6182dae6b611005e5e466deb6223f"
         }
       }
     },
@@ -692,7 +692,7 @@
       "file_changes": {
         "result.odt": {
           "kind": "zip",
-          "sha256": "26b61cae19259c1f9eb3539dc6afe26e04a5b6c80d94805541bb4e041b97e16e",
+          "sha256": "e5b6dcc5172e9e5faf3da386fec8e166494d1c2d04bd57514b29f53022fbc833",
           "first_stored_mimetype": true
         }
       }
@@ -756,7 +756,7 @@
       "file_changes": {
         "result.pptx": {
           "kind": "zip",
-          "sha256": "5d3f6cfa49d0f91b9a5b548a1b452328cdca03eb95fdac35670ab0f0ee2bc1f7",
+          "sha256": "1a4e5e02e746e7f6bd9602798602d681763c90431f48c04822fe5a4da42b05a5",
           "first_stored_mimetype": false
         }
       }

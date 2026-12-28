@@ -54,9 +54,14 @@ struct Session {
 /// reply to `initialize`.
 fn mcp(work: &Work, options: &[&str], lines: &[String]) -> Session {
     let root = work.0.to_string_lossy().into_owned();
+    let mut args = vec!["mcp", "--root", &root];
+    args.extend_from_slice(options);
+    session(work, &args, lines)
+}
+
+fn session(work: &Work, args: &[&str], lines: &[String]) -> Session {
     let mut child = Command::new(WEAVON)
-        .args(["mcp", "--root", &root])
-        .args(options)
+        .args(args)
         .current_dir(&work.0)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -552,4 +557,113 @@ fn a_call_larger_than_the_memory_limit_gets_the_named_error() {
         result_text(converted).contains("<em>small</em>"),
         "{converted}"
     );
+}
+
+#[cfg(feature = "server")]
+const SKILL: &str = include_str!("../../../skills/weavon/SKILL.md");
+
+#[cfg(feature = "server")]
+#[test]
+fn agent_skill_mcp_examples() {
+    let work = Work::new("agent-mcp");
+    fs::create_dir(work.0.join("docs")).unwrap();
+    work.write("docs/notes.md", b"# Terms\n\nJune rent.\n");
+    let args: Vec<_> = SKILL
+        .split('`')
+        .find(|s| s.starts_with("weavon mcp "))
+        .expect("MCP command")
+        .split_ascii_whitespace()
+        .skip(1)
+        .collect();
+
+    let mut tools = Vec::new();
+    let mut requests = vec![initialize("2025-06-18")];
+    for row in SKILL.lines().filter(|line| line.starts_with("| `")) {
+        let mut spans = row.split('`').skip(1).step_by(2);
+        let name = spans.next().expect("tool name");
+        let arguments = spans.next().expect("tool arguments");
+        tools.push(name);
+        requests.push(tool_call(
+            name,
+            serde_json::from_str(arguments).expect("JSON arguments"),
+        ));
+    }
+    assert_eq!(
+        tools,
+        ["find", "inspect", "read", "edit", "check", "convert"]
+    );
+
+    let run = session(&work, &args, &requests);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.replies.len(), requests.len(), "{:?}", run.replies);
+    let results: Vec<_> = tools
+        .iter()
+        .zip(run.replies.iter().skip(1))
+        .map(|(tool, reply)| {
+            assert_eq!(reply["result"]["isError"], false, "{reply}");
+            let result = structured(reply);
+            assert_eq!(result["schema"], format!("weavon.mcp.{tool}"));
+            result
+        })
+        .collect();
+    assert_eq!(results[0]["matches"][0]["address"], "notes.md#b2");
+    assert_eq!(results[1]["blocks"], 2);
+    assert_eq!(results[2]["text"], "June rent.");
+    assert_eq!(results[3]["dry_run"], true);
+    assert_eq!(results[4]["findings"], json!([]));
+    assert!(
+        results[5]["text"]
+            .as_str()
+            .unwrap()
+            .contains("<p>June rent.</p>")
+    );
+}
+
+#[cfg(all(feature = "server", feature = "pdf-edit"))]
+#[test]
+fn agent_skill_cli_examples() {
+    let work = Work::new("agent-cli");
+    work.write("notes.md", b"# Terms\n\nJune rent.\n");
+    let inline = SKILL.split('`').filter(|s| s.starts_with("weavon "));
+    let mut commands = Vec::new();
+    for line in SKILL.lines().chain(inline) {
+        let Some(command) = line.strip_prefix("weavon ") else {
+            continue;
+        };
+        let args: Vec<_> = command.split_ascii_whitespace().collect();
+        let name = args.first().expect("command");
+        commands.push(*name);
+        if *name == "mcp" {
+            continue;
+        }
+        let run = Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(&args)
+            .env_remove("WEAVON_COMPAT")
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{command} {run:?}");
+        match *name {
+            "check" => assert_eq!(
+                serde_json::from_slice::<Value>(&run.stdout).unwrap(),
+                json!([])
+            ),
+            "inspect" => assert_eq!(
+                serde_json::from_slice::<Value>(&run.stdout).unwrap()["addresses"][1],
+                "notes.md#b2"
+            ),
+            "notes.md" => assert!(
+                fs::read(work.0.join("notes.pdf"))
+                    .unwrap()
+                    .starts_with(b"%PDF-")
+            ),
+            "pdf" => assert!(
+                String::from_utf8(run.stdout)
+                    .unwrap()
+                    .contains("weavon pdf")
+            ),
+            _ => (),
+        }
+    }
+    assert_eq!(commands, ["check", "inspect", "notes.md", "mcp", "pdf"]);
 }

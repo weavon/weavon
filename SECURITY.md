@@ -65,7 +65,11 @@ it at the audited Lua C foreign function interface, and ADRs 11 and 19 in the
 crate, `weavon-c`, permits audited `unsafe` code only where it reads and
 writes C pointers, and `weavon-wasm` permits audited `unsafe` code only at its
 linear-memory ABI boundary (ADR 29). `weavon-alloc` permits it only where it
-gives each allocation request to the system allocator (ADR 40).
+serves an allocation request from the system allocator or from its arena
+(ADR 40), where `weavon selftest` calls the C code of the program for Apple
+silicon that finds macOS functions at their first call (ADR 48), and where it
+calls the two macOS functions that read an access control list through an open
+folder (ADR 39).
 
 The Node.js addon in `bindings/node/native` is a separate Cargo project
 outside the workspace, so the workspace lints do not apply to it. Its bridge
@@ -85,7 +89,7 @@ The
 and [trust boundary](docs/NATIVE_FEATURES.md#trust-boundary-and-weavon-trust)
 sections give the full rules.
 
-## Multi-tenant hardening
+## Resource limits for shared services
 
 [ADR 30](docs/ADR.md#adr-30-sandboxed-lua-virtual-filesystem-and-multi-tenant-resource-caps)
 defines the multi-tenant security boundaries for services, edge workers, and

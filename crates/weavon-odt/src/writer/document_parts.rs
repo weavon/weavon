@@ -1,7 +1,7 @@
-use std::collections::HashSet;
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::{self, XmlElement, XmlNode};
 use weavon_ast::{Meta, MetaValue};
 use weavon_citeproc::{Lang, parse_lang};
@@ -49,14 +49,18 @@ pub(super) fn meta_xml(meta: &Meta, stamp: i64) -> String {
 /// The root has the attributes and namespace declarations of all parts in
 /// the order of their names. The sections of `content.xml` come first in
 /// each section, then the elements of the same section in `styles.xml`.
-pub(super) fn flat_document(content: XmlElement, styles: &XmlElement, meta: XmlElement) -> String {
+pub(super) fn flat_document(
+    content: &XmlElement,
+    styles: &XmlElement,
+    meta: &XmlElement,
+) -> String {
     let mut attributes: Vec<(String, String)> = Vec::new();
     let mut put_if_absent = |k: String, v: String| {
         if !attributes.iter().any(|(existing, _)| existing == &k) {
             attributes.push((k, v));
         }
     };
-    for root in [&content, styles, &meta] {
+    for root in [content, styles, meta] {
         for (prefix, uri) in &root.ns_decls {
             let name = prefix.as_ref().map_or_else(
                 || "xmlns".to_owned(),
@@ -96,58 +100,6 @@ pub(super) fn flat_document(content: XmlElement, styles: &XmlElement, meta: XmlE
         None => "document".into(),
     };
 
-    let section = |root: &XmlElement, name: &str| {
-        root.elements()
-            .find(|element| is_el(element, OFFICE, name))
-            .cloned()
-    };
-    let mut sections = vec![
-        meta.elements()
-            .find(|element| is_el(element, OFFICE, "meta"))
-            .cloned(),
-    ];
-    for name in [
-        "font-face-decls",
-        "styles",
-        "automatic-styles",
-        "master-styles",
-    ] {
-        sections.push(match (section(&content, name), section(styles, name)) {
-            (Some(mut generated), Some(inherited)) => {
-                let fonts: HashSet<String> = generated
-                    .elements()
-                    .filter_map(|font| font.attr(STYLE, "name").map(str::to_owned))
-                    .collect();
-                generated.children.extend(
-                    inherited
-                        .elements()
-                        .filter(|element| {
-                            name != "font-face-decls"
-                                || element
-                                    .attr(STYLE, "name")
-                                    .is_none_or(|font| !fonts.contains(font))
-                        })
-                        .cloned()
-                        .map(XmlNode::Element),
-                );
-                Some(generated)
-            }
-            (generated, inherited) => generated.or(inherited),
-        });
-    }
-    let merged = [
-        "meta",
-        "font-face-decls",
-        "styles",
-        "automatic-styles",
-        "master-styles",
-    ];
-    let rest = content
-        .elements()
-        .filter(|element| !merged.iter().any(|name| is_el(element, OFFICE, name)))
-        .cloned()
-        .map(Some);
-
     let mut out = weavon_data::concat3(show::DECLARATION, "<", &root);
     for (name, value) in &attributes {
         weavon_data::push3(&mut out, " ", name, "=\"");
@@ -155,11 +107,53 @@ pub(super) fn flat_document(content: XmlElement, styles: &XmlElement, meta: XmlE
         out.push('"');
     }
     out.push('>');
-    for element in sections.into_iter().chain(rest).flatten() {
-        show::element(&mut out, &element);
+    if let Some(meta) = section(meta, "meta") {
+        show::element(&mut out, meta);
+    }
+    let merged = [
+        "font-face-decls",
+        "styles",
+        "automatic-styles",
+        "master-styles",
+    ];
+    for name in merged {
+        let (generated, inherited) = (section(content, name), section(styles, name));
+        let (Some(generated), Some(inherited)) = (generated, inherited) else {
+            if let Some(element) = generated.or(inherited) {
+                show::element(&mut out, element);
+            }
+            continue;
+        };
+        let mut fonts = Vec::new();
+        if name == "font-face-decls" {
+            let names = generated
+                .elements()
+                .filter_map(|font| font.attr(STYLE, "name"));
+            fonts = names.gather();
+            fonts.sort_cold();
+        }
+        let mut joined = generated.clone();
+        for element in inherited.elements() {
+            let font = element.attr(STYLE, "name");
+            if font.is_none_or(|font| fonts.binary_search(&font).is_err()) {
+                joined.children.push(XmlNode::Element(element.clone()));
+            }
+        }
+        show::element(&mut out, &joined);
+    }
+    for element in content.elements() {
+        if !is_el(element, OFFICE, "meta")
+            && !merged.iter().any(|name| is_el(element, OFFICE, name))
+        {
+            show::element(&mut out, element);
+        }
     }
     weavon_data::push3(&mut out, "</", &root, ">");
     out
+}
+
+fn section<'a>(root: &'a XmlElement, name: &str) -> Option<&'a XmlElement> {
+    root.elements().find(|element| is_el(element, OFFICE, name))
 }
 
 fn qualified_name(name: &xml::QName) -> String {
@@ -182,8 +176,14 @@ pub(super) fn document_language(meta: &Meta, context: &mut Context) -> Option<La
     }
 }
 
-fn localize_styles(element: &mut xml::XmlElement, lang: &Lang) {
+fn localize_styles(element: &mut xml::XmlElement, lang: &Lang, native: bool) {
     if is_el(element, STYLE, "text-properties") {
+        // Compatibility mode keeps the empty country that Pandoc writes.
+        if native && lang.region.is_none() {
+            element.attrs.retain(|(name, _)| {
+                name.ns.as_deref() != Some(ns::FO) || name.local.as_str() != "country"
+            });
+        }
         for (name, value) in &mut element.attrs {
             if name.ns.as_deref() == Some(ns::FO) {
                 match name.local.as_str() {
@@ -196,7 +196,7 @@ fn localize_styles(element: &mut xml::XmlElement, lang: &Lang) {
     }
     for child in &mut element.children {
         if let XmlNode::Element(child) = child {
-            localize_styles(child, lang);
+            localize_styles(child, lang, native);
         }
     }
 }
@@ -218,7 +218,7 @@ pub(super) fn styles_xml(
     if let Some(reference) = reference {
         let mut root = parse_reference_xml(&reference, "styles.xml", context)?.root;
         if let Some(lang) = lang {
-            localize_styles(&mut root, lang);
+            localize_styles(&mut root, lang, context.compat_mode().is_native());
         }
         let index =
             match root.children.iter().position(
@@ -262,50 +262,63 @@ pub(super) fn styles_xml(
         return Ok(out);
     }
 
-    let mut out = default_styles(lang, context.compat_mode().is_native());
-    for style in additions {
-        out.push_str(&style);
-    }
-    out.push_str(weavon_data::cold::get(weavon_data::cold::ODT_STYLES_TAIL));
-    Ok(out)
+    Ok(default_styles(
+        lang,
+        context.compat_mode().is_native(),
+        &additions.concat(),
+    ))
 }
 
-fn default_styles(lang: Option<&Lang>, native: bool) -> String {
-    let language = lang.map_or_else(String::new, |lang| attribute("fo:language", &lang.language));
+const COMPAT_LOOK: [(&str, &str); 8] = [
+    ("{{FONT}}", "Liberation Sans"),
+    ("{{INK}}", "#202020"),
+    ("{{HEAD}}", "#344b5c"),
+    ("{{MUTED}}", "#5c6b76"),
+    ("{{RULE}}", "#b4c0c8"),
+    ("{{PANEL}}", "#f5f5f5"),
+    ("{{LINK}}", "#165b92"),
+    ("{{HEAD_BORDER}}", "0.75pt solid #b4c0c8"),
+];
+
+const NATIVE_LOOK: [(&str, &str); 8] = [
+    ("{{FONT}}", "Carlito"),
+    ("{{INK}}", "#233546"),
+    ("{{HEAD}}", "#17344a"),
+    ("{{MUTED}}", "#465d6e"),
+    ("{{RULE}}", "#7497a6"),
+    ("{{PANEL}}", "#f0f4f7"),
+    ("{{LINK}}", "#185d94"),
+    ("{{HEAD_BORDER}}", "none"),
+];
+
+fn default_styles(lang: Option<&Lang>, native: bool, highlight: &str) -> String {
+    let mut language = String::new();
     let mut default_block = String::new();
-    if native || lang.is_some() {
-        let country = lang.map_or_else(String::new, |lang| {
-            attribute("fo:country", lang.region.as_deref().unwrap_or(""))
-        });
-        let (paragraph, typography) = if native {
-            (
-                r#"<style:paragraph-properties fo:line-height="128%" fo:margin-bottom="0.16in" />"#,
-                r##" fo:font-family="Carlito" fo:font-size="11pt" fo:color="#233546""##,
-            )
-        } else {
-            ("", "")
+    if let Some(lang) = lang {
+        language = attribute("fo:language", &lang.language);
+        let country = match lang.region.as_deref() {
+            // Pandoc writes an empty country, which ODF does not permit.
+            None if native => String::new(),
+            region => attribute("fo:country", region.unwrap_or("")),
         };
         weavon_data::push_slices(
             &mut default_block,
             &[
-                "<style:default-style style:family=\"paragraph\">",
-                paragraph,
-                "<style:text-properties",
+                "<style:default-style style:family=\"paragraph\"><style:text-properties",
                 &language,
                 &country,
-                typography,
                 " /></style:default-style>",
             ],
         );
     }
-    let template = weavon_data::cold::get(if native {
-        weavon_data::cold::ODT_STYLES_NATIVE
-    } else {
-        weavon_data::cold::ODT_STYLES_COMPAT
-    });
-    template
+    let mut styles = weavon_data::cold::get(weavon_data::cold::ODT_STYLES)
         .replace("{{DEFAULT}}", &default_block)
         .replace("{{LANG}}", &language)
+        .replace("{{HIGHLIGHT}}", highlight);
+    for (token, value) in if native { NATIVE_LOOK } else { COMPAT_LOOK } {
+        styles = styles.replace(token, value);
+    }
+    styles
 }
 
 /// Returns the styles that Pandoc adds to `styles.xml`: one text style for
@@ -381,16 +394,14 @@ fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
             .0
             .get(field)
             .map(|field_value| match field_value {
-                MetaValue::MetaList(values) if field == "keywords" => values
-                    .iter()
-                    .map(keyword_text)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                MetaValue::MetaList(values) if field == "keywords" => {
+                    values.iter().map(keyword_text).gather().join(", ")
+                }
                 _ if field == "keywords" => String::new(),
                 MetaValue::MetaList(values) => values
                     .iter()
                     .filter_map(meta_text)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(if field == "author" { "; " } else { ", " }),
                 _ => meta_text(field_value).unwrap_or_default(),
             })

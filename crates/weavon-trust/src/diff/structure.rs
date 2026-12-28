@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use weavon_cos::{CosDoc, Dict, Name, ObjRef, Object};
 
 use super::Diff;
-use crate::error::Result;
+use super::slots::Slots;
+use crate::budget::Step;
 use crate::form::catalog;
 use crate::report::FindingKind;
 
@@ -13,10 +14,26 @@ const SILENT_ENTRIES: [&[u8]; 11] = [
     b"Type", b"S", b"P", b"K", b"Pg", b"ID", b"A", b"C", b"R", b"T", b"Lang",
 ];
 
-type Parents = BTreeMap<i64, Vec<Object>>;
+#[derive(Default)]
+struct ParentTree {
+    slots: Slots,
+    elements: Vec<Vec<Object>>,
+}
+
+impl ParentTree {
+    fn get(&self, number: i64) -> Option<&[Object]> {
+        let slot = self.slots.get([number, 0])?;
+        Some(&self.elements[slot])
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (i64, &[Object])> {
+        let numbers = self.slots.places();
+        numbers.map(|([number, _], slot)| (number, &self.elements[slot][..]))
+    }
+}
 
 impl Diff<'_> {
-    pub(super) fn structure_tree(&mut self) -> Result<()> {
+    pub(super) fn structure_tree(&mut self) -> Step<()> {
         let root = |catalog: Dict| catalog.get(b"StructTreeRoot").cloned();
         let before = root(catalog(self.before, &mut self.budget)?);
         let after = root(catalog(self.after, &mut self.budget)?);
@@ -64,7 +81,7 @@ impl Diff<'_> {
         Ok(())
     }
 
-    fn kept_kids(&mut self, old: &Dict, new: &Dict) -> Result<Option<Vec<(Object, Object)>>> {
+    fn kept_kids(&mut self, old: &Dict, new: &Dict) -> Step<Option<Vec<(Object, Object)>>> {
         let list = |object: Option<&Object>, items: Vec<Object>| match object {
             Some(kid) if items.is_empty() => vec![kid.clone()],
             _ => items,
@@ -99,7 +116,7 @@ impl Diff<'_> {
         Ok(Some(pairs))
     }
 
-    fn is_for_annotation(&mut self, kid: &Object) -> Result<bool> {
+    fn is_for_annotation(&mut self, kid: &Object) -> Step<bool> {
         let Some(element) = self.budget.dict(self.after, Some(kid))? else {
             return Ok(false);
         };
@@ -120,7 +137,7 @@ impl Diff<'_> {
         Ok(true)
     }
 
-    fn items(&mut self, doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Vec<Object>> {
+    fn items(&mut self, doc: &CosDoc<'_>, value: Option<&Object>) -> Step<Vec<Object>> {
         let Some(value) = value else {
             return Ok(Vec::new());
         };
@@ -132,7 +149,7 @@ impl Diff<'_> {
         })
     }
 
-    fn kept_parents(&mut self, old: &Dict, new: &Dict) -> Result<Option<Vec<(Object, Object)>>> {
+    fn kept_parents(&mut self, old: &Dict, new: &Dict) -> Step<Option<Vec<(Object, Object)>>> {
         let (old, new) = (old.get(b"ParentTree"), new.get(b"ParentTree"));
         let trees = (
             self.parents(self.before, old)?,
@@ -141,8 +158,8 @@ impl Diff<'_> {
         let (Some(old_parents), Some(new_parents)) = trees else {
             return Ok(self.same(old, new)?.then(Vec::new));
         };
-        for (number, elements) in &new_parents {
-            if !old_parents.contains_key(number) {
+        for (number, elements) in new_parents.iter() {
+            if old_parents.get(number).is_none() {
                 for element in elements {
                     if !self.is_for_annotation(element)? {
                         return Ok(None);
@@ -151,23 +168,21 @@ impl Diff<'_> {
             }
         }
         let mut kept = Vec::new();
-        for (number, elements) in old_parents {
-            if new_parents.get(&number) != Some(&elements) {
+        for (number, elements) in old_parents.iter() {
+            if new_parents.get(number) != Some(elements) {
                 return Ok(None);
             }
-            kept.extend(
-                elements
-                    .into_iter()
-                    .map(|element| (element.clone(), element)),
-            );
+            for element in elements {
+                kept.push((element.clone(), element.clone()));
+            }
         }
         Ok(Some(kept))
     }
 
     /// Reads a tree of numbers (ISO 32000-2, 7.9.7). `None` when readers can
     /// find different values in it.
-    fn parents(&mut self, doc: &CosDoc<'_>, tree: Option<&Object>) -> Result<Option<Parents>> {
-        let mut parents = Parents::new();
+    fn parents(&mut self, doc: &CosDoc<'_>, tree: Option<&Object>) -> Step<Option<ParentTree>> {
+        let mut parents = ParentTree::default();
         let mut seen: HashSet<ObjRef> = HashSet::new();
         let mut open: Vec<Object> = tree.cloned().into_iter().collect();
         while let Some(node) = open.pop() {
@@ -183,9 +198,10 @@ impl Diff<'_> {
                     return Ok(None);
                 };
                 let elements = self.items(doc, Some(value))?;
-                if parents.insert(*number, elements).is_some() {
+                if parents.slots.of(None, [*number, 0]) < parents.elements.len() {
                     return Ok(None);
                 }
+                parents.elements.push(elements);
             }
         }
         Ok(Some(parents))

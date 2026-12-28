@@ -1,3 +1,4 @@
+use weavon_plugin_kit::work::{check_fuel, push};
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{slice, u16_at};
@@ -69,6 +70,7 @@ impl<'a> Records<'a> {
     }
 
     pub(super) fn next(&mut self) -> Result<Option<Record<'a>>, Failure> {
+        check_fuel(0)?;
         let record = self.peek()?;
         if let Some(record) = record {
             self.left = self.left.checked_sub(1).ok_or(Failure::Limit)?;
@@ -83,7 +85,7 @@ impl<'a> Records<'a> {
             && record.kind == kind::CONTINUE
         {
             self.next()?;
-            parts.push(record.body);
+            push(&mut parts, record.body)?;
         }
         Ok(parts)
     }

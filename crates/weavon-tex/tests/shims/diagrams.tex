@@ -1,0 +1,58 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb}
+\usepackage[all]{xy}
+\newdir{ >}{{}*!/-5pt/\dir{>}}
+\newcommand{\pullback}[1][dr]{\save*!/#1-1.2pc/#1:(-1,1)@^{|-}\restore}
+\begin{document}
+\section{Diagrams}
+An exact sequence with maps between two rows is
+\[\xymatrix{
+0 \ar[r] & A \ar@{^{(}->}[r]^-{\iota} \ar@{ >->}[d]_\alpha
+  & B \ar@{->>}[r]^-{\pi} \ar@{|->}[d]^{\wr} & C \ar[r] \ar@{=>}[d]^(.3)\gamma & 0\\
+0 \ar[r] & A' \ar@{.>}[r]_-{i} & B' \ar@{-->}[r]|{p} & C' \ar[r] & 0}\]
+and a universal property is $\vcenter{\xymatrix@R=1.5pc@C+.5em{
+U \ar@/_/[ddr]_y \ar@/^/[drr]^x \ar@{.>}[dr]|-{(x,y)} \\
+  & X \times_Z Y \pullback \ar[d]^q \ar[r]_p & X \ar[d]_f \\
+  & Y \ar[r]^g & Z }}$ in a line of text.
+\begin{equation}
+\begin{gathered}
+\xymatrix{
+  & U \ar[rr] \ar'[d][dd] & & V \ar[dd] \\
+W \ar[ur]^{a} \ar[rr] \ar[dd] & & X \ar[ur] \ar[dd] \\
+  & S \ar'[r][rr] & & T \\
+Y \ar[ur] \ar[rr]_{\text{base}} & & Z \ar[ur]}
+\end{gathered}
+\end{equation}
+
+\noindent Parallel, curved and round arrows are
+$\xymatrix@1{A \ar@<.7ex>[r]^f \ar@<-.7ex>[r]_g & B \ar@(ur,dr)[]^h \ar@/^1pc/[r]
+  \ar@/_1pc/[r]^{}="k" & C \ar@{<->}[l]<8pt> \ar[r];[]^l & D}$.
+Names join arrows,
+$\xymatrix@C=5pc{A \ar@/^1.5pc/[r]^{F}="f" \ar@/_1.5pc/[r]_{G}="g"
+  \ar@{=>}^{\eta} "f";"g" & B}$.
+
+\begin{align*}
+x &= \begin{array}{c}\xymatrix@!C=2pc{A \ar[d]|\hole \ar[dr]|!{[r];[d]}\hole
+  & B \ar[dl]\\ C & **[r] D\times D'}\end{array} &
+y &= \begin{array}{c}\xymatrix@ur{A \ar[r]^a \ar[d]_b & B\ar[d]^c\\
+  C\ar[r]_d & D}\end{array}
+\end{align*}
+
+\section{Pictures}
+\begin{xy}
+0;<1cm,0cm>:
+(0,0)*+{A}="a"; (2,1)*+{B}="b" **\dir{-} ?>*\dir{>} ?(.5)*!/_2mm/{m},
+(3,0)*+[F-:<3pt>]\txt{two\\lines}="c",
+(5,.5)*+\cir<8pt>{}="d",
+"b";"c" **\crv{(3.5,2)} ?>*\dir{>} ?(.3)*!LD{n},
+{\ar@{->} "c";"d"^s},
+"d";(6.5,0) **\dir{--}, (6.5,0);(6.5,1) **\dir{.}; (7.5,1) **\dir{=};
+(8.5,0) **\dir{~}, (8,1)*\txt<1.5cm>{\small a note with four lines},
+(9.5,.5)*++{E}*\frm{o}, "a"+<3cm,-.5cm>*{*}, (0,1);(2,0)**{}?!{"a";"b"}*{\circ}
+\end{xy}
+
+\entrymodifiers={++[o][F-]}
+\xymatrix@C=3pc{
+q_0 \ar[r]^0 \ar@(u,l)[]_1 & *+++[o][F=]{q_1} \ar@/^1pc/[l]^{0,1}
+  \save[]+<2cm,0cm>*\txt{final\\state} \ar@{.}[l] \restore}
+\end{document}

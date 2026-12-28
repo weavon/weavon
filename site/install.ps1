@@ -190,11 +190,11 @@ function Install-Weavon {
                 $response.Close()
             }
         } catch {
-            throw "weavon: could not find the latest release. Use -Version TAG, for example -Version v0.3.2."
+            throw "weavon: could not find the latest release. Use -Version TAG, for example -Version v0.3.3."
         }
     }
     if (($Version -match "[\r\n]") -or ($Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')) {
-        throw "weavon: invalid version '$Version'. Use a release tag such as v0.3.2."
+        throw "weavon: invalid version '$Version'. Use a release tag such as v0.3.3."
     }
     $Tag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
 

@@ -1,0 +1,36 @@
+\input fonts.inc
+\def\A{\lpcode\rm`T=100 \rpcode\rm`.=700 \rpcode\rm`-=500 \lpcode\rm`t=50 \rpcode\rm`e=33 \lpcode\rm`(=77 \rpcode\rm`,=-300 \lpcode\rm`a=-55 \rpcode\rm`s=1200 \lpcode\rm12=300 \lpcode\rm`d=2000 }
+\say{\the\lpcode\rm`X,\the\rpcode\rm`X,\the\efcode\rm`X,\the\knbscode\rm`X,\the\stbscode\rm`X,\the\shbscode\rm`X,\the\knbccode\rm`X,\the\knaccode\rm`X}
+{\lpcode\rm`B=2000 \rpcode\rm`B=-2000 \efcode\rm`B=1001 \knbscode\rm`B=5 }\say{\the\lpcode\rm`B,\the\rpcode\rm`B,\the\efcode\rm`B,\the\knbscode\rm`B}
+\efcode\rm`B=-3 \count1=\lpcode\rm`B \say{\the\efcode\rm`B,\number\count1,\ifnum\rpcode\rm`B<0 yes\else no\fi}
+\A\pretolerance=-1 \tolerance=10000 \rm
+\def\T{Table and (the some) thing. Table-tennis is, and the time to test (these) things is there. A well-known, difficult--office, stands. $a+(b)=c.$ (the end). }
+\def\W#1#2{\hsize=#1 \shipout\vbox{#2\par}}
+\W{60pt}{\T}\pdfprotrudechars=1 \W{60pt}{\T}\pdfprotrudechars=2 \W{60pt}{\T}\W{75pt}{\noindent\T\T}\W{100pt}{\T\T}
+\W{75pt}{\leftskip=3pt \T}\W{75pt}{\rightskip=0pt plus 20pt \T}\W{75pt}{\leftskip=0pt plus 1fil \rightskip=\leftskip \parfillskip=0pt \T}
+\W{75pt}{\parshape 2 5pt 70pt 0pt 60pt \T}\W{75pt}{\lastlinefit=500 \T\T}
+\showboxdepth=3
+\def\B#1{\setbox0\vbox{\hsize=90pt \parindent=0pt #1\par}\setbox1\vbox{\unvbox0 \global\setbox2\lastbox}\showbox2 \say{\leftmarginkern2,\rightmarginkern2}}
+\skip1=0pt \parfillskip=0pt
+\B{T.}\B{\hbox{T.}}\B{\hbox{\hbox{}T.\kern0pt}}\B{\hbox{}\kern0pt\penalty3 \special{x}T.\mark{x}\write1{x}\vadjust{x}}
+\B{\hskip0pt T.\hskip0pt}\B{\hskip\skip1 T.\hskip\skip1}\B{\hskip-\skip1 T.\hskip\parskip}\B{\hskip\glueexpr\skip1\relax T.\leaders\hrule\hskip\skip1}
+\B{\vrule width0pt T.\vbox{}}\B{$(T.$}\B{\mathsurround=1pt $(T.$}\B{\discretionary{}{}{}T.\discretionary{}{}{}}\B{\discretionary{a}{}{}T.\-}
+\B{{\nullfont\ }T.{\nullfont\ }}\B{ffi T.\/}\B{\hskip0pt plus1fil T.\hskip\parfillskip}\B{\kern1pt T.\kern-1pt}
+\hbox{\say{\leftmarginkern2,\rightmarginkern2}}\setbox3\hbox{\unhcopy2}\showbox3 \setbox3\hbox{\unhbox2}\showbox3
+\def\E#1{\setbox2\vbox{\hsize50pt \parindent0pt T.#1T\par}\showbox2 }
+\E{\penalty-10000 }\E{\kern1pt\penalty-10000 }\E{\penalty-10000 \penalty3 \hskip1pt}\E{\hbox{}\discretionary{}{}{}\penalty-10000 }
+\E{\hskip200pt minus200pt}\E{\kern200pt \hskip0pt minus200pt}\E{$\mathsurround200pt a.$\hskip0pt minus200pt}\E{$a.$\hskip200pt minus200pt}
+\E{\leaders\hrule\hskip200pt minus200pt}\E{\discretionary{a.}{b}{cccccccccccccc}}\E{\discretionary{}{b}{cccccccccccccc}}\E{\discretionary{}{}{cccccccccccccc}}
+\E{\discretionary{a.\kern0pt}{}{cccccccccccccc}}\E{\discretionary{\hbox{a.}}{}{cccccccccccccc}}\E{\discretionary{}{\hbox{}\kern0pt T}{cccccccccccccc}}
+\def\F#1#2#3{{\rpcode\rm`c=#3 \lpcode\rm`c=#3 \setbox2\vbox{\hsize#1 \parindent0pt qa aa \discretionary#2{} aa aa\par}\showbox2 }}
+\F{28pt}{{}{caa}}{900}\F{48pt}{{aa\hbox{c}}{}}{-900}\F{36pt}{{aac\kern0pt}{}}{900}\rpcode\rm`c=0 \lpcode\rm`c=0
+\hyphenchar\it=65 \skewchar\it=66 \fontdimen2\it=9pt \lpcode\it`A=50 \efcode\it`A=52
+\pdfcopyfont\copied\it \say{\fontname\copied,\the\lpcode\copied`A,\the\efcode\copied`A,\the\hyphenchar\copied,\the\skewchar\copied,\the\fontdimen2\copied}
+\letterspacefont\spaced\it 13 \say{\fontname\spaced,\the\lpcode\spaced`A,\the\hyphenchar\spaced,\the\skewchar\spaced,\the\fontdimen2\spaced}
+\letterspacefont\narrow\rm -5000 \letterspacefont\wide\rm 5000 \say{\fontname\narrow,\fontname\wide}
+\def\L#1{\setbox1\hbox{#1 office AVAST fluffy}\showbox1 }
+\L\rm\shipout\copy1 \L\copied \L\spaced\L\narrow\L\wide \L{\pdfnoligatures\copied\copied}\L\it\shipout\copy1 
+\pdfcopyfont\second\copied \L\second {\pdfcopyfont\inner\rm\letterspacefont\inner\rm 5 }\say{\ifx\inner\relax no\else\ifx\inner\undefined no\else yes\fi\fi}
+{\global\pdfcopyfont\outer\rm \say{\ifx\outer\rm same\else different\fi}}\say{\fontname\outer}
+\pdffontexpand\rm 20 20 5 autoexpand \pdfadjustspacing=2 \W{75pt}{\noindent\hbox{}}
+\end

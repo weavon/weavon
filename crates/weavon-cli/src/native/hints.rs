@@ -1,9 +1,11 @@
 //! "Did you mean?" hints for unknown names in native mode (ADR 34 item 4).
 //!
 //! Compat mode never calls these functions, so its messages stay equal to
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
+use crate::lists::CollectVec as _;
 use std::path::Path;
+use weavon::ast::SortCold as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -19,7 +21,7 @@ pub fn subcommand_hint(typed: &str) -> Option<&'static str> {
     let mut names: Vec<&'static str> = crate::subcommands::Subcommand::ALL
         .iter()
         .map(|cmd| cmd.name())
-        .collect();
+        .collect_vec();
     names.push("help");
     names.push("version");
     names.push("convert");
@@ -30,7 +32,8 @@ pub fn subcommand_hint(typed: &str) -> Option<&'static str> {
 }
 
 /// Looks in the parent directory of `path` for an existing entry whose name
-/// is close to the missing file name.
+/// is close to the missing file name. The hint keeps the folder as the user
+/// typed it.
 pub fn nearby_file_hint(path: &str) -> Option<String> {
     let p = Path::new(path);
     let target = p.file_name()?.to_str()?;
@@ -38,17 +41,15 @@ pub fn nearby_file_hint(path: &str) -> Option<String> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let entries: Vec<String> = std::fs::read_dir(parent)
+    let mut entries: Vec<String> = std::fs::read_dir(parent)
         .ok()?
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
+        .collect_vec();
+    entries.sort_cold();
     let near = did_you_mean(target, entries.iter().map(String::as_str))?;
-    let suggested = match p.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        Some(dir) => dir.join(near).to_string_lossy().into_owned(),
-        None => near.to_owned(),
-    };
-    Some(suggested)
+    let (folder, _) = path.rsplit_once(target)?;
+    Some(weavon_data::concat2(folder, near))
 }
 
 /// Formats an I/O error for native mode (and native subcommands) cleanly
@@ -58,23 +59,21 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
     use std::io::ErrorKind;
     let msg = match error.kind() {
         ErrorKind::NotFound => {
-            let hint = nearby_file_hint(path).map_or_else(String::new, |near| {
-                weavon_data::concat3("\nhint: did you mean '", &near, "'?")
-            });
-            weavon::ast::join_text!("error: cannot read ", path, ": no such file", hint)
+            let hint = nearby_file_hint(path)
+                .map_or_else(String::new, |near| say!("\nhint: did you mean '{}'?", near));
+            say!("error: cannot read {}: no such file{}", path, hint)
         }
         ErrorKind::PermissionDenied => {
-            weavon::ast::join_text!("error: cannot read ", path, ": permission denied")
+            say!("error: cannot read {}: permission denied", path)
         }
         ErrorKind::IsADirectory => {
-            weavon::ast::join_text!("error: cannot read ", path, ": is a directory")
+            say!("error: cannot read {}: is a directory", path)
         }
-        _ if Path::new(path).is_symlink() => weavon::ast::join_text!(
-            "error: cannot read ",
-            path,
-            ": it is a symbolic link. Give the path of the file."
+        _ if Path::new(path).is_symlink() => say!(
+            "error: cannot read {}: it is a symbolic link. Give the path of the file.",
+            path
         ),
-        _ => weavon::ast::join_text!("error: cannot read ", path, ": ", error),
+        _ => say!("error: cannot read {}: {}", display: path, error),
     };
     Error::file(
         path,
@@ -85,20 +84,20 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
 }
 
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
-pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> Error {
+pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> crate::BoxError {
     use std::io::ErrorKind;
     let path = path.to_string_lossy();
     let cause = match error.kind() {
         ErrorKind::AlreadyExists => {
-            weavon::ast::join_text!(path, " exists. Use -o with a new file name.")
+            say!("{} exists. Use -o with a new file name.", path)
         }
         ErrorKind::NotFound => {
-            weavon::ast::join_text!("error: cannot write ", path, ": no such folder")
+            say!("error: cannot write {}: no such folder", path)
         }
         ErrorKind::PermissionDenied => {
-            weavon::ast::join_text!("error: cannot write ", path, ": permission denied")
+            say!("error: cannot write {}: permission denied", path)
         }
-        _ => weavon::ast::join_text!("error: cannot write ", path, ": ", error),
+        _ => say!("error: cannot write {}: {}", display: path, error),
     };
     Error::file(
         &path,
@@ -106,6 +105,7 @@ pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> Error {
         error,
         cause.into_text(),
     )
+    .into()
 }
 
 /// Formats an I/O error according to the active compatibility mode: native mode
@@ -120,7 +120,7 @@ pub fn io_error_for_mode(
     if mode.is_native() {
         native_io_error(path, error)
     } else {
-        weavon::error::io_error(path, operation, error)
+        crate::io_error(path, operation, error).into()
     }
 }
 
@@ -139,7 +139,7 @@ pub fn option_hint(typed: &str) -> Option<String> {
         .flat_map(crate::opts::OptDef::long_names)
         .chain(native_options().iter().map(|def| def.long))
         .chain(["compat"]);
-    did_you_mean(name, known).map(|near| weavon_data::concat3("Did you mean '--", near, "'?"))
+    did_you_mean(name, known).map(|near| say!("Did you mean '--{}'?", near))
 }
 
 /// The hint for a missing PDF program, for example `pdflatex`.
@@ -164,7 +164,7 @@ pub fn error_suggestion(error: &Error, args: &[String]) -> Option<String> {
             let names: Vec<&str> = supported_extensions_for_mode(format, mode)
                 .iter()
                 .map(weavon::Extension::name)
-                .collect();
+                .collect_vec();
             let typed = typed_extension(args, extension);
             typed
                 .as_deref()
@@ -193,29 +193,29 @@ pub fn error_hint(error: &Error, args: &[String]) -> Option<String> {
             command
                 .is_none_or(|usage| usage.is_empty() || usage.contains("--password-env"))
                 .then(|| {
-                    "Use --password-env NAME to read the password from the environment variable NAME."
+                    cold!("Use --password-env NAME to read the password from the environment variable NAME.")
                         .to_owned()
                 })
         }
         Error::UnknownReader(_) => Some(match error_suggestion(error, args) {
-            Some(near) => weavon::ast::join_text!(
-                "Did you mean '",
-                near,
-                "'? Run 'weavon --list-input-formats' to see supported formats."
+            Some(near) => say!(
+                "Did you mean '{}'? Run 'weavon --list-input-formats' to see supported formats.",
+                near
             ),
-            None => "Run 'weavon --list-input-formats' to see supported formats.".to_owned(),
+            None => cold!("Run 'weavon --list-input-formats' to see supported formats.").to_owned(),
         }),
         Error::UnknownWriter(_) => Some(match error_suggestion(error, args) {
-            Some(near) => weavon::ast::join_text!(
-                "Did you mean '",
-                near,
-                "'? Run 'weavon --list-output-formats' to see supported formats."
+            Some(near) => say!(
+                "Did you mean '{}'? Run 'weavon --list-output-formats' to see supported formats.",
+                near
             ),
-            None => "Run 'weavon --list-output-formats' to see supported formats.".to_owned(),
+            None => {
+                cold!("Run 'weavon --list-output-formats' to see supported formats.").to_owned()
+            }
         }),
         _ => {
             let near = error_suggestion(error, args)?;
-            Some(weavon_data::concat3("Did you mean '", &near, "'?"))
+            Some(say!("Did you mean '{}'?", near))
         }
     }
 }
@@ -237,6 +237,18 @@ fn typed_extension(args: &[String], extension: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deterministic_hint_breaks_filename_ties_by_name() {
+        let dir = std::env::temp_dir().join(format!("weavon-hint-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for name in ["abcf.md", "abce.md", "abcA.md"] {
+            std::fs::write(dir.join(name), []).unwrap();
+        }
+        let hint = super::nearby_file_hint(dir.join("abcd.md").to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(std::path::Path::new(&hint), dir.join("abcA.md"));
+    }
 
     #[test]
     fn options_formats_and_extensions_get_hints() {

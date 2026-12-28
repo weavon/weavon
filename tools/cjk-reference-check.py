@@ -10,7 +10,7 @@ Covers six layout properties from the CJK verification suite:
   Item 10  Avoidance of a 1-character CJK widow on the final line of a paragraph
 
 Why this is a documented local command rather than a GitHub Actions CI job:
-  1. Generating the LaTeX reference requires the Pandoc 3.14 oracle binary,
+  1. Generating the LaTeX reference requires the Pandoc 3.15 oracle binary,
      which is GPL-2.0+ and is excluded from the public CI runners.
   2. Tectonic downloads TeX Live bundle files over the network on demand,
      which would couple CI pass/fail status to external TeX bundle mirrors.
@@ -270,7 +270,7 @@ def render_pair(
     if res.returncode != 0:
         raise RuntimeError(f"weavon failed on {name}: {res.stderr}")
 
-    # 2. Pandoc 3.14 -> LaTeX -> Tectonic XeTeX + xeCJK
+    # 2. Pandoc 3.15 -> LaTeX -> Tectonic XeTeX + xeCJK
     p_cmd = [
         str(pandoc),
         str(md_path),
@@ -537,7 +537,7 @@ def check_item10_widow_avoidance(workdir: Path, weavon: Path, pandoc: Path, tect
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--weavon", help="Path to weavon binary")
-    ap.add_argument("--pandoc", help="Path to Pandoc 3.14 oracle binary")
+    ap.add_argument("--pandoc", help="Path to Pandoc 3.15 oracle binary")
     ap.add_argument("--tectonic", help="Path to Tectonic 0.17.0 binary")
     ap.add_argument(
         "--download-tectonic",

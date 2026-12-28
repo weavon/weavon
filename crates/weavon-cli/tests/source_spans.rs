@@ -147,6 +147,63 @@ fn lint_findings_keep_the_exact_range_of_their_node_after_an_include() {
 }
 
 #[test]
+fn lint_reports_included_files_and_original_lines() {
+    let work = Work::new("lint-include-lines");
+    work.write("part.md", "Intro.\n\n### Three\n\n[x](#absent)\n");
+    work.write("nested.md", "Before.\n\n!include part.md lines=3-5\n");
+    for directive in [
+        "!include part.md",
+        "!include part.md lines=3-5",
+        "!include part.md lines=3..5",
+        "!include nested.md",
+        "> !include part.md lines=3..5",
+        "- !include part.md lines=3-5",
+        "!include part.md start=Intro.",
+    ] {
+        work.write("doc.md", &format!("# One\n\n{directive}\n\n[y](#after)\n"));
+        let out = run(
+            &work,
+            &[
+                "lint",
+                "-f",
+                "markdown+x_include",
+                "--diagnostics",
+                "json",
+                "doc.md",
+            ],
+            "",
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{directive}: {}",
+            text(&out.stderr)
+        );
+        let found: Vec<Value> = serde_json::from_slice(&out.stdout).expect("JSON findings");
+        let locations: Vec<_> = found
+            .iter()
+            .map(|item| {
+                let at = &item["location"];
+                (
+                    item["code"].as_str(),
+                    at["file"].as_str(),
+                    at["start_line"].as_u64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            locations,
+            [
+                (Some("W005"), Some("doc.md"), Some(5)),
+                (Some("W001"), Some("part.md"), Some(3)),
+                (Some("W005"), Some("part.md"), Some(5)),
+            ],
+            "{directive}"
+        );
+    }
+}
+
+#[test]
 fn lint_findings_have_exact_ranges_in_crlf_markdown() {
     let work = Work::new("lint-crlf");
     let source = "# One\r\n\r\n### Three\r\n";
@@ -185,7 +242,7 @@ fn source_spans_do_not_change_the_json_output() {
     );
     assert!(plain.status.success());
     assert_eq!(text(&plain.stdout), text(&compat.stdout));
-    assert!(text(&plain.stdout).starts_with(r#"{"pandoc-api-version":[1,23,1,2],"#));
+    assert!(text(&plain.stdout).starts_with(r#"{"pandoc-api-version":[1,24],"#));
 }
 
 #[cfg(unix)]
@@ -199,9 +256,9 @@ mod filters {
     }
 
     #[test]
-    fn json_filters_of_api_versions_1_23_and_1_23_1_work_in_both_modes() {
+    fn json_filters_of_api_versions_1_23_and_1_24_work_in_both_modes() {
         let work = Work::new("filter-current");
-        for version in ["1,23", "1,23,1", "1,23,1,2"] {
+        for version in ["1,23", "1,23,1", "1,23,1,2", "1,24", "1,24,1"] {
             let filter = work.filter("f.sh", &body(version));
             for mode in [None, Some("--compat=pandoc-3.14")] {
                 let mut args: Vec<&str> = mode.into_iter().collect();
@@ -221,12 +278,12 @@ mod filters {
         let out = run(&work, &["--filter", &filter, "-t", "json"], "x\n");
         assert!(out.status.success(), "{}", text(&out.stderr));
         let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-        assert_eq!(doc["pandoc-api-version"], serde_json::json!([1, 23, 1, 2]));
+        assert_eq!(doc["pandoc-api-version"], serde_json::json!([1, 24]));
         let blocks = doc["blocks"].as_array().expect("blocks");
         assert_eq!(blocks.len(), 1, "the Null block goes away");
         assert_eq!(blocks[0]["t"], "Figure");
         assert_eq!(blocks[0]["c"][0][0], "fig1");
-        // Compat mode keeps the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // Compat mode keeps the error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         let out = run(
             &work,
             &["--compat=pandoc-3.14", "--filter", &filter, "-t", "json"],
@@ -234,14 +291,14 @@ mod filters {
         );
         assert_eq!(out.status.code(), Some(83));
         assert!(text(&out.stderr).contains(
-            "Error in $: Incompatible API versions: encoded with [1,22,2,1] but attempted to decode with [1,23,1,2]."
+            "Error in $: Incompatible API versions: encoded with [1,22,2,1] but attempted to decode with [1,24]."
         ));
     }
 
     #[test]
     fn json_filters_of_unsupported_api_versions_get_clear_errors() {
         let work = Work::new("filter-unsupported");
-        for (version, shown) in [("1,20", "1.20"), ("2,0", "2.0"), ("1,24", "1.24")] {
+        for (version, shown) in [("1,20", "1.20"), ("2,0", "2.0"), ("1,25", "1.25")] {
             let filter = work.filter("new.sh", &body(version));
             let out = run(&work, &["--filter", &filter, "-t", "plain"], "x\n");
             assert_eq!(out.status.code(), Some(83), "{version}");
@@ -256,7 +313,7 @@ mod filters {
                 )),
                 "{stderr}"
             );
-            assert!(stderr.contains("pandoc-api-version 1.23.1.2"), "{stderr}");
+            assert!(stderr.contains("pandoc-api-version 1.24"), "{stderr}");
             let out = run(
                 &work,
                 &["--compat=pandoc-3.14", "--filter", &filter, "-t", "plain"],
@@ -264,7 +321,7 @@ mod filters {
             );
             assert!(
                 text(&out.stderr).contains(&format!(
-                    "Incompatible API versions: encoded with [{version}] but attempted to decode with [1,23,1,2]."
+                    "Incompatible API versions: encoded with [{version}] but attempted to decode with [1,24]."
                 )),
                 "{version}"
             );
@@ -299,18 +356,13 @@ mod filters {
         let filter = work.filter("env.sh", "");
         std::fs::write(&filter, script).expect("the filter is written");
         let out = run(&work, &["--filter", &filter, "-t", "plain"], "x\n");
-        assert_eq!(
-            text(&out.stdout),
-            "3.14/1.23.1.2\n",
-            "{}",
-            text(&out.stderr)
-        );
+        assert_eq!(text(&out.stdout), "3.15/1.24\n", "{}", text(&out.stderr));
         let out = run(
             &work,
             &["--compat=pandoc-3.14", "--filter", &filter, "-t", "plain"],
             "x\n",
         );
-        assert_eq!(text(&out.stdout), "3.14/\n");
+        assert_eq!(text(&out.stdout), "3.15/\n");
     }
 
     #[test]
@@ -353,7 +405,7 @@ printf '{"pandoc-api-version":[1,22,2,1],"meta":{},"blocks":[{"t":"Null"},{"t":"
                 text(&out.stderr)
             );
             let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-            assert_eq!(doc["pandoc-api-version"], serde_json::json!([1, 23, 1, 2]));
+            assert_eq!(doc["pandoc-api-version"], serde_json::json!([1, 24]));
             let blocks = doc["blocks"].as_array().expect("blocks");
             assert_eq!(blocks.len(), 1, "Null block should be removed");
             assert_eq!(blocks[0]["t"], "Figure");
@@ -542,18 +594,18 @@ fn lua_filters_see_and_compare_the_versions() {
     work.write(
         "v.lua",
         r#"
-assert(tostring(PANDOC_VERSION) == "3.14")
-assert(tostring(PANDOC_API_VERSION) == "1.23.1.2")
+assert(tostring(PANDOC_VERSION) == "3.15")
+assert(tostring(PANDOC_API_VERSION) == "1.24")
 assert(PANDOC_API_VERSION >= "1.23")
 assert(PANDOC_API_VERSION >= {1, 23, 1})
 assert(PANDOC_API_VERSION > "1.22")
-assert(PANDOC_API_VERSION < "1.24")
+assert(PANDOC_API_VERSION < "1.25")
 assert(PANDOC_VERSION >= "3.0" and PANDOC_VERSION < "4")
-assert(PANDOC_VERSION[1] == 3 and #PANDOC_API_VERSION == 4)
+assert(PANDOC_VERSION[1] == 3 and #PANDOC_API_VERSION == 2)
 assert(pandoc.types.Version("1.22") < PANDOC_API_VERSION)
 PANDOC_VERSION:must_be_at_least("3.1")
 PANDOC_API_VERSION:must_be_at_least({1, 23})
-assert(not pcall(PANDOC_API_VERSION.must_be_at_least, PANDOC_API_VERSION, "1.24"))
+assert(not pcall(PANDOC_API_VERSION.must_be_at_least, PANDOC_API_VERSION, "1.25"))
 function Para() return pandoc.Para("ok") end
 "#,
     );
@@ -578,11 +630,11 @@ fn a_failed_lua_version_check_names_the_filter_and_the_versions() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("expected version 3.99 or newer, got 3.14"),
+        stderr.contains("expected version 3.99 or newer, got 3.15"),
         "{stderr}"
     );
     assert!(
-        stderr.contains("PANDOC_VERSION is 3.14 and PANDOC_API_VERSION is 1.23.1.2"),
+        stderr.contains("PANDOC_VERSION is 3.15 and PANDOC_API_VERSION is 1.24"),
         "{stderr}"
     );
     // Compat mode keeps the text of Pandoc.
@@ -592,7 +644,7 @@ fn a_failed_lua_version_check_names_the_filter_and_the_versions() {
         "x\n",
     );
     let stderr = text(&out.stderr);
-    assert!(stderr.contains("expected version 3.99 or newer, got 3.14"));
+    assert!(stderr.contains("expected version 3.99 or newer, got 3.15"));
     assert!(!stderr.contains("PANDOC_API_VERSION is"), "{stderr}");
     // A custom message stays as the filter wrote it.
     work.write(
@@ -601,5 +653,5 @@ fn a_failed_lua_version_check_names_the_filter_and_the_versions() {
     );
     let out = run(&work, &["-L", "custom.lua", "-t", "plain"], "x\n");
     let stderr = text(&out.stderr);
-    assert!(stderr.contains("need API 1.30, have 1.23.1.2"), "{stderr}");
+    assert!(stderr.contains("need API 1.30, have 1.24"), "{stderr}");
 }

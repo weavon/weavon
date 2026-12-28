@@ -1,137 +1,293 @@
-//! The internal subset of a document type declaration.
+//! Document type declaration and internal subset parsing (XML 1.0).
 
-use super::{is_name_char, skip_space};
+use std::collections::HashMap;
+
+use super::{
+    Cursor, EntityDef, MAX_ENTITIES, RawError, is_pubid_char, limit_error, parse_char_ref,
+};
+use weavon_core::shared::show_string;
+use weavon_core::shared::xml_scan::is_name_char;
+
+const NO_DECLARATION: &str = "expected a markup declaration in the internal subset";
 
 #[cfg(test)]
 thread_local! {
-    /// The bytes that the reader of the internal subset looks at.
     pub(super) static SUBSET_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Counts bytes that the reader of the internal subset looks at.
 fn step(_bytes: usize) {
     #[cfg(test)]
     SUBSET_STEPS.with(|steps| steps.set(steps.get() + _bytes));
 }
 
-/// The place and the contexts of an error in a document type declaration.
-pub(super) type SubsetError = (usize, &'static [&'static str]);
+/// Parses a `<!DOCTYPE ...>` declaration after `<!DOCTYPE` has been consumed.
+pub(super) fn parse_doctype(
+    cur: &mut Cursor<'_>,
+    entities: &mut HashMap<String, EntityDef>,
+) -> Result<(), RawError> {
+    cur.need_ws()?;
+    let _name = cur.read_name()?;
+    let had_ws = cur.eat_ws();
+    if had_ws && (starts_with_keyword(cur, "SYSTEM") || starts_with_keyword(cur, "PUBLIC")) {
+        parse_external_id(cur, false)?;
+        cur.eat_ws();
+    }
+    if cur.peek() == Some('[') {
+        cur.bump();
+        parse_internal_subset(cur, entities)?;
+        cur.eat_ws();
+    }
+    cur.expect('>', "expected '>' at end of document type declaration")
+}
 
-/// Reads the internal subset of a document type declaration from byte `at`
-/// of `body` (the text between `<!DOCTYPE` and the final `>`). The
-/// grammar comes from oracle matrices (`tests/replay/parse-errors.txt`, cases `dtd-*`):
-///
-/// - `<!ENTITY NAME "VALUE">` defines an entity. After the name, another
-///   form is skipped as markup and defines nothing. A missing name is an
-///   error.
-/// - `<!--` skips through the next `-->`; with no `-->`, it is markup.
-/// - Other markup `<...>` skips to its `>`, over quoted strings. A `<` or a
-///   `]` before that `>` is an error.
-/// - Other text skips to the next `<` or `]`; a `>` in it is an error.
-///
-/// The upstream parser is recursive, so each error shows the position of
-/// the first markup item of the subset, or the place of the error when text
-/// comes before any markup. Text after the closing `]` shows its own position.
-pub(super) fn parse_subset(body: &str, start: usize) -> Result<Vec<(String, String)>, SubsetError> {
-    const DOCTYPE: &[&str] = &["DOCTYPE"];
-    let mut first_markup: Option<usize> = None;
-    let mut at = start;
-    let mut entities = Vec::new();
-    // A search for `-->` that failed once fails at each later position too.
-    let mut no_comment_end = false;
-    loop {
-        let rest = body.get(at..).unwrap_or("");
-        let fail = (first_markup.unwrap_or(at), DOCTYPE);
-        match rest.as_bytes().first() {
-            None => return Err(fail),
-            Some(b']') => {
-                let tail = rest.get(1..).unwrap_or("");
-                let after = at + 1 + (tail.len() - tail.trim_start().len());
-                return if after == body.len() {
-                    Ok(entities)
-                } else {
-                    Err((after, &["DOCTYPE", "'>'"]))
-                };
+fn starts_with_keyword(cur: &Cursor<'_>, kw: &str) -> bool {
+    let rest = cur.rest();
+    let Some(after) = rest.strip_prefix(kw) else {
+        return false;
+    };
+    after.chars().next().is_none_or(|c| !is_name_char(c))
+}
+
+/// Reads `SYSTEM` or `PUBLIC` and the literals. In a notation, the system
+/// identifier after a public identifier is optional.
+fn parse_external_id(cur: &mut Cursor<'_>, is_notation: bool) -> Result<(), RawError> {
+    if cur.eat("PUBLIC") {
+        cur.need_ws()?;
+        let pubid = read_quoted_literal(cur)?;
+        if !pubid.chars().all(is_pubid_char) {
+            return Err(cur.err(format!("invalid public identifier: {}", show_string(pubid))));
+        }
+        if is_notation {
+            if cur.eat_ws() && matches!(cur.peek(), Some('"' | '\'')) {
+                read_quoted_literal(cur)?;
             }
-            Some(b'<') => {
-                first_markup.get_or_insert(at);
-                let fail = (first_markup.unwrap_or(at), DOCTYPE);
-                let comment_end = match rest.strip_prefix("<!--") {
-                    Some(comment) if !no_comment_end => {
-                        let end = comment.find("-->");
-                        no_comment_end = end.is_none();
-                        step(end.unwrap_or(comment.len()));
-                        end.map(|end| 4 + end + 3)
-                    }
-                    _ => None,
-                };
-                let length = match (comment_end, rest.strip_prefix("<!ENTITY")) {
-                    (Some(length), _) => length,
-                    (None, Some(declaration)) => {
-                        let (entity, length) = entity_declaration(declaration).ok_or(fail)?;
-                        if entity.is_some() {
-                            entities.extend(entity);
-                            length
-                        } else {
-                            length + skip_markup(rest.get(length..).unwrap_or("")).ok_or(fail)?
-                        }
-                    }
-                    (None, None) => 1 + skip_markup(rest.get(1..).unwrap_or("")).ok_or(fail)?,
-                };
-                step(length);
-                at += length;
+            return Ok(());
+        }
+    } else if !cur.eat("SYSTEM") {
+        return Err(cur.err("expected 'SYSTEM' or 'PUBLIC'"));
+    }
+    cur.need_ws()?;
+    read_quoted_literal(cur)?;
+    Ok(())
+}
+
+fn read_quoted_literal<'a>(cur: &mut Cursor<'a>) -> Result<&'a str, RawError> {
+    let Some(quote @ ('"' | '\'')) = cur.peek() else {
+        return Err(cur.err("expected a quoted literal"));
+    };
+    cur.bump();
+    let Some(len) = cur.rest().find(quote) else {
+        cur.advance_to_eof();
+        return Err(cur.err("unexpected end of input"));
+    };
+    step(len + 2);
+    let value = cur.slice_advance(len);
+    cur.bump();
+    Ok(value)
+}
+
+fn parse_internal_subset(
+    cur: &mut Cursor<'_>,
+    entities: &mut HashMap<String, EntityDef>,
+) -> Result<(), RawError> {
+    loop {
+        let before = cur.offset();
+        cur.eat_ws();
+        step(cur.offset() - before);
+        match cur.peek() {
+            None => return Err(cur.err("expected ']' at end of internal subset")),
+            Some(']') => {
+                cur.bump();
+                step(1);
+                return Ok(());
+            }
+            Some('%') => {
+                let start = cur.offset();
+                cur.bump();
+                let _pe = cur.read_name()?;
+                cur.expect(';', "expected ';' after parameter entity reference")?;
+                step(cur.offset() - start);
+            }
+            Some('<') => {
+                let start = cur.offset();
+                let result = parse_declaration(cur, entities);
+                step(cur.offset() - start);
+                result?;
+            }
+            _ => return Err(cur.err(NO_DECLARATION)),
+        }
+    }
+}
+
+fn parse_declaration(
+    cur: &mut Cursor<'_>,
+    entities: &mut HashMap<String, EntityDef>,
+) -> Result<(), RawError> {
+    if cur.eat("<!--") {
+        cur.skip_comment()
+    } else if cur.eat("<?") {
+        cur.skip_pi(true)
+    } else if cur.eat("<!ENTITY") {
+        parse_entity_decl(cur, entities)
+    } else if cur.eat("<!ELEMENT") {
+        parse_element_decl(cur)
+    } else if cur.eat("<!ATTLIST") {
+        parse_attlist_decl(cur)
+    } else if cur.eat("<!NOTATION") {
+        parse_notation_decl(cur)
+    } else {
+        Err(cur.err(NO_DECLARATION))
+    }
+}
+
+fn parse_entity_decl(
+    cur: &mut Cursor<'_>,
+    entities: &mut HashMap<String, EntityDef>,
+) -> Result<(), RawError> {
+    cur.need_ws()?;
+    let is_pe = if cur.peek() == Some('%') {
+        cur.bump();
+        cur.need_ws()?;
+        true
+    } else {
+        false
+    };
+    let name = cur.read_name()?;
+    cur.need_ws()?;
+    let def = match cur.peek() {
+        Some(quote @ ('"' | '\'')) => {
+            cur.bump();
+            EntityDef::Internal(read_entity_value(cur, quote)?)
+        }
+        _ if cur.starts_with("SYSTEM") || cur.starts_with("PUBLIC") => {
+            parse_external_id(cur, false)?;
+            if !is_pe && cur.eat_ws() && starts_with_keyword(cur, "NDATA") {
+                cur.advance_ascii(5);
+                cur.need_ws()?;
+                let _notation = cur.read_name()?;
+            }
+            EntityDef::External
+        }
+        _ => return Err(cur.err("expected 'SYSTEM' or 'PUBLIC'")),
+    };
+    cur.eat_ws();
+    cur.expect('>', "expected '>' at end of declaration")?;
+    if !is_pe && !entities.contains_key(name) {
+        if entities.len() >= MAX_ENTITIES {
+            return Err(limit_error(weavon_data::wrap_u64(
+                "the style declares more than ",
+                MAX_ENTITIES as u64,
+                " entities (a Weavon limit)",
+            )));
+        }
+        entities.insert(name.to_owned(), def);
+    }
+    Ok(())
+}
+
+fn read_entity_value(cur: &mut Cursor<'_>, quote: char) -> Result<String, RawError> {
+    let mut out = String::new();
+    loop {
+        match cur.peek() {
+            None => return Err(cur.err("unexpected end of input")),
+            Some(c) if c == quote => {
+                cur.bump();
+                return Ok(out);
+            }
+            Some('&') => {
+                cur.bump();
+                if cur.peek() == Some('#') {
+                    cur.bump();
+                    out.push(parse_char_ref(cur)?);
+                } else {
+                    let name = cur.entity_name()?;
+                    out.push('&');
+                    out.push_str(name);
+                    out.push(';');
+                }
             }
             Some(_) => {
-                let length = rest.find(['<', ']', '>']).unwrap_or(rest.len());
-                if rest.get(length..).is_some_and(|s| s.starts_with('>')) {
-                    return Err((first_markup.unwrap_or(at + length), DOCTYPE));
+                let len = cur.rest().find([quote, '&']).unwrap_or(cur.rest().len());
+                out.push_str(cur.slice_advance(len));
+            }
+        }
+    }
+}
+
+fn parse_element_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
+    cur.need_ws()?;
+    let _name = cur.read_name()?;
+    cur.need_ws()?;
+    if starts_with_keyword(cur, "EMPTY") {
+        cur.advance_ascii(5);
+    } else if starts_with_keyword(cur, "ANY") {
+        cur.advance_ascii(3);
+    } else if cur.peek() == Some('(') {
+        skip_balanced_parens(cur)?;
+        if matches!(cur.peek(), Some('*' | '+' | '?')) {
+            cur.bump();
+        }
+    } else {
+        return Err(cur.err("expected '(', 'EMPTY' or 'ANY' in element declaration"));
+    }
+    cur.eat_ws();
+    cur.expect('>', "expected '>' at end of declaration")
+}
+
+fn skip_balanced_parens(cur: &mut Cursor<'_>) -> Result<(), RawError> {
+    let mut depth: usize = 0;
+    loop {
+        match cur.peek() {
+            None => return Err(cur.err("unexpected end of input")),
+            Some('(') => {
+                depth += 1;
+                cur.bump();
+            }
+            Some(')') => {
+                cur.bump();
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(());
                 }
-                step(length);
-                at += length;
+            }
+            Some('<' | '>') => return Err(cur.err("expected ')' in element declaration")),
+            Some(_) => {
+                cur.bump();
             }
         }
     }
 }
 
-/// The length of markup up to and including its `>`, over quoted strings.
-/// `None` for a `<` or a `]` before the `>`, an unclosed quote, or no `>`.
-fn skip_markup(text: &str) -> Option<usize> {
-    let mut at = 0;
-    while let Some(found) = text.get(at..)?.find(['"', '\'', '>', '<', ']']) {
-        let index = at + found;
-        match text.as_bytes().get(index) {
-            Some(b'>') => return Some(index + 1),
-            Some(&quote @ (b'"' | b'\'')) => {
-                let close = text.get(index + 1..)?.find(char::from(quote))?;
-                at = index + 1 + close + 1;
+fn parse_attlist_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
+    cur.need_ws()?;
+    let _name = cur.read_name()?;
+    loop {
+        cur.eat_ws();
+        match cur.peek() {
+            None => return Err(cur.err("expected '>' at end of declaration")),
+            Some('>') => {
+                cur.bump();
+                return Ok(());
             }
-            _ => return None,
+            Some('"' | '\'') => {
+                let _ = read_quoted_literal(cur)?;
+            }
+            Some('(') => {
+                skip_balanced_parens(cur)?;
+            }
+            Some('<') => return Err(cur.err("expected '>' at end of declaration")),
+            Some(_) => {
+                cur.bump();
+            }
         }
     }
-    None
 }
 
-/// The rest of `<!ENTITY`: the entity, if the declaration has the form
-/// `NAME "VALUE" >`, and the length that was read including `<!ENTITY`.
-/// `None` means that the name is missing.
-fn entity_declaration(text: &str) -> Option<(Option<(String, String)>, usize)> {
-    let read = |rest: &str| "<!ENTITY".len() + text.len() - rest.len();
-    let rest = skip_space(text);
-    let name_length = rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len());
-    if name_length == 0 {
-        return None;
-    }
-    let (name, rest) = rest.split_at_checked(name_length)?;
-    let rest = skip_space(rest);
-    let Some(quote) = rest.chars().next().filter(|q| matches!(q, '"' | '\'')) else {
-        return Some((None, read(rest)));
-    };
-    let Some((value, tail)) = rest.get(1..).and_then(|s| s.split_once(quote)) else {
-        return Some((None, read(rest)));
-    };
-    let after = skip_space(tail);
-    match after.strip_prefix('>') {
-        Some(end) => Some((Some((name.to_owned(), value.to_owned())), read(end))),
-        None => Some((None, read(after))),
-    }
+fn parse_notation_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
+    cur.need_ws()?;
+    let _name = cur.read_name()?;
+    cur.need_ws()?;
+    parse_external_id(cur, true)?;
+    cur.eat_ws();
+    cur.expect('>', "expected '>' at end of declaration")
 }

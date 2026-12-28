@@ -1,9 +1,9 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
-use std::path::Path;
 use std::time::Duration;
 
 use weavon::Context;
+use weavon_core::OpenFolder;
 
 use super::edit::write_error;
 use super::tools::ToolError;
@@ -85,7 +85,11 @@ pub(super) struct FolderLock {
 }
 
 impl FolderLock {
-    pub(super) fn take(folder: &Path, shown: &str, cx: &mut Context) -> Result<Self, ToolError> {
+    pub(super) fn take(
+        folder: &OpenFolder,
+        shown: &str,
+        cx: &mut Context,
+    ) -> Result<Self, ToolError> {
         let mut pause = FIRST_PAUSE;
         loop {
             let taken = retry(cx, |_, busy| {
@@ -103,10 +107,8 @@ impl FolderLock {
     }
 
     #[cfg(unix)]
-    fn try_take(folder: &Path) -> io::Result<Option<Self>> {
-        use std::os::unix::fs::OpenOptionsExt as _;
-
-        use rustix::fs::{FlockOperation, OFlags, flock};
+    fn try_take(folder: &OpenFolder) -> io::Result<Option<Self>> {
+        use rustix::fs::{FlockOperation, Mode, OFlags, flock, openat};
         use rustix::io::Errno;
 
         let lock = |file: File| match flock(&file, FlockOperation::NonBlockingLockExclusive) {
@@ -114,7 +116,7 @@ impl FolderLock {
             Err(Errno::WOULDBLOCK | Errno::INTR) => Ok(None),
             Err(errno) => Err(io::Error::from(errno)),
         };
-        match open_folder(folder).and_then(lock) {
+        match folder.open_to_list().and_then(lock) {
             Err(error)
                 if Errno::from_io_error(&error).is_some_and(|errno| {
                     [
@@ -128,49 +130,32 @@ impl FolderLock {
                 }) => {}
             taken => return taken,
         }
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o666)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed())
-            .open(folder.join(LOCK_FILE))
-            .and_then(lock)
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = openat(folder, LOCK_FILE, flags, Mode::from_raw_mode(0o666))?;
+        lock(file.into())
     }
 
     #[cfg(windows)]
-    fn try_take(folder: &Path) -> io::Result<Option<Self>> {
+    fn try_take(folder: &OpenFolder) -> io::Result<Option<Self>> {
         use std::os::windows::fs::OpenOptionsExt as _;
 
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
-        match OpenOptions::new()
+        match std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_DELETE_ON_CLOSE)
-            .open(folder.join(LOCK_FILE))
+            .open(folder.path().join(LOCK_FILE))
         {
             Ok(file) => Ok(Some(Self { _lock: file })),
             Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(None),
             Err(error) => Err(error),
         }
     }
-}
-
-#[cfg(unix)]
-pub(super) fn open_folder(folder: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    use rustix::fs::OFlags;
-
-    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(flags.bits().cast_signed())
-        .open(folder)
 }
 
 // A child process holds a copy of the file until its program starts, so the
@@ -199,6 +184,12 @@ mod tests {
 
     use super::*;
     use crate::mcp::temp_root;
+    use weavon_core::PinnedRoot;
+
+    fn open(folder: &std::path::Path) -> OpenFolder {
+        let root = PinnedRoot::new(folder).unwrap();
+        root.open_folder(root.path()).unwrap()
+    }
 
     fn late() -> Context {
         let mut cx = Context::pure();
@@ -209,11 +200,11 @@ mod tests {
     #[test]
     fn a_held_lock_ends_a_second_wait_at_the_deadline() {
         let folder = temp_root("lock-held");
-        let held = FolderLock::take(&folder, "a.md", &mut late()).ok();
+        let held = FolderLock::take(&open(&folder), "a.md", &mut late()).ok();
         assert!(held.is_some());
-        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_err());
+        assert!(FolderLock::take(&open(&folder), "a.md", &mut late()).is_err());
         drop(held);
-        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_ok());
+        assert!(FolderLock::take(&open(&folder), "a.md", &mut late()).is_ok());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -254,7 +245,9 @@ mod tests {
         std::fs::set_permissions(&file, read_only).unwrap();
         let mut cx = Context::pure();
         cx.set_deadline(Some(Instant::now() + Duration::from_secs(30)));
-        let refused = FolderLock::take(&folder, "a.md", &mut cx).err().unwrap();
+        let refused = FolderLock::take(&open(&folder), "a.md", &mut cx)
+            .err()
+            .unwrap();
         assert!(
             format!("{refused:?}").contains("permission denied"),
             "{refused:?}"
@@ -272,11 +265,11 @@ mod tests {
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(bits)).unwrap();
         };
         mode(0o300);
-        let held = FolderLock::take(&folder, "a.md", &mut late()).ok();
+        let held = FolderLock::take(&open(&folder), "a.md", &mut late()).ok();
         assert!(held.is_some());
-        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_err());
+        assert!(FolderLock::take(&open(&folder), "a.md", &mut late()).is_err());
         drop(held);
-        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_ok());
+        assert!(FolderLock::take(&open(&folder), "a.md", &mut late()).is_ok());
         mode(0o700);
         std::fs::remove_dir_all(&folder).unwrap();
     }

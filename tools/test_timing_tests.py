@@ -115,9 +115,16 @@ class RunTest(unittest.TestCase):
         self.assertIn("the demo was late in the last attempt", output)
         self.assertNotIn("the demo was late in the first attempt", output)
 
-    def test_only_weavon_c_leaves_the_test_profile(self) -> None:
+    def test_only_the_named_packages_leave_the_test_profile(self) -> None:
         packages = [timing_tests.read_package(p.parent) for p in timing_tests.ROOT.glob("crates/*/Cargo.toml")]
-        self.assertEqual({p.name: p.profile for p in packages if p.profile != "test"}, {"weavon-c": "release"})
+        self.assertEqual(
+            {p.name: p.profile for p in packages if p.profile != "test"},
+            {"weavon-c": "release", "weavon-latex-reader": "release"},
+        )
+
+    def test_a_failed_test_does_not_stop_the_other_test_programs(self) -> None:
+        _, _, commands = run_demo(MANIFEST, FAILED, PASSED)
+        self.assertIn("--no-fail-fast", commands[0][: commands[0].index("--")])
 
 
 if __name__ == "__main__":

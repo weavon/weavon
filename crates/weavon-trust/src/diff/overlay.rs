@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-
+use weavon_core::SortCold as _;
 use weavon_cos::{Dict, Name, ObjRef, Object, Rect};
 
 use super::Diff;
@@ -7,13 +6,16 @@ use super::geometry::{Extent, IDENTITY, Point, inner, overlap};
 use super::ink::{Blend, Color, Ink, Light, NO_LIGHT, is_dark, through};
 use super::paint::{LOOKS, Paint, Veil, appearances, paint, paint_lines};
 use super::path::Path;
-use super::thin::hidden_areas;
-use crate::error::Result;
+use super::thin::{PlacedLine, hidden_areas};
+use crate::budget::Step;
 
 /// The bit of `/F` that hides an annotation on the screen and on paper.
 const HIDDEN: i64 = 1 << 1;
 /// The width of a border that sets no width (ISO 32000-2, Table 168).
 const DEFAULT_BORDER: f64 = 1.0;
+/// Minimum icon box size viewers render for `/Text` and `/FileAttachment`
+/// annotations when `/AP` is absent.
+const DEFAULT_ICON_SIZE: f64 = 20.0;
 /// The entries with the points of a drawing, which can be outside its
 /// rectangle.
 const POINTS: [&[u8]; 3] = [b"L", b"Vertices", b"InkList"];
@@ -21,6 +23,7 @@ const POINTS: [&[u8]; 3] = [b"L", b"Vertices", b"InkList"];
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Overlay {
     pub(super) object: Option<ObjRef>,
+    pub(super) reply_to: Option<ObjRef>,
     pub(super) page: usize,
     pub(super) rect: Rect,
     light: Light,
@@ -32,15 +35,19 @@ impl Diff<'_> {
         page: usize,
         object: Option<ObjRef>,
         annotation: &Dict,
-    ) -> Result<()> {
+    ) -> Step<()> {
         if is_hidden(annotation) {
             return Ok(());
         }
         let source = self.updated();
         let rect = self.rect(self.after, annotation)?;
         let mut paints = Vec::new();
+        let mut has_normal_look = false;
         for look in LOOKS {
             let has_look = !appearances(source, annotation, look, &mut self.budget)?.is_empty();
+            if look == LOOKS[0] {
+                has_normal_look = has_look;
+            }
             if let Some(rect) = rect.filter(|_| has_look) {
                 paints.push((
                     rect,
@@ -50,10 +57,24 @@ impl Diff<'_> {
                 paints.extend(self.default_look(annotation, rect)?);
             }
         }
+        let reply_to = if !has_normal_look
+            && annotation.has_name(b"Subtype", b"Text")
+            && annotation
+                .get_name(b"RT")
+                .is_none_or(|rt| rt.as_bytes() == b"R")
+            && let Some(target) = annotation.get_ref(b"IRT")
+        {
+            let target_dict = self.budget.dict(self.before, Some(&Object::Ref(target)))?;
+            target_dict
+                .is_some_and(|dict| dict.has_name(b"Subtype", b"Text"))
+                .then_some(target)
+        } else {
+            None
+        };
         let changes_meaning = annotation.has_name(b"Subtype", b"StrikeOut");
         for (rect, paint) in paints {
             let hides = changes_meaning || paint.hides();
-            self.overlay(page, object, rect, paint, hides);
+            self.overlay(page, object, reply_to, rect, paint, hides);
         }
         Ok(())
     }
@@ -62,6 +83,7 @@ impl Diff<'_> {
         &mut self,
         page: usize,
         object: Option<ObjRef>,
+        reply_to: Option<ObjRef>,
         rect: Rect,
         paint: Paint,
         hides: bool,
@@ -73,13 +95,15 @@ impl Diff<'_> {
         for Veil { extent, light } in paint.veils.into_iter().chain(whole) {
             self.overlays.push(Overlay {
                 object,
+                reply_to,
                 page,
                 rect: extent.rect().unwrap_or(rect),
                 light,
             });
         }
-        let lines = paint.thin_lines.into_iter().map(|line| (object, line));
-        self.thin_lines.entry(page).or_default().extend(lines);
+        let lines = paint.thin_lines.into_iter();
+        self.thin_lines
+            .extend(lines.map(|line| PlacedLine { page, object, line }));
     }
 
     pub(super) fn field_overlay(
@@ -88,7 +112,7 @@ impl Diff<'_> {
         object: Option<ObjRef>,
         old: &Dict,
         new: &Dict,
-    ) -> Result<()> {
+    ) -> Step<()> {
         let Some(rect) = self.rect(self.after, new)?.filter(|_| !is_hidden(new)) else {
             return Ok(());
         };
@@ -101,7 +125,7 @@ impl Diff<'_> {
         for look in LOOKS {
             let paint = paint(updated, new, look, rect, &mut self.budget)?;
             let hides = paint.hides_more_than_text();
-            self.overlay(page, object, rect, paint, hides);
+            self.overlay(page, object, None, rect, paint, hides);
         }
         Ok(())
     }
@@ -110,7 +134,7 @@ impl Diff<'_> {
         &mut self,
         annotation: &Dict,
         rect: Option<Rect>,
-    ) -> Result<Option<(Rect, Paint)>> {
+    ) -> Step<Option<(Rect, Paint)>> {
         let subtype = annotation.get_name(b"Subtype").map(Name::as_bytes);
         let subtype = subtype.unwrap_or_default();
         let marks = match subtype {
@@ -123,28 +147,32 @@ impl Diff<'_> {
             _ => Vec::new(),
         };
         let lines = self.points(annotation)?;
-        let corners = rect
-            .map(Extent::from)
-            .map(|Extent { low, high }| [low, high]);
-        let points = corners.into_iter().flatten().chain(marks.iter().copied());
-        let area = Extent::of(points.chain(lines.iter().flatten().copied()));
+        let mut area = if matches!(subtype, b"Text" | b"FileAttachment") {
+            self.icon_rect(annotation, rect)?.map(Extent::from)
+        } else {
+            rect.map(Extent::from)
+        };
+        for points in [&marks].into_iter().chain(&lines) {
+            area = Extent::around(area, points);
+        }
         let Some(area) = area.and_then(|area| area.rect()) else {
             return Ok(None);
         };
         let paint = match subtype {
-            // The reader draws an icon of its own, or a line below the text.
-            b"Text" | b"Popup" | b"FileAttachment" | b"Underline" | b"Squiggly" => Paint::default(),
+            // A popup window is separate, and underline or squiggly draws below text.
+            b"Popup" | b"Underline" | b"Squiggly" => Paint::default(),
             b"Highlight" => {
                 let light = self.ink(annotation)?.light(Blend::Multiply);
-                let mut parts: Vec<Extent> = marks
-                    .chunks(4)
-                    .filter_map(|part| Extent::of(part.iter().copied()))
-                    .collect();
-                if parts.is_empty() {
-                    parts.push(area.into());
+                let mut veils = Vec::new();
+                for part in marks.chunks(4) {
+                    let part = Extent::around(None, part);
+                    veils.extend(part.map(|extent| Veil { extent, light }));
                 }
-                let veils = parts.into_iter().map(|extent| Veil { extent, light });
-                Paint::layers(veils.collect())
+                if veils.is_empty() {
+                    let extent = area.into();
+                    veils.push(Veil { extent, light });
+                }
+                Paint::layers(veils)
             }
             b"Square" | b"Circle" | b"Line" | b"Polygon" | b"PolyLine" | b"Ink" | b"Link"
             | b"Widget" => self.default_lines(annotation, area, &lines)?,
@@ -153,12 +181,35 @@ impl Diff<'_> {
         Ok(Some((area, paint)))
     }
 
+    fn icon_rect(&mut self, annotation: &Dict, rect: Option<Rect>) -> Step<Option<Rect>> {
+        let [left, bottom, right, top] = if let Some(rect) = rect {
+            rect.coords()
+        } else {
+            let numbers = self.budget.numbers(self.after, annotation.get(b"Rect"))?;
+            let [x0, y0, x1, y1] = numbers[..] else {
+                return Ok(None);
+            };
+            if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+                return Ok(None);
+            }
+            [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+        };
+        let pad_x = (DEFAULT_ICON_SIZE - (right - left)).max(0.0);
+        let pad_y = (DEFAULT_ICON_SIZE - (top - bottom)).max(0.0);
+        Ok(Rect::new(
+            left - pad_x,
+            bottom - pad_y,
+            right + pad_x,
+            top + pad_y,
+        ))
+    }
+
     fn default_lines(
         &mut self,
         annotation: &Dict,
         area: Rect,
         lines: &[Vec<Point>],
-    ) -> Result<Paint> {
+    ) -> Step<Paint> {
         let looks = self.budget.dict(self.after, annotation.get(b"MK"))?;
         let background = looks.as_ref().and_then(|looks| looks.get(b"BG"));
         for color in [annotation.get(b"IC"), background] {
@@ -188,7 +239,7 @@ impl Diff<'_> {
         paint_lines(self.updated(), area, &path, width, ink, &mut self.budget)
     }
 
-    fn ink(&mut self, annotation: &Dict) -> Result<Ink> {
+    fn ink(&mut self, annotation: &Dict) -> Step<Ink> {
         let color = self.budget.numbers(self.after, annotation.get(b"C"))?;
         let color = match color.is_empty() {
             true => Some(Color::BLACK),
@@ -203,7 +254,7 @@ impl Diff<'_> {
         Ok(Ink::new(color, opacity.unwrap_or(1.0).clamp(0.0, 1.0)))
     }
 
-    fn border_width(&mut self, annotation: &Dict) -> Result<f64> {
+    fn border_width(&mut self, annotation: &Dict) -> Step<f64> {
         let style = self.budget.dict(self.after, annotation.get(b"BS"))?;
         let width = style.as_ref().and_then(|style| style.get(b"W"));
         if let Some(width) = width {
@@ -217,7 +268,7 @@ impl Diff<'_> {
         Ok(border.get(2).copied().unwrap_or(DEFAULT_BORDER))
     }
 
-    fn points(&mut self, annotation: &Dict) -> Result<Vec<Vec<Point>>> {
+    fn points(&mut self, annotation: &Dict) -> Step<Vec<Vec<Point>>> {
         let mut lines = Vec::new();
         for key in POINTS {
             let mut numbers: Vec<f64> = Vec::new();
@@ -236,28 +287,28 @@ impl Diff<'_> {
         Ok(lines)
     }
 
-    pub(super) fn opaque_overlays(&mut self) -> Result<Vec<Overlay>> {
-        for (page, lines) in std::mem::take(&mut self.thin_lines) {
-            let areas = hidden_areas(&lines, &mut self.budget)?;
+    pub(super) fn opaque_overlays(&mut self) -> Step<Vec<Overlay>> {
+        self.thin_lines.sort_cold_by_key(|line| line.page);
+        for lines in self.thin_lines.chunk_by(|a, b| a.page == b.page) {
+            let page = lines[0].page;
+            let areas = hidden_areas(lines, &mut self.budget)?;
             self.overlays
                 .extend(areas.into_iter().filter_map(|(object, area)| {
                     Some(Overlay {
                         object,
+                        reply_to: None,
                         page,
                         rect: area.rect()?,
                         light: NO_LIGHT,
                     })
                 }));
         }
-        let (mut opaque, see_through): (Vec<Overlay>, Vec<Overlay>) =
-            std::mem::take(&mut self.overlays)
-                .into_iter()
-                .partition(|overlay| is_dark(overlay.light));
-        let mut by_page: BTreeMap<usize, Vec<Overlay>> = BTreeMap::new();
-        for overlay in see_through {
-            by_page.entry(overlay.page).or_default().push(overlay);
-        }
-        for overlays in by_page.values() {
+        let mut overlays = std::mem::take(&mut self.overlays);
+        overlays.sort_cold_by_key(|overlay| overlay.page);
+        let (mut opaque, see_through): (Vec<Overlay>, Vec<Overlay>) = overlays
+            .into_iter()
+            .partition(|overlay| is_dark(overlay.light));
+        for overlays in see_through.chunk_by(|a, b| a.page == b.page) {
             for overlay in overlays {
                 self.budget.take(overlays.len())?;
                 let area = inner(overlay.rect);

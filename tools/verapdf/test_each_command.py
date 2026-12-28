@@ -77,14 +77,14 @@ class Gate(unittest.TestCase):
             code = ec.main(["--weavon", weavon, "--verapdf", verapdf, *args])
         return code, out.getvalue(), err.getvalue()
 
-    def run_with_pdfs(self, texts, **kwargs):
+    def run_with_pdfs(self, texts, *args, **kwargs):
         tables = [
             mock.patch.dict(ec.WRITES, {"convert": jobs_that_write(texts)}, clear=True),
             mock.patch.dict(ec.READS, clear=True),
             mock.patch.dict(ec.PROBES, clear=True),
         ]
         with tables[0], tables[1], tables[2]:
-            return self.run_main(help_for(["convert"]), **kwargs)
+            return self.run_main(help_for(["convert"]), *args, **kwargs)
 
     def test_a_planted_failing_pdf_stops_the_gate(self):
         good = ["%PDF good"] * ec.MIN_FILES
@@ -115,6 +115,12 @@ class Gate(unittest.TestCase):
         jobs = [ec.Job("convert", "a", "a.md", fail), ec.Job("convert", "b", "b.md", lambda folder: None)]
         results = ec.check(jobs, [], self.folder / "jobs")
         self.assertEqual([(r.job.label, r.verdict) for r in results], [("a", "fail"), ("b", "fail")])
+
+    def test_only_refuses_a_text_that_no_command_has(self):
+        self.assertEqual(self.run_with_pdfs(["%PDF good"], "--only=conv")[0], 0)
+        code, _, err = self.run_with_pdfs(["%PDF good"], "--only=--toc")
+        self.assertEqual(code, 1)
+        self.assertIn("no command contains --toc", err)
 
     def test_list_refuses_a_name_that_no_table_has(self):
         names = [*ec.WRITES, *ec.READS]

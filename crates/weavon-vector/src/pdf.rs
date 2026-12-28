@@ -4,11 +4,12 @@
 //! operators inside an isolated `q ... Q` block spanning `[0..scene.width,
 //! 0..scene.height]` in standard Y-up PDF user space.
 
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use weavon_ast::slicing::EditExt as _;
 
 use crate::VectorError;
 
+use crate::raster::GlyphOutliner;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
     LinearGradient, Paint, PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextChunk,
@@ -17,9 +18,14 @@ use crate::scene::{
 use crate::stroke_font::{fallback_run_paths, fallback_text_advance, fallback_text_paths};
 use crate::svg_path::{ellipse_path, obb_transform, path_bounds, transform_seg};
 
+mod effects;
 mod resources;
+mod shading;
 
-pub use resources::{PdfExtGState, PdfPattern, PdfResources};
+pub use resources::{
+    PdfDirectResource, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask, PdfXObject,
+    PdfXObjectData,
+};
 use resources::{ResourceTable, quantize_alpha};
 
 /// Hook allowing a PDF writer (such as `weavon-pdf`) to emit native embedded
@@ -46,6 +52,12 @@ pub trait PdfTextEmitter {
     /// stroke font.
     fn emit_text_chunk(&mut self, _chunk: &TextChunk, _out: &mut String) -> bool {
         false
+    }
+
+    /// Returns the outlines of the same fonts. A filter result is an image,
+    /// and this outliner draws its text.
+    fn outliner(&self) -> Option<&dyn GlyphOutliner> {
+        None
     }
 }
 
@@ -88,6 +100,35 @@ pub fn emit_pdf_with_resources(
     )
 }
 
+/// Emits PDF operators like [`emit_pdf_with_resources`], and draws each
+/// gradient as a shading, and masks, filters and images as XObjects.
+///
+/// The caller must write each list of [`PdfResources`] and clip the operators
+/// to the box of the scene, because a filter result has only the pixels in the
+/// box. Get the scene from
+/// [`parse_svg_with_effects`](crate::parse_svg_with_effects).
+///
+/// # Errors
+///
+/// Returns a size limit error and leaves `out` unchanged if the streams exceed
+/// `max_bytes` or the per-scene limit, if the images need too much memory, or
+/// if `keep_going` returns `false`.
+pub fn emit_pdf_with_effects<'a>(
+    scene: &Scene,
+    out: &mut String,
+    text_emitter: Option<&'a mut dyn PdfTextEmitter>,
+    max_bytes: usize,
+    keep_going: &'a dyn Fn() -> bool,
+) -> Result<PdfResources, VectorError> {
+    emit_pdf_impl(
+        scene,
+        out,
+        text_emitter,
+        Some(ResourceTable::with_effects(scene, keep_going)),
+        max_bytes,
+    )
+}
+
 /// Maximum content stream size of one PDF form.
 pub const MAX_PDF_OPS_BYTES: usize = 8 * 1024 * 1024;
 
@@ -96,13 +137,7 @@ struct Content<'a, 't> {
     end: usize,
     exceeded: bool,
     text: Option<&'t mut dyn PdfTextEmitter>,
-    table: Option<ResourceTable>,
-}
-
-impl Content<'_, '_> {
-    fn push_str(&mut self, text: &str) {
-        let _ = self.write_str(text);
-    }
+    table: Option<ResourceTable<'t>>,
 }
 
 impl<'a, 't> Content<'a, 't> {
@@ -110,7 +145,7 @@ impl<'a, 't> Content<'a, 't> {
         out: &'a mut String,
         max_bytes: usize,
         text: Option<&'t mut dyn PdfTextEmitter>,
-        table: Option<ResourceTable>,
+        table: Option<ResourceTable<'t>>,
     ) -> Self {
         Self {
             end: out.len().saturating_add(max_bytes),
@@ -122,30 +157,38 @@ impl<'a, 't> Content<'a, 't> {
     }
 }
 
-impl fmt::Write for Content<'_, '_> {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        if self.exceeded || text.len() > self.end - self.out.len() {
-            self.exceeded = true;
-            return Err(fmt::Error);
+impl Content<'_, '_> {
+    fn push_str(&mut self, text: &str) {
+        self.exceeded |= text.len() > self.end - self.out.len();
+        if !self.exceeded {
+            self.out.push_str(text);
         }
-        self.out.push_str(text);
-        Ok(())
+    }
+
+    fn use_resource(&mut self, prefix: &str, number: usize, op: &str) {
+        self.push_str(prefix);
+        write_nums(self, &[number as f64], op);
     }
 }
 
-fn emit_pdf_impl(
+fn emit_pdf_impl<'t>(
     scene: &Scene,
     out: &mut String,
-    text_emitter: Option<&mut dyn PdfTextEmitter>,
-    table: Option<ResourceTable>,
+    text_emitter: Option<&'t mut dyn PdfTextEmitter>,
+    table: Option<ResourceTable<'t>>,
     max_bytes: usize,
 ) -> Result<PdfResources, VectorError> {
     let start = out.len();
     let mut content = Content::new(out, max_bytes.min(MAX_PDF_OPS_BYTES), text_emitter, table);
     emit_scene(scene, &mut content);
     if content.exceeded {
+        let limit = if content.is_stopped() {
+            "deadline"
+        } else {
+            "max_pdf_ops_bytes"
+        };
         content.out.truncate_at(start);
-        return Err(VectorError::LimitExceeded("max_pdf_ops_bytes"));
+        return Err(VectorError::LimitExceeded(limit));
     }
     Ok(content.table.map(|t| t.resources).unwrap_or_default())
 }
@@ -173,6 +216,7 @@ fn emit_scene(scene: &Scene, out: &mut Content<'_, '_>) {
 /// stream, as the pattern matrices need.
 fn emit_items(out: &mut Content<'_, '_>, items: &[Item], base: Transform) {
     for item in items {
+        out.exceeded |= out.is_stopped();
         if out.exceeded {
             break;
         }
@@ -201,10 +245,8 @@ fn emit_items(out: &mut Content<'_, '_>, items: &[Item], base: Transform) {
             }
             Item::Text(text) => emit_text_item(out, text, base),
             Item::TextChunk(chunk) => emit_text_chunk_item(out, chunk, base),
-            Item::Image { .. } => {
-                // Embedded raster images require PDF XObject resources outside the
-                // content stream; callers handle image XObjects at the page level.
-            }
+            Item::Image { .. } => effects::emit_image(out, item),
+            Item::Group(group) => effects::emit_group(out, group, base),
         }
     }
 }
@@ -297,6 +339,7 @@ fn emit_fill_only(
             write_path_ops(out, segs);
             out.push_str(fill_op(fill.rule));
         }
+        paint if shading::emit_fill(out, segs, fill.rule, paint, eff_opacity) => {}
         Paint::LinearGradient(grad) => {
             emit_linear_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
         }
@@ -308,7 +351,7 @@ fn emit_fill_only(
                 return;
             };
             out.alpha(eff_opacity as f32, 1.0);
-            let _ = writeln!(out, "/Pattern cs /P{number} scn");
+            out.use_resource("/Pattern cs /P", number, " scn\n");
             write_path_ops(out, segs);
             out.push_str(fill_op(fill.rule));
         }
@@ -328,8 +371,8 @@ fn emit_stroke_only(
             return;
         };
         out.alpha(1.0, eff_opacity as f32);
-        let _ = writeln!(out, "/Pattern CS /P{number} SCN");
-    } else {
+        out.use_resource("/Pattern CS /P", number, " SCN\n");
+    } else if !shading::select_stroke(out, segs, stroke, eff_opacity, ctm) {
         let color = stroke.paint.representative_color();
         if color.a == 0 {
             return;
@@ -672,13 +715,13 @@ impl TextRun<'_> {
         if segs.is_empty() {
             return;
         }
-        let (color, opacity) = match (self.fill, self.stroke) {
-            (Some(f), _) => (f.paint.representative_color(), f.opacity),
-            (None, Some(s)) => (s.paint.representative_color(), s.opacity),
-            (None, None) => (Color::BLACK, 1.0),
+        let (paint, opacity) = match (self.fill, self.stroke) {
+            (Some(f), _) => (&f.paint, f.opacity),
+            (None, Some(s)) => (&s.paint, s.opacity),
+            (None, None) => (&Paint::Solid(Color::BLACK), 1.0),
         };
         let stroke = Stroke {
-            paint: Paint::Solid(color),
+            paint: Paint::Solid(paint.representative_color()),
             width,
             cap: LineCap::Round,
             join: LineJoin::Round,
@@ -794,12 +837,7 @@ fn write_nums(out: &mut Content<'_, '_>, nums: &[f64], op: &str) {
         return;
     }
     let start = out.out.len();
-    for (i, &v) in nums.iter().enumerate() {
-        if i > 0 {
-            out.out.push(' ');
-        }
-        push_num(out.out, v);
-    }
+    push_nums(out.out, nums);
     out.out.push_str(op);
     if out.out.len() > out.end {
         out.out.truncate_at(start);
@@ -848,5 +886,20 @@ fn push_num(out: &mut String, v: f64) {
             fraction %= divisor;
             divisor /= 10;
         }
+    }
+}
+
+fn push_array(out: &mut String, nums: &[f64]) {
+    out.push('[');
+    push_nums(out, nums);
+    out.push(']');
+}
+
+fn push_nums(out: &mut String, nums: &[f64]) {
+    for (i, &v) in nums.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        push_num(out, v);
     }
 }

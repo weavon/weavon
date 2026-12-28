@@ -1,4 +1,4 @@
-use weavon_ast::{Pandoc, Row, Table};
+use weavon_ast::{Pandoc, Table};
 use weavon_core::Result;
 use weavon_core::shared::chunks::inspect_tree;
 
@@ -8,16 +8,10 @@ pub(super) fn validate_depth(doc: &Pandoc, limit: usize) -> Result<()> {
         .map_err(|_| crate::writer::parse_err("DOCX content is nested too deeply."))
 }
 
-pub(super) fn rows(table: &Table) -> impl Iterator<Item = &Row> {
-    table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| body.head.iter().chain(&body.body)),
-        )
-        .chain(&table.foot.rows)
+pub(super) fn row_count(table: &Table) -> usize {
+    let mut total = table.head.rows.len() + table.foot.rows.len();
+    for body in &table.bodies {
+        total += body.head.len() + body.body.len();
+    }
+    total
 }

@@ -1,34 +1,38 @@
 //! Coordinate assignment for the layered layout.
+//!
+//! `along` is the axis in a rank and `across` is the axis from rank to rank.
+//! Each item wants to be at the weighted mean of its neighbours. One pass
+//! gives the items of a rank the places that are nearest to their wishes and
+//! that keep the order and the gaps (an isotonic regression). The items of
+//! the other ranks limit that pass where a group box reaches over the rank.
 
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::Direction;
 
-use super::Item;
-use crate::diagrams::metrics::Metrics;
+use super::group::Bounds;
+use super::{Item, Ranks};
 use weavon_ast::SortCold as _;
+
+/// How many down and up passes the items do.
+const PASSES: usize = 16;
+/// The gap at a virtual point.
+const VIRTUAL_GAP: f64 = 16.0;
 
 pub(super) struct Grid {
     pub(super) direction: Direction,
+    /// The `(along, across)` centers of the items, for each layer.
     pub(super) centers: Vec<Vec<(f64, f64)>>,
+    /// The size of each layer across the ranks.
+    pub(super) thickness: Vec<f64>,
     total_across: f64,
-    /// The start of each rank along the rank axis.
-    layer_starts: Vec<f64>,
-    /// The thickness of each rank along the rank axis.
-    layer_thickness: Vec<f64>,
-    /// The gap after each rank along the rank axis.
-    layer_gaps: Vec<f64>,
 }
 
 impl Grid {
-    /// The bounds of the space after a rank along the rank axis.
     pub(super) fn channel_bounds(&self, layer: usize) -> Option<(f64, f64)> {
-        let start = *self.layer_starts.get(layer)?;
-        let thickness = *self.layer_thickness.get(layer)?;
-        let gap = *self.layer_gaps.get(layer)?;
-        self.layer_thickness.get(layer + 1)?;
-        Some((start + thickness, start + thickness + gap))
+        let low = self.centers.get(layer)?.first()?.1 + self.thickness[layer] / 2.0;
+        let high = self.centers.get(layer + 1)?.first()?.1 - self.thickness[layer + 1] / 2.0;
+        Some((low, high))
     }
-
     /// The middle of the space after a rank along the rank axis.
     pub(super) fn channel(&self, layer: usize) -> Option<f64> {
         let (low, high) = self.channel_bounds(layer)?;
@@ -54,6 +58,156 @@ impl Grid {
     }
 }
 
+/// The weight of the edge part between two items. A part between two
+/// virtual points weighs the most, so a long edge becomes straight.
+fn weight(a: &Item, b: &Item) -> f64 {
+    match (a.node, b.node) {
+        (None, None) => 8.0,
+        (Some(_), Some(_)) => 1.0,
+        _ => 2.0,
+    }
+}
+
+/// The smallest distance between the centers of two neighbours in a rank.
+pub(super) fn separation(a: &Item, b: &Item, node_gap: f64) -> f64 {
+    let gap = if a.node.is_some() && b.node.is_some() {
+        node_gap
+    } else {
+        VIRTUAL_GAP
+    };
+    (a.along + b.along) / 2.0 + gap
+}
+
+/// Places the items in the order of `place`.
+pub(super) fn assign_coordinates(
+    direction: Direction,
+    label_room: f64,
+    layers: &[Vec<Item>],
+    place: &[Vec<f64>],
+    chains: &[Vec<(usize, usize)>],
+    bounds: &mut Bounds<'_>,
+    budget: &Budget,
+) -> Grid {
+    let metrics = bounds.metrics;
+    let rank_gap = metrics.rank_gap + label_room;
+    let mut lanes = vec![0usize; layers.len()];
+    if metrics.orthogonal_edges {
+        for chain in chains {
+            if let (Some(&(first, _)), Some(&(last, _))) = (chain.first(), chain.last())
+                && first < last
+            {
+                lanes[first] += 1;
+                if last > first + 1 {
+                    lanes[last - 1] += 1;
+                }
+            }
+        }
+    }
+    let orders: Vec<Vec<usize>> = place
+        .iter()
+        .map(|place| {
+            let mut order: Vec<usize> = (0..place.len()).collect();
+            order.sort_cold_by(|&a, &b| place[a].total_cmp(&place[b]));
+            order
+        })
+        .collect();
+    let mut along: Vec<Vec<f64>> = layers.iter().map(|layer| vec![0.0; layer.len()]).collect();
+    bounds.start(&orders, &mut along, budget);
+    let links = links(layers, chains);
+    let count = layers.len();
+    let mut chain_of: Vec<Vec<Option<usize>>> =
+        layers.iter().map(|layer| vec![None; layer.len()]).collect();
+    for (index, chain) in chains
+        .iter()
+        .enumerate()
+        .filter(|(_, chain)| chain.len() > 3)
+    {
+        for &(layer, slot) in &chain[1..chain.len() - 1] {
+            chain_of[layer][slot] = Some(index);
+        }
+    }
+    'passes: for pass in 0..PASSES * 2 {
+        // The last passes look at the ranks on both sides.
+        let both = pass + 8 >= PASSES * 2;
+        let down = pass % 2 == 0;
+        // In the last passes, all points of a long edge want one place.
+        let straight: Vec<f64> = if both {
+            chains.iter().map(|chain| middle(chain, &along)).collect()
+        } else {
+            Vec::new()
+        };
+        for step in 0..count {
+            if budget.status().is_err() {
+                break 'passes;
+            }
+            let layer = if down { step } else { count - 1 - step };
+            let wishes: Vec<(f64, f64)> = links[layer]
+                .iter()
+                .zip(&along[layer])
+                .zip(&layers[layer])
+                .zip(&chain_of[layer])
+                .map(|(((list, &own), item), chain)| {
+                    if let Some(&place) = chain.and_then(|chain| straight.get(chain)) {
+                        return (place, 16.0);
+                    }
+                    if let Some(group) = item.group.filter(|_| item.is_empty()) {
+                        return (bounds.middle(group), 1.0);
+                    }
+                    let (mut sum, mut total) = (0.0, 0.0);
+                    for &(other, slot, weight) in list {
+                        if both || (other < layer) == down {
+                            sum += along[other][slot] * weight;
+                            total += weight;
+                        }
+                    }
+                    if total > 0.0 {
+                        (sum / total, total)
+                    } else {
+                        (own, 0.01)
+                    }
+                })
+                .collect();
+            bounds.settle(layer, &orders[layer], &wishes, &mut along);
+        }
+    }
+    let min =
+        if metrics.orthogonal_edges && layers.iter().flatten().all(|item| item.group.is_none()) {
+            along
+                .iter()
+                .flatten()
+                .copied()
+                .fold(f64::INFINITY, f64::min)
+        } else {
+            bounds.min_along(&along)
+        };
+    let mut centers = Vec::with_capacity(count);
+    let mut thickness = Vec::with_capacity(count);
+    let mut start = 0.0;
+    let mut total_across = 0.0;
+    for (index, (layer, along)) in layers.iter().zip(&along).enumerate() {
+        let size = layer.iter().map(|item| item.across).fold(0.0, f64::max);
+        let middle = start + size / 2.0;
+        centers.push(along.iter().map(|at| (at - min, middle)).collect());
+        thickness.push(size);
+        total_across = start + size;
+        let mut gap = rank_gap.max(bounds.rank_gap(index, label_room));
+        if metrics.orthogonal_edges {
+            if layers.get(index..=index + 1).is_some_and(group_boundary) {
+                gap = gap.max(rank_gap + metrics.group_rank_extra);
+            }
+            gap = gap.max(12.0 + metrics.lane_spacing * lanes[index].saturating_sub(1) as f64);
+        }
+        start = total_across + gap;
+    }
+    bounds.shift(-min);
+    Grid {
+        direction,
+        centers,
+        thickness,
+        total_across,
+    }
+}
+
 /// Whether two neighbouring ranks belong to different groups, so a group
 /// title and border need room between them.
 fn group_boundary(ranks: &[Vec<Item>]) -> bool {
@@ -68,486 +222,216 @@ fn group_boundary(ranks: &[Vec<Item>]) -> bool {
     false
 }
 
-pub(super) fn assign_coordinates(
-    direction: Direction,
-    has_labels: bool,
-    layers: &[Vec<Item>],
-    place: &[Vec<f64>],
-    chains: &[Vec<(usize, usize)>],
-    metrics: &Metrics,
-    budget: &Budget,
-) -> Grid {
-    let rank_gap = if has_labels {
-        metrics.rank_gap + 24.0
-    } else {
-        metrics.rank_gap
-    };
-    let mut lane_count = vec![0usize; layers.len().saturating_sub(1)];
-    for chain in chains {
+pub(super) fn align_chains(ranks: &Ranks, grid: &mut Grid, budget: &Budget) {
+    let mut incoming = vec![Vec::new(); ranks.position.len()];
+    let mut outgoing = incoming.clone();
+    for chain in &ranks.chains {
         if budget.spent() {
-            break;
+            return;
         }
-        let (Some(&(first_layer, _)), Some(&(last_layer, _))) = (chain.first(), chain.last())
-        else {
+        let (Some(&(first, i)), Some(&(last, j))) = (chain.first(), chain.last()) else {
             continue;
         };
-        if first_layer >= last_layer {
-            continue;
-        }
-        if last_layer == first_layer + 1 {
-            if let Some(count) = lane_count.get_mut(first_layer) {
-                *count += 1;
-            }
-        } else {
-            if let Some(count) = lane_count.get_mut(first_layer) {
-                *count += 1;
-            }
-            if let Some(count) = lane_count.get_mut(last_layer - 1) {
-                *count += 1;
-            }
-        }
-    }
-    let mut starts = Vec::with_capacity(layers.len());
-    let mut thicknesses = Vec::with_capacity(layers.len());
-    let mut gaps = Vec::with_capacity(layers.len());
-    let mut centers = Vec::with_capacity(layers.len());
-    let mut start = 0.0;
-    let mut widest = 0.0_f64;
-    for (index, (layer, layer_place)) in layers.iter().zip(place).enumerate() {
-        if budget.spent() {
-            break;
-        }
-        let thickness = layer.iter().map(|item| item.across).fold(0.0, f64::max);
-        starts.push(start);
-        thicknesses.push(thickness);
-        let middle = start + thickness / 2.0;
-        let mut gap = if index + 1 < layers.len() {
-            rank_gap
-        } else {
-            0.0
-        };
-        if metrics.group_rank_extra > 0.0
-            && layers.get(index..=index + 1).is_some_and(group_boundary)
+        if let (Some(a), Some(b)) = (ranks.layers[first][i].node, ranks.layers[last][j].node)
+            && a != b
+            && !outgoing[a].contains(&b)
         {
-            gap += metrics.group_rank_extra;
-        }
-        if metrics.lane_spacing > 0.0 {
-            let lanes = lane_count.get(index).copied().unwrap_or(0);
-            if lanes > 1 {
-                let needed = 12.0 + metrics.lane_spacing * (lanes - 1) as f64;
-                gap = gap.max(needed);
-            }
-        }
-        gaps.push(gap);
-        start += thickness + gap;
-        let mut slots: Vec<usize> = (0..layer.len()).collect();
-        let p_of = |i: usize| layer_place.get(i).copied().unwrap_or(0.0);
-        slots.sort_cold_by(|a, b| p_of(*a).total_cmp(&p_of(*b)));
-        let mut points = vec![(0.0, middle); layer.len()];
-        let mut cursor = 0.0;
-        let mut previous_group: Option<Option<usize>> = None;
-        for slot in slots {
-            if budget.spent() {
-                break;
-            }
-            let Some(&item) = layer.get(slot) else {
-                continue;
-            };
-            if let Some(previous) = previous_group {
-                cursor += metrics.node_gap;
-                if previous != item.group {
-                    cursor += metrics.group_pad * 2.0;
-                }
-            }
-            if let Some(point) = points.get_mut(slot) {
-                point.0 = cursor + item.along / 2.0;
-            }
-            cursor += item.along;
-            previous_group = Some(item.group);
-        }
-        widest = widest.max(cursor);
-        centers.push(points);
-    }
-    align_layers(chains, widest, &mut centers, budget);
-    if metrics.orthogonal_edges {
-        let chained = straighten_chains(layers, chains, &mut centers, budget);
-        recenter_single_nodes(&chained, chains, layers, &mut centers, budget);
-    }
-    normalize(&mut centers);
-    Grid {
-        direction,
-        centers,
-        total_across: start - gaps.last().copied().unwrap_or(0.0),
-        layer_starts: starts,
-        layer_thickness: thicknesses,
-        layer_gaps: gaps,
-    }
-}
-
-/// How many sweeps the rank alignment does.
-const ALIGN_SWEEPS: usize = 12;
-
-/// Shifts each rank to the median position that its neighbours prefer, without
-/// making the drawing wider than the widest rank.
-fn align_layers(
-    chains: &[Vec<(usize, usize)>],
-    widest: f64,
-    centers: &mut [Vec<(f64, f64)>],
-    budget: &Budget,
-) {
-    let mut neighbours: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); centers.len()];
-    for chain in chains {
-        for pair in chain.windows(2) {
-            if budget.spent() {
-                return;
-            }
-            let &[(upper_layer, upper), (lower_layer, lower)] = pair else {
-                continue;
-            };
-            if upper_layer + 1 != lower_layer {
-                continue;
-            }
-            if let Some(list) = neighbours.get_mut(upper_layer) {
-                list.push((lower_layer, upper, lower));
-            }
-            if let Some(list) = neighbours.get_mut(lower_layer) {
-                list.push((upper_layer, lower, upper));
-            }
+            outgoing[a].push(b);
+            incoming[b].push(a);
         }
     }
-    let mut offset = vec![0.0; centers.len()];
-    for _ in 0..ALIGN_SWEEPS {
-        if budget.spent() {
-            break;
-        }
-        for layer in 1..centers.len() {
-            relax(layer, &neighbours, centers, &mut offset);
-        }
-        for layer in (0..centers.len().saturating_sub(1)).rev() {
-            relax(layer, &neighbours, centers, &mut offset);
-        }
-    }
-    let (min, max) = centers
+    let single: Vec<_> = ranks
+        .layers
         .iter()
-        .zip(&offset)
-        .flat_map(|(points, &shift)| points.iter().map(move |point| point.0 + shift))
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), value| {
-            (min.min(value), max.max(value))
-        });
-    if max - min > widest && max > min {
-        let scale = widest / (max - min);
-        for shift in &mut offset {
-            *shift *= scale;
-        }
-    }
-    for (points, &shift) in centers.iter_mut().zip(&offset) {
-        for point in points {
-            point.0 += shift;
-        }
-    }
-}
-
-/// Moves one rank to the median of the positions its neighbours prefer.
-fn relax(
-    layer: usize,
-    neighbours: &[Vec<(usize, usize, usize)>],
-    centers: &[Vec<(f64, f64)>],
-    offset: &mut [f64],
-) {
-    let (Some(list), Some(points)) = (neighbours.get(layer), centers.get(layer)) else {
-        return;
-    };
-    let targets: Vec<f64> = list
-        .iter()
-        .filter_map(|&(other, own_slot, other_slot)| {
-            let own = points.get(own_slot)?.0;
-            let theirs =
-                centers.get(other)?.get(other_slot)?.0 + offset.get(other).copied().unwrap_or(0.0);
-            Some(theirs - own)
-        })
+        .map(|layer| layer.iter().filter(|item| item.node.is_some()).count() == 1)
         .collect();
-    if !targets.is_empty()
-        && let Some(slot) = offset.get_mut(layer)
-    {
-        *slot = targets.iter().sum::<f64>() / targets.len() as f64;
-    }
-}
-
-/// Shifts single-node layers so that a chain of one neighbor per rank stays
-/// in one column, which removes the bends between the ranks of that chain.
-fn straighten_chains(
-    layers: &[Vec<Item>],
-    chains: &[Vec<(usize, usize)>],
-    centers: &mut [Vec<(f64, f64)>],
-    budget: &Budget,
-) -> Vec<bool> {
-    let mut chained = Vec::new();
-    let mut count = 0usize;
-    for layer in layers {
-        for item in layer {
-            if let Some(node) = item.node {
-                count = count.max(node + 1);
+    let mut chained = vec![false; ranks.position.len()];
+    let shift = |grid: &mut Grid, node: usize, x: f64| {
+        let (layer, slot) = ranks.position[node];
+        if single[layer] {
+            let delta = x - grid.centers[layer][slot].0;
+            for point in &mut grid.centers[layer] {
+                point.0 += delta;
             }
         }
-    }
-    chained.resize(count, false);
-    if count == 0 {
-        return chained;
-    }
-    let mut out: Vec<Vec<usize>> = vec![Vec::new(); count];
-    let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for chain in chains {
-        if budget.spent() {
-            return chained;
-        }
-        let (Some(&(first_layer, first_slot)), Some(&(last_layer, last_slot))) =
-            (chain.first(), chain.last())
-        else {
-            continue;
-        };
-        let (Some(from), Some(to)) = (
-            layers
-                .get(first_layer)
-                .and_then(|layer| layer.get(first_slot))
-                .and_then(|item| item.node),
-            layers
-                .get(last_layer)
-                .and_then(|layer| layer.get(last_slot))
-                .and_then(|item| item.node),
-        ) else {
-            continue;
-        };
-        if from == to || out.get(from).is_some_and(|list| list.contains(&to)) {
-            continue;
-        }
-        if let Some(list) = out.get_mut(from) {
-            list.push(to);
-        }
-        if let Some(list) = incoming.get_mut(to) {
-            list.push(from);
-        }
-    }
-    let mut position: Vec<Option<(usize, usize)>> = vec![None; count];
-    let mut real_count: Vec<usize> = vec![0; layers.len()];
-    for (layer_index, layer) in layers.iter().enumerate() {
-        for (slot, item) in layer.iter().enumerate() {
-            if let Some(node) = item.node
-                && let Some(slot_ref) = position.get_mut(node)
-            {
-                *slot_ref = Some((layer_index, slot));
-                if let Some(real) = real_count.get_mut(layer_index) {
-                    *real += 1;
-                }
-            }
-        }
-    }
-    let unique_next = |node: usize| -> Option<usize> {
-        let list = out.get(node)?;
-        (list.len() == 1).then(|| list[0])
     };
-    let starts = |node: usize| -> bool {
-        if out.get(node).map_or(0, Vec::len) != 1 {
-            return false;
-        }
-        match incoming.get(node).map(Vec::as_slice).unwrap_or(&[]) {
-            [] => true,
-            [previous] => out.get(*previous).map_or(0, Vec::len) != 1,
-            _ => false,
-        }
+    let x = |grid: &Grid, node: usize| {
+        let (layer, slot) = ranks.position[node];
+        grid.centers[layer][slot].0
     };
-    for start in 0..count {
+    for start in 0..ranks.position.len() {
         if budget.spent() {
-            return chained;
+            return;
         }
-        if !starts(start) {
+        if outgoing[start].len() != 1
+            || !matches!(incoming[start].as_slice(), [] | [_])
+            || incoming[start]
+                .first()
+                .is_some_and(|&prev| outgoing[prev].len() == 1)
+        {
             continue;
         }
         let mut chain = vec![start];
         let mut current = start;
-        while !budget.spent() {
-            let Some(next) = unique_next(current) else {
-                break;
-            };
-            if incoming.get(next).map_or(0, Vec::len) != 1 || chain.contains(&next) {
+        while let [next] = outgoing[current].as_slice() {
+            if incoming[*next].len() != 1 || chained[*next] {
                 break;
             }
-            chain.push(next);
-            current = next;
+            current = *next;
+            chained[current] = true;
+            chain.push(current);
         }
-        if budget.spent() {
-            return chained;
-        }
-        if chain.len() < 2 {
-            continue;
-        }
-        for &node in &chain {
-            if let Some(slot) = chained.get_mut(node) {
-                *slot = true;
-            }
-        }
-        let Some(&(last_layer, last_slot)) = chain
-            .last()
-            .and_then(|node| position.get(*node))
-            .and_then(Option::as_ref)
-        else {
-            continue;
-        };
-        let Some(&target) = centers
-            .get(last_layer)
-            .and_then(|points| points.get(last_slot))
-            .map(|point| &point.0)
-        else {
-            continue;
-        };
-        for &node in &chain[..chain.len() - 1] {
-            let _ = budget.step();
-            let Some(&(layer, slot)) = position.get(node).and_then(Option::as_ref) else {
-                continue;
-            };
-            if real_count.get(layer).copied().unwrap_or(0) != 1 {
-                continue;
-            }
-            let Some(current_x) = centers
-                .get(layer)
-                .and_then(|points| points.get(slot))
-                .map(|point| point.0)
-            else {
-                continue;
-            };
-            let delta = target - current_x;
-            if let Some(points) = centers.get_mut(layer) {
-                for point in points {
-                    point.0 += delta;
-                }
+        if chain.len() > 1 {
+            chained[start] = true;
+            let target = x(grid, current);
+            for &node in &chain[..chain.len() - 1] {
+                shift(grid, node, target);
             }
         }
     }
-    chained
-}
-
-/// Moves a layer that holds one node to the mean lateral position of its
-/// connected nodes, so its edges go out to both sides in balance.
-fn recenter_single_nodes(
-    chained: &[bool],
-    chains: &[Vec<(usize, usize)>],
-    layers: &[Vec<Item>],
-    centers: &mut [Vec<(f64, f64)>],
-    budget: &Budget,
-) {
-    let mut edges: Vec<((usize, usize), (usize, usize))> = Vec::new();
-    for chain in chains {
-        let _ = budget.step();
-        let (Some(&(first_layer, first_slot)), Some(&(last_layer, last_slot))) =
-            (chain.first(), chain.last())
-        else {
-            continue;
-        };
-        let from = layers
-            .get(first_layer)
-            .and_then(|layer| layer.get(first_slot))
-            .and_then(|item| item.node);
-        let to = layers
-            .get(last_layer)
-            .and_then(|layer| layer.get(last_slot))
-            .and_then(|item| item.node);
-        if let (Some(from), Some(to)) = (from, to)
-            && from != to
-        {
-            edges.push(((first_layer, first_slot), (last_layer, last_slot)));
-        }
-    }
-    for (layer_index, layer) in layers.iter().enumerate() {
+    for layer in &ranks.layers {
         if budget.spent() {
             return;
         }
-        let real: Vec<(usize, (usize, usize))> = layer
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, item)| item.node.map(|node| (node, (layer_index, slot))))
-            .collect();
-        if real.len() != 1 {
-            continue;
-        }
-        let (node, own) = real[0];
-        if chained.get(node).copied().unwrap_or(false) {
-            continue;
-        }
-        let Some(&current) = centers
-            .get(layer_index)
-            .and_then(|points| points.get(own.1))
-            .map(|point| &point.0)
-        else {
-            continue;
-        };
-        let mut left = false;
-        let mut right = false;
-        let mut sum = 0.0;
-        let mut ready = 0usize;
-        for &(from, to) in &edges {
-            let _ = budget.step();
-            let other = if from == own {
-                to
-            } else if to == own {
-                from
-            } else {
+        for node in layer.iter().filter_map(|item| item.node) {
+            if chained[node] || incoming[node].len() + outgoing[node].len() != 2 {
                 continue;
-            };
-            let Some(&value) = centers
-                .get(other.0)
-                .and_then(|points| points.get(other.1))
-                .map(|point| &point.0)
-            else {
-                continue;
-            };
-            sum += value;
-            ready += 1;
-            if value < current - 16.0 {
-                left = true;
-            } else if value > current + 16.0 {
-                right = true;
             }
-        }
-        if ready != 2 || !left || !right {
-            continue;
-        }
-        let target = sum / ready as f64;
-        let delta = target - current;
-        if let Some(points) = centers.get_mut(layer_index) {
-            for point in points {
-                point.0 += delta;
+            let own = x(grid, node);
+            let mut neighbours = incoming[node]
+                .iter()
+                .chain(&outgoing[node])
+                .map(|&n| x(grid, n));
+            if let (Some(a), Some(b)) = (neighbours.next(), neighbours.next())
+                && a.min(b) < own - 16.0
+                && a.max(b) > own + 16.0
+            {
+                shift(grid, node, f64::midpoint(a, b));
             }
         }
     }
 }
 
-/// Moves the drawing so that its leftmost point is at 0.
-fn normalize(centers: &mut [Vec<(f64, f64)>]) {
-    let min = centers
+/// The mean place of the virtual points of an edge.
+fn middle(chain: &[(usize, usize)], along: &[Vec<f64>]) -> f64 {
+    let points = chain.get(1..chain.len() - 1).unwrap_or_default();
+    let sum: f64 = points.iter().map(|&(layer, slot)| along[layer][slot]).sum();
+    sum / points.len().max(1) as f64
+}
+
+/// The neighbours of each item: the layer, the slot and the weight.
+fn links(
+    layers: &[Vec<Item>],
+    chains: &[Vec<(usize, usize)>],
+) -> Vec<Vec<Vec<(usize, usize, f64)>>> {
+    let mut links: Vec<Vec<Vec<(usize, usize, f64)>>> = layers
         .iter()
-        .flatten()
-        .map(|point| point.0)
-        .fold(f64::INFINITY, f64::min);
-    if !min.is_finite() {
-        return;
-    }
-    for points in centers {
-        for point in points {
-            point.0 -= min;
+        .map(|layer| vec![Vec::new(); layer.len()])
+        .collect();
+    for chain in chains {
+        for pair in chain.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a.0 != b.0 {
+                let weight = weight(&layers[a.0][a.1], &layers[b.0][b.1]);
+                links[a.0][a.1].push((b.0, b.1, weight));
+                links[b.0][b.1].push((a.0, a.1, weight));
+            }
         }
     }
+    links
+}
+
+/// The non-decreasing values that are nearest to the wishes, each a value
+/// with a weight (pool adjacent violators).
+pub(super) fn isotonic(wishes: &[(f64, f64)]) -> Vec<f64> {
+    let mut pools: Vec<(f64, f64, usize)> = Vec::with_capacity(wishes.len());
+    for &(value, weight) in wishes {
+        let mut pool = (value, weight, 1);
+        while let Some(&(before, total, count)) = pools.last()
+            && before >= pool.0
+        {
+            pools.pop();
+            let sum = total + pool.1;
+            pool = (
+                (before * total + pool.0 * pool.1) / sum,
+                sum,
+                count + pool.2,
+            );
+        }
+        pools.push(pool);
+    }
+    pools
+        .into_iter()
+        .flat_map(|(value, _, count)| std::iter::repeat_n(value, count))
+        .collect()
 }
 
 pub(super) fn node_centers(grid: &Grid, position: &[(usize, usize)]) -> Vec<(f64, f64)> {
     position
         .iter()
-        .map(|&(layer, slot)| {
-            grid.to_xy(
-                grid.centers
-                    .get(layer)
-                    .and_then(|points| points.get(slot))
-                    .copied()
-                    .unwrap_or((0.0, 0.0)),
-            )
-        })
+        .map(|&(layer, slot)| grid.to_xy(grid.centers[layer][slot]))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Group;
+    use super::*;
+    use crate::diagrams::budget::{ending_at, past};
+
+    #[test]
+    fn isotonic_values_keep_the_order_and_share_a_conflict() {
+        assert_eq!(isotonic(&[(1.0, 1.0), (2.0, 1.0)]), [1.0, 2.0]);
+        assert_eq!(isotonic(&[(4.0, 1.0), (0.0, 1.0)]), [2.0, 2.0]);
+        assert_eq!(isotonic(&[(4.0, 3.0), (0.0, 1.0)]), [3.0, 3.0]);
+    }
+    #[test]
+    fn a_passed_deadline_stops_the_passes_over_the_groups() {
+        let layers: Vec<Vec<Item>> = [0, 2]
+            .map(|first| {
+                let item = |group| Item {
+                    node: Some(first + group),
+                    order: first + group,
+                    along: 40.0,
+                    across: 20.0,
+                    group: Some(group),
+                };
+                vec![item(0), item(1)]
+            })
+            .to_vec();
+        let groups = [0, 1].map(|group| Group {
+            title: "group".into(),
+            members: vec![group, group + 2],
+            depth: 0,
+        });
+        let paths = [vec![0], vec![1]];
+        let chains = [vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]];
+        let centers = |budget: &Budget| {
+            let direction = Direction::TopBottom;
+            let metrics = super::super::Metrics::weavon();
+            let mut bounds = Bounds::new(
+                super::super::Layout {
+                    direction,
+                    metrics: &metrics,
+                },
+                &layers,
+                &groups,
+                &paths,
+            );
+            let place = [vec![0.0, 1.0], vec![0.0, 1.0]];
+            assign_coordinates(
+                direction,
+                0.0,
+                &layers,
+                &place,
+                &chains,
+                &mut bounds,
+                budget,
+            )
+            .centers
+        };
+        let apart = |centers: &[Vec<(f64, f64)>]| centers[0][0].0 < centers[0][1].0;
+        assert!(apart(&centers(&Budget::none())));
+        assert!(!apart(&centers(&ending_at(past()))));
+    }
 }

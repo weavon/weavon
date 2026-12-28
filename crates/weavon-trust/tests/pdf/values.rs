@@ -126,6 +126,19 @@ fn a_field_shows_each_character_of_its_value() {
         let found = shows(value, text);
         assert_eq!(found, [Kind::FieldAppearance], "{value} {text}");
     }
+
+    let with_remapped_ascii = |value: &str, text: &str| {
+        findings(&update(&signed, |u| {
+            let resources = "/Resources<</Font<</F2<</Type/Font/Subtype/Type1\
+                /BaseFont/Helvetica/Encoding<</Type/Encoding/Differences[65/B]>>>>>>>>";
+            let entries = format!("<</Type/XObject/Subtype/Form/BBox[0 0 200 20]{resources}>>");
+            let content = format!("BT /F2 12 Tf 0 g 2 5 Td ({text}) Tj ET");
+            let look = u.add_stream(&entries, &content);
+            u.edit(NAME_FIELD, &format!("<</V({value})/AP<</N {look}>>>>"));
+        }))
+    };
+    assert_eq!(with_remapped_ascii("B", "A"), []);
+    assert_eq!(with_remapped_ascii("A", "A"), [Kind::FieldAppearance]);
 }
 
 #[test]

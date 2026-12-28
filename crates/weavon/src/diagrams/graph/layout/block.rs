@@ -1,17 +1,17 @@
 use crate::StrResult;
 use crate::diagrams::budget::Budget;
-use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
 
-use super::super::{Direction, Endpoint, Group, Limits, one_line};
-use super::{BoxLayout, compute_layout, group_title_extent};
-use crate::diagrams::metrics::Metrics;
+use super::super::{Endpoint, Group, Limits, one_line};
+use super::{BoxLayout, Layout, Rect, compute_layout, group_title_extent};
 
 struct Laid {
     group: usize,
     size: (f64, f64),
     members_from_center: Vec<(usize, (f64, f64))>,
     bends_from_center: Vec<(usize, Vec<(f64, f64)>)>,
+    /// The boxes of the group and of the groups in it.
+    boxes_from_center: Vec<(usize, Rect)>,
 }
 
 pub(super) struct Collapsed {
@@ -48,6 +48,20 @@ impl Collapsed {
         Ok(centers)
     }
 
+    /// Puts the box of each laid group into `group_boxes`.
+    pub(super) fn place_groups(&self, items: &[(f64, f64)], group_boxes: &mut [Option<Rect>]) {
+        for (block, center) in self
+            .blocks
+            .iter()
+            .zip(&items[self.sizes.len() - self.blocks.len()..])
+        {
+            for &(group, (x0, y0, x1, y1)) in &block.boxes_from_center {
+                group_boxes[group] =
+                    Some((center.0 + x0, center.1 + y0, center.0 + x1, center.1 + y1));
+            }
+        }
+    }
+
     pub(super) fn place_edges(
         &self,
         items: &[(f64, f64)],
@@ -76,25 +90,26 @@ impl Collapsed {
 
     pub(super) fn outer_groups(&self, groups: &[Group], budget: &Budget) -> StrResult<Vec<Group>> {
         let mut result = Vec::with_capacity(groups.len());
-        for group in groups {
+        for (index, group) in groups.iter().enumerate() {
             budget.step()?;
-            let mut members = Vec::with_capacity(group.members.len());
-            for &member in &group.members {
+            let laid = self
+                .blocks
+                .iter()
+                .flat_map(|block| &block.boxes_from_center)
+                .any(|&(group, _)| group == index);
+            let members = if laid { &[][..] } else { &group.members };
+            let mut mapped = Vec::with_capacity(members.len());
+            for &member in members {
                 budget.step()?;
                 if let Some(&item) = self.item_of.get(member) {
-                    members.push(item);
+                    mapped.push(item);
                 }
             }
-            members.sort_cold();
-            members.dedup();
-            if let [item] = members[..]
-                && item >= self.sizes.len() - self.blocks.len()
-            {
-                members.clear();
-            }
+            mapped.sort_cold();
+            mapped.dedup();
             result.push(Group {
                 title: group.title.clone(),
-                members,
+                members: mapped,
                 depth: group.depth,
             });
         }
@@ -102,18 +117,13 @@ impl Collapsed {
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the collapse step takes the inputs of compute_layout and the metrics"
-)]
 pub(super) fn collapse(
-    direction: Direction,
+    layout: Layout<'_>,
     sizes: &[(f64, f64)],
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
-    has_labels: bool,
+    label_room: f64,
     limits: Limits,
-    metrics: &Metrics,
     budget: &Budget,
 ) -> StrResult<Collapsed> {
     let mut targeted = vec![false; groups.len()];
@@ -136,27 +146,22 @@ pub(super) fn collapse(
         }
     }
     let roots = outermost(&targets, groups, budget)?;
-    let member_of = |group: usize, node: usize| {
-        groups
-            .get(group)
-            .is_some_and(|group| group.members.contains(&node))
-    };
     let mut blocks = Vec::with_capacity(roots.len());
-    for &group in &roots {
-        budget.step()?;
-        let crosses = metrics.orthogonal_edges
-            && edges.iter().any(|&(from, to)| {
-                matches!(
-                    (from, to),
-                    (Endpoint::Node(a), Endpoint::Node(b))
-                        if member_of(group, a) != member_of(group, b)
-                )
-            });
-        if crosses {
-            continue;
+    'roots: for &group in &roots {
+        if layout.metrics.orthogonal_edges {
+            let members = &groups[group].members;
+            for &(from, to) in edges {
+                budget.step()?;
+                if let (Endpoint::Node(a), Endpoint::Node(b)) = (from, to)
+                    && members.contains(&a) != members.contains(&b)
+                {
+                    continue 'roots;
+                }
+            }
         }
+        budget.step()?;
         blocks.push(layout_members(
-            direction, sizes, edges, groups, group, has_labels, limits, metrics, budget,
+            layout, sizes, edges, groups, group, label_room, limits, budget,
         )?);
     }
     let mut item_of = vec![usize::MAX; sizes.len()];
@@ -279,14 +284,13 @@ fn outermost(targets: &[usize], groups: &[Group], budget: &Budget) -> StrResult<
     reason = "the nested layout takes the arguments of compute_layout and the group"
 )]
 fn layout_members(
-    direction: Direction,
+    layout: Layout<'_>,
     sizes: &[(f64, f64)],
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
     group: usize,
-    has_labels: bool,
+    label_room: f64,
     limits: Limits,
-    metrics: &Metrics,
     budget: &Budget,
 ) -> StrResult<Laid> {
     let members = groups
@@ -302,11 +306,12 @@ fn layout_members(
             *slot = Some(local);
         }
     }
+    let depth = groups[group].depth;
     let mut local_groups: Vec<Group> = Vec::new();
     let mut group_of: Vec<Option<usize>> = vec![None; groups.len()];
     'group: for (index, inner) in groups.iter().enumerate() {
         budget.step()?;
-        if index == group || inner.members.is_empty() {
+        if inner.depth <= depth || inner.members.is_empty() {
             continue;
         }
         let mut mapped = Vec::new();
@@ -342,32 +347,30 @@ fn layout_members(
         }
     }
     let inner: BoxLayout = compute_layout(
-        direction,
+        layout,
         &local_sizes,
         &local_edges,
         &local_groups,
-        has_labels,
+        label_room,
         limits,
-        metrics,
         budget,
     )?;
 
     let (min_x, min_y, max_x, max_y) = inner.bounds;
     let (inner_w, inner_h) = ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0));
     let title = groups.get(group).map_or("", |group| group.title.as_str());
-    let title_extent = group_title_extent(title, metrics);
+    let title_extent = group_title_extent(title);
     let title_band = if one_line(title).is_empty() {
         0.0
     } else {
-        LINE_HEIGHT + 6.0
+        layout.metrics.line_height + 6.0
     };
-    let group_pad = metrics.group_pad;
     let size = (
-        (inner_w + 2.0 * group_pad).max(title_extent),
-        inner_h + 2.0 * group_pad + title_band,
+        (inner_w + 2.0 * layout.metrics.group_pad).max(title_extent),
+        inner_h + 2.0 * layout.metrics.group_pad + title_band,
     );
-    let left = -size.0 / 2.0 + group_pad;
-    let top = -size.1 / 2.0 + group_pad + title_band;
+    let left = -size.0 / 2.0 + layout.metrics.group_pad;
+    let top = -size.1 / 2.0 + layout.metrics.group_pad + title_band;
     let offset = |(x, y): (f64, f64)| (left + (x - min_x), top + (y - min_y));
     let mut members_from_center = Vec::with_capacity(members.len());
     for (&member, &center) in members.iter().zip(&inner.node_center) {
@@ -383,17 +386,28 @@ fn layout_members(
         }
         bends_from_center.push((edge, middle));
     }
+    let half = (size.0 / 2.0, size.1 / 2.0);
+    let mut boxes_from_center = vec![(group, (-half.0, -half.1, half.0, half.1))];
+    for (index, local) in group_of.iter().enumerate() {
+        if let Some((x0, y0, x1, y1)) = local.and_then(|local| inner.group_boxes[local]) {
+            let (start, end) = (offset((x0, y0)), offset((x1, y1)));
+            boxes_from_center.push((index, (start.0, start.1, end.0, end.1)));
+        }
+    }
     Ok(Laid {
         group,
         size,
         members_from_center,
         bends_from_center,
+        boxes_from_center,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::Direction;
     use super::*;
+    use crate::diagrams::metrics::Metrics;
 
     fn group(members: &[usize], depth: usize) -> Group {
         Group {
@@ -409,13 +423,15 @@ mod tests {
 
         let sizes = vec![(40.0, 20.0); CHECK_EVERY];
         let result = collapse(
-            Direction::TopBottom,
+            Layout {
+                direction: Direction::TopBottom,
+                metrics: &Metrics::weavon(),
+            },
             &sizes,
             &[],
             &[],
-            false,
+            0.0,
             Limits::new(CHECK_EVERY, 10),
-            &Metrics::weavon(),
             &ending_at(past()),
         );
         assert_eq!(
@@ -433,13 +449,15 @@ mod tests {
             (Endpoint::Node(1), Endpoint::Node(2)),
         ];
         let collapsed = collapse(
-            Direction::TopBottom,
+            Layout {
+                direction: Direction::TopBottom,
+                metrics: &Metrics::weavon(),
+            },
             &sizes,
             &edges,
             &groups,
-            false,
+            0.0,
             Limits::new(10, 10),
-            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();
@@ -461,13 +479,15 @@ mod tests {
             (Endpoint::Node(0), Endpoint::Group(1)),
         ];
         let collapsed = collapse(
-            Direction::TopBottom,
+            Layout {
+                direction: Direction::TopBottom,
+                metrics: &Metrics::weavon(),
+            },
             &sizes,
             &edges,
             &groups,
-            false,
+            0.0,
             Limits::new(10, 10),
-            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();
@@ -483,13 +503,15 @@ mod tests {
         let groups = [group(&[1, 2], 0)];
         let edges = [(Endpoint::Node(0), Endpoint::Group(0))];
         let layout = compute_layout(
-            Direction::TopBottom,
+            Layout {
+                direction: Direction::TopBottom,
+                metrics: &Metrics::weavon(),
+            },
             &sizes,
             &edges,
             &groups,
-            false,
+            0.0,
             Limits::new(10, 10),
-            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();
@@ -510,13 +532,15 @@ mod tests {
         let sizes = [(40.0, 20.0); 2];
         let edges = [(Endpoint::Node(0), Endpoint::Node(1))];
         let collapsed = collapse(
-            Direction::TopBottom,
+            Layout {
+                direction: Direction::TopBottom,
+                metrics: &Metrics::weavon(),
+            },
             &sizes,
             &edges,
             &[],
-            false,
+            0.0,
             Limits::new(10, 10),
-            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();

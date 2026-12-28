@@ -1,10 +1,12 @@
 use weavon_ast::Inline;
-use weavon_ast::json::JsonValue;
-use weavon_plugin_kit::doc::{push_words, words};
+use weavon_plugin_kit::doc::{concat, push_words, words};
+use weavon_plugin_kit::json::JsonValue;
+use weavon_plugin_kit::work::{Kept, push};
 use weavon_plugin_sdk::{Failure, Output};
 
+use crate::Rows;
 use crate::page::{
-    Page, cell, code, code_cell, extend_facts, join, meta, push_fact, text_cell, web_link,
+    Page, cell, code, code_cell, extend, extend_facts, join, meta, push_fact, text_cell, web_link,
 };
 use crate::schema::{Schemas, entries, entries_without_extensions, reference_name, shown, text};
 
@@ -16,7 +18,7 @@ fn contact(info: JsonValue<'_>) -> Vec<Inline> {
     let address = if email.is_empty() {
         String::new()
     } else {
-        format!("mailto:{email}")
+        concat(&["mailto:", email])
     };
     let parts = [
         web_link(text(contact, "name"), text(contact, "url")),
@@ -45,7 +47,7 @@ pub(crate) fn start<'a>(
     let info = root.lookup("info").ok_or(Failure::Malformed)?;
     let version = info.lookup("version").map(shown).unwrap_or_default();
     let title = info.lookup("title").map(shown).unwrap_or_default();
-    let mut page = Page::start(output, &meta(&[("title", &title), ("version", &version)]))?;
+    let mut page = Page::start(output, meta(&[("title", &title), ("version", &version)]))?;
     page.para(words(text(info, "summary")))?;
     page.describe(text(info, "description"), 0)?;
     let specification_version = root.lookup(key).map(shown).unwrap_or_default();
@@ -68,36 +70,33 @@ pub(crate) fn start<'a>(
 }
 
 pub(crate) fn authorization(security: JsonValue<'_>) -> Vec<Inline> {
-    let mut choices = Vec::new();
-    for requirement in security.items() {
+    let choices = security.items().map(|requirement| {
         let schemes = requirement.entries().map(|(name, scopes)| {
             if name == "$ref" {
                 return vec![code(&reference_name(&shown(scopes)))];
             }
             let mut scheme = vec![code(name)];
-            let scopes: Vec<_> = scopes
-                .items()
-                .map(|scope| vec![code(&shown(scope))])
-                .collect();
-            if !scopes.is_empty() {
+            let scopes = scopes.items().map(|scope| vec![code(&shown(scope))]);
+            let mut scopes = scopes.peekable();
+            if scopes.peek().is_some() {
                 push_words(&mut scheme, " with ");
-                scheme.append(&mut join(scopes, ", "));
+                extend(&mut scheme, join(scopes, ", "));
             }
             scheme
         });
         let schemes = join(schemes, " and ");
-        choices.push(if schemes.is_empty() {
+        if schemes.is_empty() {
             words("none")
         } else {
             schemes
-        });
-    }
+        }
+    });
+    let mut choices = join(choices, ", or ");
     if choices.is_empty() {
-        choices.push(words("none"));
+        choices = words("none");
     }
     let mut line = words("Authorization");
-    line.push(Inline::Space);
-    line.append(&mut join(choices, ", or "));
+    extend_facts(&mut line, choices);
     push_words(&mut line, ".");
     line
 }
@@ -107,14 +106,14 @@ pub(crate) fn write_security_schemes<'t>(
     schemas: &Schemas<'t>,
     root: JsonValue<'t>,
 ) -> Result<(), Failure> {
-    let mut rows = Vec::new();
+    let mut rows = Rows::default();
     let components = root.lookup("components");
     for (name, scheme) in components
         .into_iter()
         .flat_map(|components| entries(components, "securitySchemes"))
     {
         let scheme = schemas.resolve(scheme);
-        let mut details = Vec::new();
+        let mut details = Kept::new(Vec::new());
         for (key, label) in [
             ("scheme", "Scheme"),
             ("bearerFormat", "Bearer format"),
@@ -152,12 +151,14 @@ pub(crate) fn write_security_schemes<'t>(
                 extend_facts(&mut details, fact);
             }
         }
-        rows.push([
+        let description = page.description(text(scheme, "description"), Vec::new())?;
+        let row = [
             code_cell(name),
             text_cell(text(scheme, "type")),
-            cell(details),
-            page.description(text(scheme, "description"), Vec::new())?,
-        ]);
+            cell(Kept::into_inner(details)),
+            description,
+        ];
+        push(&mut rows, row)?;
     }
     if rows.is_empty() {
         return Ok(());

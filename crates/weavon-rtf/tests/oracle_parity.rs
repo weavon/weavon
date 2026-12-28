@@ -473,19 +473,15 @@ fn review_writer_cases() {
             &expected.stdout,
             name
         ));
-        let stderr = String::from_utf8(expected.stderr).unwrap();
-        let warnings: Vec<_> = stderr
-            .lines()
-            .filter_map(|line| line.strip_prefix("[WARNING] "))
-            .map(|warning| warning.trim_end_matches(':'))
+        let stderr: String = context
+            .log()
+            .iter()
+            .map(|message| message.render())
             .collect();
         assert_eq!(
-            context
-                .log()
-                .iter()
-                .map(|message| message.text())
-                .collect::<Vec<_>>(),
-            warnings
+            stderr,
+            String::from_utf8(expected.stderr).unwrap(),
+            "{name}"
         );
     }
 

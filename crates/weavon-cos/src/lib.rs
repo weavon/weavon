@@ -36,11 +36,15 @@ mod forms;
 #[cfg(feature = "document")]
 mod geometry;
 #[cfg(feature = "document")]
+mod hyphen;
+#[cfg(feature = "document")]
 mod incremental;
 #[cfg(feature = "document")]
 mod layers;
 #[cfg(feature = "document")]
 mod limits;
+#[cfg(feature = "document")]
+mod map;
 #[cfg(feature = "document")]
 mod object;
 #[cfg(feature = "document")]
@@ -64,6 +68,10 @@ mod parser;
 #[cfg(feature = "document")]
 mod pdfx;
 #[cfg(feature = "document")]
+mod raw;
+#[cfg(feature = "document")]
+pub mod read;
+#[cfg(feature = "document")]
 mod redact;
 #[cfg(feature = "document")]
 mod repair;
@@ -84,46 +92,53 @@ mod stream;
 #[cfg(feature = "document")]
 mod syntax;
 #[cfg(feature = "document")]
+mod tables;
+#[cfg(feature = "document")]
 mod text;
 #[cfg(feature = "document")]
 mod xref;
 
 #[cfg(feature = "document")]
 pub use {
-    assemble::{extract_pages, merge_documents, repair_document},
+    assemble::{TagSources, extract_pages, merge_documents, merge_tags, repair_document},
     doc::CosDoc,
     edit::{
         InfoKey, Rect, Rotation, Turn, crop_pages, rect_of, reorder_pages, rotate_pages, set_info,
     },
     encoding::{BaseEncoding, glyph_text},
     error::CosError,
-    filters::{Filter, FilterParms},
+    filters::{DataEnd, Filter, FilterParms, flate_len},
     font::StandardFont,
     forms::{
-        FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form,
-        list_form_fields,
+        FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, drawn_text,
+        fill_form, list_form_fields,
     },
+    hyphen::{should_dehyphenate_line_break, should_preserve_compound_hyphen},
     incremental::IncrementalWriter,
     limits::{CosLimits, Limit},
     object::{Dict, Indirect, Name, ObjRef, Object, PdfString, StreamRef, StringForm},
     optimize::{OptimizeOptions, OptimizeStats, optimize_pdf},
     page_range::{PageRange, PageRangeError},
     pages::Page,
-    parser::parse_object,
+    parser::{parse_object, parse_object_at, parse_raw_object, parse_raw_object_at},
     pdfx::{
-        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
-        PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
+        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfAClaim,
+        PdfXFinding, PdfXProfile, PdfXReport, PdfXRuleId, StandardClaims, Xmp, check_facturx,
+        check_pdfx, check_pdfx_source, remove_claims, unshared_claims,
     },
+    raw::{RawDict, RawNumber, RawObject},
     redact::{
-        LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
-        redact_pdf, verify_redaction,
+        LeakPlace, PdfAudit, RedactOptions, RedactStats, RedactTarget, RedactionLeak,
+        RedactionReport, RemainingText, audit_text, count_text_matches, redact_pdf, remaining_text,
+        verify_redaction,
     },
+    repair::object_header,
     revision::{Anomaly, AnomalyKind},
-    serialize::write_object,
+    serialize::{write_object, write_raw_object},
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },
     stamp_font::{EmbeddedFont, FontFormat, StampFont},
-    syntax::{Lexer, ParsePolicy, Token, is_delimiter, is_whitespace},
-    xref::{Revision, XrefEntry, XrefKind},
+    syntax::{Lexer, OpenString, ParsePolicy, Token, is_delimiter, is_whitespace},
+    xref::{Revision, StreamRow, TableRow, XrefEntry, XrefKind, stream_rows},
 };

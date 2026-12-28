@@ -1,5 +1,5 @@
 //! Syntax highlighting with the same results as `skylighting` 0.15, the
-//! highlighter of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! highlighter of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! The crate reads KDE syntax definitions, splits code into typed tokens and
 //! formats the tokens as HTML or LaTeX with a highlight style.

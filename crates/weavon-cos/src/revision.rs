@@ -1,7 +1,11 @@
 //! The bytes of a revision and of a value, for a caller that checks what a
 //! signature covers (ISO 32000-1, 7.5.6 and 12.8.1).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+
+use weavon_core::SortCold as _;
+
+use crate::map::{CosMap, CosSet};
 use std::ops::Range;
 
 use crate::cursor::Cursor;
@@ -186,8 +190,8 @@ impl CosDoc<'_> {
         let limits = repairing(self.limits());
         let mut checks = Checks {
             limits: &limits,
-            end_by_section: HashMap::new(),
-            seen: HashSet::new(),
+            end_by_section: CosMap::new(),
+            seen: CosSet::new(),
             found: Vec::new(),
         };
         checks.objects(self, self.index().iter().map(|(&num, &entry)| (num, entry)))?;
@@ -196,7 +200,7 @@ impl CosDoc<'_> {
         checks.updates(self)?;
         checks.trailing_bytes(self)?;
         let mut found = checks.found;
-        found.sort_by_key(|anomaly| (anomaly.span.start, anomaly.span.end, anomaly.kind));
+        found.sort_cold_by_key(|anomaly| (anomaly.span.start, anomaly.span.end, anomaly.kind));
         found.dedup();
         Ok(found)
     }
@@ -211,8 +215,8 @@ fn repairing(limits: &CosLimits) -> CosLimits {
 
 struct Checks<'l> {
     limits: &'l CosLimits,
-    end_by_section: HashMap<u64, u64>,
-    seen: HashSet<Check>,
+    end_by_section: CosMap<u64, u64>,
+    seen: CosSet<Check>,
     found: Vec<Anomaly>,
 }
 
@@ -262,7 +266,7 @@ impl Checks<'_> {
         let mut checks: Vec<Check> = entries
             .filter_map(|(num, entry)| Check::of(num, entry))
             .collect();
-        checks.sort_unstable();
+        checks.sort_cold();
         checks
             .into_iter()
             .try_for_each(|check| self.object(doc, check))

@@ -50,7 +50,7 @@ fn json_text(value: JsonValue<'_>) -> String {
 }
 
 fn own(text: &str) -> Result<String, Failure> {
-    let json = to_json(&crate::with_unix_line_ends(text.to_owned()))?;
+    let json = to_json(&crate::with_unix_line_ends(text.to_owned())?)?;
     let tape = JsonTape::parse_with_max_values(json.as_bytes(), usize::MAX)
         .unwrap_or_else(|error| panic!("the JSON of {text:?} is {json:?}: {error}"));
     Ok(json_text(tape.root()))

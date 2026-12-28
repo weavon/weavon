@@ -306,21 +306,27 @@ impl ShieldFinding {
         self.code == rules::INCOMPLETE_CODE
     }
 
+    /// Maps the byte range of this finding to its input file.
+    pub fn span_in(&self, file: FileId) -> Option<ByteSpan> {
+        let (start, end) = self.byte_span?;
+        Some(ByteSpan::new(
+            file,
+            u32::try_from(start).ok()?,
+            u32::try_from(end).ok()?,
+        ))
+    }
+
     /// Returns the warning diagnostic of `docs/adr/0011-errors.md`. Its
     /// `loc` is the full locator, when the finding has one. A finding about
     /// an unread part has no `fix`, because no change of the document
     /// removes it.
-    pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
-        self.diagnostic_entry(None)
+    pub fn to_diagnostic_entry(&self, file: FileId) -> DiagnosticEntry {
+        self.diagnostic_entry(file, None)
     }
 
-    fn diagnostic_entry(&self, source: Option<&str>) -> DiagnosticEntry {
+    fn diagnostic_entry(&self, file: FileId, source: Option<&str>) -> DiagnosticEntry {
         let mut diagnostic = Diagnostic::warning(self.code, self.message.clone());
-        if let Some((start, end)) = self.byte_span
-            && let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(end))
-        {
-            diagnostic = diagnostic.with_span(ByteSpan::new(FileId(0), start, end));
-        }
+        diagnostic.primary = self.span_in(file);
         let mut entry = DiagnosticEntry::from(diagnostic);
         if !self.is_incomplete() {
             entry = entry.with_fix(DiagnosticFix::new(self.fix.clone()));
@@ -419,10 +425,10 @@ impl ShieldReport {
 
     /// Returns the diagnostic of each finding, with the locator or the
     /// source name as its `loc`.
-    pub fn to_diagnostic_entries(&self) -> Vec<DiagnosticEntry> {
+    pub fn to_diagnostic_entries(&self, file: FileId) -> Vec<DiagnosticEntry> {
         self.findings
             .iter()
-            .map(|finding| finding.diagnostic_entry(self.source_name.as_deref()))
+            .map(|finding| finding.diagnostic_entry(file, self.source_name.as_deref()))
             .collect()
     }
 }

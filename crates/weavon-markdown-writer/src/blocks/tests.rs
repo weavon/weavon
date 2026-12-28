@@ -198,7 +198,7 @@ fn alphabetic_numbers_wrap_after_z() {
 #[test]
 fn a_line_break_in_a_commonmark_heading() {
     let blocks = r##"[{"t":"Header","c":[4,["",[],[]],[{"t":"Str","c":"a"},{"t":"LineBreak"},{"t":"Str","c":"b"}]]},{"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"c"},{"t":"LineBreak"},{"t":"Str","c":"dd"}]]}]"##;
-    assert_eq!(write_json("gfm", blocks), "#### a\\\nb\n\nc\\\ndd\n==");
+    assert_eq!(write_json("gfm", blocks), "#### a b\n\nc\\\ndd\n==");
 }
 /// Writes JSON blocks in a format with extension changes, with the
 /// reference options of a command line.
@@ -251,7 +251,7 @@ fn link_paragraphs(paragraphs: Paragraphs<'_>) -> String {
     format!("[{}]", paragraphs.join(","))
 }
 
-/// `pandoc -f json -t markdown --reference-links` (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->): labels
+/// `pandoc -f json -t markdown --reference-links` (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->): labels
 /// that differ only in white space are one label, and a target that
 /// had the numbered label `N` in an earlier block gets `xN`.
 #[test]
@@ -323,7 +323,7 @@ fn the_html_form_works_with_syntax_definitions() {
     assert_eq!(text, "<img src=\"p\" id=\"i\" alt=\"x\" /> y\n");
 }
 
-/// The cases below are what `pandoc -f json -t FORMAT ARGS` gave (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+/// The cases below are what `pandoc -f json -t FORMAT ARGS` gave (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
 /// `tools/json_cases_probe.py` runs them again.
 type Case = (
     &'static str,

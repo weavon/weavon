@@ -804,7 +804,7 @@ fn a_font_program_that_holds_the_term_stays_unchanged_and_fails_the_check() {
     assert_eq!(leaks, [LeakPlace::Stream(r)], "{found:?}");
 }
 
-fn page_content(doc: &CosDoc<'_>) -> Vec<u8> {
+pub(crate) fn page_content(doc: &CosDoc<'_>) -> Vec<u8> {
     let page = &doc.pages().unwrap()[0];
     let Some(Object::Array(parts)) = page.dict.get(b"Contents") else {
         return crate::common::contents(doc, page);

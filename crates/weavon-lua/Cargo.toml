@@ -37,8 +37,8 @@ weavon-buildutil.workspace = true
 cc = { workspace = true }
 
 # The same lints as the workspace, but `unsafe_code` is `deny` in place of
-# `forbid`: ADR 11 and ADR 19 permit two `unsafe` calls, and `forbid` cannot have an
-# exception.
+# `forbid`. The calls of the C interface of Lua need `unsafe` (ADR 11 and
+# ADR 19), and `forbid` cannot have an exception.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

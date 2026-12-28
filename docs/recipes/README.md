@@ -13,6 +13,10 @@ A recipe is a tested way to do one job with the `weavon` commands of today. Each
 | [Clip and dates](clip-and-dates.md) | Clipboard text to Markdown, and the dates of a document to a calendar |
 | [Booklets, handouts, and labels](booklets-and-labels.md) | Arrange text on A4 sheets for folding or cutting |
 | [FOIA disclosure kit](foia-kit.md) | Redact transcripts and verify a PDF for each recipient |
+| [Chat export merge](chat-merge.md) | Merge JSON chat exports by stable message ID while keeping conflicts and provenance |
+| [EDL cut lists and captions](edl-cutlist.md) | Build CMX 3600 cut lists, retime subtitles, and export SSML with no audio codecs |
+| [Read-along EPUB 3](read-along-epub.md) | Package EPUB 3 Media Overlays with SMIL cues, audio, and an alignment report |
+| [Email HTML and MIME](email-html.md) | Write inline-CSS email HTML and `.eml` packages with `Content-ID` images and a size report |
 
 The scripts need Python 3.11 or later and use only its standard library, so they run on macOS, Linux, and Windows. Run the commands of a page from the root of the repository, or change `tools/recipes/` to the folder where you keep the files.
 

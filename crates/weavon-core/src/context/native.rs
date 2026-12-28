@@ -3,8 +3,6 @@
     reason = "`NativeHost` makes the real file system, environment and process calls"
 )]
 
-use weavon_ast::slicing::SliceExt as _;
-
 use std::io;
 use std::sync::OnceLock;
 
@@ -17,7 +15,7 @@ use crate::logging::LogMessage;
 
 use super::files::{
     copy_real_file, is_plain_file_name, list_real_directory, map_windows_open_error,
-    read_real_file_limited, real_path_kind, write_real_media_file,
+    read_real_file_limited, real_path_kind, temporary_folder_names, write_real_media_file,
 };
 use super::net::{NetworkGuard, http_error, native_fetch, native_fetch_stream};
 use super::{
@@ -137,8 +135,8 @@ pub(super) fn os_text(text: &std::ffi::OsStr) -> Text {
 /// assert_eq!(NetworkPolicy::default(), NetworkPolicy::Disabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, false), NetworkPolicy::Enabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, true), NetworkPolicy::Disabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, false), NetworkPolicy::Enabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, true), NetworkPolicy::Disabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, false), NetworkPolicy::Enabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, true), NetworkPolicy::Disabled);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkPolicy {
@@ -260,7 +258,7 @@ impl Host for NativeHost {
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        std::path::Path::new(path).is_file()
+        crate::os_path::decode(path).is_file()
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
@@ -328,7 +326,9 @@ impl Host for NativeHost {
     fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
         match stream {
             StandardStream::Output => write_stream(stream, bytes),
-            StandardStream::Error => write_stream(stream, &crate::terminal_bytes(bytes)),
+            StandardStream::Error => {
+                write_stream(stream, &crate::diagnostics::terminal_bytes(bytes))
+            }
         }
     }
 
@@ -482,7 +482,6 @@ impl Host for NativeHost {
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        use std::hash::{BuildHasher, RandomState};
         if !is_plain_file_name(template) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -493,11 +492,9 @@ impl Host for NativeHost {
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        let seed = RandomState::new();
         let mut last_error = None;
-        for attempt in 0..100_u32 {
-            let suffix = seed.hash_one(attempt);
-            let path = std::path::Path::new(parent).join(format!("{template}-{suffix:016x}"));
+        for name in temporary_folder_names(template) {
+            let path = std::path::Path::new(parent).join(name);
             match builder.create(&path) {
                 Ok(()) => return path_text(&path),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -623,22 +620,28 @@ fn run_process_inner(
     };
     check_abort(false)?;
     let mut child = start_process(request)?;
-    let (ready, done) = std::sync::mpsc::channel();
+    let collector = PipeCollector::new(2);
     spawn_pipe_reader(
         0,
-        child.stdout.take(),
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stdout_bytes,
         "Standard output",
         idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
-        ready.clone(),
+        collector.clone(),
     );
     spawn_pipe_reader(
         1,
-        child.stderr.take(),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stderr_bytes,
         "Standard error",
         None,
-        ready,
+        collector.clone(),
     );
     let stop = |child: &mut std::process::Child, error: io::Error| {
         let _ = child.kill();
@@ -651,14 +654,8 @@ fn run_process_inner(
     let mut finished = 0;
     let mut stdout_done = false;
     while finished < 2 {
-        let received = match step {
-            Some(step) => done.recv_timeout(step),
-            None => done
-                .recv()
-                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-        };
-        match received {
-            Ok((index, Ok(bytes))) => {
+        match collector.recv(step) {
+            PipeRecv::Item(index, Ok(bytes)) => {
                 if index == 0 {
                     stdout_done = true;
                 }
@@ -667,13 +664,13 @@ fn run_process_inner(
                 }
                 finished += 1;
             }
-            Ok((_, Err(error))) => return stop(&mut child, error),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            PipeRecv::Item(_, Err(error)) => return stop(&mut child, error),
+            PipeRecv::Timeout => {
                 if let Err(error) = check_abort(stdout_done) {
                     return stop(&mut child, error);
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            PipeRecv::Disconnected => {
                 return stop(
                     &mut child,
                     io::Error::other("process pipe channel disconnected"),
@@ -702,68 +699,6 @@ fn run_process_inner(
     })
 }
 
-/// Reads a pipe of a child process on a detached thread and sends the bytes
-/// with the index of the pipe.
-fn spawn_pipe_reader(
-    index: usize,
-    pipe: Option<impl io::Read + Send + 'static>,
-    limit: Option<u64>,
-    name: &'static str,
-    activity: Option<(
-        std::time::Instant,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    )>,
-    ready: std::sync::mpsc::Sender<(usize, io::Result<Vec<u8>>)>,
-) {
-    std::thread::spawn(move || {
-        let _ = ready.send((index, read_process_pipe(pipe, limit, name, activity)));
-    });
-}
-
-/// Reads a pipe of a child process in chunks, enforcing an optional byte limit
-/// and updating `activity` on each received chunk.
-pub(super) fn read_process_pipe(
-    pipe: Option<impl io::Read>,
-    limit: Option<u64>,
-    name: &str,
-    activity: Option<(
-        std::time::Instant,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    )>,
-) -> io::Result<Vec<u8>> {
-    use std::sync::atomic::Ordering;
-
-    let mut bytes = Vec::new();
-    let Some(mut pipe) = pipe else {
-        return Ok(bytes);
-    };
-    let mut chunk = [0u8; 16384];
-    loop {
-        match io::Read::read(&mut pipe, &mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                if let Some((started, ref last_ms)) = activity {
-                    let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    last_ms.store(elapsed, Ordering::Relaxed);
-                }
-                if let Some(limit) = limit {
-                    let new_len = (bytes.len() as u64).saturating_add(n as u64);
-                    if new_len > limit {
-                        return Err(io::Error::new(
-                            io::ErrorKind::FileTooLarge,
-                            weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
-                        ));
-                    }
-                }
-                bytes.extend_from_slice(chunk.at(..n));
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(bytes)
-}
-
 #[cfg(unix)]
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
@@ -777,6 +712,10 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
+
+pub(super) use super::native_pipe::{
+    PipeCollector, PipeRecv, read_process_pipe, spawn_pipe_reader,
+};
 
 /// A [`NativeHost`] with a [`NetworkPolicy`] of its own.
 ///

@@ -1,12 +1,12 @@
 //! Moves each local resource of the book into the package before the HTML
 //! step, so that the HTML writer sees the package paths.
 //!
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does this in two passes over the whole book, metadata first.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does this in two passes over the whole book, metadata first.
 //! The first pass rewrites each image, each webtex formula and each raw HTML
 //! inline. The second pass rewrites each raw HTML block. The media files take
 //! their numbers in that order.
 
-use weavon_ast::walk::{walk_blocks_mut, walk_inlines_mut};
+use weavon_ast::walk::{VisitorMut, walk_blocks_mut, walk_mut};
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Pandoc, Target, Text};
 use weavon_core::shared::IntoText;
 use weavon_core::{Context, FormatId, HtmlMathMethod};
@@ -14,8 +14,10 @@ use weavon_html::EpubVersion;
 use weavon_html::shared::url_encode;
 use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 
+use super::figure::leave_text_to_caption;
 use super::resources::Resources;
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Keep as _};
 
 pub(super) fn embed_media(
     doc: &mut Pandoc,
@@ -24,12 +26,23 @@ pub(super) fn embed_media(
     resources: &mut Resources,
     context: &mut Context,
 ) -> Result<()> {
-    let mut status = Ok(());
-    walk_inlines_mut(doc, |inline| {
-        if status.is_ok() {
-            status = embed_inline(inline, math, version, resources, context);
-        }
-    });
+    let mut inlines = InlineMedia {
+        math,
+        version,
+        resources,
+        context,
+        status: Ok(()),
+        may_need_block_pass: false,
+    };
+    walk_mut(doc, &mut inlines);
+    let InlineMedia {
+        mut status,
+        may_need_block_pass,
+        ..
+    } = inlines;
+    if !may_need_block_pass {
+        return status;
+    }
     walk_blocks_mut(doc, |block| {
         if status.is_ok()
             && let Block::RawBlock(raw) = block
@@ -37,8 +50,38 @@ pub(super) fn embed_media(
         {
             status = raw_html(&raw.1, resources, context).map(|text| raw.1 = text);
         }
+        if context.compat_mode().is_native() {
+            leave_text_to_caption(block, |url| resources.is_missing(url));
+        }
     });
     status
+}
+
+struct InlineMedia<'a> {
+    math: &'a HtmlMathMethod,
+    version: EpubVersion,
+    resources: &'a mut Resources,
+    context: &'a mut Context,
+    status: Result<()>,
+    may_need_block_pass: bool,
+}
+
+impl VisitorMut for InlineMedia<'_> {
+    fn inline(&mut self, inline: &mut Inline) {
+        if self.status.is_ok() {
+            self.status = embed_inline(
+                inline,
+                self.math,
+                self.version,
+                self.resources,
+                self.context,
+            );
+        }
+    }
+
+    fn block(&mut self, block: &mut Block) {
+        self.may_need_block_pass |= matches!(block, Block::RawBlock(..) | Block::Figure(..));
+    }
 }
 
 fn embed_inline(
@@ -88,7 +131,7 @@ fn embed_inline(
     Ok(())
 }
 
-/// Tests a raw format name with exact case, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does for raw HTML
+/// Tests a raw format name with exact case, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does for raw HTML
 /// in an EPUB.
 fn is_html(format: &Format, version: EpubVersion) -> bool {
     let own = match version {
@@ -107,7 +150,7 @@ fn is_html(format: &Format, version: EpubVersion) -> bool {
 /// package and matches tag and attribute names without regard to case.
 fn raw_html(text: &str, resources: &mut Resources, context: &mut Context) -> Result<Text> {
     let native = context.compat_mode().is_native();
-    let mut tokens: Vec<TokenKind> = tokenize(text).into_iter().map(|token| token.kind).collect();
+    let mut tokens: Vec<TokenKind> = tokenize(text).into_iter().map(|token| token.kind).gather();
     for token in &mut tokens {
         let TokenKind::Open(name, attributes) = token else {
             continue;
@@ -121,7 +164,7 @@ fn raw_html(text: &str, resources: &mut Resources, context: &mut Context) -> Res
             else {
                 continue;
             };
-            attributes.retain(|(name, _)| !same(name));
+            attributes.keep(|(name, _)| !same(name));
             if !source.is_empty() {
                 let url = resources.embed(&source, context)?;
                 attributes.push(((*key).into_text(), url.into_text()));

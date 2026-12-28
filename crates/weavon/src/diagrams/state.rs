@@ -13,9 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::budget::Budget;
-use super::graph::{
-    Direction, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, draw_edge_label, place_edge_labels,
-};
+use super::graph::{Direction, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, draw_edge_labels};
 use super::source::strip_comment;
 use super::svg::Svg;
 use super::theme::Theme;
@@ -469,8 +467,7 @@ pub(crate) fn render_state(
         }
     }
 
-    let mut svg =
-        Svg::new(ids, *theme).with_margin(super::metrics::Metrics::mermaid().canvas_margin);
+    let mut svg = Svg::new(ids, *theme).with_metrics(&super::metrics::Metrics::mermaid());
     let mut edge_labels = Vec::new();
     let mut node_boxes = Vec::new();
     draw_scope(
@@ -483,11 +480,7 @@ pub(crate) fn render_state(
         &mut node_boxes,
         budget,
     )?;
-    let placed = place_edge_labels(edge_labels, &node_boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, edge_labels, &node_boxes, budget)?;
     svg.finish_titled("State diagram", diagram.title.as_deref())
 }
 

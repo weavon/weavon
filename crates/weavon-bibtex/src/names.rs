@@ -1,38 +1,36 @@
 use crate::CrateResult as Result;
 use weavon_ast::{MetaValue, Text};
 use weavon_core::Limits;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::stringify;
 use weavon_latex_reader::FieldOptions;
 
-use crate::{Fields, parse_field, string};
+use crate::{Fields, parse_field, sorted, string};
 
-/// Splits a list at separators outside protected groups.
 pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+    let (text_bytes, separator) = (text.as_bytes(), separator.as_bytes());
     let mut parts = Vec::new();
     let mut depth = 0usize;
-    let mut escaped = false;
     let mut start = 0;
-    let mut end = 0;
-    for (index, c) in text.char_indices() {
-        if index < end {
-            continue;
-        }
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if depth == 0 && weavon_core::shared::str_from(text, index).starts_with(separator) {
+    let mut index = 0;
+    while let Some(&byte) = text_bytes.get(index) {
+        if depth == 0
+            && separator.first() == Some(&byte)
+            && text_bytes.get(index..index + separator.len()) == Some(separator)
+        {
             parts.push(weavon_core::shared::str_range(text, start, index).trim());
-            end = index + separator.len();
-            start = end;
-        } else {
-            match c {
-                '\\' => escaped = true,
-                '{' => depth += 1,
-                '}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
+            index += separator.len();
+            start = index;
+            continue;
         }
+        match byte {
+            // An escaped character does not separate or group.
+            b'\\' => index += 1,
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += 1;
     }
     parts.push(weavon_core::shared::str_from(text, start).trim());
     parts
@@ -43,10 +41,20 @@ pub(crate) fn split_and(text: &str) -> Vec<&str> {
 }
 
 pub(crate) fn normalized(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 fn plain(text: &str, limits: &Limits) -> Result<Option<Text>> {
+    if text.split(' ').all(crate::is_plain_latex_word) {
+        return Ok(Some(weavon_core::shared::text_from(text)));
+    }
     Ok(parse_field(text, FieldOptions::default(), limits)?.map(|parts| stringify(&parts)))
 }
 
@@ -57,7 +65,7 @@ pub(crate) fn bib(text: &str, use_prefix: bool, limits: &Limits) -> Result<Optio
         let Some(name) = bib_name(part, use_prefix, limits)? else {
             return Ok(None);
         };
-        names.push(MetaValue::MetaMap(name));
+        names.push(sorted(name));
     }
     Ok(Some(MetaValue::MetaList(names)))
 }
@@ -66,7 +74,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
     let mut name = Fields::new();
     if text == "others" || whole_group(text) {
         return Ok(plain(text, limits)?.map(|value| {
-            string(&mut name, "literal", value);
+            string(&mut name, "literal", &value);
             name
         }));
     }
@@ -93,7 +101,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
             let Some(value) = plain(value.trim(), limits)? else {
                 return Ok(None);
             };
-            string(&mut name, key, value);
+            string(&mut name, key, &value);
         }
         return Ok(Some(name));
     }
@@ -105,7 +113,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
             if key == "given" {
                 value = space_initials(&value);
             }
-            string(&mut name, key, value);
+            string(&mut name, key, &value);
         }
     }
     Ok(Some(name))
@@ -171,7 +179,7 @@ fn lowercase(word: &str) -> bool {
         && (word.starts_with("{\\")
             || word
                 .chars()
-                .find(|c| c.is_alphabetic())
+                .find(|c| is_haskell_alpha(*c))
                 .is_some_and(char::is_lowercase))
 }
 
@@ -214,10 +222,10 @@ pub(crate) fn ris(text: &str) -> MetaValue {
     let text = normalized(text);
     for (key, value) in name_parts(&split(&text, ","), false) {
         if !value.is_empty() {
-            string(&mut name, key, value);
+            string(&mut name, key, &value);
         }
     }
-    MetaValue::MetaMap(name)
+    sorted(name)
 }
 
 fn space_initials(text: &str) -> Text {

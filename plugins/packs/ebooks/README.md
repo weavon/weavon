@@ -62,7 +62,7 @@ The text of `head`, `script`, and `style` is not read. The plugin decodes the na
 
 A comic book archive is a ZIP archive of page images: `jpg`, `jpeg`, `png`, `webp`, `gif`, and `avif`. The pages are the images in the natural order of their paths, so `page2.jpg` comes before `page10.jpg`. The plugin ignores the files and folders whose names start with a dot, such as the `._` files in the `__MACOSX/` folder. Each page is a figure with the identifier `page-N`, the caption `Page N`, and the image. The plugin reads only the names of the images.
 
-The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. An Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name and its text is UTF-8.
+The name of an archive entry is UTF-8 when bit 11 of its flags is set, and code page 437 when it is not. For a name in code page 437, an Info-ZIP Unicode Path field (`0x7075`) replaces the name when its CRC-32 is that of the name and its text is UTF-8.
 
 `ComicInfo.xml` gives the metadata. The plugin finds it, in any case, at the top of the archive or in the one folder that holds it. The file can be UTF-8 or UTF-16 with a byte order mark.
 
@@ -133,9 +133,9 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 
 ## Fuel
 
-The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. The fuel limit of `PluginLimits::restricted()` is 25 million, and approximately 18,000 words use all of it. The default fuel limit of 50 million permits approximately 36,000 words. A longer book ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
+The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. Approximately 16,200 words use all of the restricted limit, and approximately 32,800 words use all of the library default. The plugin asks the host for its fuel before each step, and a book that needs more fuel ends with `Limit`. The JSON encoder of `weavon_ast` uses approximately one sixth of the fuel.
 
-The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 16 million.
+The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 14.5 million.
 
 The fuel of a comic book archive grows with its entry count and the size of `ComicInfo.xml`, because the plugin does not read the images. The fuel of an XPS document grows with its glyph runs, and the fuel of a screenplay grows with its size.
 

@@ -34,15 +34,15 @@ impl<'a> Reader<'a> {
         Reader { rest: bytes }
     }
 
-    pub(crate) fn only(bytes: &'a [u8], tag: u8) -> Result<Tlv<'a>> {
+    pub(crate) fn only(bytes: &'a [u8], tag: u8) -> Result<&'a [u8]> {
         let mut reader = Reader::new(bytes);
-        let value = reader.expect(tag)?;
+        let value = reader.value(tag)?;
         reader.finish()?;
         Ok(value)
     }
 
     pub(crate) fn enter_only(bytes: &'a [u8], tag: u8) -> Result<Self> {
-        Reader::only(bytes, tag).map(|value| Reader::new(value.value))
+        Reader::only(bytes, tag).map(Reader::new)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -76,8 +76,16 @@ impl<'a> Reader<'a> {
         }
     }
 
+    pub(crate) fn value(&mut self, tag: u8) -> Result<&'a [u8]> {
+        self.expect(tag).map(|found| found.value)
+    }
+
+    pub(crate) fn whole(&mut self, tag: u8) -> Result<&'a [u8]> {
+        self.expect(tag).map(|found| found.whole)
+    }
+
     pub(crate) fn enter(&mut self, tag: u8) -> Result<Reader<'a>> {
-        Ok(Reader::new(self.expect(tag)?.value))
+        self.value(tag).map(Reader::new)
     }
 
     pub(crate) fn finish(&self) -> Result<()> {

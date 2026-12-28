@@ -10,7 +10,7 @@ use crate::tree::Aligns;
 /// description does not give.
 const MAX_COLUMNS: usize = 4096;
 
-impl Parser {
+impl Parser<'_> {
     /// The column description of `array`, in braces.
     pub(super) fn array_columns(&mut self) -> Parsed<Aligns> {
         self.expect_brace()?;

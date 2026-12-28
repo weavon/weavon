@@ -28,7 +28,7 @@ pub enum Unit {
 }
 
 impl Dimension {
-    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does: digits, an optional fraction
+    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does: digits, an optional fraction
     /// (`.` and digits), optional spaces and a unit: `px`, `cm`, `mm`, `in`,
     /// `inch`, `pt`, `pc`, `em` or `%`. A number without a unit is in pixels.
     /// A number too large for an `f64` gives an infinite length, as in
@@ -77,7 +77,7 @@ impl Dimension {
     }
 
     /// Parses a length as [`Dimension::parse`] does, but a number too large
-    /// for a finite `f64` is no length. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes `Infinity` for
+    /// for a finite `f64` is no length. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes `Infinity` for
     /// it, which is not a valid length in an XML length attribute.
     pub fn parse_finite(text: &str) -> Option<Dimension> {
         Dimension::parse(text).filter(|dimension| match dimension {

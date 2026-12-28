@@ -12,7 +12,8 @@ use weavon_ast::slicing::SliceExt as _;
 use super::budget::Budget;
 use super::config::MermaidConfig;
 use super::graph::{Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, one_line};
-use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width};
+use super::metrics::{MERMAID_LINE_HEIGHT as LINE_HEIGHT, Metrics};
+use super::svg::{Anchor, Marker, Stroke, Svg, label_lines, text_width};
 use super::theme::Theme;
 
 #[derive(Debug, Clone)]
@@ -430,8 +431,7 @@ fn layout(
     budget: &Budget,
 ) -> crate::StrResult<String> {
     let Columns { widths, xs } = column_positions(diagram);
-    let mut svg =
-        Svg::new(ids, *theme).with_margin(super::metrics::Metrics::mermaid().canvas_margin);
+    let mut svg = Svg::new(ids, *theme).with_metrics(&Metrics::mermaid());
     let PlacedEvents {
         later,
         frames,
@@ -528,7 +528,7 @@ fn column_positions(diagram: &Diagram) -> Columns {
     let widths: Vec<f64> = diagram
         .participants
         .iter()
-        .map(|p| (label_size(&label_lines(&p.label)).0 + 24.0).max(80.0))
+        .map(|p| (Metrics::mermaid().label_size(&label_lines(&p.label)).0 + 24.0).max(80.0))
         .collect();
     // The space that each gap between two columns needs.
     let mut gaps: Vec<f64> = widths
@@ -542,7 +542,7 @@ fn column_positions(diagram: &Diagram) -> Columns {
         match event {
             Event::Message { from, to, text, .. } if from != to => {
                 let (low, high) = ((*from).min(*to), (*from).max(*to));
-                let need = label_size(&label_lines(text)).0 + 32.0;
+                let need = Metrics::mermaid().label_size(&label_lines(text)).0 + 32.0;
                 let span = high - low;
                 for gap in gaps.iter_mut().take(high).skip(low) {
                     *gap = gap.max(need / span as f64);
@@ -551,7 +551,10 @@ fn column_positions(diagram: &Diagram) -> Columns {
             Event::Message { from, text, .. } => {
                 if let Some(gap) = gaps.get_mut(*from) {
                     let w = widths.get(*from).copied().unwrap_or(80.0);
-                    let need = w / 2.0 + SELF_WIDTH + label_size(&label_lines(text)).0 + 24.0;
+                    let need = w / 2.0
+                        + SELF_WIDTH
+                        + Metrics::mermaid().label_size(&label_lines(text)).0
+                        + 24.0;
                     *gap = gap.max(need);
                 }
             }
@@ -586,8 +589,7 @@ fn place_events(
     let mut y = TOP + ACTOR_HEIGHT + 16.0;
     let mut frames: Vec<Frame> = Vec::new();
     let mut drawn_frames: Vec<Frame> = Vec::new();
-    let mut later =
-        Svg::new(ids, *theme).with_margin(super::metrics::Metrics::mermaid().canvas_margin);
+    let mut later = Svg::new(ids, *theme).with_metrics(&Metrics::mermaid());
     let mut boxes: Vec<Band> = Vec::new();
     let mut open_boxes: Vec<usize> = Vec::new();
     let mut active: Vec<Vec<(f64, usize)>> = vec![Vec::new(); diagram.participants.len()];
@@ -606,7 +608,7 @@ fn place_events(
                 activation,
             } => {
                 let lines = label_lines(text);
-                let (_, height) = label_size(&lines);
+                let (_, height) = Metrics::mermaid().label_size(&lines);
                 let text_present = !text.is_empty();
                 let label_room = if text_present { height + 4.0 } else { 4.0 };
                 y += label_room;
@@ -663,7 +665,7 @@ fn place_events(
                 text,
             } => {
                 let lines = label_lines(text);
-                let (text_w, text_h) = label_size(&lines);
+                let (text_w, text_h) = Metrics::mermaid().label_size(&lines);
                 let width = (text_w + 20.0).max(80.0);
                 let height = text_h + 12.0;
                 let xf = xs.get(*first).copied().unwrap_or(0.0);

@@ -52,7 +52,7 @@ pub(super) mod rules {
 
     use weavon_core::{Extension, ReaderOptions, Result, TrackChanges};
 
-    use crate::audit::{LossCategory, LossEvent, LossOrigin, LossSeverity};
+    use crate::audit::{LossCategory, LossEvent, LossOrigin, LossSeverity, Rule};
 
     /// Checks the conversion deadline.
     pub(crate) type Check<'a> = &'a dyn Fn() -> Result<()>;
@@ -60,18 +60,67 @@ pub(super) mod rules {
     /// The scan checks the deadline after this number of tags.
     const TAGS_PER_CHECK: usize = 4096;
 
-    fn event(
-        code: &str,
-        severity: LossSeverity,
-        category: LossCategory,
-        part: &str,
-        count: usize,
-        message: String,
-    ) -> LossEvent {
-        LossEvent::new(code, severity, category, LossOrigin::Reader, message)
-            .with_subject(part.to_owned())
-            .with_count(u32::try_from(count).unwrap_or(u32::MAX))
+    fn add(events: &mut Vec<LossEvent>, rule: &Rule, part: &str, count: usize, value: &str) {
+        if count > 0 {
+            let event = rule.event(LossOrigin::Reader, &[&count.to_string(), value]);
+            events.push(
+                event
+                    .with_subject(part.to_owned())
+                    .with_count(u32::try_from(count).unwrap_or(u32::MAX)),
+            );
+        }
     }
+
+    static TEXT_BOX: Rule = Rule::new(
+        LossSeverity::Flattened,
+        LossCategory::OfficeElement,
+        "office-text-box-flattened\0\0 text box(es) in \0: the text stays, but the box, its position and its frame go",
+    );
+    static SMART_ART: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::OfficeElement,
+        "office-smartart-dropped\0\0 SmartArt diagram(s) in \0 are not in the output",
+    );
+    static CHART: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::OfficeElement,
+        "office-chart-dropped\0\0 chart(s) in \0 are not in the output",
+    );
+    static SHAPE: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::OfficeElement,
+        "office-shape-dropped\0\0 drawing shape(s) in \0 are not in the output",
+    );
+    static DOCX_CHANGE: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::TrackedChange,
+        "office-tracked-change-dropped\0\0 tracked change(s): the output keeps only \0, without the authors and dates (use --track-changes=all to keep them)",
+    );
+    static DOCX_COMMENT: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::Comment,
+        "office-comment-dropped\0\0 comment(s) are not in the output (use --track-changes=all to keep them)",
+    );
+    static DOCX_STYLE: Rule = Rule::new(
+        LossSeverity::Flattened,
+        LossCategory::Style,
+        "office-custom-style-flattened\0\0 custom style(s) go: \0 (use -f docx+styles to keep them as custom-style attributes)",
+    );
+    static SLIDE_COMMENT: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::Comment,
+        "office-comment-dropped\0\0 slide comment(s) are not in the output",
+    );
+    static COMMENT: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::Comment,
+        "office-comment-dropped\0\0 comment(s) are not in the output",
+    );
+    static CHANGE: Rule = Rule::new(
+        LossSeverity::Dropped,
+        LossCategory::TrackedChange,
+        "office-tracked-change-dropped\0\0 tracked change(s) are not in the output",
+    );
 
     /// Returns the index of the first `needle` at or after `from`, else the
     /// end of `text`.
@@ -109,7 +158,7 @@ pub(super) mod rules {
     pub(crate) fn for_each_start_tag<'a>(
         xml: &'a str,
         check: Check<'_>,
-        mut visit: impl FnMut(&'a str, &'a str),
+        visit: &mut dyn FnMut(&'a str, &'a str),
     ) -> Result<()> {
         let bytes = xml.as_bytes();
         let mut at = 0;
@@ -204,14 +253,14 @@ pub(super) mod rules {
     /// Returns the number of start tags of each element name in `xml`.
     pub(crate) fn count_elements<'a>(xml: &'a str, check: Check<'_>) -> Result<Counts<'a>> {
         let mut counts = Counts::default();
-        for_each_start_tag(xml, check, |name, _| counts.add(name))?;
+        for_each_start_tag(xml, check, &mut |name, _| counts.add(name))?;
         Ok(counts)
     }
 
     /// Returns the identifiers of the styles with `w:customStyle="1"`.
     fn custom_styles(styles: &str, check: Check<'_>) -> Result<HashSet<String>> {
         let mut ids = HashSet::new();
-        for_each_start_tag(styles, check, |name, attributes| {
+        for_each_start_tag(styles, check, &mut |name, attributes| {
             if name != "w:style"
                 || !matches!(
                     attribute(attributes, "w:customStyle"),
@@ -233,67 +282,14 @@ pub(super) mod rules {
         // `wps:txbx` of a DrawingML shape or in the `v:textbox` of a VML
         // shape.
         let text_boxes = counts.sum(&["w:txbxContent", "draw:text-box"]);
-        if text_boxes > 0 {
-            events.push(event(
-                "office-text-box-flattened",
-                LossSeverity::Flattened,
-                LossCategory::OfficeElement,
-                part,
-                text_boxes,
-                weavon_ast::join_text!(
-                    text_boxes,
-                    " text box(es) in ",
-                    part,
-                    ": the text stays, but the box, its position and its frame go"
-                ),
-            ));
-        }
-        let smart_art = counts.get("dgm:relIds");
-        if smart_art > 0 {
-            events.push(event(
-                "office-smartart-dropped",
-                LossSeverity::Dropped,
-                LossCategory::OfficeElement,
-                part,
-                smart_art,
-                weavon_ast::join_text!(
-                    smart_art,
-                    " SmartArt diagram(s) in ",
-                    part,
-                    " are not in the output"
-                ),
-            ));
-        }
-        let charts = counts.get("c:chart");
-        if charts > 0 {
-            events.push(event(
-                "office-chart-dropped",
-                LossSeverity::Dropped,
-                LossCategory::OfficeElement,
-                part,
-                charts,
-                weavon_ast::join_text!(charts, " chart(s) in ", part, " are not in the output"),
-            ));
-        }
+        add(events, &TEXT_BOX, part, text_boxes, part);
+        add(events, &SMART_ART, part, counts.get("dgm:relIds"), part);
+        add(events, &CHART, part, counts.get("c:chart"), part);
         // A shape with a text box is a text box. The other shapes, the
         // VML shapes that are not images and the custom shapes go.
         let shapes = counts.get("wps:wsp").saturating_sub(counts.get("wps:txbx"))
             + counts.sum(&["v:rect", "v:oval", "v:line", "draw:custom-shape", "p:cxnSp"]);
-        if shapes > 0 {
-            events.push(event(
-                "office-shape-dropped",
-                LossSeverity::Dropped,
-                LossCategory::OfficeElement,
-                part,
-                shapes,
-                weavon_ast::join_text!(
-                    shapes,
-                    " drawing shape(s) in ",
-                    part,
-                    " are not in the output"
-                ),
-            ));
-        }
+        add(events, &SHAPE, part, shapes, part);
     }
 
     pub(crate) fn docx(
@@ -308,7 +304,7 @@ pub(super) mod rules {
         };
         let mut counts = Counts::default();
         let mut used_styles: Vec<&str> = Vec::new();
-        for_each_start_tag(&document, check, |name, attributes| {
+        for_each_start_tag(&document, check, &mut |name, attributes| {
             counts.add(name);
             if matches!(name, "w:pStyle" | "w:rStyle")
                 && let Some(id) = attribute(attributes, "w:val")
@@ -320,43 +316,16 @@ pub(super) mod rules {
         drawings(&counts, document_part, &mut events);
         if options.track_changes != TrackChanges::AllChanges {
             let changes = counts.sum(&["w:ins", "w:del", "w:moveFrom", "w:moveTo"]);
-            if changes > 0 {
-                let kept = if options.track_changes == TrackChanges::RejectChanges {
-                    "the old text"
-                } else {
-                    "the new text"
-                };
-                events.push(event(
-                    "office-tracked-change-dropped",
-                    LossSeverity::Dropped,
-                    LossCategory::TrackedChange,
-                    document_part,
-                    changes,
-                    weavon_ast::join_text!(
-                        changes,
-                        " tracked change(s): the output keeps only ",
-                        kept,
-                        ", without the authors and dates (use --track-changes=all to keep them)"
-                    ),
-                ));
-            }
-            let comments_part = "word/comments.xml";
-            let comments = match part(comments_part) {
-                Some(xml) => count_elements(&xml, check)?.get("w:comment"),
-                None => 0,
+            let kept = if options.track_changes == TrackChanges::RejectChanges {
+                "the old text"
+            } else {
+                "the new text"
             };
-            if comments > 0 {
-                events.push(event(
-                    "office-comment-dropped",
-                    LossSeverity::Dropped,
-                    LossCategory::Comment,
-                    comments_part,
-                    comments,
-                    weavon_ast::join_text!(
-                        comments,
-                        " comment(s) are not in the output (use --track-changes=all to keep them)"
-                    ),
-                ));
+            add(&mut events, &DOCX_CHANGE, document_part, changes, kept);
+            let comments_part = "word/comments.xml";
+            if let Some(xml) = part(comments_part) {
+                let comments = count_elements(&xml, check)?.get("w:comment");
+                add(&mut events, &DOCX_COMMENT, comments_part, comments, "");
             }
         }
         if !options.extensions.contains(Extension::Styles)
@@ -368,21 +337,9 @@ pub(super) mod rules {
                 .filter(|id| custom.contains(*id))
                 .collect();
             used.sort_cold();
-            if !used.is_empty() {
-                events.push(event(
-                    "office-custom-style-flattened",
-                    LossSeverity::Flattened,
-                    LossCategory::Style,
-                    "word/styles.xml",
-                    used.len(),
-                    weavon_ast::join_text!(
-                        used.len(),
-                        " custom style(s) go: ",
-                        used.join(", "),
-                        " (use -f docx+styles to keep them as custom-style attributes)"
-                    ),
-                ));
-            }
+            let names = used.join(", ");
+            let part = "word/styles.xml";
+            add(&mut events, &DOCX_STYLE, part, used.len(), &names);
         }
         Ok(events)
     }
@@ -410,16 +367,7 @@ pub(super) mod rules {
                 comments += counts.get("p:cm");
             }
         }
-        if comments > 0 {
-            events.push(event(
-                "office-comment-dropped",
-                LossSeverity::Dropped,
-                LossCategory::Comment,
-                "ppt/comments",
-                comments,
-                weavon_ast::join_text!(comments, " slide comment(s) are not in the output"),
-            ));
-        }
+        add(&mut events, &SLIDE_COMMENT, "ppt/comments", comments, "");
         Ok(events)
     }
 
@@ -435,27 +383,9 @@ pub(super) mod rules {
         let counts = count_elements(&content, check)?;
         drawings(&counts, content_part, &mut events);
         let comments = counts.get("office:annotation");
-        if comments > 0 {
-            events.push(event(
-                "office-comment-dropped",
-                LossSeverity::Dropped,
-                LossCategory::Comment,
-                content_part,
-                comments,
-                weavon_ast::join_text!(comments, " comment(s) are not in the output"),
-            ));
-        }
+        add(&mut events, &COMMENT, content_part, comments, "");
         let changes = counts.get("text:changed-region");
-        if changes > 0 {
-            events.push(event(
-                "office-tracked-change-dropped",
-                LossSeverity::Dropped,
-                LossCategory::TrackedChange,
-                content_part,
-                changes,
-                weavon_ast::join_text!(changes, " tracked change(s) are not in the output"),
-            ));
-        }
+        add(&mut events, &CHANGE, content_part, changes, "");
         Ok(events)
     }
 }

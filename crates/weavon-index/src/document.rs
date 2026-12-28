@@ -25,7 +25,7 @@ impl DocPath {
         let path = path.into();
         let valid = !path.is_empty()
             && path.len() <= MAX_PATH_BYTES
-            && !path.chars().any(|c| c == '\\' || c.is_control())
+            && !holds_control_or('\\', &path)
             && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
         if valid {
             Ok(DocPath(path))
@@ -144,9 +144,12 @@ pub fn address(path: &str, part: &str) -> String {
 }
 
 pub(crate) fn is_locator(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= BlockLocator::MAX_BYTES
-        && !text.chars().any(|c| c == '#' || c.is_control())
+    !text.is_empty() && text.len() <= BlockLocator::MAX_BYTES && !holds_control_or('#', text)
+}
+
+fn holds_control_or(reserved: char, text: &str) -> bool {
+    let is_plain = |byte: u8| byte != reserved as u8 && matches!(byte, b' '..=b'~');
+    !text.bytes().all(is_plain) && text.chars().any(|c| c == reserved || c.is_control())
 }
 
 /// One block of extracted text.

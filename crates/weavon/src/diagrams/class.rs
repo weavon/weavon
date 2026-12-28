@@ -11,17 +11,17 @@ use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::budget::Budget;
+use super::graph::Layout;
 use super::graph::{
-    Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label,
-    node_boxes, one_line, orthogonal_rect_boundary, place_edge_labels, self_loop_points,
+    Direction, Endpoint, Group, Limits, MAX_GROUPS, Shape, check_label, compute_layout,
+    draw_edge_labels, label_room, node_boxes, one_line, route,
 };
 use super::metrics::Metrics;
 use super::source::strip_comment;
 use super::style::{Style, StyleMap};
-use super::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
-};
+use super::svg::{Anchor, FONT_SIZE, Marker, Paint, Stroke, Svg, label_lines, text_width};
 use super::theme::Theme;
+use crate::diagrams::metrics::MERMAID_LINE_HEIGHT as LINE_HEIGHT;
 
 mod member;
 mod paint;
@@ -667,7 +667,7 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
 
 fn measure_note(text: &str) -> ClassMetrics {
     let lines = label_lines(text);
-    let (width, height) = label_size(&lines);
+    let (width, height) = Metrics::mermaid().label_size(&lines);
     ClassMetrics {
         width: (width + NOTE_PAD * 2.0).max(90.0),
         height: height + NOTE_PAD,
@@ -675,6 +675,8 @@ fn measure_note(text: &str) -> ClassMetrics {
         fields_h: 0.0,
     }
 }
+
+const END_LABEL_FONT: f64 = 11.0;
 
 /// Draws a relationship cardinality near the start or end of an edge.
 fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_start: bool) {
@@ -701,9 +703,21 @@ fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_sta
     }
     let (ux, uy) = (dx / length, dy / length);
     let step = 14.0_f64.min(length / 2.0);
-    let x = origin.0 + ux * step - uy * 8.0;
-    let y = origin.1 + uy * step + ux * 8.0;
-    svg.text_styled(x, y, label, Anchor::Middle, 11.0, theme.ink, false, false);
+    // The text is beside the line, also when it is wide.
+    let half = text_width(label) * (END_LABEL_FONT / FONT_SIZE) / 2.0;
+    let away = 4.0 + half * uy.abs() + END_LABEL_FONT / 2.0 * ux.abs();
+    let x = origin.0 + ux * step - uy * away;
+    let y = origin.1 + uy * step + ux * away;
+    svg.text_styled(
+        x,
+        y,
+        label,
+        Anchor::Middle,
+        END_LABEL_FONT,
+        theme.ink,
+        false,
+        false,
+    );
 }
 
 fn layout_and_draw(
@@ -735,23 +749,32 @@ fn layout_and_draw(
         .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
         .chain(note_places.map(|(from, to)| (Endpoint::Node(from), Endpoint::Node(to))))
         .collect();
-    let has_labels = diagram
+    let edge_labels: Vec<Option<&str>> = diagram
         .edges
         .iter()
-        .any(|e| e.label.is_some() || e.start_label.is_some() || e.end_label.is_some());
+        .map(|edge| edge.label.as_deref())
+        .collect();
+    let end_labels: Vec<Option<&str>> = diagram
+        .edges
+        .iter()
+        .flat_map(|edge| [edge.start_label.as_deref(), edge.end_label.as_deref()])
+        .collect();
+    let label_room = label_room(&edge_labels).max(label_room(&end_labels));
 
     let layout = compute_layout(
-        diagram.direction,
+        Layout {
+            direction: diagram.direction,
+            metrics: &Metrics::mermaid(),
+        },
         &sizes,
         &layout_pairs,
         &diagram.groups,
-        has_labels,
+        label_room,
         diagram.limits,
-        &Metrics::mermaid(),
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme).with_margin(Metrics::mermaid().canvas_margin);
+    let mut svg = Svg::new(ids, *theme).with_metrics(&Metrics::mermaid());
 
     // Namespace boxes behind classes.
     for &idx in &layout.group_order {
@@ -783,33 +806,24 @@ fn layout_and_draw(
 
     // Relationships.
     let mut labels = Vec::new();
-    for (edge, middle) in diagram.edges.iter().zip(&layout.edge_middle) {
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    let routes = route(
+        Layout {
+            direction: diagram.direction,
+            metrics: &Metrics::mermaid(),
+        },
+        &layout_pairs,
+        &layout.edge_middle,
+        &|end| layout.node_end(end.node()?, &sizes, Shape::Box),
+        &edge_labels,
+        &boxes,
+        budget,
+    )?;
+    for (edge, points) in diagram.edges.iter().zip(routes) {
         budget.step()?;
-        let (Some(&from_center), Some(&to_center), Some(&from_size), Some(&to_size)) = (
-            layout.node_center.get(edge.from),
-            layout.node_center.get(edge.to),
-            sizes.get(edge.from),
-            sizes.get(edge.to),
-        ) else {
-            continue;
-        };
-        let mut points = if edge.from == edge.to {
-            self_loop_points(from_center, from_size)
-        } else {
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start =
-                orthogonal_rect_boundary(from_size, from_center, first_toward, diagram.direction);
-            let end = orthogonal_rect_boundary(to_size, to_center, last_from, diagram.direction);
-            let mut pts = vec![start];
-            pts.extend_from_slice(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.rounded_polyline(
+        svg.polyline_rounded(
             &points,
-            Metrics::mermaid().bend_radius,
+            Paint::default(),
             edge.stroke,
             edge.start_marker,
             edge.end_marker,
@@ -846,12 +860,7 @@ fn layout_and_draw(
         budget,
     )?;
 
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    let placed = place_edge_labels(labels, &boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
-    }
+    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
 
     svg.finish("Class diagram")
 }

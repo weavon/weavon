@@ -3,8 +3,8 @@ use std::borrow::Cow;
 use weavon_layout_core::Stop;
 
 use super::{
-    BlockLine, Color, Doc, Line, Node, NodeText, Shell, Stream, StyleReq, item_count, rebuild,
-    render, steps, str_length,
+    BlockLine, Color, Doc, FirstItem, Line, Node, NodeText, Shell, Stream, StyleReq, children,
+    has_children, item_count, rebuild, render, steps, str_length,
 };
 
 pub(super) fn to_isize(n: usize) -> isize {
@@ -66,13 +66,7 @@ impl Stream {
     /// the text is longer than the limit of [`Stream::limited`] or a stop
     /// ended the layout.
     pub fn finish_limited(self) -> Option<String> {
-        Some(
-            self.layout
-                .finish()?
-                .into_iter()
-                .map(|attr| attr.text)
-                .collect(),
-        )
+        Some(self.layout.finish()?.into_text())
     }
 }
 
@@ -88,7 +82,7 @@ impl Doc {
     /// Renders the document as plain text. A width of `None` disables line
     /// wrapping.
     pub fn render(&self, width: Option<usize>) -> String {
-        render::render_plain(self, width.map(to_isize))
+        self.lay_out(width, None, None).unwrap_or_default()
     }
 
     /// Renders plain text without line wrapping, up to `max_bytes` bytes.
@@ -119,7 +113,16 @@ impl Doc {
         max_bytes: usize,
         stop: Option<Stop>,
     ) -> Option<String> {
-        render::render_plain_limited(self, width.map(to_isize), max_bytes, stop)
+        self.lay_out(width, Some(max_bytes), stop)
+    }
+
+    fn lay_out(
+        &self,
+        width: Option<usize>,
+        max_bytes: Option<usize>,
+        stop: Option<Stop>,
+    ) -> Option<String> {
+        Some(render::layout(self, width.map(to_isize), max_bytes, stop)?.into_text())
     }
 
     /// Renders text with ANSI styles and links, up to `max_bytes` bytes.
@@ -145,43 +148,43 @@ impl Doc {
         max_bytes: usize,
         stop: Option<Stop>,
     ) -> Option<String> {
-        render::render_ansi_limited(self, width.map(to_isize), max_bytes, stop)
+        let output = render::layout(self, width.map(to_isize), Some(max_bytes), stop)?;
+        render::encode_ansi(&output, max_bytes)
     }
 
     /// Estimates the bytes needed to keep this document in memory.
     pub fn estimated_size(&self) -> usize {
         let mut total = 0usize;
-        let mut pending = vec![self];
-        while let Some(doc) = pending.pop() {
-            total = total.saturating_add(std::mem::size_of::<Self>());
-            let bytes = match &doc.0 {
-                Node::Text(_, text) => text.heap_bytes(),
-                Node::VFill(_, text) | Node::AfterBreak(text) => text.capacity(),
-                Node::Prefixed(text, child) | Node::Linked(text, child) => {
-                    pending.push(child);
-                    text.capacity()
+        let mut pending = vec![std::slice::from_ref(self)];
+        while let Some(docs) = pending.pop() {
+            for doc in docs {
+                let bytes = match &doc.0 {
+                    Node::Text(_, text) => text.heap_bytes(),
+                    Node::VFill(_, text)
+                    | Node::AfterBreak(text)
+                    | Node::Prefixed(text, _)
+                    | Node::Linked(text, _) => text.capacity(),
+                    Node::Block(_, lines) => lines
+                        .iter()
+                        .flat_map(|line| &line.line)
+                        .fold(0usize, |bytes, attr| {
+                            bytes
+                                .saturating_add(std::mem::size_of::<render::Attr>())
+                                .saturating_add(attr.text.capacity())
+                                .saturating_add(attr.link.as_ref().map_or(0, String::capacity))
+                        })
+                        .saturating_add(
+                            lines.len().saturating_mul(std::mem::size_of::<BlockLine>()),
+                        ),
+                    _ => 0,
+                };
+                total = total
+                    .saturating_add(std::mem::size_of::<Self>())
+                    .saturating_add(bytes);
+                if has_children(&doc.0) {
+                    pending.push(children(&doc.0));
                 }
-                Node::BeforeNonBlank(_, child) | Node::Flush(_, child) | Node::Styled(_, child) => {
-                    pending.push(child);
-                    0
-                }
-                Node::Concat(children, _) => {
-                    pending.extend(children);
-                    0
-                }
-                Node::Block(_, lines) => lines
-                    .iter()
-                    .flat_map(|line| &line.line)
-                    .fold(0usize, |bytes, attr| {
-                        bytes
-                            .saturating_add(std::mem::size_of::<render::Attr>())
-                            .saturating_add(attr.text.capacity())
-                            .saturating_add(attr.link.as_ref().map_or(0, String::capacity))
-                    })
-                    .saturating_add(lines.len().saturating_mul(std::mem::size_of::<BlockLine>())),
-                _ => 0,
-            };
-            total = total.saturating_add(bytes);
+            }
         }
         total
     }
@@ -189,7 +192,9 @@ impl Doc {
     /// Renders the document with ANSI escape sequences for styles and OSC 8
     /// sequences for links. A width of `None` disables line wrapping.
     pub fn render_ansi(&self, width: Option<usize>) -> String {
-        render::render_ansi(self, width.map(to_isize))
+        render::layout(self, width.map(to_isize), None, None)
+            .and_then(|output| render::encode_ansi(&output, usize::MAX))
+            .unwrap_or_default()
     }
 
     /// Returns the width of the widest line of the document when it is not
@@ -310,7 +315,7 @@ fn get_offset(
             Node::BeforeNonBlank(_, inner) => {
                 let followed = stack
                     .last()
-                    .is_some_and(|&(next, _, c)| c == chain && is_non_blank(next));
+                    .is_some_and(|&(next, _, c)| c == chain && first_item(next) == FirstItem::Text);
                 if followed {
                     stack.push((inner, prefix, chain));
                 }
@@ -338,16 +343,18 @@ fn get_offset(
     (longest, column)
 }
 
-/// Tells whether the first item of `doc` is text, through `flush` and
-/// `before_non_blank` wrappers. The nodes keep the answer, so this is
-/// constant work.
-pub(super) fn is_non_blank(doc: &Doc) -> bool {
+pub(super) fn first_item(doc: &Doc) -> FirstItem {
     match &doc.0 {
-        Node::Text(..) => true,
-        Node::BeforeNonBlank(non_blank, _) | Node::Flush(non_blank, _) => *non_blank,
-        Node::Concat(_, summary) => summary.non_blank,
-        _ => false,
+        Node::Text(..) => FirstItem::Text,
+        Node::BreakingSpace => FirstItem::Space,
+        Node::BeforeNonBlank(first, _) | Node::Flush(first, _) => *first,
+        Node::Concat(_, summary) => summary.first,
+        _ => FirstItem::Other,
     }
+}
+
+fn freeze(space: &mut Doc) {
+    space.0 = Node::Text(1, NodeText::Static(" "));
 }
 
 /// The empty document.
@@ -474,11 +481,35 @@ pub fn before_non_blank(doc: Doc) -> Doc {
 }
 
 /// Makes each breakable space in `doc` a normal space.
-pub fn nowrap(doc: Doc) -> Doc {
-    rebuild(&doc, &|node| match node {
-        Node::BreakingSpace => Node::Text(1, NodeText::Static(" ")),
-        other => other.clone(),
-    })
+pub fn nowrap(mut doc: Doc) -> Doc {
+    let freeze_first = |first: &mut FirstItem| {
+        if *first == FirstItem::Space {
+            *first = FirstItem::Text;
+        }
+    };
+    let mut pending = vec![&mut doc];
+    while let Some(doc) = pending.pop() {
+        steps::count(1);
+        if matches!(doc.0, Node::BreakingSpace) {
+            freeze(doc);
+            continue;
+        }
+        match &mut doc.0 {
+            Node::Concat(items, summary) => {
+                freeze_first(&mut summary.first);
+                pending.extend(items);
+            }
+            Node::BeforeNonBlank(first, inner) | Node::Flush(first, inner) => {
+                freeze_first(first);
+                pending.push(inner);
+            }
+            Node::Prefixed(_, inner) | Node::Styled(_, inner) | Node::Linked(_, inner) => {
+                pending.push(inner);
+            }
+            _ => {}
+        }
+    }
+    doc
 }
 
 /// Text that is rendered only at the start of a line, for example to
@@ -753,34 +784,44 @@ pub fn replace_top_blanklines(doc: Doc, replacement: &Doc) -> Doc {
 /// non-breaking space literal.
 #[must_use]
 pub fn freeze_space_before(doc: Doc, mut predicate: impl FnMut(&str) -> bool) -> Doc {
-    let mut stack = vec![doc];
-    let mut items = Vec::new();
-    while let Some(current) = stack.pop() {
-        steps::count(1);
-        match current.into_node() {
-            Node::Empty => {}
-            Node::Concat(children, _) => stack.extend(children.into_iter().rev()),
-            other => items.push(Doc(other)),
-        }
-    }
+    let mut doc = flatten_concat(doc);
+    let Node::Concat(items, summary) = &mut doc.0 else {
+        return doc;
+    };
     let mut i = 0;
-    while i + 2 < items.len() {
-        if matches!(items[i].0, Node::BreakingSpace)
-            && matches!(items[i + 2].0, Node::BreakingSpace)
-            && let Node::Text(_, text) = &items[i + 1].0
+    while let Some([space, word, after]) = items.get_mut(i..i + 3) {
+        steps::count(1);
+        if matches!(space.0, Node::BreakingSpace)
+            && matches!(after.0, Node::BreakingSpace)
+            && let Node::Text(_, text) = &word.0
             && predicate(text.as_str())
         {
-            items[i] = Doc(Node::Text(1, NodeText::Static(" ")));
+            freeze(space);
             i += 2;
         } else {
             i += 1;
         }
     }
-    match items.len() {
-        0 => empty(),
-        1 => items.pop().unwrap_or_default(),
-        _ => super::concat(items),
+    summary.first = items.first().map_or(FirstItem::Other, first_item);
+    doc
+}
+
+/// Moves the items of nested concatenations into one concatenation.
+fn flatten_concat(doc: Doc) -> Doc {
+    match &doc.0 {
+        Node::Concat(items, summary) if items.len() < summary.items => {}
+        _ => return doc,
     }
+    let mut items = Vec::with_capacity(item_count(&doc));
+    let mut stack = vec![doc];
+    while let Some(current) = stack.pop() {
+        steps::count(1);
+        match current.into_node() {
+            Node::Concat(children, _) => stack.extend(children.into_iter().rev()),
+            other => items.push(Doc(other)),
+        }
+    }
+    super::concat(items)
 }
 
 /// Encloses `contents` between `start` and `end`.
@@ -828,14 +869,9 @@ fn block(
     } else {
         requested
     };
-    let (output, max_lines) = match max_bytes {
-        Some(limit) => {
-            let output = render::prerender_limited(doc, Some(wrap), limit)?;
-            let line_cost = std::mem::size_of::<BlockLine>() + std::mem::size_of::<render::Attr>();
-            (output, limit / line_cost)
-        }
-        None => (render::prerender(doc, Some(wrap)), usize::MAX),
-    };
+    let output = render::layout(doc, Some(wrap), max_bytes, None)?;
+    let line_cost = std::mem::size_of::<BlockLine>() + std::mem::size_of::<render::Attr>();
+    let max_lines = max_bytes.map_or(usize::MAX, |limit| limit / line_cost);
     let lines = render::chop(wrap, output, max_lines)?
         .into_iter()
         .map(|line| BlockLine {

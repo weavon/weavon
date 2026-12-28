@@ -1,14 +1,28 @@
 # Native features guide
 
-Weavon starts in native mode when you run the `weavon` program. Native mode accepts the full <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> command line and adds native formats, `x_` Markdown extensions, an embedded PDF engine, project configuration, and workflow subcommands. Running the binary as `pandoc` or passing `--compat=pandoc` turns all native features off.
+Weavon starts in native mode when you run the `weavon` program. Native mode accepts the full <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> command line and adds native formats, `x_` Markdown extensions, an embedded PDF engine, project configuration, and workflow subcommands. Running the binary as `pandoc` or passing `--compat=pandoc` turns all native features off.
 
-In native mode, Weavon reads <!-- fact:native_inputs -->56<!-- /fact --> input formats and writes <!-- fact:native_outputs -->83<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
+In native mode, Weavon reads <!-- fact:native_inputs -->67<!-- /fact --> input formats and writes <!-- fact:native_outputs -->86<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
 
 ## Data charts with `x_charts`
 
 The `x_charts` extension renders fenced `chart` or `weavon-chart` code blocks into vector SVG charts in pure Rust. Enable it on the input format with `-f markdown+x_charts`.
 
-Supported chart types for `type` (also accepted as `chart` or `kind`) are `bar` (aliases `bars` and `column`), `line` (alias `lines`), `scatter` (aliases `points` and `xy`), and `area`. Invalid specs or blocked external files emit a `W_CHART_UNSUPPORTED` warning and keep the original code block in the output.
+Set the chart type with `type` (also accepted as `chart` or `kind`).
+
+| Type | Aliases | Chart |
+| --- | --- | --- |
+| `bar` | `bars`, `column` | One group of bars for each label. |
+| `stacked-bar` | `stacked_bar`, `stacked` | One bar for each label, with the series on top of each other. `type: bar` with `stacked: true` gives the same chart. |
+| `line` | `lines` | One line for each series. |
+| `scatter` | `points`, `xy` | One point for each pair of numbers. |
+| `area` | | One filled area for each series. |
+| `pie` | | One slice for each label of one series, with at most 32 slices. |
+| `donut` | `doughnut` | A pie chart with a hole. `inner_radius` sets the size of the hole. |
+| `histogram` | `hist` | The number of values in each interval. `bins` sets the number of intervals. |
+| `box` | `boxplot`, `box-plot`, `box_plot` | One box for each series, with the quartiles, the median, and whiskers at the smallest and the largest value. |
+
+Invalid specs or blocked external files emit a `W_CHART_UNSUPPORTED` warning and keep the original code block in the output.
 
 ### Inline row objects
 
@@ -57,6 +71,51 @@ series:
 ```
 ````
 
+### Donut charts, histograms, and a second axis
+
+A donut chart takes one series. `data_labels: true` prints the values on the chart.
+
+````markdown
+```chart
+type: donut
+title: Visits by device
+data_labels: true
+data: { Desktop: 62, Phone: 31, Tablet: 7 }
+```
+````
+
+A histogram counts the values of a series. Without `bins`, Weavon selects the number of intervals from the number of values.
+
+````markdown
+```chart
+type: histogram
+title: Response time
+x_label: Milliseconds
+bins: 5
+series:
+  - name: Requests
+    values: [12, 15, 15, 18, 21, 22, 22, 23, 27, 35]
+```
+````
+
+Set `axis: right` on a series to measure it on a second axis at the right side. `y2_label` gives the title of that axis. With tabular data, list the column names in `y2`. Bar, line, scatter, and area charts can have a second axis. The other types give a warning and keep the code block.
+
+````markdown
+```chart
+type: line
+title: Orders and conversion rate
+labels: [Jan, Feb, Mar]
+y_label: Orders
+y2_label: Rate (%)
+series:
+  - name: Orders
+    values: [1200, 1450, 1610]
+  - name: Rate
+    axis: right
+    values: [2.1, 2.4, 2.9]
+```
+````
+
 ### External CSV, TSV, XLSX, and JSON sources
 
 Set `source` (alias `file`) to read chart data from an external `.csv`, `.tsv`, `.xlsx`, or `.json` file. Relative paths resolve from the document folder and must stay inside the allowed root folder. Under `--sandbox`, external chart data files are blocked.
@@ -77,9 +136,15 @@ limit: 365
 
 | Key | Aliases | Meaning |
 | --- | --- | --- |
-| `type` | `chart`, `kind` | Required. One of `bar`, `line`, `scatter`, or `area`. |
+| `type` | `chart`, `kind` | Required. One of the types in the first table of this section. |
 | `title` | | Optional chart title (up to 256 characters). |
 | `x_label`, `y_label` | `x-label`, `xlabel`, `y-label`, `ylabel` | Optional axis labels. |
+| `y2_label` | `y2-label`, `y2label` | Optional label of the axis at the right side. |
+| `y2` | | Names of the series that use the axis at the right side. |
+| `stacked` | | Put the series of a bar chart on top of each other (`false` by default). |
+| `data_labels` | `data-labels`, `labels` | Print the value at each bar, point, or slice (`false` by default). |
+| `inner_radius` | `inner-radius`, `hole` | Hole of a pie or donut chart, as a part of its radius from 0 to 0.9 (0 for `pie` and 0.55 for `donut` by default). |
+| `bins` | | Number of intervals of a histogram, from 1 to 2,048. |
 | `width`, `height` | | SVG dimensions in pixels. Width clamps to 240 to 2400 (default 640). Height clamps to 180 to 1600 (default 380). |
 | `grid` | | Draw background grid lines (`true` by default). |
 | `legend` | | Force the legend on (`true`) or off (`false`). |
@@ -246,14 +311,34 @@ weavon report.md --css print.css -o report.pdf
 - Inline image alignment (`vertical-align` with `baseline`, `middle`, `top`, `bottom`, `text-top`, `text-bottom`, a length in points, `em` or `ex`, or a percentage of the line height) on images in a text line. A tall image extends the line instead of overlapping the line above. Block images ignore the property.
 - Font families (`font-family`) by name. A name selects the first face whose family or PostScript name matches a face loaded by `mainfont`, `monofont`, `CJKmainfont`, or `pdf-font`. In native mode a name that matches no loaded face gets the installed system font of that family, unless `--sandbox` or `WEAVON_NO_SYSTEM_FONTS` disables system fonts. The installed fonts that one document selects this way share the read limit of one font collection. A character that the first face of a list does not have takes the first later face of the list that has it, then the bundled fallback fonts. A named family uses its real bold and italic faces, and the generic families `serif`, `sans-serif`, `monospace`, and `emoji` select a bundled or installed face. A name that matches no face keeps the bundled faces.
 - Inline code styles from the `code` rule (`color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `text-decoration`, `padding`, and `border`).
+- Code block styles from the `pre` rule, from class rules, and from the `style` attribute of a code block (`font-size`, `line-height`, `color`, `background`, `border` and the border of one side, `font-family`, `font-weight`, `font-style`, `text-decoration`, and `display: none`).
 - Table cell styles from `th`, `td`, and `tr` rules, class rules such as `td.total`, and the `style` attribute of a cell (`background`, `color`, and `font-family`). A `none` or `transparent` background removes the default header background. The cells of the row head columns (`row_head_columns`) are header cells, so the `th` rule styles them.
-- Typography and columns (`font-size`, `line-height`, `color`, `text-align`, `columns` set to `1` or `2`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`). Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, `p` rules apply `margin-top` and `margin-bottom` around paragraphs, and an `a` rule sets the link color.
+- Typography (`font-size`, `line-height`, `color`, `text-align`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`). Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, `p` rules apply `margin-top` and `margin-bottom` around paragraphs, and an `a` rule sets the link color.
 - CJK layout and annotations: Knuth-Plass line breaking with inter-character spacing for prose and table cells, automatic quarter-em spacing between CJK ideographs or kana and Latin letters or digits (excluding Korean Hangul particles and explicit spaces), adjacent fullwidth punctuation compression and line-edge trimming with freed width used in justification, CLReq/JLReq/KLReq kinsoku and indivisible sequences (`——`, `……`), HTML `<ruby>`/`<rb>`/`<rt>`/`<rp>` annotations, and span-aware column width distribution and horizontal banding for wide portrait tables with merged columns.
 - Flexbox containers and boxes (`display: flex`, `display: none`, `flex-direction`, `flex-wrap`, `flex-flow`, `gap`, `row-gap`, `column-gap`, `justify-content`, `align-items`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `width`, `min-width`, `background`, `border`, `border-top`, `border-right`, `border-bottom`, `border-left`, `border-radius`, `padding`, `padding-top`, `padding-right`, `padding-bottom`, `padding-left`).
 
+### Columns in a PDF
+
+Set `column-count` or `columns` to a positive whole number of columns on `body` or a div. The largest count is 6. `columns` reads only the count, so `columns: 2 100pt` gives two columns of equal width and ignores `100pt`. Use a style sheet or the div's `style` attribute. For example, this rule puts a table of contents in two columns.
+
+```css
+.toc {
+  column-count: 2;
+  column-gap: 8mm;
+  column-rule: 1pt solid #888;
+}
+.toc a::after {
+  content: leader('.') target-counter(attr(href), page);
+}
+```
+
+The first column starts where the div begins, or on the next page when the first lines of the div do not fit. Text fills each column in turn before it moves to the next page. `column-fill: balance` balances the last page, and `column-fill: auto` fills each column to the bottom on that page too. A div balances by default, and `body` does not. Text after the div resumes at full width below the longest column. `column-rule` draws a line between two columns that both have content.
+
+Use `column-gap` or `gap` to set the space between columns. A gap in `em` follows the font size of the div. The default is twice the body font size. A narrow page reduces the column count or the gap to keep each column at least 36 points wide. A div in a box or another column keeps the available width. A `.columns` div with explicit `.column` children keeps those children side by side.
+
 ### Footnotes and raw HTML
 
-In native mode, each note goes at the foot of the page that shows its call. This applies to a note in a paragraph, a heading, a table cell, or a 2-column section. A heading or a table row moves to the next page with its notes when the notes do not fit, and a long note continues on the next pages. To put all notes in one section at the end of the document, set `pdf-notes` to `endnotes`.
+In native mode, each note goes at the foot of the page that shows its call. This applies to a note in a paragraph, a heading, a table cell, or a section with multiple columns. A heading or a table row moves to the next page with its notes when the notes do not fit, and a long note continues on the next pages. To put all notes in one section at the end of the document, set `pdf-notes` to `endnotes`.
 
 ```sh
 weavon paper.md -V pdf-notes=endnotes -o paper.pdf
@@ -300,7 +385,9 @@ weavon brief.md \
 
 ### PDF standards and `--pdf-check`
 
-By default, the embedded engine writes tagged PDF claiming both PDF/A-2u and PDF/UA-1. Change the target standard with `--pdf-standard` (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `pdfa-2u,pdfua-1`, or `none`; short aliases `a-2u`, `a-2b`, and `ua-1` also work). PDF assembly (`--pdf-prepend` or `--pdf-append`) automatically drops the default PDF/UA-1 claim (keeping PDF/A-2u and emitting `W_PDF_ASSEMBLY_UNTAGGED`), and explicitly combining `pdfua-1` with `--pdf-prepend` or `--pdf-append` returns an error because imported PDF pages do not preserve full structure-tree remapping.
+By default, the embedded engine writes tagged PDF claiming both PDF/A-2u and PDF/UA-1. Change the target standard with `--pdf-standard` (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `pdfa-2u,pdfua-1`, or `none`; short aliases `a-2u`, `a-2b`, and `ua-1` also work). With `pdfa-2u` or `pdfa-2b` alone, the PDF also claims PDF/UA-1 when it passes the built-in check.
+
+The pages of `--pdf-prepend` and `--pdf-append` keep their structure tags, so a screen reader reads each file in page order. The PDF claims PDF/UA-1 when each file claims PDF/UA-1 and the PDF passes the built-in check. If a file does not claim PDF/UA-1, the PDF keeps PDF/A-2u, and the warning `W_PDF_ASSEMBLY_UNTAGGED` names the file. With an explicit `pdfua-1`, such a file gives an error. The same rule applies to PDF/A-2 with the warning `W_PDF_ASSEMBLY_NON_PDFA`, because one page that breaks PDF/A-2 breaks the whole file.
 
 Run built-in structural compliance checks during generation or against an existing PDF file with `--pdf-check` (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `all`, or comma-separated combinations such as `pdfa-2b,pdfua-1`; short aliases `a-2u`, `a-2b`, and `ua-1` also work). The `pdfa-2b` value runs the built-in PDF/A-2b check set, and `pdfa-2b,pdfua-1` runs PDF/A-2b plus PDF/UA-1 without requiring PDF/A-2u checks. During PDF generation, bare `--pdf-check` matches `--pdf-standard` when it selects specific standards (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `pdfa-2b,pdfua-1`, or `pdfa-2u,pdfua-1`), and otherwise checks `all`. When checking an existing PDF file, bare `--pdf-check` always checks `all` and ignores `--pdf-standard`.
 
@@ -312,7 +399,7 @@ weavon report.md --pdf-check -o report.pdf
 weavon --pdf-check=all --diagnostics=json report.pdf
 ```
 
-`--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification. When it checks an existing PDF file, the report goes to standard output whether the checks pass or fail, and a failed check exits with a nonzero status.
+`--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). For PDF/A-2, it also checks the graphics states, images and forms, and it compares each XMP property with its predefined schema or with the extension schema of the file. Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification. When it checks an existing PDF file, the report goes to standard output whether the checks pass or fail, and a failed check exits with a nonzero status.
 
 ## Notion, Confluence, and Google Docs import
 
@@ -338,7 +425,7 @@ weavon -f confluence storage-page.xml -t markdown -o page.md
 
 ### Google Docs HTML with `-f html`
 
-In native mode, `-f html` automatically detects Google Docs HTML exports and Google Docs clipboard HTML (such as `.doc-content` and `docs-internal-guid-*` wrappers). It unwraps `google.com/url?q=` redirect links, converts inline CSS bold, italic, strikethrough, and monospace spans into semantic document markup, and rewrites generated heading anchors. Compatibility mode leaves the HTML untouched to match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+In native mode, `-f html` automatically detects Google Docs HTML exports and Google Docs clipboard HTML (such as `.doc-content` and `docs-internal-guid-*` wrappers). It unwraps `google.com/url?q=` redirect links, converts inline CSS bold, italic, strikethrough, and monospace spans into semantic document markup, and rewrites generated heading anchors. Compatibility mode leaves the HTML untouched to match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 ```sh
 weavon -f html google-doc-export.html -t markdown -o clean.md
@@ -384,13 +471,21 @@ weavon build docs/ --profile web
 weavon --print-config --profile pdf
 ```
 
+When you omit input files, Weavon uses `input-files` or `input-file` from the project or profile. Files on the command line or in a defaults file supplied with `-d` take precedence, and `input-files: []` in that defaults file selects standard input. With `--ignore-args`, Weavon uses the project inputs instead of the files on the command line. Pass `-` to read standard input. Only `weavon build` uses `chapters`. A book build uses `input-files` if you omit both `chapters` and command-line inputs.
+
+Set `epub-cover-image` to a cover image and `epub-fonts` to a list of font files. You can also use `epub-embed-font` for a font. These settings apply to EPUB conversions and EPUB book targets. The input, cover, and font paths start at the folder of `weavon.yaml` and need [trust](#trust-boundary-and-weavon-trust). For these keys, `weavon build` refuses URLs, `-`, and paths that point outside the project folder. Covers and fonts can also use a `data:` URI in any letter case.
+
+When you build without book targets, `--epub-cover-image` replaces the project cover and `--epub-embed-font` adds a font. You can name files outside the project with these options.
+
 ### Supported `weavon.yaml` keys
 
-- Conversion settings (`from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
-- Resources and filters (`template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
+- Conversion settings (`input-files` or `input-file`, `from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
+- Resources and filters (`epub-cover-image`, `epub-fonts` or `epub-embed-font`, `template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
 - Batch and multi-target book builds (`title`, `author`, `chapters`, `targets`, `search`, `jobs`, `keep-going`, `emit-llms-txt`, `optimize-assets`, `max-image-width`). Each entry in `targets` accepts `output-file`, `preset` (`pdf-preset`), `standard` (`pdf-standard`), `css`, `search`, `template`, `reference-doc`, `toc`, and `number-sections`.
 - The rule levels of `weavon lint` (`lint`, with the map `rules`).
 - Named profiles under `profiles`.
+
+Weavon warns when a key only works in a defaults file. Pass that file with `-d FILE`.
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
 
@@ -403,6 +498,20 @@ weavon build --target pdf,docx,html,epub report.md sales.csv chart.svg
 ```
 
 A chapter with the extension `.svg`, `.png`, `.jpg`, `.jpeg`, or `.gif` becomes one paragraph with the image, as `![chart](chart.svg)` does in a Markdown chapter. The text of the image is the file name without its extension. When `from` sets the reader of the chapters, that reader also reads an image chapter.
+
+### Join files into one document
+
+`weavon build INPUT... -o FILE` joins the inputs into one document. It needs no `weavon.yaml`. Weavon reads each file in the format of its extension and writes FILE in the format of its extension. Give `-o` again to write one more output.
+
+```sh
+weavon build notes.md sales.csv chart.svg appendix.docx -o report.pdf
+```
+
+- An image file becomes one paragraph with the image, as in a book.
+- An image path in a file is relative to the folder of that file.
+- When two files have the same heading identifier, the identifier in the later file gets a number. The links in that file follow it.
+- The first file that gives a metadata value, for example `title`, sets it. The `references` and the `bibliography` of all files stay.
+- `-f FORMAT` reads each input in that format. `from` in `weavon.yaml` applies to the Markdown files and to the files whose extension names no format.
 
 ### Filters in a book with `targets`
 
@@ -539,13 +648,13 @@ The rule applies only to the steps that `weavon.yaml` names. A filter, a custom 
 
 ## Legacy JSON filter compatibility with `--filter-api`
 
-In native mode, external JSON filters, WebAssembly filters, and `pandoc.utils.run_json_filter` receive `pandoc-api-version` 1.23.1.2 by default. To run legacy Pandoc 2 JSON filters that reject version 1.23 or `Figure` blocks, pass `--filter-api=1.22` on the command line or set `filter-api` to `"1.22"` in `weavon.yaml`.
+In native mode, external JSON filters, WebAssembly filters, and `pandoc.utils.run_json_filter` receive `pandoc-api-version` 1.24 by default. To run legacy Pandoc 2 JSON filters that reject version 1.24 or `Figure` blocks, pass `--filter-api=1.22` on the command line or set `filter-api` to `"1.22"` in `weavon.yaml`.
 
 ```sh
 weavon report.md --filter-api=1.22 --filter old-pandoc2-filter -o report.html
 ```
 
-When `--filter-api=1.22` is active, Weavon writes `pandoc-api-version` 1.22.2.1 JSON, sets `PANDOC_API_VERSION=1.22.2.1` and `PANDOC_VERSION=2.19.2` for the filter process, and accepts both 1.22 and 1.23 filter output without emitting `I_FILTER_API`. Because Pandoc API 1.22 has no `Figure` block type, simple single-image `Figure` blocks downgrade losslessly into Pandoc 2 implicit figures and complex figures (multi-block figures, figure classes or extra attributes, separate figure and image identifiers, rich image descriptions, or short captions) downgrade one-way into `Div` containers with the `figure` class and caption blocks after the body, omitting short captions. Compatibility mode (`--compat=pandoc` or running as `pandoc`) rejects `--filter-api` as an unknown option to preserve <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> parity.
+When `--filter-api=1.22` is active, Weavon writes `pandoc-api-version` 1.22.2.1 JSON, sets `PANDOC_API_VERSION=1.22.2.1` and `PANDOC_VERSION=2.19.2` for the filter process, and accepts 1.22, 1.23 and 1.24 filter output without emitting `I_FILTER_API`. Because Pandoc API 1.22 has no `Figure` block type, simple single-image `Figure` blocks downgrade losslessly into Pandoc 2 implicit figures and complex figures (multi-block figures, figure classes or extra attributes, separate figure and image identifiers, rich image descriptions, or short captions) downgrade one-way into `Div` containers with the `figure` class and caption blocks after the body, omitting short captions. Compatibility mode (`--compat=pandoc` or running as `pandoc`) rejects `--filter-api` as an unknown option to preserve <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> parity.
 
 ## More than one output with one read of the input
 
@@ -570,7 +679,7 @@ Weavon refuses these lists of outputs before it reads the input:
 - an output with an extension that names no format, when you do not give `-t`
 - a defaults file that sets `output-file` after the last `-o`
 
-On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
+On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The last `-o` is the output.
 
 ## The parts of the input for each output with `--map`
 
@@ -836,13 +945,19 @@ weavon redact notes.md --profile pii --term "Project Falcon" --dry-run --report 
 
 Options include `-f`, `-t`, `-o`, `--profile` (`pii`, `secrets`, `metadata`, `all`), `--scrub-metadata`, `--term`, `--terms-file`, `--pattern`, `--replacement`, `--ignore-case` (alias `--case-insensitive`), `--typed-placeholders`, `--report` (`text`, `json`), `--dry-run`, and `--verify`. `--verify` reads back the emitted output bytes and re-checks them for recognized redacted tokens, active profile detectors, and scrubbed metadata (including Word revisions and comments, PDF text and metadata surfaces, and image metadata chunks), so it cannot be combined with `--dry-run`.
 
-`weavon redact` reads the input into a document tree and writes a new file from that tree. A redacted DOCX file keeps only the document body. It does not keep the headers, the footers, the comments, the deleted text of tracked changes, the `customXml` parts, the files in `word/embeddings`, or an SVG image that the body does not show. The report counts the comments and tracked changes in `Comments and change markers` (`comments` in JSON). It counts the other parts in `Omitted headers`, `Omitted footers`, `Omitted custom XML parts`, `Omitted embedded files`, and `Omitted SVG images` (`omitted_parts` in JSON). The command prints a warning when the input has one of these other parts, except with `--report json`.
+`weavon redact` reads the input into a document tree and writes a new file from that tree. A redacted DOCX file keeps only the document body. It does not keep the headers, the footers, the comments, the deleted text of tracked changes, the `customXml` parts, the files in `word/embeddings`, or an SVG image that the body does not show. The output keeps inserted text and removes the revision markers. The warning and the report give separate counts for comments and tracked changes. Use `weavon --json redact` or `--report json` to get the counts in `omitted_parts` without a separate warning. If `--verify` cannot check an archive entry, it reports `AUDIT_INCOMPLETE` and fails.
+
+With a PDF input and a PDF output, the command edits the file, so the pages keep their layout. It also finds the matches in the form fields, the annotations, the bookmarks, the alternative texts, the metadata, the scripts, the XFA form, the attached files, the names and the comments. It removes each match and reads the new PDF again, and it writes no file when a match remains. It removes the comments and the Exif, XMP, Photoshop and ICC segments of each JPEG image. The image dictionary keeps the color space of the image. The command also removes the comments and the metadata boxes of each JPEG 2000 image.
+
+The command reads an attached file as text. For another attached file, such as a ZIP archive or an image, a message names the object, and `--verify` fails because the command cannot check its content. Remove that attached file or check it before you share the PDF.
+
+For a PDF, the profiles `metadata` and `all` also remove the title. PDF/UA-1 needs a title, so the new PDF does not claim PDF/UA-1, and it keeps a PDF/A claim. The profiles `pii` and `secrets` keep both claims.
 
 The command also redacts the text and the attributes of each SVG image that the output keeps. It omits an SVG image that it cannot read or clean, and the report counts that image in `Omitted malformed images` (`skipped_images` in JSON).
 
 ### `weavon diff`
 
-`weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats.
+`weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats. The comparison shows changes to metadata fields, such as the title. For two DOCX files, it also compares the text in headers, footers, comments, and text boxes. The output shows these changes after the body. Use `--stats` to list the changed fields and parts.
 
 ```sh
 # Write Word tracked changes between two DOCX versions
@@ -855,7 +970,7 @@ weavon diff old.md new.md --stats -o redline.pdf
 weavon diff old.md new.md -t html -s -o diff.html
 ```
 
-Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`, `markdown`, `docx`, `json`, and `pdf`. Additional options are `-f`, `--from-old`, `--from-new`, `--author`, `--date`, `--no-word-level`, `--stats`, `-s` (`--standalone`), and `-o`.
+Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`, `markdown`, `docx`, `json`, and `pdf`. Additional options are `-f`, `--from-old`, `--from-new`, `--author`, `--date`, `--no-word-level`, `--stats`, `-s` (`--standalone`), `--exit-code`, and `-o`.
 
 ### `weavon extract --stream` and `--overlay`
 
@@ -883,7 +998,7 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
 
-- When you give no `--ocr`, `weavon extract` uses the signed offline OCR pack that `weavon setup ocr` installs. With no OCR pack, the scanned pages keep the warning. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
+- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). With no OCR pack, the scanned pages keep the warning. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
 - `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
@@ -900,7 +1015,7 @@ For other programs and single pages, Weavon starts `CMD` once per scan.
 
 Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
 
-`weavon setup ocr --from DIR` installs the signed OCR pack for this computer. `weavon extract` then uses the pack for scanned pages, and `weavon setup` shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
+After you set `WEAVON_PACK_ROOT_KEY`, `weavon setup ocr --from DIR` installs the signed OCR pack for this computer. `weavon extract` then uses the pack for scanned pages, and `weavon setup` shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
 
 When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
 
@@ -1051,13 +1166,13 @@ weavon lint paper.md --fail-on=error
 
 ### Sandboxed Lua filters
 
-In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ "." }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.14, which runs Lua filters outside the sandbox.
+In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ "." }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.15, which runs Lua filters outside the sandbox.
 
 ## Signed plugins and the OCR pack
 
 A WebAssembly plugin adds input formats to Weavon, for example `eml` or `pages`. [`plugins/packs/`](../plugins/packs/README.md) has the plugins of this repository. The OCR pack holds [`weavon-ocr`](../plugins/ocr/README.md) and its models. Each pack is a signed `.wvpk` file ([ADR 0013](adr/0013-pack-signatures.md)).
 
-This version has no official pack address and no official root key. `DIR` must have `index.json`, `index.json.sig`, and the `.wvpk` files. `KEY` is the root public key that signed the index, as 64 lowercase hexadecimal digits.
+The default pack address is `https://github.com/weavon/weavon/releases/download/packs`. This build has no official root key. Until Weavon publishes the key, use `--from DIR` with a signed index from a source you trust. Set `WEAVON_PACK_ROOT_KEY` to the public key of that source. `DIR` must have `index.json`, `index.json.sig`, and the `.wvpk` files. `KEY` is the public key that verifies the index signature, as 64 lowercase hexadecimal digits.
 
 ```sh
 export WEAVON_PACK_ROOT_KEY=KEY

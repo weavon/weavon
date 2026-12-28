@@ -1,42 +1,129 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
-use weavon_layout::{Doc, hcat, vcat};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Row, Table};
 
 use crate::table::align_name;
 
-use super::{Dialect, Write, compact_tag, container, empty_tag, tagged};
+use super::{Dialect, Write, blocks_to_inlines, is_order_independent};
+
+struct RowSpanGroup<'a> {
+    table: &'a Table,
+    free_from_row: Vec<usize>,
+    row: usize,
+    rows: usize,
+    header_rows: usize,
+    head_columns: usize,
+    level: usize,
+}
 
 impl Write<'_> {
-    pub(super) fn table(&mut self, table: &Table, level: usize) -> Result<Doc> {
+    pub(super) fn table(&mut self, table: &Table, level: usize) -> Result<()> {
+        if self.fb() {
+            return self.fb2_table(table, level);
+        }
         let db = self.dialect.docbook();
         let jats = self.dialect.jats();
-        let fb = self.fb();
-        let cols = table.col_specs.len();
-        let caption = if db {
-            if table.caption.long.is_empty() {
-                Doc::default()
-            } else {
-                tagged("title", "", self.caption(&table.caption.long)?)
-            }
-        } else if jats {
-            if table.caption.long.is_empty() {
-                Doc::default()
-            } else {
-                container("caption", "", self.blocks(&table.caption.long, level)?)
-            }
-        } else if fb {
-            let contents = self.caption(&table.caption.long)?;
-            tagged("p", "", compact_tag("emphasis", "", contents))
+        let mut attrs = if jats {
+            self.table_attributes(&table.attr, |key| {
+                weavon_ast::is_name!(
+                    key,
+                    "border"
+                        | "cellpadding"
+                        | "cellspacing"
+                        | "content-type"
+                        | "frame"
+                        | "rules"
+                        | "specific-use"
+                        | "style"
+                        | "summary"
+                        | "width"
+                )
+            })
         } else {
-            Doc::default()
+            String::new()
         };
-        let mut columns = Vec::new();
+        if db && !self.compat {
+            if !table.attr.classes.is_empty() {
+                self.push_attr(&mut attrs, "class", &table.attr.classes.join(" "));
+            }
+            for &(key, field) in &[("role", "role"), ("custom-style", "tabstyle")] {
+                if let Some(value) = table.attr.get(key) {
+                    self.push_attr(&mut attrs, field, value);
+                }
+            }
+        }
+        if !db && !jats {
+            return self.container("table", &attrs, &mut |writer| {
+                writer.table_parts(table, level)
+            });
+        }
+        let long = &table.caption.long;
+        let captioned = if db {
+            !blocks_to_inlines(long, self.depth).is_some_and(|text| text.is_empty())
+        } else {
+            !long.is_empty()
+        };
+        let (outer, outer_attrs) = match (jats, captioned) {
+            (true, _) => ("table-wrap", ""),
+            (false, true) => ("table", attrs.as_str()),
+            (false, false) => ("informaltable", attrs.as_str()),
+        };
+        self.open_container(outer, outer_attrs);
+        // Pandoc numbers the notes of the caption after the notes of the cells.
+        let mut parts = None;
+        if captioned {
+            if !long.iter().all(
+                |block| matches!(block, Block::Plain(text) | Block::Para(text) if is_order_independent(text)),
+            ) {
+                self.out.begin();
+                self.table_parts(table, level)?;
+                parts = Some(self.out.end());
+            }
+            if db {
+                self.open("title", "");
+                self.caption(long)?;
+                self.close("title");
+            } else {
+                self.container("caption", "", &mut |writer| {
+                    writer.jats_blocks(long, level, super::jats::is_paragraph)
+                })?;
+            }
+            self.out.cr();
+        }
+        let inner = if db {
+            let columns = weavon_data::usize_str(table.col_specs.len());
+            self.open_container("tgroup", &self.attr("cols", &columns));
+            "tgroup"
+        } else {
+            self.open_container("table", &attrs);
+            "table"
+        };
+        if let Some(parts) = parts {
+            self.out.append(&parts);
+            self.out.recycle(parts);
+        } else {
+            self.table_parts(table, level)?;
+        }
+        self.close_container(inner);
+        self.close_container(outer);
+        Ok(())
+    }
+
+    pub(super) fn table_parts(&mut self, table: &Table, level: usize) -> Result<()> {
+        let db = self.dialect.docbook();
+        let jats = self.dialect.jats();
+        // Pandoc writes these tables with one header row and one body, and with
+        // the alignment of the columns.
+        let simple = self.compat && !jats;
+        let cols = table.col_specs.len();
         let has_width = table
             .col_specs
             .iter()
             .any(|col| matches!(col.width, ColWidth::ColWidth(_)));
         if db || jats && has_width {
+            if jats {
+                self.open_container("colgroup", "");
+            }
             for col in &table.col_specs {
                 let mut attrs = String::new();
                 if let ColWidth::ColWidth(width) = col.width {
@@ -45,200 +132,229 @@ impl Write<'_> {
                     } else {
                         format!("{:.0}%", 100.0 * width)
                     };
-                    attrs.push_str(&self.attr(if db { "colwidth" } else { "width" }, &width));
+                    self.push_attr(&mut attrs, if db { "colwidth" } else { "width" }, &width);
                 }
                 if db {
-                    attrs.push_str(&self.attr("align", alignment_or_left(col.align)));
+                    self.push_attr(&mut attrs, "align", alignment_or_left(col.align));
                 }
-                columns.push(empty_tag(if db { "colspec" } else { "col" }, &attrs));
+                self.empty(if db { "colspec" } else { "col" }, &attrs);
+                self.out.cr();
+            }
+            if jats {
+                self.close_container("colgroup");
+                self.out.cr();
             }
         }
-        let mut parts = Vec::new();
-        if db {
-            parts.extend(columns);
-        } else if !columns.is_empty() {
-            parts.push(container("colgroup", "", vcat(columns)));
+        let head = &table.head.rows;
+        let foot = &table.foot.rows;
+        let mut grid = RowSpanGroup::new(table, head.len(), level);
+        grid.header_rows = if simple { 1 } else { head.len() };
+        if simple {
+            if let Some((first, rest)) = head.split_first() {
+                if cols > 0 && (!db || has_content(first)) {
+                    if db {
+                        self.open_container("thead", "");
+                    }
+                    self.row(&mut grid, first)?;
+                    if db {
+                        self.close_container("thead");
+                    }
+                    self.end_line();
+                } else {
+                    grid.skip(first);
+                }
+                if db {
+                    self.open_container("tbody", "");
+                }
+                self.rows(&mut grid, &mut rest.iter())?;
+            } else if db {
+                self.open_container("tbody", "");
+            }
+            for body in &table.bodies {
+                let mut grid = RowSpanGroup::new(table, body.head.len() + body.body.len(), level);
+                self.rows(&mut grid, &mut body.head.iter().chain(&body.body))?;
+            }
+            self.rows(
+                &mut RowSpanGroup::new(table, foot.len(), level),
+                &mut foot.iter(),
+            )?;
+            if db {
+                self.close_container("tbody");
+            }
+            return Ok(());
         }
-        if !table.head.rows.is_empty() {
-            let head = self.rows(table, &table.head.rows, table.head.rows.len(), 0, level)?;
-            parts.push(if db || jats {
-                container("thead", "", head)
-            } else {
-                head
-            });
+        if !head.is_empty() && (!jats || cols > 0 && has_cells(head)) {
+            self.row_group("thead", &mut grid, &mut head.iter())?;
         }
-        if jats && !table.foot.rows.is_empty() {
-            let foot = self.rows(table, &table.foot.rows, 0, 0, level)?;
-            parts.push(container("tfoot", "", foot));
+        if jats && has_cells(foot) {
+            let mut grid = RowSpanGroup::new(table, foot.len(), level);
+            self.row_group("tfoot", &mut grid, &mut foot.iter())?;
         }
         for body in &table.bodies {
-            let rows: Vec<_> = body.head.iter().chain(&body.body).cloned().collect();
-            let head_cols = usize::try_from(body.row_head_columns).unwrap_or_default();
-            let content = self.rows(table, &rows, body.head.len(), head_cols, level)?;
-            parts.push(if db || jats {
-                container("tbody", "", content)
-            } else {
-                content
-            });
+            let mut grid = RowSpanGroup::new(table, body.head.len() + body.body.len(), level);
+            grid.header_rows = body.head.len();
+            grid.head_columns = usize::try_from(body.row_head_columns).unwrap_or_default();
+            self.row_group("tbody", &mut grid, &mut body.head.iter().chain(&body.body))?;
         }
-        if !jats && !table.foot.rows.is_empty() {
-            let foot = self.rows(table, &table.foot.rows, 0, 0, level)?;
-            parts.push(if db {
-                container("tfoot", "", foot)
-            } else {
-                foot
-            });
+        if !jats && !foot.is_empty() {
+            let mut grid = RowSpanGroup::new(table, foot.len(), level);
+            self.row_group("tfoot", &mut grid, &mut foot.iter())?;
         }
-        let mut attrs = if jats {
-            self.id(&table.attr.id)
-        } else {
-            String::new()
-        };
-        if db {
-            if !table.attr.classes.is_empty() {
-                attrs.push_str(&self.attr("class", &table.attr.classes.join(" ")));
+        Ok(())
+    }
+
+    /// Pandoc writes these attributes only in JATS.
+    pub(super) fn table_attributes(&self, attr: &Attr, known: fn(&str) -> bool) -> String {
+        if !self.dialect.jats() {
+            return if self.compat {
+                String::new()
+            } else {
+                self.id(&attr.id)
+            };
+        }
+        let mut attrs = self.id(&attr.id);
+        for (key, value) in &attr.attributes {
+            if known(key) {
+                self.push_attr(&mut attrs, key, value);
             }
-            for (key, field) in [("role", "role"), ("custom-style", "tabstyle")] {
-                if let Some(value) = table.attr.get(key) {
-                    attrs.push_str(&self.attr(field, value));
-                }
-            }
-            let group = container("tgroup", &self.attr("cols", &cols.to_string()), vcat(parts));
-            Ok(container(
-                if caption.is_empty() {
-                    "informaltable"
-                } else {
-                    "table"
-                },
-                &attrs,
-                vcat([caption, group]),
-            ))
-        } else if jats {
-            Ok(container(
-                "table-wrap",
-                "",
-                vcat([caption, container("table", &attrs, vcat(parts))]),
-            ))
-        } else if fb {
-            Ok(tagged("table", &attrs, hcat(parts)) + caption)
+        }
+        attrs
+    }
+
+    fn row_group(
+        &mut self,
+        tag: &str,
+        grid: &mut RowSpanGroup<'_>,
+        rows: &mut dyn Iterator<Item = &Row>,
+    ) -> Result<()> {
+        if self.dialect.docbook() || self.dialect.jats() {
+            self.open_container(tag, "");
+            self.rows(grid, rows)?;
+            self.close_container(tag);
+            self.out.cr();
+            Ok(())
         } else {
-            Ok(container("table", &attrs, vcat(parts)))
+            self.rows(grid, rows)
+        }
+    }
+
+    fn end_line(&mut self) {
+        if !self.fb() {
+            self.out.cr();
         }
     }
 
     fn rows(
         &mut self,
-        table: &Table,
-        rows: &[Row],
-        header_rows: usize,
-        head_cols: usize,
-        level: usize,
-    ) -> Result<Doc> {
-        let db = self.dialect.docbook();
-        let jats = self.dialect.jats();
-        let fb = self.fb();
-        let cols = table.col_specs.len();
-        let mut occupied = vec![0usize; cols];
-        let mut docs = Vec::new();
-        let empty = Cell::default();
-        for (row_index, row) in rows.iter().enumerate() {
-            let mut contents = Vec::new();
-            let mut cells = row.cells.iter();
-            let mut col = 0;
-            let header = row_index < header_rows;
-            while col < cols {
-                if occupied.copy_at(col) > row_index {
-                    if !jats {
-                        contents.push(self.cell(
-                            &empty,
-                            table.col_specs.at(col).align,
-                            header,
-                            level,
-                        )?);
-                    }
-                    col += 1;
-                    continue;
-                }
-                let cell = cells.next().unwrap_or(&empty);
-                let span = usize::try_from(cell.col_span.max(1))
-                    .unwrap_or(usize::MAX)
-                    .min(cols - col);
-                let row_span = usize::try_from(cell.row_span.max(1))
-                    .unwrap_or(usize::MAX)
-                    .min(rows.len() - row_index);
-                occupied
-                    .get_mut(col..col + span)
-                    .unwrap_or_default()
-                    .fill(row_index + row_span);
-                let rendered = self.cell(
-                    cell,
-                    table.col_specs.at(col).align,
-                    header || col < head_cols,
-                    level,
-                )?;
-                if jats
-                    && !header
-                    && head_cols > 0
-                    && col == head_cols
-                    && let Some(previous) = contents.last_mut()
-                {
-                    *previous = std::mem::take(previous) + rendered;
-                } else {
-                    contents.push(rendered);
-                }
-                if !jats {
-                    for offset in 1..span {
-                        contents.push(self.cell(
-                            &empty,
-                            table.col_specs.at(col + offset).align,
-                            header,
-                            level,
-                        )?);
-                    }
-                }
-                col += span;
-            }
-            let mut attrs = self.id(&row.attr.id);
-            if self.dialect == Dialect::Tei && header {
-                attrs.insert_str(0, " role=\"label\"");
-            }
-            let tag = if db || self.dialect == Dialect::Tei {
-                "row"
-            } else {
-                "tr"
-            };
-            docs.push(if fb {
-                tagged(tag, &attrs, hcat(contents))
-            } else {
-                container(tag, &attrs, vcat(contents))
-            });
+        grid: &mut RowSpanGroup<'_>,
+        rows: &mut dyn Iterator<Item = &Row>,
+    ) -> Result<()> {
+        for row in rows {
+            self.row(grid, row)?;
+            self.end_line();
         }
-        Ok(self.lines(docs))
+        Ok(())
     }
 
-    fn cell(&mut self, cell: &Cell, column: Alignment, head: bool, level: usize) -> Result<Doc> {
+    fn row(&mut self, grid: &mut RowSpanGroup<'_>, row: &Row) -> Result<()> {
+        let jats = self.dialect.jats();
+        let header = grid.row < grid.header_rows;
+        let mut attrs = self.table_attributes(&row.attr, |key| {
+            weavon_ast::is_name!(
+                key,
+                "align" | "char" | "charoff" | "content-type" | "style" | "valign"
+            )
+        });
+        if self.dialect == Dialect::Tei && header {
+            attrs.insert_str(0, " role=\"label\"");
+        }
+        let tag = if self.dialect.docbook() || self.dialect == Dialect::Tei {
+            "row"
+        } else {
+            "tr"
+        };
+        let columns = &grid.table.col_specs;
+        let cols = columns.len();
+        if !self.fb() {
+            self.open_container(tag, &attrs);
+        } else if cols == 0 {
+            self.empty(tag, &attrs);
+            grid.row += 1;
+            return Ok(());
+        } else {
+            self.open(tag, &attrs);
+        }
+        let empty = Cell::default();
+        let mut cells = row.cells.iter();
+        let mut col = 0;
+        while col < cols {
+            let covered = grid.free_from_row.copy_at(col) > grid.row;
+            let (cell, span) = if covered {
+                (&empty, 1)
+            } else {
+                grid.place(col, cells.next().unwrap_or(&empty))
+            };
+            for offset in 0..span {
+                if jats && (offset > 0 || covered) {
+                    break;
+                }
+                // Pandoc writes no line break after the last head cell of a row.
+                let joined = jats && !header && grid.head_columns > 0 && col == grid.head_columns;
+                if !joined {
+                    self.end_line();
+                }
+                let head = header || !covered && offset == 0 && col < grid.head_columns;
+                let cell = if offset == 0 { cell } else { &empty };
+                self.cell(cell, columns.at(col + offset).align, head, grid.level)?;
+            }
+            col += span;
+        }
+        if self.fb() {
+            self.close(tag);
+        } else {
+            self.close_container(tag);
+        }
+        grid.row += 1;
+        Ok(())
+    }
+
+    fn cell(&mut self, cell: &Cell, column: Alignment, head: bool, level: usize) -> Result<()> {
         let db = self.dialect.docbook();
         let jats = self.dialect.jats();
         let fb = self.fb();
         let mut attrs = String::new();
-        let align = if cell.align == Alignment::AlignDefault {
+        let align = if cell.align == Alignment::AlignDefault || self.compat && !jats {
             column
         } else {
             cell.align
         };
         if jats && align != Alignment::AlignDefault {
-            attrs.push_str(&self.attr("align", align_name(align)));
+            self.push_attr(&mut attrs, "align", align_name(align));
         } else if fb {
-            attrs.push_str(&self.attr("align", alignment_or_left(align)));
+            self.push_attr(&mut attrs, "align", alignment_or_left(align));
         }
         if jats {
             for (key, span) in [("rowspan", cell.row_span), ("colspan", cell.col_span)] {
                 if span > 1 {
-                    attrs.push_str(&self.attr(key, &span.to_string()));
+                    self.push_attr(&mut attrs, key, &weavon_data::i64_str(span));
                 }
             }
         }
-        attrs.push_str(&self.id(&cell.attr.id));
+        attrs.push_str(&self.table_attributes(&cell.attr, |key| {
+            weavon_ast::is_name!(
+                key,
+                "abbr"
+                    | "align"
+                    | "axis"
+                    | "char"
+                    | "charoff"
+                    | "content-type"
+                    | "headers"
+                    | "scope"
+                    | "style"
+                    | "valign"
+            )
+        }));
         let tag = if db {
             "entry"
         } else if !fb && !jats {
@@ -248,16 +364,23 @@ impl Write<'_> {
         } else {
             "td"
         };
-        let contents = if !db && !fb && !jats {
-            self.blocks(&cell.content, level)?
+        if fb {
+            return self.compact(tag, &attrs, &mut |writer| {
+                writer.blocks(&cell.content, level)
+            });
+        }
+        if db {
+            self.open_container(tag, &attrs);
+        } else {
+            self.open(tag, &attrs);
+        }
+        if !db && !jats {
+            self.blocks(&cell.content, level)?;
         } else if let [Block::Plain(lines)] = cell.content.as_slice() {
-            self.inlines_with_breaks(lines, true)?
-        } else if fb {
-            self.blocks(&cell.content, level)?
+            self.inlines_with_breaks(lines, true)?;
         } else if jats {
-            let mut blocks = Vec::new();
-            for block in &cell.content {
-                let content = if matches!(
+            self.jats_blocks(&cell.content, level, |block| {
+                matches!(
                     block,
                     Block::Plain(_)
                         | Block::Para(_)
@@ -265,25 +388,66 @@ impl Write<'_> {
                         | Block::OrderedList(..)
                         | Block::DefinitionList(_)
                         | Block::CodeBlock(_)
-                ) {
-                    self.block(block, level)?
-                } else {
-                    self.wrapper_paragraphs(std::slice::from_ref(block), level)?
-                };
-                blocks.push(content);
-            }
-            vcat(blocks)
+                        | Block::RawBlock(_)
+                        | Block::HorizontalRule
+                )
+            })?;
         } else {
-            self.blocks(&cell.content, level)?
-        };
-        Ok(if db {
-            container(tag, &attrs, contents)
-        } else if fb {
-            compact_tag(tag, &attrs, contents)
+            self.blocks(&cell.content, level)?;
+        }
+        if db {
+            self.close_container(tag);
         } else {
-            tagged(tag, &attrs, contents)
-        })
+            self.close(tag);
+        }
+        Ok(())
     }
+}
+
+impl<'a> RowSpanGroup<'a> {
+    fn new(table: &'a Table, rows: usize, level: usize) -> Self {
+        Self {
+            table,
+            free_from_row: vec![0; table.col_specs.len()],
+            row: 0,
+            rows,
+            header_rows: 0,
+            head_columns: 0,
+            level,
+        }
+    }
+
+    fn place<'c>(&mut self, col: usize, cell: &'c Cell) -> (&'c Cell, usize) {
+        let span = usize::try_from(cell.col_span.max(1))
+            .unwrap_or(usize::MAX)
+            .min(self.free_from_row.len() - col);
+        let height = usize::try_from(cell.row_span.max(1))
+            .unwrap_or(usize::MAX)
+            .min(self.rows - self.row);
+        self.free_from_row
+            .get_mut(col..col + span)
+            .unwrap_or_default()
+            .fill(self.row + height);
+        (cell, span)
+    }
+
+    fn skip(&mut self, row: &Row) {
+        let empty = Cell::default();
+        let mut cells = row.cells.iter();
+        let mut col = 0;
+        while col < self.free_from_row.len() {
+            col += self.place(col, cells.next().unwrap_or(&empty)).1;
+        }
+        self.row += 1;
+    }
+}
+
+fn has_cells(rows: &[Row]) -> bool {
+    rows.iter().any(|row| !row.cells.is_empty())
+}
+
+fn has_content(row: &Row) -> bool {
+    row.cells.iter().any(|cell| !cell.content.is_empty())
 }
 
 fn alignment_or_left(alignment: Alignment) -> &'static str {

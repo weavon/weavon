@@ -2,11 +2,13 @@
 
 use weavon_ast::align::{Budget, NoteBodies, key};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Cell, Row, Table, TableBody, TableFoot, TableHead, Text};
+use weavon_ast::{
+    Attr, Block, Cell, Row, SortCold as _, Table, TableBody, TableFoot, TableHead, Text,
+};
 
 use super::order::{Clash, Links, Slot, Triple, merge_order};
-use super::{ConflictKind, MOVE_WORDS, Merger, PAIR_PERCENT, Three, block_marker, marker_attr};
-use super::{merge_attr, pick};
+use super::{ConflictKind, MOVE_WORDS, Merger, PAIR_PERCENT, Parts, SIDES, Side, Three};
+use super::{block_marker, marker_attr, merge_attr, pick};
 use crate::compare::{mix, text_of};
 use crate::similar::{Bag, Rarity};
 
@@ -94,7 +96,7 @@ impl Lanes {
             .push(keys.iter().fold(0, |all, &key| mix(all ^ key)));
         self.bags.push(Bag::union(&bags));
         let mut sorted = keys;
-        sorted.sort_unstable();
+        sorted.sort_cold();
         self.cells.push(sorted);
     }
 
@@ -188,7 +190,7 @@ impl SideLinks {
             .collect();
         let mut changed = vec![false; base.columns];
         for ((base, side), rows) in sections().zip(&mut rows) {
-            rows.mark_equal(|i, j| {
+            rows.mark_equal(&mut |i, j| {
                 let (old, new) = (base.at(i as usize), side.at(j as usize));
                 let mut equal = old.attr == new.attr;
                 for &(a, b) in &linked {
@@ -200,7 +202,7 @@ impl SideLinks {
                 equal
             });
         }
-        columns.mark_equal(|i, j| {
+        columns.mark_equal(&mut |i, j| {
             let specs = (&base.table.col_specs, &side.table.col_specs);
             !changed.copy_at(i as usize) && specs.0.get(i as usize) == specs.1.get(j as usize)
         });
@@ -335,22 +337,22 @@ impl Merger<'_, '_> {
     }
 
     fn row(&mut self, plan: &Plan<'_>, rows: Three<&[Row]>, triple: Triple) -> Vec<Row> {
-        let at = |rows: &'_ [Row], index: Option<u32>| {
-            index.and_then(|index| rows.get(index as usize)).cloned()
-        };
+        fn at(rows: &[Row], index: Option<u32>) -> Option<&Row> {
+            rows.get(index? as usize)
+        }
+        fn cell(row: Option<&Row>, at: Option<u32>) -> Option<&Cell> {
+            row?.cells.get(at? as usize)
+        }
         let three = (
             at(rows.base, triple.base),
             at(rows.ours, triple.ours),
             at(rows.theirs, triple.theirs),
         );
-        let attr = match &three {
+        let attr = match three {
             (Some(base), Some(ours), Some(theirs)) => {
                 merge_attr(&base.attr, &ours.attr, &theirs.attr)
             }
-            (_, ours, theirs) => ours
-                .as_ref()
-                .or(theirs.as_ref())
-                .map(|row| row.attr.clone()),
+            (_, ours, theirs) => ours.or(theirs).map(|row| row.attr.clone()),
         };
         let Some(attr) = attr else {
             let list = |index: Option<u32>| index.into_iter().collect();
@@ -364,72 +366,62 @@ impl Merger<'_, '_> {
         };
         let mut cells = Vec::with_capacity(plan.columns.len());
         for column in &plan.columns {
-            let cell = |row: &'_ Option<Row>, at: Option<u32>| {
-                row.as_ref()?.cells.get(at? as usize).cloned()
-            };
-            let ours = cell(&three.1, column.ours);
-            let theirs = cell(&three.2, column.theirs);
-            match (cell(&three.0, column.base), ours, theirs) {
-                (Some(base), Some(ours), Some(theirs)) => cells.push(self.cell(Three {
-                    base: &base,
-                    ours: &ours,
-                    theirs: &theirs,
-                })),
+            let ours = cell(three.1, column.ours);
+            let theirs = cell(three.2, column.theirs);
+            match (cell(three.0, column.base), ours, theirs) {
+                (Some(base), Some(ours), Some(theirs)) => {
+                    cells.push(self.cell(Three { base, ours, theirs }));
+                }
                 (_, None, None) if !plan.plain => {}
-                (_, ours, theirs) => cells.push(ours.or(theirs).unwrap_or_default()),
+                (_, ours, theirs) => cells.push(ours.or(theirs).cloned().unwrap_or_default()),
             }
         }
         vec![Row { attr, cells }]
     }
 
     fn row_clash(&mut self, plan: &Plan<'_>, rows: Three<&[Row]>, clash: &Clash) -> Vec<Row> {
-        let of = |rows: &[Row], indices: &[u32]| -> Vec<Row> {
+        fn of<'r>(rows: &'r [Row], indices: &[u32]) -> Vec<&'r Row> {
             let rows = indices.iter().filter_map(|&index| rows.get(index as usize));
-            rows.cloned().collect()
+            rows.collect()
+        }
+        let rows = Three {
+            base: of(rows.base, &clash.base),
+            ours: of(rows.ours, &clash.ours),
+            theirs: of(rows.theirs, &clash.theirs),
         };
-        let base = of(rows.base, &clash.base);
-        let ours = of(rows.ours, &clash.ours);
-        let theirs = of(rows.theirs, &clash.theirs);
-        let line = |row: &Row| {
-            let cells: Vec<String> = row
-                .cells
-                .iter()
-                .map(|cell| text_of(&cell.content))
-                .collect();
-            cells.join("\t")
+        let line = |row: &&Row| {
+            let cells = row.cells.iter().map(|cell| text_of(&cell.content));
+            cells.collect::<Vec<_>>().join("\t")
         };
-        let text = |rows: &[Row]| rows.iter().map(line).collect::<Vec<_>>().join("\n");
-        let texts = Three {
-            base: text(&base),
-            ours: text(&ours),
-            theirs: text(&theirs),
-        };
+        let texts = SIDES.map(|side| {
+            let lines: Vec<String> = rows.of(side).iter().map(line).collect();
+            lines.join("\n")
+        });
         let number = self.record(clash.kind, texts);
-        let mark = |row: Row, side: &str, at: fn(&Triple) -> Option<u32>| {
-            let marker = marker_attr(number, clash.kind, Some(side));
-            let mut attr = row.attr;
-            attr.classes.extend(marker.classes);
-            attr.attributes
-                .retain(|(name, _)| marker.attributes.iter().all(|(own, _)| own != name));
-            attr.attributes.extend(marker.attributes);
-            let cell = |column: &Triple| {
-                let cell = at(column).and_then(|column| row.cells.get(column as usize));
-                if plan.plain {
-                    Some(cell.cloned().unwrap_or_default())
-                } else {
-                    cell.cloned()
+        let mut out = Vec::new();
+        for (side, name) in [(Side::Ours, "ours"), (Side::Theirs, "theirs")] {
+            let marker = marker_attr(number, clash.kind, Some(name));
+            for row in rows.of(side) {
+                let mut attr = row.attr.clone();
+                attr.classes.extend_from_slice(&marker.classes);
+                attr.attributes
+                    .retain(|(name, _)| marker.attributes.iter().all(|(own, _)| own != name));
+                attr.attributes.extend_from_slice(&marker.attributes);
+                let mut cells = Vec::new();
+                for column in &plan.columns {
+                    let at = match side {
+                        Side::Theirs => column.theirs,
+                        _ => column.ours,
+                    };
+                    match at.and_then(|at| row.cells.get(at as usize)) {
+                        Some(cell) => cells.push(cell.clone()),
+                        None if plan.plain => cells.push(Cell::default()),
+                        None => {}
+                    }
                 }
-            };
-            let cells = plan.columns.iter().filter_map(cell).collect();
-            Row { attr, cells }
-        };
-        let ours = ours.into_iter().map(|row| mark(row, "ours", |c| c.ours));
-        let mut out: Vec<Row> = ours.collect();
-        out.extend(
-            theirs
-                .into_iter()
-                .map(|row| mark(row, "theirs", |c| c.theirs)),
-        );
+                out.push(Row { attr, cells });
+            }
+        }
         out
     }
 
@@ -445,7 +437,11 @@ impl Merger<'_, '_> {
         if let (Some(attr), Some(align)) = frame {
             let contents = parts.map(|cell| cell.content.as_slice());
             let content = match (contents.base, contents.ours, contents.theirs) {
-                ([base], [ours], [theirs]) => self.part(Three { base, ours, theirs }),
+                ([_], [_], [_]) => {
+                    let mut parts = Parts::new(contents);
+                    self.part(&mut parts, contents.map(|_| 0));
+                    parts.out
+                }
                 (base, ours, theirs) => self.blocks(base, ours, theirs),
             };
             return Cell {

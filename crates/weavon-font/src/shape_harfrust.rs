@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use harfrust::{Feature, Language, Script, ShaperInstance, Tag, UnicodeBuffer, Variation, script};
+use harfrust::font::Variation;
+use harfrust::{Buffer, Feature, Language, Script, ShaperFont, Tag};
 
 use crate::error::FontError;
 use crate::face::{Face, GlyphId};
@@ -117,24 +118,24 @@ pub fn shape_harfrust(
         .iter()
         .map(|f| Feature::new(Tag::new(&f.tag), f.value, ..))
         .collect();
-    let language: Option<Language> = options.language.and_then(|tag| tag.parse().ok());
+    let language: Option<Language> = options.language.and_then(Language::new);
 
     let mut glyphs: Vec<PositionedGlyph> = Vec::new();
-    let mut buffer = UnicodeBuffer::new();
+    let mut buffer = Buffer::new();
     for part in parts {
         let face = part.face.unwrap_or(0);
         let Some(data) = stack.faces.get(face) else {
             break;
         };
-        let (font, shaper) = data.shaper()?;
         let variations = options.variations.iter().map(|setting| Variation {
             tag: Tag::new(&setting.tag),
             value: setting.value as f32,
         });
-        let instance = ShaperInstance::from_variations(&font, variations);
-        let shaper = shaper.shaper(&font).instance(Some(&instance)).build();
+        let instance = data.shaper()?.instance_builder();
+        let font = instance.variations(variations).build();
 
         let Range { start, end } = part.range;
+        buffer.reset();
         buffer.push_str(run.get(start..end).unwrap_or_default());
         buffer.set_pre_context(run.get(..start).unwrap_or_default());
         buffer.set_post_context(run.get(end..).unwrap_or_default());
@@ -142,15 +143,18 @@ pub fn shape_harfrust(
             Direction::Ltr => harfrust::Direction::LeftToRight,
             Direction::Rtl => harfrust::Direction::RightToLeft,
         });
-        buffer.set_script(part.script.unwrap_or(script::UNKNOWN));
-        if let Some(language) = &language {
-            buffer.set_language(language.clone());
-        }
+        buffer.set_script(part.script);
+        buffer.set_language(language.clone());
         let settings = harfrust::ShapeOptions::new().features(&features);
-        let shaped = shaper.shape(buffer, settings);
+        harfrust::shape(&ShaperFont::new(&font), &mut buffer, settings).map_err(|_| {
+            FontError::BadTable {
+                tag: crate::face::tag::SFNT,
+                reason: "the shaper cannot shape text with the font",
+            }
+        })?;
 
         let first = glyphs.len();
-        let results = shaped.glyph_infos().iter().zip(shaped.glyph_positions());
+        let results = buffer.glyph_infos().iter().zip(buffer.glyph_positions());
         glyphs.extend(results.map(|(info, position)| {
             let cluster = start + info.cluster as usize;
             PositionedGlyph {
@@ -167,7 +171,6 @@ pub fn shape_harfrust(
             Direction::Ltr => end_clusters(new.rev()),
             Direction::Rtl => end_clusters(new),
         }
-        buffer = shaped.clear();
     }
     Ok(PositionedRun {
         direction,
@@ -206,7 +209,7 @@ fn lookup_subtables(table: &[u8]) -> Option<usize> {
         let lookup = usize::from(u16_at(lookups, 2 + 2 * index)?);
         u16_at(lookups, lookup + 4).map(usize::from)
     });
-    Some(subtables.sum())
+    Some(subtables.fold(0, usize::saturating_add))
 }
 
 fn morx_subtables(morx: &[u8]) -> Option<usize> {
@@ -250,7 +253,7 @@ fn split_run(run: &str, stack: &FontStack, options: &ShapeOptions<'_>) -> Vec<Pa
     let given = options
         .script
         .and_then(|tag| Script::from_iso15924_tag(Tag::new(&tag)));
-    let mut probe = UnicodeBuffer::new();
+    let mut probe = Buffer::new();
     let mut parts: Vec<Part> = Vec::new();
     for range in grapheme_clusters(run) {
         let text = run.get(range.clone()).unwrap_or_default();
@@ -298,9 +301,9 @@ fn add_text(
     parts.push(new);
 }
 
-fn script_of(probe: &mut UnicodeBuffer, text: &str) -> Option<Script> {
-    probe.clear();
+fn script_of(probe: &mut Buffer, text: &str) -> Option<Script> {
+    probe.reset();
     probe.push_str(text);
     probe.guess_segment_properties();
-    Some(probe.script()).filter(|&found| found != script::UNKNOWN)
+    probe.script()
 }

@@ -1,6 +1,6 @@
 //! Native mode detects the encoding of each text input and of each
 //! `x_include` file. Compat mode keeps the Latin-1 fallback of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::expect_used,
@@ -435,7 +435,7 @@ mod encoding_detect {
     }
 
     /// The expected bytes and exit codes come from black-box runs of the
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> binary.
     #[test]
     fn compat_mode_keeps_the_latin1_fallback_and_the_utf8_errors() {
         let work = Work::new("compat");

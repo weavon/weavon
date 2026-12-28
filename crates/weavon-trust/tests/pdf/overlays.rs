@@ -246,13 +246,18 @@ fn a_line_through_text_and_a_thick_border_hide_text() {
 fn a_reader_draws_some_annotations_that_have_no_look() {
     let annotation = |entries: &str| with_annotation(&format!("/Subtype{entries}"));
     for entries in [
-        format!("/Text{OVER_TEXT}"),
+        format!("/Text{EMPTY}"),
+        format!("/FileAttachment{EMPTY}"),
         format!("/Link/Border[0 0 1]{OVER_TEXT}"),
         format!("/Ink/InkList[[70 700 320 700]]/C[1 0 0]/BS<</W 2>>{OVER_TEXT}"),
     ] {
         assert_eq!(annotation(&entries), [], "{entries}");
     }
     for entries in [
+        format!("/Text{OVER_TEXT}"),
+        format!("/Text/IRT 12 0 R{OVER_TEXT}"),
+        format!("/FileAttachment{OVER_TEXT}"),
+        "/Text/Rect[72 706 72 706]".to_string(),
         format!("/FreeText/DA(/F1 14 Tf){OVER_TEXT}"),
         format!("/Link/Border[0 0 30]{OVER_TEXT}"),
         format!("/Ink/InkList[[70 700 320 700]]/C[0 0 1]/BS<</W 20>>{OVER_TEXT}"),
@@ -261,6 +266,39 @@ fn a_reader_draws_some_annotations_that_have_no_look() {
         format!("/Circle/IC[1]/AP<<>>{OVER_TEXT}"),
     ] {
         assert_eq!(annotation(&entries), [Kind::Overlay], "{entries}");
+    }
+}
+
+#[test]
+fn zero_size_icon_annotations_cover_both_upward_and_downward_placement() {
+    let mut base = Base::contract();
+    base.stream(
+        CONTENT_1,
+        "",
+        "BT /F1 20 Tf 72 700 Td (Contract) Tj ET\n\
+         BT /F1 12 Tf 72 672 Td (Pay Alice $10.) Tj ET\n",
+    );
+    let signed = sign(&base.build());
+    let check_annot = |annot: &str| {
+        findings(&update(&signed, |u| {
+            u.annotate(PAGE_1, &format!("<</Type/Annot/F 4{annot}>>"));
+        }))
+    };
+
+    for hit in [
+        "/Subtype/Text/Rect[72 665 72 665]",
+        "/Subtype/FileAttachment/Rect[72 665 72 665]",
+        "/Subtype/Text/Rect[72 694 72 694]",
+        "/Subtype/FileAttachment/Rect[72 694 72 694]",
+    ] {
+        assert_eq!(check_annot(hit), [Kind::Overlay], "{hit}");
+    }
+
+    for miss in [
+        "/Subtype/Text/Rect[72 620 72 620]",
+        "/Subtype/FileAttachment/Rect[400 665 400 665]",
+    ] {
+        assert_eq!(check_annot(miss), [], "{miss}");
     }
 }
 
@@ -476,4 +514,90 @@ fn a_field_shows_its_new_value() {
     };
     assert_eq!(change(false), [Kind::FieldAppearance]);
     assert_eq!(change(true), [Kind::FieldAppearance]);
+}
+
+#[test]
+fn metadata_stream_updates_must_be_well_formed_xmp_xml() {
+    let signed = sign(&Base::contract().build());
+    let zlib_bad = vec![
+        120, 156, 243, 243, 15, 137, 143, 240, 245, 137, 119, 12, 114, 242, 12, 9, 114, 12, 138,
+        140, 119, 138, 12, 113, 13, 6, 0, 87, 11, 7, 55,
+    ];
+    let zlib_good = vec![
+        120, 156, 179, 169, 176, 170, 200, 45, 200, 77, 45, 73, 212, 183, 3, 0, 29, 14, 4, 88,
+    ];
+    let xmp_full = "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\
+        <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+        <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+        <rdf:Description rdf:about=\"\"/>\
+        </rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+
+    for (label, entries, data) in [
+        (
+            "plain xmp",
+            "<</Type/Metadata/Subtype/XML>>",
+            xmp_full.as_bytes().to_vec(),
+        ),
+        (
+            "compressed xmp",
+            "<</Type/Metadata/Subtype/XML/Filter/FlateDecode>>",
+            zlib_good,
+        ),
+    ] {
+        let updated = update(&signed, |u| {
+            let xmp = u.writer.add_stream(dict(entries), data);
+            u.edit(CATALOG, &format!("<</Metadata {xmp}>>"));
+        });
+        assert_eq!(findings(&updated), [], "{label}");
+    }
+
+    for (label, entries, data) in [
+        (
+            "compressed non-xml no type",
+            "<</Filter/FlateDecode>>",
+            zlib_bad.clone(),
+        ),
+        (
+            "compressed non-xml with type",
+            "<</Type/Metadata/Subtype/XML/Filter/FlateDecode>>",
+            zlib_bad,
+        ),
+        (
+            "raw non-xml",
+            "<</Type/Metadata/Subtype/XML>>",
+            b"NOT_XML_ARBITRARY_BYTES".to_vec(),
+        ),
+        (
+            "unclosed xml",
+            "<</Type/Metadata/Subtype/XML>>",
+            b"<x:xmpmeta><unclosed>".to_vec(),
+        ),
+        (
+            "doctype rejected",
+            "<</Type/Metadata/Subtype/XML>>",
+            b"<!DOCTYPE x><x:xmpmeta/>".to_vec(),
+        ),
+        (
+            "non-xmp root",
+            "<</Type/Metadata/Subtype/XML>>",
+            b"<evil/>".to_vec(),
+        ),
+        (
+            "missing subtype",
+            "<</Type/Metadata>>",
+            b"<x:xmpmeta/>".to_vec(),
+        ),
+    ] {
+        let updated = update(&signed, |u| {
+            let bad = u.writer.add_stream(dict(entries), data);
+            u.edit(CATALOG, &format!("<</Metadata {bad}>>"));
+        });
+        assert_eq!(findings(&updated), [Kind::CatalogEntry], "{label}");
+    }
+
+    let page_bad = update(&signed, |u| {
+        let bad = u.add_stream("<</Type/Metadata/Subtype/XML>>", "NOT_XML");
+        u.edit(PAGE_1, &format!("<</Metadata {bad}>>"));
+    });
+    assert_eq!(findings(&page_bad), [Kind::PageEntry]);
 }

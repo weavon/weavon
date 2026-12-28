@@ -1,10 +1,10 @@
-use super::pdf_cases::{Page, binary_pdf, flate_stream, hidden};
+use super::pdf_cases::{Page, binary_pdf, flate_stream, hidden, stream};
 use super::*;
 
 /// More values than one page or one document may hold.
 const MANY: usize = 1_200_000;
 
-fn one_page(objects: Vec<Vec<u8>>) -> Vec<u8> {
+pub(super) fn one_page(objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let first = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -266,6 +266,248 @@ fn an_image_that_needs_a_large_buffer_is_incomplete() {
     let report = report(&bytes, None);
     assert!(
         has_note(&report, "decoded streams reached the limit"),
+        "{}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn flate_text_that_ends_early_or_is_damaged_is_incomplete() {
+    let content = hidden("BT 3 Tr /F1 12 Tf 72 700 Td (Page) Tj ET ").repeat(40);
+    let whole = flate_stream("/Filter /FlateDecode", content.as_bytes(), 1);
+    let start = whole.iter().position(|&byte| byte == b'\x78').unwrap_or(0);
+    let data = &whole[start..whole.len() - b"\nendstream".len()];
+    let scan = |data: &[u8]| {
+        let mut object = format!(
+            "<< /Filter /FlateDecode /Length {} >>\nstream\n",
+            data.len()
+        )
+        .into_bytes();
+        object.extend_from_slice(data);
+        object.extend_from_slice(b"\nendstream");
+        report(&one_page(vec![object]), None)
+    };
+    assert!(scan(data).complete());
+    let mut damaged = data.to_vec();
+    damaged[data.len() - 8] ^= 0xFF;
+    for data in [&data[..data.len() - 4], &data[..data.len() / 2], &damaged] {
+        let report = scan(data);
+        assert!(
+            has_note(&report, "the FlateDecode data is not valid"),
+            "{}",
+            report.render_human()
+        );
+    }
+}
+
+pub(super) fn png_filtered(
+    data: &[u8],
+    row_len: usize,
+    pixel: usize,
+    kind: impl Fn(usize) -> u8,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut above = vec![0; row_len];
+    for (index, chunk) in data.chunks(row_len).enumerate() {
+        let mut row = chunk.to_vec();
+        row.resize(row_len, b' ');
+        let kind = kind(index);
+        out.push(kind);
+        for (at, &value) in row.iter().enumerate() {
+            let before = |line: &[u8]| at.checked_sub(pixel).map_or(0, |at| i32::from(line[at]));
+            let (left, up, corner) = (before(&row), i32::from(above[at]), before(&above));
+            let guess = match kind {
+                1 => left,
+                2 => up,
+                3 => (left + up) / 2,
+                4 => [left, up, corner]
+                    .into_iter()
+                    .min_by_key(|near| (left + up - corner - near).abs())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            out.push(value.wrapping_sub(guess as u8));
+        }
+        above = row;
+    }
+    out
+}
+
+#[track_caller]
+fn assert_invisible(label: &str, dict: &str, data: &[u8]) {
+    let report = report(&one_page(vec![flate_stream(dict, data, 1)]), None);
+    assert!(
+        report.complete() && rules_of(&report).contains(&"SHIELD-PDF-INVISIBLE"),
+        "{label}: {}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn a_png_predictor_with_wide_samples_does_not_hide_text() {
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    for (colors, bits, columns, pixel) in [
+        (1, 8, 4, 1),
+        (3, 8, 4, 3),
+        (33, 8, 2, 33),
+        (1, 8, (1 << 20) + 1, 1),
+        (1, 16, 4, 2),
+        (3, 16, 4, 6),
+        (3, 4, 4, 2),
+        (1, 4, 8, 1),
+        (1, 1, 32, 1),
+    ] {
+        let row_len = colors * bits * columns / 8;
+        for kind in 0..=5 {
+            let label = format!("{colors} {bits} {columns}, row filter {kind}");
+            let data = png_filtered(text.as_bytes(), row_len, pixel, |row| match kind {
+                5 => (row % 5) as u8,
+                kind => kind,
+            });
+            let dict = format!(
+                "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Colors {colors} /BitsPerComponent {bits} /Columns {columns} >>"
+            );
+            assert_invisible(&label, &dict, &data);
+        }
+    }
+}
+
+#[test]
+fn a_predictor_applies_only_to_the_filter_of_its_parameters() {
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    let hex = |text: &str| -> String { text.bytes().map(|byte| format!("{byte:02X}")).collect() };
+    let sub = |data: &str| png_filtered(data.as_bytes(), 12, 3, |_| 1);
+    let parms = "<< /Predictor 12 /Colors 3 /Columns 4 >>";
+    // A viewer ignores the byte 1, and a predictor takes it as a row filter.
+    let marked = format!("\u{1} {text}");
+    let one_row = format!("<< /Predictor 12 /Columns {} >>", marked.len() - 1);
+    for (dict, data) in [
+        (format!("/Filter /FlateDecode /DP {parms}"), sub(&text)),
+        (
+            format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms [{parms} null]"),
+            sub(&hex(&text)),
+        ),
+        (
+            format!("/Filter /FlateDecode /DecodeParms [null {one_row}]"),
+            marked.clone().into_bytes(),
+        ),
+        (
+            format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms [null {one_row}]"),
+            hex(&marked).into_bytes(),
+        ),
+    ] {
+        assert_invisible(&dict, &dict, &data);
+    }
+    let plain = one_page(vec![
+        stream(&format!("/DecodeParms {one_row}"), &marked).into_bytes(),
+    ]);
+    assert_rule(&plain, None, "SHIELD-PDF-INVISIBLE");
+    for dict in [
+        format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms {one_row}"),
+        format!("/Filter /FlateDecode /DP << /Predictor 1 >> /DecodeParms {one_row}"),
+        format!("/Filter /FlateDecode /DP {one_row} /DecodeParms << /Predictor 1 >>"),
+    ] {
+        let report = report(
+            &one_page(vec![flate_stream(&dict, marked.as_bytes(), 1)]),
+            None,
+        );
+        assert!(
+            has_note(&report, "predictor"),
+            "{dict}: {}",
+            report.render_human()
+        );
+    }
+}
+
+/// Returns text that is also one valid PNG row, with its parameters.
+pub(super) fn plain_text_and_png_row(text: &str) -> (Vec<u8>, String) {
+    let parms = format!("<< /Predictor 12 /Columns {} >>", text.len() + 1);
+    (format!("\u{1} {text}").into_bytes(), parms)
+}
+
+#[test]
+fn a_predictor_that_only_some_viewers_undo_does_not_hide_text() {
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    let (ignored, one_row) = plain_text_and_png_row(&text);
+    let undone = png_filtered(text.as_bytes(), text.len(), 1, |_| 1);
+    let text_row = format!("<< /Predictor 12 /Columns {} >>", text.len());
+    for (filter, before, after) in [
+        ("[/FlateDecode]", "/DecodeParms ", ""),
+        ("[/FlateDecode]", "/DP ", ""),
+        ("/FlateDecode", "/DecodeParms [", "]"),
+        ("/FlateDecode", "/DecodeParms [", " null]"),
+        ("/FlateDecode", "/DP [", "]"),
+        ("/FlateDecode", "/DP ", ""),
+        ("[/FlateDecode]", "/DP [", "]"),
+    ] {
+        for (parms, data) in [(&one_row, &ignored), (&text_row, &undone)] {
+            let dict = format!("/Filter {filter} {before}{parms}{after}");
+            let report = report(&one_page(vec![flate_stream(&dict, data, 1)]), None);
+            assert!(
+                rules_of(&report).contains(&"SHIELD-PDF-INVISIBLE"),
+                "{dict}: {}",
+                report.render_human()
+            );
+        }
+    }
+}
+
+#[test]
+fn two_disputed_predictor_forms_in_one_file_are_incomplete() {
+    let page = "7 0 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>";
+    let page_row = format!("<< /Predictor 12 /Columns {} >>", page.len());
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    let (text, text_row) = plain_text_and_png_row(&text);
+    let file = binary_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [6 0 R 7 0 R] /Count 2 >>".to_vec(),
+        b"null".to_vec(),
+        flate_stream(
+            &format!("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /DecodeParms [{page_row}]"),
+            &png_filtered(page.as_bytes(), page.len(), 1, |_| 1),
+            1,
+        ),
+        flate_stream(&format!("/Filter [/FlateDecode] /DP {text_row}"), &text, 1),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+    ]);
+    let report = report(&file, None);
+    assert!(has_note(&report, "predictor"), "{}", report.render_human());
+}
+
+#[test]
+fn a_png_predictor_with_a_row_that_is_too_large_is_incomplete() {
+    for parms in [
+        "/Colors 4294967295 /Columns 4294967295 /BitsPerComponent 16",
+        "/Colors 4294967295 /Columns 4294967295",
+        "/Colors 0 /Columns 4",
+        "/Colors 1 /Columns 4 /BitsPerComponent 3",
+    ] {
+        let dict = format!("/Filter /FlateDecode /DecodeParms << /Predictor 12 {parms} >>");
+        let report = report(&one_page(vec![flate_stream(&dict, b"\0 q Q", 1)]), None);
+        assert!(!report.complete(), "{parms}: {}", report.render_human());
+    }
+}
+
+#[test]
+fn a_code_for_a_carriage_return_in_a_string_keeps_its_text() {
+    let text: String = ATTACK.bytes().map(|byte| format!("{byte:04X}")).collect();
+    let map = format!(
+        "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <0D> <{text}> <0A> <0041> endbfchar"
+    );
+    let report = report(
+        &binary_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+            b"<< /Length 34 >>\nstream\nBT /F1 12 Tf 72 700 Td (\r) Tj ET   \nendstream".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_vec(),
+            flate_stream("/Filter /FlateDecode", map.as_bytes(), 1),
+        ]),
+        None,
+    );
+    let injection = |finding: &ShieldFinding| finding.code == "W_SHIELD_INJECTION";
+    assert!(
+        report.findings().iter().any(injection),
         "{}",
         report.render_human()
     );

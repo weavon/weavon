@@ -244,6 +244,7 @@ pub(crate) enum PluginFn {
     InputSize,
     ReadAt,
     Write,
+    RemainingFuel,
 }
 
 pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
@@ -257,6 +258,7 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
         "input_size" => (PluginFn::InputSize, &[], I64),
         "read_at" => (PluginFn::ReadAt, &[I64, I32, I32], I32),
         "write" => (PluginFn::Write, &[I32, I32], I32),
+        "remaining_fuel" => (PluginFn::RemainingFuel, &[], I64),
         _ => return Err(WasmError::Link(format!("unknown import {MODULE}::{name}"))),
     };
     if ty.params != params || ty.results != [result] {
@@ -345,6 +347,11 @@ impl<'m> Instance<'m> {
             PluginFn::InputSize => {
                 let size = self.plugin_parts()?.0.size;
                 self.push(size as u64);
+                return Ok(());
+            }
+            PluginFn::RemainingFuel => {
+                let fuel = i64::try_from(self.fuel).unwrap_or(i64::MAX);
+                self.push(fuel as u64);
                 return Ok(());
             }
             PluginFn::ReadAt => {

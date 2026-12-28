@@ -61,7 +61,7 @@ fn the_ui_and_api_share_one_origin() {
     assert!(config.cors_allow_origins.is_empty());
     assert_eq!(
         get(
-            &bind_server(&config.clone().with_compat(CompatMode::Pandoc3_14)).unwrap(),
+            &bind_server(&config.clone().with_compat(CompatMode::Pandoc)).unwrap(),
             "/"
         )
         .status,

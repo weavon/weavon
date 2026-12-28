@@ -142,12 +142,23 @@ pub enum Edit {
 ///
 /// The trace holds at most `limits.max_edit_distance` squared entries of 4
 /// bytes.
+#[inline]
 pub fn myers(
     n: usize,
     m: usize,
     limits: SearchLimits,
     budget: &mut Budget<'_>,
     mut eq: impl FnMut(usize, usize) -> bool,
+) -> Option<Vec<Edit>> {
+    search(n, m, limits, budget, &mut eq)
+}
+
+fn search(
+    n: usize,
+    m: usize,
+    limits: SearchLimits,
+    budget: &mut Budget<'_>,
+    eq: &mut dyn FnMut(usize, usize) -> bool,
 ) -> Option<Vec<Edit>> {
     let max_d = (n + m).min(limits.max_edit_distance);
     let mut trace: Vec<u32> = Vec::new();

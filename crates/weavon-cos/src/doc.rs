@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use weavon_core::byte_source::ByteSource;
@@ -6,6 +5,7 @@ use weavon_core::byte_source::ByteSource;
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
 use crate::objstm::{Member, ObjStm, ObjStmCache};
 use crate::parser::{Parsed, check_object, parse_indirect};
@@ -27,7 +27,7 @@ pub struct CosDoc<'s> {
     limits: CosLimits,
     version: Version,
     revisions: Vec<Revision>,
-    index: HashMap<u32, XrefEntry>,
+    index: CosMap<u32, XrefEntry>,
     cache: Mutex<ObjStmCache>,
     decoded: Arc<Mutex<Decoded>>,
 }
@@ -35,7 +35,7 @@ pub struct CosDoc<'s> {
 #[derive(Default)]
 struct Decoded {
     total: u64,
-    counted_offsets: HashSet<u64>,
+    counted_offsets: CosSet<u64>,
 }
 
 impl std::fmt::Debug for CosDoc<'_> {
@@ -130,7 +130,8 @@ impl<'s> CosDoc<'s> {
             decoded,
         );
         let mut findings = repair::inspect(&doc)?;
-        doc.index.extend(std::mem::take(&mut findings.compressed));
+        doc.index
+            .extend(std::mem::take(&mut findings.compressed).into_vec());
         let size = doc.index.keys().max().map_or(0, |&num| i64::from(num) + 1);
         doc.revisions[0].trailer = repair::trailer(scan.trailer, findings, size)?;
         doc.refuse_encrypted()?;
@@ -208,7 +209,7 @@ impl<'s> CosDoc<'s> {
         self.index.get(&num).copied()
     }
 
-    pub(crate) fn index(&self) -> &HashMap<u32, XrefEntry> {
+    pub(crate) fn index(&self) -> &CosMap<u32, XrefEntry> {
         &self.index
     }
 
@@ -387,9 +388,9 @@ impl<'s> CosDoc<'s> {
 
     pub(crate) fn earlier_revisions(
         &self,
-        mut visit: impl FnMut(&CosDoc<'_>, &HashSet<u32>) -> Result<()>,
+        mut visit: impl FnMut(&CosDoc<'_>, &CosSet<u32>) -> Result<()>,
     ) -> Result<()> {
-        let mut index = HashMap::new();
+        let mut index = CosMap::new();
         for revision in self.revisions.iter().skip(1).rev() {
             let Some(section) = Section::of(self.source, revision, &self.limits)? else {
                 continue;

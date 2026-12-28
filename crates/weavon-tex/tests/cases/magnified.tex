@@ -1,0 +1,14 @@
+\input setup.inc
+% A true unit with a small \mag gives the largest sizes.
+\mag=1
+\def\d#1{\dimen1=#1\relax\say{#1 = \the\dimen1 = \number\dimen1}}
+\d{2147483647 true in}\d{1947592309 true in}\d{2147483647.99999 true in}
+\d{-2147483647 true in}\d{-2147483647.99999 true cc}
+\d{2147483647 true pt}\d{2147483647 true pc}\d{2147483647 true cm}\d{2147483647 true mm}
+\d{2147483647 true bp}\d{2147483647 true dd}\d{2147483647 true cc}\d{2147483647 true nd}
+\d{2147483647 true nc}\d{2147483647 true sp}\d{2147483647 true}
+\d{1 true sp}\d{1.9 true sp}\d{1073741 true sp}\d{1073742 true sp}
+\d{16 true pt}\d{17 true pt}\d{0.22 true in}\d{0.23 true in}\d{0.00001 true in}
+\d{2147483647 in}\d{2147483647 cc}\d{2147483647.99999 pt}\d{2147483648 true in}
+\skip0=2147483647 true in plus 2147483647 true in minus -2147483647 true in\say{\the\skip0}
+\end

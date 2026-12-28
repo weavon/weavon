@@ -1,4 +1,4 @@
-//! Compares the XML formats with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> without loading Haskell sources.
+//! Compares the XML formats with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> without loading Haskell sources.
 
 use std::{
     env, fs,

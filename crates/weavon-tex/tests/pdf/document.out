@@ -1,0 +1,18 @@
+>>719453,1338541
+page 400 300
+entries /Rotate 90
+glyph 72 223.711 0
+page 157.45 99.626
+glyph 76.981 23.337 0
+page 200 99.626
+glyph 5.679 20.348 0
+destination bar 2 FitH 23.337
+destination foo 1 XYZ 78.642 223.711 null
+outline 0 open One to name foo
+outline 1 open Two to name bar
+outline 1 closed Three uri u
+outline 2 open Four to page 1 Fit
+outline 0 open Fé to name foo
+open to page 2 Fit
+info /Title (A \(first\) title) /Author (One) /Subject (Two)
+catalog /PageMode /UseOutlines

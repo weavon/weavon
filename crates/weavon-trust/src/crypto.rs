@@ -22,6 +22,15 @@ pub enum Curve {
     P521,
 }
 
+impl Curve {
+    /// Returns the uncompressed SEC 1 encoding (`0x04 || x || y`) of a
+    /// compressed (`0x02` or `0x03`) or uncompressed (`0x04`) point on this
+    /// curve, or `None` when the point is invalid.
+    pub fn uncompressed_point(self, point: &[u8]) -> Option<Vec<u8>> {
+        ecdsa::uncompressed_point(self, point)
+    }
+}
+
 /// An algorithm that signs a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

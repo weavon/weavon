@@ -19,7 +19,7 @@ VERSION = "import sys\nprint('weavon 9.9.9 (stub)')\n"
 
 class RunRecipesTests(unittest.TestCase):
     def test_each_recipe_page_has_a_test_module(self) -> None:
-        self.assertEqual(len(run_recipes.recipes()), 9)
+        self.assertEqual(len(run_recipes.recipes()), 13)
         index = (run_recipes.PAGES / "README.md").read_text(encoding="utf-8")
         for recipe in run_recipes.recipes():
             self.assertIn(f"]({recipe}.md)", index)

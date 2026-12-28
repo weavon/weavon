@@ -1,0 +1,141 @@
+# Plain-text source for crates/weavon-docx/src/cold.rs.
+# Format: NAME<TAB>VALUE, one slot per line. Leading underscore omits a Rust const.
+# Escapes in VALUE: \\, \0, \n, \r, \t. Regenerate with: python3 -B crates/weavon-docx/tools/pack_cold.py
+
+SYM_SYMBOL	 !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧ∆ΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0€ϒ′≤∕∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈∑\0〉∫⌠⌡\0
+_SYM_WINGDINGS	\0🖉✂✁👓🕭🕮🕯🕿✆🖂🖃📪📫📬📭📁📂📄🗏🗐🗄⌛🖮🖰🖲🖳🖴🖫🖬✇✍🖎✌👌👍👎☜☞☝☟🖐☺😐☹💣☠🏳🏱✈☼💧❄🕆✞🕈✠✡☪☯ॐ☸♈♉♊♋♌♍♎♏♐♑♒♓🙰🙵●🔾■□🞐❑❒⬧⧫◆❖⬥⌧⮹⌘🏵🏶🙶🙷\0⓪①②③④⑤⑥⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿🙢🙠🙡🙣🙞🙜🙝🙟·•\0⚪🞆🞈◉◎🔿▪◻🟂✦★✶✴✹✵⯐⌖⟡⌑⯑✪✰🕐🕑🕒🕓🕔🕕🕖🕗🕘🕙🕚🕛⮰⮱⮲⮳⮴⮵⮶⮷🙪🙫🙕🙔🙗🙖🙐🙑🙒🙓⌫⌦⮘⮚⮙⮛⮈⮊⮉⮋🡨🡪🡩🡫🡬🡭🡯🡮🡸🡺🡹🡻🡼🡽🡿🡾⇦⇨⇧⇩⬄⇳⬀⬁⬃⬂🢬🢭🗶✔🗷🗹\0
+_SYM_WINGDINGS2	\0🖊🖋🖌🖍✄✀🕾🕽🗅🗆🗇🗈🗉🗊🗋🗌🗍📋🗑🗔🖵🖶🖷🖸🖭🖯🖱🖒🖓🖘🖙🖚🖛👈👉🖜🖝🖞🖟🖠🖡👆👇🖢🖣🖑🗴✓🗵☑☒☒⮾⮿⦸⦸🙱🙴🙲🙳‽🙹🙺🙻🙦🙤🙥🙧🙚🙘🙙🙛⓪①②③④⑤⑥⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿\0☉🌕☽☾⸿✝🕇🕜🕝🕞🕟🕠🕡🕢🕣🕤🕥🕦🕧🙨🙩•●⚫⬤🞅🞆🞇🞈🞊⦿◾\0◼⬛⬜🞑🞒🞓🞔▣🞕🞖🞗⬩⬥◆◇🞚◈🞛🞜🞝⬪⬧⧫◊🞠◖◗⯊⯋◼⬥⬟⯂⬣⬢⯃⯄🞡🞢🞣🞤🞥🞦🞧🞨🞩🞪🞫🞬🞭🞮🞯🞰🞱🞲🞳🞴🞵🞶🞷🞸🞹🞺🞻🞼🞽🞾🞿🟀🟂🟄✦🟉★✶🟋✷🟏🟒✹🟃🟇✯🟍🟔⯌⯍※⁂\0\0\0\0\0\0
+_SYM_WINGDINGS3	\0⭠⭢⭡⭣⭦⭧⭩⭨⭰⭲⭱⭳⭶⭸⭻⭽⭤⭥⭪⭬⭫⭭⭍⮠⮡⮢⮣⮤⮥⮦⮧⮐⮑⮒⮓⮀⮃⭾⭿⮄⮆⮅⮇⮏⮍⮎⮌⭮⭯⎋⌤⌃⌥⎵⍽⇪⮸🢠🢡🢢🢣🢤🢥🢦🢧🢨🢩🢪🢫←→↑↓↖↗↙↘🡘🡙▲▼△▽◄►◁▷◣◢◤◥🞀🞂🞁\0🞃▲▼◀▶⮜⮞⮝⮟🠐🠒🠑🠓🠔🠖🠕🠗🠘🠚🠙🠛🠜🠞🠝🠟🠀🠂🠁🠃🠄🠆🠅\0🠈🠊🠉🠋🠠🠢🠤🠦🠨🠪🠬🢜🢝🢞🢟🠮🠰🠲🠴🠶🠸🠺🠹🠻🢘🢚🢙🢛🠼🠾🠽🠿🡀🡂🡁🡃🡄🡆🡅🡇⮨⮩⮪⮫⮬⮭⮮⮯🡠🡢🡡🡣🡤🡥🡧🡦🡰🡲🡱🡳🡴🡵🡷🡶🢀🢂🢁🢃🢄🢅🢇🢆🢐🢒🢑🢓🢔🢖🢕🢗\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0
+_SYM_WEBDINGS	\0🕷🕸🕲🕶🏆🎖🖇🗨🗩🗰🗱🌶🎗🙾🙼🗕🗖🗗⏴⏵⏶⏷⏪⏩⏮⏭⏸⏹⏺🗚🗳🛠🏗🏘🏙🏚🏜🏭🏛🏠🏖🏝🛣🔍🏔👁👂🏞🏕🛤🏟🛳🕬🕫🕨🔈🎔🎕🗬🙽🗭🗪🗫⮔✔🚲□🛡📦🛱■🚑🛈🛩🛰🟈🕴⚫🛥🚔🗘🗙❓🛲🚇🚍⛳🛇⊖🚭🗮|🗯🗲\0🚹🚺🛉🛊🚼👽🏋⛷🏂🏌🏊🏄🏍🏎🚘🗠🛢💰🏷💳👪🗡🗢🗣✯🖄🖅🖃🖆🖹🖺🖻\0🕰🖽🖾📋🗒🗓📖📚🗞🗟🗃🗂🖼🎭🎜🎘🎙🎧💿🎞📷🎟🎬📽📹📾📻🎚🎛📺💻🖥🖦🖧🕹🎮🕻🕼📟🖁🖀🖨🖩🖿🖪🗜🔒🔓🗝📥📤🕳🌣🌤🌥🌦☁🌧🌨🌩🌪🌬🌫🌜🌡🛋🛏🍽🍸🛎🛍Ⓟ♿🛆🖈🎓🗤🗥🗦🗧🛪🐿🐦🐟🐕🐈🙬🙮🙭🙯🗺🌍🌏🌎🕊
+WORD_NAMESPACES	xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+SETTINGS_NAMESPACES	xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:sl="http://schemas.openxmlformats.org/schemaLibrary/2006/main"
+FALLBACK_SECTION	<w:sectPr><w:footnotePr>\n        <w:numRestart w:val="eachSect" />\n      </w:footnotePr></w:sectPr>
+STANDARD_RELS	comments\0comments.xml\0footnotes\0footnotes.xml\0theme\0theme/theme1.xml\0fontTable\0fontTable.xml\0webSettings\0webSettings.xml\0settings\0settings.xml\0styles\0styles.xml\0numbering\0numbering.xml
+THEME_XML	<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Default"><a:themeElements><a:clrScheme name="Default"><a:dk1><a:srgbClr val="000000" /></a:dk1><a:lt1><a:srgbClr val="FFFFFF" /></a:lt1><a:dk2><a:srgbClr val="222222" /></a:dk2><a:lt2><a:srgbClr val="EEEEEE" /></a:lt2><a:accent1><a:srgbClr val="0066AA" /></a:accent1><a:accent2><a:srgbClr val="AA4422" /></a:accent2><a:accent3><a:srgbClr val="557733" /></a:accent3><a:accent4><a:srgbClr val="664488" /></a:accent4><a:accent5><a:srgbClr val="228888" /></a:accent5><a:accent6><a:srgbClr val="AA7733" /></a:accent6><a:hlink><a:srgbClr val="0563C1" /></a:hlink><a:folHlink><a:srgbClr val="7030A0" /></a:folHlink></a:clrScheme><a:fontScheme name="Default"><a:majorFont><a:latin typeface="Arial" /><a:ea typeface="" /><a:cs typeface="" /></a:majorFont><a:minorFont><a:latin typeface="Arial" /><a:ea typeface="" /><a:cs typeface="" /></a:minorFont></a:fontScheme><a:fmtScheme name="Default"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr" /></a:solidFill><a:solidFill><a:schemeClr val="phClr" /></a:solidFill><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst /></a:effectStyle><a:effectStyle><a:effectLst /></a:effectStyle><a:effectStyle><a:effectLst /></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr" /></a:solidFill><a:solidFill><a:schemeClr val="phClr" /></a:solidFill><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>
+NATIVE_SETTINGS_XML	<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15" /></w:compat></w:settings>
+FALLBACK_SETTINGS_XML	<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr></w:settings>
+FALLBACK_APP_XML	<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />
+FALLBACK_FONT_TABLE_XML	<?xml version="1.0" encoding="UTF-8"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:font w:name="Courier New" /><w:font w:name="Symbol" /></w:fonts>
+FALLBACK_WEB_SETTINGS_XML	<?xml version="1.0" encoding="UTF-8"?><w:webSettings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" />
+FOOTNOTE_SEPARATORS	<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator /></w:r></w:p></w:footnote><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator /></w:r></w:p></w:footnote>
+IMG_OPEN	<w:r><w:drawing><wp:inline><wp:extent cx="\0" cy="\0" /><wp:effectExtent b="0" l="0" r="0" t="0" /><wp:docPr descr="\0" title="\0" id="\0" name="Picture" /><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr descr="\0" id="\0" name="Picture" /><pic:cNvPicPr><a:picLocks noChangeArrowheads="1" noChangeAspect="1" /></pic:cNvPicPr></pic:nvPicPr><pic:blipFill>
+IMG_SVG_EXT	><a:extLst><a:ext uri="{28A0092B-C50C-407E-A947-70E740481C1C}"><a14:useLocalDpi xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" val="0" /></a:ext><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rId\0" /></a:ext></a:extLst></a:blip>
+IMG_CLOSE	<a:stretch><a:fillRect /></a:stretch></pic:blipFill><pic:spPr bwMode="auto"><a:xfrm><a:off x="0" y="0" /><a:ext cx="\0" cy="\0" /></a:xfrm><a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill /><a:ln w="9525"><a:noFill /><a:headEnd /><a:tailEnd /></a:ln></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
+CALLOUT_OPEN	<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct" /><w:tblBorders><w:left w:val="single" w:sz="18" w:space="0" w:color="\0" /></w:tblBorders><w:shd w:val="clear" w:color="auto" w:fill="\0" /><w:tblCellMar><w:top w:w="80" w:type="dxa" /><w:left w:w="160" w:type="dxa" /><w:bottom w:w="80" w:type="dxa" /><w:right w:w="160" w:type="dxa" /></w:tblCellMar><w:tblLook w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="1" w:val="0000" /></w:tblPr><w:tblGrid><w:gridCol w:w="7920" /></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="pct" /><w:shd w:val="clear" w:color="auto" w:fill="\0" /></w:tcPr>
+WARN_INVALID_DATE_TAIL	" is not an ISO 8601 date or date and time. The DOCX output has no date for this change or comment.
+WARN_INVALID_DATE_HELP	Use a value such as 2026-11-30 or 2026-11-30T12:00:00Z.
+COMPAT_TABLE_PROPS	<w:tblPr><w:tblInd w:w="0" w:type="dxa" /><w:tblCellMar><w:top w:w="0" w:type="dxa" /><w:left w:w="108" w:type="dxa" /><w:bottom w:w="0" w:type="dxa" /><w:right w:w="108" w:type="dxa" /></w:tblCellMar></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" /></w:tcBorders><w:vAlign w:val="bottom" /></w:tcPr></w:tblStylePr>
+BQ_SOURCE_CODE_PROPS	<w:pPr><w:keepLines /><w:shd w:val="clear" w:fill="F0F4F7" /><w:spacing w:before="100" w:after="100" w:line="260" /><w:wordWrap w:val="off" /></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="Consolas" w:cs="Consolas" /><w:color w:val="233546" /><w:sz w:val="19" /><w:szCs w:val="19" /></w:rPr>
+NATIVE_HEADING_OPEN	<w:basedOn w:val="Normal" /><w:pPr><w:keepNext /><w:keepLines /><w:spacing w:before="300" w:after="100" /><w:outlineLvl w:val="
+NATIVE_HEADING_MID	" /></w:pPr><w:rPr><w:b /><w:bCs /><w:color w:val="17344A" /><w:sz w:val="
+COMPAT_HEADING_OPEN	<w:basedOn w:val="Normal" /><w:next w:val="BodyText" /><w:link w:val="Heading
+COMPAT_HEADING_MID	Char" /><w:qFormat /><w:pPr><w:keepNext /><w:keepLines /><w:spacing
+COMPAT_DOC_DEFAULTS_RUN	<w:rFonts w:ascii="Aptos" w:hAnsi="Aptos" /><w:sz w:val="24" /><w:szCs w:val="24" />
+DOC_DEFAULTS_OPEN	<w:docDefaults><w:rPrDefault><w:rPr>
+DOC_DEFAULTS_CLOSE	" /></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>
+DOC_DEFAULTS_END	</w:pPr></w:pPrDefault></w:docDefaults>
+CORE_OPEN	<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+CORE_DATE	<dcterms:\0 xsi:type="dcterms:W3CDTF">\0</dcterms:\0>
+CUSTOM_OPEN	<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+CUSTOM_PROP	<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="\0" name="\0"><vt:lpwstr>\0</vt:lpwstr></property>
+TOC_OPEN	<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="
+TOC_MID	" /><w:docPartUnique /></w:docPartObj></w:sdtPr><w:sdtContent>
+TOC_INSTR_OPEN	</w:p><w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true" /><w:instrText xml:space="preserve">
+TOC_INSTR_CLOSE	</w:instrText><w:fldChar w:fldCharType="separate" /><w:fldChar w:fldCharType="end" /></w:r></w:p></w:sdtContent></w:sdt>
+HR_XML	<w:p><w:r><w:pict><v:rect style="width:0;height:1.5pt" o:hralign="center" o:hrstd="t" o:hr="t" /></w:pict></w:r></w:p>
+FOOTNOTE_REF_OPEN	<w:r>\n  <w:rPr>\n    <w:rStyle w:val="
+FOOTNOTE_REF_CLOSE	" />\n  </w:rPr>\n  <w:footnoteRef />\n</w:r>
+TBL_LOOK	<w:tblLook w:firstRow="\0" w:lastRow="0" w:firstColumn="\0" w:lastColumn="0" w:noHBand="0" w:noVBand="0" w:val="\0" />
+FIG_TBL_MID	" /><w:tblW w:type="auto" w:w="0" /><w:jc w:val="center" /><w:tblLook w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" /></w:tblPr>
+SEQ_FIELD	<w:fldSimple w:instr="SEQ \0 \\* ARABIC "><w:r><w:t>\0</w:t></w:r></w:fldSimple>
+ABSTRACT_NUM_OPEN	<w:abstractNum w:abstractNumId="\0"><w:nsid w:val="\0" /><w:multiLevelType w:val="multilevel" />
+LVL_OVERRIDE	<w:lvlOverride w:ilvl="\0"><w:startOverride w:val="\0" /></w:lvlOverride>
+LVL_IND	<w:lvlJc w:val="left" /><w:pPr><w:ind w:left="\0" w:hanging="360" /></w:pPr>
+LVL_RFONTS	<w:rPr><w:rFonts w:ascii="\0" w:hAnsi="\0" w:cs="\0" w:hint="default" /></w:rPr>
+MATH_PARA_OPEN	<m:oMathPara><m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>
+FIELD_BEGIN	<w:r><w:fldChar w:fldCharType="begin" /></w:r><w:r><w:instrText xml:space="preserve"> 
+FIELD_SEP	 </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate" /></w:r>
+FIELD_END	<w:r><w:fldChar w:fldCharType="end" /></w:r>
+MIME_HEADER	application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml
+MIME_FOOTER	application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml
+MIME_COMMENTS	application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml
+MIME_RELS	application/vnd.openxmlformats-package.relationships+xml
+REL_COMMENTS	http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments
+REL_COMMENTS_STRICT	http://purl.oclc.org/ooxml/officeDocument/relationships/comments
+REL_CORE	http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties
+XML_DECL_STANDALONE	<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n
+ERR_SIZE_LIMIT	DOCX output exceeds the byte limit.
+ERR_TABLE_LIMIT	DOCX table exceeds the cell limit.
+ERR_ENTRY_LIMIT	DOCX archive entry limit exceeded.
+ERR_INVALID_REL	Invalid DOCX relationship target: 
+ERR_ARCHIVE_PROC	Could not process DOCX archive: 
+ERR_MISSING_TEMPLATE	The DOCX template is missing.
+ERR_DOCX_PARSE	couldn't parse docx file: DocxError
+ERR_UNPACK_PREFIX	couldn't unpack docx container: 
+ERR_XML_DEPTH	DOCX XML nesting exceeded limit of 
+ERR_XML_ENTITY	DOCX XML entity expansion exceeded limit
+ERR_XML_DOM	DOCX XML DOM allocation exceeded limit
+ERR_FIELD_DEPTH	DOCX field nesting exceeded limit of 
+ERR_NESTING_DEPTH	DOCX nesting exceeded limit of 
+ERR_NOTE_EXPAND	DOCX note/comment expansion exceeded limit of 
+WARN_FRAMED_PARA	The PDF places the framed paragraph in the document flow.
+WARN_TEXT_BOX	The PDF places the text box in the document flow.
+FMT_EDIT_ARCHIVE	the DOCX package is not valid (\0)
+FMT_EDIT_SOURCE_ID	the source identifier is not valid (\0)
+FMT_EDIT_MISSING_PART	the package has no part \0
+FMT_EDIT_MALFORMED_PART	the part \0 is not valid at byte \0 (\0)
+FMT_EDIT_NO_MATCH	the text to find does not occur
+FMT_EDIT_MANY_MATCHES	the text to find occurs \0 times, not once
+FMT_EDIT_TEMPLATE_MANY	the template has \0 problems
+FMT_EDIT_TEMPLATE_DATA	the tag \0 in \0 \0
+FMT_EDIT_TABLE_ROW	table \0 cannot take the new row (\0)
+FMT_EDIT_COMMENT_OUTSIDE	a comment can mark only text of the main document part, and the anchor is in \0
+FMT_EDIT_VERIFY_PART	the written part \0 failed the check (\0)
+FMT_EDIT_VERIFY_PKG	the written package failed the check (\0)
+FMT_STALE_SOURCE_DIGEST	the source has the SHA-256 \0, and the edit expects \0
+FMT_STALE_MISSING_BLOCK	the main document part has \0 paragraphs and no block \0
+FMT_STALE_MISSING_PARA_ID	no paragraph has the w14:paraId \0
+FMT_STALE_DUP_PARA_ID	\0 paragraphs have the w14:paraId \0
+FMT_STALE_TEXT_DIGEST	the text of the paragraph \0 with the w14:paraId \0 has the SHA-256 \0, and the edit expects \0
+FMT_ISSUE_INVALID_TAG	the tag \0 is not valid
+FMT_ISSUE_UNCLOSED	the section \0 has no end tag
+FMT_ISSUE_UNEXPECTED_CLOSE	the end tag of \0 has no open section
+FMT_ISSUE_MISMATCHED	the end tag of \0 ends the open section \0
+FMT_ISSUE_PLACEMENT	the tags of the section \0 are not in one paragraph, in the rows of one table, or alone in paragraphs with one parent
+FMT_DATA_MISSING	has no value in the data
+FMT_DATA_NOT_TEXT	has a list or a map value and not a text
+FMT_DATA_INLINE_LIST	repeats a section in one paragraph
+FMT_DATA_INVALID_TEXT	has a character that a DOCX part cannot hold
+FMT_DATA_REPEAT_LIMIT	repeats its content more times than a fill can
+FMT_ATTR_EMPTY	the author is empty
+FMT_ATTR_INVALID_CHAR	the author has a character that XML 1.0 does not allow at byte \0
+FMT_ATTR_DATE	the date \0 is not an ISO 8601 date and time such as 2026-12-17T09:30:00Z
+VER_PART_TWICE	the edit changes one part twice
+VER_EXACT_PARTS	the written package does not change exactly the edited parts
+VER_COPIED_COUNT	the count of copied entries is not the count of the writer
+VER_ADDED_AFTER	an added part is not after the source entries
+VER_ENTRY_NAME	the written entry at this position has another name
+VER_BYTE_COPY	the written entry is not a byte copy of the source entry
+VER_NO_SUCH_PART	the written package has no such part
+VER_NOT_EDITED	the written part is not the edited part
+VER_NOT_UTF8	the part is not UTF-8
+VER_NO_PARA_ANCHOR	the anchor names no paragraph
+VER_NO_COMMENTS_PART	the comments relationship has no comments part
+VER_NO_FREE_PARA_ID	the package has no free w14:paraId
+VER_NO_FREE_ID	the package has no free w:id
+VER_NO_OFFICE_REL	the package has no officeDocument relationship
+VER_NO_MAIN_PART	the package has no main part
+VER_TOO_MANY_PARAS	the part has too many paragraphs
+SCAN_INVALID_CHAR	the character is not allowed in XML 1.0
+SCAN_SECOND_ROOT	the part has a second root element
+SCAN_END_MISMATCH	the end tag does not match the start tag
+SCAN_END_NO_START	the end tag has no start tag
+SCAN_INVALID_REF	the reference is not valid here
+SCAN_CDATA_OUTSIDE	the part has character data outside the root element
+SCAN_UNCLOSED_ELEM	the element does not end in the part
+SCAN_NO_ROOT	the part has no root element
+SCAN_STRAY_AMP	the & does not start a reference
+SCAN_CDATA_CLOSE	the text has ]]> outside a CDATA section
+SCAN_TEXT_OUTSIDE	the part has text outside the root element
+SCAN_INVALID_ATTR	the attribute is not valid
+SCAN_INVALID_ATTR_VAL	the attribute value is not valid

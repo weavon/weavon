@@ -179,7 +179,7 @@ pub(super) fn parse_directory<'a>(bytes: &'a [u8], record: &EndRecord) -> Option
     Some(Directory { entries, start })
 }
 
-fn parse_central_entry<'a>(fields: &mut Fields<'a>, prefix: u64) -> Option<Entry<'a>> {
+pub(super) fn parse_central_entry<'a>(fields: &mut Fields<'a>, prefix: u64) -> Option<Entry<'a>> {
     let header = fields.rest;
     if fields.u32()? != CENTRAL_SIG {
         return None;
@@ -296,3 +296,6 @@ pub(super) fn set_entry_ends(entries: &mut [Entry<'_>], directory_start: u64) {
         };
     }
 }
+
+#[cfg(kani)]
+pub(super) mod proofs;

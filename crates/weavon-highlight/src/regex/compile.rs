@@ -29,9 +29,11 @@ pub(crate) fn compile_expression(
         case_sensitive,
         minimal,
         nesting: 0,
+        nodes: 0,
     };
     let re = parser.p_alternatives(None)?;
     if parser.pos == pattern.len() {
+        check_tree(&re)?;
         Ok(re)
     } else {
         Err(weavon_ast::join_text!(
@@ -51,6 +53,7 @@ struct Snapshot {
     capture: usize,
     case_sensitive: bool,
     minimal: bool,
+    nodes: usize,
 }
 
 struct Parser<'a> {
@@ -60,6 +63,7 @@ struct Parser<'a> {
     case_sensitive: bool,
     minimal: bool,
     nesting: usize,
+    nodes: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -202,7 +206,13 @@ pub(super) fn mconcat(parts: Vec<Regex>) -> Regex {
     if parts.is_empty() {
         return Regex::MatchNull;
     }
-    let mut items: Vec<Regex> = parts.into_iter().flat_map(flatten).collect();
+    let mut items = Vec::with_capacity(parts.len() + 1);
+    for part in parts {
+        match part {
+            Regex::MatchConcat(inner) => items.extend(inner),
+            part => items.push(part),
+        }
+    }
     items.push(Regex::MatchNull);
     Regex::MatchConcat(items)
 }
@@ -230,9 +240,10 @@ pub(super) fn children(re: &Regex) -> &[Regex] {
 }
 
 fn measure(re: &Regex) -> (usize, usize) {
-    let mut stack = vec![(re, 1usize)];
+    let mut stack: Vec<(&Regex, usize)> = Vec::new();
     let (mut depth, mut size) = (0, 0);
-    while let Some((node, d)) = stack.pop() {
+    let mut next = Some((re, 1usize));
+    while let Some((node, d)) = next {
         size += 1;
         depth = depth.max(d);
         if let Regex::MatchAlt(a, b) = node {
@@ -240,6 +251,7 @@ fn measure(re: &Regex) -> (usize, usize) {
             stack.push((b, d + 1));
         }
         stack.extend(children(node).iter().map(|c| (c, d + 1)));
+        next = stack.pop();
     }
     (depth, size)
 }
@@ -288,22 +300,36 @@ fn star(r: Regex, lazy: bool) -> Regex {
     }
 }
 
-fn build_quantified(q: Quant, flavor: Flavor, r: Regex) -> Result<Regex, String> {
-    let (depth, size) = measure(&r);
+#[inline(never)]
+fn build_quantified(
+    q: Quant,
+    flavor: Flavor,
+    r: Regex,
+    nodes: &mut usize,
+) -> Result<Regex, String> {
     let (copies, nesting) = match q {
         Quant::Star | Quant::Plus | Quant::Opt => (1, 1),
         Quant::AtLeast(n) => (n.saturating_add(1), 1),
         Quant::AtMost(n) => (n, n),
         Quant::Between(m, n) => (n, n - m),
     };
-    let est_size = size
-        .saturating_add(2)
-        .saturating_mul(copies.max(1))
-        .saturating_add(4);
-    let est_depth = depth
-        .saturating_add(nesting.saturating_mul(2))
-        .saturating_add(3);
-    if est_size > MAX_TREE_NODES || est_depth > MAX_TREE_DEPTH {
+    if copies > 1 || nesting > 1 {
+        let (depth, size) = measure(&r);
+        let est_size = size
+            .saturating_add(2)
+            .saturating_mul(copies.max(1))
+            .saturating_add(4);
+        let est_depth = depth
+            .saturating_add(nesting.saturating_mul(2))
+            .saturating_add(3);
+        if est_size > MAX_TREE_NODES || est_depth > MAX_TREE_DEPTH {
+            return Err(too_large());
+        }
+        *nodes = nodes.saturating_add(est_size);
+    } else {
+        *nodes = nodes.saturating_add(4);
+    }
+    if *nodes > MAX_TREE_NODES {
         return Err(too_large());
     }
     let lazy = flavor == Flavor::Lazy;
@@ -331,6 +357,7 @@ impl<'a> Parser<'a> {
             capture: self.capture,
             case_sensitive: self.case_sensitive,
             minimal: self.minimal,
+            nodes: self.nodes,
         }
     }
 
@@ -339,6 +366,7 @@ impl<'a> Parser<'a> {
         self.capture = s.capture;
         self.case_sensitive = s.case_sensitive;
         self.minimal = s.minimal;
+        self.nodes = s.nodes;
     }
 
     /// Runs `f`; on a soft failure, restores the position and the state.
@@ -431,9 +459,7 @@ impl<'a> Parser<'a> {
         if reset_to.is_some() {
             self.capture = highest;
         }
-        let re = fold_alts(alts);
-        check_tree(&re)?;
-        Ok(re)
+        Ok(fold_alts(alts))
     }
 
     fn p_alt_part_or_null(&mut self) -> Result<Regex, String> {
@@ -442,10 +468,9 @@ impl<'a> Parser<'a> {
 
     fn p_alt_part(&mut self) -> PResult<Regex> {
         let mut parts = Vec::new();
-        let mut size = 0usize;
         while let Some(part) = self.attempt(Self::p_regex_part)? {
-            size = size.saturating_add(measure(&part).1);
-            if size > MAX_TREE_NODES {
+            self.nodes = self.nodes.saturating_add(1);
+            if self.nodes > MAX_TREE_NODES {
                 return Err(too_large());
             }
             parts.push(part);
@@ -531,6 +556,7 @@ impl<'a> Parser<'a> {
         Some(Regex::MatchNull)
     }
 
+    #[inline(never)]
     fn p_group_modifiers(&mut self) -> Option<(Wrap, Option<Flags>)> {
         if let Some(f) = self.attempt_opt(|p| {
             let f = p.p_regex_modifier();
@@ -604,7 +630,7 @@ impl<'a> Parser<'a> {
         } else {
             Flavor::Lazy
         };
-        build_quantified(q, flavor, atom)
+        build_quantified(q, flavor, atom, &mut self.nodes)
     }
 
     fn p_quantifier(&mut self) -> Option<Quant> {
@@ -682,6 +708,7 @@ impl<'a> Parser<'a> {
         Some(Regex::MatchChar(literal(self.p_escaped(c)?, cs)))
     }
 
+    #[inline(never)]
     fn p_escape_special(&mut self, c: char, cs: bool) -> Option<Regex> {
         match c {
             'b' => Some(Regex::AssertWordBoundary),
@@ -774,6 +801,7 @@ impl<'a> Parser<'a> {
         value
     }
 
+    #[inline(never)]
     fn p_char_class(&mut self, cs: bool) -> Option<Regex> {
         let negated = self.eat('^');
         let mut items = Vec::new();
@@ -938,6 +966,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `{Lu}`, `{^Lu}` or `L`, after `\p`. An unknown name matches nothing.
+    #[inline(never)]
     fn p_unicode_class(&mut self) -> Option<CharPred> {
         let braced = self.attempt_opt(|p| {
             if !p.eat('{') {

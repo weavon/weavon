@@ -4,7 +4,7 @@ This crate contains data from the project below, in `src/fold_table.rs`. The
 project keeps its own licence. The rest of the crate has the licence
 `MIT OR Apache-2.0`.
 
-- The NFKC_Casefold mapping and the composing characters of search folding: `DerivedNormalizationProps.txt` and `UnicodeData.txt` of the Unicode Character Database 18.0.0 (Unicode License v3).
+- The NFKC_Casefold mapping of search folding: `DerivedNormalizationProps.txt` and `UnicodeData.txt` of the Unicode Character Database 18.0.0 (Unicode License v3).
 
 ## Unicode Character Database
 

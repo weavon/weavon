@@ -161,7 +161,7 @@ fn windows_line_ends_become_unix_line_ends() {
 }
 
 /// Regression: these valid inputs failed with `E_FMT_AST_MISMATCH`, because
-/// the Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read back to the same tree.
+/// the Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not read back to the same tree.
 #[test]
 fn common_inputs_that_the_pandoc_writer_cannot_round_trip() {
     for (source, expected) in [

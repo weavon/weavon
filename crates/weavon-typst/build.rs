@@ -1,4 +1,4 @@
-//! Compresses the table of typst symbol and emoji names.
+//! Compresses the table of typst symbol and emoji names and the TeX of characters.
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +24,7 @@ fn push_sdelta(out: &mut Vec<u8>, prev: &mut u32, value: u32) {
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=data/symbols.rs");
+    println!("cargo:rerun-if-changed=data/characters.txt");
     let out =
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Missing OUT_DIR"))?);
     let text = table::SYMBOL_TEXT;
@@ -68,5 +69,9 @@ fn main() -> io::Result<()> {
     packed.extend_from_slice(&names_col);
     packed.extend_from_slice(&cp_lens);
     packed.extend_from_slice(&cp_deltas);
-    fs::write(out.join("symbols.zlib"), weavon_buildutil::zlib(&packed)?)
+    packed.extend(fs::read("data/characters.txt")?);
+    fs::write(
+        out.join("symbols.lzma"),
+        weavon_buildutil::lzma_compress(&packed)?,
+    )
 }

@@ -2,13 +2,15 @@
 
 use super::{NodeKind, NoteSide, StateDiagram, StateScope};
 use crate::diagrams::budget::Budget;
+use crate::diagrams::graph::Layout;
 use crate::diagrams::graph::{
-    BoxLayout, Direction, EdgeLabel, Endpoint, compute_layout, orthogonal_rect_boundary,
-    rect_boundary, self_loop_points,
+    BoxLayout, Direction, EdgeLabel, End, Endpoint, Shape, compute_layout, label_room,
+    node_boxes as place_boxes, route,
 };
+use crate::diagrams::metrics::MERMAID_LINE_HEIGHT as LINE_HEIGHT;
 use crate::diagrams::metrics::Metrics;
 use crate::diagrams::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+    Anchor, FONT_SIZE, Marker, Paint, Stroke, Svg, label_lines, text_width,
 };
 
 const COMP_HEADER_H: f64 = 28.0;
@@ -28,6 +30,11 @@ pub(super) struct ScopeLayout {
     dividers: Vec<Divider>,
 }
 
+fn label_texts(scope: &StateScope) -> Vec<Option<&str>> {
+    let labels = scope.edges.iter().map(|edge| edge.label.as_deref());
+    labels.collect()
+}
+
 pub(super) fn compute_scope_layout(
     diagram: &StateDiagram,
     scope_idx: usize,
@@ -42,7 +49,7 @@ pub(super) fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let has_labels = scope.edges.iter().any(|e| e.label.is_some());
+    let label_room = label_room(&label_texts(scope));
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
         edge_middle: vec![Vec::new(); scope.edges.len()],
@@ -72,13 +79,15 @@ pub(super) fn compute_scope_layout(
             })
             .unzip();
         let part = compute_layout(
-            scope.direction,
+            Layout {
+                direction: scope.direction,
+                metrics: &Metrics::mermaid(),
+            },
             sizes.get(region.clone()).unwrap_or_default(),
             &pairs,
             &[],
-            has_labels,
+            label_room,
             diagram.limits,
-            &Metrics::mermaid(),
             budget,
         )?;
         let extent = part
@@ -343,69 +352,41 @@ pub(super) fn draw_scope(
         }
     }
 
-    draw_scope_edges(scope, sl, offset, svg, edge_labels, budget)?;
-
-    draw_notes(scope, sl, offset, svg);
-    Ok(())
-}
-
-fn draw_scope_edges(
-    scope: &StateScope,
-    sl: &ScopeLayout,
-    offset: (f64, f64),
-    svg: &mut Svg,
-    edge_labels: &mut Vec<EdgeLabel>,
-    budget: &Budget,
-) -> crate::StrResult<()> {
-    let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
-    for (edge, edge_mid) in scope.edges.iter().zip(&sl.layout.edge_middle) {
+    // Draw transitions in this scope.
+    let pairs: Vec<(Endpoint, Endpoint)> = scope
+        .edges
+        .iter()
+        .map(|edge| (Endpoint::Node(edge.from), Endpoint::Node(edge.to)))
+        .collect();
+    let boxes = place_boxes(&sl.layout.node_center, &sl.sizes);
+    let routes = route(
+        Layout {
+            direction: scope.direction,
+            metrics: &Metrics::mermaid(),
+        },
+        &pairs,
+        &sl.layout.edge_middle,
+        &|end| state_end(scope, sl, end.node()?),
+        &label_texts(scope),
+        &boxes,
+        budget,
+    )?;
+    for (edge, points) in scope.edges.iter().zip(routes) {
         budget.step()?;
-        let (Some(&fc), Some(&tc), Some(&fs), Some(&ts), Some(fn_node), Some(tn_node)) = (
-            sl.layout.node_center.get(edge.from),
-            sl.layout.node_center.get(edge.to),
-            sl.sizes.get(edge.from),
-            sl.sizes.get(edge.to),
-            scope.nodes.get(edge.from),
-            scope.nodes.get(edge.to),
-        ) else {
-            continue;
-        };
-        let from_center = shift(fc);
-        let to_center = shift(tc);
-        let mut points = if edge.from == edge.to {
-            self_loop_points(from_center, fs)
-        } else {
-            let middle: Vec<(f64, f64)> = edge_mid.iter().map(|&p| shift(p)).collect();
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let (start, end) = if middle.is_empty() {
-                (
-                    state_boundary(fn_node, fs, from_center, first_toward),
-                    state_boundary(tn_node, ts, to_center, last_from),
-                )
-            } else {
-                (
-                    state_orthogonal_boundary(
-                        fn_node,
-                        fs,
-                        from_center,
-                        first_toward,
-                        scope.direction,
-                    ),
-                    state_orthogonal_boundary(tn_node, ts, to_center, last_from, scope.direction),
-                )
-            };
-            let mut pts = vec![start];
-            pts.extend(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(&points, Stroke::Solid, None, Some(Marker::Arrow));
+        let points: Vec<(f64, f64)> = points.into_iter().map(shift).collect();
+        svg.polyline_rounded(
+            &points,
+            Paint::default(),
+            Stroke::Solid,
+            None,
+            Some(Marker::Arrow),
+        );
         if let Some(label) = &edge.label {
             edge_labels.push((points, label.clone()));
         }
     }
+
+    draw_notes(scope, sl, offset, svg);
     Ok(())
 }
 
@@ -420,7 +401,7 @@ fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mu
         };
         let (cx, cy) = (center.0 + offset.0, center.1 + offset.1);
         let lines = label_lines(&note.text);
-        let (text_w, text_h) = label_size(&lines);
+        let (text_w, text_h) = Metrics::mermaid().label_size(&lines);
         let note_w = text_w + 20.0;
         let note_h = text_h + 10.0;
         let left = match note.side {
@@ -453,52 +434,15 @@ fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mu
     }
 }
 
-fn state_orthogonal_boundary(
-    node: &NodeKind,
-    size: (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-    direction: Direction,
-) -> (f64, f64) {
-    let radius = match node {
-        NodeKind::Start => Some(START_R),
-        NodeKind::End => Some(END_OUTER_R),
-        _ => None,
+/// The outline that a transition meets at a state.
+fn state_end(scope: &StateScope, sl: &ScopeLayout, index: usize) -> Option<End> {
+    let (shape, inset) = match scope.nodes.get(index)? {
+        NodeKind::Start | NodeKind::End => (Shape::Circle, 2.0),
+        NodeKind::Choice => (Shape::Diamond, 0.0),
+        NodeKind::ForkJoin => (Shape::Box, 2.0),
+        NodeKind::Simple { .. } | NodeKind::Composite { .. } => (Shape::Box, 0.0),
     };
-    if let Some(r) = radius {
-        if direction.horizontal() {
-            let lateral = (toward.1 - center.1).clamp(-r, r);
-            let sign = if toward.0 >= center.0 { 1.0 } else { -1.0 };
-            let depth = (r * r - lateral * lateral).max(0.0).sqrt();
-            return (center.0 + sign * depth, center.1 + lateral);
-        }
-        let lateral = (toward.0 - center.0).clamp(-r, r);
-        let sign = if toward.1 >= center.1 { 1.0 } else { -1.0 };
-        let depth = (r * r - lateral * lateral).max(0.0).sqrt();
-        return (center.0 + lateral, center.1 + sign * depth);
-    }
-    orthogonal_rect_boundary(size, center, toward, direction)
-}
-
-fn state_boundary(
-    node: &NodeKind,
-    size: (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let radius = match node {
-        NodeKind::Start => Some(START_R),
-        NodeKind::End => Some(END_OUTER_R),
-        _ => None,
-    };
-    if let Some(r) = radius {
-        let dx = toward.0 - center.0;
-        let dy = toward.1 - center.1;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 1e-9 {
-            return center;
-        }
-        return (center.0 + dx * r / dist, center.1 + dy * r / dist);
-    }
-    rect_boundary(size, center, toward)
+    let mut end = sl.layout.node_end(index, &sl.sizes, shape)?;
+    end.size = (end.size.0 - inset * 2.0, end.size.1 - inset * 2.0);
+    Some(end)
 }

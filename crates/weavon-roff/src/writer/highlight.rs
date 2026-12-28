@@ -1,28 +1,34 @@
 use weavon_ast::Attr;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{HighlightMethod, LogMessage};
 use weavon_highlight::{Color, Registry, Style, TokenType};
 
-use super::{Format, Renderer, line, protect};
+use super::{Format, Renderer};
 
-impl Renderer<'_, '_> {
-    pub(super) fn code_block(&mut self, attr: &Attr, code: &str, out: &mut String) {
-        line(out, ".IP");
-        if self.format == Format::Man {
-            line(out, ".EX");
-            let code = self
-                .highlighted(attr, code)
-                .unwrap_or_else(|| self.plain_code(code));
-            line(out, &code);
-            line(out, ".EE");
-        } else {
-            line(out, ".nf\n\\f[C]");
-            if let Some(code) = self.highlighted(attr, code) {
-                line(out, &code);
-            } else {
-                line(out, &self.plain_code(code));
+impl Renderer<'_> {
+    pub(super) fn code_block(&mut self, attr: &Attr, code: &str) {
+        let code = self.highlighted(attr, code).unwrap_or_else(|| {
+            let mut out = String::with_capacity(code.len());
+            for (index, line) in code.split('\n').enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
+                if line.starts_with('.') {
+                    out.push_str("\\&");
+                }
+                self.escape_into(line, &mut out);
             }
-            line(out, "\\f[]\n.fi");
-        }
+            out
+        });
+        let (open, close) = if self.format == Format::Man {
+            (".IP\n.EX", ".EE")
+        } else {
+            (".IP\n.nf\n\\f[CR]", "\\f[]\n.fi")
+        };
+        let start = self.out.mark();
+        self.put(open);
+        self.line(start, &code);
+        self.line(start, close);
     }
 
     pub(super) fn highlighted(&mut self, attr: &Attr, code: &str) -> Option<String> {
@@ -41,24 +47,24 @@ impl Renderer<'_, '_> {
                     if index > 0 {
                         out.push('\n');
                     }
-                    let mut line = String::new();
+                    let start = out.len();
                     for (kind, text) in tokens {
-                        let text = self.escape(&text);
+                        let font = man_token_font(kind);
                         if self.format == Format::Ms {
-                            weavon_data::push_slices(
-                                &mut line,
-                                &["\\*[", kind.name(), "Tok \"", &text, "\"]"],
-                            );
-                        } else if let Some(font) = man_token_font(kind) {
-                            weavon_data::push_slices(
-                                &mut line,
-                                &["\\f[", font, "]", &text, "\\f[R]"],
-                            );
+                            weavon_data::push3(&mut out, "\\*[", kind.name(), "Tok \"");
+                            self.escape_into(&text, &mut out);
+                            out.push_str("\"]");
+                        } else if let Some(font) = font {
+                            weavon_data::push3(&mut out, "\\f[", font, "]");
+                            self.escape_into(&text, &mut out);
+                            out.push_str("\\f[R]");
                         } else {
-                            line.push_str(&text);
+                            self.escape_into(&text, &mut out);
                         }
                     }
-                    out.push_str(&protect(&line));
+                    if out.at(start..).starts_with('.') {
+                        out.insert_str(start, "\\&");
+                    }
                 }
                 self.highlighting = self.format == Format::Ms;
                 Some(out)
@@ -132,7 +138,7 @@ impl Renderer<'_, '_> {
             }
             macros.push_str("\\\\$1");
             if style.bold || style.italic {
-                macros.push_str("\\\\f[C]");
+                macros.push_str("\\\\f[CR]");
             }
             if style.color.is_some() {
                 macros.push_str("\\\\m[]");

@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod boundaries;
 mod greater;
 mod sections;
@@ -6,7 +7,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Format, Inline, MetaValue};
+use weavon_ast::{Attr, Block, Format, Inline};
 use weavon_core::Extension;
 
 use super::Parser;
@@ -43,7 +44,7 @@ pub(super) fn heading_tags(title: &str) -> (&str, Vec<&str>) {
         !tag.is_empty()
             && tag
                 .chars()
-                .all(|c| c.is_alphanumeric() || "_@#%".contains(c))
+                .all(|c| is_haskell_alphanum(c) || "_@#%".contains(c))
     }) {
         (text.trim_end(), tags)
     } else {
@@ -66,7 +67,7 @@ pub(super) fn note_definition(line: &str) -> Option<(&str, &str)> {
     (!label.is_empty()
         && label
             .chars()
-            .all(|c| c.is_alphanumeric() || "-_".contains(c))
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
         && (body.is_empty() || body.starts_with(char::is_whitespace)))
     .then(|| (label, body.trim_start()))
 }
@@ -707,10 +708,8 @@ impl Parser<'_> {
                 };
                 for line in properties {
                     if let Some((key, value)) = property(line) {
-                        self.meta.insert(
-                            key.to_ascii_lowercase(),
-                            MetaValue::MetaString(weavon_core::shared::text_from(value)),
-                        );
+                        self.properties
+                            .push((key.to_ascii_lowercase(), value.to_owned()));
                     }
                 }
             } else if settings == "t"

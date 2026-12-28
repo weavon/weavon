@@ -87,8 +87,9 @@ class CheckDashboardTest(unittest.TestCase):
             check["passing"] = check["total"] - 1
 
         errors = check_dashboard.report_errors(planted(fail_a_check), SCHEMA)
+        kind = LATEST["inputFormats"][0]["checks"][0]["kind"]
         self.assertEqual(len(errors), 1)
-        self.assertTrue(errors[0].startswith("$.inputFormats[0]: the status is passing, but the read check passes"), errors)
+        self.assertTrue(errors[0].startswith(f"$.inputFormats[0]: the status is passing, but the {kind} check passes"), errors)
 
     def test_status_counts_that_do_not_add_up_to_the_total_are_an_error(self) -> None:
         def not_started(report: dict) -> None:

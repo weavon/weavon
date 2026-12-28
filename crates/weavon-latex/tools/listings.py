@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints the table of `listings` language names for `blocks.rs`.
+"""Prints the table of `listings` language names for `src/blocks/languages.rs`.
 
 Usage: WEAVON_ORACLE_PANDOC=... python3 tools/listings.py
 
@@ -40,7 +40,7 @@ def main():
     assert len(found) == len(names), (len(found), len(names))
     for name, (_, language) in zip(names, found):
         if language:
-            print(f'    ("{name}", "{language}"),')
+            print(language if language.lower() == name else f"{name}={language}", end=" ")
 
 
 main()

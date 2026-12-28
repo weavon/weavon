@@ -1,28 +1,39 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_scene::SceneContext as _;
+use weavon_scene::tree::PandocCell;
 
 use crate::CrateResult as Result;
+use crate::chart_table::{CHART, chart_block};
+use crate::gather::Keep as _;
 use weavon_archive::opc::Relationship;
-use weavon_archive::xml::XmlElement;
+use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{
     Attr, Block, Cell, Inline, Pandoc, Row, SortCold as _, Target, json::show_double,
 };
 use weavon_core::{BinaryReader, Context, FormatId, ReaderOptions, locator};
 
-use crate::package::{Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table};
+use crate::package::{
+    Package, PartXml, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table,
+};
 
 mod book;
+mod cells;
 mod format;
 mod rich_text;
+mod scene;
+mod stream;
 mod worksheet;
 
 pub use book::sheet_cells;
 
 use book::{Book, SheetRef};
+use cells::{CellKind, SheetCell, StringItem, read_sheet, read_strings};
 use format::{Font, NumFmtKind, font_styles, format_excel_general, format_excel_styled_number};
+use scene::{Parts, Place, SceneFill, Sheet};
 use worksheet::{
-    extract_sheet_rows_inner, extract_sheet_values_inner, finalize_occupied, lookup_shared_string,
-    parse_excel_bool,
+    extract_sheet_rows_inner, extract_sheet_values_inner, lookup_shared_string, parse_excel_bool,
 };
 
 pub(crate) struct XlsxReader;
@@ -125,13 +136,24 @@ pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon
 
 fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Result<Pandoc> {
     let mut book = Book::open(bytes, context)?;
+    let form = TextForm::native(book.native);
+    let mut scene = if tables == Tables::Dense && context.capture_scene() {
+        book.load_scene(form, context.conversion_limits().max_xml_memory)?
+    } else {
+        book.load(true, form)?;
+        None
+    };
     let mut remaining_cells = context.limits.max_table_cells;
     let mut blocks = Vec::new();
-    for (index, SheetRef { name, rel_id }) in
-        std::mem::take(&mut book.sheets).into_iter().enumerate()
-    {
+    for (index, sheet) in std::mem::take(&mut book.sheets).into_iter().enumerate() {
+        let SheetRef {
+            name,
+            rel_id,
+            hidden,
+        } = sheet;
         let path = book.sheet_path(rel_id.as_deref())?;
-        let xml = book.package.xml(&path)?;
+        let part = book.package.read(&path)?;
+        let (xml, cells) = read_sheet(&book, &part, scene.is_some())?;
         blocks.push(Block::header(
             2,
             Attr::new(
@@ -141,8 +163,10 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
             ),
             text_inlines(&name),
         ));
+        let mut places = scene.as_ref().map(|_| Vec::new());
+        let table_index = blocks.len();
         if tables == Tables::Dense
-            && let Some(data) = xml.root.child(&book.ns, "sheetData")
+            && let Some(cells) = cells
         {
             let mut links = HashMap::new();
             let sheet_rels;
@@ -189,17 +213,100 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
                     }
                 }
             }
-            if let Some(table) =
-                sheet_table(&mut book, &xml.root, data, &links, &mut remaining_cells)?
-            {
+            if let Some(table) = sheet_table(
+                &mut book,
+                &xml.root,
+                cells,
+                &links,
+                &mut remaining_cells,
+                &mut places,
+            )? {
                 blocks.push(table);
             }
         }
+        let has_table = blocks.len() > table_index;
+        if tables == Tables::Dense {
+            sheet_charts(
+                &mut book,
+                &path,
+                &xml.root,
+                &mut remaining_cells,
+                &mut blocks,
+            )?;
+        }
+        if let Some(fill) = &mut scene {
+            let table = places.filter(|_| has_table);
+            let sheet = Sheet {
+                index,
+                name: &name,
+                hidden,
+                root: &xml.root,
+                table: table.map(|places| (table_index, places)),
+            };
+            if fill.sheet(sheet).is_err() {
+                scene = None;
+            }
+        }
     }
-    Ok(Pandoc {
+    let doc = Pandoc {
         blocks,
         ..Pandoc::default()
-    })
+    };
+    context.set_scene(scene.map(|scene| Arc::new(scene.finish(&doc))));
+    Ok(doc)
+}
+
+/// Adds a block for each chart of the drawing of a sheet, in the order of the
+/// drawing. A chart part that is missing or broken gives no block.
+fn sheet_charts(
+    book: &mut Book<'_>,
+    sheet: &str,
+    root: &XmlElement,
+    remaining_cells: &mut usize,
+    blocks: &mut Vec<Block>,
+) -> Result<()> {
+    let Some(id) = (root.child(&book.ns, "drawing")).and_then(|drawing| rel_attr(drawing, "id"))
+    else {
+        return Ok(());
+    };
+    let sheet_rels = rel_index(book.package.relationships(sheet)?);
+    let Some(drawing) = sheet_rels
+        .get(id)
+        .and_then(|rel| internal_target(sheet, rel))
+    else {
+        return Ok(());
+    };
+    let Some(document) = book.package.optional_xml(&drawing)? else {
+        return Ok(());
+    };
+    let rels = rel_index(book.package.relationships(&drawing)?);
+    let mut open = vec![document.root.elements()];
+    while let Some(elements) = open.last_mut() {
+        let Some(element) = elements.next() else {
+            open.pop();
+            continue;
+        };
+        open.push(element.elements());
+        if element.name.local != "chart" || element.name.ns.as_deref() != Some(CHART) {
+            continue;
+        }
+        let part = rel_attr(element, "id")
+            .and_then(|id| rels.get(id))
+            .and_then(|rel| internal_target(&drawing, rel));
+        let Some(part) = part else {
+            continue;
+        };
+        let Some(chart) = book.package.optional_xml(&part)? else {
+            continue;
+        };
+        let block = chart_block(&chart.root, |cells| {
+            *remaining_cells = (remaining_cells.checked_sub(cells))
+                .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+            Ok(())
+        })?;
+        blocks.extend(block);
+    }
+    Ok(())
 }
 
 /// Resolves the target of `rel` from the part `owner`.
@@ -211,22 +318,6 @@ fn target(package: &Package<'_>, owner: &str, rel: &Relationship) -> Result<Stri
     (internal_target(owner, rel)
         .ok_or_else(|| package.error(format_args!("Invalid target: {}", rel.target))))
     .map_err(Into::into)
-}
-
-/// Returns the text of a string item: `si` in the shared strings, or `is` in
-/// an inline string cell.
-///
-/// The function joins the `t` of each rich-text run `r` with no separator, so
-/// that `Hel` and `lo` give `Hello`, and ignores the phonetic runs `rPh`.
-fn shared_text(element: &XmlElement, ns: &str) -> String {
-    if let Some(text) = element.child(ns, "t") {
-        return (text.text()).into_string();
-    }
-    element
-        .children_ns(ns, "r")
-        .filter_map(|run| run.child(ns, "t"))
-        .map(XmlElement::text)
-        .collect()
 }
 
 type CellPos = (usize, usize);
@@ -278,6 +369,7 @@ fn parse_clipped_merges(
     last_row: usize,
     first_col: usize,
     last_col: usize,
+    native: bool,
 ) -> ClippedMerges {
     let mut spans: Vec<(CellPos, (usize, usize))> = Vec::new();
     let mut rects = Vec::new();
@@ -289,7 +381,9 @@ fn parse_clipped_merges(
             let Some((start, end)) = range.split_once(':') else {
                 continue;
             };
-            let (Some((r1, c1)), Some((r2, c2))) = (coordinate(start), coordinate(end)) else {
+            let (Some((r1, c1)), Some((r2, c2))) =
+                (coordinate_in(start, native), coordinate_in(end, native))
+            else {
                 continue;
             };
             if r2 < r1 || c2 < c1 {
@@ -299,17 +393,17 @@ fn parse_clipped_merges(
                 continue;
             }
             let row_start = r1.max(first_row);
-            let row_end = r2.min(last_row);
+            // In Pandoc a header cell ends with the header.
+            let row_end = if row_start == first_row && !native {
+                first_row
+            } else {
+                r2.min(last_row)
+            };
             let col_start = c1.max(first_col);
             let col_end = c2.min(last_col);
             let has_anchor_at_start = r1 == row_start && c1 == col_start;
             if has_anchor_at_start {
-                let val = (row_end - row_start + 1, col_end - col_start + 1);
-                if let Some((_, slot)) = spans.iter_mut().find(|(k, _)| *k == (r1, c1)) {
-                    *slot = val;
-                } else {
-                    spans.push(((r1, c1), val));
-                }
+                spans.push(((r1, c1), (row_end - row_start + 1, col_end - col_start + 1)));
             }
             if !has_anchor_at_start || row_start < row_end || col_start < col_end {
                 rects.push(MergeRect {
@@ -322,9 +416,9 @@ fn parse_clipped_merges(
             }
         }
     }
-    spans.sort_cold_by_key(|&(pos, _)| pos);
+    spans.sort_cold_by_key(|&(place, _)| place);
     rects.sort_cold();
-    rects.dedup();
+    rects.keep_runs(|a, b| a == b);
     ClippedMerges { spans, rects }
 }
 
@@ -332,50 +426,57 @@ fn index(element: &XmlElement, name: &str) -> Option<usize> {
     weavon_data::parse_usize(element.attr_unqualified(name)?)
 }
 
-fn coordinate(value: &str) -> Option<(usize, usize)> {
+fn coordinate(value: &str) -> Option<CellPos> {
+    coordinate_in(value, true)
+}
+
+/// Pandoc takes the number of a column letter from its character code, so a
+/// small letter is not the column of its capital letter.
+fn coordinate_in(value: &str, native: bool) -> Option<CellPos> {
     let split = value.bytes().position(|byte| !byte.is_ascii_alphabetic())?;
     let (column, row) = value.split_at(split);
     if column.is_empty() || row.is_empty() || !row.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let col = column.bytes().try_fold(0usize, |total, byte| {
+        let letter = if native {
+            byte.to_ascii_uppercase()
+        } else {
+            byte
+        };
         total
             .checked_mul(26)?
-            .checked_add(usize::from(byte.to_ascii_uppercase() - b'A' + 1))
+            .checked_add(usize::from(letter - b'A' + 1))
     })?;
     let row = row.parse().ok()?;
     (row > 0).then_some((row, col))
 }
 
-fn occupied_cells<'a>(data: &'a XmlElement, ns: &str) -> Vec<(CellPos, &'a XmlElement)> {
-    let mut raw_occupied = Vec::new();
-    for row in data.children_ns(ns, "row") {
-        for cell in row.children_ns(ns, "c") {
-            if let Some(place) = cell.attr_unqualified("r").and_then(coordinate) {
-                raw_occupied.push((place, raw_occupied.len(), cell));
-            }
-        }
+fn sort_keep_last<T>(cells: &mut Vec<T>, place: impl Fn(&T) -> CellPos) {
+    if !cells.is_sorted_by(|a, b| place(a) < place(b)) {
+        cells.reverse();
+        cells.sort_cold_by_key(&place);
+        cells.dedup_by_key(|cell| place(cell));
     }
-    finalize_occupied(raw_occupied)
 }
 
 fn sheet_table(
     book: &mut Book<'_>,
     root: &XmlElement,
-    data: &XmlElement,
+    mut occupied: Vec<SheetCell<'_>>,
     links: &HashMap<CellPos, CellLink<'_>>,
     remaining_cells: &mut usize,
+    places: &mut Option<Vec<Place>>,
 ) -> Result<Option<Block>> {
-    let occupied = occupied_cells(data, &book.ns);
-    let (Some(&((first_row, _), _)), Some(&((last_row, _), _))) =
-        (occupied.first(), occupied.last())
-    else {
+    sort_keep_last(&mut occupied, |cell| cell.place);
+    let (Some(first), Some(last)) = (occupied.first(), occupied.last()) else {
         return Ok(None);
     };
+    let (first_row, last_row) = (first.place.0, last.place.0);
     let (first_col, last_col) = occupied
         .iter()
-        .fold((usize::MAX, 0), |(first, last), &((_, col), _)| {
-            (first.min(col), last.max(col))
+        .fold((usize::MAX, 0), |(first, last), cell| {
+            (first.min(cell.place.1), last.max(cell.place.1))
         });
     let width = last_col
         .checked_sub(first_col)
@@ -393,9 +494,10 @@ fn sheet_table(
         .checked_sub(padding)
         .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
     let mut last_nonempty = first_row;
-    let mut contents: Vec<((usize, usize), Vec<Inline>)> = Vec::new();
-    for ((row, col), cell) in occupied {
-        let mut inlines = book.cell_inlines(cell)?;
+    let mut contents: Vec<(CellPos, Vec<Inline>)> = Vec::with_capacity(occupied.len());
+    for cell in &occupied {
+        let (row, col) = cell.place;
+        let mut inlines = book.formatted_inlines(cell)?;
         let has_text = inlines.iter().any(|inline| match inline {
             Inline::Str(_) => true,
             Inline::Strikeout(items) => items.iter().any(|item| matches!(item, Inline::Str(_))),
@@ -404,14 +506,7 @@ fn sheet_table(
         if has_text {
             last_nonempty = last_nonempty.max(row);
         }
-        if let Some(style) = book.font(cell) {
-            if style.bold {
-                inlines = vec![Inline::Strong(inlines)];
-            }
-            if style.italic {
-                inlines = vec![Inline::Emph(inlines)];
-            }
-        }
+        inlines = book.styled(cell, inlines);
         if !inlines.is_empty() {
             if has_text && let Some(link) = links.get(&(row, col)) {
                 let target = link.target(&book.package, &mut book.remaining_text)?;
@@ -420,6 +515,8 @@ fn sheet_table(
             contents.push(((row, col), inlines));
         }
     }
+    drop(occupied);
+    let mut contents = contents.into_iter().peekable();
     let merges = parse_clipped_merges(
         root,
         &book.ns,
@@ -427,7 +524,9 @@ fn sheet_table(
         last_nonempty,
         first_col,
         last_col,
+        book.native,
     );
+    let mut spans = merges.spans.into_iter().peekable();
     let mut active: Vec<MergeRect> = Vec::new();
     let mut next_rect = 0usize;
     let mut raw_intervals: Vec<(usize, usize)> = Vec::new();
@@ -463,7 +562,8 @@ fn sheet_table(
                 covered.push((start, end));
             }
         }
-        let mut cells = Vec::new();
+        let hidden = covered.iter().map(|&(start, end)| end - start + 1).sum();
+        let mut cells = Vec::with_capacity(width.saturating_sub(hidden));
         let mut iv_idx = 0usize;
         let mut col = first_col;
         while col <= last_col {
@@ -481,20 +581,16 @@ fn sheet_table(
                     None => break,
                 }
             }
-            let (row_span, col_span) = merges
-                .spans
-                .binary_search_by_key(&(row, col), |&(pos, _)| pos)
-                .ok()
-                .map_or((1, 1), |idx| merges.spans[idx].1);
+            let (row_span, col_span) = take_last_at(&mut spans, (row, col)).unwrap_or((1, 1));
+            if let Some(places) = places {
+                let cell = PandocCell::new((row - first_row) as u32, cells.len() as u32);
+                places.push((cell, (row, col)));
+            }
             cells.push(Cell {
                 row_span: row_span as i64,
                 col_span: col_span as i64,
                 content: vec![Block::Plain(
-                    contents
-                        .binary_search_by_key(&(row, col), |&(k, _)| k)
-                        .ok()
-                        .map(|idx| std::mem::take(&mut contents[idx].1))
-                        .unwrap_or_default(),
+                    take_last_at(&mut contents, (row, col)).unwrap_or_default(),
                 )],
                 ..Cell::default()
             });
@@ -511,63 +607,17 @@ fn sheet_table(
     Ok(Some(table(width, rows)))
 }
 
-/// Reads a cell of type `inlineStr`, which holds its text in `is` and not in
-/// the shared strings. Only native mode reads it. Pandoc gives an empty cell.
-fn inline_string(
-    package: &Package<'_>,
-    cell: &XmlElement,
-    ns: &str,
-    remaining_text: &mut u64,
-    native: bool,
-) -> Result<Vec<Inline>> {
-    let Some(item) = cell.child(ns, "is") else {
-        return Ok(Vec::new());
-    };
-    let text = SharedText::from_item(item, ns, native);
-    *remaining_text = remaining_text
-        .checked_sub(text.bytes)
-        .ok_or_else(|| package.error("Cell text exceeds the output limit"))?;
-    Ok(text.inlines(native))
-}
-
-/// Returns the inlines of a boolean cell (`t="b"`): `TRUE` or `FALSE`, as
-/// spreadsheet programs show them. Pandoc shows the number (`1.0`).
-fn bool_inlines(value: &str) -> Vec<Inline> {
-    match parse_excel_bool(value) {
-        Some(true) => vec![Inline::Str(weavon_core::shared::text_from("TRUE"))],
-        Some(false) => vec![Inline::Str(weavon_core::shared::text_from("FALSE"))],
-        None => text_inlines(value),
-    }
-}
-
-fn read_value(
-    package: &Package<'_>,
-    cell: &XmlElement,
-    value: &str,
-    strings: &[SharedText],
-    remaining_text: &mut u64,
-    native_values: bool,
-    native_breaks: bool,
-) -> Result<Vec<Inline>> {
-    let cell_type = cell.attr_unqualified("t");
-    if cell_type == Some("s") {
-        if let Some(shared) = lookup_shared_string(value, strings) {
-            *remaining_text = remaining_text
-                .checked_sub(shared.bytes)
-                .ok_or_else(|| package.error("Shared strings exceed the output limit"))?;
-            Ok(shared.inlines(native_breaks))
-        } else {
-            Ok(Vec::new())
+fn take_last_at<T>(
+    items: &mut std::iter::Peekable<impl Iterator<Item = (CellPos, T)>>,
+    place: CellPos,
+) -> Option<T> {
+    let mut last = None;
+    while let Some((at, item)) = items.next_if(|item| item.0 <= place) {
+        if at == place {
+            last = Some(item);
         }
-    } else if (!native_values || cell_type != Some("str"))
-        && let Some(number) = read_double(value)
-    {
-        Ok(vec![Inline::Str(weavon_core::shared::text_owned(
-            show_double(number),
-        ))])
-    } else {
-        Ok(cell_text_inlines(value, native_breaks))
     }
+    last
 }
 
 fn number_lexeme(mut value: &str) -> (bool, &str) {
@@ -598,6 +648,30 @@ fn radix_prefix(value: &str) -> (&str, u32) {
 
 fn integer_digits(value: &str, radix: u32) -> bool {
     !value.is_empty() && value.chars().all(|digit| digit.is_digit(radix))
+}
+
+/// Reports whether the shortest decimal form of the number in `value` is
+/// `value`. The form has at most 15 digits, and the number is 0 or has a
+/// magnitude from 1e-8 to 1e11.
+fn is_shortest_decimal(value: &str) -> bool {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    let (whole, fraction) = match digits.bytes().position(|byte| byte == b'.') {
+        Some(dot) => digits.split_at(dot),
+        None => (digits, ""),
+    };
+    let is_whole = match whole.as_bytes() {
+        [b'0'] => !fraction.is_empty() || digits.len() == value.len(),
+        [b'1'..=b'9', rest @ ..] => rest.len() < 11 && rest.iter().all(u8::is_ascii_digit),
+        _ => false,
+    };
+    let is_fraction = match fraction.as_bytes() {
+        [] => true,
+        [_, middle @ .., b'1'..=b'9'] => {
+            middle.iter().all(u8::is_ascii_digit) && !middle.starts_with(b"00000000")
+        }
+        _ => false,
+    };
+    is_whole && is_fraction && digits.len() <= 16
 }
 
 fn read_double(value: &str) -> Option<f64> {
@@ -643,7 +717,7 @@ fn read_double(value: &str) -> Option<f64> {
             significand as f64
         }
     } else if matches!(value, "NaN" | "Infinity") {
-        value.parse().ok()?
+        weavon_data::parse_f64(value)?
     } else {
         let (mantissa, exponent) = value
             .split_once(['e', 'E'])
@@ -658,9 +732,22 @@ fn read_double(value: &str) -> Option<f64> {
         {
             return None;
         }
-        value.parse().ok()?
+        weavon_data::parse_f64(value)?
     };
     Some(if negative { -number } else { number })
+}
+
+fn shown_double(value: &str) -> Option<String> {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    let whole = digits.bytes().position(|byte| byte == b'.');
+    if whole.unwrap_or(digits.len()) <= 7
+        && !digits.starts_with("0.0")
+        && is_shortest_decimal(value)
+    {
+        let end = if whole.is_none() { ".0" } else { "" };
+        return Some(weavon_data::concat2(value, end));
+    }
+    read_double(value).map(show_double)
 }
 
 struct SharedText {
@@ -669,10 +756,27 @@ struct SharedText {
     struck: Option<Box<[Inline]>>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct TextForm {
+    breaks: bool,
+    strikes: bool,
+}
+
+impl TextForm {
+    fn native(native: bool) -> Self {
+        Self {
+            breaks: native,
+            strikes: native,
+        }
+    }
+}
+
 impl SharedText {
-    fn from_item(item: &XmlElement, ns: &str, native: bool) -> Self {
-        let mut text = Self::new(shared_text(item, ns), native);
-        if native && let Some(inlines) = rich_text::struck_inlines(item, ns) {
+    fn from_item(item: &StringItem<'_>, form: TextForm) -> Self {
+        let mut text = Self::new(item.text(), form.breaks);
+        if form.strikes
+            && let Some(inlines) = rich_text::struck_inlines(item)
+        {
             let count = inlines.len().saturating_add(
                 inlines
                     .iter()
@@ -721,11 +825,18 @@ enum TextPart<'a> {
     Break,
 }
 
-fn text_inlines(text: &str) -> Vec<Inline> {
+pub(crate) fn text_inlines(text: &str) -> Vec<Inline> {
     cell_text_inlines(text, false)
 }
 
 fn cell_text_inlines(text: &str, native: bool) -> Vec<Inline> {
+    if !text.bytes().any(is_separator) {
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Inline::Str(weavon_core::shared::text_from(text))]
+        };
+    }
     let mut result = Vec::new();
     split_text(text, native, |part| {
         result.push(match part {
@@ -738,46 +849,31 @@ fn cell_text_inlines(text: &str, native: bool) -> Vec<Inline> {
     result
 }
 
-fn split_text<'a>(text: &'a str, native: bool, mut emit: impl FnMut(TextPart<'a>)) {
-    let mut word_start = 0;
-    let mut whitespace = None;
-    let mut previous_cr = false;
-    let pending = |part: &TextPart<'_>| !native || !matches!(part, TextPart::Break);
-    for (index, ch) in text.char_indices() {
-        let separator = match ch {
-            '\r' | '\n' => Some(TextPart::Break),
-            ' ' | '\t' => Some(TextPart::Space),
-            _ => None,
-        };
-        if let Some(separator) = separator {
-            if whitespace.is_none() && word_start < index {
-                emit(TextPart::Word(weavon_core::shared::str_range(
-                    text, word_start, index,
-                )));
-            }
-            // Emit each authored line break, counting CRLF as one.
-            if !pending(&separator) && (ch != '\n' || !previous_cr) {
-                emit(TextPart::Break);
-            }
-            if whitespace.is_none() || matches!(separator, TextPart::Break) {
-                whitespace = Some(separator);
-            }
-        } else if let Some(separator) = whitespace.take() {
-            if pending(&separator) {
-                emit(separator);
-            }
-            word_start = index;
+fn is_separator(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+fn split_text<'a>(mut text: &'a str, each_break: bool, mut emit: impl FnMut(TextPart<'a>)) {
+    let split = |text: &'a str, at: Option<usize>| text.split_at(at.unwrap_or(text.len()));
+    while !text.is_empty() {
+        let (word, rest) = split(text, text.bytes().position(is_separator));
+        let (gap, rest) = split(rest, rest.bytes().position(|byte| !is_separator(byte)));
+        text = rest;
+        if !word.is_empty() {
+            emit(TextPart::Word(word));
         }
-        previous_cr = ch == '\r';
-    }
-    if let Some(separator) = whitespace {
-        if pending(&separator) {
-            emit(separator);
+        let mut breaks = 0;
+        let mut previous = b' ';
+        for byte in gap.bytes() {
+            breaks += usize::from(byte == b'\r' || (byte == b'\n' && previous != b'\r'));
+            previous = byte;
         }
-    } else if word_start < text.len() {
-        emit(TextPart::Word(weavon_core::shared::str_from(
-            text, word_start,
-        )));
+        if breaks == 0 && !gap.is_empty() {
+            emit(TextPart::Space);
+        }
+        for _ in 0..if each_break { breaks } else { breaks.min(1) } {
+            emit(TextPart::Break);
+        }
     }
 }
 
@@ -934,7 +1030,7 @@ mod tests {
         );
         let bytes =
             build_workbook_with_parts(&sheet, &[("xl/worksheets/_rels/sheet1.xml.rels", &rels)]);
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             let table = read_xlsx_table(&bytes, &mut Context::pure().with_compat(mode))
                 .unwrap()
                 .unwrap();
@@ -984,6 +1080,57 @@ mod tests {
         assert!(matches!(inlines.as_slice(), [Inline::Link(link)]
             if link.2.url == "https://example.com/manual.html#calibration"
                 && link.2.title == "Calibration"));
+    }
+
+    #[test]
+    fn a_number_shows_the_same_text_with_and_without_its_shortest_form() {
+        for value in [
+            "0",
+            "7",
+            "-7",
+            "10",
+            "1048576",
+            "9999999",
+            "10000000",
+            "99999999999",
+            "0.1",
+            "-0.25",
+            "0.05",
+            "0.00000001",
+            "0.12345678901234",
+            "1234567.5",
+            "12345678.5",
+            "99999999999.5",
+            "123456.789012345",
+            "44197.50001",
+        ] {
+            assert!(is_shortest_decimal(value), "{value}");
+            let number = read_double(value).unwrap();
+            assert_eq!(format_excel_general(number), value);
+            assert_eq!(shown_double(value), Some(show_double(number)));
+        }
+        for value in [
+            "",
+            "-",
+            "-0",
+            "00",
+            "01",
+            "1.",
+            ".5",
+            "0.0",
+            "1.50",
+            "+1",
+            " 1",
+            "1e3",
+            "1..5",
+            "1.2.3",
+            "100000000000",
+            "0.000000001",
+            "0.1234567890123456",
+            "\u{661}",
+        ] {
+            assert!(!is_shortest_decimal(value), "{value}");
+        }
     }
 
     fn cell_text(cell: &Cell) -> String {
@@ -1139,7 +1286,14 @@ mod tests {
         zip.finish().unwrap()
     }
 
-    fn read_xlsx_table(bytes: &[u8], context: &mut Context) -> Result<Option<weavon_ast::Table>> {
+    fn native_context() -> Context {
+        Context::pure().with_compat(weavon_core::CompatMode::Native)
+    }
+
+    pub(super) fn read_xlsx_table(
+        bytes: &[u8],
+        context: &mut Context,
+    ) -> Result<Option<weavon_ast::Table>> {
         let doc = XlsxReader.read(bytes, &ReaderOptions::default(), context)?;
         Ok(doc.blocks.into_iter().find_map(|block| match block {
             Block::Table(table) => Some(*table),
@@ -1163,7 +1317,7 @@ mod tests {
 </mergeCells>
 </worksheet>"#
         );
-        let normal_table = read_xlsx_table(&build_workbook(&normal_xml), &mut Context::pure())
+        let normal_table = read_xlsx_table(&build_workbook(&normal_xml), &mut native_context())
             .unwrap()
             .unwrap();
         assert_eq!(normal_table.col_specs.len(), 3);
@@ -1193,7 +1347,7 @@ mod tests {
 </mergeCells>
 </worksheet>"#
         );
-        let overlap_table = read_xlsx_table(&build_workbook(&overlap_xml), &mut Context::pure())
+        let overlap_table = read_xlsx_table(&build_workbook(&overlap_xml), &mut native_context())
             .unwrap()
             .unwrap();
         assert_eq!(overlap_table.head.rows[0].cells.len(), 1);
@@ -1211,13 +1365,21 @@ mod tests {
 <mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>
 </worksheet>"#
         );
-        let oob_table = read_xlsx_table(&build_workbook(&oob_xml), &mut Context::pure())
+        let oob_table = read_xlsx_table(&build_workbook(&oob_xml), &mut native_context())
             .unwrap()
             .unwrap();
         assert_eq!(oob_table.head.rows[0].cells.len(), 1);
         assert_eq!(oob_table.head.rows[0].cells[0].row_span, 2);
         assert_eq!(oob_table.head.rows[0].cells[0].col_span, 2);
         assert_eq!(oob_table.bodies[0].body[0].cells.len(), 0);
+
+        // In compat mode a header cell ends with the header, and the columns stay merged.
+        let compat_table = read_xlsx_table(&build_workbook(&normal_xml), &mut Context::pure())
+            .unwrap()
+            .unwrap();
+        assert_eq!(compat_table.head.rows[0].cells[0].row_span, 1);
+        assert_eq!(compat_table.head.rows[0].cells[0].col_span, 2);
+        assert_eq!(compat_table.bodies[0].body[0].cells.len(), 3);
 
         // Empty sheet with gigantic merge produces no table and no allocation blowup.
         let empty_merge_xml = format!(
@@ -1243,7 +1405,7 @@ mod tests {
 </worksheet>"#
         );
         let tight_bytes = build_workbook(&tight_xml);
-        let mut ctx = Context::pure();
+        let mut ctx = native_context();
         ctx.limits.max_table_cells = 10;
         let err = read_xlsx_table(&tight_bytes, &mut ctx).unwrap_err();
         assert!(err.to_string().contains("cell limit"), "{err}");

@@ -1,61 +1,14 @@
-inline	D	\\mathop\\boxed{x}
-inline	D	\\mathop\\frac{a}{b}
-inline	D	\\mathop{\\boldsymbol{\\alpha}\\boxed{x}}
-inline	D	\\mathop{\\mathbf{s{up}}}
-inline	D	\\mathop{\\mathbf{s{up}}}\\nolimits_x
-inline	D	\\mathop{\\mathbf{s{up}}}^n
-inline	D	\\mathop{\\mathbf{s{up}}}_x y
-inline	D	\\mathop{\\mathbf{s{up}}}_x^n
-inline	D	\\mathop{\\mathrm{s{up}}}
-inline	D	\\mathop{\\mathrm{s{up}}}\\nolimits_x
-inline	D	\\mathop{\\mathrm{s{up}}}^n
-inline	D	\\mathop{\\mathrm{s{up}}}_x y
-inline	D	\\mathop{\\mathrm{s{up}}}_x^n
-inline	D	\\mathop{x'}
-inline	D	\\mathop{{a}'}
-inline	D	\\mathop{{{ab}c}d}
-inline	D	\\newcommand{\\f}[1]{#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1}\\f{xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
-inline	D	\\text{$\\mathop{\\mathbf{s{up}}}_x$}
-inline	D	\\text{$\\mathop{\\mathrm{s{up}}}_x$}
 inline	D	\\text{a $\\text{\n\n\t}$ b}
-inline	D	a \\mathop{\\mathbf{s{up}}} b
-inline	D	a \\mathop{\\mathrm{s{up}}} b
 inline	I	\\hat​{x}
-inline	I	\\mathop\\boxed{x}
-inline	I	\\mathop\\frac{a}{b}
-inline	I	\\mathop{\\boldsymbol{\\alpha}\\boxed{x}}
-inline	I	\\mathop{\\mathbf{s{up}}}
-inline	I	\\mathop{\\mathbf{s{up}}}\\nolimits_x
-inline	I	\\mathop{\\mathbf{s{up}}}^n
-inline	I	\\mathop{\\mathbf{s{up}}}_x y
-inline	I	\\mathop{\\mathbf{s{up}}}_x^n
-inline	I	\\mathop{\\mathrm{s{up}}}
-inline	I	\\mathop{\\mathrm{s{up}}}\\nolimits_x
-inline	I	\\mathop{\\mathrm{s{up}}}^n
-inline	I	\\mathop{\\mathrm{s{up}}}_x y
-inline	I	\\mathop{\\mathrm{s{up}}}_x^n
-inline	I	\\mathop{x'}
-inline	I	\\mathop{{a}'}
-inline	I	\\mathop{{{ab}c}d}
 inline	I	\\newcommand{\\a}[1]{#1#1}\\a{\\a{\\a{x}}}
 inline	I	\\newcommand{\\a}[1]{#1}\\a{\\a{\\a{x}}}
-inline	I	\\newcommand{\\f}[1]{#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1}\\f{xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
 inline	I	\\newenvironment{foo}{a}{b}\\begin{foo}x\\end{foo}
-inline	I	\\operatorname{\\mathbf{x \\alpha}}
 inline	I	\\sqrt\\hspace{1em}
-inline	I	\\text{$\\mathop{\\mathbf{s{up}}}_x$}
-inline	I	\\text{$\\mathop{\\mathrm{s{up}}}_x$}
 inline	I	\\text{a $\\text{\n\n\t}$ b}
-inline	I	a \\mathop{\\mathbf{s{up}}} b
-inline	I	a \\mathop{\\mathrm{s{up}}} b
 inline	I	a\\hspace{1001em}b
-inline-warning	I	\\begin{matrix}\\left(\\hat\\right)&a\\end{matrix}
 inline-warning	I	\\begin{matrix}\\left(x#\\right)&a\\end{matrix}
-inline-warning	I	\\begin{matrix}a&\\left(x\\\\\\hat\\right)\\end{matrix}
 inline-warning	I	\\begin{matrix}a&\\operatorname*\\end{matrix}
 inline-warning	I	\\begin{matrix}a&\\operatorname\\end{matrix}
-inline-warning	I	\\begin{matrix}a&{\\left(\\hat\\right)}\\end{matrix}
-inline-warning	I	\\begin{matrix}a\\\\\\left(\\hat\\right)&b\\end{matrix}
 inline-warning	I	\\color{red} \\frac{a}{b}
 inline-warning	I	\\frac\\hat a
 inline-warning	I	\\frac\\hat{a}
@@ -69,76 +22,16 @@ inline-warning	I	\\newcommand{\\a}[1]{#1#1}\\a{\\a{\\a{x}}}
 inline-warning	I	\\newcommand{\\a}[1]{#1}\\a{\\a{\\a{x}}}
 inline-warning	I	\\texttt
 inline-warning	I	\\underbar\\frac12
-mathml	D	\\begin{matrix}\\mathop{\\mathbf{s{up}}}_x\\end{matrix}
-mathml	D	\\begin{matrix}\\mathop{\\mathrm{s{up}}}_x\\end{matrix}
-mathml	D	\\frac{\\mathop{\\mathbf{s{up}}}_x}{2}
-mathml	D	\\frac{\\mathop{\\mathrm{s{up}}}_x}{2}
-mathml	D	\\mathop\\boxed{x}
-mathml	D	\\mathop\\frac{a}{b}
-mathml	D	\\mathop{\\boldsymbol{\\alpha}\\boxed{x}}
-mathml	D	\\mathop{\\mathbf{s{up}}}
-mathml	D	\\mathop{\\mathbf{s{up}}}\\limits_x
-mathml	D	\\mathop{\\mathbf{s{up}}}\\nolimits_x
-mathml	D	\\mathop{\\mathbf{s{up}}}^n
-mathml	D	\\mathop{\\mathbf{s{up}}}_x y
-mathml	D	\\mathop{\\mathbf{s{up}}}_x^n
-mathml	D	\\mathop{\\mathrm{s{up}}}
-mathml	D	\\mathop{\\mathrm{s{up}}}\\limits_x
-mathml	D	\\mathop{\\mathrm{s{up}}}\\nolimits_x
-mathml	D	\\mathop{\\mathrm{s{up}}}^n
-mathml	D	\\mathop{\\mathrm{s{up}}}_x y
-mathml	D	\\mathop{\\mathrm{s{up}}}_x^n
-mathml	D	\\mathop{x'}
-mathml	D	\\mathop{{a}'}
-mathml	D	\\mathop{{{ab}c}d}
-mathml	D	\\newcommand{\\f}[1]{#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1}\\f{xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
-mathml	D	\\text{$\\mathop{\\mathbf{s{up}}}_x$}
-mathml	D	\\text{$\\mathop{\\mathrm{s{up}}}_x$}
-mathml	D	a \\mathop{\\mathbf{s{up}}} b
-mathml	D	a \\mathop{\\mathrm{s{up}}} b
-mathml	I	\\begin{matrix}\\mathop{\\mathbf{s{up}}}_x\\end{matrix}
-mathml	I	\\begin{matrix}\\mathop{\\mathrm{s{up}}}_x\\end{matrix}
-mathml	I	\\frac{\\mathop{\\mathbf{s{up}}}_x}{2}
-mathml	I	\\frac{\\mathop{\\mathrm{s{up}}}_x}{2}
-mathml	I	\\genfrac()%c\n{}{}{x}{y}
 mathml	I	\\genfrac{a}{b}x\\hat{c}{d}{e}
 mathml	I	\\genfrac{a}{b}{}{}a\\hat b
 mathml	I	\\genfrac{}{}\\hat{c}{d}{e}{f}
-mathml	I	\\mathop\\boxed{x}
-mathml	I	\\mathop\\frac{a}{b}
-mathml	I	\\mathop{\\boldsymbol{\\alpha}\\boxed{x}}
-mathml	I	\\mathop{\\mathbf{s{up}}}
-mathml	I	\\mathop{\\mathbf{s{up}}}\\limits_x
-mathml	I	\\mathop{\\mathbf{s{up}}}\\nolimits_x
-mathml	I	\\mathop{\\mathbf{s{up}}}^n
-mathml	I	\\mathop{\\mathbf{s{up}}}_x y
-mathml	I	\\mathop{\\mathbf{s{up}}}_x^n
-mathml	I	\\mathop{\\mathrm{s{up}}}
-mathml	I	\\mathop{\\mathrm{s{up}}}\\limits_x
-mathml	I	\\mathop{\\mathrm{s{up}}}\\nolimits_x
-mathml	I	\\mathop{\\mathrm{s{up}}}^n
-mathml	I	\\mathop{\\mathrm{s{up}}}_x y
-mathml	I	\\mathop{\\mathrm{s{up}}}_x^n
-mathml	I	\\mathop{x'}
-mathml	I	\\mathop{{a}'}
-mathml	I	\\mathop{{{ab}c}d}
 mathml	I	\\newcommand{\\a}[1]{#1#1}\\a{\\a{\\a{x}}}
 mathml	I	\\newcommand{\\a}[1]{#1}\\a{\\a{\\a{x}}}
-mathml	I	\\newcommand{\\f}[1]{#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1#1}\\f{xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
 mathml	I	\\newenvironment{foo}{a}{b}\\begin{foo}x\\end{foo}
-mathml	I	\\operatorname{\\mathbf{x \\alpha}}
 mathml	I	\\sqrt\\hspace{1em}
-mathml	I	\\text{$\\mathop{\\mathbf{s{up}}}_x$}
-mathml	I	\\text{$\\mathop{\\mathrm{s{up}}}_x$}
-mathml	I	a \\mathop{\\mathbf{s{up}}} b
-mathml	I	a \\mathop{\\mathrm{s{up}}} b
-mathml-warning	I	\\begin{matrix}\\left(\\hat\\right)&a\\end{matrix}
 mathml-warning	I	\\begin{matrix}\\left(x#\\right)&a\\end{matrix}
-mathml-warning	I	\\begin{matrix}a&\\left(x\\\\\\hat\\right)\\end{matrix}
 mathml-warning	I	\\begin{matrix}a&\\operatorname*\\end{matrix}
 mathml-warning	I	\\begin{matrix}a&\\operatorname\\end{matrix}
-mathml-warning	I	\\begin{matrix}a&{\\left(\\hat\\right)}\\end{matrix}
-mathml-warning	I	\\begin{matrix}a\\\\\\left(\\hat\\right)&b\\end{matrix}
 mathml-warning	I	\\color{red} \\frac{a}{b}
 mathml-warning	I	\\frac\\hat a
 mathml-warning	I	\\frac\\hat{a}

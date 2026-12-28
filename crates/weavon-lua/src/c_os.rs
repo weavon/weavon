@@ -2,24 +2,27 @@ use std::cell::OnceCell;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use mlua::{Function, Lua, LuaOptions, StdLib};
+use mlua::{Function, Lua, LuaOptions, StdLib, Value};
+
+use crate::peek::LuaText;
+use crate::push;
 
 thread_local! {
     static OS: OnceCell<Option<(Lua, Function, Function)>> = const { OnceCell::new() };
 }
 
-fn with_os<T>(call: impl FnOnce(&Function, &Function) -> Option<T>) -> Option<T> {
+fn with_os<T>(call: impl FnOnce(&Lua, &Function, &Function) -> Option<T>) -> Option<T> {
     OS.with(|cell| {
-        let (_, clock, setlocale) = cell
+        let (lua, clock, setlocale) = cell
             .get_or_init(|| {
                 let lua = Lua::new_with(StdLib::OS, LuaOptions::default()).ok()?;
-                let os = crate::push::get_table(&lua.globals(), "os").ok()?;
-                let clock = crate::push::get_function(&os, "clock").ok()?;
-                let setlocale = crate::push::get_function(&os, "setlocale").ok()?;
+                let os = push::get_table(&lua.globals(), "os").ok()?;
+                let clock = push::get_function(&os, "clock").ok()?;
+                let setlocale = push::get_function(&os, "setlocale").ok()?;
                 Some((lua, clock, setlocale))
             })
             .as_ref()?;
-        call(clock, setlocale)
+        call(lua, clock, setlocale)
     })
 }
 
@@ -29,14 +32,21 @@ pub(crate) fn setlocale(name: Option<&str>, category: &str) -> Option<String> {
     // setlocale(3) returns a buffer that the next call can change.
     static LOCALE: Mutex<()> = Mutex::new(());
     let _lock = LOCALE.lock().unwrap_or_else(PoisonError::into_inner);
-    with_os(|_, setlocale| setlocale.call((name, category)).ok())
+    with_os(|lua, _, setlocale| {
+        let name = name.map_or(Ok(Value::Nil), |name| push::text(lua, name));
+        let arguments = vec![name.ok()?, push::text(lua, category).ok()?];
+        match push::call(setlocale, arguments).ok()? {
+            Value::String(name) => Some(name.text().into_string()),
+            _ => None,
+        }
+    })
 }
 
 pub(crate) fn processor_time() -> Option<Duration> {
-    with_os(|clock, _| {
-        let seconds = match clock.call::<mlua::Value>(mlua::Value::Nil).ok()? {
-            mlua::Value::Number(n) => n,
-            mlua::Value::Integer(n) => n as f64,
+    with_os(|_, clock, _| {
+        let seconds = match push::call(clock, Vec::new()).ok()? {
+            Value::Number(n) => n,
+            Value::Integer(n) => n as f64,
             _ => return None,
         };
         Duration::try_from_secs_f64(seconds).ok()

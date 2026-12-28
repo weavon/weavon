@@ -87,10 +87,11 @@ impl Attribution {
         out: &mut String,
     ) {
         let prefix = &word.prefix;
-        out.push_str(&word.declaration);
-        out.push_str(&format!(" {prefix}id=\"{id}\" {prefix}author=\""));
+        super::output::push_parts(out, &[&word.declaration, " ", prefix, "id=\""]);
+        super::output::push_u64(out, u64::from(id));
+        super::output::push_parts(out, &["\" ", prefix, "author=\""]);
         push_attribute_value(&self.author, out);
-        out.push_str(&format!("\" {prefix}date=\"{}\"", self.date));
+        super::output::push_parts(out, &["\" ", prefix, "date=\"", &self.date, "\""]);
     }
 }
 
@@ -109,16 +110,13 @@ fn push_attribute_value(value: &str, out: &mut String) {
 
 impl fmt::Display for AttributionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::cold::{self, write_fmt};
         match self {
-            AttributionError::EmptyAuthor => f.write_str("the author is empty"),
-            AttributionError::InvalidChar { offset } => write!(
-                f,
-                "the author has a character that XML 1.0 does not allow at byte {offset}"
-            ),
-            AttributionError::Date(date) => write!(
-                f,
-                "the date {date} is not an ISO 8601 date and time such as 2026-12-17T09:30:00Z"
-            ),
+            AttributionError::EmptyAuthor => f.write_str(cold::get(cold::FMT_ATTR_EMPTY)),
+            AttributionError::InvalidChar { offset } => {
+                write_fmt(f, cold::FMT_ATTR_INVALID_CHAR, &[offset])
+            }
+            AttributionError::Date(date) => write_fmt(f, cold::FMT_ATTR_DATE, &[date]),
         }
     }
 }
@@ -144,7 +142,7 @@ fn xsd_date_time(value: &str) -> Option<String> {
         return None;
     }
     let Some(time) = time else {
-        return Some(format!("{date}T00:00:00Z"));
+        return Some(super::output::concat_parts(&[date, "T00:00:00Z"]));
     };
     let (clock, zone) = time.split_at(time.find(['Z', '+', '-']).unwrap_or(time.len()));
     let (clock, fraction) = clock.split_once('.').unwrap_or((clock, "0"));

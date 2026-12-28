@@ -1,6 +1,6 @@
 # 0011. Errors and diagnostics
 
-Status. Proposed. Recorded on 2026-12-11. It adds fields to the diagnostics schema of [0003](0003-stability.md) and uses the locators of [0002](0002-locators.md). The owner must accept it before it binds.
+Status. Accepted. Recorded on 2026-12-11, accepted on 2026-12-25. It adds fields to the diagnostics schema of [0003](0003-stability.md) and uses the locators of [0002](0002-locators.md).
 
 ## Context
 
@@ -14,7 +14,7 @@ When this record was written, on 2026-12-11, these commands on `origin/main` wro
 | A conversion with `--diagnostics=json` | A JSON array of diagnostics. When the run fails, the array has one diagnostic for the error, on standard error, and Weavon exits with the exit code of the error. |
 | The result of a `weavon mcp` tool that fails | `{"content": [...], "isError": true}`, with the error as text in `content` |
 
-`render_json` in `crates/weavon-core/src/diagnostics.rs` writes each diagnostic with these keys, in this order.
+On that date, `render_json` in `crates/weavon-core/src/diagnostics.rs` wrote each diagnostic with these keys, in this order.
 
 | Key | JSON type on 2026-12-11 | Content |
 | --- | --- | --- |
@@ -28,13 +28,15 @@ When this record was written, on 2026-12-11, these commands on `origin/main` wro
 
 The codes have three forms today. A lint rule has the letter `W` and three digits, for example `W005` for a `#fragment` link with no matching target. An error of a run has the prefix `E_`, for example `E_IO` and `E_UNKNOWN_WRITER`. A message of a reader or a writer has the prefix `E_`, `W_` or `I_`, for example `W_DUPLICATE_LINK_REFERENCE`.
 
-These keys leave three gaps.
+That output left three gaps.
 
 - `location` has lines and columns. A PDF page, a slide and a spreadsheet cell have no line, so a diagnostic about them has no place.
 - `suggestion` has no target. A program cannot tell if the text replaces a range of the input or an argument of the command. For example, `W005` suggests `#title` for a range of the input, and `E_UNKNOWN_WRITER` suggests `html` for the argument `-t htlm`.
-- The error of an MCP tool is text, so a client cannot read its code.
+- An MCP tool returned its error as text, so a client could not read its code.
 
-Each rule below is the target.
+`crates/weavon-core/src/diagnostics/envelope.rs` implements `DiagnosticEntry`, `DiagnosticFix`, `FixKind`, and `render_diagnostics_envelope` for version `"1.0"` of `"weavon.diagnostics"`.
+
+The decision below defines the structured output contract. In `write_diagnostic`, an `E_` error with neither `loc` nor a structured fix also carries the fields of `ErrorRecord`. They are an integer `schema_version` of `1`, an `address` string or `null`, and a `fix` string or `null`. Rule 9 describes the structured `fix` object.
 
 ## Decision
 
@@ -107,6 +109,34 @@ Each rule below is the target.
 
     The keys of today are left out of this example.
 
+### Registered `E_` error codes
+
+12. Each existing `E_` code keeps its name and meaning.
+    - Compatibility mode codes (`PANDOC_EXIT_CODES` in `crates/weavon-core/src/error.rs`, 34 codes) are `E_IO`, `E_FAIL_ON_WARNING`, `E_APP`, `E_TEMPLATE`, `E_OPTION`, `E_FORMAT`, `E_UNKNOWN_READER`, `E_UNKNOWN_WRITER`, `E_UNSUPPORTED_EXTENSION`, `E_CITEPROC`, `E_BIBLIOGRAPHY`, `E_EPUB_SUBDIRECTORY`, `E_PDF`, `E_XML`, `E_PDF_PROGRAM_NOT_FOUND`, `E_HTTP`, `E_SHOULD_NEVER_HAPPEN`, `E_SOME`, `E_PARSE`, `E_MAKE_PDF`, `E_SYNTAX_MAP`, `E_FILTER`, `E_LUA`, `E_NO_SCRIPTING_ENGINE`, `E_MACRO_LOOP`, `E_UTF8_DECODING`, `E_IPYNB_DECODING`, `E_UNSUPPORTED_CHARSET`, `E_INPUT_NOT_TEXT`, `E_COULD_NOT_FIND_DATA_FILE`, `E_COULD_NOT_FIND_METADATA_FILE`, `E_RESOURCE_NOT_FOUND`, `E_NO_TEMPLATE`, and `E_FATAL`.
+    - Native command and MCP codes (`NATIVE` in `crates/weavon-server/src/mcp/tools/error_codes.rs`, 21 codes) are `E_ADDRESS`, `E_ADDRESS_STALE`, `E_AMBIGUOUS`, `E_BUSY`, `E_CANCELLED`, `E_CHECK`, `E_INPUT`, `E_INTERNAL`, `E_LIMIT`, `E_NO_MATCH`, `E_OCR_FAILED`, `E_OCR_PACK_MISSING`, `E_OCR_PACK_REFUSED`, `E_OUTPUT`, `E_PARTIAL`, `E_PASSWORD`, `E_PERMISSION`, `E_SANDBOX`, `E_TIMEOUT`, `E_TOOL_MISSING`, and `E_USAGE`.
+    - Spine and document edit codes (`crates/weavon-core/src/spine.rs` and `crates/weavon-office/src/edit/types.rs`) add `E_LOCATOR_NOT_FOUND`, `E_INVALID_LOCATOR`, `E_AMBIGUOUS_LOCATOR`, `E_NOT_FOUND`, `E_INVALID_VALUE`, `E_UNSUPPORTED_EDIT`, `E_UNFILLED_PLACEHOLDER`, and `E_VERIFY_FAILED`.
+    - Signed pack codes (`crates/weavon-core/src/pack/error.rs`) add `E_PACK_FORMAT`, `E_PACK_HASH`, `E_PACK_INDEX`, `E_PACK_LICENCE`, `E_PACK_LIMIT`, `E_PACK_NOT_FOUND`, `E_PACK_REVOKED`, `E_PACK_ROLLBACK`, `E_PACK_SIGNATURE`, and `E_PACK_UNKNOWN_KEY`.
+    - Format and feature codes (`crates/weavon/src/include.rs`, `crates/weavon/src/include/`, `crates/weavon/src/citations_lock.rs`, `crates/weavon/src/fmt.rs`, `crates/weavon-latex-reader/src/lib.rs`, `crates/weavon-archive/src/cfb/error.rs`, `crates/weavon-archive/src/message/error.rs`, and `crates/weavon-pdf/`) add `E_INCLUDE_BUDGET`, `E_INCLUDE_CYCLE`, `E_INCLUDE_DEPTH`, `E_INCLUDE_DIRECTIVE`, `E_INCLUDE_OUTSIDE_ROOT`, `E_INCLUDE_READ`, `E_CITATION_FETCH`, `E_CITATION_LOCKFILE`, `E_CITATION_NETWORK`, `E_CITATION_UNLOCKED`, `E_FMT_AST_MISMATCH`, `E_LATEX_MACRO_LIMIT`, `E_MESSAGE_LIMIT`, `E_PDF_FALLBACK_DOCUMENT`, `E_PDF_FONT_BITMAP_ONLY`, `E_PDF_PDFA_ATTACHMENT_NONCOMPLIANT`, `E_PDF_PDFA_CMYK_ATTACHMENT`, `E_CFB_LIMIT`, `E_CFB_MALFORMED`, `E_CFB_NOT_A_STREAM`, `E_CFB_NOT_COMPOUND_FILE`, `E_CFB_NOT_FOUND`, and `E_CFB_UNSUPPORTED_VERSION`.
+
+    The CLI also builds a code for each failed PDF compliance check in `crates/weavon-cli/src/convert/pdf_output.rs`. It replaces dots in the check identifier with underscores, converts ASCII letters to uppercase, and prefixes the result with `E_PDF_CHECK_`.
+
+13. Resolution, policy, spreadsheet evaluation, amendment, cache, and numeric verification commands reuse `E_AMBIGUOUS`, `E_NO_MATCH`, `E_ADDRESS_STALE`, and `E_CHECK` with their existing meanings. This record reserves the following codes under rule 5.
+
+    | Code | Meaning |
+    | --- | --- |
+    | `E_SIGNATURE_FORBIDDEN` | Target is a signature line, initials box, or notary block that automation never fills |
+    | `E_ATTESTATION_REQUIRED` | Target is a signature, date signed, attestation, or consent field that requires human execution |
+    | `E_POLICY_DENIED` | Operation is blocked by scope guard or caller policy |
+    | `E_FORMULA_BUDGET` | Spreadsheet evaluator hit its cell or step limit, so dependent values are invalid |
+    | `E_FORMULA_UNEVALUATED` | Workbook contains an unsupported function, volatile external link, dependency cycle, or upstream formula error |
+    | `E_STALE_CACHE` | A cached formula result or derived analysis artifact is stale and cannot be trusted without recalculation |
+    | `E_SOURCE_MISSING` | A required input document, answer record, prior-period series, or review merge base is missing |
+    | `E_AMENDMENT_ORDER` | Amendment effective date, sequence index, or prerequisite clause conflicts with revision history |
+    | `E_CHANCE_RATE` | Candidate formula or numeric link exceeds the allowed random collision rate |
+    | `E_TRUTH_DISCREPANCY` | Checked numeric relation disagrees with a stated value beyond tolerance |
+
+    When a command starts using a reserved code, add it to the `NATIVE` test list in `crates/weavon-server/src/mcp/tools/error_codes.rs`. Add its default fix to `crates/weavon-data/data/cold/error_fixes.txt`.
+
 ## Reasons
 
 - One error object gives each program one parser for all commands and for MCP.
@@ -118,6 +148,7 @@ Each rule below is the target.
 - A fix that does not remove the problem makes a program loop. Rule 10 stops the loop.
 - The keys of today stay until major version 2, so a program that reads `help` or `suggestion` today does not break.
 - The codes of today stay, because a new text for a code is a removal and needs a major version by [0003](0003-stability.md).
+- Distinct refusal codes for attestation, policy, stale caches, unevaluated formulas, and amendment ordering let callers tell a retryable revision error apart from a permanent policy stop without parsing message text.
 
 ## Rejected options
 
@@ -130,6 +161,7 @@ Each rule below is the target.
 - **A list of fixes.** Each diagnostic of today has at most one suggestion. A list would add a choice that no program can make with no person.
 - **Remove `help` and `suggestion` at `"1.0"`.** A program that reads them today would break.
 - **A second error form for MCP.** A client would need two parsers for one error.
+- **One shared `E_REFUSED` code for all resolution failures.** A caller could not distinguish a retryable stale revision (`E_ADDRESS_STALE`) from a permanent attestation refusal (`E_ATTESTATION_REQUIRED`) without parsing human text.
 
 ## Not decided
 

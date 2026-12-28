@@ -1,0 +1,14 @@
+# Predefined XMP structure types referenced by single-character codes in
+# xmp_schemas.txt and xmp_value_types.txt.
+0 http://ns.adobe.com/xap/1.0/g/ t=swatchName mode type r=cyan magenta yellow black L i=red green blue A B
+1 http://ns.adobe.com/xap/1.0/sType/Job# t=name id url
+2 http://ns.adobe.com/xap/1.0/sType/Dimensions# r=w h t=unit
+3 http://ns.adobe.com/xap/1.0/sType/Font# t=fontName fontFamily fontFace fontType versionString fontFileName b=composite St=childFontFiles
+4 http://ns.adobe.com/xap/1.0/sType/ResourceRef# t=instanceID documentID versionID renditionClass renditionParams manager managerVariant manageTo manageUI
+5 http://ns.adobe.com/xap/1.0/sType/Version# t=comments modifier version d=modifyDate
+6 http://ns.adobe.com/xap/1.0/sType/ResourceEvent# t=action instanceID parameters softwareAgent d=when
+7 http://ns.adobe.com/xap/1.0/g/img/ i=height width t=format image
+8 http://ns.adobe.com/exif/1.0/ i=Columns Rows St=Names Values
+9 http://ns.adobe.com/exif/1.0/ b=Fired Function RedEyeMode t=Return Mode
+C http://ns.adobe.com/exif/1.0/ i=Columns Rows Si=Values
+D http://ns.adobe.com/exif/1.0/ i=Columns Rows St=Settings

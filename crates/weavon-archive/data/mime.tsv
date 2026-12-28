@@ -1,4 +1,4 @@
-# The MIME type of each file extension that Pandoc 3.14 knows, from tools/mime-table/probe.py.
+# The MIME type of each file extension that Pandoc 3.15 knows, from tools/mime-table/probe.py.
 123	application/vnd.lotus-1-2-3
 323	text/h323
 3dml	text/vnd.in3d.3dml

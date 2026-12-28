@@ -139,9 +139,9 @@ impl Renderer<'_> {
             vcat(content),
         );
         if caption_above {
-            Ok(vcat([caption, table_doc]))
+            Ok(vcat(vec![caption, table_doc]))
         } else {
-            Ok(vcat([
+            Ok(vcat(vec![
                 table_doc,
                 self.caption(
                     &table.caption,
@@ -344,7 +344,11 @@ mod tests {
         assert!(
             xml.contains(r#"<style:style style:name="Table1.B" style:family="table-column" />"#)
         );
-        assert_eq!(xml.matches(r#"fo:text-align="center""#).count(), 1);
+        let automatic = xml
+            .split("<office:automatic-styles>")
+            .nth(1)
+            .unwrap_or_default();
+        assert_eq!(automatic.matches(r#"fo:text-align="center""#).count(), 1);
         assert_eq!(
             xml.matches(r#"<text:p text:style-name="P3">cell</text:p>"#)
                 .count(),

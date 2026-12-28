@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod entities;
 mod index;
 mod latex;
@@ -35,7 +36,7 @@ impl Parser<'_> {
             .filter(|&c| inline_space(c))
             .or(following);
         let text = text.trim_matches(inline_space);
-        let index = Index::new(text, following);
+        let index = Index::new(text, following, self.options.native_features);
         let mut output = Vec::new();
         let mut plain = Text::default();
         let mut cursor = 0;
@@ -44,8 +45,15 @@ impl Parser<'_> {
         while let Some((prefix, tail)) = text.split_at_checked(cursor)
             && let Some(c) = tail.chars().next()
         {
-            let after = cursor + c.len_utf8();
             let previous = prefix.chars().next_back();
+            let end = plain_end(text, cursor, previous);
+            if let Some(run) = text.get(cursor..end).filter(|run| !run.is_empty()) {
+                seen_pre = seen_pre || run.chars().any(pre_char);
+                plain.push_str(run);
+                cursor = end;
+                continue;
+            }
+            let after = cursor + c.len_utf8();
             let pre = previous.is_none_or(pre_char);
             let recognized = if inline_space(c) {
                 let mut end = after;
@@ -311,20 +319,20 @@ impl Parser<'_> {
                 "nil"
             },
         ) == "t";
-        if previous.is_none_or(|p| !p.is_alphanumeric())
+        if previous.is_none_or(|p| !is_haskell_alphanum(p))
             && tail.starts_with("src_")
             && let Some((end, item)) = inline_source(text, index, pos)
         {
             return Some((pos + end, item));
         }
-        if previous.is_none_or(|p| !p.is_alphanumeric())
+        if previous.is_none_or(|p| !is_haskell_alphanum(p))
             && tail.starts_with("cite")
             && self.enabled(Extension::Citations)
-            && let Some((end, cite)) = org_ref_citation(tail)
+            && let Some((end, cite)) = org_ref_citation(tail, self.options.native_features)
         {
             return token(pos + end, cite);
         }
-        if previous.is_none_or(|p| !p.is_alphanumeric() && p != '`')
+        if previous.is_none_or(|p| !is_haskell_alphanum(p) && p != '`')
             && let Some(url) = bare_uri(tail)
         {
             return token(
@@ -411,7 +419,7 @@ impl Parser<'_> {
         }
         let following = text.chars().next_back().filter(|c| c.is_whitespace());
         let text = text.trim();
-        let index = Index::new(text, following);
+        let index = Index::new(text, following, self.options.native_features);
         let mut position = 0;
         let mut seen_pre = false;
         while let Some(c) = next(text, position) {
@@ -463,8 +471,10 @@ impl Parser<'_> {
                 && let Some(close) = index.find(position + 2, ">>")
                 && valid_target(weavon_core::shared::str_range(text, position + 2, close))
             {
-                self.targets
-                    .insert(weavon_core::shared::str_range(text, position + 2, close).into());
+                self.targets.insert(
+                    weavon_core::shared::str_range(text, position + 2, close).into(),
+                    String::new(),
+                );
                 close + 2
             } else if let Some((end, _, _)) = raw_inline(text, &index, position) {
                 end
@@ -634,6 +644,43 @@ fn inline_source(text: &str, index: &Index, pos: usize) -> Option<(usize, TokenI
     ))
 }
 
+/// Returns the end of the text from `start` that the token tests can skip.
+fn plain_end(text: &str, start: usize, previous: Option<char>) -> usize {
+    let bytes = text.as_bytes();
+    let mut in_word = previous.is_some_and(is_haskell_alphanum);
+    let mut pos = start;
+    while let Some(&byte) = bytes.get(pos) {
+        match byte {
+            b' ' | b'\t' | b'\n' | b'=' | b'~' | b'*' | b'/' | b'_' | b'+' | b'^' | b'[' | b'<'
+            | b'{' | b'$' | b'\\' | b'@' | b'\'' | b'"' => break,
+            b'-' | b'.' if bytes.get(pos + 1) == Some(&byte) => break,
+            b'a'..=b'z' | b'A'..=b'Z' if !in_word && word_token_start(&bytes[pos..]) => break,
+            0x80.. => {
+                let Some(c) = next(text, pos) else { break };
+                in_word = is_haskell_alphanum(c);
+                pos += c.len_utf8();
+            }
+            _ => {
+                in_word = byte.is_ascii_alphanumeric();
+                pos += 1;
+            }
+        }
+    }
+    pos
+}
+
+/// Returns `true` when an inline source block, an `org-ref` citation or a
+/// bare link can begin at a word with these bytes.
+fn word_token_start(word: &[u8]) -> bool {
+    word.starts_with(b"src_")
+        || word.starts_with(b"cite")
+        || word
+            .iter()
+            .take(24)
+            .find(|byte| !byte.is_ascii_alphanumeric() && !b"+.-".contains(byte))
+            == Some(&b':')
+}
+
 fn next(text: &str, pos: usize) -> Option<char> {
     text.get(pos..)?.chars().next()
 }
@@ -649,7 +696,7 @@ fn east_asian(c: char) -> bool {
 }
 
 fn label_char(c: char) -> bool {
-    c.is_alphanumeric() || "-_".contains(c)
+    is_haskell_alphanum(c) || "-_".contains(c)
 }
 
 fn valid_label(label: &str) -> bool {

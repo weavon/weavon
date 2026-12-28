@@ -20,7 +20,7 @@ pub(super) fn finish(
             .main_rels
             .iter()
             .filter(|rel| rel_kind(rel, "slideMaster"))
-            .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<usize>().ok())
+            .filter_map(|rel| weavon_data::parse_usize(rel.id.strip_prefix("rId")?))
             .max()
             .and_then(|id| id.checked_add(1))
             .unwrap_or(1)
@@ -28,7 +28,7 @@ pub(super) fn finish(
         1
     };
     let mut trailing = Vec::new();
-    let mut used: Vec<weavon_ast::Text> = Vec::new();
+    let mut used = HashSet::new();
     for (index, rel) in reference.main_rels.iter().enumerate() {
         if reference.imported
             && (["presProps", "viewProps", "tableStyles"]
@@ -42,8 +42,8 @@ pub(super) fn finish(
             && number >= next
         {
             trailing.push((index, number));
-        } else if !used.contains(&rel.id) {
-            used.push(rel.id.clone());
+        } else {
+            used.insert(rel.id.clone());
         }
     }
     let mut ids = RelIds { next, used };
@@ -88,14 +88,14 @@ pub(super) fn finish(
         .parts
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
+        .gather();
     entries.sort_cold_by(|a, b| a.0.cmp(b.0));
     write_entries(&entries, stamp, context)
 }
 
 struct RelIds {
     next: usize,
-    used: Vec<weavon_ast::Text>,
+    used: HashSet<weavon_ast::Text>,
 }
 
 impl RelIds {
@@ -105,8 +105,7 @@ impl RelIds {
             self.next = self.next.checked_add(1).unwrap_or(1);
             let candidate: weavon_ast::Text =
                 weavon_core::shared::text_owned(weavon_data::prefix_u64("rId", (number) as u64));
-            if !self.used.contains(&candidate) {
-                self.used.push(candidate);
+            if self.used.insert(candidate) {
                 return number;
             }
         }
@@ -166,29 +165,23 @@ fn slide_id_list(
     ids: &mut RelIds,
     slide_rels: &[Relationship],
 ) -> Result<String> {
-    let mut source_ids: Vec<(&str, u32)> = Vec::new();
+    let mut source_ids: HashMap<&str, u32> = HashMap::new();
     if let Some(list) = reference.main.root.child(P, "sldIdLst") {
         for (path, slide) in reference
             .source_slides
             .iter()
             .zip(list.children_ns(P, "sldId"))
         {
-            if let Some(id) = slide.attr_unqualified("id").and_then(|s| s.parse().ok()) {
-                if let Some((_, slot)) = source_ids.iter_mut().find(|(k, _)| *k == path.as_str()) {
-                    *slot = id;
-                } else {
-                    source_ids.push((path.as_str(), id));
-                }
+            if let Some(id) = slide
+                .attr_unqualified("id")
+                .and_then(weavon_data::parse_u32)
+            {
+                source_ids.insert(path, id);
             }
         }
     }
-    let mut max_slide_id = source_ids
-        .iter()
-        .map(|&(_, id)| id)
-        .max()
-        .unwrap_or(255)
-        .max(255);
-    let mut retained_ids: Vec<u32> = Vec::new();
+    let mut max_slide_id = source_ids.values().copied().fold(255, u32::max);
+    let mut retained_ids = Vec::new();
     let mut slide_xml =
         weavon_data::concat5("<p:sldIdLst xmlns:p=\"", P, "\" xmlns:r=\"", R, "\">");
     for (index, path) in slides.iter().enumerate() {
@@ -197,10 +190,8 @@ fn slide_id_list(
         } else {
             ids.relationship("slide", relative_target(&reference.main_path, path))
         };
-        let id = if let Some(&(_, id)) = source_ids.iter().find(|&&(k, _)| k == path.as_str()) {
-            if !retained_ids.contains(&id) {
-                retained_ids.push(id);
-            }
+        let id = if let Some(&id) = source_ids.get(path.as_str()) {
+            retained_ids.push(id);
             id
         } else {
             max_slide_id = max_slide_id
@@ -225,6 +216,7 @@ fn slide_id_list(
     }
     slide_xml.push_str("</p:sldIdLst>");
     if !source_ids.is_empty() {
+        retained_ids.sort_cold();
         super::super::reference::prune_section_slides(&mut reference.main.root, &retained_ids);
     }
     Ok(slide_xml)
@@ -244,11 +236,14 @@ fn content_types_xml(reference: &Reference) -> String {
             .defaults
             .iter()
             .map(|(ext, mime)| (ext.as_str(), mime.as_str()))
-            .collect()
+            .gather()
     };
-    let mut overrides: Vec<_> = reference.overrides.iter().collect();
+    let mut overrides: Vec<_> = reference.overrides.iter().gather();
+    overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
+    if !reference.imported || reference.from_shadow {
+        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
+    }
     if reference.imported {
-        // pandoc_defaults already gives the order of Pandoc.
         if reference.from_shadow {
             defaults.sort_cold_by_key(|&(ext, _)| match ext {
                 "xml" => 0,
@@ -257,9 +252,6 @@ fn content_types_xml(reference: &Reference) -> String {
             });
         }
         overrides.sort_cold_by_key(|(path, mime)| reference.manifest_order(path, mime));
-    } else {
-        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
-        overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
     }
     for (ext, mime) in defaults {
         weavon_data::push_slices(
@@ -314,6 +306,35 @@ mod tests {
     use weavon_core::{CancelToken, Error};
 
     use super::*;
+
+    #[test]
+    fn deterministic_manifest_breaks_extension_and_part_ties() {
+        let mut context = Context::pure();
+        let mut first = None;
+        for _ in 0..64 {
+            let mut reference = Reference::load(&WriterOptions::default(), &mut context).unwrap();
+            reference.imported = true;
+            reference.from_shadow = true;
+            reference.defaults.insert("png".into(), "image/png".into());
+            reference
+                .defaults
+                .insert("jpeg".into(), "image/jpeg".into());
+            for path in ["ppt/media/z.png", "ppt/media/a.png"] {
+                reference.overrides.insert(path.into(), "image/png".into());
+            }
+            let xml = content_types_xml(&reference);
+            let at = |name| xml.find(name).unwrap();
+            assert!(at("Extension=\"jpeg\"") < at("Extension=\"png\""));
+            assert!(at("/ppt/media/a.png") < at("/ppt/media/z.png"));
+            let bytes = write_entries(
+                &[("[Content_Types].xml", xml.as_bytes())],
+                1_700_000_000,
+                &context,
+            )
+            .unwrap();
+            assert_eq!(first.get_or_insert_with(|| bytes.clone()), &bytes);
+        }
+    }
 
     #[test]
     fn a_cancel_stops_the_archive_in_the_zip_writer() {

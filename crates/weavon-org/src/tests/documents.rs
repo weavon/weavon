@@ -112,6 +112,28 @@ fn reader_matches_the_oracle_cases() -> Result<()> {
 }
 
 #[test]
+fn writer_matches_the_lua_output_of_the_oracle() -> Result<()> {
+    let Some(Reader::Text(native)) = weavon_native::reader("native") else {
+        return Err(Error::App("Missing native reader.".into()));
+    };
+    let mut options = WriterOptions::default();
+    options.extensions = default_extensions("org");
+    let mut failures = Vec::new();
+    for (group, cases) in crate::oracle_cases::WRITER_LUA {
+        for (input, expected) in *cases {
+            let sources = Sources::from_text(*input);
+            let doc = native.read(&sources, &ReaderOptions::default(), &mut Context::pure())?;
+            let org = run_writer("org", &doc, &options)?;
+            if org != *expected {
+                failures.push(format!("{group} {input}\n--- {expected:?}\n+++ {org:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[test]
 fn writer_matches_the_oracle_cases() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut failures = Vec::new();
     for (name, format, args, input, expected) in crate::oracle_cases::WRITER {

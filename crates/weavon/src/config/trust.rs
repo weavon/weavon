@@ -144,6 +144,9 @@ impl ExtendedConfig {
     pub fn split(self) -> (DataConfig, TrustedConfig) {
         let ExtendedConfig {
             base,
+            input_files,
+            epub_cover_image,
+            epub_fonts,
             pdf_preset,
             pdf_standard,
             pdf_fallback,
@@ -300,6 +303,9 @@ impl ExtendedConfig {
             unknown_key_warnings,
         };
         let trusted = TrustedConfig {
+            input_files,
+            epub_cover_image,
+            epub_fonts,
             from: trusted_from,
             writer_script,
             pdf_program,
@@ -532,6 +538,9 @@ impl DataConfig {
         };
         ExtendedConfig {
             base,
+            input_files: Vec::new(),
+            epub_cover_image: None,
+            epub_fonts: Vec::new(),
             pdf_preset,
             pdf_standard,
             pdf_fallback: pdf_fallback.map(PdfFallback::from),
@@ -565,6 +574,12 @@ pub struct DataTarget {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TrustedConfig {
+    /// The conversion inputs (`input-files`).
+    pub input_files: Vec<String>,
+    /// The EPUB cover (`epub-cover-image`).
+    pub epub_cover_image: Option<String>,
+    /// The embedded fonts (`epub-fonts`).
+    pub epub_fonts: Vec<String>,
     /// `from` when it names a Lua reader or turns on `x_charts`.
     pub from: Option<FormatValue>,
     /// `to` when it names a Lua writer.
@@ -629,6 +644,9 @@ impl TrustedConfig {
     /// of a book target has the name of the top-level key.
     pub fn skipped_keys(&self) -> Vec<&'static str> {
         let TrustedConfig {
+            input_files,
+            epub_cover_image,
+            epub_fonts,
             from,
             writer_script,
             pdf_program,
@@ -681,6 +699,9 @@ impl TrustedConfig {
             ),
             ("csl", csl.is_some()),
             ("bibliography", !bibliography.is_empty()),
+            ("input-files", !input_files.is_empty()),
+            ("epub-cover-image", epub_cover_image.is_some()),
+            ("epub-fonts", !epub_fonts.is_empty()),
             (
                 "template",
                 template.is_some() || in_target(|t| t.template.is_some()),
@@ -721,6 +742,9 @@ impl TrustedConfig {
             pdf_program,
             filters,
             lua_filters,
+            input_files: _,
+            epub_cover_image: _,
+            epub_fonts: _,
             pdf_fallback_fragment: _,
             output_file: _,
             output_dir: _,

@@ -1,0 +1,53 @@
+>>\count 2\dimen 1 = -16383.99998pt,-16383.99998pt
+>>-\count 2\dimen 1 = -16383.99998pt,16383.99998pt
+>>--\count 2\dimen 1 = -16383.99998pt,-16383.99998pt
+>>\count 2\dimen 2 = -16383.99998pt,-16383.99998pt
+>>-\count 2\dimen 2 = -16383.99998pt,16383.99998pt
+>>--\count 2\dimen 2 = -16383.99998pt,-16383.99998pt
+>>\count 2\dimen 3 = -16383.99998pt,-16383.99998pt
+>>-\count 2\dimen 3 = -16383.99998pt,16383.99998pt
+>>-\count 2\skip 1 = -16383.99998pt,16383.99998pt
+>>2\dimen 3 = 16383.99998pt,16383.99998pt
+>>-2\dimen 3 = -16383.99998pt,-16383.99998pt
+>>\count 3\dimen 3 = -16383.99998pt,-16383.99998pt
+>>-\count 3\dimen 3 = 16383.99998pt,16383.99998pt
+>>2147483647\dimen 1 = 16383.99998pt,16383.99998pt
+>>-2147483647\dimen 1 = -16383.99998pt,-16383.99998pt
+>>plus \count 2\dimen 1 = 0.0pt plus -16383.99998pt
+>>plus -\count 2\dimen 1 = 0.0pt plus 16383.99998pt
+>>plus \count 2\dimen 2 = 0.0pt plus -16383.99998pt
+>>plus -\count 2\dimen 2 = 0.0pt plus 16383.99998pt
+! 5: Dimension too large
+! 5: Dimension too large
+! 5: Dimension too large
+! 5: Dimension too large
+! 5: Dimension too large
+! 5: Dimension too large
+! 6: Dimension too large
+! 6: Dimension too large
+! 6: Dimension too large
+! 6: Dimension too large
+! 6: Dimension too large
+! 6: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 9: Dimension too large
+! 9: Dimension too large
+! 9: Dimension too large
+! 9: Dimension too large
+! 11: Dimension too large
+! 11: Dimension too large
+! 11: Dimension too large
+! 11: Dimension too large

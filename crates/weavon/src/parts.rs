@@ -12,6 +12,7 @@ use weavon_ast::{Block, Caption, Inline, Pandoc, Row, Table};
 use weavon_core::locator::{BlockNo, Clause, FormatFamily, Locator, PageNo, Part};
 use weavon_core::shared::stringify;
 use weavon_core::{CompatMode, FormatId};
+pub use weavon_scene::SceneContext;
 use weavon_scene::tree::{NodeRef, nodes};
 use weavon_scene::{Attach, SceneDoc};
 
@@ -134,7 +135,8 @@ pub fn pdf_blocks(
     let pages = pdf.page_blocks().collect::<weavon_core::Result<Vec<_>>>()?;
     let mut warnings = pdf.diagnostics().to_vec();
     let (mut parts, mut found) = (Vec::new(), Vec::new());
-    let mut one_page = weavon_core::Context::pure();
+    let host = weavon_core::PureHost::default().with_sandboxed(context.is_sandboxed());
+    let mut one_page = weavon_core::Context::new(host.boxed());
     one_page.limits = context.limits;
     one_page.set_deadline(context.deadline());
     one_page.set_cancel_token(context.cancel_token().cloned());

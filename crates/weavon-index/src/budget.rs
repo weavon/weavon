@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::document::{BlockKind, DocumentText, address};
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::limits::Interrupt;
 
 const ABBREVIATIONS: [&str; 31] = [
@@ -138,7 +138,7 @@ pub fn read_within(
         });
     }
     for block in &document.blocks {
-        interrupt.check()?;
+        interrupt.poll()?;
         let retry = address(path, block.locator.as_str());
         let (full, short) = match block.kind {
             BlockKind::Title | BlockKind::Heading => (format!("## {}", block.text), None),
@@ -154,11 +154,14 @@ pub fn read_within(
     }
     let tokens_of = |units: &[Unit]| counter.count(&render(path, units).0);
     if tokens_of(&units) > max_tokens {
-        let order: Vec<usize> = (0..units.len())
-            .rev()
-            .filter(|&at| !units[at].heading)
-            .chain((0..units.len()).rev().filter(|&at| units[at].heading))
-            .collect();
+        let mut order = Vec::with_capacity(units.len());
+        for heading in [false, true] {
+            for (at, unit) in units.iter().enumerate().rev() {
+                if unit.heading == heading {
+                    order.push(at);
+                }
+            }
+        }
         let omit = |units: &mut [Unit], count: usize| {
             for unit in units.iter_mut() {
                 unit.level = if unit.short.is_some() {
@@ -173,7 +176,7 @@ pub fn read_within(
         };
         let (mut low, mut high) = (0, order.len());
         while low < high {
-            interrupt.check()?;
+            interrupt.poll()?;
             let middle = low + (high - low) / 2;
             omit(&mut units, middle);
             if tokens_of(&units) <= max_tokens {
@@ -207,14 +210,14 @@ fn give_back(
     counter: &dyn TokenCounter,
     tokens_of: &dyn Fn(&[Unit]) -> usize,
     interrupt: &Interrupt,
-) -> Result<Vec<usize>, IndexError> {
+) -> Result<Vec<usize>> {
     let mut spare = max_tokens.saturating_sub(tokens_of(units));
     let mut given = Vec::new();
     for (at, unit) in units.iter_mut().enumerate() {
         let Some((short, _)) = &unit.short else {
             continue;
         };
-        interrupt.check()?;
+        interrupt.poll()?;
         let extra = counter
             .count(&unit.full)
             .saturating_sub(counter.count(short));
@@ -233,9 +236,9 @@ fn take_back_until_fits(
     max_tokens: usize,
     tokens_of: &dyn Fn(&[Unit]) -> usize,
     interrupt: &Interrupt,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     while tokens_of(units) > max_tokens {
-        interrupt.check()?;
+        interrupt.poll()?;
         let Some(at) = given.pop() else {
             break;
         };
@@ -373,10 +376,8 @@ fn first_sentence_end(text: &str) -> Option<usize> {
 }
 
 fn is_abbreviation(head: &str) -> bool {
-    let word = head
-        .rsplit(|c: char| !(c.is_alphanumeric() || c == '.'))
-        .next()
-        .unwrap_or_default();
+    let before = head.trim_end_matches(|c: char| c.is_alphanumeric() || c == '.');
+    let word = head.at(before.len()..);
     let mut letters = word.chars();
     letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none()
         || ABBREVIATIONS

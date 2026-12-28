@@ -33,7 +33,7 @@ impl HttpJob {
         let compat = if settings.flag()? {
             CompatMode::Native
         } else {
-            CompatMode::Pandoc3_14
+            CompatMode::Pandoc
         };
         let allow_inline_lua_filters = settings.flag()?;
         let mut lua_filters = std::collections::BTreeMap::new();

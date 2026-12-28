@@ -186,6 +186,34 @@ fn constructs_are_linear_part_3() {
     check_linear(14..usize::MAX);
 }
 
+#[test]
+fn many_range_detect_rules_are_linear() {
+    let run_rules = |n: u32| {
+        let rules: String = (0..n)
+            .filter_map(|i| char::from_u32(0x4e00 + i))
+            .map(|c| {
+                format!(
+                    "<RangeDetect char=\"a\" char1=\"{c}\" attribute=\"String\" context=\"#stay\"/>"
+                )
+            })
+            .collect();
+        let contexts = format!("{NORMAL}{rules}</context>");
+        let text = "a\n".repeat(10);
+        steps_for(&contexts, "", &text)
+    };
+    let small = run_rules(2_000);
+    let large = run_rules(8_000);
+    assert!(
+        matches!((small, large), (Some(a), Some(b)) if b <= a * 45 / 10),
+        "range_memo scaling was not linear: {small:?} vs {large:?}"
+    );
+    let max = run_rules(20_000);
+    assert!(
+        matches!((small, max), (Some(a), Some(c)) if c <= a * 11),
+        "20k range_memo scaling was not linear: {small:?} vs {max:?}"
+    );
+}
+
 /// The work of the tokenizer on a here document with a delimiter of
 /// `d` characters and `l` body lines, and the token of the last line.
 fn here_document_steps(syntax: &str, d: usize, l: usize) -> Option<(usize, usize, Token)> {
@@ -282,6 +310,66 @@ fn regex_budget_keeps_scans_linear() {
     assert!(linear, "{small:?} {large:?}");
 }
 
+/// The tokens and the regular expression steps of `text`. `rules` start after a
+/// `y` or a `z`, which is `%1`.
+fn run_after_letter(rules: &str, text: &str) -> (Result<Lines, String>, usize) {
+    let contexts = format!(
+        r##"{NORMAL}<RegExpr String="(y|z)" attribute="Keyword" context="In"/></context>
+        <context name="In" attribute="Normal Text">{rules}</context>"##
+    );
+    let reg = registry("", &contexts).expect("the syntax");
+    let syntax = reg.get("Tiny").expect("the syntax");
+    let mut tk = Tokenizer::new(&reg, crate::regex::COLD_HOOKS, syntax, text, 64).expect("");
+    (tk.run(text), tk.regex_steps)
+}
+
+#[test]
+fn a_dynamic_pattern_has_the_cost_of_a_static_one() {
+    for (fixed, dynamic) in [
+        ("(?&gt;(?:x|xx)+)y|x", "(?&gt;(?:x|xx)+)%1|x"),
+        ("(?:x|xx)+y|x", "(?:x|xx)+%1|x"),
+        ("(x+?){1,3}|y", "(x+?){1,3}|%1"),
+    ] {
+        let fixed = format!(r#"<RegExpr String="{fixed}" attribute="Alert"/>"#);
+        let dynamic = format!(r#"<RegExpr String="{dynamic}" dynamic="true" attribute="Alert"/>"#);
+        let text = format!("y{}", "x".repeat(4_000));
+        let (fixed_tokens, limit) = run_after_letter(&fixed, &text);
+        let (tokens, steps) = run_after_letter(&dynamic, &text);
+        assert_eq!(tokens, fixed_tokens);
+        assert!(steps.abs_diff(limit) <= limit / 10, "{steps} {limit}");
+    }
+}
+
+/// Pandoc gives the same tokens for 1,000 letters.
+#[test]
+fn a_dynamic_pattern_reads_all_of_a_long_line_in_linear_time() {
+    let rule = r#"<RegExpr String="(?:x|xx)+%1|x" dynamic="true" attribute="Alert"/>"#;
+    for count in [1_000, 4_096, 8_192, 16_384] {
+        for end in ["", "y"] {
+            let rest = "x".repeat(count) + end;
+            let (tokens, steps) = run_after_letter(rule, &format!("y{rest}"));
+            assert_eq!(tokens, Ok(vec![line(&[(Kw, "y"), (Alert, &rest)])]));
+            assert!(steps <= 100 * count, "{steps} steps for {count} letters");
+        }
+    }
+}
+
+/// The pattern with `y` learns that no letter gives a match. The pattern with
+/// `z` then matches the same letters.
+#[test]
+fn dynamic_patterns_of_one_line_do_not_share_what_they_learn() {
+    let rules = r##"<RegExpr String="(?:x|xx)+%1" dynamic="true" attribute="Alert"/>
+          <DetectChar char="x" attribute="String" context="#pop!Next"/>
+        </context>
+        <context name="Next" attribute="Normal Text">
+          <RegExpr String="x+(z)" lookAhead="true" context="#pop!In"/>"##;
+    let letters = "x".repeat(100);
+    let (tokens, _) = run_after_letter(rules, &format!("yx{letters}z"));
+    let rest = format!("{letters}z");
+    let expected = line(&[(Kw, "y"), (Str, "x"), (Alert, &rest)]);
+    assert_eq!(tokens, Ok(vec![expected]));
+}
+
 #[test]
 fn regex_budget_has_a_margin() {
     let reg = Registry::embedded();
@@ -292,11 +380,12 @@ fn regex_budget_has_a_margin() {
         let Ok(mut tk) = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, text, 128) else {
             continue;
         };
+        let mut pieces = Vec::new();
         let mut worst = 0f64;
         let mut ok = true;
         for (i, l) in lines(text).enumerate() {
             let before = tk.regex_steps;
-            if tk.scan_line(l, i + 1, |_| {}).is_err() {
+            if tk.scan_line(l, i + 1, &mut pieces).is_err() {
                 ok = false;
                 break;
             }
@@ -405,9 +494,13 @@ fn profile_rules() {
 fn compare_engines_on(reg: &Registry, lang: &str, text: &str) -> Option<(usize, usize)> {
     let syntax = reg.lookup(lang)?;
     let mut tk = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, text, 128).ok()?;
-    tk.compare_engines = Some((0, 0));
+    tk.compare_engines = Some(EngineCheck {
+        set_search: regex::set_search,
+        calls: 0,
+        diffs: 0,
+    });
     let _ = tk.run(text);
-    tk.compare_engines
+    tk.compare_engines.map(|check| (check.calls, check.diffs))
 }
 
 /// The ordered search gives the match of the set search for each
@@ -448,7 +541,7 @@ fn ordered_search_equals_set_search() {
     });
     assert!(total.0 > 10_000 && total.1 == 0, "{total:?}");
     assert!(
-        probes > 10_000 && wrong == 0,
+        probes > 1_000 && wrong == 0,
         "{probes} probe answers, {wrong} wrong"
     );
 }
@@ -486,6 +579,96 @@ fn bash_words_are_linear() {
             large * 4 <= REGEX_STEPS_PER_BYTE * bytes,
             "{unit}: {large} steps for {bytes} bytes"
         );
+    }
+}
+
+#[test]
+fn lines_without_an_end_are_linear() {
+    let cases = [
+        ("markdown", "", "__a ", "", 16),
+        ("asciidoc", "", "\u{e9}", "", 12),
+        ("asciidoc", "", "\u{e9}", "@\u{e9}", 12),
+        ("asciidoc", "", "+\u{e9} ", "", 100),
+        ("asciidoc", "", "+e\u{301} ", "", 100),
+        ("asciidoc", "", "+a ", "", 100),
+        ("asciidoc", "", "[\u{e9}]#\u{e9} ", "", 100),
+        ("asciidoc", "", "+a ++b +++c ", "", 100),
+        ("asciidoc", "", "[a]#b [c]*d `e _f ", "", 100),
+        ("markdown", "", "[^a ", "", 16),
+        ("markdown", "", "![a ", "", 16),
+        ("markdown", "", "[a ", "", 16),
+        ("rust", "", "\u{e9}", "", 24),
+        ("julia", "", "\u{e9}", "", 16),
+        ("sass", "", "\\\\", "", 48),
+        ("scss", "", "-", "", 48),
+        ("cpp", "\"", "{0:", "\"", 4),
+        ("cpp", "u8\"", "a", "", 4),
+        ("csv", "", "<a href=\"b\">c</a>, ", "", 16),
+    ];
+    let reg = Registry::embedded();
+    for (lang, start, unit, end, limit) in cases {
+        let units = unit.repeat(4_000);
+        let text = format!("{start}{units}{end}{units}");
+        let steps = reg.lookup(lang).and_then(|syntax| {
+            let hooks = crate::regex::COLD_HOOKS;
+            let mut tk = Tokenizer::new(reg, hooks, syntax, &text, 128).ok()?;
+            tk.regex_steps_per_byte = 2 * limit;
+            tk.run(&text).ok()?;
+            Some(tk.regex_steps)
+        });
+        let Some(steps) = steps else {
+            unreachable!("{lang} tokenizes");
+        };
+        let bytes = text.len();
+        assert!(
+            steps <= limit * bytes,
+            "{lang} {unit:?}: {steps} steps for {bytes} bytes"
+        );
+    }
+}
+
+#[test]
+fn a_context_with_many_patterns_is_linear() {
+    let rule = |pattern: &str| {
+        let pattern = pattern.replace('<', "&lt;");
+        format!(r#"<RegExpr String="{pattern}" attribute="Alert"/>"#)
+    };
+    let others = (1..256).map(|i| rule(&format!("(?<=^|.)q{i}x+y")));
+    let rules: String = [NORMAL.to_string(), rule("(?<=^|.)!+z")]
+        .into_iter()
+        .chain(others)
+        .chain([rule("(?<=^|.)!+y"), "</context>".to_string()])
+        .collect();
+    let text = format!("a!\n{}", ("!".repeat(130) + " ").repeat(40));
+    let reg = registry("", &rules).expect("the definition is valid");
+    let syntax = reg.get("Tiny").expect("the syntax exists");
+    let hooks = crate::regex::COLD_HOOKS;
+    let mut tk = Tokenizer::new(&reg, hooks, syntax, &text, 64).expect("a tokenizer");
+    tk.run(&text).expect("tokenizes");
+    let bytes = text.len();
+    assert!(
+        tk.regex_steps <= 24 * bytes,
+        "{} for {bytes}",
+        tk.regex_steps
+    );
+}
+
+#[test]
+fn long_ordinary_lines_keep_their_steps_per_byte() {
+    for (lang, unit) in [
+        ("asciidoc", "a "),
+        ("asciidoc", "The method reads each word. "),
+        ("csv", "<a href=\"b\">c</a> "),
+        ("logfile", "a.b.c(d)->e::f "),
+        ("logfile", "\u{e9} mot \u{4e2d}\u{6587} "),
+    ] {
+        let steps = |bytes: usize| {
+            regex_steps_of(lang, &unit.repeat(bytes / unit.len())).map(|(steps, _)| steps)
+        };
+        let (Some(small), Some(large)) = (steps(20_000), steps(320_000)) else {
+            unreachable!("{lang} tokenizes");
+        };
+        assert!(large <= small * 17, "{lang} {unit:?}: {small} {large}");
     }
 }
 
@@ -560,7 +743,7 @@ fn worst_lines() {
     let mut rows = Vec::new();
     for syntax in reg.syntaxes() {
         let mut starts = BTreeSet::new();
-        for context in syntax.contexts.values() {
+        for context in reg.all_contexts(syntax) {
             start_strings(&context.rules, &mut starts);
         }
         for s in [

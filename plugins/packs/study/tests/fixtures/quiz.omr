@@ -1,0 +1,22 @@
+title: Cell biology quiz
+instructions: |
+  Fill **one** bubble for each question.
+student: [Name, Class, Date]
+sections:
+  - title: Cells
+    questions:
+      - question: Which part of a cell makes energy?
+        choices: [Nucleus, Mitochondrion, Ribosome]
+        answer: B
+        explanation: Mitochondria make ATP.
+      - question: Solve $x^2 = 4$.
+        choices: ["-2", "*x* = 2", "4."]
+        answer: [A, "*x* = 2"]
+        points: 2.5
+  - title: Statements
+    choices: ["True", "False"]
+    points: 0.25
+    questions:
+      - question: Plants have cell walls.
+        answer: "True"
+      - question: Did you study?

@@ -1,11 +1,13 @@
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+
+use weavon_core::SortCold as _;
 
 use super::intent::{IccHeader, Process, Target, WRONG_CHANNEL_COUNT, has_wrong_channel_count};
 use super::{PdfXProfile, PdfXRuleId, dict_of, follow, show};
 use crate::doc::CosDoc;
 use crate::error::{Result, skip_damage};
+use crate::map::CosMap;
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 
 /// The deepest valid color space is a pattern, a separation, a default space
@@ -26,7 +28,7 @@ pub(super) struct Colors<'a, 's> {
     pub(super) doc: &'a CosDoc<'s>,
     pub(super) profile: PdfXProfile,
     pub(super) target: Rc<Target>,
-    spots: HashMap<Vec<u8>, u64>,
+    spots: CosMap<Vec<u8>, u64>,
 }
 
 impl<'a, 's> Colors<'a, 's> {
@@ -35,7 +37,7 @@ impl<'a, 's> Colors<'a, 's> {
             doc,
             profile,
             target: Rc::default(),
-            spots: HashMap::new(),
+            spots: CosMap::new(),
         }
     }
 
@@ -244,7 +246,7 @@ impl<'a, 's> Colors<'a, 's> {
             return Ok(());
         }
         let print = print.hasher.finish();
-        let first = *self.spots.entry(name.as_bytes().to_vec()).or_insert(print);
+        let first = *self.spots.get_or_insert(name.as_bytes().to_vec(), print);
         if first != print {
             out.push(Violation {
                 rule: PdfXRuleId::SpotAlternate,
@@ -303,7 +305,7 @@ impl Fingerprint<'_, '_> {
             }
             Object::Dict(dict) => {
                 let mut entries: Vec<_> = dict.iter().collect();
-                entries.sort_by_key(|(key, _)| *key);
+                entries.sort_cold_by_key(|(key, _)| *key);
                 for (key, item) in entries {
                     key.as_bytes().hash(&mut self.hasher);
                     self.add(item, depth + 1)?;

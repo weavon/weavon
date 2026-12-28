@@ -331,7 +331,7 @@ fn check_suites(suites: &[&str], minimum: usize) {
     assert_eq!(counts.len(), suites.len());
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives a table with 201 body rows and then one paragraph for this input:
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives a table with 201 body rows and then one paragraph for this input:
 /// the table ends when the reader must add more than 200,000 cells. The oracle
 /// result has 201,000 cells, so it is not a stored case.
 #[test]
@@ -677,4 +677,154 @@ fn gfm_math_removes_the_doubled_backslash_before_a_brace() {
         math("commonmark+tex_math_dollars", "$\\\\{x\\\\}$\n"),
         ["\\\\{x\\\\}"]
     );
+}
+
+#[test]
+fn the_length_of_the_text_before_markup_changes_no_result() {
+    for (format, markup, expected) in [
+        ("commonmark", "*b*", "Emph"),
+        ("commonmark", "`c`", "Code"),
+        ("commonmark", "[d](e)", "Link"),
+        ("commonmark", "f  \ng", "LineBreak"),
+        ("commonmark", "h\ti", "Space"),
+        ("commonmark", "&copy;", "\u{a9}"),
+        ("commonmark_x", "j...", "j\u{2026}"),
+        ("commonmark_x", "k--l", "k\u{2013}l"),
+        ("commonmark_x", "\"m\"", "DoubleQuote"),
+        ("commonmark_x", "n{.o}", "Span"),
+        ("commonmark_x", "$p$", "Math"),
+        ("gfm", "www.q.com", "http://www.q.com"),
+        ("gfm", "(https://r.com)", "Link"),
+        ("gfm", "s@t.com", "mailto:s@t.com"),
+        ("gfm", "\u{e9}\u{a0}ftp://u.com", "Link"),
+        ("gfm", ":smile:", "Span"),
+    ] {
+        let tail = |length: usize| {
+            let input = format!("{} {markup} z.", "x".repeat(length));
+            let json = read_json(format, &input).unwrap();
+            let end = json.find("{\"t\":\"Space\"").unwrap();
+            json[end..].to_owned()
+        };
+        let first = tail(1);
+        assert!(first.contains(expected), "{format} {markup:?}: {first}");
+        for length in 2..=24 {
+            assert_eq!(tail(length), first, "{format} {markup:?} after {length}");
+        }
+    }
+}
+
+#[test]
+fn a_run_with_an_element_after_it_matches_no_later_closer() {
+    for (input, expected) in [
+        (
+            "a****b**c***d*z",
+            r#"[{"t":"Str","c":"a***"},{"t":"Emph","c":[{"t":"Str","c":"b"},{"t":"Strong","c":[{"t":"Str","c":"c"}]}]},{"t":"Str","c":"d*z"}]"#,
+        ),
+        (
+            "a*****b*c***d**z",
+            r#"[{"t":"Str","c":"a***"},{"t":"Strong","c":[{"t":"Str","c":"b"},{"t":"Emph","c":[{"t":"Str","c":"c"}]}]},{"t":"Str","c":"d**z"}]"#,
+        ),
+    ] {
+        let json = read_json("commonmark", input).unwrap();
+        assert!(json.contains(expected), "{input}: {json}");
+    }
+}
+
+#[test]
+fn a_div_reads_attributes_over_two_lines_without_the_attributes_extension() {
+    let input = "::: {.a\n.b}\nx\n:::\n";
+    for format in ["commonmark+fenced_divs", "commonmark_x-attributes"] {
+        let json = read_json(format, input).unwrap();
+        let expected =
+            r#"{"t":"Div","c":[["",["a","b"],[]],[{"t":"Para","c":[{"t":"Str","c":"x"}]}]]}"#;
+        assert!(json.contains(expected), "{format}: {json}");
+    }
+}
+
+#[test]
+fn short_html_comments_end_on_line_one() {
+    for (input, strip_comments, expected) in [
+        (
+            "<!-->\n",
+            false,
+            serde_json::json!([{"t": "RawBlock", "c": ["html", "<!-->\n"]}]),
+        ),
+        (
+            "<!--> a\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!--> a\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "<!--->\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!--->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "  <!-->\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "  <!-->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "   <!--->\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "   <!--->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "<!-->\nx\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!-->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "x"}]}
+            ]),
+        ),
+        (
+            "<!-->\n\nb\n",
+            true,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!-->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+    ] {
+        let mut options = ReaderOptions::default();
+        options.strip_comments = strip_comments;
+        let json = read_json_with("commonmark", input, options).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            doc["blocks"], expected,
+            "{input:?} (strip={strip_comments})"
+        );
+    }
+}
+
+#[test]
+fn link_destinations_allow_surrounding_whitespace() {
+    for (input, kind, url) in [
+        ("[a](b )\n", "Link", "b"),
+        ("[a]( b )\n", "Link", "b"),
+        ("[a](<f> )\n", "Link", "f"),
+        ("[a](<> )\n", "Link", ""),
+        ("[a](b\n)\n", "Link", "b"),
+        ("[a]( )\n", "Link", ""),
+        ("[a](\n)\n", "Link", ""),
+        ("![h](i )\n", "Image", "i"),
+    ] {
+        let json = read_json("commonmark", input).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let inline = &doc["blocks"][0]["c"][0];
+        assert_eq!(inline["t"], kind, "{input:?}: {json}");
+        assert_eq!(inline["c"][2][0], url, "{input:?}: {json}");
+    }
 }

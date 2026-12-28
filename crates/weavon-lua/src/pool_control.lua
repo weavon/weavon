@@ -1,5 +1,5 @@
 
-local native, sample_objects, tracked_files = ...
+local native, tracked_files = ...
 
 local raw_next = next
 local raw_type = type
@@ -70,7 +70,6 @@ for _, key in raw_next, { "metatables", "typed" } do
     end
   end
 end
-snapshot_table(native.metamethods, nil)
 snapshot_table(native.sources_mt, nil)
 
 local orig_reg_keys = {}
@@ -86,13 +85,6 @@ do
         snapshot_table(v, nil)
       end
     end
-  end
-end
-
--- Snapshot userdata metatables directly via sample objects (AST nodes, options).
-if raw_type(sample_objects) == "table" then
-  for i = 1, #sample_objects do
-    snapshot_table(raw_getmt(sample_objects[i]), nil)
   end
 end
 
@@ -118,6 +110,7 @@ local function restore_table(t, snap)
 end
 
 local function reset(tainted)
+  raw_pcall(raw_collectgarbage, "stop")
   raw_pcall(raw_io_input, orig_stdin)
   raw_pcall(raw_io_output, orig_stdout)
   local to_close = {}
@@ -165,6 +158,7 @@ local function reset(tainted)
 
   raw_randomseed()
   native.turn_warnings_off()
+  native.forget_writer()
   raw_pcall(raw_collectgarbage, "restart")
   -- LUAI_GCPAUSE, LUAI_GCMUL and LUAI_GCSTEPSIZE of lgc.h.
   raw_pcall(raw_collectgarbage, "incremental", 200, 100, 13)

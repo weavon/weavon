@@ -39,7 +39,7 @@ pub trait ByteSource: Send + Sync {
                 Ok(0) => {
                     return Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
-                        weavon_ast::join_text!("the source ends before offset ", offset),
+                        say!("the source ends before offset {}", display: offset),
                     ));
                 }
                 Ok(count) => count,
@@ -49,7 +49,7 @@ pub trait ByteSource: Send + Sync {
             buf = std::mem::take(&mut buf).get_mut(count..).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "the source read more bytes than the buffer holds",
+                    cold!("the source read more bytes than the buffer holds"),
                 )
             })?;
             offset = offset.saturating_add(count as u64);
@@ -132,10 +132,9 @@ impl<S: ByteSource> ByteSource for BoundedByteSource<S> {
             let Some(total) = used.checked_add(cost).filter(|&total| total <= self.budget) else {
                 return Err(io::Error::new(
                     io::ErrorKind::QuotaExceeded,
-                    weavon_ast::join_text!(
-                        "the reads of the source reached the limit of ",
-                        self.budget,
-                        " bytes"
+                    say!(
+                        "the reads of the source reached the limit of {} bytes",
+                        display: self.budget
                     ),
                 ));
             };

@@ -2,13 +2,56 @@
 //! RFC 6455 WebSocket (`/ws`) on a loopback address with bidirectional
 //! editor <-> preview scroll synchronization powered by [`weavon::SpanTable`].
 //!
-//! A watcher thread checks the modification time and the size of the input
-//! and of its `x_include` files every 100 ms. After a change, the server
-//! waits until one more check reads the same files and the same input (five
-//! more for an empty input). Then it renders the document again with
+//! A watcher thread checks at a short interval the modification time and the
+//! size of the input and of its `x_include` files. After a change, the server
+//! waits until one more check reads the same files and the same input (half a
+//! second for an empty input). Then it renders the document again with
 //! source-span tracking enabled, annotates rendered HTML blocks with
 //! `data-source-line` and `data-source-line-end` attributes, updates
-//! `/sourcemap`, and broadcasts a `reload` event to WebSocket and SSE clients.
+//! `/sourcemap`, and sends a `reload` or `patch` event to WebSocket and SSE
+//! clients.
+//!
+//! In an HTML preview, an edit of some blocks of a Markdown, Typst or LaTeX
+//! document renders only the blocks near the edit. The page must be equal to the
+//! page of a full render. A client that opens `/ws?patch` or `/events?patch`
+//! can then get a `patch` event with the new elements in place of the `reload`
+//! event. The values `patch=1` and `patch=true` select the same events. The last
+//! value applies when a query has more than one.
+//!
+//! An edit renders the full document when the edit can change other parts of
+//! the page, or when other parts can change the new text. The clients then get
+//! a `reload` event. Examples are:
+//! - An edit of metadata, a definition, a heading, a note or a table caption.
+//! - An edit of square brackets, or of the text in them, in Markdown text that
+//!   the reader of the page sees.
+//! - An edit of a Typst rule, or of code that changes a variable.
+//! - An edit after a LaTeX definition that has a condition, that is in a
+//!   different command, or that copies a command. An edit of plain text there
+//!   can still render only the blocks near it.
+//! - An edit after a LaTeX definition that is or can be in a group. An
+//!   environment is also a group. An earlier group can hold the definition when
+//!   that group has an empty line, or when the server cannot find its end. The
+//!   exception for plain text also applies here.
+//! - An edit after a Typst function that has a rule for later text.
+//! - An edit of a Markdown document that has the start of a tag or a comment with
+//!   no end. Exceptions are a tag in code or in an equation, and a comment in a
+//!   code block.
+//! - An edit that changes a Typst word with a `*` or `_`, when such a mark has no
+//!   closing mark. The open mark is before the edit or in its new text.
+//! - Each edit of a Typst document in which only code makes a paragraph, a table
+//!   or a figure. Examples are `#table` and a paragraph that has only `#name`.
+//! - Each edit of a document whose text sets `data-source-line`,
+//!   `data-source-line-end` or `data-wv-line`.
+//!
+//! An edit beside raw HTML in Markdown can render only the blocks near the
+//! edit, but it always gives a `reload` event.
+//!
+//! The first event of each event stream and of `/ws?patch` is `connected`. It
+//! has the version of the page and a text that is different for each server. So
+//! a client that connects again knows if its page is old. In an HTML preview,
+//! the page at `/content?v=N` starts with the element
+//! `<meta name="weavon-version">` when `N` has only digits. The element holds
+//! the version of the page.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -18,7 +61,8 @@
 //!   stores the latest cursor range and broadcasts `cursor` events on SSE `/events`
 //!   and `/cursor/events` (and WebSocket `/ws`).
 //!
-//! The page at `/` is a frame for the rendered document at `/content`.
+//! The page at `/` is a frame for the document at `/content`, or at
+//! `/document.pdf` in a PDF preview.
 //! The HTML frame uses `sandbox="allow-same-origin"` (strictly without
 //! `allow-scripts`, `allow-forms`, `allow-popups`, or `allow-top-navigation`)
 //! and `/content` sends a strict content security policy (`script-src 'none';
@@ -27,8 +71,8 @@
 //! preview shell can inspect `[data-source-line]` elements and drive scroll
 //! synchronization. Only slides get scripts (for reveal.js), in an opaque origin.
 
-use std::io::{self, Write as _};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::io;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -37,19 +81,26 @@ use std::time::{Duration, Instant, SystemTime};
 
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pipeline::{PipelineOptions, convert_bytes};
-use weavon::{CompatMode, ConfiguredNativeHost, Context, NetworkPolicy, Output};
+use weavon::{
+    CompatMode, ConfiguredNativeHost, Context, Host, NetworkPolicy, Output, RecordingHost,
+};
 use weavon_core::FormatId;
-use weavon_core::shared::{Quotes, escape_html};
+use weavon_core::shared::{Quotes, escape_html, normalize_line_endings};
 
 use crate::sse::{self, ServeHandle};
 use crate::ws;
 
 mod annotate;
+mod client;
 mod connection;
+mod incremental;
+mod latex;
+mod page;
+mod typst;
 
-#[cfg(test)]
-use annotate::annotate_headings_fallback;
-use annotate::annotate_with_source_map;
+use client::{Channel, Clients, event, frame};
+use incremental::{Change, Converted, Edit};
+use page::{Page, Part, Rendered};
 
 /// The output of a preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,80 +188,44 @@ const MAX_SSE_CLIENTS: usize = 16;
 const MAX_WS_CLIENTS: usize = 16;
 /// Maximum JSON body accepted by `/sync`, `/scroll`, and `/cursor`.
 const MAX_SYNC_BODY_BYTES: usize = 64 << 10;
+/// Maximum size of the input file.
+const MAX_PREVIEW_INPUT_BYTES: usize = 64 << 20;
 /// Maximum number of JSON values parsed in sync/cursor payloads.
 const MAX_SYNC_JSON_VALUES: usize = 1024;
+const POLL: Duration = Duration::from_millis(10);
 const SETTLE_POLLS: u32 = 1;
 /// A writer that truncates a file and then writes it leaves the file empty
 /// between the two calls.
-const SETTLE_EMPTY_POLLS: u32 = 5;
+const SETTLE_EMPTY_POLLS: u32 = 50;
 
-/// The content security policy of a rendered document.
-///
-/// Scripts, plugins, forms, and base-URI overrides are strictly forbidden,
-/// while `sandbox allow-same-origin` lets the trusted same-origin preview shell
-/// read `[data-source-line]` elements and scroll the iframe without ever
-/// executing document JavaScript.
-const DOCUMENT_CSP: &str = "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox allow-same-origin";
-/// The policy of slides: reveal.js runs, but has no network access of its
-/// own and no origin.
-const SLIDES_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src data:; font-src data: https://unpkg.com; connect-src 'none'; sandbox allow-scripts";
-
-#[derive(Default)]
-struct Page {
-    body: String,
-    pdf: Vec<u8>,
-    deps: Vec<PathBuf>,
-    source_name: String,
-    source_map: Vec<SourceMapEntry>,
+fn document_csp() -> &'static str {
+    cold!(
+        "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox allow-same-origin"
+    )
 }
 
-/// A WebSocket client. The lock keeps the frames of two writers apart.
-struct Client {
-    stream: TcpStream,
-    write: Mutex<()>,
-}
-
-impl Client {
-    fn send(&self, opcode: u8, payload: &[u8]) -> io::Result<()> {
-        let _guard = lock(&self.write);
-        ws::write_frame(&mut &self.stream, opcode, payload)
-    }
-}
-
-/// Filter selecting which SSE events a subscriber receives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SseChannel {
-    All,
-    CursorOnly,
-}
-
-/// An SSE client stream (`/events` or `/cursor/events`).
-struct SseClient {
-    stream: TcpStream,
-    write: Mutex<()>,
-    channel: SseChannel,
-}
-
-impl SseClient {
-    fn send_raw(&self, bytes: &[u8]) -> io::Result<()> {
-        let _guard = lock(&self.write);
-        let mut s = &self.stream;
-        s.write_all(bytes)?;
-        s.flush()
-    }
+fn slides_csp() -> &'static str {
+    cold!(
+        "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src data:; font-src data: https://unpkg.com; connect-src 'none'; sandbox allow-scripts"
+    )
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The right to replace the page and to send its event.
+#[derive(Default)]
+struct ShowOrder;
+
 struct State {
     config: PreviewConfig,
-    page: Mutex<Page>,
-    clients: Mutex<Vec<(u64, Arc<Client>)>>,
-    sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
+    page: Mutex<Arc<Page>>,
+    show_order: Mutex<ShowOrder>,
+    server_id: String,
+    clients: Clients,
+    sse_clients: Clients,
     cursor: Mutex<CursorState>,
-    next_client: AtomicU64,
     version: AtomicU64,
     stop: Arc<AtomicBool>,
 }
@@ -238,11 +253,12 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
     let stop = Arc::new(AtomicBool::new(false));
     let state = Arc::new(State {
         config,
-        page: Mutex::new(Page::default()),
-        clients: Mutex::new(Vec::new()),
-        sse_clients: Mutex::new(Vec::new()),
+        page: Mutex::default(),
+        show_order: Mutex::default(),
+        server_id: connection::new_server_id(),
+        clients: Clients::default(),
+        sse_clients: Clients::default(),
         cursor: Mutex::new(CursorState::default()),
-        next_client: AtomicU64::new(0),
         version: AtomicU64::new(0),
         stop: Arc::clone(&stop),
     });
@@ -265,7 +281,7 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
                 None,
                 Box::new(move || {
                     while !state.stop.load(Ordering::Acquire) {
-                        thread::sleep(Duration::from_millis(100));
+                        thread::sleep(POLL);
                         watch.poll(&state);
                     }
                 }),
@@ -298,12 +314,10 @@ impl PreviewHandle {
         self.state.version.load(Ordering::Acquire)
     }
 
-    /// Renders `text` and sends a reload to the clients, for an editor that
-    /// pushes its buffer. `name` is the file path for relative includes.
+    /// Renders `text` and tells the clients, for an editor that pushes its
+    /// buffer. `name` is the file path for relative includes.
     pub fn update(&self, name: &str, text: &str) {
-        let page = self.state.render(name, text.as_bytes());
-        self.state.set_page(page);
-        self.state.reload();
+        self.state.show(name, text.as_bytes());
     }
 
     /// Stops the server and waits for its threads.
@@ -320,14 +334,8 @@ impl PreviewHandle {
 impl Drop for PreviewHandle {
     fn drop(&mut self) {
         self.state.stop.store(true, Ordering::Release);
-        let clients = std::mem::take(&mut *lock(&self.state.clients));
-        for (_, client) in clients {
-            let _ = client.stream.shutdown(Shutdown::Both);
-        }
-        let sse_clients = std::mem::take(&mut *lock(&self.state.sse_clients));
-        for (_, client) in sse_clients {
-            let _ = client.stream.shutdown(Shutdown::Both);
-        }
+        self.state.clients.close();
+        self.state.sse_clients.close();
         drop(self.serve.take());
         if let Some(watcher) = self.watcher.take() {
             let _ = watcher.join();
@@ -344,17 +352,29 @@ struct Stamps {
 }
 
 fn stamp(path: &PathBuf) -> Stamp {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = std::fs::symlink_metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
 fn stamps(input: Stamp, state: &State) -> Stamps {
-    let deps = lock(&state.page).deps.iter().map(stamp).collect();
+    let deps = state
+        .shown()
+        .0
+        .known_deps
+        .iter()
+        .flatten()
+        .map(stamp)
+        .collect();
     Stamps { input, deps }
 }
 
+/// Refuses a symbolic link, because its target can be a file that the user did
+/// not choose. Also refuses a pipe, because a read of a pipe can wait for ever,
+/// and a file above [`MAX_PREVIEW_INPUT_BYTES`]. Links in the folders of `path`
+/// are permitted.
 fn contents(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|error| error.to_string())
+    weavon_core::read_regular_nofollow_file(path, Some(MAX_PREVIEW_INPUT_BYTES))
+        .map_err(|error| error.to_string())
 }
 
 struct Watch {
@@ -375,6 +395,7 @@ impl Watch {
             quiet_polls: 0,
         };
         watch.show(state);
+        state.version.store(0, Ordering::Release);
         watch
     }
 
@@ -395,16 +416,14 @@ impl Watch {
         };
         if self.quiet_polls >= settle {
             self.show(state);
-            state.reload();
         }
     }
 
     fn show(&mut self, state: &State) {
-        let page = match &self.seen_contents {
-            Ok(bytes) => state.render(&self.input.to_string_lossy(), bytes),
-            Err(error) => error_page(&format!("{}: {error}", self.input.display())),
-        };
-        state.set_page(page);
+        match &self.seen_contents {
+            Ok(bytes) => state.show(&self.input.to_string_lossy(), bytes),
+            Err(error) => state.show_error(&format!("{}: {error}", self.input.display())),
+        }
         self.shown = stamps(self.seen.input, state);
     }
 }
@@ -424,24 +443,83 @@ fn infer_from_extension(name: &str) -> Option<&'static str> {
     }
 }
 
+struct Conversion {
+    converted: Converted,
+    deps: Vec<PathBuf>,
+    reads_only_text: bool,
+}
+
 impl State {
-    /// Keeps the files to watch of the last good render when a render fails.
-    fn set_page(&self, mut page: Page) {
-        let mut current = lock(&self.page);
-        if page.pdf.is_empty() && page.deps.is_empty() {
-            page.deps = std::mem::take(&mut current.deps);
+    #[inline(never)]
+    fn show(&self, name: &str, bytes: &[u8]) {
+        let mut order = lock(&self.show_order);
+        let options = self.options(name);
+        let is_edit = self.edit(&mut order, name, bytes, |text| {
+            let conversion = convert(name, text.as_bytes(), &options).ok()?;
+            conversion.reads_only_text.then_some(conversion.converted)
+        });
+        if !is_edit {
+            self.replace(&mut order, self.render(name, bytes));
         }
-        *current = page;
     }
 
-    fn render(&self, name: &str, bytes: &[u8]) -> Page {
-        let mut cx = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
-        cx.set_compat_mode(CompatMode::Native);
-        cx.set_track_source_spans(true);
-        cx.set_deadline(Instant::now().checked_add(Duration::from_secs(20)));
-        let slides = self.config.format == PreviewFormat::Slides;
-        let mut options =
-            PipelineOptions::new(CompatMode::Native, if slides { "revealjs" } else { "html" });
+    #[inline(never)]
+    fn show_error(&self, message: &str) {
+        self.replace(&mut lock(&self.show_order), error_page(message));
+    }
+
+    #[inline(never)]
+    fn edit(
+        &self,
+        order: &mut ShowOrder,
+        name: &str,
+        bytes: &[u8],
+        convert: impl Fn(&str) -> Option<Converted>,
+    ) -> bool {
+        let Some(text) = std::str::from_utf8(bytes).ok().map(source_text) else {
+            return false;
+        };
+        let before = self.shown().0;
+        if before.source_name != name {
+            return false;
+        }
+        let Some(edit) = Edit::find(&before, &text, convert) else {
+            return false;
+        };
+        let mut page = Page::clone(&before);
+        let change = edit.apply(&mut page);
+        self.publish(order, page, &change);
+        true
+    }
+
+    fn replace(&self, order: &mut ShowOrder, mut page: Page) {
+        if page.known_deps.is_none() {
+            page.known_deps.clone_from(&self.shown().0.known_deps);
+        }
+        self.publish(order, page, &Change::Reload);
+    }
+
+    fn publish(&self, _order: &mut ShowOrder, page: Page, change: &Change) {
+        let mut page = Arc::new(page);
+        let version = {
+            let mut shown = lock(&self.page);
+            std::mem::swap(&mut *shown, &mut page);
+            self.version.fetch_add(1, Ordering::AcqRel) + 1
+        };
+        self.announce(version, change);
+    }
+
+    fn shown(&self) -> (Arc<Page>, u64) {
+        let page = lock(&self.page);
+        (Arc::clone(&page), self.version.load(Ordering::Acquire))
+    }
+
+    fn options(&self, name: &str) -> PipelineOptions {
+        let to = match self.config.format {
+            PreviewFormat::Slides => "revealjs",
+            PreviewFormat::Html | PreviewFormat::Pdf => "html",
+        };
+        let mut options = PipelineOptions::new(CompatMode::Native, to);
         options.from = self
             .config
             .from
@@ -462,114 +540,117 @@ impl State {
                     .to_string_lossy()
                     .into_owned()
             });
-        let deps = |files: Vec<String>| files.into_iter().map(PathBuf::from).collect();
+        options
+    }
+
+    #[inline(never)]
+    fn render(&self, name: &str, bytes: &[u8]) -> Page {
+        let mut options = self.options(name);
         let result = match self.config.format {
             PreviewFormat::Pdf => {
-                crate::mcp::pdf(bytes, name, &options, &mut cx).map(|(pdf, files)| Page {
-                    pdf,
-                    deps: deps(files),
-                    body: String::new(),
-                    source_name: name.to_owned(),
-                    source_map: Vec::new(),
-                })
-            }
-            _ => {
-                if slides
-                    && let Err(error) =
-                        crate::mcp::standalone(&mut options.writer_options, "revealjs", &mut cx)
-                {
-                    return error_page(&error.to_string());
-                }
-                convert_bytes(bytes, Some(name), &options, &mut cx).map(|result| {
-                    let html = match result.output {
-                        Output::Text(text) => text.into_string(),
-                        Output::Binary(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                    };
-                    // Match `pipeline::decode` by stripping any UTF-8 BOM before indexing lines.
-                    let stripped = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-                    let source = String::from_utf8_lossy(stripped);
-                    let mut spans = cx.span_table().clone();
-                    spans.retain_valid(&result.document.blocks);
-                    let (body, source_map) =
-                        annotate_with_source_map(&html, &result.document, &spans, &source);
+                let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed();
+                crate::mcp::pdf(bytes, name, &options, &mut context(host)).map(|(pdf, files)| {
                     Page {
-                        body,
-                        deps: deps(result.included_files),
-                        pdf: Vec::new(),
-                        source_name: name.to_owned(),
-                        source_map,
+                        pdf,
+                        known_deps: Some(files.into_iter().map(PathBuf::from).collect()),
+                        ..Page::default()
                     }
                 })
             }
+            PreviewFormat::Slides => {
+                let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed();
+                crate::mcp::standalone(&mut options.writer_options, "revealjs", &mut context(host))
+                    .and_then(|()| convert(name, bytes, &options))
+                    .map(|conversion| {
+                        let rendered = conversion.converted.annotate(&lossy_source_text(bytes));
+                        Page {
+                            parts: vec![Part::whole(rendered)],
+                            known_deps: Some(conversion.deps),
+                            ..Page::default()
+                        }
+                    })
+            }
+            PreviewFormat::Html => convert(name, bytes, &options).map(|conversion| {
+                let text = lossy_source_text(bytes);
+                let rendered = conversion.converted.annotate(&text);
+                let from = options
+                    .from
+                    .as_deref()
+                    .filter(|_| conversion.reads_only_text);
+                let (parts, source) = incremental::open(rendered, text, from.unwrap_or_default());
+                Page {
+                    parts,
+                    source,
+                    known_deps: Some(conversion.deps),
+                    ..Page::default()
+                }
+            }),
         };
-        result.unwrap_or_else(|error| error_page(&error.to_string()))
+        match result {
+            Ok(page) => Page {
+                source_name: name.to_owned(),
+                ..page
+            },
+            Err(error) => error_page(&error.to_string()),
+        }
     }
 
-    fn reload(&self) {
-        let version = self.version.fetch_add(1, Ordering::AcqRel) + 1;
-        let message = format!(
-            "{{\"type\":\"reload\",\"format\":\"{}\",\"version\":{}}}",
+    #[inline(never)]
+    fn announce(&self, version: u64, change: &Change) {
+        let reload = weavon_ast::join_text!(
+            "{\"type\":\"reload\",\"format\":\"",
             self.config.format.name(),
-            version
+            "\",\"version\":",
+            version,
+            "}"
         );
-        self.broadcast(None, message.as_bytes());
-        self.broadcast_sse("reload", &message, SseChannel::All);
+        let patch = match change {
+            Change::Reload => None,
+            Change::Patch(patch) => Some(patch.message(version)),
+        };
+        let reload_frame = frame(ws::TEXT, reload.as_bytes());
+        let patch_frame = patch
+            .as_ref()
+            .and_then(|patch| frame(ws::TEXT, patch.as_bytes()));
+        self.clients.send(|client| {
+            let patch = patch_frame.as_ref().filter(|_| client.applies_patches);
+            patch.or(reload_frame.as_ref()).cloned()
+        });
+        let reload = event("reload", &reload);
+        let patch = patch.map(|patch| event("patch", &patch));
+        self.sse_clients.send(|client| {
+            (client.channel == Channel::All).then(|| {
+                let patch = patch.as_ref().filter(|_| client.applies_patches);
+                Arc::clone(patch.unwrap_or(&reload))
+            })
+        });
     }
 
-    /// Sends a text message to each WebSocket client but `except`, and drops
-    /// the clients that fail. The writes happen outside the lock of the list.
-    fn broadcast(&self, except: Option<u64>, message: &[u8]) {
-        let targets: Vec<(u64, Arc<Client>)> = lock(&self.clients)
-            .iter()
-            .filter(|(id, _)| Some(*id) != except)
-            .map(|(id, client)| (*id, Arc::clone(client)))
-            .collect();
-        let failed: Vec<u64> = targets
-            .into_iter()
-            .filter(|(_, client)| client.send(ws::TEXT, message).is_err())
-            .map(|(id, client)| {
-                let _ = client.stream.shutdown(Shutdown::Both);
-                id
-            })
-            .collect();
-        if !failed.is_empty() {
-            lock(&self.clients).retain(|(id, _)| !failed.contains(id));
+    /// Sends a position to each client but `sender`. Each event stream gets the
+    /// positions of `Channel::CursorOnly`.
+    fn relay(&self, sender: Option<u64>, name: &str, channel: Channel, json: &[u8]) {
+        let message = frame(ws::TEXT, json);
+        self.clients
+            .send(|client| message.clone().filter(|_| Some(client.id) != sender));
+        if let Ok(json) = std::str::from_utf8(json) {
+            let event = event(name, &json.replace(['\r', '\n'], " "));
+            self.sse_clients.send(|client| {
+                (channel == Channel::CursorOnly || client.channel == Channel::All)
+                    .then(|| Arc::clone(&event))
+            });
         }
     }
 
-    /// Broadcasts one SSE event to matching subscribers, dropping closed streams.
-    fn broadcast_sse(&self, event_name: &str, data: &str, channel: SseChannel) {
-        let formatted = sse::event(Some(event_name), None, data);
-        let targets: Vec<(u64, Arc<SseClient>)> = lock(&self.sse_clients)
-            .iter()
-            .filter(|(_, client)| {
-                channel == SseChannel::CursorOnly || client.channel == SseChannel::All
-            })
-            .map(|(id, client)| (*id, Arc::clone(client)))
-            .collect();
-        let failed: Vec<u64> = targets
-            .into_iter()
-            .filter(|(_, client)| client.send_raw(formatted.as_bytes()).is_err())
-            .map(|(id, client)| {
-                let _ = client.stream.shutdown(Shutdown::Both);
-                id
-            })
-            .collect();
-        if !failed.is_empty() {
-            lock(&self.sse_clients).retain(|(id, _)| !failed.contains(id));
-        }
-    }
-
+    #[inline(never)]
     fn sourcemap_json(&self) -> String {
-        let page = lock(&self.page);
-        let version = self.version.load(Ordering::Acquire);
+        let (page, version) = self.shown();
         let mut writer = JsonWriter::new();
         writer.object(|w| {
             w.field_str("file", &page.source_name)
                 .field_u64("version", version)
                 .field("blocks", |w| {
                     w.array(|w| {
-                        for entry in &page.source_map {
+                        for entry in page.source_map() {
                             w.item(|w| {
                                 w.object(|w| {
                                     w.field_str("id", &entry.id)
@@ -586,6 +667,7 @@ impl State {
         writer.into_string()
     }
 
+    #[inline(never)]
     fn cursor_json(&self) -> String {
         let cursor = lock(&self.cursor);
         let default_file = if cursor.file.is_empty() {
@@ -626,32 +708,48 @@ impl State {
         writer.into_string()
     }
 
-    fn handle_sync_post(&self, body: &[u8]) -> Result<String, String> {
-        let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
-            .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
-        let root = tape.root();
+    fn parse_line_range(root: weavon::ast::json::JsonValue<'_>) -> Result<(u32, u32), String> {
         if !root.is_object() {
-            return Err("expected a JSON object".to_owned());
+            return Err(cold!("expected a JSON object").to_owned());
         }
         let line = parse_positive_line(root.lookup("line"))
-            .ok_or_else(|| "field 'line' must be a positive integer".to_owned())?;
+            .ok_or_else(|| cold!("field 'line' must be a positive integer").to_owned())?;
         let end_line = match root.lookup("endLine") {
             Some(val) if !val.is_null() => {
-                let parsed = parse_positive_line(Some(val))
-                    .ok_or_else(|| "field 'endLine' must be a positive integer".to_owned())?;
+                let parsed = parse_positive_line(Some(val)).ok_or_else(|| {
+                    cold!("field 'endLine' must be a positive integer").to_owned()
+                })?;
                 if parsed < line {
-                    return Err("field 'endLine' must be >= 'line'".to_owned());
+                    return Err(cold!("field 'endLine' must be >= 'line'").to_owned());
                 }
                 parsed
             }
             _ => line,
         };
-        let file = match root.lookup("file") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| "field 'file' must be a string".to_owned())?
-                .to_owned(),
-            _ => lock(&self.page).source_name.clone(),
+        Ok((line, end_line))
+    }
+
+    fn parse_opt_str<'a>(
+        root: weavon::ast::json::JsonValue<'a>,
+        key: &str,
+        err: &'static str,
+    ) -> Result<Option<&'a str>, String> {
+        match root.lookup(key) {
+            Some(val) if !val.is_null() => val.as_str().map(Some).ok_or_else(|| err.to_owned()),
+            _ => Ok(None),
+        }
+    }
+
+    #[inline(never)]
+    fn handle_sync_post(&self, body: &[u8]) -> Result<String, String> {
+        let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
+            .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
+        let root = tape.root();
+        let (line, end_line) = Self::parse_line_range(root)?;
+        let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
+        {
+            Some(val) => val.to_owned(),
+            None => lock(&self.page).source_name.clone(),
         };
 
         let mut payload = JsonWriter::new();
@@ -662,8 +760,7 @@ impl State {
                 .field_str("file", &file);
         });
         let event_json = payload.into_string();
-        self.broadcast(None, event_json.as_bytes());
-        self.broadcast_sse("scroll", &event_json, SseChannel::All);
+        self.relay(None, "scroll", Channel::All, event_json.as_bytes());
 
         let mut reply = JsonWriter::new();
         reply.object(|w| {
@@ -675,44 +772,24 @@ impl State {
         Ok(reply.into_string())
     }
 
+    #[inline(never)]
     fn handle_cursor_post(&self, body: &[u8]) -> Result<String, String> {
         let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
             .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
         let root = tape.root();
-        if !root.is_object() {
-            return Err("expected a JSON object".to_owned());
-        }
-        let line = parse_positive_line(root.lookup("line"))
-            .ok_or_else(|| "field 'line' must be a positive integer".to_owned())?;
-        let end_line = match root.lookup("endLine") {
-            Some(val) if !val.is_null() => {
-                let parsed = parse_positive_line(Some(val))
-                    .ok_or_else(|| "field 'endLine' must be a positive integer".to_owned())?;
-                if parsed < line {
-                    return Err("field 'endLine' must be >= 'line'".to_owned());
-                }
-                parsed
-            }
-            _ => line,
-        };
-        let source = match root.lookup("source") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| "field 'source' must be a string".to_owned())?
-                .to_owned(),
-            _ => "preview".to_owned(),
-        };
-        let file = match root.lookup("file") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| "field 'file' must be a string".to_owned())?
-                .to_owned(),
-            _ => lock(&self.page).source_name.clone(),
+        let (line, end_line) = Self::parse_line_range(root)?;
+        let source = Self::parse_opt_str(root, "source", cold!("field 'source' must be a string"))?
+            .unwrap_or("preview")
+            .to_owned();
+        let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
+        {
+            Some(val) => val.to_owned(),
+            None => lock(&self.page).source_name.clone(),
         };
         let jump = match root.lookup("jump") {
             Some(val) if !val.is_null() => val
                 .as_bool()
-                .ok_or_else(|| "field 'jump' must be a boolean".to_owned())?,
+                .ok_or_else(|| cold!("field 'jump' must be a boolean").to_owned())?,
             _ => false,
         };
 
@@ -738,8 +815,7 @@ impl State {
                 .field_u64("seq", seq);
         });
         let event_json = payload.into_string();
-        self.broadcast(None, event_json.as_bytes());
-        self.broadcast_sse("cursor", &event_json, SseChannel::CursorOnly);
+        self.relay(None, "cursor", Channel::CursorOnly, event_json.as_bytes());
 
         let mut reply = JsonWriter::new();
         reply.object(|w| {
@@ -774,67 +850,81 @@ fn json_error(message: &str) -> String {
 }
 
 fn error_page(message: &str) -> Page {
+    let html = weavon_ast::join_text!(
+        "<pre class=\"wv-error\">",
+        escape_html(message, Quotes::None),
+        "</pre>"
+    );
+    let found = page::Annotated::default();
     Page {
-        body: weavon_ast::join_text!(
-            "<pre class=\"wv-error\">",
-            escape_html(message, Quotes::None),
-            "</pre>"
-        ),
+        parts: vec![Part::whole(Rendered { html, found })],
         ..Page::default()
     }
 }
 
-/// Returns the page for a format: a subtle sync toolbar, a sandboxed frame for
-/// the document, and the client script for live reload and bidirectional scroll
-/// synchronization. The HTML frame uses `sandbox="allow-same-origin"` without
-/// scripts so the trusted shell can inspect `[data-source-line]` elements while
-/// the document itself can execute zero JavaScript; the slide frame permits
-/// scripts in an opaque origin only.
-fn shell(format: PreviewFormat) -> String {
-    let frame = match format {
-        PreviewFormat::Pdf => r#"<iframe id="preview-frame" src="/document.pdf"></iframe>"#,
-        PreviewFormat::Slides => {
-            r#"<iframe id="preview-frame" sandbox="allow-scripts" src="/content"></iframe>"#
-        }
-        PreviewFormat::Html => {
-            r#"<iframe id="preview-frame" sandbox="allow-same-origin" src="/content"></iframe>"#
-        }
-    };
-    let toolbar = if format == PreviewFormat::Html {
-        r#"<div id="wv-toolbar" role="toolbar" aria-label="Preview sync"><button id="wv-sync-toggle" type="button" aria-pressed="true">Sync: ON</button><span id="wv-line-status">Line 1</span></div>"#
-    } else {
-        ""
-    };
-    let frame_height = if format == PreviewFormat::Html {
-        "calc(100vh - 28px)"
-    } else {
-        "100vh"
-    };
-    crate::cold_text::get(crate::cold_text::PREVIEW_PAGE)
-        .replace("__HEIGHT__", frame_height)
-        .replace("__TOOLBAR__", toolbar)
-        .replace("__FRAME__", frame)
-        .replace("__FMT__", format.name())
-        .replace(
-            "__SCRIPT__",
-            crate::cold_text::get(crate::cold_text::PREVIEW_SCRIPT),
-        )
+fn context(host: Box<dyn Host>) -> Context {
+    let mut cx = Context::new(host);
+    cx.set_compat_mode(CompatMode::Native);
+    cx.set_track_source_spans(true);
+    cx.set_deadline(Instant::now().checked_add(Duration::from_secs(20)));
+    cx
+}
+
+fn convert(name: &str, bytes: &[u8], options: &PipelineOptions) -> weavon::Result<Conversion> {
+    let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled);
+    let (host, log) = RecordingHost::new(host);
+    let mut cx = context(Box::new(host));
+    let result = convert_bytes(bytes, Some(name), options, &mut cx)?;
+    let mut spans = cx.span_table().clone();
+    spans.retain_valid(&result.document.blocks);
+    Ok(Conversion {
+        converted: Converted {
+            html: match result.output {
+                Output::Text(text) => text.into_string(),
+                Output::Binary(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            },
+            document: result.document,
+            spans,
+        },
+        reads_only_text: log.paths().is_empty() && !log.untrackable(),
+        deps: result
+            .included_files
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+    })
+}
+
+fn source_text(text: &str) -> String {
+    normalize_line_endings(text.strip_prefix('\u{FEFF}').unwrap_or(text))
+}
+
+fn lossy_source_text(bytes: &[u8]) -> String {
+    source_text(&String::from_utf8_lossy(bytes))
 }
 
 #[cfg(test)]
 mod tests {
 
+    use super::connection::shell;
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::{BufRead as _, BufReader, Read, Write};
+    use std::net::TcpStream;
 
     #[test]
     fn annotates_headings_with_source_lines() {
-        let (html, entries) = annotate_headings_fallback(
-            "<h1 id=\"a\">A</h1>\n<p>x</p>\n<h2>B</h2><hr>",
-            "# A\n\nx\n\nB\n-\n",
-        );
+        let converted = Converted {
+            html: "<h1 id=\"a\">A</h1>\n<p>x</p>\n<h2>B</h2><hr>".to_owned(),
+            document: weavon::ast::Pandoc::default(),
+            spans: weavon::SpanTable::default(),
+        };
+        let page = Page {
+            parts: vec![Part::whole(converted.annotate("# A\n\nx\n\nB\n-\n"))],
+            ..Page::default()
+        };
+        let entries = page.source_map();
         assert_eq!(
-            html,
+            page.body(),
             "<h1 data-source-line=\"1\" data-source-line-end=\"1\" data-wv-line=\"1\" id=\"a\">A</h1>\n<p>x</p>\n<h2 data-source-line=\"5\" data-source-line-end=\"5\" data-wv-line=\"5\">B</h2><hr>"
         );
         assert_eq!(entries.len(), 2);
@@ -926,7 +1016,7 @@ mod tests {
             page.contains("altKey") && page.contains("metaKey"),
             "{page}"
         );
-        assert!(page.contains("EventSource('/events')"), "{page}");
+        assert!(page.contains("EventSource('/events?patch')"), "{page}");
 
         let content = request_raw(addr, "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert!(
@@ -936,18 +1026,19 @@ mod tests {
                 && content.contains("Hello"),
             "{content}"
         );
+        let doc_csp = document_csp();
         assert!(
-            content.contains(&format!("Content-Security-Policy: {DOCUMENT_CSP}\r\n")),
+            content.contains(&format!("Content-Security-Policy: {doc_csp}\r\n")),
             "{content}"
         );
         assert!(
-            DOCUMENT_CSP.starts_with("default-src 'none';")
-                && DOCUMENT_CSP.contains("script-src 'none'")
-                && DOCUMENT_CSP.contains("object-src 'none'")
-                && DOCUMENT_CSP.contains("base-uri 'none'")
-                && DOCUMENT_CSP.contains("sandbox allow-same-origin")
-                && !DOCUMENT_CSP.contains("allow-scripts"),
-            "{DOCUMENT_CSP}"
+            doc_csp.starts_with("default-src 'none';")
+                && doc_csp.contains("script-src 'none'")
+                && doc_csp.contains("object-src 'none'")
+                && doc_csp.contains("base-uri 'none'")
+                && doc_csp.contains("sandbox allow-same-origin")
+                && !doc_csp.contains("allow-scripts"),
+            "{doc_csp}"
         );
         assert!(
             request_raw(addr, "GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n")
@@ -1201,18 +1292,23 @@ mod tests {
             );
         }
 
+        let both_bad = post_json(addr, "/cursor", r#"{"file":1,"line":2,"source":1}"#);
+        assert!(
+            both_bad.starts_with("HTTP/1.1 400")
+                && both_bad.contains("field 'source' must be a string"),
+            "expected invalid source before invalid file, got: {both_bad}"
+        );
+
         handle.shutdown();
     }
 
     #[test]
     fn slides_run_only_in_an_opaque_origin() {
-        let page = shell(PreviewFormat::Slides);
+        let page = shell(PreviewFormat::Slides, 0);
         assert!(page.contains(r#"sandbox="allow-scripts""#));
         assert!(!page.contains("allow-same-origin"));
-        assert!(
-            SLIDES_CSP.contains("connect-src 'none'")
-                && SLIDES_CSP.ends_with("sandbox allow-scripts")
-        );
+        let s_csp = slides_csp();
+        assert!(s_csp.contains("connect-src 'none'") && s_csp.ends_with("sandbox allow-scripts"));
     }
 
     #[test]
@@ -1229,7 +1325,7 @@ mod tests {
             "{}",
             &pdf[..pdf.len().min(200)]
         );
-        handle.state.set_page(error_page("render <failed>"));
+        handle.state.show_error("render <failed>");
         let error = request_raw(
             addr,
             "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
@@ -1274,7 +1370,7 @@ mod tests {
         let mut sender = open();
         let mut receiver = open();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while lock(&handle.state.clients).len() < 2 && Instant::now() < deadline {
+        while handle.state.clients.len() < 2 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
         let mut frames = masked(ws::TEXT, false, br#"{"type":"scroll","#);
@@ -1507,7 +1603,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("doc.md");
         std::fs::write(&path, text).unwrap();
-        let handle = preview(PreviewFormat::Html);
+        let handle = preview_with_from(Some("markdown+x_include"), PreviewFormat::Html);
         let watch = Watch::start(&handle.state, path.clone());
         (path, handle, watch)
     }
@@ -1538,13 +1634,13 @@ mod tests {
             "Five is the longest",
             "Six",
         ];
-        for (stall, title) in (0..5).zip(titles) {
+        for (stall, title) in [0, 1, 2, 5, SETTLE_EMPTY_POLLS].into_iter().zip(titles) {
             let file = std::fs::File::create(&path).unwrap();
             let mut shown = reloads(&mut watch, &handle, stall);
             (&file)
                 .write_all(format!("# {title}\n").as_bytes())
                 .unwrap();
-            shown.extend(reloads(&mut watch, &handle, 10));
+            shown.extend(reloads(&mut watch, &handle, SETTLE_EMPTY_POLLS + 2));
             assert!(
                 matches!(shown.as_slice(), [page] if page.contains(title)),
                 "a writer that stalls for {stall} polls: {shown:?}"
@@ -1558,7 +1654,7 @@ mod tests {
     fn a_file_cleared_to_empty_reloads_as_an_empty_document() {
         let (path, handle, mut watch) = watched("clear", "# Start here\n");
         std::fs::write(&path, "").unwrap();
-        assert_eq!(reloads(&mut watch, &handle, 10), [""]);
+        assert_eq!(reloads(&mut watch, &handle, SETTLE_EMPTY_POLLS + 2), [""]);
         handle.shutdown();
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -1572,11 +1668,115 @@ mod tests {
         let modified = file.metadata().unwrap().modified().unwrap();
         (&file).write_all(b"# Bravo\n").unwrap();
         file.set_modified(modified).unwrap();
-        shown.extend(reloads(&mut watch, &handle, 10));
+        shown.extend(reloads(&mut watch, &handle, SETTLE_EMPTY_POLLS + 2));
         assert!(
             matches!(shown.as_slice(), [page] if page.contains("Bravo")),
             "{shown:?}"
         );
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_request_does_not_wait_for_the_render_of_an_edit() {
+        let handle = preview(PreviewFormat::Html);
+        handle.update("doc.md", "First text.\n\nLast text.\n");
+        let content = || {
+            let request = "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            response_body(&request_raw(handle.local_addr(), request)).to_owned()
+        };
+        let before = content();
+        let options = handle.state.options("doc.md");
+        let pages = std::cell::RefCell::new(Vec::new());
+        let mut order = lock(&handle.state.show_order);
+        let new = b"First new text.\n\nLast text.\n";
+        let is_edit = handle.state.edit(&mut order, "doc.md", new, |text| {
+            pages.borrow_mut().push(content());
+            let conversion = convert("doc.md", text.as_bytes(), &options).ok()?;
+            Some(conversion.converted)
+        });
+        assert!(is_edit);
+        assert_eq!(pages.into_inner(), [before.clone(), before]);
+        assert!(content().contains("First new text."));
+    }
+
+    #[test]
+    fn an_error_that_comes_during_a_render_stays() {
+        let (path, handle, mut watch) = watched("late-error", "# Start here\n");
+        let text = "# Title\n\nSome *text* of a long document.\n\n".repeat(20_000);
+        thread::scope(|scope| {
+            scope.spawn(|| handle.update("doc.md", &text));
+            while handle.state.show_order.try_lock().is_ok() {
+                thread::yield_now();
+            }
+            std::fs::remove_file(&path).unwrap();
+            watch.seen_contents = contents(&path);
+            watch.show(&handle.state);
+        });
+        let (page, version) = handle.state.shown();
+        assert!(page.body().contains("wv-error"), "{:.200}", page.body());
+        assert_eq!(version, 2);
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_events_of_texts_and_errors_that_race_are_in_the_order_of_their_versions() {
+        const TEXTS: usize = 2_000;
+        let (path, handle, mut watch) = watched("event-order", "# Start here\n");
+        let mut events = TcpStream::connect(handle.local_addr()).unwrap();
+        write!(events, "GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let mut events = BufReader::new(events).lines().map_while(Result::ok);
+        assert!(events.any(|line| line == "event: connected"));
+        watch.seen_contents = Err("The file is not there.".to_owned());
+        let reader = thread::spawn(move || -> Vec<u64> {
+            events
+                .filter_map(|line| line.strip_prefix("data: ").map(str::to_owned))
+                .filter_map(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
+                .filter_map(|message| message["version"].as_u64())
+                .collect()
+        });
+        thread::scope(|scope| {
+            let texts = scope.spawn(|| {
+                for text in 0..TEXTS {
+                    handle.update("doc.md", &format!("Text {text}.\n"));
+                }
+            });
+            while !texts.is_finished() {
+                watch.show(&handle.state);
+            }
+        });
+        let last = handle.version();
+        handle.shutdown();
+        let versions = reader.join().unwrap();
+        let first = versions[0];
+        assert!(versions.iter().copied().eq(first..=last), "{versions:?}");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_a_change_of_a_file_that_the_document_includes_reloads() {
+        let (path, handle, mut watch) = watched("include", "Text.\n\n!include part.md\n");
+        let part = path.with_file_name("part.md");
+        let mut write = |path: &Path, text: &str| {
+            std::fs::write(path, text).unwrap();
+            reloads(&mut watch, &handle, SETTLE_POLLS + 2)
+        };
+        let shows = |pages: Vec<String>, text: &str| {
+            assert!(
+                matches!(pages.as_slice(), [page] if page.contains(text)),
+                "{text}: {pages:?}"
+            );
+        };
+        write(&part, "The first part.\n");
+        shows(
+            write(&path, "New.\n\n!include part.md\n"),
+            "The first part.",
+        );
+        shows(write(&part, "!include part.md\n"), "wv-error");
+        shows(write(&part, "The second part.\n"), "The second part.");
+        shows(write(&path, "No part.\n"), "No part.");
+        assert_eq!(write(&part, "The third and last part.\n"), [""; 0]);
         handle.shutdown();
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

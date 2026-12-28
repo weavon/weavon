@@ -9,6 +9,7 @@ use crate::token::TokenType::{self, *};
 #[cold]
 pub(crate) fn syntax() -> Syntax {
     let lang = Lang::new(super::PYTHON)
+        .additional_delims("#")
         .list("builtins", BUILTINS)
         .list("control flow", CONTROL_FLOW)
         .list("exceptions", EXCEPTIONS)
@@ -40,12 +41,7 @@ pub(crate) fn syntax() -> Syntax {
         .context("Code", Normal, |c| {
             c.rule(M::Char('#'), Comment, Push("Comment"))
                 .rule(M::AnyOf("([{"), Normal, Push("Brackets"))
-                .rule(
-                    M::Re(RAW_F_TRIPLE),
-                    VerbatimString,
-                    Push("Raw F-String Triple"),
-                )
-                .rule(M::Re(RAW_F), VerbatimString, Push("Raw F-String"))
+                .include("Raw Openings")
                 .rule(
                     M::Re(UPPER_RAW_F_TRIPLE),
                     VerbatimString,
@@ -58,8 +54,6 @@ pub(crate) fn syntax() -> Syntax {
                 )
                 .rule(M::Re(F_TRIPLE), SpecialString, Push("F-String Triple"))
                 .rule(M::Re(F), SpecialString, Push("F-String"))
-                .rule(M::Re(RAW_TRIPLE), VerbatimString, Push("Raw String Triple"))
-                .rule(M::Re(RAW), VerbatimString, Push("Raw String"))
                 .rule(
                     M::Re(UPPER_RAW_TRIPLE),
                     VerbatimString,
@@ -76,13 +70,16 @@ pub(crate) fn syntax() -> Syntax {
                     Stay,
                     opts().first_non_space(),
                 )
-                .rule(M::Re(COMPLEX), Other, Stay)
-                .rule(M::Re("0[xX][0-9a-fA-F_]+"), BaseN, Stay)
-                .rule(M::Re("0[oO][0-7_]+"), BaseN, Stay)
-                .rule(M::Re("0[bB][01_]+"), BaseN, Stay)
-                .rule(M::Re(FLOAT), Float, Stay)
-                .rule(M::Re("[1-9][0-9_]*[lL]?"), DecVal, Stay)
-                .rule(M::Re("0[lL]?"), DecVal, Push("Zero"))
+                .rule(M::Re(COMPLEX), Other, Push("Number End"))
+                .rule(M::Re("0[xX](?:_?[0-9a-fA-F])+"), BaseN, Push("Number End"))
+                .rule(M::Re("0[oO](?:_?[0-7])+"), BaseN, Push("Number End"))
+                .rule(M::Re("0[bB](?:_?[01])+"), BaseN, Push("Number End"))
+                .rule(M::Re(FLOAT), Float, Push("Number End"))
+                .rule(
+                    M::Re("(?:[1-9](?:_?[0-9])*|0(?:_?0)*)[lL]?"),
+                    DecVal,
+                    Push("Number End"),
+                )
                 .rule_with(
                     M::Re(SOFT_KEYWORD),
                     ControlFlow,
@@ -101,10 +98,12 @@ pub(crate) fn syntax() -> Syntax {
                 .rule(M::Str(":="), Operator, Stay)
                 .rule(M::Str("->"), Operator, Stay)
                 .rule(M::AnyOf("!%&*+-/;<=>@^|~"), Operator, Stay)
+                .rule(M::LineContinue('\\'), Operator, Stay)
         })
-        // A digit after a leading zero is an error.
-        .context("Zero", Normal, |c| {
-            c.rule(M::Re("[0-9]+"), Error, Pop(1)).fallthrough(Pop(1))
+        .context("Number End", Normal, |c| {
+            c.rule(M::Re(r"\w+"), Error, Pop(1))
+                .fallthrough(Pop(1))
+                .line_end(Pop(1))
         })
         .context("Comment", Comment, |c| {
             c.rule(M::Spaces, Comment, Stay)
@@ -115,22 +114,16 @@ pub(crate) fn syntax() -> Syntax {
         // A docstring processes escapes as a string does, also with the
         // prefix `r`.
         .context("Docstring", Comment, |c| {
-            close(c.dynamic().include("Escape"), Comment)
+            close(c.dynamic().include("Escape"), Comment).include("##Comments")
         })
         .context("Docstring Line", Comment, |c| {
-            single(close(c.dynamic().include("Escape"), Comment))
+            single(close(c.dynamic().include("Escape"), Comment).include("##Comments"))
         })
         .context("String", String, |c| {
             single(close(c.dynamic(), String).include("String Body"))
         })
         .context("String Triple", String, |c| {
             close(c.dynamic(), String).include("String Body")
-        })
-        .context("Raw String", VerbatimString, |c| {
-            single(close(c.dynamic(), VerbatimString).include("Raw Body"))
-        })
-        .context("Raw String Triple", VerbatimString, |c| {
-            close(c.dynamic(), VerbatimString).include("Raw Body")
         })
         .context("Upper Raw String", VerbatimString, |c| {
             single(close(c.dynamic(), VerbatimString).include("Upper Raw Body"))
@@ -150,23 +143,23 @@ pub(crate) fn syntax() -> Syntax {
         .context("F-String Triple", SpecialString, |c| {
             close(c.dynamic(), SpecialString).include("F Body")
         })
-        .context("Raw F-String", VerbatimString, |c| {
-            single(close(c.dynamic(), VerbatimString).include("Raw F Body"))
-        })
-        .context("Raw F-String Triple", VerbatimString, |c| {
-            close(c.dynamic(), VerbatimString).include("Raw F Body")
-        })
         .context("Upper Raw F-String", VerbatimString, |c| {
             single(close(c.dynamic(), VerbatimString).include("Upper Raw F Body"))
         })
         .context("Upper Raw F-String Triple", VerbatimString, |c| {
             close(c.dynamic(), VerbatimString).include("Upper Raw F Body")
         })
-        // The line after a string without its closing quote is an error.
+        // The next line of at least four characters after a string without
+        // its closing quote starts with an error, which ends at a bracket
+        // or after the indentation.
         .context("Unfinished String", Error, |c| {
-            c.rule(M::Re(".+"), Error, Pop(1))
+            c.rule(M::Re(r"^\s{4,}"), Error, Pop(1)).rule(
+                M::Re(r#"^[^()\[\]"']{4}[^()\[\]"']*(?:["'].*)?"#),
+                Error,
+                Pop(1),
+            )
         });
-    string_body_contexts(lang).build()
+    raw_strings(string_body_contexts(lang)).build()
 }
 
 fn string_body_contexts(lang: Lang) -> Lang {
@@ -193,28 +186,6 @@ fn string_body_contexts(lang: Lang) -> Lang {
                 .rule(M::Str("}}"), SpecialChar, Stay)
                 .rule(M::Re(FIELD), SpecialChar, Stay)
         })
-        // Raw strings show the syntax of a regular expression.
-        .context("Raw Body", Normal, |c| {
-            c.rule(M::Re(r"\\[ABDGKMSWXZbdmswz]"), DecVal, Stay)
-                .rule(M::Re(r"\\N\{[^}]*\}"), Char, Stay)
-                .rule(M::Re(r"\\x[0-9a-fA-F]{2}"), Char, Stay)
-                .rule(M::Re(r"\\u[0-9a-fA-F]{4}"), Char, Stay)
-                .rule(M::Re(r"\\U[0-9a-fA-F]{8}"), Char, Stay)
-                .rule(M::Re(r"\\[0-7]{1,3}"), Char, Stay)
-                .rule(M::Re(r"\\[0-9]{1,2}"), Variable, Stay)
-                .rule(M::LineContinue('\\'), Char, Stay)
-                .rule(M::Re(r"\\[afnrtv]"), Char, Stay)
-                .rule(M::Re(r"\\(?=[A-Za-z])"), Error, Stay)
-                .rule(M::Re(r"\\."), Char, Stay)
-                .rule(M::Char('.'), DecVal, Stay)
-                .rule(M::Re(r"\[\^?\]?(?:\\.|[^\]\\])*\]"), Preprocessor, Stay)
-                .rule(M::Str("(?:"), Normal, Stay)
-                .rule(M::Re(r"\?P<\w*>"), Function, Stay)
-                .rule(M::AnyOf("()"), Keyword, Stay)
-                .rule(M::Char('|'), ControlFlow, Stay)
-                .rule(M::Re(r"[*+?]|\{[0-9]*(?:,[0-9]*)?\}"), Operator, Stay)
-                .rule(M::AnyOf("^$"), DecVal, Stay)
-        })
         // A raw string with an upper-case `R` shows no regular expression.
         .context("Upper Raw Body", Normal, |c| {
             c.rule(M::LineContinue('\\'), VerbatimString, Stay).rule(
@@ -227,6 +198,7 @@ fn string_body_contexts(lang: Lang) -> Lang {
             c.rule(M::Str("{{"), Char, Stay)
                 .rule(M::Str("}}"), Char, Stay)
                 .rule(M::Char('{'), SpecialChar, Push("F Field"))
+                .rule(M::Char('}'), Error, Stay)
                 .include("Upper Raw Body")
         })
         .context("F Body", Normal, |c| {
@@ -234,23 +206,159 @@ fn string_body_contexts(lang: Lang) -> Lang {
                 .rule(M::Str("{{"), Char, Stay)
                 .rule(M::Str("}}"), Char, Stay)
                 .rule(M::Char('{'), SpecialChar, Push("F Field"))
+                .rule(M::Char('}'), Error, Stay)
         })
-        .context("Raw F Body", Normal, |c| {
+        .context("Raw F Fields", Normal, |c| {
             c.rule(M::Str("{{"), Char, Stay)
                 .rule(M::Str("}}"), Char, Stay)
                 .rule(M::Char('{'), SpecialChar, Push("F Field"))
-                .include("Raw Body")
+                .rule(M::Char('}'), Error, Stay)
         })
         .context("F Field", Normal, |c| {
-            c.rule(M::Char('}'), SpecialChar, Pop(1))
-                .rule(M::Re("![rsa]"), SpecialChar, Stay)
-                .rule(M::Char(':'), SpecialChar, Push("F Spec"))
+            c.rule(M::Re(FIELD_END), SpecialChar, Pop(1))
+                .rule(M::Re(r"[,:]|\.(?![0-9])"), SpecialChar, Stay)
                 .include("Code")
         })
-        .context("F Spec", SpecialChar, |c| {
-            c.rule(M::Re(r"\{[^{}]*\}"), Normal, Stay)
-                .rule(M::Char('}'), SpecialChar, Pop(2))
+}
+
+/// The text is a regular expression, and its groups and bracket expressions
+/// end at the closing quote.
+struct Raw {
+    open: &'static str,
+    quote: &'static str,
+    one_line: bool,
+    fields: bool,
+    text: &'static str,
+    body: &'static str,
+    group: &'static str,
+    extended: &'static str,
+    plain: &'static str,
+    class: &'static str,
+}
+
+macro_rules! raw {
+    ($prefix:literal, $quote:literal, $one_line:literal, $fields:literal) => {
+        Raw {
+            open: concat!("(?:", $prefix, ")", $quote),
+            quote: $quote,
+            one_line: $one_line,
+            fields: $fields,
+            text: concat!($prefix, $quote),
+            body: concat!($prefix, $quote, " Body"),
+            group: concat!($prefix, $quote, " Group"),
+            extended: concat!($prefix, $quote, " Extended Group"),
+            plain: concat!($prefix, $quote, " Plain Group"),
+            class: concat!($prefix, $quote, " Class"),
+        }
+    };
+}
+
+const RAW: [Raw; 8] = [
+    raw!("fr|rf", "\"\"\"", false, true),
+    raw!("fr|rf", "'''", false, true),
+    raw!("fr|rf", "\"", true, true),
+    raw!("fr|rf", "'", true, true),
+    raw!("rb?|br", "\"\"\"", false, false),
+    raw!("rb?|br", "'''", false, false),
+    raw!("rb?|br", "\"", true, false),
+    raw!("rb?|br", "'", true, false),
+];
+
+#[cold]
+fn raw_strings(lang: Lang) -> Lang {
+    let lang = lang.context("Raw Openings", Normal, |c| {
+        RAW.iter().fold(c, |c, raw| {
+            c.rule(M::Re(raw.open), VerbatimString, Push(raw.text))
         })
+    });
+    let lang = RAW.iter().fold(lang, raw_contexts);
+    lang.context("Raw Escape", Normal, |c| {
+        c.rule(M::Re(r"\\[ABDGKMSWXZbdmswz]"), DecVal, Stay)
+            .include("Raw Character")
+            .rule(M::Re(r"\\[0-9]{1,2}|\\g<\w*>"), Variable, Stay)
+            .rule(M::Re(r"\\(?=[A-Za-z])"), Error, Stay)
+            .rule(M::Re(r"\\."), Char, Stay)
+    })
+    .context("Raw Character", Normal, |c| {
+        c.rule(M::Re(r"\\N\{[^}]*\}"), Char, Stay)
+            .rule(M::Re(r"\\x[0-9a-fA-F]{2}"), Char, Stay)
+            .rule(M::Re(r"\\u[0-9a-fA-F]{4}"), Char, Stay)
+            .rule(M::Re(r"\\U[0-9a-fA-F]{8}"), Char, Stay)
+            .rule(M::Re(r"\\[0-7]{1,3}"), Char, Stay)
+            .rule(M::LineContinue('\\'), Char, Stay)
+            .rule(M::Re(r"\\[afnrtv]"), Char, Stay)
+    })
+}
+
+#[cold]
+fn raw_contexts(lang: Lang, raw: &Raw) -> Lang {
+    let fields = |c: Ctx| {
+        if raw.fields {
+            c.include("Raw F Fields")
+        } else {
+            c
+        }
+    };
+    let nested = |c: Ctx| {
+        let c = c.rule_with(
+            M::Str(raw.quote),
+            VerbatimString,
+            Pop(1),
+            opts().lookahead(),
+        );
+        if raw.one_line { c.line_end(Pop(1)) } else { c }
+    };
+    lang.context(raw.text, VerbatimString, |c| {
+        let c = c.rule(M::Str(raw.quote), VerbatimString, Pop(1));
+        let c = if raw.one_line { single(c) } else { c };
+        c.include(raw.body)
+    })
+    .context(raw.body, VerbatimString, |c| {
+        fields(c)
+            .include("Raw Escape")
+            .rule(M::Char('.'), DecVal, Stay)
+            .rule(M::Re(r"\[\^?\]?"), Preprocessor, Push(raw.class))
+            .rule(M::Str("(?:"), Normal, Push(raw.plain))
+            .rule(M::Re(r"\(\?#[^)]*\)"), Comment, Stay)
+            .rule(M::Re(r"\(\?P=\w*\)"), Variable, Stay)
+            .rule(M::Re(r"\(\?[aiLmsux]+\)"), Function, Stay)
+            .rule(
+                M::Re(r"\((?=\?(?:[=!>]|[-aiLmsux]+:))"),
+                Extension,
+                Push(raw.extended),
+            )
+            .rule(M::Char('('), Keyword, Push(raw.group))
+            .rule(M::Char(')'), Error, Stay)
+            .rule(M::Char('|'), ControlFlow, Stay)
+            .rule(
+                M::Re(r"[*+?]|\{(?:[0-9]+(?:,[0-9]*)?|,[0-9]+)\}"),
+                Operator,
+                Stay,
+            )
+            .rule(M::AnyOf("^$"), DecVal, Stay)
+    })
+    .context(raw.group, VerbatimString, |c| {
+        nested(c.rule(M::Char(')'), Keyword, Pop(1)))
+            .rule(M::Re(r"\?P<\w*>|\?<"), Function, Stay)
+            .include(raw.body)
+    })
+    .context(raw.extended, VerbatimString, |c| {
+        nested(c.rule(M::Char(')'), Extension, Pop(1)))
+            .rule(M::Re(r"\?(?:[=!>]|[-aiLmsux]+:)"), Function, Stay)
+            .include(raw.body)
+    })
+    .context(raw.plain, VerbatimString, |c| {
+        nested(c.rule(M::Char(')'), Normal, Pop(1))).include(raw.body)
+    })
+    .context(raw.class, Preprocessor, |c| {
+        fields(nested(c.rule(M::Char(']'), Preprocessor, Pop(1))))
+            .rule(M::Re(r"\[:\w+:\]"), Extension, Stay)
+            .rule(M::Re(r"\\[BDSWdsw]"), DecVal, Stay)
+            .rule(M::Re(r"\\b"), Char, Stay)
+            .include("Raw Character")
+            .rule(M::Re(r"\\(?=[A-Za-z])"), Error, Stay)
+            .rule(M::Re(r"\\."), Char, Stay)
+    })
 }
 
 /// The closing quote of a string context: the capture of the rule that
@@ -268,17 +376,12 @@ fn single(c: Ctx) -> Ctx {
 
 const TRIPLE: &str = r#"[uUrR]?("""|''')"#;
 const SINGLE: &str = r#"[uUrR]?("|')"#;
-// A raw prefix in lower case shows the syntax of a regular expression.
-const RAW_F_TRIPLE: &str = r#"(?:fr|rf)("""|''')"#;
-const RAW_F: &str = r#"(?:fr|rf)("|')"#;
-const UPPER_RAW_F_TRIPLE: &str = r#"(?:[fF][rR]|[rR][fF])("""|''')"#;
-const UPPER_RAW_F: &str = r#"(?:[fF][rR]|[rR][fF])("|')"#;
-const F_TRIPLE: &str = r#"[fF]("""|''')"#;
-const F: &str = r#"[fF]("|')"#;
-const RAW_TRIPLE: &str = r#"(?:rb?|br)("""|''')"#;
-const RAW: &str = r#"(?:rb?|br)("|')"#;
-const UPPER_RAW_TRIPLE: &str = r#"(?:[rR][bB]?|[bB][rR])("""|''')"#;
-const UPPER_RAW: &str = r#"(?:[rR][bB]?|[bB][rR])("|')"#;
+const UPPER_RAW_F_TRIPLE: &str = r#"(?:[fFtT][rR]|[rR][fFtT])("""|''')"#;
+const UPPER_RAW_F: &str = r#"(?:[fFtT][rR]|[rR][fFtT])("|')"#;
+const F_TRIPLE: &str = r#"[fFtT]("""|''')"#;
+const F: &str = r#"[fFtT]("|')"#;
+const UPPER_RAW_TRIPLE: &str = r#"(?:[uU]?[rR][bB]?|[bB][rR])("""|''')"#;
+const UPPER_RAW: &str = r#"(?:[uU]?[rR][bB]?|[bB][rR])("|')"#;
 const BYTES_TRIPLE: &str = r#"[bB]("""|''')"#;
 const BYTES: &str = r#"[bB]("|')"#;
 const PLAIN_TRIPLE: &str = r#"[uU]?("""|''')"#;
@@ -287,20 +390,62 @@ const PLAIN: &str = r#"[uU]?("|')"#;
 /// `match` and `case` start a statement only before a subject.
 const SOFT_KEYWORD: &str = r"(?:match|case)(?=\s+[^\s=])";
 
-const COMPLEX: &str = r"(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9]+)?[jJ]";
+macro_rules! digits {
+    () => {
+        "[0-9](?:_?[0-9])*"
+    };
+}
+
+const COMPLEX: &str = concat!(
+    "(?:",
+    digits!(),
+    r"(?:\.(?:",
+    digits!(),
+    r")?)?|\.",
+    digits!(),
+    ")",
+    "(?:[eE][+-]?",
+    digits!(),
+    ")?[jJ]"
+);
 
 const FLOAT: &str = concat!(
-    r"[0-9][0-9_]*\.[0-9_]*(?:[eE][+-]?[0-9]+)?",
-    r"|\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?",
-    r"|[0-9][0-9_]*[eE][+-]?[0-9]+"
+    digits!(),
+    r"\.(?:",
+    digits!(),
+    ")?(?:[eE][+-]?",
+    digits!(),
+    ")?",
+    r"|\.",
+    digits!(),
+    "(?:[eE][+-]?",
+    digits!(),
+    ")?",
+    "|",
+    digits!(),
+    "[eE][+-]?",
+    digits!()
 );
 
 /// A `%` conversion of `printf`-style formatting.
-const FORMAT: &str =
-    r"%(?:\([^)\n]*\))?[-#0 +]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[diouxXeEfFgGcrsab]";
+const FORMAT: &str = concat!(
+    r"%(?:\([^)\n]*\))?[-#0 +]*(?:\*|[0-9]+)?(?:\.(?:\*|[1-9][0-9]*))?",
+    "[hlL]?[diouxXeEfFgGcrs%]"
+);
+
+macro_rules! field_end {
+    () => {
+        concat!(
+            r"(?:![rsa])?(?::(?:[^{}]?[<>=^])?[-+ ]?#?0?[0-9]*[,_]?(?:\.[0-9]+)?",
+            r"[bcdeEfFgGnosxX%]?)?\}"
+        )
+    };
+}
+
+const FIELD_END: &str = field_end!();
 
 /// A replacement field of `str.format`.
-const FIELD: &str = r#"\{[^{}\s"']*\}"#;
+const FIELD: &str = concat!(r"\{(?:\w[\w.\[\]]*)?", field_end!());
 
 const BUILTINS: &[&str] = &[
     "__import__",

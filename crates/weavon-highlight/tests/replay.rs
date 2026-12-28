@@ -320,7 +320,7 @@ fn replay_samples_and_some_mutations() {
 /// `cargo test -p weavon-highlight --test replay -- --ignored --nocapture`.
 /// Add `WEAVON_REPLAY_DIFFS=all` to print each difference with its input.
 #[test]
-#[ignore = "fails, 7 CSV inputs give tokens that differ from the oracle"]
+#[ignore = "slow in a debug build, replays each mutation"]
 fn replay_everything() {
     assert_eq!(replay(1), KNOWN_DIFFERENCES);
 }
@@ -345,7 +345,7 @@ fn streaming_lines(
 
 /// Runs the full oracle replay with the streaming tokenizer.
 #[test]
-#[ignore = "fails, 7 CSV inputs give tokens that differ from the oracle"]
+#[ignore = "slow in a debug build, replays each mutation"]
 fn replay_everything_streaming() {
     assert_eq!(
         replay_with(Registry::embedded(), 1, streaming_lines),

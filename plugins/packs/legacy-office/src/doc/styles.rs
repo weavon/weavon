@@ -1,3 +1,6 @@
+use weavon_plugin_kit::work::push;
+use weavon_plugin_sdk::{has_room, proceed};
+
 use crate::bytes::{Cursor, u16_at};
 use crate::inline::{Script, Style};
 
@@ -150,15 +153,16 @@ impl<'a> Styles<'a> {
     pub(super) fn read(sheet: &'a [u8]) -> Self {
         let mut raw = Vec::new();
         let _: Option<()> = read_styles(sheet, &mut raw);
-        Styles {
-            resolved: vec![None; raw.len()],
-            raw,
+        let mut resolved = Vec::new();
+        if has_room(resolved.try_reserve_exact(raw.len())) {
+            resolved.resize(raw.len(), None);
         }
+        Styles { raw, resolved }
     }
 
     fn chain(&self, number: u16) -> impl Iterator<Item = RawStyle<'a>> + use<'a> {
         let mut chain = Vec::new();
-        let mut next = self.raw.get(usize::from(number));
+        let mut next = self.raw.get(usize::from(number)).filter(|_| proceed(0));
         while let Some(style) = next
             && chain.len() < MAX_CHAIN
         {
@@ -227,10 +231,11 @@ fn read_styles<'a>(sheet: &'a [u8], styles: &mut Vec<RawStyle<'a>>) -> Option<()
     let count = u16_at(info, 0)?;
     let base_size = usize::from(u16_at(info, 2)?);
     for _ in 0..count {
+        proceed(0).then_some(())?;
         let len = usize::from(cursor.u16()?);
         let style = cursor.take(len)?;
         cursor.take(len % 2)?;
-        styles.push(read_style(style, base_size).unwrap_or_default());
+        push(styles, read_style(style, base_size).unwrap_or_default()).ok()?;
     }
     Some(())
 }

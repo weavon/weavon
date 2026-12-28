@@ -20,9 +20,12 @@
 //! bytes, and a little-endian `u32` of flags. The values that the flags
 //! name follow in the order of their bits.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use weavon_ast::{Block, Caption, Cell, ColSpec, Row, Table, TableBody};
+use weavon_plugin_kit::text::trim;
+use weavon_plugin_kit::work::{Kept, check_fuel, collect, release};
 use weavon_plugin_sdk::Failure;
 
 use crate::MAX_TABLE_CELLS;
@@ -127,22 +130,27 @@ fn u32_le(bytes: &[u8]) -> Result<u64, Failure> {
     array(bytes).map(|bytes| u64::from(u32::from_le_bytes(bytes)))
 }
 
+/// The measured fuel to release the memory of one entry of a map with no text of its own.
+const UNITS_PER_ENTRY: usize = 80;
+/// The measured fuel to release the memory of one cell with its text.
+const UNITS_PER_CELL: usize = 180;
+
 struct Lists<'s> {
     store: &'s Store,
-    strings: BTreeMap<u64, &'s str>,
-    rich_text: BTreeMap<u64, ObjectId>,
+    strings: Kept<BTreeMap<u64, &'s str>>,
+    rich_text: Kept<BTreeMap<u64, ObjectId>>,
 }
 
 impl<'s> Lists<'s> {
     fn read(store: &'s Store, data_store: &Message<'s>) -> Result<Self, Failure> {
-        let mut strings = BTreeMap::new();
+        let mut strings = Kept::new(BTreeMap::new());
         for entry in entries(store, data_store.reference(4)?) {
             let entry = entry?;
             if let (Some(key), Some(text)) = (entry.uint(1)?, entry.string(3)?) {
                 strings.insert(key, text);
             }
         }
-        let mut rich_text = BTreeMap::new();
+        let mut rich_text = Kept::new(BTreeMap::new());
         for entry in entries(store, data_store.reference(17)?) {
             let entry = entry?;
             if let (Some(key), Some(payload)) = (entry.uint(1)?, entry.reference(9)?) {
@@ -169,10 +177,12 @@ impl<'s> Lists<'s> {
         else {
             return Ok(None);
         };
-        Ok(Some(Storage::read(message)?.plain()))
+        let mut text = String::new();
+        Storage::read(message)?.push_plain(&mut text);
+        Ok(Some(text))
     }
 
-    fn text(&self, kind: CellType, record: &Record) -> Result<Option<String>, Failure> {
+    fn text(&self, kind: CellType, record: &Record) -> Result<Option<Cow<'s, str>>, Failure> {
         let number = || {
             record
                 .decimal
@@ -181,18 +191,18 @@ impl<'s> Lists<'s> {
                 .or_else(|| record.double.map(|value| value.to_string()))
         };
         Ok(match kind {
-            CellType::Number | CellType::Duration | CellType::Currency => number(),
+            CellType::Number | CellType::Duration | CellType::Currency => number().map(Cow::from),
             CellType::Text => record
                 .string
                 .and_then(|key| self.strings.get(&key))
-                .map(|text| (*text).to_owned()),
-            CellType::Date => record.seconds.and_then(date_text),
+                .map(|text| Cow::from(*text)),
+            CellType::Date => record.seconds.and_then(date_text).map(Cow::from),
             CellType::Bool => record
                 .double
-                .map(|value| if value == 0.0 { "FALSE" } else { "TRUE" }.to_owned()),
-            CellType::Error => Some("#ERROR".to_owned()),
+                .map(|value| if value == 0.0 { "FALSE" } else { "TRUE" }.into()),
+            CellType::Error => Some("#ERROR".into()),
             CellType::RichText => match record.rich_text {
-                Some(key) => self.rich_text(key)?,
+                Some(key) => self.rich_text(key)?.map(Cow::from),
                 None => None,
             },
         })
@@ -326,15 +336,22 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-type Grid = BTreeMap<(u64, u64), String>;
+/// The cells that have text, by row and column.
+#[derive(Default)]
+struct Grid<'s> {
+    cells: Kept<BTreeMap<(u64, u64), Cow<'s, str>>>,
+    /// The number of rows and of columns to the last cell.
+    size: (u64, u64),
+}
 
-fn read_row(
+fn read_row<'s>(
     row: Message<'_>,
     first_row: u64,
     size: (u64, u64),
-    lists: &Lists<'_>,
-    grid: &mut Grid,
+    lists: &Lists<'s>,
+    grid: &mut Grid<'s>,
 ) -> Result<(), Failure> {
+    const COLUMNS_PER_QUESTION: usize = 256;
     let Some(index) = row.uint(1)? else {
         return Ok(());
     };
@@ -351,6 +368,9 @@ fn read_row(
     };
     let unit = if row.uint(8)?.unwrap_or(0) != 0 { 4 } else { 1 };
     for (column, offset) in offsets.as_chunks::<2>().0.iter().enumerate() {
+        if column.is_multiple_of(COLUMNS_PER_QUESTION) {
+            check_fuel(0)?;
+        }
         let column = column as u64;
         let offset = u16::from_le_bytes(*offset);
         if offset == NO_CELL || column >= size.1 {
@@ -362,20 +382,24 @@ fn read_row(
         let Some((kind, record)) = Record::read(record)? else {
             continue;
         };
-        if let Some(text) = lists
-            .text(kind, &record)?
-            .filter(|text| !text.trim().is_empty())
-        {
-            if grid.len() == MAX_TABLE_CELLS {
-                return Err(Failure::Limit);
-            }
-            grid.insert((row_number, column), text);
+        let Some(text) = lists.text(kind, &record)? else {
+            continue;
+        };
+        check_fuel(0)?;
+        if trim(&text).is_empty() {
+            continue;
         }
+        if grid.cells.len() == MAX_TABLE_CELLS {
+            return Err(Failure::Limit);
+        }
+        grid.cells.insert((row_number, column), text);
+        let (rows, columns) = grid.size;
+        grid.size = (rows.max(row_number + 1), columns.max(column + 1));
     }
     Ok(())
 }
 
-fn cell(text: Option<&String>) -> Result<Cell, Failure> {
+fn cell(text: Option<&Cow<'_, str>>) -> Result<Cell, Failure> {
     let inlines = match text {
         Some(text) => inlines(text)?,
         None => Vec::new(),
@@ -401,6 +425,7 @@ pub(crate) fn table(
     id: ObjectId,
     name: TableName,
 ) -> Result<Option<Block>, Failure> {
+    const UNITS_PER_COLUMN: u64 = 30;
     let Some(model) = store.message(id, types::TST_TABLE_MODEL) else {
         return Ok(None);
     };
@@ -412,7 +437,7 @@ pub(crate) fn table(
         model.uint(7)?.unwrap_or(u64::MAX),
     );
     let lists = Lists::read(store, &data_store)?;
-    let mut grid = Grid::new();
+    let mut grid = Grid::default();
     if let Some(tiles) = data_store.message(3)? {
         for tile in tiles.messages(1) {
             let tile = tile?;
@@ -428,24 +453,19 @@ pub(crate) fn table(
             }
         }
     }
-    let rows = grid.keys().map(|(row, _)| row + 1).max().unwrap_or(0);
-    let columns = grid.keys().map(|(_, column)| column + 1).max().unwrap_or(0);
+    let entries = lists.strings.len() + lists.rich_text.len();
+    let maps = Kept::new((
+        Kept::into_inner(lists.strings),
+        Kept::into_inner(lists.rich_text),
+    ));
+    release(maps, (entries * UNITS_PER_ENTRY) as u64);
+    let (rows, columns) = grid.size;
     if rows == 0 {
         return Ok(None);
     }
     if rows.saturating_mul(columns) > MAX_TABLE_CELLS as u64 {
         return Err(Failure::Limit);
     }
-    let body = (0..rows)
-        .map(|row| {
-            Ok(Row {
-                cells: (0..columns)
-                    .map(|column| cell(grid.get(&(row, column))))
-                    .collect::<Result<_, _>>()?,
-                ..Row::default()
-            })
-        })
-        .collect::<Result<_, Failure>>()?;
     let caption = match model.string(8)?.filter(|_| name == TableName::Caption) {
         Some(name) => Caption {
             short: None,
@@ -453,9 +473,20 @@ pub(crate) fn table(
         },
         None => Caption::default(),
     };
+    check_fuel(columns * UNITS_PER_COLUMN)?;
+    let col_specs = vec![ColSpec::default(); columns as usize];
+    let body = collect((0..rows).map(|row| {
+        let cells = (0..columns).map(|column| cell(grid.cells.get(&(row, column))));
+        Ok(Row {
+            cells: collect(cells)?,
+            ..Row::default()
+        })
+    }))?;
+    let units = (grid.cells.len() * UNITS_PER_CELL) as u64;
+    release(grid.cells, units);
     Ok(Some(Block::Table(Box::new(Table {
         caption,
-        col_specs: vec![ColSpec::default(); columns as usize],
+        col_specs,
         bodies: vec![TableBody {
             body,
             ..TableBody::default()

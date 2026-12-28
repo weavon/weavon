@@ -18,7 +18,27 @@ fn cancellation_interrupts_an_active_html_writer() {
     writer.inlines(&[Inline::Str("first".into())], 0).unwrap();
     token.cancel();
     let inlines = vec![Inline::Space; 4096];
-    assert!(matches!(writer.inlines(&inlines, 0), Err(Error::Cancelled)));
+    assert_eq!(
+        writer.inlines(&inlines, 0).err().as_deref(),
+        Some(&Error::Cancelled)
+    );
+}
+
+#[test]
+fn a_cancel_stops_a_list_of_simple_items() {
+    let mut context = Context::pure();
+    let token = weavon_core::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let options = WriterOptions::default();
+    let mut writer = Html::new(&options, Version::Html5, &context, 1);
+    let item = vec![Block::Plain(vec![Inline::Str("a".into())])];
+    let list = Block::BulletList(vec![item; 3]);
+    writer.block(&list, 0).unwrap();
+    token.cancel();
+    assert_eq!(
+        writer.block(&list, 0).err().as_deref(),
+        Some(&Error::Cancelled)
+    );
 }
 
 #[test]
@@ -172,7 +192,7 @@ fn media_links_use_plain_labels_and_keep_size_attributes() {
 
 /// Replays the oracle matrices of `tools/sections.py`, `tools/classes.py`,
 /// `tools/notes.py` and `tools/joint.py`: each case with the oracle
-/// output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 /// The data files are not part of the package (`exclude` in `Cargo.toml`),
 /// so the test reads them at run time.
 #[test]
@@ -280,7 +300,7 @@ fn replay(data: &str, quiet: bool) -> Vec<String> {
     failures
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> joins the blocks of a caption with no separator before it
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> joins the blocks of a caption with no separator before it
 /// compares them with the image description.
 #[test]
 fn a_caption_of_two_blocks_repeats_the_joined_alt_text() {
@@ -311,7 +331,7 @@ fn a_caption_of_two_blocks_repeats_the_joined_alt_text() {
     );
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `--citeproc -M link-citations=true`: `-t html` gives
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `--citeproc -M link-citations=true`: `-t html` gives
 // `<a href="#ref-z" role="doc-biblioref">`, `-t html4` gives no role,
 // and a link to another target in a citation gets no role.
 #[test]
@@ -849,7 +869,7 @@ fn native_html_keeps_explicit_scope_on_table_headers() {
         "{native}"
     );
     assert!(native.contains("<td>Berlin</td>"), "{native}");
-    let compat = render_mode(vec![table], weavon_core::CompatMode::Pandoc3_14);
+    let compat = render_mode(vec![table], weavon_core::CompatMode::Pandoc);
     assert!(
         compat.contains(r#"<td scope="ROW">Germany</td>"#),
         "{compat}"
@@ -953,7 +973,7 @@ fn native_tracked_changes_are_ins_and_del_elements() {
          <del class=\"deletion\" data-author=\"Bo\">w</del><mark>w</mark></p>"
     );
     assert_eq!(
-        render_mode(blocks(), weavon_core::CompatMode::Pandoc3_14),
+        render_mode(blocks(), weavon_core::CompatMode::Pandoc),
         "<p><span class=\"insertion\" data-author=\"Ann\" data-date=\"2026-01-02\">w</span>\
          <span class=\"deletion\" data-author=\"Bo\">w</span><mark>w</mark></p>"
     );
@@ -967,7 +987,7 @@ fn compat_mode_keeps_the_pandoc_output_of_callouts() {
             vec![text_para("Body")],
         )
     };
-    let compat = render_mode(vec![block()], weavon_core::CompatMode::Pandoc3_14);
+    let compat = render_mode(vec![block()], weavon_core::CompatMode::Pandoc);
     assert_eq!(compat, render(vec![block()], &unwrapped()).unwrap());
     assert_eq!(
         compat,

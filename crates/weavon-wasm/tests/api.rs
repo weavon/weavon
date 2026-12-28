@@ -66,7 +66,7 @@ fn version_lists_the_versions_and_features() {
     assert!(output.is_ok());
     let value: Value = serde_json::from_slice(&output.data).unwrap();
     assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(value["pandoc_version"], "3.14");
+    assert_eq!(value["pandoc_version"], "3.15");
     let features: Vec<&str> = value["features"]
         .as_array()
         .unwrap()
@@ -784,6 +784,20 @@ fn media_paths_must_be_safe_and_relative() {
         "input": "x", "to": "html", "media": { "a.png": "%%%" },
     }));
     assert!(error(&output, CODE_INVALID_ARG).contains("a.png"));
+}
+
+#[test]
+fn a_file_path_with_a_nul_character_is_not_valid() {
+    for folder in ["files", "media"] {
+        for path in ["\u{0}reference", "a\u{0}b"] {
+            let mut value = json!({ "input": "a", "to": "html" });
+            value[folder] = json!({ path: base64(b"x") });
+            let message = error(&convert(value.clone()), CODE_INVALID_ARG);
+            assert!(message.contains("path"), "{message}");
+            value["reference_doc_base64"] = json!(base64(b"x"));
+            error(&convert(value), CODE_INVALID_ARG);
+        }
+    }
 }
 
 #[test]

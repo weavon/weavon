@@ -1,33 +1,33 @@
 {
   "name": "Weavon",
-  "description": "An independent document converter in Rust compatible with Pandoc 3.14.",
+  "description": "An independent document converter in Rust compatible with Pandoc 3.15.",
   "url": "https://weavon.org/",
   "repository": "https://github.com/weavon/weavon",
-  "version": "0.3.2",
-  "release": "https://github.com/weavon/weavon/releases/tag/v0.3.2",
-  "compatibleWith": "Pandoc 3.14",
+  "version": "0.3.3",
+  "release": "https://github.com/weavon/weavon/releases/tag/v0.3.3",
+  "compatibleWith": "Pandoc 3.15",
   "language": "Rust",
   "license": "MIT OR Apache-2.0",
   "affiliation": "Independent project. Not affiliated with or endorsed by John MacFarlane or the Pandoc project.",
-  "siteCommit": "41bbdc4",
-  "updated": "2026-12-22",
+  "siteCommit": "3960483",
+  "updated": "2026-12-27",
   "ideas": "https://github.com/weavon/weavon/discussions/new?category=ideas",
   "issues": "https://github.com/weavon/weavon/issues",
   "values": {
     "weavonVersion": {
-      "value": "0.3.2",
+      "value": "0.3.3",
       "source": "Cargo.toml"
     },
     "measuredVersion": {
-      "value": "0.3.2",
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "value": "0.3.3",
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     },
     "releaseDate": {
-      "value": "2026-12-21",
+      "value": "2026-12-26",
       "source": "CHANGELOG.md"
     },
     "pandocVersion": {
-      "value": "3.14",
+      "value": "3.15",
       "source": "spec/inventory/oracle.json"
     },
     "msrv": {
@@ -39,15 +39,15 @@
       "source": "rust-toolchain.toml"
     },
     "crates": {
-      "value": 69,
+      "value": 72,
       "source": "Cargo.toml"
     },
     "cratesPublished": {
-      "value": 68,
+      "value": 71,
       "source": "Cargo.toml"
     },
     "cratesForbidUnsafe": {
-      "value": 65,
+      "value": 68,
       "source": "Cargo.toml"
     },
     "releaseTargets": {
@@ -55,11 +55,11 @@
       "source": ".github/workflows/release.yml"
     },
     "conformancePassing": {
-      "value": 67041,
+      "value": 67395,
       "source": "spec/capabilities.json"
     },
     "conformanceTotal": {
-      "value": 67041,
+      "value": 67395,
       "source": "spec/capabilities.json"
     },
     "conformanceDeliberate": {
@@ -75,11 +75,11 @@
       "source": "spec/inventory/output-formats.json"
     },
     "nativeInputFormats": {
-      "value": 56,
+      "value": 67,
       "source": "crates/weavon/src/formats.rs"
     },
     "nativeOutputFormats": {
-      "value": 83,
+      "value": 86,
       "source": "crates/weavon/src/formats.rs"
     },
     "extensions": {
@@ -91,7 +91,7 @@
       "source": "spec/inventory/options.json"
     },
     "highlightLanguages": {
-      "value": 194,
+      "value": 195,
       "source": "spec/inventory/highlight-languages.json"
     },
     "translatedLanguageTags": {
@@ -107,7 +107,7 @@
       "source": "crates/weavon-lua/MODULES.md"
     },
     "corpusPassing": {
-      "value": 690,
+      "value": 678,
       "source": "spec/corpus.json"
     },
     "corpusTotal": {
@@ -115,23 +115,23 @@
       "source": "spec/corpus.json"
     },
     "pandocTestSuitePassing": {
-      "value": 2228,
+      "value": 2387,
       "source": "spec/pandoc-testsuite.json"
     },
     "pandocTestSuiteTotal": {
-      "value": 2231,
+      "value": 2419,
       "source": "spec/pandoc-testsuite.json"
     },
     "serverMatrixEqual": {
-      "value": 67885,
+      "value": 68137,
       "source": "spec/server-summary.json"
     },
     "serverMatrixTotal": {
-      "value": 67900,
+      "value": 68150,
       "source": "spec/server-summary.json"
     },
     "serverParityGroups": {
-      "value": 97,
+      "value": 98,
       "source": "spec/server-summary.json"
     },
     "serverContractCases": {
@@ -139,21 +139,21 @@
       "source": "spec/server-summary.json"
     },
     "binaryBytes": {
-      "value": 11359856,
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "value": 11332080,
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     },
     "speedupRange": {
-      "value": "22x to 115x",
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "value": "17x to 43x",
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     },
     "rssReductionRange": {
-      "value": "7x to 24x",
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "value": "7x to 15x",
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     }
   },
   "facts": [
     {
-      "claim": "67,041 of 67,041 conformance units give the same output, warnings, and exit code as Pandoc 3.14 (100.00%), and 66,908 of them are byte-identical.",
+      "claim": "67,395 of 67,395 conformance units give the same output, warnings, and exit code as Pandoc 3.15 (100.00%), and 67,262 of them are byte-identical.",
       "source": "spec/baseline.json"
     },
     {
@@ -169,15 +169,15 @@
       "source": "spec/capabilities.json"
     },
     {
-      "claim": "2,228 of 2,231 tests of the Pandoc 3.14 test suite pass. 0 of the 3 failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. 1,939 of the 4,170 tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.",
+      "claim": "2,387 of 2,419 tests of the Pandoc 3.15 test suite pass. 0 of the 32 failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. 1,998 of the 4,417 tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.",
       "source": "spec/pandoc-testsuite.json"
     },
     {
-      "claim": "690 of 690 real-document conversions (230 documents, 3 output formats) are equal.",
+      "claim": "678 of 690 real-document conversions (230 documents, 3 output formats) are equal.",
       "source": "spec/corpus.json"
     },
     {
-      "claim": "93 of 97 server parity groups pass over HTTP and CGI, and each unit of the other groups that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate, as recorded for v0.3.2 against Pandoc 3.14.",
+      "claim": "94 of 98 server parity groups pass over HTTP and CGI, and each unit of the other groups that differs is deliberate. The full server matrix has 68,137 of 68,150 equal units, and the 13 other units are deliberate, as recorded for v0.3.3 against Pandoc 3.15.",
       "source": "docs/SERVER.md"
     },
     {
@@ -185,23 +185,23 @@
       "source": "crates/weavon-lua/MODULES.md"
     },
     {
-      "claim": "On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, across 11 workloads (1 MB inputs, 106 KB DOCX) on 2026-12-22, Weavon 0.3.2 is 22 to 115 times faster than Pandoc 3.14, uses 7 to 24 times lower peak RSS, and writes byte-identical output in all 11 cases.",
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "claim": "On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, across 11 workloads (1 MB inputs, 106 KB DOCX) on 2026-12-27, Weavon 0.3.3 is 17 to 43 times faster than Pandoc 3.15, uses 7 to 15 times lower peak RSS, and writes byte-identical output in all 11 cases.",
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     },
     {
-      "claim": "The macOS ARM64 release binary of Weavon 0.3.2 is 11,359,856 bytes (11.36 MB, 10.83 MiB), 17.3 times smaller than Pandoc 3.14 (196.96 MB), and links only /usr/lib/libSystem.B.dylib on macOS.",
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "claim": "The macOS ARM64 release binary of Weavon 0.3.3 is 11,332,080 bytes (11.33 MB, 10.81 MiB), 18.1 times smaller than Pandoc 3.15 (204.99 MB), and links only /usr/lib/libSystem.B.dylib on macOS.",
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     },
     {
-      "claim": "On cold start (--version), Weavon 0.3.2 takes 3.36 ms and 2.52 MiB RSS, and Pandoc 3.14 takes 55.21 ms and 34.17 MiB.",
-      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
+      "claim": "On cold start (--version), Weavon 0.3.3 takes 5.26 ms and 2.5 MiB RSS, and Pandoc 3.15 takes 101.04 ms and 34.66 MiB.",
+      "source": "benchmarks/results/3960483-macos-arm64.json"
     },
     {
-      "claim": "65 of 69 workspace crates enforce #![forbid(unsafe_code)], and only weavon-c, weavon-lua, weavon-wasm, and weavon-alloc hold audited unsafe code, at an FFI or WebAssembly boundary or in the global allocator. The publish workflow publishes 68 crates to crates.io.",
+      "claim": "68 of 72 workspace crates enforce #![forbid(unsafe_code)], and only weavon-c, weavon-lua, weavon-wasm, and weavon-alloc hold audited unsafe code, at FFI and WebAssembly boundaries (in weavon-alloc, crates/weavon-alloc/src/lazy_imports.rs and crates/weavon-alloc/src/macos_acl.rs) and in the global allocator. The publish workflow publishes 71 crates to crates.io.",
       "source": "README.md"
     },
     {
-      "claim": "Weavon 0.3.2 targets Pandoc 3.14 in compat mode (--compat=pandoc). It adds CSS Paged Media and built-in PDF/A-2u and PDF/UA-1 structural compliance checks in the embedded PDF engine, live Word fields, Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts, weavon merge, weavon audit, cancellation in the bindings, crates.io packages, and static Linux musl binaries.",
+      "claim": "Weavon 0.3.3 targets Pandoc 3.15 in compat mode (--compat=pandoc). It adds CSS Paged Media and built-in PDF/A-2u and PDF/UA-1 structural compliance checks in the embedded PDF engine, live Word fields, Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts, weavon merge, weavon audit, cancellation in the bindings, crates.io packages, and static Linux musl binaries.",
       "source": "CHANGELOG.md"
     }
   ],
@@ -236,7 +236,7 @@
   ],
   "data": {
     "compatibility": "https://weavon.org/data/latest.json",
-    "benchmarks": "https://weavon.org/data/benchmarks-0.3.2.json",
+    "benchmarks": "https://weavon.org/data/benchmarks-0.3.3.json",
     "proof": "https://weavon.org/data/proof.json",
     "llms": "https://weavon.org/llms.txt",
     "llmsFull": "https://weavon.org/llms-full.txt",

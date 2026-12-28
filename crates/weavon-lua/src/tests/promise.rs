@@ -204,7 +204,7 @@ return report, names
 
 const WALKED_TYPES: &str = "Chunk ChunkedDoc Doc LogMessage PandocError ReaderOptions \
     ReaderOptions (read-only) SimpleTable Source Template Version WriterOptions lpeg-pattern \
-    nil stack lpeg-pattern stack nil stack nil gc zip.Archive zip.Entry";
+    nil stack lpeg-pattern zip.Archive zip.Entry";
 
 #[test]
 fn no_userdata_of_a_restricted_mode_has_an_open_metatable() {

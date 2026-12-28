@@ -1318,7 +1318,7 @@ fn ansi_code_joins_its_words_with_one_space() {
         }
         text
     };
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> splits the code at the characters of GHC `isSpace`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> splits the code at the characters of GHC `isSpace`.
     assert_eq!(visible("a "), "x a y");
     assert_eq!(visible("  a \t\n b  "), "x a b y");
     assert_eq!(visible("   "), "x  y");
@@ -1353,6 +1353,140 @@ fn icml_writes_each_str_of_math_as_one_run() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(contents(r"\quad"), ["\u{200a}\u{2001}"]);
-    assert_eq!(contents(r"\text{a\quad b}"), ["a\u{2000}b"]);
+    assert_eq!(contents(r"\quad"), ["\u{2001}"]);
+    assert_eq!(contents(r"\text{a\quad b}"), ["a\u{2003}b"]);
+}
+
+#[test]
+fn bbcode_line_blocks_preserve_interior_blank_lines() {
+    let s = |text: &str| vec![Inline::Str(text.into())];
+    let cases = [
+        (
+            vec![s("a"), vec![], s("b"), vec![], vec![], s("c")],
+            "a\n\nb\n\n\nc",
+        ),
+        (vec![vec![], s("a"), vec![]], "\na"),
+        (vec![s("a"), vec![], vec![]], "a"),
+        (vec![vec![]], ""),
+    ];
+    for format in [
+        "bbcode",
+        "bbcode_fluxbb",
+        "bbcode_hubzilla",
+        "bbcode_phpbb",
+        "bbcode_steam",
+        "bbcode_xenforo",
+    ] {
+        for (lines, expected) in &cases {
+            let doc = Pandoc {
+                blocks: vec![Block::LineBlock(lines.clone())],
+                ..Pandoc::default()
+            };
+            let bytes = write(
+                format,
+                &doc,
+                &WriterOptions::default(),
+                &mut Context::pure(),
+            )
+            .expect("BBCode output");
+            assert_eq!(
+                String::from_utf8(bytes).expect("UTF-8"),
+                *expected,
+                "{format} {lines:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn icml_scales_png_phys_and_jpeg_cm_density() {
+    fn png_with_phys(width: u32, height: u32, x_ppm: u32, y_ppm: u32) -> Vec<u8> {
+        let mut bytes = vec![137, b'P', b'N', b'G', 13, 10, 26, 10];
+        let push_chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&[0; 4]);
+        };
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        push_chunk(&mut bytes, b"IHDR", &ihdr);
+        let mut phys = Vec::new();
+        phys.extend_from_slice(&x_ppm.to_be_bytes());
+        phys.extend_from_slice(&y_ppm.to_be_bytes());
+        phys.push(1);
+        push_chunk(&mut bytes, b"pHYs", &phys);
+        push_chunk(&mut bytes, b"IDAT", &[]);
+        push_chunk(&mut bytes, b"IEND", &[]);
+        bytes
+    }
+
+    let render = |name: &str, mime: &str, bytes: Vec<u8>| {
+        let mut context = Context::pure();
+        context.media.insert(
+            name,
+            weavon_core::MediaItem {
+                mime_type: mime.into(),
+                contents: bytes,
+            },
+        );
+        let doc = Pandoc {
+            blocks: vec![Block::Para(vec![Inline::image(
+                Attr::default(),
+                Vec::new(),
+                Target::new(name, ""),
+            )])],
+            ..Pandoc::default()
+        };
+        String::from_utf8(
+            write("icml", &doc, &WriterOptions::default(), &mut context).expect("ICML output"),
+        )
+        .expect("UTF-8")
+    };
+
+    let d2834 = render("a.png", "image/png", png_with_phys(100, 50, 2834, 2834));
+    assert!(
+        d2834.contains(r#"ItemTransform="1 0 0 1 50 -25""#),
+        "{d2834}"
+    );
+    assert!(
+        d2834.contains(r#"<GraphicBounds Left="0" Top="0" Right="100" Bottom="50" />"#),
+        "{d2834}"
+    );
+
+    let d3937 = render("b.png", "image/png", png_with_phys(100, 50, 3937, 3937));
+    assert!(
+        d3937.contains(r#"ItemTransform="1 0 0 1 36 -18""#),
+        "{d3937}"
+    );
+    assert!(
+        d3937.contains(r#"<GraphicBounds Left="0" Top="0" Right="72" Bottom="36" />"#),
+        "{d3937}"
+    );
+
+    let ties = render("c.png", "image/png", png_with_phys(100, 50, 2500, 7500));
+    assert!(
+        ties.contains(r#"ItemTransform="1 0 0 1 56.25 -9.47368""#),
+        "{ties}"
+    );
+    assert!(ties.contains(r#"Anchor="-56.25 -9.47368""#), "{ties}");
+    assert!(
+        ties.contains(r#"<GraphicBounds Left="0" Top="0" Right="112.5" Bottom="18.94737" />"#),
+        "{ties}"
+    );
+
+    let mut jpg = vec![
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x02, 0x00,
+        59, 0x00, 59, 0x00, 0x00,
+    ];
+    jpg.extend_from_slice(&[
+        0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 50, 0x00, 100, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9,
+    ]);
+    let j59 = render("d.jpg", "image/jpeg", jpg);
+    assert!(
+        j59.contains(r#"<GraphicBounds Left="0" Top="0" Right="48.32215" Bottom="24.16107" />"#),
+        "{j59}"
+    );
 }

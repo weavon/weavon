@@ -1,3 +1,5 @@
+use weavon_core::SortCold as _;
+
 use super::{INTEGER, NULL, OCTET_STRING, OID, SEQUENCE, SET};
 
 pub(crate) fn tlv(tag: u8, value: &[u8]) -> Vec<u8> {
@@ -21,7 +23,7 @@ pub(crate) fn sequence(parts: &[&[u8]]) -> Vec<u8> {
 
 /// Writes a SET OF, whose values DER sorts by their bytes.
 pub(crate) fn set_of(mut parts: Vec<Vec<u8>>) -> Vec<u8> {
-    parts.sort_unstable();
+    parts.sort_cold();
     tlv(SET, &parts.concat())
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::is_haskell_alphanum;
 
 impl<'a, 's> ColdInl<'_, 'a, 's> {
     pub(crate) fn caret(&mut self, out: &mut Vec<Inline>) -> bool {
@@ -204,7 +205,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let start = self.i + 1;
         let mut k = start;
         while let Some(c) = self.s.char_at(k) {
-            if !c.is_alphanumeric() {
+            if !is_haskell_alphanum(c) {
                 break;
             }
             k += c.len_utf8();

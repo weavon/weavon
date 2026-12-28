@@ -1,15 +1,16 @@
-use std::collections::HashSet;
+use crate::map::CosSet;
 use std::fmt;
 
+use super::claims::PDFA_ID;
 use super::report::{CheckFinding, CheckSeverity, Findings, Place, is_conforming};
 use super::rules::rule_ids;
-use super::xml::{Event, QName, Xmp, read};
+use super::xml::{Event, Grammar, QName, decode, read};
+use super::xmp::Xmp;
 use super::{dict_of, follow, list_of, show, text_of, value_of};
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 
-const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 const CII: &str = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100";
 const LEVELS: [&str; 6] = [
     "MINIMUM",
@@ -175,6 +176,11 @@ struct Invoice {
 
 impl Check<'_, '_> {
     fn report(&mut self, rule: FacturXRuleId, place: Place, message: impl Into<String>) {
+        self.report_inner(rule, place, message.into());
+    }
+
+    #[inline(never)]
+    fn report_inner(&mut self, rule: FacturXRuleId, place: Place, message: String) {
         self.findings.add(rule, rule.severity(), place, message);
     }
 
@@ -229,7 +235,7 @@ impl Check<'_, '_> {
     /// Walks the name tree (ISO 32000-1, 7.9.6).
     fn embedded_files(&self, catalog: &Dict) -> Result<Vec<Object>> {
         let mut files = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = CosSet::new();
         let names = dict_of(self.doc, catalog, b"Names")?.unwrap_or_default();
         let mut next: Vec<Object> = names.get(b"EmbeddedFiles").cloned().into_iter().collect();
         while let Some(node) = next.pop() {
@@ -360,10 +366,12 @@ impl Check<'_, '_> {
             return Ok(());
         };
         let mut root: Option<QName> = None;
-        let result = read(&bytes, self.doc.limits(), &mut |event| {
-            if let Event::Open(name, _) = event {
-                root.get_or_insert_with(|| name.clone());
-            }
+        let result = decode(&bytes).and_then(|text| {
+            read(&text, Grammar::Document, self.doc.limits(), &mut |event| {
+                if let Event::Open(name, ..) = event {
+                    root.get_or_insert_with(|| name.clone());
+                }
+            })
         });
         match result {
             Ok(()) => {}

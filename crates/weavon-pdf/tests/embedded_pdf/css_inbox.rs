@@ -52,6 +52,35 @@ fn div_text_style_applies_size_line_height_and_alignment_to_paragraphs() {
 }
 
 #[test]
+fn a_heading_size_and_line_height_stay_in_the_range_of_the_engine() {
+    let heading = |rule: &str| {
+        let blocks = vec![header(1, "a", "Topic"), para("Body")];
+        let pdf = render_css(&format!("h1 {{ {rule} }}"), blocks);
+        let stream = content_streams(&pdf).concat();
+        let before = &stream[..stream.find("(Topic)").expect("the heading")];
+        let size = before[..before.rfind(" Tf").expect("a font")]
+            .rsplit(' ')
+            .next()
+            .and_then(|size| size.parse::<f64>().ok());
+        let (_, top) = text_xy(&stream, "Topic").expect("the heading");
+        let (_, below) = text_xy(&stream, "Body").expect("the text");
+        (size.expect("a size"), top - below)
+    };
+    for (rule, size) in [
+        ("font-size: 0pt; line-height: 0", 4.0),
+        ("font-size: 0.001em", 4.0),
+        ("font-size: 900pt", 96.0),
+        ("font-size: 30pt", 30.0),
+    ] {
+        assert_eq!(heading(rule).0, size, "{rule}");
+    }
+    let (_, flat) = heading("font-size: 20pt; line-height: 0; margin-bottom: 0");
+    assert!(flat > 9.0, "the text covers the heading: {flat}");
+    let (_, tall) = heading("font-size: 20pt; line-height: 1000; margin-bottom: 0");
+    assert!((20.0..90.0).contains(&tall), "{tall}");
+}
+
+#[test]
 fn div_four_sided_padding_and_single_side_borders_apply() {
     let css = r#"
         .frame {

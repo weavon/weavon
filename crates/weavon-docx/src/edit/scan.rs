@@ -4,6 +4,8 @@ use std::ops::Range;
 use weavon_archive::xml::{first_invalid_xml_char, is_valid_xml_char};
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
+use super::output::{concat_parts, push_u64};
+
 pub(super) const WORD_URI: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const STRICT_WORD_URI: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -121,19 +123,23 @@ impl PartTree {
             .find(|p| !p.is_empty() && resolve(p) == Some(uri));
         match bound {
             Some(prefix) => WordPrefix {
-                prefix: format!("{prefix}:"),
+                prefix: concat_parts(&[prefix, ":"]),
                 declaration: String::new(),
             },
             None => {
                 let mut prefix = "w".to_owned();
-                let mut number = 0;
+                let mut number = 0u64;
                 while resolve(&prefix).is_some() {
                     number += 1;
-                    prefix = format!("w{number}");
+                    prefix.clear();
+                    prefix.push('w');
+                    push_u64(&mut prefix, number);
                 }
+                let declaration = concat_parts(&[" xmlns:", &prefix, "=\"", uri, "\""]);
+                prefix.push(':');
                 WordPrefix {
-                    declaration: format!(r#" xmlns:{prefix}="{uri}""#),
-                    prefix: format!("{prefix}:"),
+                    declaration,
+                    prefix,
                 }
             }
         }
@@ -202,7 +208,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
         detail: "the bytes are not UTF-8",
     })?;
     if let Some((at, _)) = first_invalid_xml_char(source) {
-        return Err(fault(at, "the character is not allowed in XML 1.0"));
+        return Err(fault_cold(at, crate::cold::SCAN_INVALID_CHAR));
     }
     let mut tree = PartTree::default();
     let mut stack: Vec<Open<'_>> = Vec::new();
@@ -224,7 +230,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
             Kind::Eof => break,
             Kind::Start | Kind::Empty => {
                 if outside && root_seen {
-                    return Err(fault(start, "the part has a second root element"));
+                    return Err(fault_cold(start, crate::cold::SCAN_SECOND_ROOT));
                 }
                 root_seen = true;
                 let (qname, _) = xml_scan::split_name(body);
@@ -311,21 +317,18 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                 let open = match stack.pop() {
                     Some(open) if open.name == name => open,
                     Some(_) => {
-                        return Err(fault(start, "the end tag does not match the start tag"));
+                        return Err(fault_cold(start, crate::cold::SCAN_END_MISMATCH));
                     }
-                    None => return Err(fault(start, "the end tag has no start tag")),
+                    None => return Err(fault_cold(start, crate::cold::SCAN_END_NO_START)),
                 };
                 close(&mut tree, &mut bindings, &mut skip_depth, open, start..end);
             }
             Kind::Text => check_text(body, start, outside)?,
             Kind::Reference if outside || reference(body).is_none() => {
-                return Err(fault(start, "the reference is not valid here"));
+                return Err(fault_cold(start, crate::cold::SCAN_INVALID_REF));
             }
             Kind::CData if outside => {
-                return Err(fault(
-                    start,
-                    "the part has character data outside the root element",
-                ));
+                return Err(fault_cold(start, crate::cold::SCAN_CDATA_OUTSIDE));
             }
             Kind::Reference
             | Kind::CData
@@ -336,24 +339,21 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
         }
     }
     match stack.last() {
-        Some(open) => Err(fault(open.start, "the element does not end in the part")),
-        None if !root_seen => Err(fault(0, "the part has no root element")),
+        Some(open) => Err(fault_cold(open.start, crate::cold::SCAN_UNCLOSED_ELEM)),
+        None if !root_seen => Err(fault_cold(0, crate::cold::SCAN_NO_ROOT)),
         None => Ok(tree),
     }
 }
 
 fn check_text(text: &str, start: usize, outside: bool) -> Result<(), ScanError> {
     if let Some(at) = text.find('&') {
-        return Err(fault(start + at, "the & does not start a reference"));
+        return Err(fault_cold(start + at, crate::cold::SCAN_STRAY_AMP));
     }
     if let Some(at) = text.find("]]>") {
-        return Err(fault(
-            start + at,
-            "the text has ]]> outside a CDATA section",
-        ));
+        return Err(fault_cold(start + at, crate::cold::SCAN_CDATA_CLOSE));
     }
     if outside && !text.bytes().all(xml_scan::is_space) {
-        return Err(fault(start, "the part has text outside the root element"));
+        return Err(fault_cold(start, crate::cold::SCAN_TEXT_OUTSIDE));
     }
     Ok(())
 }
@@ -378,8 +378,13 @@ fn close(
     }
 }
 
-fn fault(offset: usize, detail: &'static str) -> ScanError {
-    ScanError { offset, detail }
+#[cold]
+#[inline(never)]
+fn fault_cold(offset: usize, slot: usize) -> ScanError {
+    ScanError {
+        offset,
+        detail: crate::cold::get(slot),
+    }
 }
 
 struct Attr<'s> {
@@ -398,7 +403,7 @@ fn bind<'s>(
     let mut others = Vec::new();
     while let Some(attribute) = attributes
         .read()
-        .map_err(|error| fault(body_start + error.at, "the attribute is not valid"))?
+        .map_err(|error| fault_cold(body_start + error.at, crate::cold::SCAN_INVALID_ATTR))?
     {
         let after_name = attribute.at + attribute.name.len();
         let quote = body
@@ -407,7 +412,7 @@ fn bind<'s>(
             .unwrap_or_default();
         let value_start = body_start + after_name + quote + 1;
         let value = decode(attribute.value)
-            .ok_or_else(|| fault(value_start, "the attribute value is not valid"))?;
+            .ok_or_else(|| fault_cold(value_start, crate::cold::SCAN_INVALID_ATTR_VAL))?;
         match attribute.name.split_once(':') {
             None if attribute.name == "xmlns" => bindings.push(("", value)),
             Some(("xmlns", prefix)) => bindings.push((prefix, value)),

@@ -2,7 +2,7 @@
 //! Lua filters.
 //!
 //! The crate builds Lua 5.4.8 from the unchanged sources of lua.org with the
-//! compile-time configuration of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (ADR 11 in `docs/ADR.md`).
+//! compile-time configuration of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (ADR 11 in `docs/ADR.md`).
 //!
 //! ```
 //! use weavon_ast::{Block, Inline, Pandoc};
@@ -59,6 +59,7 @@ mod repl;
 mod run_filter;
 mod runtime;
 mod sandbox;
+mod scaffolding;
 mod script;
 mod show;
 mod simple_table;
@@ -74,6 +75,7 @@ mod template;
 mod tests;
 mod text;
 mod tree;
+mod typed;
 mod utils;
 mod vfs;
 mod walk;

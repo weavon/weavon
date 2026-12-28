@@ -347,6 +347,7 @@ impl JsonWriter {
                     let entries = if aeson {
                         let mut sorted: Vec<_> = value.entries().collect();
                         crate::SortCold::sort_cold_by_key(sorted.as_mut_slice(), |&(key, _)| key);
+                        sorted.dedup_by_key(|&mut (key, _)| key);
                         Entries::Sorted(sorted.into_iter())
                     } else {
                         Entries::Ordered(value.entries())

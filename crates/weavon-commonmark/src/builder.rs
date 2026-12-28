@@ -68,6 +68,14 @@ impl Inlines {
         }
     }
 
+    pub(crate) fn word(&mut self, word: &str) {
+        if let Some(Inline::Str(previous)) = self.0.last_mut() {
+            previous.push_str(word);
+        } else {
+            self.0.push(Inline::Str(Text::new(word)));
+        }
+    }
+
     /// Appends text as `Builder.text` does: runs of spaces and tabs become `Space`,
     /// runs with a line ending become `SoftBreak`, other runs become `Str`.
     pub(crate) fn text(&mut self, text: &str) {

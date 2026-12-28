@@ -1,5 +1,7 @@
 //! The lexer of the PDF syntax (ISO 32000-1, 7.2 and 7.3).
 
+use std::ops::Range;
+
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
 use crate::object::{Name, PdfString};
@@ -27,6 +29,22 @@ impl ParsePolicy {
             (Err(_), ParsePolicy::Strict) => None,
         }
     }
+}
+
+/// What a [`Lexer`] does at a string without an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenString {
+    /// The string is an error.
+    #[default]
+    Refuse,
+    /// The string has the bytes to the end of the data.
+    ToEnd,
+    /// A literal string is empty, and the lexer goes on at the byte after
+    /// its `(`. Each such string costs a read to the end of the data, so
+    /// the lexer does this only the given number of times. After that, `(`
+    /// is a delimiter that starts no token. A hexadecimal string has the
+    /// bytes to the end of the data.
+    GoOn(u8),
 }
 
 /// One token of the PDF syntax.
@@ -66,12 +84,24 @@ pub fn is_delimiter(byte: u8) -> bool {
     )
 }
 
+pub(crate) fn named<T: Copy>(name: &[u8], names: &[(&[u8], T)]) -> Option<T> {
+    names
+        .iter()
+        .find_map(|&(word, value)| (name == word).then_some(value))
+}
+
 pub(crate) fn is_regular(byte: u8) -> bool {
     !is_whitespace(byte) && !is_delimiter(byte)
 }
 
 pub(crate) fn is_number_start(byte: u8) -> bool {
     matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
+}
+
+/// Returns `true` when `bytes` is a word of `words`, a list with one space
+/// between two words.
+pub(crate) fn is_one_of(bytes: &[u8], words: &str) -> bool {
+    words.split(' ').any(|word| word.as_bytes() == bytes)
 }
 
 pub(crate) fn hex_digit(byte: u8) -> Option<u8> {
@@ -91,6 +121,11 @@ pub struct Lexer<'a> {
     pub data: &'a [u8],
     /// The place of the next byte.
     pub pos: usize,
+    /// What the lexer does at a string without an end.
+    pub open_string: OpenString,
+    /// Keeps the bytes of a line end in a literal string. The lexer else gives
+    /// one line feed (ISO 32000-1, 7.3.4.2), and not each viewer does so.
+    pub keep_line_ends: bool,
     policy: ParsePolicy,
     max_name_len: usize,
     max_string_len: usize,
@@ -103,6 +138,8 @@ impl<'a> Lexer<'a> {
         Lexer {
             data,
             pos,
+            open_string: OpenString::Refuse,
+            keep_line_ends: false,
             policy,
             max_name_len: usize::MAX,
             max_string_len: usize::MAX,
@@ -133,48 +170,137 @@ impl<'a> Lexer<'a> {
 
     /// Skips white space and comments.
     pub fn skip_space(&mut self) {
-        while let Some(byte) = self.peek() {
-            if byte == b'%' {
-                while self
-                    .peek()
-                    .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
-                {
-                    self.pos += 1;
-                }
-            } else if is_whitespace(byte) {
-                self.pos += 1;
-            } else {
-                break;
-            }
+        while self.next_comment().is_some() {}
+    }
+
+    /// Skips white space and the comment after it. Returns the bytes after
+    /// the `%`, or `None` when no comment comes next.
+    pub fn next_comment(&mut self) -> Option<&'a [u8]> {
+        while self.peek().is_some_and(is_whitespace) {
+            self.pos += 1;
         }
+        if !self.eat(b'%') {
+            return None;
+        }
+        let start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
+        {
+            self.pos += 1;
+        }
+        Some(self.since(start))
+    }
+
+    /// Reads the bytes up to the next white space or delimiter. The result
+    /// can be empty.
+    pub fn word(&mut self) -> &'a [u8] {
+        let start = self.pos;
+        while self.peek().is_some_and(is_regular) {
+            self.pos += 1;
+        }
+        self.since(start)
     }
 
     /// Returns the next token, or `None` at the end of the data.
     ///
     /// # Errors
     ///
-    /// [`CosError::Malformed`] for a string without an end. With
-    /// [`ParsePolicy::Strict`], also for each other damaged token.
+    /// [`CosError::Malformed`] for a string without an end, unless
+    /// [`Lexer::open_string`] permits it. With [`ParsePolicy::Strict`], also
+    /// for each other damaged token.
     pub fn next_token(&mut self) -> Result<Option<Token<'a>>> {
         self.skip_space();
         self.token()
     }
 
+    /// Reads a token and its byte range in the input, excluding leading
+    /// white space and comments. For a name, the range includes the slash
+    /// and the original escapes. Set [`pos`](Self::pos) to seek.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::next_token`].
+    pub fn next_spanned(&mut self) -> Result<Option<(Range<usize>, Token<'a>)>> {
+        self.skip_space();
+        let start = self.pos;
+        Ok(self.token()?.map(|token| (start..self.pos, token)))
+    }
+
+    /// Scans the next token without decoding or allocating. Returns its
+    /// range and the corresponding input bytes, including any delimiters.
+    ///
+    /// This scan skips comments and white space. It keeps each bare word
+    /// whole, even when it starts with digits. It reads an unclosed string
+    /// to the end of the input and a stray delimiter as one byte, regardless
+    /// of the parse policy. Use [`Self::next_spanned`] to validate tokens.
+    pub fn next_raw(&mut self) -> Option<(Range<usize>, &'a [u8])> {
+        self.skip_space();
+        let start = self.pos;
+        match self.bump()? {
+            b'<' if self.eat(b'<') => {}
+            b'<' => while self.bump().is_some_and(|byte| byte != b'>') {},
+            b'>' => {
+                self.eat(b'>');
+            }
+            b'(' => {
+                let mut depth = 1usize;
+                while let Some(byte) = self.bump() {
+                    match byte {
+                        b'\\' => {
+                            self.bump();
+                        }
+                        b'(' => depth += 1,
+                        b')' if depth == 1 => break,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            byte if byte == b'/' || is_regular(byte) => {
+                self.word();
+            }
+            _ => {}
+        }
+        Some((start..self.pos, self.since(start)))
+    }
+
     pub(crate) fn token(&mut self) -> Result<Option<Token<'a>>> {
+        self.value_token::<false>()
+    }
+
+    pub(crate) fn value_token<const RAW: bool>(&mut self) -> Result<Option<Token<'a>>> {
         let start = self.pos;
         let Some(byte) = self.bump() else {
             return Ok(None);
         };
         Ok(Some(match byte {
             b'/' => Token::Name(self.name()?),
-            b'(' => Token::String(self.literal_string(start)?),
+            b'(' if self.open_string != OpenString::GoOn(0) => {
+                Token::String(self.literal_string(start)?)
+            }
             b'<' if self.eat(b'<') => Token::DictOpen,
             b'<' => Token::String(self.hex_string(start)?),
             b'>' if self.eat(b'>') => Token::DictClose,
             b'[' => Token::ArrayOpen,
             b']' => Token::ArrayClose,
             _ if is_number_start(byte) => match self.policy {
-                ParsePolicy::Strict => self.strict_number(start)?,
+                ParsePolicy::Strict => self.strict_number::<RAW>(start)?,
+                ParsePolicy::Repair if RAW => {
+                    let word = self.regular_run(start, MAX_NUMBER_LEN)?;
+                    if !word.iter().any(u8::is_ascii_digit) {
+                        return Err(malformed(start, "a number has no digits"));
+                    }
+                    let text = std::str::from_utf8(word).unwrap_or_default();
+                    if let Ok(value) = text.parse() {
+                        Token::Int(value)
+                    } else {
+                        let value = text
+                            .parse()
+                            .map_err(|_| malformed(start, "invalid number"))?;
+                        Token::Real(value)
+                    }
+                }
                 ParsePolicy::Repair => match self.number_prefix(start) {
                     Token::Real(value) if !value.is_finite() => Token::Real(0.0),
                     number => number,
@@ -218,7 +344,7 @@ impl<'a> Lexer<'a> {
         Ok(self.since(start))
     }
 
-    fn strict_number(&mut self, start: usize) -> Result<Token<'a>> {
+    fn strict_number<const RAW: bool>(&mut self, start: usize) -> Result<Token<'a>> {
         let run = self.regular_run(start, MAX_NUMBER_LEN)?;
         self.pos = start;
         let number = self.number_prefix(start);
@@ -230,7 +356,7 @@ impl<'a> Lexer<'a> {
             ));
         }
         match number {
-            Token::Real(value) if !value.is_finite() => {
+            Token::Real(value) if !RAW && !value.is_finite() => {
                 Err(malformed(start, "a number is out of range"))
             }
             number => Ok(number),
@@ -294,10 +420,12 @@ impl<'a> Lexer<'a> {
     fn literal_string(&mut self, start: usize) -> Result<PdfString> {
         let mut bytes = Vec::new();
         let mut depth = 1usize;
+        let mut reason = "a literal string has no closing parenthesis";
         while let Some(byte) = self.bump() {
             let value = match byte {
                 b'\\' if self.peek().is_none() => {
-                    return Err(malformed(start, "a literal string ends in a backslash"));
+                    reason = "a literal string ends in a backslash";
+                    break;
                 }
                 b'\\' => match self.escape() {
                     Some(value) => value,
@@ -314,7 +442,7 @@ impl<'a> Lexer<'a> {
                     }
                     byte
                 }
-                b'\r' => {
+                b'\r' if !self.keep_line_ends => {
                     self.eat(b'\n');
                     b'\n'
                 }
@@ -322,10 +450,16 @@ impl<'a> Lexer<'a> {
             };
             self.push(&mut bytes, value)?;
         }
-        Err(malformed(
-            start,
-            "a literal string has no closing parenthesis",
-        ))
+        match self.open_string {
+            OpenString::Refuse => return Err(malformed(start, reason)),
+            OpenString::ToEnd => {}
+            OpenString::GoOn(left) => {
+                self.open_string = OpenString::GoOn(left.saturating_sub(1));
+                self.pos = start + 1;
+                bytes.clear();
+            }
+        }
+        Ok(PdfString::literal(bytes))
     }
 
     /// A backslash at the end of a line gives no byte.
@@ -361,10 +495,7 @@ impl<'a> Lexer<'a> {
         let mut high: Option<u8> = None;
         while let Some(byte) = self.bump() {
             if byte == b'>' {
-                if let Some(first) = high {
-                    self.push(&mut bytes, first << 4)?;
-                }
-                return Ok(PdfString::hex(bytes));
+                return self.end_hex(bytes, high);
             }
             let Some(digit) = hex_digit(byte) else {
                 if is_whitespace(byte) || self.policy == ParsePolicy::Repair {
@@ -380,10 +511,20 @@ impl<'a> Lexer<'a> {
                 None => high = Some(digit),
             }
         }
-        Err(malformed(
-            start,
-            "a hexadecimal string has no closing bracket",
-        ))
+        if self.open_string == OpenString::Refuse {
+            return Err(malformed(
+                start,
+                "a hexadecimal string has no closing bracket",
+            ));
+        }
+        self.end_hex(bytes, high)
+    }
+
+    fn end_hex(&self, mut bytes: Vec<u8>, high: Option<u8>) -> Result<PdfString> {
+        if let Some(first) = high {
+            self.push(&mut bytes, first << 4)?;
+        }
+        Ok(PdfString::hex(bytes))
     }
 }
 

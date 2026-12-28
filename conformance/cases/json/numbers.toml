@@ -317,6 +317,7 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Tab
 
 [[case]]
 id = "double-28"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1e18446744073709551615}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
@@ -381,10 +382,12 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Tab
 
 [[case]]
 id = "double-44"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":10.0e-9223372036854775808}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
 id = "double-45"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":-10.0e-9223372036854775808}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
@@ -397,22 +400,27 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Tab
 
 [[case]]
 id = "double-48"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1.0e-9223372036854775808}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
 id = "double-49"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":-1.0e-9223372036854775808}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
 id = "double-50"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":2.50e-9223372036854775807}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
 id = "double-51"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1.000e-9223372036854775806}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]
 id = "double-52"
+reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":7.0e-9223372036854775808}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}"
 
 [[case]]

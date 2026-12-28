@@ -12,10 +12,15 @@ rustfmt then formats each file.
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
+
 ORACLE = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(ORACLE)
 
 def S(text): return {"t": "Str", "c": text}
 def Pl(*inlines): return {"t": "Plain", "c": list(inlines)}

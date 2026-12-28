@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use weavon_core::{CancelToken, Context};
 
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::segment::{BigramSegmenter, CjkSegmenter};
 
 /// The limits that bound the memory and the work of the index.
@@ -56,9 +56,9 @@ impl Default for IndexLimits {
     }
 }
 
-pub(crate) fn check_limit(limit: &'static str, value: u64, max: u64) -> Result<(), IndexError> {
+pub(crate) fn check_limit(limit: &'static str, value: u64, max: u64) -> Result<()> {
     if value > max {
-        return Err(IndexError::LimitExceeded { limit, value, max });
+        return Err(IndexError::LimitExceeded { limit, value, max }.into());
     }
     Ok(())
 }
@@ -136,9 +136,13 @@ impl Interrupt {
     /// Returns [`IndexError::Cancelled`] after the token is cancelled and
     /// [`IndexError::Timeout`] after the deadline.
     pub fn check(&self) -> Result<(), IndexError> {
+        Ok(self.poll()?)
+    }
+
+    pub(crate) fn poll(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
-            return Err(IndexError::Cancelled);
+            return Err(IndexError::Cancelled.into());
         }
-        Context::check_deadline_at(self.deadline).map_err(|_| IndexError::Timeout)
+        Context::check_deadline_at(self.deadline).map_err(|_| IndexError::Timeout.into())
     }
 }

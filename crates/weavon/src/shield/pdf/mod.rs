@@ -1,26 +1,28 @@
 mod content;
-mod filter;
 mod font;
 mod geometry;
 mod image;
 mod layers;
-mod lex;
+mod object;
+mod object_streams;
+mod outside;
+mod revisions;
 mod room;
 mod space;
 mod state;
 mod streams;
 mod xmp;
-mod xref;
 
 use crate::shield::tables::Message;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
+use weavon_cos::{is_delimiter, is_whitespace};
 
-use lex::{
-    Comment, Dict, Lexer, MAX_UNCLOSED, Object, binary_comment_offset, get, is_version,
-    object_header, text_string,
+use object::{
+    Comment, Dict, Lexer, Object, REREAD_UNCLOSED, binary_comment_offset, get, header_before,
+    is_version, text_string, word_after,
 };
 
 use streams::{Decoded, Nesting, Streams};
@@ -41,9 +43,6 @@ const MAX_DOCUMENT_FORMS: usize = 1 << 16;
 
 /// The most values and comments that the objects of one document may hold.
 const MAX_DOCUMENT_ITEMS: usize = 1 << 20;
-
-/// The limit counts an object of an object stream as this many values.
-const OBJECT_ITEMS: usize = 4;
 
 #[inline(never)]
 fn object_site(number: u32) -> Site {
@@ -164,15 +163,27 @@ pub(crate) fn scan_top(
     bytes: &[u8],
     trailing_archive: Option<Option<std::ops::Range<usize>>>,
 ) {
-    let nesting = Nesting {
-        depth: 0,
-        outer_bytes: 0,
-        streams: &Streams {
-            budget: Cell::new(sink.options.limits.max_archive_size),
-            spare: Cell::default(),
-        },
+    let budget = sink.options.limits.max_archive_size;
+    let mut streams = Streams {
+        budget: Cell::new(budget),
+        spare: Cell::default(),
+        disputed: RefCell::default(),
+        reads_disputed: true,
     };
-    scan_nested(sink, bytes, nesting, trailing_archive);
+    let decoded_left = sink.decoded_left;
+    scan_nested(sink, bytes, Nesting::top(&streams), trailing_archive);
+    if streams.disputed.get_mut().is_empty() {
+        return;
+    }
+    streams.reads_disputed = false;
+    streams.budget.set(budget);
+    let decoded_left = std::mem::replace(&mut sink.decoded_left, decoded_left);
+    scan_nested(sink, bytes, Nesting::top(&streams), None);
+    sink.decoded_left = sink.decoded_left.min(decoded_left);
+    // Each reading applies all these forms or none, but a viewer can apply some.
+    if streams.disputed.get_mut().len() > 1 {
+        note(sink, Message::Predictor);
+    }
 }
 
 fn scan_nested(
@@ -199,7 +210,7 @@ fn scan_nested(
         document.older_text(sink);
     }
     if let Some(archive) = trailing_archive {
-        for (from, to) in xref::trailing_gaps(&document, archive) {
+        for (from, to) in outside::trailing_gaps(&document, archive) {
             super::scan_pdf_trailing(sink, bytes, from, to);
         }
     }
@@ -245,11 +256,11 @@ impl<'a> Document<'a> {
             at = found + 3;
             if bytes
                 .get(at)
-                .is_some_and(|&byte| !lex::is_white(byte) && !lex::is_delimiter(byte))
+                .is_some_and(|&byte| !is_whitespace(byte) && !is_delimiter(byte))
             {
                 continue;
             }
-            let Some((number, start)) = object_header(bytes, found) else {
+            let Some((number, start)) = header_before(bytes, found) else {
                 continue;
             };
             if lines.contains(bytes, start) {
@@ -268,14 +279,8 @@ impl<'a> Document<'a> {
             }
             let mut lexer = document.room.lexer(bytes, at, document.max_depth);
             let object = lexer.object().unwrap_or(Object::Null);
-            let mut end = lexer.at;
-            while bytes.get(end).copied().is_some_and(lex::is_white) {
-                end += 1;
-            }
-            let end = match bytes.get(end..end + 6) {
-                Some(b"endobj") => end + 6,
-                _ => lexer.at,
-            };
+            let end = lexer.tokens.pos;
+            let end = word_after(bytes, end, b"endobj").unwrap_or(end);
             document.room.settle(&lexer);
             document.comments.append(&mut lexer.comments);
             document.ranges.push((start, end));
@@ -314,9 +319,18 @@ impl<'a> Document<'a> {
         document.order_objects();
         document.fix_indirect_lengths();
         document.read_trailers();
-        let direct_replacements = document.older.len();
-        document.object_streams(sink);
-        xref::apply(&mut document, sink, direct_replacements);
+        let last_copies = document.order.clone();
+        let table = revisions::load(&mut document, sink);
+        document.object_streams(sink, &table, last_copies);
+        if table.found {
+            revisions::select(&mut document, &table);
+        } else {
+            document.order_objects();
+        }
+        if table.corrupt && !document.older.is_empty() {
+            note(sink, Message::CorruptXref);
+        }
+        document.fix_indirect_lengths();
         document.layers = layers::Layers::read(&document);
         if document.room.too_deep {
             note(sink, Message::ObjectDepth);
@@ -328,41 +342,32 @@ impl<'a> Document<'a> {
     }
 
     fn fix_indirect_lengths(&mut self) {
-        let mut fixes = Vec::new();
-        for (index, revision) in self.revisions.iter().enumerate() {
-            let Object::Stream(dict, start, end) = &revision.object else {
-                continue;
-            };
-            let Some(Object::Ref(_)) = get(dict, "Length") else {
-                continue;
-            };
-            let Some(length) = self.whole(dict, "Length") else {
-                continue;
-            };
-            let new_end = start.saturating_add(length);
-            if new_end <= self.bytes.len() && new_end != *end {
-                let after = self.bytes.get(new_end..).unwrap_or(&[]);
-                let mut skip = 0;
-                while after.get(skip).is_some_and(|&b| lex::is_white(b)) {
-                    skip += 1;
-                }
-                if after
-                    .get(skip..)
-                    .is_some_and(|s| s.starts_with(b"endstream"))
-                {
-                    fixes.push((index, new_end));
-                }
-            }
+        for index in 0..self.revisions.len() {
+            self.fix_indirect_length(index);
         }
-        for (index, new_end) in fixes {
-            if let Object::Stream(_, _, ref mut end) = self.revisions[index].object {
-                *end = new_end;
-            }
+    }
+
+    fn fix_indirect_length(&mut self, index: usize) {
+        let Object::Stream(dict, start, end) = &self.revisions.at(index).object else {
+            return;
+        };
+        let Some(Object::Ref(_)) = get(dict, "Length") else {
+            return;
+        };
+        let Some(length) = self.whole(dict, "Length") else {
+            return;
+        };
+        let new_end = start.saturating_add(length);
+        if new_end != *end
+            && word_after(self.bytes, new_end, b"endstream").is_some()
+            && let Object::Stream(_, _, end) = &mut self.revisions[index].object
+        {
+            *end = new_end;
         }
     }
 
     fn read_trailers(&mut self) {
-        let mut search = xref::KeywordSearch::new(self.bytes, &self.ranges, 0);
+        let mut search = outside::KeywordSearch::new(self.bytes, &self.ranges, 0);
         while let Some(at) = search.end_of_next(b"trailer") {
             if self.room.full {
                 break;
@@ -395,106 +400,6 @@ impl<'a> Document<'a> {
             }
         }
         entry.map(|(_, value)| value)
-    }
-
-    /// Reads the objects of each object stream. A later copy of an object
-    /// in the file replaces an earlier one, as an incremental update does
-    /// (ISO 32000-1, clause 7.5.6).
-    #[inline(never)]
-    fn object_streams(&mut self, sink: &mut Sink<'_>) {
-        let direct = self.revisions.len();
-        for i in 0..self.order.len() {
-            let index = self.order.at(i).1;
-            let Revision {
-                number: stm_number,
-                offset: position,
-                ref object,
-                ..
-            } = *self.revisions.at(index);
-            let Some(dict) = object.dict() else { continue };
-            if self.name(dict, "Type") != Some("ObjStm") {
-                continue;
-            }
-            let site = object_site(stm_number);
-            let Some(data) = self.stream_data(sink, object, &site) else {
-                continue;
-            };
-            let count = self.whole(dict, "N");
-            let first = self.whole(dict, "First");
-            let (Some(count), Some(first)) = (count, first) else {
-                sink.note(&site, crate::shield::Message::ObjectStreamHeader);
-                continue;
-            };
-            let mut header = Lexer::new(&data, 0, self.max_depth);
-            let mut offsets = HashMap::new();
-            let mut repeated = false;
-            for _ in 0..count.min(data.len()) {
-                let (Some(number), Some(offset)) = (header.next_float(), header.next_float())
-                else {
-                    break;
-                };
-                let (Some(key), Some(offset)) = (lex::whole(number), lex::whole(offset)) else {
-                    continue;
-                };
-                let Ok(inner) = u32::try_from(key) else {
-                    continue;
-                };
-                self.room.take(OBJECT_ITEMS);
-                if self.room.full {
-                    break;
-                }
-                let object = match offsets.get(&offset) {
-                    None => {
-                        offsets.insert(offset, key);
-                        let start = first.saturating_add(offset);
-                        let mut lexer = self.room.lexer(&data, start, self.max_depth);
-                        let object = lexer.object();
-                        self.room.settle_read(&lexer, start);
-                        object
-                    }
-                    Some(&same) => {
-                        repeated = true;
-                        u32::try_from(same)
-                            .ok()
-                            .filter(|&same| same != inner)
-                            .map(Object::Ref)
-                    }
-                };
-                if let Some(object) = object
-                    && self
-                        .current
-                        .get(&key)
-                        .is_none_or(|&index| self.revisions.at(index).offset < position)
-                {
-                    self.revisions.push(Revision {
-                        number: inner,
-                        offset: position,
-                        source_stm: Some(stm_number),
-                        object,
-                    });
-                    self.index_object(self.revisions.len() - 1);
-                }
-            }
-            self.room.too_deep |= header.too_deep;
-            let mut lexer = self.room.lexer(&data, 0, self.max_depth);
-            lexer.unclosed_left = Some(MAX_UNCLOSED);
-            lexer.skip_to_end();
-            self.room.settle(&lexer);
-            let comments: Vec<_> = lexer.comments.iter().map(|&(_, text)| text).collect();
-            let comments = comments.join(&b'\n');
-            check(
-                sink,
-                rules::PDF_COMMENT,
-                &site,
-                &String::from_utf8_lossy(&comments),
-            );
-            if repeated {
-                sink.note(&site, Message::ObjectStreamOffset);
-            }
-        }
-        if self.revisions.len() != direct {
-            self.order_objects();
-        }
     }
 
     fn resolve<'o>(&'o self, mut object: &'o Object) -> &'o Object {
@@ -531,7 +436,7 @@ impl<'a> Document<'a> {
 
     #[inline(never)]
     fn whole(&self, dict: &Dict, key: &str) -> Option<usize> {
-        self.number(dict, key).and_then(lex::whole)
+        self.number(dict, key).and_then(object::whole)
     }
 
     #[inline(never)]
@@ -720,7 +625,7 @@ impl<'a> Document<'a> {
                 continue;
             }
             let raw = self.bytes.get(*start..*end).unwrap_or(&[]);
-            if get(dict, "Filter").is_none() && find(raw, b"BT").is_none() {
+            if self.filters(dict).names.is_empty() && find(raw, b"BT").is_none() {
                 continue;
             }
             let site = object_site(number);
@@ -741,7 +646,7 @@ impl<'a> Document<'a> {
                     || (Some(offset) == binary_line
                         && comment
                             .iter()
-                            .all(|&byte| byte >= 0x80 || lex::is_white(byte)));
+                            .all(|&byte| byte >= 0x80 || is_whitespace(byte)));
                 if !marker {
                     check(sink, rules::PDF_COMMENT, &site, &text);
                 }
@@ -757,9 +662,9 @@ impl<'a> Document<'a> {
         {
             let bytes = self.bytes.get(..end).unwrap_or(self.bytes);
             let mut lexer = Lexer::new(bytes, start, self.max_depth);
-            lexer.unclosed_left = Some(MAX_UNCLOSED);
+            lexer.tokens.open_string = REREAD_UNCLOSED;
             while let Some(token) = lexer.token() {
-                if let lex::Token::Object(object) = token {
+                if let object::Token::Object(object) = token {
                     let mut found = Vec::new();
                     push_dictionaries(&mut found, 0, &object);
                     for (_, _, dict) in found {

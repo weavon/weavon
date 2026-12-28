@@ -1,0 +1,87 @@
+\input setup.inc
+\say{\undefinedA x}
+\undefinedB
+\def\a#1.{(#1)}\def\b(#1){<#1>}\def\c#1{[#1]}
+\b x)
+\say{\b[x)}
+\setbox0\hbox{\c}
+\setbox0\hbox{\a b}
+\setbox0\hbox{\a x
+
+y.}
+\long\def\a#1.{(#1)}\setbox0\hbox{\a x
+
+y.}
+\def\d#2{x}\mean\d
+\def\d#1#3{x}\mean\d
+\def\d#1{#2}\mean\d
+\def\d#1#x{y}\mean\d
+\def\d#1#2#3#4#5#6#7#8#9#1{y}\mean\d
+\def\d}{x}\mean\d
+\say{\csname a\relax b\endcsname}
+\say{\number x}
+\say{\number}
+\count1=99999999999 \say{\the\count1}
+\count1="FFFFFFFFF \say{\the\count1}
+\dimen1=99999pt \say{\the\dimen1}
+\dimen1=5 \say{\the\dimen1}
+\dimen1=5xx \say{\the\dimen1}
+\dimen1=pt \say{\the\dimen1}
+\skip1=1mu \say{\the\skip1}
+\muskip1=1pt \say{\the\muskip1}
+\skip1=4pt \muskip1=\skip1 \say{\the\muskip1}
+\skip1=1pt plus 1fillll \say{\the\skip1}
+\count99999=5 \say{\the\count0}
+\count-1=6 \say{\the\count0}
+\toks99999={}
+{\catcode`!=16 \say{\the\catcode33}}
+{\catcode`!=-1 \say{\the\catcode33}}
+\lccode`a=-1 \say{\the\lccode`a}
+\mathchardef\x=99999 \mean\x
+\mathcode`a=99999 \say{\the\mathcode`a}
+\count1=99999 \multiply\count1 by 99999 \say{\the\count1}
+\divide\count1 by 0 \say{\the\count1}
+\dimen1=10000pt \multiply\dimen1 by 2 \say{\the\dimen1}
+\advance\relax by 1
+\advance x
+\the\relax
+\say{\the x}
+\say{\ifnum1x2 a\else b\fi}
+\say{\ifdim1x2pt a\else b\fi}
+\fi
+\else
+\or
+\iftrue\else\else\fi
+\ifcase0 \else\or\fi
+\unless x
+\unless\ifcase1 \fi
+\endgroup
+}
+{\endgroup}
+\begingroup}\endgroup
+\global x
+\long\let\x=a\mean\x
+\global\relax
+\protected\count1=5 \say{\the\count1}
+\def 5{y}
+\let 5=6
+\errmessage{own \c x}
+\say{\the\numexpr(1+2\relax}
+\say{\the\numexpr2147483647+1\relax}
+\say{\the\numexpr1/0\relax}
+\say{\the\numexpr1+(\relax}
+\say{\the\dimexpr16383pt+16383pt\relax}
+\say{\number`ab}
+\say{\number`\ab}
+\setbox0 x
+\setbox0=5
+\endcsname
+\outer\def\o{x}
+\def\t{\o}
+\setbox0\hbox{\c\o}
+\iffalse\o\fi
+\say{\expandafter\meaning\csname o\endcsname}
+\toks1={a\o b}
+\toks1=\count1}\say{\the\toks1}
+\immediate\write16{>>a}}
+\end

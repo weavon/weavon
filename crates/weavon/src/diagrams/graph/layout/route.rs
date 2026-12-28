@@ -1,13 +1,15 @@
 //! Edge waypoints for the layered layout.
 
-use std::collections::HashMap;
-
 use super::Item;
 use super::coordinate::Grid;
+use crate::StrResult;
+use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::Endpoint;
 use crate::diagrams::metrics::Metrics;
+use weavon_ast::SortCold as _;
 
-/// The bend points of each edge, in edge direction.
+/// The bend points of each edge, in edge direction. An edge goes straight
+/// through a rank that it only passes, so it does not touch the nodes there.
 pub(super) fn edge_middle(
     chains: &[Vec<(usize, usize)>],
     reversed: &[bool],
@@ -21,7 +23,11 @@ pub(super) fn edge_middle(
                 .iter()
                 .skip(1)
                 .take(chain.len().saturating_sub(2))
-                .filter_map(|&(layer, slot)| grid.centers.get(layer)?.get(slot).copied())
+                .flat_map(|&(layer, slot)| {
+                    let (along, across) = grid.centers[layer][slot];
+                    let half = grid.thickness[layer] / 2.0;
+                    [(along, across - half), (along, across + half)]
+                })
                 .map(|point| grid.to_xy(point))
                 .collect();
             if backward {
@@ -46,6 +52,7 @@ pub(super) struct OrthogonalInput<'a> {
     pub(super) layers: &'a [Vec<Item>],
     pub(super) grid: &'a Grid,
     pub(super) metrics: &'a Metrics,
+    pub(super) budget: &'a Budget,
 }
 
 /// The endpoints of one edge on one side of a node, for port assignment.
@@ -54,8 +61,7 @@ struct PortEntry {
     edge: usize,
     from: bool,
     other: f64,
-    other_group: bool,
-    other_side: (u8, usize, bool),
+    other_side: usize,
     extent: f64,
 }
 
@@ -75,6 +81,8 @@ struct ChannelLane {
     split: Option<f64>,
 }
 
+type ChannelLanes = Vec<Option<ChannelLane>>;
+
 impl ChannelLane {
     fn single(at: f64) -> Self {
         Self {
@@ -92,12 +100,12 @@ impl ChannelLane {
 /// keeps one lateral lane through the intermediate ranks instead of
 /// following the virtual points of each rank, so its run stays straight.
 /// Parallel runs at one rank boundary take separate lanes in the channel.
-pub(super) fn orthogonal_edge_middle(input: &OrthogonalInput<'_>) -> Vec<Vec<(f64, f64)>> {
+pub(super) fn orthogonal_edge_middle(input: &OrthogonalInput<'_>) -> StrResult<Vec<Vec<Point>>> {
     let mut router = Router::new(input);
     router.assign_ports();
-    let lanes = router.long_lanes();
-    let (first_channel, last_channel) = router.channels(&lanes);
-    router.waypoints(&lanes, &first_channel, &last_channel)
+    let lanes = router.long_lanes()?;
+    let (first_channel, last_channel) = router.channels(&lanes)?;
+    Ok(router.waypoints(&lanes, &first_channel, &last_channel))
 }
 
 /// The state of one orthogonal routing pass.
@@ -133,8 +141,15 @@ impl<'a, 'b> Router<'a, 'b> {
     /// Gives each edge a port on each present side of its node.
     fn assign_ports(&mut self) {
         let input = self.input;
-        let count = input.chains.len();
-        let mut sides: HashMap<(u8, usize, bool), Vec<PortEntry>> = HashMap::new();
+        let nodes = input.node_center.len();
+        let side = |end: Endpoint, after: bool| {
+            let id = match end {
+                Endpoint::Node(i) => i,
+                Endpoint::Group(i) => nodes + i,
+            };
+            2 * id + usize::from(after)
+        };
+        let mut sides = vec![Vec::new(); 2 * (nodes + input.group_boxes.len())];
         for (index, chain) in input.chains.iter().enumerate() {
             let (Some(&(first_layer, _)), Some(&(last_layer, _))) = (chain.first(), chain.last())
             else {
@@ -152,97 +167,64 @@ impl<'a, 'b> Router<'a, 'b> {
             let Some(&(from, to)) = input.edges.get(index) else {
                 continue;
             };
-            let low_key = |end: Endpoint, id: usize| {
-                let kind = match end {
-                    Endpoint::Node(_) => 0,
-                    Endpoint::Group(_) => 1,
-                };
-                (kind, id)
-            };
-            let (kind, id) = low_key(from, endpoint_id(from));
-            let (other_kind, other_id) = low_key(to, endpoint_id(to));
-            sides
-                .entry((kind, id, !backward))
-                .or_default()
-                .push(PortEntry {
-                    edge: index,
-                    from: true,
-                    other: to_lat,
-                    other_group: matches!(to, Endpoint::Group(_)),
-                    other_side: (other_kind, other_id, backward),
-                    extent: from_extent,
-                });
-            let (kind, id) = low_key(to, endpoint_id(to));
-            let (other_kind, other_id) = low_key(from, endpoint_id(from));
-            sides
-                .entry((kind, id, backward))
-                .or_default()
-                .push(PortEntry {
-                    edge: index,
-                    from: false,
-                    other: from_lat,
-                    other_group: matches!(from, Endpoint::Group(_)),
-                    other_side: (other_kind, other_id, !backward),
-                    extent: to_extent,
-                });
+            let source = side(from, !backward);
+            let target = side(to, backward);
+            sides[source].push(PortEntry {
+                edge: index,
+                from: true,
+                other: to_lat,
+                other_side: target,
+                extent: from_extent,
+            });
+            sides[target].push(PortEntry {
+                edge: index,
+                from: false,
+                other: from_lat,
+                other_side: source,
+                extent: to_extent,
+            });
         }
-        let mut from_port = vec![0.0; count];
-        let mut to_port = vec![0.0; count];
         let base = input.metrics.port_spacing;
-        let side_counts: HashMap<(u8, usize, bool), usize> = sides
+        let group_sides = &sides[2 * nodes..];
+        let single: Vec<_> = group_sides
             .iter()
-            .map(|(&key, entries)| (key, entries.len()))
+            .map(|entries| entries.len() == 1)
             .collect();
-        for (&(kind, _, _), entries) in sides.iter_mut() {
+        for (side, entries) in sides.iter_mut().enumerate() {
+            if entries.is_empty() {
+                continue;
+            }
             for entry in entries.iter_mut() {
-                if entry.other_group && side_counts.get(&entry.other_side).copied() == Some(1) {
+                if entry.other_side >= 2 * nodes && single[entry.other_side - 2 * nodes] {
                     entry.other += base / 2.0;
                 }
             }
-            entries.sort_by(|a, b| {
+            entries.sort_cold_by(|a, b| {
                 a.other
                     .total_cmp(&b.other)
                     .then(a.edge.cmp(&b.edge))
                     .then(a.from.cmp(&b.from))
             });
             let count = entries.len();
-            if count == 0 || base <= 0.0 {
-                continue;
-            }
-            if count == 1 {
-                if kind == 1 {
-                    let entry = entries[0];
-                    let slot = if entry.from {
-                        &mut from_port[entry.edge]
-                    } else {
-                        &mut to_port[entry.edge]
-                    };
-                    *slot = base / 2.0;
-                }
-                continue;
-            }
-            let step = base * count as f64 / (count - 1) as f64;
-            let raw_max = step * (count - 1) as f64 / 2.0;
-            let extent = entries.first().map_or(0.0, |entry| entry.extent);
-            let max_offset = (extent / 2.0 - 8.0).max(0.0);
-            let scale = if raw_max > max_offset && raw_max > 0.0 {
-                max_offset / raw_max
+            let span = (count - 1) as f64;
+            let step = if count > 1 {
+                (base * count as f64).min((entries[0].extent - 16.0).max(0.0)) / span
             } else {
-                1.0
+                0.0
             };
             for (rank, entry) in entries.iter().enumerate() {
-                let offset = (rank as f64 - (count - 1) as f64 / 2.0) * step * scale;
+                let offset = if count == 1 && side >= 2 * nodes {
+                    base / 2.0
+                } else {
+                    (rank as f64 - span / 2.0) * step
+                };
                 if entry.from {
-                    if let Some(slot) = from_port.get_mut(entry.edge) {
-                        *slot = offset;
-                    }
-                } else if let Some(slot) = to_port.get_mut(entry.edge) {
-                    *slot = offset;
+                    self.from_port[entry.edge] = offset;
+                } else {
+                    self.to_port[entry.edge] = offset;
                 }
             }
         }
-        self.from_port = from_port;
-        self.to_port = to_port;
     }
 
     /// Returns the first and last rank, the low and high lateral coordinates,
@@ -272,13 +254,14 @@ impl<'a, 'b> Router<'a, 'b> {
     }
 
     /// Gives a long edge one lateral lane through its intermediate ranks.
-    fn long_lanes(&self) -> Vec<Option<f64>> {
+    fn long_lanes(&self) -> StrResult<Vec<Option<f64>>> {
         let count = self.input.chains.len();
         let clearance = 8.0;
         let lane_gap = 14.0;
         let mut used_lanes: Vec<f64> = Vec::new();
         let mut lanes: Vec<Option<f64>> = vec![None; count];
         for (index, chain) in self.input.chains.iter().enumerate() {
+            self.input.budget.step()?;
             let Some((first_layer, last_layer, low, high, _)) = self.bounds(index, chain) else {
                 continue;
             };
@@ -335,6 +318,7 @@ impl<'a, 'b> Router<'a, 'b> {
                 };
                 for side in sides {
                     for attempt in 0..=count {
+                        self.input.budget.step()?;
                         let step = lane_gap * attempt as f64;
                         let x = if side < 0.0 {
                             left - step
@@ -356,17 +340,16 @@ impl<'a, 'b> Router<'a, 'b> {
                 lanes[index] = Some(lane);
             }
         }
-        lanes
+        Ok(lanes)
     }
 
     /// Collects the horizontal runs at each rank boundary and gives each a lane.
-    fn channels(
-        &self,
-        lanes: &[Option<f64>],
-    ) -> (Vec<Option<ChannelLane>>, Vec<Option<ChannelLane>>) {
+    fn channels(&self, lanes: &[Option<f64>]) -> StrResult<(ChannelLanes, ChannelLanes)> {
         let count = self.input.chains.len();
-        let mut runs: HashMap<usize, Vec<BoundaryRun>> = HashMap::new();
+        let mut runs: Vec<Vec<BoundaryRun>> =
+            (0..self.input.layers.len()).map(|_| Vec::new()).collect();
         for (index, chain) in self.input.chains.iter().enumerate() {
+            self.input.budget.step()?;
             let Some((first_layer, last_layer, low, high, _)) = self.bounds(index, chain) else {
                 continue;
             };
@@ -375,7 +358,7 @@ impl<'a, 'b> Router<'a, 'b> {
             }
             if last_layer == first_layer + 1 {
                 if (high - low).abs() > 0.5 {
-                    runs.entry(first_layer).or_default().push(BoundaryRun {
+                    runs[first_layer].push(BoundaryRun {
                         edge: index,
                         slot: 0,
                         source: low,
@@ -384,7 +367,7 @@ impl<'a, 'b> Router<'a, 'b> {
                 }
             } else if let Some(lane) = lanes[index] {
                 if (lane - low).abs() > 0.5 {
-                    runs.entry(first_layer).or_default().push(BoundaryRun {
+                    runs[first_layer].push(BoundaryRun {
                         edge: index,
                         slot: 0,
                         source: low,
@@ -392,7 +375,7 @@ impl<'a, 'b> Router<'a, 'b> {
                     });
                 }
                 if (high - lane).abs() > 0.5 {
-                    runs.entry(last_layer - 1).or_default().push(BoundaryRun {
+                    runs[last_layer - 1].push(BoundaryRun {
                         edge: index,
                         slot: 1,
                         source: lane,
@@ -403,19 +386,15 @@ impl<'a, 'b> Router<'a, 'b> {
         }
         let mut first_channel: Vec<Option<ChannelLane>> = vec![None; count];
         let mut last_channel: Vec<Option<ChannelLane>> = vec![None; count];
-        for (&boundary, list) in runs.iter_mut() {
+        for (boundary, list) in runs.iter().enumerate() {
+            if list.is_empty() {
+                continue;
+            }
             let Some((low, high)) = free_channel(self.input, boundary) else {
                 continue;
             };
             let gap = (high - low).max(0.0);
-            list.sort_by(|a, b| {
-                a.edge
-                    .cmp(&b.edge)
-                    .then(a.slot.cmp(&b.slot))
-                    .then(a.source.total_cmp(&b.source))
-                    .then(a.target.total_cmp(&b.target))
-            });
-            let order = best_run_order(list);
+            let order = best_run_order(list, self.input.budget)?;
             let mut order_rank = vec![0usize; list.len()];
             for (rank, &position) in order.iter().enumerate() {
                 order_rank[position] = rank;
@@ -423,6 +402,7 @@ impl<'a, 'b> Router<'a, 'b> {
             let mut split = vec![false; list.len()];
             let mut follows: Vec<Vec<usize>> = vec![Vec::new(); list.len()];
             for first in 0..list.len() {
+                self.input.budget.step()?;
                 for second in first + 1..list.len() {
                     if split[first] || split[second] || !runs_swapped(&list[first], &list[second]) {
                         continue;
@@ -451,6 +431,7 @@ impl<'a, 'b> Router<'a, 'b> {
             let mut source_level = vec![0usize; list.len()];
             let mut target_level = vec![0usize; list.len()];
             for (position, part) in segments {
+                self.input.budget.step()?;
                 let run = &list[position];
                 let mid = (run.source + run.target) / 2.0;
                 let interval = match part {
@@ -507,7 +488,7 @@ impl<'a, 'b> Router<'a, 'b> {
                 *slot = Some(lane);
             }
         }
-        (first_channel, last_channel)
+        Ok((first_channel, last_channel))
     }
 
     /// Builds the waypoints of each edge in the low-to-high rank direction.
@@ -601,9 +582,10 @@ fn intervals_overlap(first: (f64, f64), second: (f64, f64)) -> bool {
 }
 
 fn runs_swapped(first: &BoundaryRun, second: &BoundaryRun) -> bool {
-    (first.source - second.target).abs() < 0.5
-        && (first.target - second.source).abs() < 0.5
-        && (first.source - first.target).abs() > 0.5
+    const STROKE_WIDTH: f64 = 1.5;
+    (first.source - second.target).abs() < STROKE_WIDTH
+        && (first.target - second.source).abs() < STROKE_WIDTH
+        && (first.source - first.target).abs() > STROKE_WIDTH
 }
 
 fn push_channel_run(points: &mut Vec<Point>, from: f64, to: f64, lane: ChannelLane) {
@@ -635,18 +617,18 @@ fn run_crossings(shallow: &BoundaryRun, deep: &BoundaryRun) -> usize {
 /// Orders the runs of one channel from the source rank to the target rank
 /// so that the horizontal lanes cross as few vertical edge segments as
 /// possible.
-fn best_run_order(list: &[BoundaryRun]) -> Vec<usize> {
+fn best_run_order(list: &[BoundaryRun], budget: &Budget) -> StrResult<Vec<usize>> {
     let count = list.len();
     if count <= 1 {
-        return (0..count).collect();
-    }
-    let mut crossing = vec![vec![0usize; count]; count];
-    for first in 0..count {
-        for second in 0..count {
-            crossing[first][second] = run_crossings(&list[first], &list[second]);
-        }
+        return Ok((0..count).collect());
     }
     if count <= 6 {
+        let mut crossing = vec![vec![0usize; count]; count];
+        for first in 0..count {
+            for second in 0..count {
+                crossing[first][second] = run_crossings(&list[first], &list[second]);
+            }
+        }
         let mut best_cost = 0usize;
         for (first, row) in crossing.iter().enumerate() {
             for &cost in row.iter().skip(first + 1) {
@@ -664,30 +646,27 @@ fn best_run_order(list: &[BoundaryRun]) -> Vec<usize> {
             &mut best,
             0,
         );
-        return best;
+        return Ok(best);
     }
     let mut order: Vec<usize> = Vec::with_capacity(count);
     for candidate in 0..count {
-        let mut best_position = order.len();
-        let mut best_added = usize::MAX;
-        for position in 0..=order.len() {
-            let mut added = 0;
-            for (slot, &other) in order.iter().enumerate() {
-                let (shallow, deep) = if slot < position {
-                    (other, candidate)
-                } else {
-                    (candidate, other)
-                };
-                added += crossing[shallow][deep];
-            }
+        let mut added: usize = order
+            .iter()
+            .map(|&other| run_crossings(&list[candidate], &list[other]))
+            .sum();
+        let (mut best_added, mut best_position) = (added, 0);
+        for (slot, &other) in order.iter().enumerate() {
+            budget.step()?;
+            added -= run_crossings(&list[candidate], &list[other]);
+            added += run_crossings(&list[other], &list[candidate]);
             if added < best_added {
                 best_added = added;
-                best_position = position;
+                best_position = slot + 1;
             }
         }
         order.insert(best_position, candidate);
     }
-    order
+    Ok(order)
 }
 
 fn search_run_order(
@@ -740,7 +719,7 @@ fn free_channel(input: &OrthogonalInput<'_>, boundary: usize) -> Option<(f64, f6
             blocked.push((lo, hi));
         }
     }
-    blocked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    blocked.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut best = None;
     let mut cursor = low;
     for (lo, hi) in blocked.into_iter().chain(std::iter::once((high, high))) {
@@ -749,16 +728,7 @@ fn free_channel(input: &OrthogonalInput<'_>, boundary: usize) -> Option<(f64, f6
         }
         cursor = cursor.max(hi);
     }
-    if high - cursor >= 8.0 && best.is_none_or(|(a, b): (f64, f64)| high - cursor > b - a) {
-        best = Some((cursor, high));
-    }
     Some(best.unwrap_or((low, high)))
-}
-
-fn endpoint_id(end: Endpoint) -> usize {
-    match end {
-        Endpoint::Node(index) | Endpoint::Group(index) => index,
-    }
 }
 
 fn endpoint_geometry(
