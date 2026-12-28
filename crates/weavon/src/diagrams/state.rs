@@ -689,7 +689,7 @@ fn parse_note_place(place: &str) -> Option<(NoteSide, &str)> {
     }
 }
 
-fn is_end_note(line: &str) -> bool {
+pub(super) fn is_end_note(line: &str) -> bool {
     let mut words = line.split_whitespace();
     words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
         && words.next().is_some_and(|w| w.eq_ignore_ascii_case("note"))

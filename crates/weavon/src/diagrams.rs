@@ -337,64 +337,39 @@ fn draw_mermaid(
     render(&chart)
 }
 
-/// Adds the accessible title and description to a drawing. The title becomes
-/// the accessible name in place of the `aria-label`, and the description is
-/// named by `aria-describedby`.
+/// Adds the accessible title and description to a drawing. The title replaces
+/// the generic `aria-label` as the accessible name.
 fn with_accessibility(svg: String, ids: &str, accessibility: &source::Accessibility) -> String {
-    if accessibility.is_empty() {
+    let source::Accessibility { title, description } = accessibility;
+    if title.is_none() && description.is_none() {
         return svg;
     }
-    let Some(open_end) = svg.find('>') else {
+    let Some((start, rest)) = svg.split_once(" aria-label=\"") else {
         return svg;
     };
+    let Some((label, rest)) = rest.split_once('"') else {
+        return svg;
+    };
+    let Some((attributes, body)) = rest.split_once('>') else {
+        return svg;
+    };
+    let mut out = start.to_owned();
     let mut elements = String::new();
-    let mut title_id = None;
-    let mut desc_id = None;
-    if let Some(title) = &accessibility.title {
-        let id = crate::util::cat3("rd-", ids, "-title");
-        elements.push_str("<title id=\"");
-        elements.push_str(&id);
-        elements.push_str("\">");
-        svg::push_esc(&mut elements, title);
-        elements.push_str("</title>");
-        title_id = Some(id);
-    }
-    if let Some(description) = &accessibility.description {
-        let id = crate::util::cat3("rd-", ids, "-desc");
-        elements.push_str("<desc id=\"");
-        elements.push_str(&id);
-        elements.push_str("\">");
-        svg::push_esc(&mut elements, description);
-        elements.push_str("</desc>");
-        desc_id = Some(id);
-    }
-    let mut root = svg.get(..open_end).unwrap_or("").to_owned();
-    if title_id.is_some() {
-        root = remove_attribute(&root, "aria-label");
-    }
-    if let Some(id) = desc_id {
-        let named = format!("role=\"img\" aria-describedby=\"{id}\"");
-        root = root.replacen("role=\"img\"", &named, 1);
-    }
-    let mut out = root;
-    out.push('>');
-    out.push_str(&elements);
-    out.push_str(svg.get(open_end + 1..).unwrap_or(""));
-    out
-}
-
-/// Returns `tag` without the attribute `name`.
-fn remove_attribute(tag: &str, name: &str) -> String {
-    let needle = format!(" {name}=\"");
-    let Some(start) = tag.find(&needle) else {
-        return tag.to_owned();
+    let mut element = |out: &mut String, attribute: &str, name: &str, text: &str| {
+        let id = weavon_ast::join_text!("rd-", ids, "-", name);
+        svg::push_attr_str(out, attribute, &id);
+        crate::util::push_parts(&mut elements, &["<", name, " id=\"", &id, "\">"]);
+        svg::push_esc(&mut elements, text);
+        crate::util::push_parts(&mut elements, &["</", name, ">"]);
     };
-    let value_start = start + needle.len();
-    let Some(len) = tag.get(value_start..).and_then(|rest| rest.find('"')) else {
-        return tag.to_owned();
-    };
-    let mut out = tag.to_owned();
-    out.replace_range(start..value_start + len + 1, "");
+    match title {
+        Some(title) => element(&mut out, "aria-labelledby", "title", title),
+        None => svg::push_attr_str(&mut out, "aria-label", label),
+    }
+    if let Some(description) = description {
+        element(&mut out, "aria-describedby", "desc", description);
+    }
+    crate::util::push_parts(&mut out, &[attributes, ">", &elements, body]);
     out
 }
 
@@ -536,7 +511,7 @@ const SVG_ELEMENTS: &str =
     "svg defs marker path rect circle ellipse polygon line text tspan title desc";
 
 /// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label aria-describedby font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform";
+const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label aria-labelledby aria-describedby font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform";
 
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which

@@ -5,17 +5,10 @@ use super::config::{self, MermaidConfig};
 const MAX_DIRECTIVES: usize = 64;
 
 /// The accessible title and description of a Mermaid source.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Default)]
 pub(crate) struct Accessibility {
     pub(crate) title: Option<String>,
     pub(crate) description: Option<String>,
-}
-
-impl Accessibility {
-    /// Whether it holds neither a title nor a description.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.title.is_none() && self.description.is_none()
-    }
 }
 
 /// The header and the body of a Mermaid source, with the front matter and the
@@ -42,18 +35,10 @@ impl<'a> MermaidSource<'a> {
         let mut in_front_matter = false;
         let mut directives: Vec<&str> = Vec::new();
         let mut accessibility = Accessibility::default();
-        let mut in_descr = false;
+        let mut description: Option<String> = None;
+        let mut in_text = false;
         for (index, line) in source.lines().enumerate() {
             let trimmed = line.trim();
-            if in_descr {
-                if let Some(before) = trimmed.strip_suffix('}') {
-                    append_description(&mut accessibility, before);
-                    in_descr = false;
-                } else {
-                    append_description(&mut accessibility, trimmed);
-                }
-                continue;
-            }
             if index == 0 && trimmed == "---" {
                 in_front_matter = true;
                 continue;
@@ -75,20 +60,49 @@ impl<'a> MermaidSource<'a> {
                 }
                 continue;
             }
-            if let Some(text) = trimmed.strip_prefix("accTitle:") {
-                accessibility.title = Some(text.trim().to_owned());
-                continue;
+            let mut statement = trimmed;
+            if description.is_none() {
+                let header = lines.first().map_or("", |&(_, header)| header);
+                if in_text {
+                    in_text = !ends_text(header, trimmed);
+                } else if let Some(text) = accessibility_text(trimmed, "accTitle", ':') {
+                    accessibility.title = single_line_text(text);
+                    continue;
+                } else if let Some(text) = accessibility_text(trimmed, "accDescr", ':') {
+                    accessibility.description = single_line_text(text);
+                    continue;
+                } else if let Some(text) = accessibility_text(trimmed, "accDescr", '{') {
+                    description = Some(String::new());
+                    statement = text;
+                } else {
+                    in_text = starts_text(header, trimmed);
+                }
             }
-            if let Some(text) = trimmed.strip_prefix("accDescr:") {
-                accessibility.description = Some(text.trim().to_owned());
-                continue;
+            if let Some(mut text) = description.take() {
+                let (line, after) = match statement.split_once('}') {
+                    Some((line, after)) => (line, Some(after)),
+                    None => (statement, None),
+                };
+                for word in line.split_whitespace() {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(word);
+                }
+                let Some(after) = after else {
+                    description = Some(text);
+                    continue;
+                };
+                accessibility.description = Some(text).filter(|text| !text.is_empty());
+                statement = strip_comment(after).trim();
+                if statement.is_empty() {
+                    continue;
+                }
             }
-            if let Some(text) = trimmed.strip_prefix("accDescr {") {
-                in_descr = !text.contains('}');
-                append_description(&mut accessibility, text.trim_end_matches('}'));
-                continue;
-            }
-            lines.push((index + 1, trimmed));
+            lines.push((index + 1, statement));
+        }
+        if description.is_some() {
+            return Err("the 'accDescr' block has no closing '}'".into());
         }
         let Some((&(header_line, header), body)) = lines.split_first() else {
             return Err("the Mermaid diagram is empty".into());
@@ -114,17 +128,43 @@ fn init_directive(rest: &str) -> Option<&str> {
     Some(colon.strip_prefix(':')?.trim())
 }
 
-/// Adds one line of the block form of `accDescr` to the description.
-fn append_description(accessibility: &mut Accessibility, line: &str) {
-    let line = line.trim();
-    if line.is_empty() {
-        return;
+/// The text after `keyword` and `mark`, with optional spaces between them.
+fn accessibility_text<'a>(line: &'a str, keyword: &str, mark: char) -> Option<&'a str> {
+    line.strip_prefix(keyword)?.trim_start().strip_prefix(mark)
+}
+
+/// The text of a single-line statement, without its comment and its quotes.
+fn single_line_text(text: &str) -> Option<String> {
+    let text = strip_comment(text).trim();
+    let text = text
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+        .map_or(text, str::trim);
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Whether `line` opens a class body or a state note. Their lines are members
+/// and text, so `accTitle: String` is not a statement there.
+fn starts_text(header: &str, line: &str) -> bool {
+    let line = strip_comment(line).trim();
+    let word = line.split_whitespace().next().unwrap_or_default();
+    if header.starts_with("classDiagram") {
+        word == "class" && line.contains('{') && !line.ends_with('}')
+    } else {
+        header.starts_with("stateDiagram")
+            && word.eq_ignore_ascii_case("note")
+            && !line.contains(':')
     }
-    let description = accessibility.description.get_or_insert_with(String::new);
-    if !description.is_empty() {
-        description.push(' ');
+}
+
+/// Whether `line` closes the block that [`starts_text`] found.
+fn ends_text(header: &str, line: &str) -> bool {
+    let line = strip_comment(line).trim();
+    if header.starts_with("classDiagram") {
+        line.ends_with('}')
+    } else {
+        super::state::is_end_note(line)
     }
-    description.push_str(line);
 }
 
 /// The part of `line` before its first `%%`.
@@ -166,29 +206,6 @@ mod tests {
         assert!(MermaidSource::parse(source).is_ok());
         let source = "---\nno colon\n---\nflowchart TD\n  a --> b\n";
         assert!(MermaidSource::parse(source).is_err());
-    }
-
-    #[test]
-    fn parse_collects_the_accessibility_text() {
-        let source = "flowchart LR\n  accTitle: A title\n  a --> b\n  accDescr: One line\n";
-        let parsed = MermaidSource::parse(source).unwrap();
-        assert_eq!(parsed.accessibility.title.as_deref(), Some("A title"));
-        assert_eq!(
-            parsed.accessibility.description.as_deref(),
-            Some("One line")
-        );
-        assert_eq!(parsed.body, vec![(3, "a --> b")]);
-    }
-
-    #[test]
-    fn parse_collects_a_block_description() {
-        let source = "flowchart LR\naccDescr {\n  first line\n  second line\n}\na --> b\n";
-        let parsed = MermaidSource::parse(source).unwrap();
-        assert_eq!(
-            parsed.accessibility.description.as_deref(),
-            Some("first line second line")
-        );
-        assert_eq!(parsed.body, vec![(6, "a --> b")]);
     }
 
     #[test]

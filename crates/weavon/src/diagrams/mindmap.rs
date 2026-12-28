@@ -1,6 +1,6 @@
 //! Mermaid `mindmap` diagrams.
 
-use super::chart::{Chart, after_word, text_size, wrap};
+use super::chart::{Chart, text_size, wrap};
 use super::graph::check_label;
 use super::source::strip_comment;
 use super::svg::{Anchor, BOLD_WIDTH_SCALE, Paint, Svg, TextPaint, push_command};
@@ -78,12 +78,7 @@ fn parse(chart: &Chart<'_>, text: &str) -> crate::StrResult<Vec<Topic>> {
         let fail = |message: &'static str| crate::StrErr::from(message).at_line(number);
         let line = strip_comment(line).trim();
         // An icon and a class do not change the drawing.
-        if line.is_empty()
-            || line.starts_with(":::")
-            || line.starts_with("::icon")
-            || after_word(line, "accTitle").is_some()
-            || after_word(line, "accDescr").is_some()
-        {
+        if line.is_empty() || line.starts_with(":::") || line.starts_with("::icon") {
             continue;
         }
         let indent = raw

@@ -31,15 +31,12 @@ pub(super) struct Chart<'a> {
     pub(super) budget: &'a Budget,
 }
 
-/// The statements of a chart, without the comments, the title and the
-/// accessibility statements.
+/// The statements of a chart, without the comments and the title.
 pub(super) struct Statements<'a> {
     /// The text after the chart type in the first line.
     pub(super) head: &'a str,
     pub(super) lines: Vec<(usize, &'a str)>,
     pub(super) title: Option<String>,
-    /// The accessible name of the drawing.
-    name: Option<String>,
 }
 
 impl<'a> Chart<'a> {
@@ -55,25 +52,15 @@ impl<'a> Chart<'a> {
                 .map_or("", |(_, rest)| rest.trim()),
             lines: Vec::with_capacity(self.source.body.len()),
             title: None,
-            name: None,
         };
-        let mut in_description = false;
         for &(number, line) in &self.source.body {
             self.budget.step()?;
             let line = strip_comment(line).trim();
-            if in_description {
-                in_description = !line.ends_with('}');
-                continue;
-            }
             if line.is_empty() {
                 continue;
             }
             if let Some(title) = after_word(line, "title") {
                 out.title = Some(plain_text(title, number)?);
-            } else if let Some(rest) = after_word(line, "accTitle") {
-                out.name = Some(plain_text(rest.trim_start_matches(':'), number)?);
-            } else if let Some(rest) = after_word(line, "accDescr") {
-                in_description = rest.starts_with('{') && !rest.ends_with('}');
             } else {
                 out.lines.push((number, line));
             }
@@ -90,7 +77,7 @@ impl Statements<'_> {
         if let Some(title) = title {
             svg.title(title);
         }
-        svg.finish(self.name.as_deref().or(title).unwrap_or(kind))
+        svg.finish(title.unwrap_or(kind))
     }
 }
 
