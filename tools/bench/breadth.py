@@ -127,7 +127,6 @@ def content(path: pathlib.Path, output_format: str) -> bytes:
     """The part of an output that shows if two tools did the same work.
 
     The styles and the metadata of a ZIP document are different on purpose, so only its text parts count.
-    Each Pandoc version writes its own API version and its own key order into JSON, so only the values count.
     """
     try:
         if parts := CONTENT_PARTS.get(output_format):
@@ -138,10 +137,16 @@ def content(path: pathlib.Path, output_format: str) -> bytes:
             return b"\0".join(texts)
         if output_format == "json":
             tree = json.loads(path.read_bytes())
-            return json.dumps([tree["meta"], tree["blocks"]], sort_keys=True).encode()
+            return json.dumps([tree["pandoc-api-version"], tree["meta"], tree["blocks"]], sort_keys=True).encode()
         return path.read_bytes()
     except (zipfile.BadZipFile, ValueError, LookupError, TypeError) as error:
         raise ContentError(f"the output is not a valid {output_format} file: {error}") from error
+
+
+def output_fingerprint(path: pathlib.Path, output_format: str) -> tuple[int, str, int | None]:
+    data = content(path, output_format)
+    pages = pdf_engines.count_pdf_pages(data) if path.suffix == ".pdf" else None
+    return path.stat().st_size, hashlib.sha256(data).hexdigest(), pages
 
 
 @dataclasses.dataclass
@@ -191,21 +196,19 @@ def run_job(job: Job, tools: list[Tool], source: pathlib.Path, runs: int, timeou
             if code != 0:
                 record.error = f"exit code {code}: {bench_run.public_text(err.read_text(errors='replace'))[:200].strip()}"
                 continue
-            if "-o" in argv and not out.exists():
-                record.error = "no output file"
-                continue
-            if out.exists() and turn == 0:
-                record.output_bytes = out.stat().st_size
+            if "-o" in argv:
                 try:
-                    record.output_sha256 = hashlib.sha256(content(out, output_format)).hexdigest()
+                    if not out.exists():
+                        raise ContentError("no output file")
+                    output = output_fingerprint(out, output_format)
                 except ContentError as error:
-                    record.error = str(error)
+                    record.error = f"output mismatch on run {turn}: {error}" if turn else str(error)
                     continue
-                if job.output == "out.pdf":
-                    record.pages = pdf_engines.count_pdf_pages(out.read_bytes())
-            elif out.exists() and out.stat().st_size == 0 and record.output_bytes:
-                record.error = "an empty output after the first run"
-                continue
+                if turn == 0:
+                    record.output_bytes, record.output_sha256, record.pages = output
+                elif output != (record.output_bytes, record.output_sha256, record.pages):
+                    record.error = f"output mismatch on run {turn}"
+                    continue
             if turn:
                 record.add(sample)
     return records

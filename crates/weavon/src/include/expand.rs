@@ -1,5 +1,6 @@
 //! Expands the include directives of a document, one file at a time.
 
+use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Meta};
 use weavon_core::{
@@ -11,10 +12,13 @@ use crate::formats;
 use crate::util::{child_block_lists_mut, is_absolute_path, join_path, parent_dir};
 
 use super::data::{self, DataFormat, JsonOutcome};
+use super::spans::FileSpans;
 use super::{
     Directive, IncludeOptions, Key, MAX_INCLUDE_BYTES, bad_directive, decode_file, fail,
     format_for_path, is_within, select_text, shift_headings,
 };
+
+type Content = (Vec<Block>, Meta, Option<Arc<FileSpans>>);
 
 pub(super) struct State<'a> {
     options: &'a IncludeOptions,
@@ -46,6 +50,7 @@ pub(super) struct State<'a> {
 struct Expanded {
     blocks: Vec<Block>,
     meta: Meta,
+    spans: Option<Arc<FileSpans>>,
     /// The number of expansions, the first one included.
     expansions: usize,
     /// The size of the included text, in bytes.
@@ -90,24 +95,43 @@ impl<'a> State<'a> {
 impl State<'_> {
     /// Expands the directives of a list of blocks, and the directives in
     /// each nested list.
-    pub(super) fn expand_list(
+    pub(super) fn expand_document(
         &mut self,
         blocks: &mut Vec<Block>,
         dir: &str,
         meta: &mut Meta,
         context: &mut Context,
+    ) -> Result<Option<FileSpans>> {
+        let mut file = (context.track_source_spans() && !context.source_map().is_empty())
+            .then(|| FileSpans::record(blocks, context.span_table()));
+        self.expand_list(blocks, dir, meta, context, &mut file)?;
+        Ok(file)
+    }
+
+    fn expand_list(
+        &mut self,
+        blocks: &mut Vec<Block>,
+        dir: &str,
+        meta: &mut Meta,
+        context: &mut Context,
+        file: &mut Option<FileSpans>,
     ) -> Result<()> {
         let mut index = 0;
         while index < blocks.len() {
             if let Some(directive) = Directive::from_block(blocks.at(index)) {
-                let replacement = self.include(&directive, dir, meta, context)?;
+                let (replacement, spans) = self.include(&directive, dir, meta, context)?;
+                if let Some(file) = file {
+                    file.children.push(
+                        spans.unwrap_or_else(|| Arc::new(FileSpans::generated(&replacement))),
+                    );
+                }
                 let count = replacement.len();
                 blocks.splice(index..=index, replacement);
                 index += count;
                 continue;
             }
             for list in child_block_lists_mut(blocks.at_mut(index)) {
-                self.expand_list(list, dir, meta, context)?;
+                self.expand_list(list, dir, meta, context, file)?;
             }
             index += 1;
         }
@@ -122,7 +146,7 @@ impl State<'_> {
         dir: &str,
         meta: &mut Meta,
         context: &mut Context,
-    ) -> Result<Vec<Block>> {
+    ) -> Result<(Vec<Block>, Option<Arc<FileSpans>>)> {
         context.check_deadline()?;
         if directive.file.is_empty() {
             return Err(fail(
@@ -186,7 +210,7 @@ impl State<'_> {
         for (key, value) in expanded.meta.0 {
             meta.0.entry(key).or_insert(value);
         }
-        Ok(blocks)
+        Ok((blocks, expanded.spans))
     }
 
     /// Reads, selects and parses one file, and expands its own directives.
@@ -221,16 +245,17 @@ impl State<'_> {
             Some(_) => None,
             None => DataFormat::detect(&path, directive.get(Key::Format)),
         };
-        let (blocks, meta) = if table == Some(DataFormat::Xlsx) {
+        let (blocks, meta, spans) = if table == Some(DataFormat::Xlsx) {
             self.spend(0, bytes_read.len(), &path, context)?;
             let blocks = data::parse_xlsx(&bytes_read, directive, &path, context)?;
-            (blocks, Meta::default())
+            (blocks, Meta::default(), None)
         } else {
             self.expand_text(directive, table, bytes_read, &path, context)?
         };
         Ok(Expanded {
             blocks,
             meta,
+            spans,
             expansions: self.expansions - expansions,
             bytes: self.total_bytes - bytes,
             visits: self.visits.get(visits..).unwrap_or_default().to_vec(),
@@ -245,8 +270,9 @@ impl State<'_> {
         bytes: Vec<u8>,
         path: &str,
         context: &mut Context,
-    ) -> Result<(Vec<Block>, Meta)> {
+    ) -> Result<Content> {
         let mut text = decode_file(bytes, path, context)?;
+        let mut skipped = 0;
         let json = table == Some(DataFormat::Json);
         if table.is_some() && !json {
             data::check_delimited(&text, path, context)?;
@@ -254,7 +280,7 @@ impl State<'_> {
         let json_table =
             json && (directive.get(Key::Format).is_some() || directive.has_table_attrs());
         if table.is_none() || (directive.selects_text() && !json_table) {
-            text = select_text(&text, directive).map_err(|message| {
+            (text, skipped) = select_text(&text, directive).map_err(|message| {
                 bad_directive(
                     context,
                     path,
@@ -273,13 +299,13 @@ impl State<'_> {
                 && let JsonOutcome::Blocks(blocks) =
                     data::parse_json(text.as_bytes(), directive, path, context)?
             {
-                return Ok((blocks, Meta::default()));
+                return Ok((blocks, Meta::default(), None));
             }
-            return self.parse_text_document(text, "json", path, context);
+            return self.parse_text_document(text, skipped, "json", path, context);
         }
         if let Some(format) = table {
             let blocks = data::parse_delimited(&text, format, directive, path, context)?;
-            return Ok((blocks, Meta::default()));
+            return Ok((blocks, Meta::default(), None));
         }
         if let Some(language) = directive.get(Key::Code) {
             let classes = if language.is_empty() {
@@ -289,21 +315,22 @@ impl State<'_> {
             };
             let code = weavon_core::shared::text_from(text.trim_end_matches('\n'));
             let block = Block::code_block(Attr::new("", classes, vec![]), code);
-            return Ok((vec![block], Meta::default()));
+            return Ok((vec![block], Meta::default(), None));
         }
         let format = directive
             .get(Key::Format)
             .unwrap_or_else(|| format_for_path(path));
-        self.parse_text_document(text, format, path, context)
+        self.parse_text_document(text, skipped, format, path, context)
     }
 
     fn parse_text_document(
         &mut self,
         selected: String,
+        skipped: u32,
         format: &str,
         path: &str,
         context: &mut Context,
-    ) -> Result<(Vec<Block>, Meta)> {
+    ) -> Result<Content> {
         let reader = formats::text_reader_with_mode(format, CompatMode::Native)
             .ok_or_else(|| Error::UnknownReader(weavon_core::shared::text_from(format)))?;
         let mut options = self.reader_options.clone();
@@ -314,19 +341,34 @@ impl State<'_> {
             name: weavon_core::shared::text_from(path),
             text: weavon_core::shared::text_owned(selected),
         }]);
-        // The span table holds the spans of the parent file. An included
-        // file has other offsets, so its read records no spans.
-        let track = context.track_source_spans();
-        context.set_track_source_spans(false);
-        let included = reader.read(&sources, &options, context);
-        context.set_track_source_spans(track);
-        let mut included = included?;
-        self.stack.push(path.to_owned());
-        let mut blocks = std::mem::take(&mut included.blocks);
-        let result = self.expand_list(&mut blocks, &parent_dir(path), &mut included.meta, context);
-        self.stack.pop();
-        result?;
-        Ok((blocks, included.meta))
+        let parent = std::mem::take(context.span_table_mut());
+        let result = reader
+            .read(&sources, &options, context)
+            .map_err(crate::BoxError::from)
+            .and_then(|mut included| {
+                self.stack.push(path.to_owned());
+                let result = self.expand_document(
+                    &mut included.blocks,
+                    &parent_dir(path),
+                    &mut included.meta,
+                    context,
+                );
+                self.stack.pop();
+                let spans = result?.map(|mut file| {
+                    file.name = path.to_owned();
+                    file.text = sources
+                        .0
+                        .into_iter()
+                        .next()
+                        .map(|source| source.text.into_string())
+                        .unwrap_or_default();
+                    file.skipped = skipped;
+                    Arc::new(file)
+                });
+                Ok((included.blocks, included.meta, spans))
+            });
+        *context.span_table_mut() = parent;
+        result
     }
 
     /// Checks that a file is in the root folder. A host with real files

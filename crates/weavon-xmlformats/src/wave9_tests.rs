@@ -801,6 +801,6 @@ fn jats_native_keeps_linked_supplements() {
     assert!(matches!(&native.blocks[4], Block::Div(block)
         if matches!(&block.1[0], Block::Para(inlines)
             if matches!(inlines.as_slice(), [Inline::Link(link)] if link.2.url == "protocol.pdf"))));
-    let compat = parse(weavon_core::CompatMode::Pandoc3_14);
+    let compat = parse(weavon_core::CompatMode::Pandoc);
     assert!(matches!(&compat.blocks[2], Block::Div(caption) if caption.0.id.is_empty()));
 }

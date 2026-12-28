@@ -48,7 +48,7 @@ fn default_writer_options_inner(format: &str, include_curdir: bool) -> WriterOpt
     let mut options = WriterOptions::default();
     options.extensions = crate::formats::default_extensions_of(format);
     options.number_offset = Vec::new();
-    let text = |value: &str| Val::Simple(weavon_layout::literal(value));
+    let text = |value: &str| Val::from(weavon_layout::literal(value));
     if include_curdir {
         let current = std::env::current_dir()
             .map(|path| path.display().to_string())
@@ -238,7 +238,9 @@ fn writer_fields(options: &WriterOptions) -> Vec<(&'static str, Field<'_>)> {
 /// Converts a template value to Lua. The depth limit applies to lists and maps.
 fn push_template_value(lua: &Lua, value: &Val, level: usize, max_depth: usize) -> Peek<Value> {
     Ok(match value {
-        Val::Simple(doc) => crate::layout::userdata(lua, doc.clone()).map_err(PeekError::thrown)?,
+        Val::Simple(doc) => {
+            crate::layout::userdata(lua, doc.as_layout().clone()).map_err(PeekError::thrown)?
+        }
         Val::List(items) => {
             let level = inner_level(level, max_depth)?;
             let mut values = Vec::with_capacity(items.len());

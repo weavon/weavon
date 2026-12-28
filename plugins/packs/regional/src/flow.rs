@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
+use weavon_plugin_kit::work::add;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Marker {
@@ -65,7 +66,7 @@ impl Flow {
 
     pub(crate) fn block(&mut self, block: Block) {
         self.close_lists(0);
-        self.blocks.push(block);
+        add(&mut self.blocks, block);
     }
 
     fn item(&mut self, item: Item, inlines: Vec<Inline>) {
@@ -79,7 +80,7 @@ impl Flow {
         self.close_lists(kept);
         let content = vec![Block::Plain(inlines)];
         match self.lists.last_mut() {
-            Some(open) if open.first.level == item.level => open.items.push(content),
+            Some(open) if open.first.level == item.level => add(&mut open.items, content),
             _ => self.lists.push(OpenList {
                 first: item,
                 items: vec![content],
@@ -93,7 +94,7 @@ impl Flow {
         {
             let block = list.into_block();
             let parent = self.lists.last_mut().and_then(|open| open.items.last_mut());
-            parent.unwrap_or(&mut self.blocks).push(block);
+            add(parent.unwrap_or(&mut self.blocks), block);
         }
     }
 

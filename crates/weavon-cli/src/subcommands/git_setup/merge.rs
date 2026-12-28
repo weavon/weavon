@@ -193,7 +193,7 @@ fn write_docx(
     }
     let mut context = run_context(true);
     context.media = media;
-    context.office_shadow = Some(source);
+    context.set_office_shadow(Some(source));
     let mut options = WriterOptions::default();
     options.extensions = docx_extensions();
     options.native_features = true;

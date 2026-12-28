@@ -11,14 +11,15 @@
 use std::collections::BTreeSet;
 
 use weavon_archive::xml::{QName, XmlElement, XmlNode};
-use weavon_ast::{Block, Inline, MathType};
-use weavon_core::shared::{named_entity, numeric_entity};
-use weavon_plugin_kit::doc::{text_cell, trim_end, words};
+use weavon_ast::{Block, Inline, MathType, Text};
+use weavon_core::shared::numeric_entity;
+use weavon_plugin_kit::doc::{concat, copy, push_word, text_cell, trim_end, words};
+use weavon_plugin_kit::entity;
 use weavon_plugin_kit::markup::{Dialect, MAX_NODES, Role, Walker, html_role};
-use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
-
-use crate::entity;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Work, can_hold, push};
+use weavon_plugin_kit::xml::all_text;
+use weavon_plugin_sdk::{Failure, has_room, proceed};
 
 /// The mark between the fields of a note.
 pub(super) const FIELD_MARK: char = '\u{1F}';
@@ -104,6 +105,7 @@ impl Units {
     /// `max` units, because the note then passes the limit.
     pub(super) fn add(&mut self, mut text: &str, max: u64) {
         while self.steps <= max
+            && proceed(0)
             && let Some(rest) = self.add_field(text.as_bytes(), max)
         {
             text = text.get(text.len() - rest..).unwrap_or_default();
@@ -125,11 +127,22 @@ impl Units {
 
     /// Adds the first field, and gives the length of the text after its end.
     fn add_field(&mut self, text: &[u8], max: u64) -> Option<usize> {
+        /// The number of bytes that the count reads between two questions to the host.
+        const ASKED_BYTES: usize = 1 << 10;
         let (mut words, mut marks) = (1, 0);
         let (mut is_tree, mut is_in_tag, mut has_end) = (false, false, false);
         let mut rest = text;
+        let mut ask_at = ASKED_BYTES;
+        let mut can_read = |read: usize| {
+            if read < ask_at {
+                return true;
+            }
+            ask_at = read + ASKED_BYTES;
+            proceed(0)
+        };
         let bytes = |rest: &[u8]| (text.len() - rest.len()) as u64 * UNITS_PER_BYTE;
         while marks + words * UNITS_PER_WORD + bytes(rest) <= max
+            && can_read(text.len() - rest.len())
             && let Some(at) = rest.iter().position(|&byte| HAS_UNITS[usize::from(byte)])
             && let Some((&byte, next)) = rest.get(at..).and_then(<[u8]>::split_first)
         {
@@ -163,8 +176,8 @@ impl Units {
                 b'=' | b'/' => 70,
                 b'}' if next.first() == Some(&b'}') => 8_000,
                 b'}' => 120,
-                b'&' if next.starts_with(b"nbsp") => 1_100,
-                b'&' if next.first().is_some_and(u8::is_ascii_alphabetic) => 3_200,
+                b'&' if next.starts_with(b"nbsp") => 1_600,
+                b'&' if next.first().is_some_and(u8::is_ascii_alphabetic) => 4_500,
                 b'&' => 1_100,
                 b'\\' if matches!(next, [b'(' | b')' | b'[' | b']', ..]) => 2_750,
                 b'[' if matches!(next, [b's' | b'l' | b'$', ..]) => 5_700,
@@ -240,12 +253,13 @@ impl Dialect for Field {
     }
 
     fn custom(&self, element: &XmlElement) -> Vec<Inline> {
-        let text = element.all_text();
+        let text = all_text(element);
+        let formula = || copy(text.trim()).into();
         match element.name.local.as_str() {
-            FORMULA => vec![Inline::Math(MathType::InlineMath, text.trim().into())],
-            DISPLAY => vec![Inline::Math(MathType::DisplayMath, text.trim().into())],
+            FORMULA => vec![Inline::Math(MathType::InlineMath, formula())],
+            DISPLAY => vec![Inline::Math(MathType::DisplayMath, formula())],
             _ => {
-                let mut reading = words(&format!("({text})"));
+                let mut reading = words(&concat(&["(", &text, ")"]));
                 trim_end(&mut reading);
                 reading
             }
@@ -284,9 +298,13 @@ fn next_mark(text: &str) -> Option<usize> {
 }
 
 fn nodes(html: &str, work: &Work) -> Result<Vec<XmlNode>, Failure> {
+    let mut text = String::new();
+    if !has_room(text.try_reserve_exact(html.len())) {
+        return Err(Failure::Limit);
+    }
     let mut tree = Tree {
         open: vec![element("")],
-        text: String::with_capacity(html.len()),
+        text,
         missing: Vec::new(),
         units: 0,
     };
@@ -294,6 +312,9 @@ fn nodes(html: &str, work: &Work) -> Result<Vec<XmlNode>, Failure> {
     while let Some(at) = next_mark(rest) {
         let (text, marked) = rest.split_at(at);
         tree.text.push_str(text);
+        if !proceed(0) {
+            return Err(Failure::Limit);
+        }
         rest = match tree.mark(marked) {
             Some(after) => after,
             None => {
@@ -335,7 +356,7 @@ impl Tree {
         if let Some((file, after)) = self.enclosed(text, "[sound:", "]") {
             let file = plain(file);
             let mut sound = element(SOUND);
-            sound.attrs.push((name("href"), file.as_str().into()));
+            sound.attrs.push((name("href"), copy(&file).into()));
             sound.children.push(XmlNode::Text(file.into()));
             self.child(sound);
             return Some(after);
@@ -370,20 +391,24 @@ impl Tree {
     }
 
     fn flush(&mut self) {
-        if !self.text.is_empty()
-            && let Some(parent) = self.open.last_mut()
-        {
-            parent
-                .children
-                .push(XmlNode::Text(self.text.as_str().into()));
-            self.text.clear();
+        if self.text.is_empty() {
+            return;
         }
+        let mut text = Text::default();
+        push_word(&mut text, &self.text);
+        self.text.clear();
+        self.add(XmlNode::Text(text));
     }
 
     fn child(&mut self, child: XmlElement) {
         self.flush();
+        self.add(XmlNode::Element(child));
+    }
+
+    /// Adds `node` to the innermost open element.
+    fn add(&mut self, node: XmlNode) {
         if let Some(parent) = self.open.last_mut() {
-            parent.children.push(XmlNode::Element(child));
+            let _ = push(&mut parent.children, node);
         }
     }
 
@@ -430,6 +455,7 @@ impl Tree {
         };
         if let Some(XmlNode::Text(text)) = cloze.children.last_mut()
             && let Some((answer, hint)) = text.split_once("::")
+            && can_hold(text.len())
         {
             cloze.attrs.push((name("hint"), hint.into()));
             *text = answer.into();
@@ -442,6 +468,7 @@ impl Tree {
     }
 
     fn tag<'t>(&mut self, text: &'t str) -> Option<&'t str> {
+        const LONG_NAME: usize = 1 << 10;
         if let Some(comment) = text.strip_prefix("<!--") {
             // Authors write `:<!-- -->:` for two colons that start no hint.
             self.flush();
@@ -457,6 +484,9 @@ impl Tree {
         }
         let name_end = body.find(|c: char| !c.is_ascii_alphanumeric());
         let (name, attributes) = body.split_at(name_end.unwrap_or(body.len()));
+        if name.len() > LONG_NAME && !can_hold(2 * name.len()) {
+            return None;
+        }
         let name = name.to_ascii_lowercase();
         let mut tag = element(&name);
         let Some(after) = read_attributes(attributes, &mut tag) else {
@@ -524,13 +554,16 @@ fn read_attributes<'t>(text: &'t str, tag: &mut XmlElement) -> Option<&'t str> {
                 value
             }
         };
-        let attribute = attribute.to_ascii_lowercase();
-        if matches!(attribute.as_str(), "href" | "src" | "alt") {
+        let known = ["href", "src", "alt"];
+        let known = known
+            .into_iter()
+            .find(|known| attribute.eq_ignore_ascii_case(known));
+        if let Some(attribute) = known {
             let value = plain(value);
             if attribute == "alt" && tag.name.local == "img" {
-                tag.children.push(XmlNode::Text(value.as_str().into()));
+                tag.children.push(XmlNode::Text(copy(&value).into()));
             }
-            tag.attrs.push((name(&attribute), value.into()));
+            tag.attrs.push((name(attribute), value.into()));
         }
     }
 }
@@ -552,7 +585,7 @@ fn reference(text: &str) -> Option<(String, &str)> {
             character?.to_string()
         }
         None if name[..end].bytes().all(|byte| byte.is_ascii_alphanumeric()) => {
-            named_entity(name)?.to_owned()
+            entity::named(name)?.to_owned()
         }
         None => return None,
     };
@@ -561,6 +594,9 @@ fn reference(text: &str) -> Option<(String, &str)> {
 
 pub(crate) fn plain(html: &str) -> String {
     let mut out = String::new();
+    if !has_room(out.try_reserve_exact(html.len())) {
+        return out;
+    }
     let last_end = html.rfind('>').unwrap_or(0);
     let mut rest = html;
     while let Some(at) = rest.find(['<', '&']) {
@@ -607,12 +643,15 @@ pub(crate) fn cloze_numbers(text: &str) -> Option<BTreeSet<u32>> {
     starts
         .filter_map(|(at, _)| cloze_start(text.get(at..)?))
         .flat_map(|(numbers, _)| numbers.split(','))
-        .map(|number| number.parse().ok())
+        .map(parse_number)
         .collect()
 }
 
 fn without_clozes(formula: &str) -> String {
     let mut out = String::new();
+    if !has_room(out.try_reserve_exact(formula.len())) {
+        return out;
+    }
     let end = formula.rfind("}}").map_or(0, |end| end + 2);
     let (mut rest, tail) = formula.split_at(end);
     while let Some(at) = rest.find("{{c") {

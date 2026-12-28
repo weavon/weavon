@@ -2,19 +2,24 @@
 //! the questions, an answer sheet that a scanner can read (optical mark
 //! recognition, OMR), and the answer key.
 
+mod brackets;
 mod fuel;
+mod keys;
 mod markdown;
+mod names;
+mod numbers;
 mod page;
 mod parse;
 mod score;
 
 use std::fmt;
-use std::mem::ManuallyDrop;
 
-use weavon_core::decode_text;
 use weavon_plugin_kit::read_all;
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::text::decode_text;
+use weavon_plugin_kit::work::{Kept, Work, can_hold, check_fuel};
 use weavon_plugin_sdk::{Failure, Input, Output};
+
+use numbers::Numbers;
 
 pub use score::{Outcome, Reading, Score, Thresholds};
 
@@ -177,24 +182,32 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let work = Work::of(input);
     let len = bytes.len();
     work.spend(len, fuel::UNITS_PER_READ_BYTE)?;
-    let text = decode_text(bytes).map_err(|_| Failure::UnknownFormat)?.text;
+    let text = decode_text(bytes, Failure::UnknownFormat)?.text;
     // Text that is not UTF-8 becomes longer.
     work.spend(text.len().saturating_sub(len), fuel::UNITS_PER_READ_BYTE)?;
-    let marks = fuel::Marks::count(&text);
-    let tag_lines = fuel::units_to_compare_tags(&text);
-    work.spend(1, marks.price + tag_lines)?;
-    let mut units = marks.units + tag_lines;
-    let counted = text.len() as u64 * fuel::UNITS_PER_COUNTED_BYTE;
-    check_fuel(units.saturating_sub(counted))?;
+    let marks = fuel::Marks::count(&text, &work)?;
+    let numbers = Numbers::count(&text)?;
+    let tags_and_numbers = fuel::units_to_compare_tags(&text) + numbers.units;
+    work.spend(1, marks.price + tags_and_numbers)?;
+    if !can_hold(usize::try_from(marks.memory).unwrap_or(usize::MAX)) {
+        return Err(Failure::Limit);
+    }
+    let mut units = marks.units + tags_and_numbers;
+    check_fuel(units)?;
+    let has_alias = fuel::has_alias(&text, &work)?;
+    let messages = marks
+        .keys
+        .check(&text, &marks, has_alias, numbers.longest, units, &work)?;
     // The run ends after the quiz, so it uses no fuel to release the tree and the quiz.
-    let tree = if fuel::has_alias(&text, &work)? {
-        let tree = ManuallyDrop::new(parse::tree(&text, fuel::alias_budget(&text, &work)?)?);
+    let tree = if has_alias {
+        let budget = fuel::alias_budget(&text, messages, &work)?;
+        let tree = Kept::new(parse::tree(&text, budget)?);
         units += fuel::units_of_tree(&tree);
         tree
     } else {
-        ManuallyDrop::new(parse::tree(&text, 0)?)
+        Kept::new(parse::tree(&text, 0)?)
     };
-    let quiz = ManuallyDrop::new(parse::quiz(&tree)?);
+    let quiz = Kept::new(parse::quiz(&tree)?);
     fuel::check(&quiz, units, input)?;
     page::write(&quiz, output)
 }

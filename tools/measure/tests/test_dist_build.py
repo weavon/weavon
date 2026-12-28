@@ -256,6 +256,18 @@ class PublishedBuild(unittest.TestCase):
                     for name in sorted(set(measured) - {"RUSTFLAGS"}):
                         self.assertEqual(build.env.get(name), measured[name], name)
 
+    def test_the_library_flags_keep_the_static_runtime_and_leave_delay_loading_to_the_cli(self):
+        flags = dist_build.library_rustflags("x86_64-pc-windows-msvc", {}).split()
+        for flag in ("-Ctarget-feature=+crt-static", "-Clink-arg=/OPT:ICF=5", "-Clink-arg=/DEBUG:NONE"):
+            self.assertIn(flag, flags)
+        self.assertNotIn("-Clink-arg=/DELAYLOAD:ws2_32.dll", flags)
+        self.assertNotIn("-Clink-arg=delayimp.lib", flags)
+        arm = dist_build.library_rustflags("aarch64-apple-darwin", {}).split()
+        self.assertIn("-Cllvm-args=-machine-outliner-reruns=1", arm)
+        self.assertNotIn("-Zlocation-detail=none", arm)
+        wasm = dist_build.library_rustflags("wasm32-unknown-unknown", {"CARGO_HOME": "cargo"})
+        self.assertEqual(wasm, f"--remap-path-prefix=cargo/registry/src/= --remap-path-prefix={ROOT}=w")
+
     def test_no_workflow_builds_the_program_without_the_recipe(self) -> None:
         own = re.compile(r"cargo (?:build|rustc)\b.*--profile dist\s.*-p weavon-cli\b")
         self.assertRegex('cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon', own)
@@ -321,6 +333,32 @@ class PublishedBuild(unittest.TestCase):
             for step, flags in steps.items():
                 with self.subTest(target=target, step=step):
                     self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
+
+    def test_only_apple_silicon_shares_generics_and_uses_z_for_the_standard_library(self) -> None:
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            apple = target == "aarch64-apple-darwin"
+            for without in (None, "share-generics", "small-std"):
+                with self.subTest(target=target, without=without):
+                    command = dist_build.cargo_command(target, without=without)
+                    flags = ["-Zinline-mir=yes"]
+                    if not apple or without == "share-generics":
+                        flags.append("-Zshare-generics=no")
+                    for crate in dist_build.HOT_CRATES:
+                        self.assertIn(f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}", command)
+                    for crate, default in (("core", 3), ("alloc", 3), ("std", "s")):
+                        level = "z" if apple and without != "small-std" else default
+                        self.assertIn(f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}", command)
+
+    def test_only_the_apple_silicon_program_merges_short_tails(self) -> None:
+        flag = "-tail-merge-size=1"
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                command = dist_build.cargo_command(target)
+                self.assertEqual(flag in " ".join(command), target == "aarch64-apple-darwin")
+                self.assertNotIn(flag, " ".join(dist_build.rustflags(target)))
+                self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="short-tails")))
 
     def test_only_the_program_crate_of_apple_silicon_gets_the_inline_hint_limit(self) -> None:
         flag = "-inlinehint-threshold=50"

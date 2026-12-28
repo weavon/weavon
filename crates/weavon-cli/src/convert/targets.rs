@@ -1,5 +1,6 @@
 use super::*;
 use pipeline::SharedRead;
+use weavon::os_path::decode;
 use weavon::shared::IntoText;
 
 const MAX_OUTPUTS: usize = 16;
@@ -18,7 +19,7 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
     for (index, OutputFile { path: output, .. }) in outputs.iter().enumerate() {
         let problem = if output == "-" {
             cold!("is standard output. Give a file name to each of more than one output.")
-        } else if Path::new(output).is_dir() {
+        } else if decode(output).is_dir() {
             cold!("is a folder. Give a file name.")
         } else if output.ends_with(std::path::is_separator) {
             cold!("ends with a path separator. Give a file name.")
@@ -31,7 +32,7 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             )
         } else if outputs[..index]
             .iter()
-            .any(|earlier| same_file(Path::new(&earlier.path), Path::new(output)))
+            .any(|earlier| same_file(&decode(&earlier.path), &decode(output)))
         {
             cold!("is given two times.")
         } else if inputs
@@ -39,7 +40,7 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             .filter(|input| *input != "-" && !is_http_url(input))
             .any(|input| {
                 let input = super::input_path(input, settings.native.mode);
-                same_file(Path::new(&*input), Path::new(output))
+                same_file(&decode(&input), &decode(output))
             })
         {
             "is an input file."
@@ -49,7 +50,7 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
         return Err(opt_err!("weavon: the output {} {}", output, problem));
     }
     for output in outputs {
-        crate::staged::replaced_permissions(Path::new(&output.path), output::OUTPUT_NEEDS)?;
+        crate::staged::replaced_permissions(&decode(&output.path), output::OUTPUT_NEEDS)?;
     }
     if !outputs.is_empty() && settings.native.loss_report.is_some() {
         return Err(opt_err!(
@@ -62,7 +63,7 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             .iter()
             .map(|output| &output.path)
             .chain(&settings.output_file)
-            .any(|output| output != "-" && same_file(Path::new(log), Path::new(output)))
+            .any(|output| output != "-" && same_file(Path::new(log), &decode(output)))
     {
         return Err(opt_err!(
             "weavon: --log {} is an output. Give the log another file name.",

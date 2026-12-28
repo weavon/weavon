@@ -25,6 +25,7 @@ ALLOWLIST_HEADER = "| From | To | Reason |"
 DISALLOWED_HEADER = "| Crate | Disallowed method | Reason |"
 ARROW_HEADER = "| Arrow | From | To | Owner |"
 MODEL_HEADER = "| Plane | Model crate |"
+BARRED_HEADER = "| From | Must not reach | Dependents | Dependents with dev links | Reason |"
 RANK = {"0": 0, "1": 1, "2a": 2, "2b": 2, "3": 3, "4": 4, "5": 5}
 FORMAT_LAYERS = {"2a", "2b"}
 PLANE_RULE_LAYERS = {"0", "1", "2a", "2b"}
@@ -33,6 +34,7 @@ NAME = re.compile(r"`([^`]+)`")
 ALLOWED = re.compile(r"`([^`]+)`( \(build only\))?")
 ALL_KINDS = frozenset({"normal", "build", "dev"})
 BUILD_ONLY = frozenset({"build"})
+DEV_ONLY = frozenset({"dev"})
 PLANE = re.compile(r"\bP\d\b")
 PLANE_GROUP = {"P2": "P1"}
 RUNTIME_PLANE = "P0"
@@ -58,11 +60,20 @@ class Arrow:
 
 
 @dataclass(frozen=True)
+class Barred:
+    source: str
+    target: str
+    dependents: int
+    dependents_with_dev: int
+
+
+@dataclass(frozen=True)
 class Record:
     layers: dict[str, Row]
     planned: dict[str, dict[str, frozenset[str]]]
     allowlist: frozenset[tuple[str, str]]
     disallowed: frozenset[tuple[str, str]]
+    barred: tuple[Barred, ...]
 
 
 @dataclass(frozen=True)
@@ -139,7 +150,11 @@ def parse_record(text: str) -> Record:
     planned = unique(PLANNED_HEADER, ((one_name(row[0]), allowed_kinds(row[4])) for row in table(text, PLANNED_HEADER, 5)))
     allowlist = frozenset(unique(ALLOWLIST_HEADER, (((one_name(row[0]), one_name(row[1])), None) for row in table(text, ALLOWLIST_HEADER, 3))))
     disallowed = frozenset(unique(DISALLOWED_HEADER, (((one_name(row[0]), one_name(row[1])), None) for row in table(text, DISALLOWED_HEADER, 3))))
-    return Record(layers, planned, allowlist, disallowed)
+    barred = unique(
+        BARRED_HEADER,
+        (((row[0], row[1]), Barred(one_name(row[0]), one_name(row[1]), int(row[2]), int(row[3]))) for row in table(text, BARRED_HEADER, 5)),
+    )
+    return Record(layers, planned, allowlist, disallowed, tuple(barred.values()))
 
 
 def parse_planes(text: str) -> Planes:
@@ -245,6 +260,36 @@ def check_layers(record: Record, links: dict[str, dict[str, frozenset[str]]]) ->
         f"{source} -> {target}: allowlist entry with no such dependency"
         for source, target in sorted(record.allowlist - used_allowlist)
     ]
+    return errors
+
+
+def chain(links: dict[str, dict[str, frozenset[str]]], start: str, target: str) -> list[str]:
+    """Returns the crates on a shortest path from start to target, or an empty list."""
+    seen, paths = {start}, [[start]]
+    for path in paths:
+        for dep in sorted(links[path[-1]].keys() - seen):
+            if dep == target:
+                return [*path, dep]
+            seen.add(dep)
+            paths.append([*path, dep])
+    return []
+
+
+def check_barred(record: Record, links: dict[str, dict[str, frozenset[str]]]) -> list[str]:
+    built = {crate: {dep: kinds for dep, kinds in deps.items() if kinds != DEV_ONLY} for crate, deps in links.items()}
+    errors = []
+    for row in record.barred:
+        unknown = [crate for crate in (row.source, row.target) if crate not in links]
+        if unknown:
+            errors += [f"{crate}: barred path names no workspace crate" for crate in unknown]
+            continue
+        path = chain(links, row.source, row.target)
+        if path:
+            errors.append(f"{row.source} must not reach {row.target}, but the path {' -> '.join(path)} exists")
+        for graph, listed, label in ((built, row.dependents, "Dependents"), (links, row.dependents_with_dev, "Dependents with dev links")):
+            found = [crate for crate in sorted(graph) if chain(graph, crate, row.target)]
+            if len(found) != listed:
+                errors.append(f"{row.target}: the column {label!r} says {listed}, but the count is {len(found)}: {', '.join(found)}")
     return errors
 
 
@@ -355,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, InputError, subprocess.CalledProcessError) as error:
         print(f"check_crates: {error}", file=sys.stderr)
         return 2
-    errors = check_layers(record, workspace.links) + check_planes(record, planes, workspace.links) + clippy_errors
+    errors = check_layers(record, workspace.links) + check_planes(record, planes, workspace.links) + check_barred(record, workspace.links) + clippy_errors
     for error in errors:
         print(f"check_crates: {error}", file=sys.stderr)
     if errors:

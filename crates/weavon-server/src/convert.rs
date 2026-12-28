@@ -146,7 +146,7 @@ pub(crate) fn convert(
     }
     let mut doc = match reader {
         Reader::Text(_) if from.name == FormatId::Csljson => {
-            weavon::citeproc::csljson::read_document_unpadded(
+            weavon_citeproc::csljson::read_document_unpadded(
                 params.text,
                 context.limits.max_nesting_depth,
             )?
@@ -440,7 +440,7 @@ pub(crate) fn find_resource(context: &mut Context, name: &str) -> Option<String>
 }
 
 fn set_language(language: Option<&MetaValue>, context: &mut Context) {
-    use weavon::citeproc::lang::{parse_lang, render_lang};
+    use weavon_citeproc::lang::{parse_lang, render_lang};
 
     let text = language.map(weavon_core::shared::stringify_meta);
     let table = text

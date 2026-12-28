@@ -355,7 +355,6 @@ pub(super) fn load_bytes(
             }
         }
     };
-    let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
     if reader_options.extensions.contains(Extension::XInclude) {
         let include = IncludeOptions {
             source_file: (!name.is_empty()).then(|| name.to_owned()),
@@ -365,6 +364,7 @@ pub(super) fn load_bytes(
         expand_includes(&mut doc, &include, context)
             .map_err(|error| include_error(error, context))?;
     }
+    let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
     if reader_options.extensions.contains(Extension::XCrossref) {
         let crossref = CrossrefOptions {
             chapters: chapters_from_meta(&doc.meta),

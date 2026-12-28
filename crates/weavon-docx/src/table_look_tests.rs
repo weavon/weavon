@@ -68,7 +68,7 @@ fn the_first_row_of_the_look_is_a_header_row_next_to_marked_rows() {
         .concat();
         rows(&table(&format!("<w:tbl>{look}{GRID}{body}</w:tbl>"), mode))
     };
-    let compat = CompatMode::Pandoc3_14;
+    let compat = CompatMode::Pandoc;
     assert_eq!(rows_of(&look("1"), compat), ("1 3 4".into(), "2 5".into()));
     assert_eq!(rows_of("", compat), ("1 2 3 4".into(), "5".into()));
 
@@ -87,7 +87,7 @@ fn the_first_row_of_the_look_is_a_header_row_next_to_marked_rows() {
 fn the_first_paragraph_of_a_cell_gives_the_alignment() {
     let cell = r#"<w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p></w:tc>"#;
     let body = format!(r#"<w:tbl>{GRID}<w:tr>{cell}</w:tr></w:tbl>"#);
-    let centered = table(&body, CompatMode::Pandoc3_14);
+    let centered = table(&body, CompatMode::Pandoc);
     assert_eq!(centered.col_specs[0].align, Alignment::AlignCenter);
     assert_eq!(
         centered.bodies[0].body[0].cells[0].align,
@@ -97,7 +97,7 @@ fn the_first_paragraph_of_a_cell_gives_the_alignment() {
     let head_only = [row("a", true, "center"), row("b", true, "right")].concat();
     let head = table(
         &format!("<w:tbl>{GRID}{head_only}</w:tbl>"),
-        CompatMode::Pandoc3_14,
+        CompatMode::Pandoc,
     );
     assert_eq!(head.col_specs[0].align, Alignment::AlignCenter);
 }

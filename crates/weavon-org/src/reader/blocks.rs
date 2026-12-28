@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod boundaries;
 mod greater;
 mod sections;
@@ -43,7 +44,7 @@ pub(super) fn heading_tags(title: &str) -> (&str, Vec<&str>) {
         !tag.is_empty()
             && tag
                 .chars()
-                .all(|c| c.is_alphanumeric() || "_@#%".contains(c))
+                .all(|c| is_haskell_alphanum(c) || "_@#%".contains(c))
     }) {
         (text.trim_end(), tags)
     } else {
@@ -66,7 +67,7 @@ pub(super) fn note_definition(line: &str) -> Option<(&str, &str)> {
     (!label.is_empty()
         && label
             .chars()
-            .all(|c| c.is_alphanumeric() || "-_".contains(c))
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
         && (body.is_empty() || body.starts_with(char::is_whitespace)))
     .then(|| (label, body.trim_start()))
 }

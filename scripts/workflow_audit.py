@@ -131,6 +131,10 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (SIZE, "measure", "Build and measure the base and the candidate"): "build: the release build of two commits, and a size record that size_ledger.py reads",
     (RELEASE, "release", "Combine the checksums"): "package: joins the checksum files of the archives",
     (RELEASE, "release", "Publish the GitHub Release"): "publish: uploads the archives and the checked notes",
+    **{
+        (PUBLISH, job, "Use the gate files of the workflow commit"): "setup: a manual run checks the tag with the gate files of its own commit"
+        for job in ("verify-version", "build-python-wheels", "build-python-wheels-linux", "check-python-dist")
+    },
     (PUBLISH, "verify-version", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (PUBLISH, "verify-version", "Choose the tag and the commit"): "setup: chooses the tag that the publish gate checks",
     (PUBLISH, "verify-version", "Fetch the annotated release tag"): "setup: restores the annotated tag that actions/checkout replaces",

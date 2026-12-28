@@ -590,7 +590,7 @@ mod tests {
             let read = |limit: Option<Duration>| {
                 let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
                 read_format(format, &text, |context| {
-                    context.set_compat_mode(CompatMode::Pandoc3_14);
+                    context.set_compat_mode(CompatMode::Pandoc);
                     context.set_deadline(deadline);
                 })
             };
@@ -712,7 +712,7 @@ mod tests {
         for &(start, unit, end, reps) in shapes {
             let text = format!("{start}{}{end}", unit.repeat(reps));
             let stopped = read_format("latex", &text, |context| {
-                context.set_compat_mode(CompatMode::Pandoc3_14);
+                context.set_compat_mode(CompatMode::Pandoc);
                 context.set_deadline(Some(Instant::now()));
             });
             assert_eq!(stopped, Err(Error::Timeout), "{start} / {unit}");
@@ -724,7 +724,7 @@ mod tests {
         let token = CancelToken::new();
         token.cancel();
         let cancelled = read_format("latex", &table_cancel_input, |context| {
-            context.set_compat_mode(CompatMode::Pandoc3_14);
+            context.set_compat_mode(CompatMode::Pandoc);
             context.set_cancel_token(Some(token.clone()));
         });
         assert_eq!(cancelled, Err(Error::Cancelled));

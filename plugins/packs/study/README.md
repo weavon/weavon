@@ -150,7 +150,7 @@ The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/fi
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
+The plugin asks the host for its fuel before each step, and a file that needs more fuel than the limit of the host ends with `Limit`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
 
 The plugin reads the fuel limit of the host at the start of the run, and its budgets scale with this limit. The steps that can give no text have the budget `Caps::budget` in `src/anki/fuel.rs`. Examples of these steps are a row, a card, and each code of the compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`.
 
@@ -160,17 +160,17 @@ A quiz has a budget to read it and a check before its first text (`src/quiz/fuel
 
 | Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| One note with two short fields and no HTML | approximately 17,500 | 1,350 notes | 28,000 notes |
-| One note with two fields of 8 words and no HTML | approximately 25,000 | 950 notes | 20,000 notes |
-| One note with two short fields and one bold word | approximately 30,500 | 750 notes | 16,000 notes |
-| One byte of a collection with no compression, without its notes | approximately 12 | 1,800,000 | 28,000,000 |
-| One question of 13 words with four choices | approximately 120,000 | 190 questions | 1,950 questions |
+| One note with two short fields and no HTML | approximately 18,000 | 1,300 notes | 27,300 notes |
+| One note with two fields of 8 words and no HTML | approximately 25,000 | 900 notes | 19,100 notes |
+| One note with two short fields and one bold word | approximately 32,000 | 720 notes | 15,300 notes |
+| One byte of a collection with no compression, without its notes | approximately 12 | 1,700,000 | 30,000,000 |
+| One question of 13 words with four choices | approximately 130,000 | 180 questions | 1,950 questions |
 
-The text of a note uses approximately 85 to 130 fuel for each byte. A collection with four million letters converts with 500 million when most of its words are long. When most of its words are short, or when each note has HTML, the result can be `Limit`.
+The text of a note uses approximately 75 to 130 fuel for each byte. A collection with four million letters converts with 500 million when most of its words are long. When most of its words are short, or when each note has HTML, the result can be `Limit`.
 
 A media file uses approximately 200 fuel, because the plugin reads only its name in the package.
 
-The first name of a character such as `&eacute;` uses approximately 12 million fuel, because the plugin makes the table of all names. The names `&amp;`, `&apos;`, `&gt;`, `&lt;`, `&nbsp;`, and `&quot;` do not use the table.
+The first name of a character such as `&alpha;` uses approximately 14.5 million fuel, because the plugin makes the table of all names. The usual names, such as `&amp;`, `&nbsp;`, and `&eacute;`, do not use the table. `NAMES_WITH_NO_TABLE` in `weavon-plugin-kit/src/entity.rs` gives them.
 
 The release profile builds this module for speed (`opt-level = 3`).
 

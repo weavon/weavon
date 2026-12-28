@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use weavon_scene::SceneContext as _;
 
 use weavon_ast::{Block, Inline};
 use weavon_scene::tree::{Slot, TreePath};
@@ -91,7 +92,7 @@ fn installed(family: &str, ps_name: &str) -> Font {
 }
 
 fn render_scene((doc, scene): (Pandoc, SceneDoc), setup: &mut Setup) -> Vec<Shown> {
-    setup.context.scene = Some(Arc::new(scene));
+    setup.context.set_scene(Some(Arc::new(scene)));
     shown(&render(&doc, setup))
 }
 
@@ -186,7 +187,7 @@ fn only_the_core_font_changes_its_size_for_a_word_font() {
     let han = face("测", "Weavon Han", "WeavonHan", 400, false, 1000);
     let mut setup = run(&[&han], false, &[]);
     let (doc, scene) = paragraphs(&[], &[("Calibri", "Q测")]);
-    setup.context.scene = Some(Arc::new(scene));
+    setup.context.set_scene(Some(Arc::new(scene)));
     let pdf = inflated(&render(&doc, &mut setup));
     let sizes = pdf
         .split(" Tf")

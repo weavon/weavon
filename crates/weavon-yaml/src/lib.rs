@@ -7,7 +7,7 @@
 //! type that Pandoc gives it. A [`YamlError`] gives the error text of Pandoc,
 //! with the source line and the caret.
 //!
-//! The crate has no dependency, and it does no input or output.
+//! The crate does no input or output.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 

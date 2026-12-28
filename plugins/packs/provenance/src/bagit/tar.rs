@@ -1,9 +1,8 @@
 //! The files of a tar archive (POSIX ustar, with the GNU long name and the
 //! pax `path` and `size` records).
 
-use std::mem::ManuallyDrop;
-
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_kit::zip::OtherName;
 use weavon_plugin_sdk::Failure;
 
@@ -16,8 +15,9 @@ const MAX_META_BYTES: u64 = 64 << 10;
 pub(super) const UNITS_PER_HEADER: u64 = 8_000;
 /// The measured fuel of a byte of the shortest pax record.
 const UNITS_PER_META_BYTE: usize = 45;
-/// The measured fuel to compare one byte of a path with the path of the header.
-const UNITS_PER_COMPARED_BYTE: u64 = 40;
+/// The measured fuel to check that one byte of a path is UTF-8, and to compare the path with
+/// the path of the header.
+const UNITS_PER_CHECKED_BYTE: u64 = 40;
 /// The measured fuel to decode one byte of a path that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 300;
 
@@ -65,11 +65,16 @@ fn field(bytes: &[u8]) -> &[u8] {
     bytes.get(..end.unwrap_or(bytes.len())).unwrap_or_default()
 }
 
-fn text(path: &[u8], work: &Work) -> Result<String, Failure> {
-    if std::str::from_utf8(path).is_err() {
-        work.spend(path.len(), UNITS_PER_WRONG_BYTE)?;
+/// The text of `path`, and whether it is UTF-8.
+fn text(path: Vec<u8>, work: &Work) -> Result<(String, bool), Failure> {
+    match String::from_utf8(path) {
+        Ok(text) => Ok((text, true)),
+        Err(error) => {
+            let path = error.as_bytes();
+            work.spend(path.len(), UNITS_PER_WRONG_BYTE)?;
+            Ok((String::from_utf8_lossy(path).into_owned(), false))
+        }
     }
-    Ok(String::from_utf8_lossy(path).into_owned())
 }
 
 /// Each pax record is `LENGTH KEY=VALUE` and a line end, and `LENGTH` counts
@@ -112,7 +117,7 @@ impl Next {
         if text.starts_with(b"+") {
             self.problem = Some(WRONG_NUMBER);
         }
-        std::str::from_utf8(text).ok()?.parse().ok()
+        parse_number(std::str::from_utf8(text).ok()?)
     }
 }
 
@@ -135,7 +140,7 @@ fn is_zero(bytes: &[u8]) -> bool {
 
 pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure> {
     // After a failure the run ends, so it uses no fuel to release the entries.
-    let mut items = ManuallyDrop::new(Vec::new());
+    let mut items = Kept::new(Vec::new());
     let mut next = Next::default();
     let mut offset = 0u64;
     while offset < bytes.len() {
@@ -196,16 +201,16 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                 let paths = HeaderPaths::of(header);
                 let (path, header_path) = match path {
                     Some(path) => {
-                        work.spend(path.len(), UNITS_PER_COMPARED_BYTE)?;
+                        work.spend(path.len(), UNITS_PER_CHECKED_BYTE)?;
                         let is_other = path != paths.path;
                         (path, is_other.then_some(paths.path))
                     }
                     None => (paths.path, None),
                 };
-                let is_utf8 = std::str::from_utf8(&path).is_ok();
+                let (path, is_utf8) = text(path, work)?;
                 let other = |path: Vec<u8>| {
                     work.spend(path.len(), UNITS_PER_PATH_BYTE)?;
-                    text(&path, work)
+                    text(path, work).map(|(text, _)| text)
                 };
                 let prefixed = paths.other.map(other).transpose()?;
                 let header_path = header_path.map(|path| {
@@ -218,7 +223,7 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                 });
                 let header_path = header_path.transpose()?;
                 items.push(Item {
-                    path: text(&path, work)?,
+                    path,
                     kind: if is_sparse {
                         Kind::Other
                     } else {
@@ -237,7 +242,7 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
             .and_then(|end| end.checked_next_multiple_of(BLOCK))
             .ok_or(Failure::Malformed)?;
     }
-    Ok(ManuallyDrop::into_inner(items))
+    Ok(Kept::into_inner(items))
 }
 
 /// The paths of the name field and the prefix field of a header.

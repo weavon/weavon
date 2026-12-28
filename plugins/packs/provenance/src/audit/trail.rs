@@ -1,9 +1,9 @@
-use std::collections::HashMap;
-
-use weavon_ast::json::JsonValue;
+use weavon_plugin_kit::doc::concat;
+use weavon_plugin_kit::json::JsonValue;
 
 use super::field;
 use crate::finding::{Findings, Level};
+use crate::names::{can_compare, table};
 
 /// One operation on an object. Each field can be empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,10 +60,15 @@ fn utc(time: &str) -> Option<&str> {
 }
 
 pub(super) fn check(events: &[Event], findings: &mut Findings) {
+    let Some(mut states) = table::<&str>(events.len()) else {
+        return;
+    };
     let mut last_time: Option<&str> = None;
-    let mut states: HashMap<&str, &str> = HashMap::new();
     let mut other_times = 0;
     for (index, event) in events.iter().enumerate() {
+        if !can_compare(&[&event.time, &event.object, &event.before]) {
+            break;
+        }
         let item = || format!("Event {}", index + 1);
         for (name, value) in [
             ("time", &event.time),
@@ -91,10 +96,11 @@ pub(super) fn check(events: &[Event], findings: &mut Findings) {
         if let Some(state) = state.filter(|_| !event.before.is_empty())
             && *state != event.before
         {
-            let text = format!(
-                "The state of {} before the event is not its state after the last event. A change is not in the trail.",
-                event.object
-            );
+            let text = concat(&[
+                "The state of ",
+                &event.object,
+                " before the event is not its state after the last event. A change is not in the trail.",
+            ]);
             findings.error(item(), text);
         }
         if !event.after.is_empty() {

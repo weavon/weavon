@@ -5,16 +5,18 @@
 //! around a field, and `®` for a line break in a field. The reader finds
 //! other delimiters, such as `^` and `|`, from the first line.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use weavon_core::DecodedText;
-use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::doc::{Cell, concat, copy};
+use weavon_plugin_kit::text::{lines, parse_number, skip_chars, split_once};
+use weavon_plugin_kit::work::{Kept, can_find_name, check_fuel, push};
+use weavon_plugin_sdk::{Failure, Output, fueled, has_room, proceed};
 
 use super::bates::{Bates, Break, Range, breaks};
 use crate::MAX_ROWS;
 use crate::finding::{Findings, UNITS_OF_FINDINGS};
+use crate::names::can_compare;
 use crate::page::{Page, count};
 
 /// The largest number of fields of a load file.
@@ -49,13 +51,13 @@ impl Delimiters {
     /// Finds the delimiters of `text` from the first field of its first line.
     /// It gives `None` when the line is not the first line of a load file.
     pub fn detect(text: &str) -> Option<Delimiters> {
-        let line = text.lines().next()?;
-        let quote = line.chars().next()?;
+        let quote = text.chars().next()?;
         if !matches!(quote, 'þ' | '^') {
             return None;
         }
+        let line = lines(text).next()?;
         let rest = line.get(quote.len_utf8()..)?;
-        let (name, after) = rest.split_once(quote)?;
+        let (name, after) = split_once(rest, quote.encode_utf8(&mut [0; 4]))?;
         let column = after.chars().next().unwrap_or('\u{14}');
         let is_valid = !name.trim().is_empty()
             && column != quote
@@ -192,10 +194,13 @@ impl Role {
     /// The role of the field `name`. Case, spaces, and punctuation do not
     /// change the result.
     pub fn of(name: &str) -> Option<Role> {
+        /// More letters than the longest name in [`ROLES`] has.
+        const LETTERS: usize = 32;
         let letters: String = name
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .map(|c| c.to_ascii_uppercase())
+            .take(LETTERS)
             .collect();
         ROLES
             .iter()
@@ -226,7 +231,7 @@ impl<'t> Records<'t> {
     fn quoted(&mut self) -> Result<&'t str, Failure> {
         let Delimiters { column, quote, .. } = self.delimiters;
         let text = self.rest;
-        for (at, _) in text.match_indices(quote) {
+        for (at, _) in fueled(text.match_indices(quote)) {
             let after = text.get(at + quote.len_utf8()..).unwrap_or_default();
             if after.is_empty() || after.starts_with([column, '\n', '\r']) {
                 self.rest = after;
@@ -286,26 +291,30 @@ impl<'t> LoadFile<'t> {
             delimiters,
         };
         let fields = records.next()?.ok_or(Failure::UnknownFormat)?;
-        let mut documents = Vec::new();
+        let mut documents = Kept::new(Vec::new());
         while let Some(values) = records.next()? {
             check_fuel(0)?;
             if documents.len() == MAX_ROWS {
                 return Err(Failure::Limit);
             }
-            documents.push(values);
+            push(&mut documents, values)?;
         }
         Ok(LoadFile {
             delimiters,
             fields,
-            documents,
+            documents: Kept::into_inner(documents),
         })
     }
 
-    fn columns(&self) -> HashMap<Role, usize> {
-        let mut columns = HashMap::new();
+    /// The column of each [`Role`], in the order of the roles.
+    fn columns(&self) -> [Option<usize>; ROLES.len()] {
+        let mut columns = [None; ROLES.len()];
         for (index, name) in self.fields.iter().enumerate() {
+            if !can_compare(&[name]) {
+                break;
+            }
             if let Some(role) = Role::of(name) {
-                columns.entry(role).or_insert(index);
+                columns[role as usize].get_or_insert(index);
             }
         }
         columns
@@ -320,18 +329,22 @@ impl<'t> LoadFile<'t> {
     fn report(&self) -> Report<'t> {
         let columns = self.columns();
         let mut report = Report::default();
-        let mut seen = HashMap::new();
+        let mut seen = BTreeMap::new();
         let mut ranges = Vec::new();
         for (index, values) in self.documents.iter().enumerate() {
+            let texts = columns.map(|column| {
+                let text = column.and_then(|column| values.get(column));
+                text.copied().unwrap_or_default()
+            });
+            if !can_compare(&texts) || !has_room(ranges.try_reserve(1)) {
+                break;
+            }
             let value = |role: Role| {
-                let index = columns.get(&role)?;
-                values
-                    .get(*index)
-                    .map(|value| value.trim())
-                    .filter(|value| !value.is_empty())
+                let text = texts[role as usize].trim();
+                (!text.is_empty()).then_some(text)
             };
             let first = value(Role::First);
-            let name = first.map_or_else(|| format!("Document {}", index + 1), str::to_owned);
+            let name = first.map_or_else(|| format!("Document {}", index + 1), copy);
             let findings = &mut report.findings;
             if values.len() != self.fields.len() {
                 findings.error(
@@ -343,10 +356,11 @@ impl<'t> LoadFile<'t> {
                     ),
                 );
             }
-            if columns.contains_key(&Role::First) && first.is_none() {
+            if columns[Role::First as usize].is_some() && first.is_none() {
                 findings.error(&name, "The document has no first Bates number.");
             }
             if let Some(first) = first
+                && can_find_name(first.len())
                 && let Some(before) = seen.insert(first, index + 1)
             {
                 findings.error(
@@ -366,47 +380,58 @@ impl<'t> LoadFile<'t> {
                     findings,
                 );
                 if let Some(pages) = value(Role::Pages)
-                    && columns.contains_key(&Role::Last)
-                    && pages.parse() != Ok(range.pages())
+                    && columns[Role::Last as usize].is_some()
+                    && parse_number(pages) != Some(range.pages())
                 {
                     findings.warning(
                         &name,
-                        format!(
-                            "The page count is {pages}, and the Bates range has {}.",
-                            range.pages()
-                        ),
+                        concat(&[
+                            "The page count is ",
+                            pages,
+                            ", and the Bates range has ",
+                            &range.pages().to_string(),
+                            ".",
+                        ]),
                     );
                 }
             }
             let pages = range.as_ref().map_or(0, Range::pages);
             report.pages = report.pages.saturating_add(pages);
-            if let Some(custodian) = value(Role::Custodian) {
+            if let Some(custodian) = value(Role::Custodian)
+                && can_find_name(custodian.len())
+            {
                 let total = report.custodians.entry(custodian).or_default();
                 total.documents += 1;
                 total.pages = total.pages.saturating_add(pages);
             }
-            if let Some(privilege) = value(Role::Privilege) {
+            if let Some(privilege) = value(Role::Privilege)
+                && can_find_name(privilege.len())
+            {
                 report.privileges.entry(privilege).or_default().documents += 1;
             }
             ranges.extend(range);
         }
-        for found in breaks(ranges) {
+        for found in fueled(breaks(ranges)) {
             match found {
                 Break::Overlap(a, b) => report.findings.error(
-                    b.first().to_string(),
-                    format!(
-                        "The range starts in the range of {}, which ends at {}.",
-                        a.first(),
-                        a.last()
-                    ),
+                    b.first().text(),
+                    concat(&[
+                        "The range starts in the range of ",
+                        &a.first().text(),
+                        ", which ends at ",
+                        &a.last().text(),
+                        ".",
+                    ]),
                 ),
                 Break::Gap(a, b) => report.findings.warning(
-                    b.first().to_string(),
-                    format!(
-                        "No document has the numbers between {} and {}.",
-                        a.last(),
-                        b.first()
-                    ),
+                    b.first().text(),
+                    concat(&[
+                        "No document has the numbers between ",
+                        &a.last().text(),
+                        " and ",
+                        &b.first().text(),
+                        ".",
+                    ]),
                 ),
             }
         }
@@ -475,7 +500,11 @@ fn document_range(first: &str, last: &str, name: &str, findings: &mut Findings) 
     if range.is_none() {
         findings.error(
             name,
-            format!("The last Bates number {last} does not follow the first."),
+            concat(&[
+                "The last Bates number ",
+                last,
+                " does not follow the first.",
+            ]),
         );
     }
     range
@@ -497,7 +526,13 @@ fn check_family(
     if !family.is_some_and(|family| family.contains(range)) {
         findings.error(
             name,
-            format!("The document is not in its family, {first} to {last}."),
+            concat(&[
+                "The document is not in its family, ",
+                first,
+                " to ",
+                last,
+                ".",
+            ]),
         );
     }
 }
@@ -513,11 +548,11 @@ fn character(c: char) -> Cell {
 /// less.
 const UNITS_PER_BYTE: u64 = 80;
 /// The measured fuel to check one document.
-const UNITS_PER_DOCUMENT: u64 = 9_000;
+const UNITS_PER_DOCUMENT: u64 = 12_000;
 
 pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Failure> {
     check_fuel(decoded.text.len() as u64 * UNITS_PER_BYTE)?;
-    let file = LoadFile::parse(&decoded.text)?;
+    let file = Kept::new(LoadFile::parse(&decoded.text)?);
     let documents = file.documents.len() as u64;
     check_fuel(documents * UNITS_PER_DOCUMENT + UNITS_OF_FINDINGS)?;
     let report = file.report();
@@ -539,7 +574,7 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
     page.findings(&report.findings)?;
     if !report.custodians.is_empty() {
         page.heading(1, "Custodians")?;
-        let rows = report.custodians.iter().map(|(name, total)| {
+        let rows = report.custodians.into_iter().map(|(name, total)| {
             vec![
                 value_cell(name, &file.delimiters),
                 value_cell(&total.documents.to_string(), &file.delimiters),
@@ -553,7 +588,7 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
     }
     if !report.privileges.is_empty() {
         page.heading(1, "Privilege")?;
-        let rows = report.privileges.iter().map(|(name, total)| {
+        let rows = report.privileges.into_iter().map(|(name, total)| {
             vec![
                 value_cell(name, &file.delimiters),
                 value_cell(&total.documents.to_string(), &file.delimiters),
@@ -569,6 +604,10 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
 }
 
 fn value_cell(value: &str, delimiters: &Delimiters) -> Cell {
+    const UNITS_PER_BYTE: u64 = 190;
+    if !proceed(value.len() as u64 * UNITS_PER_BYTE) {
+        return Cell::default();
+    }
     Cell::lines(value.split([delimiters.newline, '\n']))
 }
 
@@ -576,8 +615,9 @@ fn write_documents(file: &LoadFile<'_>, page: &mut Page<'_>) -> Result<(), Failu
     let width = file.documents.iter().map(Vec::len).max().unwrap_or(0);
     let used: Vec<usize> = (0..width)
         .filter(|&index| {
-            let mut values = file.documents.iter().filter_map(|values| values.get(index));
-            values.any(|value| !value.trim().is_empty())
+            let documents = fueled(&file.documents);
+            let mut values = documents.filter_map(|values| values.get(index));
+            values.any(|value| !skip_chars(value, char::is_whitespace).is_empty())
         })
         .collect();
     let field = |index: usize| file.fields.get(index).copied().unwrap_or("(no name)");
@@ -591,7 +631,7 @@ fn write_documents(file: &LoadFile<'_>, page: &mut Page<'_>) -> Result<(), Failu
         });
         return page.long_table(&head, file.documents.len(), rows);
     }
-    let first = file.columns().get(&Role::First).copied();
+    let first = file.columns()[Role::First as usize];
     for (index, values) in file.documents.iter().enumerate() {
         let name = first
             .and_then(|first| values.get(first))

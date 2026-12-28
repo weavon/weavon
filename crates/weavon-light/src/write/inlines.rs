@@ -4,6 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::stringify;
 use weavon_layout::sink::TapeEvent;
 use weavon_layout::{Sink, chomp, doc_to_tape, tape_to_doc};
@@ -54,9 +55,7 @@ impl<'a, 'd> State<'a, 'd> {
                     out.begin();
                     self.muse_parts(&parts, out)?;
                     let body = out.end();
-                    tag = self
-                        .muse_math(*kind, tex)?
-                        .starts_with(char::is_alphanumeric);
+                    tag = self.muse_math(*kind, tex)?.starts_with(is_haskell_alphanum);
                     Some(body)
                 } else {
                     None
@@ -81,7 +80,7 @@ impl<'a, 'd> State<'a, 'd> {
             match x {
                 Inline::Math(kind, tex) => {
                     let rendered = self.take_muse_math(*kind, tex)?;
-                    tag_next = rendered.ends_with(char::is_alphanumeric);
+                    tag_next = rendered.ends_with(is_haskell_alphanum);
                     out.text(&rendered);
                     continue;
                 }
@@ -97,7 +96,7 @@ impl<'a, 'd> State<'a, 'd> {
                     // A space after the word clears the tag, so the word needs no
                     // scan.
                     tag_next = !matches!(xs.get(index), Some(Inline::Space))
-                        && text.ends_with(char::is_alphanumeric)
+                        && text.ends_with(is_haskell_alphanum)
                         && !muse_verbatim(text);
                     if text.strip_prefix('>').is_some_and(|rest| {
                         rest.is_empty() || rest.starts_with(char::is_whitespace)
@@ -649,7 +648,7 @@ fn raw_inline(f: Format, format: &RawFormat, s: &str, out: &mut Sink) {
 }
 
 fn muse_emph_tag(next: Option<&Inline>) -> bool {
-    matches!(next, Some(Inline::Str(text)) if text.starts_with(char::is_alphanumeric)
+    matches!(next, Some(Inline::Str(text)) if text.starts_with(is_haskell_alphanum)
         || muse_verbatim(text))
 }
 

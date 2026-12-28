@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alpha;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ArgBlockProbe {
@@ -31,7 +32,7 @@ pub(crate) fn text_holds_line_width(text: &str) -> bool {
         match c {
             '\\' => {
                 let rest = chars.as_str();
-                let end = rest.find(|c: char| !c.is_alphabetic());
+                let end = rest.find(|c: char| !is_haskell_alpha(c));
                 let (name, rest) = rest.split_at(end.unwrap_or(rest.len()));
                 if is_line_width(name) {
                     return true;

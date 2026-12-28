@@ -10,7 +10,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     for (format, mode) in [
-        ("fodt", CompatMode::Pandoc3_14),
+        ("fodt", CompatMode::Pandoc),
         ("fods", CompatMode::Native),
         ("fodp", CompatMode::Native),
     ] {

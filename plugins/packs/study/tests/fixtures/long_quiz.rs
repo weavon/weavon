@@ -157,6 +157,47 @@ fn aliases() -> Vec<Case> {
     ]
 }
 
+fn keys() -> Vec<Case> {
+    let quiz = "choices: 4\nquestions: [{question: a}]\n";
+    let map = |keys: String| format!("{quiz}x: {{{keys}}}\n").into_bytes();
+    let list = |count: usize| (0..count).map(|at| format!("[a{at}], ")).collect();
+    let pairs = |count: usize| {
+        let pairs: String = (0..count)
+            .map(|at| format!("{at}: a, '{at}': a, "))
+            .collect();
+        map(pairs)
+    };
+    let number = |digits: usize| {
+        let points = "f".repeat(digits);
+        format!("choices: 4\nquestions: [{{question: a, points: 0x{points}}}]\n").into_bytes()
+    };
+    vec![
+        ("a key that is a list", map(list(1)), MALFORMED),
+        (
+            "too many keys that are lists in one line",
+            map(list(2_000)),
+            LIMIT,
+        ),
+        ("two keys with the same text", pairs(1), MALFORMED),
+        (
+            "too many keys with the same text in one line",
+            pairs(1_000),
+            LIMIT,
+        ),
+        (
+            "too many keys with no value in one line",
+            map((0..8_000).map(|at| format!("a{at},")).collect()),
+            LIMIT,
+        ),
+        ("a number in base 16", number(4), MALFORMED),
+        (
+            "a number in base 16 with too many digits",
+            number(20_000),
+            LIMIT,
+        ),
+    ]
+}
+
 pub(super) fn cases() -> Vec<Case> {
     let marks = |len: usize| with_instructions("|", &MARKS.repeat(len / MARKS.len()));
     let sheet = |questions: usize| {
@@ -193,13 +234,13 @@ pub(super) fn cases() -> Vec<Case> {
             "140 questions with short words in italics and a name of a character",
             [
                 &short_words(140)[..],
-                b"  - question: caf&eacute;\n    choices: 2\n",
+                b"  - question: the&alpha; rays\n    choices: 2\n",
             ]
             .concat(),
             LIMIT,
         ),
         ("instructions with some marks", marks(1_000), SUCCESS),
-        ("instructions with too many marks", marks(33_000), LIMIT),
+        ("instructions with too many marks", marks(45_000), LIMIT),
         (
             "long instructions with too many marks",
             marks(99_000),
@@ -207,7 +248,7 @@ pub(super) fn cases() -> Vec<Case> {
         ),
         (
             "instructions with too many marks in 20 lines",
-            with_instructions("|", &lines(&MARKS.repeat(150), 20)),
+            with_instructions("|", &lines(&MARKS.repeat(200), 20)),
             LIMIT,
         ),
         ("an answer sheet with the most choices", sheet(100), SUCCESS),
@@ -221,8 +262,8 @@ pub(super) fn cases() -> Vec<Case> {
             LIMIT,
         ),
         (
-            "a sheet of 500 questions with the most choices",
-            sheet(500),
+            "a sheet of 800 questions with the most choices",
+            sheet(800),
             LIMIT,
         ),
         (
@@ -266,5 +307,6 @@ pub(super) fn cases() -> Vec<Case> {
         ("a long address in too many links", links(5_000), LIMIT),
     ];
     cases.extend(aliases());
+    cases.extend(keys());
     cases
 }

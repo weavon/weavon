@@ -4,6 +4,7 @@ use std::io;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Inline, MetaValue};
+use weavon_core::shared::json::{Escapes, push_string};
 use weavon_core::{Host, PathKind};
 pub(crate) use weavon_data::push_u64;
 
@@ -213,33 +214,11 @@ pub(crate) fn push_pct_hex(out: &mut String, byte: u8) {
     out.push(HEX[(byte & 0x0f) as usize] as char);
 }
 
-/// Appends lowercase `\uXXXX` JSON escape for one 16-bit code unit without `core::fmt`.
-#[inline(never)]
-pub(crate) fn push_json_u16(out: &mut String, v: u16) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    out.push_str("\\u");
-    out.push(HEX[((v >> 12) & 0x0f) as usize] as char);
-    out.push(HEX[((v >> 8) & 0x0f) as usize] as char);
-    out.push(HEX[((v >> 4) & 0x0f) as usize] as char);
-    out.push(HEX[(v & 0x0f) as usize] as char);
-}
-
-/// Appends a quoted RFC 8259 JSON string literal without `core::fmt`.
+/// Appends a JSON string. It escapes each control character, also U+007F to
+/// U+009F, and writes a backspace and a form feed in hexadecimal.
 #[inline(never)]
 pub(crate) fn push_json_str(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => push_json_u16(out, c as u16),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    push_string(out, text, Escapes::ControlsHex);
 }
 
 /// Returns a relative URI reference for a file path (SARIF / audit reports).

@@ -1,7 +1,9 @@
+use crate::Token;
 use crate::content::{self, Item};
-use crate::error::Result;
+use crate::error::Result as CosResult;
 use crate::limits::CosLimits;
 use crate::object::Object;
+use crate::read::Counted;
 use crate::sort::sorted_by;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,40 +29,28 @@ pub(crate) struct CMap {
 }
 
 impl CMap {
-    pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<CMap> {
+    pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> CosResult<CMap> {
         let mut cmap = CMap::default();
         for item in content::parse(bytes, limits)? {
             let Item::Op { operands, operator } = item else {
                 continue;
             };
-            let codes = || operands.iter().map(code);
-            match operator.as_slice() {
-                b"endcodespacerange" => {
-                    let codes: Vec<Option<(usize, u32)>> = codes().collect();
-                    for pair in codes.as_chunks::<2>().0 {
-                        if let [Some((len, low)), Some((_, high))] = pair {
-                            cmap.codespaces.push(Codespace {
-                                len: *len,
-                                low: *low,
-                                high: *high,
-                            });
-                        }
-                    }
-                }
-                b"endbfchar" => {
-                    for [from, to] in operands.as_chunks::<2>().0 {
-                        if let (Some((_, from)), Some(text)) = (code(from), text(to)) {
+            let Some(kind) = operator.strip_prefix(b"end").and_then(Section::of) else {
+                continue;
+            };
+            for mapping in kind.mappings(&operands, Mode::Compact).flatten() {
+                match mapping {
+                    Mapping::Space(space) => cmap.codespaces.push(space),
+                    Mapping::Char(from, to) => {
+                        if let Some(text) = text(to) {
                             cmap.chars.push((from, text));
                         }
                     }
-                }
-                b"endbfrange" => {
-                    for [low, high, target] in operands.as_chunks::<3>().0 {
-                        let (Some((_, low)), Some((_, high))) = (code(low), code(high)) else {
-                            continue;
-                        };
+                    Mapping::Range(low, high, target) => {
                         let target = match target {
-                            Object::String(first) => Target::First(utf16(&first.bytes)),
+                            Object::String(first) => {
+                                Target::First(utf16(&first.bytes, Mode::Compact, 0).collect())
+                            }
                             Object::Array(items) => Target::Each(
                                 items
                                     .iter()
@@ -69,26 +59,19 @@ impl CMap {
                             ),
                             _ => continue,
                         };
-                        if low <= high {
-                            cmap.ranges.push((low, high, target));
-                        }
+                        cmap.ranges.push((low, high, target));
                     }
                 }
-                _ => {}
             }
         }
         cmap.chars = sorted_by(cmap.chars, |a, b| a.0.cmp(&b.0));
-        let mut write = 0;
-        for read in 0..cmap.chars.len() {
-            let last = read + 1 == cmap.chars.len() || cmap.chars[read].0 != cmap.chars[read + 1].0;
-            if last {
-                if write != read {
-                    cmap.chars.swap(write, read);
-                }
-                write += 1;
+        cmap.chars.dedup_by(|later, earlier| {
+            if later.0 != earlier.0 {
+                return false;
             }
-        }
-        cmap.chars.truncate(write);
+            std::mem::swap(later, earlier);
+            true
+        });
         cmap.ranges = sorted_by(cmap.ranges, |a, b| a.0.cmp(&b.0));
         Ok(cmap)
     }
@@ -144,7 +127,7 @@ fn code(object: &Object) -> Option<(usize, u32)> {
 
 fn text(object: &Object) -> Option<String> {
     match object {
-        Object::String(string) => Some(String::from_utf16_lossy(&utf16(&string.bytes))),
+        Object::String(string) => Some(decode(&string.bytes, Mode::Compact, 0)),
         Object::Name(name) => {
             crate::encoding::glyph_text(std::str::from_utf8(name.as_bytes()).ok()?)
         }
@@ -152,20 +135,275 @@ fn text(object: &Object) -> Option<String> {
     }
 }
 
-fn utf16(bytes: &[u8]) -> Vec<u16> {
+/// Maximum work units in a reader font map, including duplicate codes.
+pub const MAX_CMAP_ENTRIES: usize = 65_536;
+/// Maximum bytes of a destination in an expanded mapping.
+pub const MAX_CMAP_DESTINATION: usize = 64;
+
+#[derive(Clone, Copy)]
+enum Section {
+    Codespace,
+    Char,
+    Range,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Compact,
+    Expanded,
+}
+
+enum Mapping<'a> {
+    Space(Codespace),
+    Char(u32, &'a Object),
+    Range(u32, u32, &'a Object),
+}
+
+impl Section {
+    fn of(name: &[u8]) -> Option<Self> {
+        crate::syntax::named(
+            name,
+            &[
+                (b"codespacerange", Self::Codespace),
+                (b"bfchar", Self::Char),
+                (b"bfrange", Self::Range),
+            ],
+        )
+    }
+
+    fn mappings(
+        self,
+        operands: &[Object],
+        mode: Mode,
+    ) -> impl Iterator<Item = Option<Mapping<'_>>> {
+        let width = if matches!(self, Self::Range) { 3 } else { 2 };
+        operands.chunks(width).map(move |tuple| {
+            let (len, low) = code(tuple.first()?)?;
+            let second = tuple.get(1)?;
+            if matches!(self, Self::Char) {
+                return Some(Mapping::Char(low, second));
+            }
+            let (end_len, high) = code(second)?;
+            if mode == Mode::Expanded && (len != end_len || low > high) {
+                return None;
+            }
+            match self {
+                Self::Codespace => Some(Mapping::Space(Codespace { len, low, high })),
+                Self::Range if low <= high => Some(Mapping::Range(low, high, tuple.get(2)?)),
+                _ => None,
+            }
+        })
+    }
+}
+
+/// A callback can stop the walk before a mapping consumes work or text.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CmapEvent {
+    /// Charge one codespace, character, expanded code, or invalid tuple.
+    Step,
+    /// Check the deadline after another 4,096 tokens.
+    CheckDeadline,
+    /// The section exceeded its operand limit.
+    Truncated,
+    /// The writing mode, vertical when true.
+    Vertical(bool),
+    /// An inclusive range of source codes with this byte width.
+    Space {
+        /// Width in bytes.
+        len: usize,
+        /// First code.
+        low: u32,
+        /// Last code.
+        high: u32,
+    },
+    /// A source code and its decoded destination, in definition order.
+    Text(u32, String),
+}
+
+/// Visits complete ToUnicode sections up to the first incomplete token.
+/// Each section keeps at most three times [`MAX_CMAP_ENTRIES`] operands.
+/// Each code of a range costs one [`CmapEvent::Step`] before expansion.
+///
+/// Returns `false` if the visitor stops the walk or another step would
+/// exceed [`MAX_CMAP_ENTRIES`].
+///
+/// # Errors
+///
+/// Returns the first error from the visitor.
+pub fn visit_cmap<E>(
+    data: &[u8],
+    visit: &mut dyn FnMut(CmapEvent) -> Result<bool, E>,
+) -> Result<bool, E> {
+    let mut error = None;
+    let complete = walk(data, &mut |event| match visit(event) {
+        Ok(more) => more,
+        Err(cause) => {
+            error = Some(cause);
+            false
+        }
+    });
+    error.map_or(Ok(complete), Err)
+}
+
+fn walk(data: &[u8], visit: &mut dyn FnMut(CmapEvent) -> bool) -> bool {
+    let mut cursor = Counted::new(data, 0, 1, usize::MAX);
+    let mut operands = Vec::new();
+    let mut array: Option<Vec<Object>> = None;
+    let mut kept = 0;
+    let mut steps = 0;
+    let mut section = None;
+    let mut wmode = false;
+    while let Ok(Some(token)) = cursor.next_token() {
+        if cursor.tokens().is_multiple_of(4096) && !visit(CmapEvent::CheckDeadline) {
+            return false;
+        }
+        let after_wmode = std::mem::replace(
+            &mut wmode,
+            matches!(&token, Token::Name(name) if name.as_bytes() == b"WMode"),
+        );
+        let operand = match token {
+            Token::String(string) => Object::String(string),
+            Token::ArrayClose => {
+                let Some(items) = array.take() else { continue };
+                Object::Array(items)
+            }
+            Token::ArrayOpen => {
+                array = Some(Vec::new());
+                continue;
+            }
+            Token::Int(mode) if after_wmode => {
+                if !visit(CmapEvent::Vertical(mode == 1)) {
+                    return false;
+                }
+                continue;
+            }
+            Token::Keyword(word) => {
+                if let Some(kind) = word.strip_prefix(b"begin").and_then(Section::of) {
+                    section = Some(kind);
+                } else if word.strip_prefix(b"end").and_then(Section::of).is_some()
+                    && let Some(kind) = section.take()
+                    && !expand(kind, &operands, &mut steps, visit)
+                {
+                    return false;
+                }
+                operands.clear();
+                array = None;
+                kept = 0;
+                continue;
+            }
+            _ => continue,
+        };
+        if kept < 3 * MAX_CMAP_ENTRIES {
+            kept += 1;
+            array.as_mut().unwrap_or(&mut operands).push(operand);
+        } else if section.is_some() && !visit(CmapEvent::Truncated) {
+            return false;
+        }
+    }
+    true
+}
+
+fn expand(
+    kind: Section,
+    operands: &[Object],
+    steps: &mut usize,
+    visit: &mut dyn FnMut(CmapEvent) -> bool,
+) -> bool {
+    let mut step = |visit: &mut dyn FnMut(CmapEvent) -> bool| {
+        *steps += 1;
+        *steps <= MAX_CMAP_ENTRIES && visit(CmapEvent::Step)
+    };
+    for mapping in kind.mappings(operands, Mode::Expanded) {
+        if !step(visit) {
+            return false;
+        }
+        let event = match mapping {
+            None => continue,
+            Some(Mapping::Space(Codespace { len, low, high })) => {
+                CmapEvent::Space { len, low, high }
+            }
+            Some(Mapping::Char(code, target)) => {
+                let Some(text) = destination(target, None) else {
+                    continue;
+                };
+                CmapEvent::Text(code, text)
+            }
+            Some(Mapping::Range(low, high, target)) => {
+                for code in low..=high {
+                    let offset = code - low;
+                    if offset != 0 && !step(visit) {
+                        return false;
+                    }
+                    let text = match target {
+                        Object::Array(items) => items
+                            .get(offset as usize)
+                            .and_then(|item| destination(item, None)),
+                        _ => destination(target, Some(offset)),
+                    };
+                    let Some(text) = text else { break };
+                    if !visit(CmapEvent::Text(code, text)) {
+                        return false;
+                    }
+                }
+                continue;
+            }
+        };
+        if !visit(event) {
+            return false;
+        }
+    }
+    true
+}
+
+fn destination(object: &Object, offset: Option<u32>) -> Option<String> {
+    let bytes = &object.as_string()?.bytes;
+    let bytes = &bytes[..bytes.len().min(MAX_CMAP_DESTINATION)];
+    if let ([only], Some(step)) = (bytes, offset) {
+        return Some(
+            u32::from(*only)
+                .checked_add(step)
+                .and_then(char::from_u32)
+                .map(String::from)
+                .unwrap_or_default(),
+        );
+    }
+    Some(decode(bytes, Mode::Expanded, offset.unwrap_or(0) as u16))
+}
+
+fn decode(bytes: &[u8], mode: Mode, step: u16) -> String {
+    char::decode_utf16(utf16(bytes, mode, step))
+        .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+fn utf16(bytes: &[u8], mode: Mode, step: u16) -> impl Iterator<Item = u16> + '_ {
+    let pairs = bytes.len() / 2;
     bytes
         .chunks(2)
-        .map(|pair| match pair {
-            [high, low] => u16::from_be_bytes([*high, *low]),
-            [only] => u16::from(*only),
-            _ => 0,
+        .enumerate()
+        .map(move |(i, chunk)| match chunk {
+            [a, b] => {
+                u16::from_be_bytes([*a, *b]).wrapping_add(if i + 1 == pairs { step } else { 0 })
+            }
+            [byte] if mode == Mode::Compact => u16::from(*byte),
+            _ => u16::from(chunk[0]) << 8,
         })
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_chars_take_precedence_and_keep_glyph_names() {
+        let data = b"beginbfchar <01> <41> <02> /A endbfchar
+            beginbfrange <01> <03> <0042> endbfrange";
+        let map = CMap::parse(data, &CosLimits::default()).unwrap();
+        assert_eq!(map.text(1).as_deref(), Some("A"));
+        assert_eq!(map.text(2).as_deref(), Some("A"));
+        assert_eq!(map.text(3).as_deref(), Some("D"));
+    }
 
     #[test]
     fn a_to_unicode_cmap_maps_chars_and_ranges() {

@@ -1,3 +1,4 @@
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 mod keywords;
 
 use crate::CrateResult as Result;
@@ -215,7 +216,7 @@ impl<'a> Parser<'a> {
         }
     }
     fn word(&mut self) -> &'a str {
-        if self.peek().is_some_and(|c| c.is_alphabetic() || c == '_') {
+        if self.peek().is_some_and(|c| is_haskell_alpha(c) || c == '_') {
             self.scan(is_name)
         } else {
             ""
@@ -407,7 +408,7 @@ impl<'a> Parser<'a> {
                 '$' => Mark::Math(self.math()?, start),
                 '*' | '_'
                     if !weavon_core::shared::str_to(self.source, start)
-                        .ends_with(char::is_alphanumeric) =>
+                        .ends_with(is_haskell_alphanum) =>
                 {
                     self.step();
                     if self.tail().contains(c) {
@@ -948,8 +949,8 @@ impl<'a> Parser<'a> {
 }
 
 fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-')
+    is_haskell_alphanum(c) || matches!(c, '_' | '-')
 }
 fn is_label(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')
+    is_haskell_alphanum(c) || matches!(c, '_' | '-' | ':' | '.')
 }

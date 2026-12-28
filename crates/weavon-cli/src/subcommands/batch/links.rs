@@ -208,6 +208,26 @@ pub(super) fn copy_referenced_local_assets(
     allowed_input_roots: &[PathBuf],
     reservations: &Mutex<OutputPlanner>,
 ) -> Result<()> {
+    copy_assets(
+        doc,
+        source_dir,
+        out_dir,
+        approved_output_root,
+        allowed_input_roots,
+        reservations,
+        None,
+    )
+}
+
+pub(super) fn copy_assets(
+    doc: &mut Pandoc,
+    source_dir: &Path,
+    out_dir: &Path,
+    approved_output_root: &Path,
+    allowed_input_roots: &[PathBuf],
+    reservations: &Mutex<OutputPlanner>,
+    mut files: Option<&mut super::folder::receipts::Files>,
+) -> Result<()> {
     const MAX_COPY_BYTES: u64 = 64 << 20;
     let mut first_error: Option<Error> = None;
 
@@ -228,6 +248,9 @@ pub(super) fn copy_referenced_local_assets(
             return;
         }
         let candidate = source_dir.join(path_part);
+        if let Some(files) = &mut files {
+            files.read_asset(&candidate, allowed_input_roots);
+        }
         let Ok(real_src) = std::fs::canonicalize(&candidate) else {
             return;
         };
@@ -325,6 +348,9 @@ pub(super) fn copy_referenced_local_assets(
                 first_error = Some(err.into());
                 return;
             }
+        }
+        if let Some(files) = &mut files {
+            files.product(&dest, hash_file_content(&dest), Some(&real_src));
         }
         if let Some(new_url) = rewritten {
             target.url = new_url.into_text();

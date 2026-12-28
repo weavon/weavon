@@ -1,4 +1,8 @@
-#![allow(dead_code, reason = "each test crate uses a part of the builders")]
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "each test crate uses a part of the builders"
+)]
 #![allow(clippy::expect_used, reason = "a failed step stops the test")]
 
 mod kindle;

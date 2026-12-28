@@ -1,12 +1,19 @@
 //! Text in code page 932, the Shift-JIS of Windows.
 
+use weavon_plugin_sdk::has_room;
+
 /// The characters of the two-byte codes. `tools/cp932_table.py` writes them
 /// from the Unicode mapping table `CP932.TXT`.
 static TABLE: &[u8] = include_bytes!("cp932.bin");
 const TRAILS: usize = 188;
 
 pub(crate) fn decode(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len());
+    /// The length in UTF-8 of a half-width letter, which is one byte here.
+    const MAX_CHAR: usize = 3;
+    let mut text = String::new();
+    if !has_room(text.try_reserve(bytes.len() * MAX_CHAR)) {
+        return text;
+    }
     let mut bytes = bytes.iter().copied().peekable();
     while let Some(byte) = bytes.next() {
         text.push(match byte {

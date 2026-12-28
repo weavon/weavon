@@ -749,7 +749,7 @@ mod tests {
                 Block::BulletList(vec![vec![Block::Plain(vec![Inline::Str("l".into())])]]),
             ]),
         ]])];
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             let mut context = Context::pure().with_compat(mode);
             let doc = read_markdown(input, "", &options, &mut context).expect("read");
             assert_eq!(doc.blocks, expected, "mode={mode:?}");

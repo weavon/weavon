@@ -7,8 +7,9 @@
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
-use weavon_plugin_kit::work::{Work, check_fuel};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::text::can_look_up;
+use weavon_plugin_kit::work::{Kept, Work, check_fuel, push, release};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::Budget;
 
@@ -29,14 +30,10 @@ enum Token {
 }
 
 fn tokens(script: &str, work: &Work) -> Result<Vec<Token>, Failure> {
-    let mut tokens = Vec::new();
+    let mut tokens = Kept::new(Vec::new());
     let mut chars = script.chars().peekable();
     while let Some(ch) = chars.next() {
-        if let Err(failure) = work.spend(1, UNITS_PER_TOKEN) {
-            // The run ends here, and the release of the tokens needs more fuel than it has.
-            std::mem::forget(tokens);
-            return Err(failure);
-        }
+        work.spend(1, UNITS_PER_TOKEN)?;
         let mut take = |first: Option<char>, accepts: fn(char) -> bool| {
             let mut text = String::from_iter(first);
             while let Some(ch) = chars.next_if(|&ch| accepts(ch)) {
@@ -44,7 +41,7 @@ fn tokens(script: &str, work: &Work) -> Result<Vec<Token>, Failure> {
             }
             text
         };
-        tokens.push(match ch {
+        let token = match ch {
             '"' => {
                 let text = take(None, |ch| ch != '"');
                 chars.next();
@@ -66,9 +63,10 @@ fn tokens(script: &str, work: &Work) -> Result<Vec<Token>, Failure> {
                 }))
             }
             _ => Token::Char(ch),
-        });
+        };
+        push(&mut tokens, token)?;
     }
-    Ok(tokens)
+    Ok(Kept::into_inner(tokens))
 }
 
 fn is_greek(ch: char) -> bool {
@@ -118,33 +116,74 @@ struct Parser<'b> {
 }
 
 pub(crate) fn latex(script: &str, budget: &mut Budget) -> Result<Option<String>, Failure> {
+    const UNITS_PER_RELEASED_TOKEN: u64 = 400;
     budget.work.spend(script.len(), UNITS_PER_BYTE)?;
+    if !can_look_up(script) {
+        return Err(Failure::Limit);
+    }
     let tokens = tokens(script, &budget.work)?;
     check_fuel(tokens.len() as u64 * UNITS_PER_TOKEN)?;
-    let parser = Parser {
+    let mut parser = Kept::new(Parser {
         tokens: tokens.into_iter().peekable(),
         depth: 0,
         font: Font::Italic,
         budget,
+    });
+    let latex = match parser.formula() {
+        Ok(latex) => Some(latex),
+        Err(Stop::NoFormula) => None,
+        Err(Stop::Failure(failure)) => return Err(failure),
     };
-    match parser.formula() {
-        Ok(latex) => Ok(Some(latex)),
-        Err(Stop::NoFormula) => Ok(None),
-        Err(Stop::Failure(failure)) => Err(failure),
-    }
+    let released = parser.tokens.len() as u64 * UNITS_PER_RELEASED_TOKEN;
+    release(parser, released);
+    Ok(latex)
 }
 
-fn environment(name: &str, rows: &[Vec<String>]) -> String {
-    let rows: Vec<String> = rows.iter().map(|row| row.join(" & ")).collect();
-    format!(
-        "\\begin{{{name}}} {} \\end{{{name}}}",
-        rows.join(" \\\\ ").trim()
-    )
+/// The rows of a formula, with the cells of each row.
+type Rows = Kept<Vec<Vec<String>>>;
+
+/// The measured fuel to join the cells of `rows`, and to release them.
+fn units_of(rows: &[Vec<String>]) -> u64 {
+    const UNITS_PER_ROW: u64 = 900;
+    const UNITS_PER_CELL: u64 = 400;
+    let units = rows
+        .iter()
+        .map(|row| UNITS_PER_ROW + row.len() as u64 * UNITS_PER_CELL);
+    units.sum()
+}
+
+/// Gives `rows` to `write`, and then releases them. Without the fuel for both steps, this
+/// ends the run as [`proceed`] does.
+fn write_rows(rows: Rows, write: impl FnOnce(&[Vec<String>]) -> String) -> String {
+    if !proceed(units_of(&rows)) {
+        return String::new();
+    }
+    write(&Kept::into_inner(rows))
+}
+
+fn environment(name: &str, rows: Rows) -> String {
+    write_rows(rows, |rows| {
+        let rows: Vec<String> = rows.iter().map(|row| row.join(" & ")).collect();
+        format!(
+            "\\begin{{{name}}} {} \\end{{{name}}}",
+            rows.join(" \\\\ ").trim()
+        )
+    })
+}
+
+/// The formula of `rows`, which has no environment when it is one cell.
+fn aligned(rows: Rows) -> String {
+    match rows.as_slice() {
+        [row] if row.len() == 1 => write_rows(rows, |rows| {
+            rows.iter().flatten().map(String::as_str).collect()
+        }),
+        _ => environment("aligned", rows),
+    }
 }
 
 fn join(atoms: Vec<Atom>) -> String {
     let mut out = String::new();
-    for atom in atoms {
+    for atom in fueled(atoms) {
         let after_command = out
             .trim_end_matches(|ch: char| ch.is_ascii_alphabetic())
             .ends_with('\\');
@@ -158,16 +197,17 @@ fn join(atoms: Vec<Atom>) -> String {
 }
 
 impl Parser<'_> {
-    fn formula(mut self) -> Parsed<String> {
+    fn formula(&mut self) -> Parsed<String> {
         let mut rows = self.grid(End::Group)?;
         while self.tokens.peek().is_some() {
             self.tokens.next();
-            rows.extend(self.grid(End::Group)?);
+            rows.extend(Kept::into_inner(self.grid(End::Group)?));
         }
+        check_fuel(units_of(&rows))?;
         rows.retain(|row| row.iter().any(|cell| !cell.is_empty()));
         Ok(match rows.as_slice() {
-            [row] => row.join(" "),
-            _ => environment("aligned", &rows),
+            [_] => write_rows(rows, |rows| rows.iter().map(|row| row.join(" ")).collect()),
+            _ => environment("aligned", rows),
         })
     }
 
@@ -199,28 +239,28 @@ impl Parser<'_> {
     }
 
     /// The rows and cells up to `end`. `#` ends a row and `&` ends a cell.
-    fn grid(&mut self, end: End) -> Parsed<Vec<Vec<String>>> {
-        let mut rows = Vec::new();
-        let mut row = Vec::new();
+    fn grid(&mut self, end: End) -> Parsed<Rows> {
+        let mut rows = Kept::new(Vec::new());
+        let mut row = Kept::new(Vec::new());
         loop {
-            row.push(self.row(end)?);
+            push(&mut row, self.row(end)?)?;
             if self.next_is('#') {
-                rows.push(std::mem::take(&mut row));
+                push(&mut rows, std::mem::take(&mut *row))?;
             } else if !self.next_is('&') {
                 break;
             }
             self.next_token();
         }
         if rows.is_empty() || row.iter().any(|cell| !cell.is_empty()) {
-            rows.push(row);
+            push(&mut rows, Kept::into_inner(row))?;
         }
         Ok(rows)
     }
 
-    fn group_grid(&mut self) -> Parsed<Vec<Vec<String>>> {
+    fn group_grid(&mut self) -> Parsed<Rows> {
         self.skip_space();
         if !self.next_is('{') {
-            return Ok(vec![vec![self.operand()?]]);
+            return Ok(Kept::new(vec![vec![self.operand()?]]));
         }
         self.enter(|parser| {
             parser.next_token();
@@ -248,9 +288,10 @@ impl Parser<'_> {
     }
 
     fn row(&mut self, end: End) -> Parsed<String> {
-        let mut atoms: Vec<Atom> = Vec::new();
+        let mut atoms: Kept<Vec<Atom>> = Kept::new(Vec::new());
         let mut starts_term = true;
         loop {
+            check_fuel(0)?;
             match self.tokens.peek() {
                 None | Some(Token::Char('}' | '#' | '&')) => break,
                 Some(Token::Space) if matches!(end, End::Term | End::Script) => break,
@@ -295,11 +336,12 @@ impl Parser<'_> {
             };
             let was_group = token == Token::Char('{');
             if let Some(latex) = self.atom(token, &mut atoms)? {
-                atoms.push(Atom {
+                let atom = Atom {
                     latex,
                     starts_term,
                     is_group: was_group,
-                });
+                };
+                push(&mut atoms, atom)?;
                 starts_term = false;
             }
             if was_group && matches!(end, End::Term | End::Script) {
@@ -307,7 +349,7 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.join(atoms)
+        self.join(Kept::into_inner(atoms))
     }
 
     fn scripts(&mut self, atoms: &mut Vec<Atom>, end: End) -> Parsed<()> {
@@ -322,7 +364,10 @@ impl Parser<'_> {
         let latex = match token {
             Token::Space => return Ok(None),
             Token::Number(number) => self.styled(number),
-            Token::Quoted(text) => format!("\\text{{{}}}", escaped(&text)),
+            Token::Quoted(text) => {
+                check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+                format!("\\text{{{}}}", escaped(&text))
+            }
             Token::Char('^') => return self.script(atoms, '^'),
             Token::Char('_') => return self.script(atoms, '_'),
             Token::Char('{') => {
@@ -332,8 +377,8 @@ impl Parser<'_> {
                     Ok(rows)
                 })?;
                 match rows.as_slice() {
-                    [row] if row.len() == 1 => format!("{{{}}}", row.concat()),
-                    _ => environment("aligned", &rows),
+                    [row] if row.len() == 1 => format!("{{{}}}", aligned(rows)),
+                    _ => aligned(rows),
                 }
             }
             Token::Char(ch) => self.symbol(ch),
@@ -415,17 +460,17 @@ impl Parser<'_> {
     }
 
     fn term_before(&mut self, atoms: &mut Vec<Atom>) -> Parsed<(String, bool)> {
-        let mut term = Vec::new();
+        let mut term = Kept::new(Vec::new());
         while let Some(atom) = atoms.pop() {
             let ends = atom.starts_term || (term.is_empty() && atom.is_group);
-            term.push(atom);
+            push(&mut term, atom)?;
             if ends {
                 break;
             }
         }
         term.reverse();
         let starts_term = term.first().is_none_or(|atom| atom.starts_term);
-        let term = self.join(term)?;
+        let term = self.join(Kept::into_inner(term))?;
         Ok((without_braces(&term).to_owned(), starts_term))
     }
 
@@ -504,11 +549,7 @@ impl Parser<'_> {
             "sqrt" => format!("\\sqrt{{{}}}", self.argument()?),
             "left" => {
                 let open = self.delimiter();
-                let inner = self.enter(|parser| parser.grid(End::Right))?;
-                let inner = match inner.as_slice() {
-                    [row] if row.len() == 1 => row.concat(),
-                    _ => environment("aligned", &inner),
-                };
+                let inner = aligned(self.enter(|parser| parser.grid(End::Right))?);
                 let close = if self.next_is_word(&["right"]) {
                     self.next_token();
                     self.delimiter()
@@ -543,17 +584,17 @@ impl Parser<'_> {
                     .next_if(|token| matches!(token, Token::Number(_)));
                 return Ok(None);
             }
-            "cases" => environment("cases", &self.group_grid()?),
-            "eqalign" => environment("aligned", &self.group_grid()?),
+            "cases" => environment("cases", self.group_grid()?),
+            "eqalign" => environment("aligned", self.group_grid()?),
             "pile" | "lpile" | "rpile" | "matrix" | "ladder" | "sladder" => {
-                environment("matrix", &self.matrix()?)
+                environment("matrix", self.matrix()?)
             }
-            "pmatrix" | "bmatrix" => environment(&lower, &self.matrix()?),
-            "dmatrix" => environment("vmatrix", &self.matrix()?),
+            "pmatrix" | "bmatrix" => environment(&lower, self.matrix()?),
+            "dmatrix" => environment("vmatrix", self.matrix()?),
             "longdiv" => {
                 let divisor = self.argument()?;
                 let quotient = self.argument()?;
-                let steps = environment("matrix", &self.group_grid()?);
+                let steps = environment("matrix", self.group_grid()?);
                 format!(
                     "{divisor}\\,\\overset{{{quotient}}}{{\\overline{{\\left){steps}\\right.}}}}"
                 )
@@ -587,7 +628,7 @@ impl Parser<'_> {
 
     /// The rows of a matrix. A matrix can have its columns as groups after
     /// `COL`.
-    fn matrix(&mut self) -> Parsed<Vec<Vec<String>>> {
+    fn matrix(&mut self) -> Parsed<Rows> {
         self.skip_space();
         if !self.next_is('{') {
             return self.group_grid();
@@ -595,10 +636,10 @@ impl Parser<'_> {
         self.enter(|parser| {
             parser.next_token();
             parser.skip_space();
-            let mut columns = Vec::new();
+            let mut columns = Kept::new(Vec::new());
             while parser.next_is_word(&["col", "lcol", "rcol", "ccol"]) {
                 parser.next_token();
-                columns.push(parser.group_grid()?);
+                push(&mut columns, Kept::into_inner(parser.group_grid()?))?;
                 parser.skip_space();
             }
             let rows = if columns.is_empty() {
@@ -608,17 +649,17 @@ impl Parser<'_> {
                 let places = height.saturating_mul(columns.len());
                 let bytes = places.saturating_mul(PLACE_BYTES);
                 parser.budget.spend_formula(bytes)?;
+                check_fuel(columns.iter().map(|column| units_of(column)).sum())?;
+                let columns = Kept::into_inner(columns);
                 let cell = |column: &Vec<Vec<String>>, row: usize| {
                     column.get(row).map(|cells| cells.concat())
                 };
-                (0..height)
-                    .map(|row| {
-                        let cells = columns.iter();
-                        cells
-                            .map(|column| cell(column, row).unwrap_or_default())
-                            .collect()
-                    })
-                    .collect()
+                let rows = (0..height).map(|row| {
+                    let cells = columns.iter();
+                    let cells = cells.map(|column| cell(column, row).unwrap_or_default());
+                    cells.collect()
+                });
+                Kept::new(rows.collect())
             };
             parser.next_token();
             Ok(rows)

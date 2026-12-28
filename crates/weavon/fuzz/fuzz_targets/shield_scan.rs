@@ -50,7 +50,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = report.render_human();
     let _ = report.render_json();
     let _ = report.render_sarif();
-    let _ = report.to_diagnostic_entries();
+    let file = weavon_core::SourceMap::new().add_file("fuzz-input.bin", String::from_utf8_lossy(rest));
+    let _ = report.to_diagnostic_entries(file);
 
     if let Ok(text) = std::str::from_utf8(rest) {
         let wrapped = UntrustedEnvelope::wrap(text, EnvelopeMeta::from_report(&report));

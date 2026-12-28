@@ -1,13 +1,15 @@
 //! The files of the archive of a bag.
 
 use std::collections::BTreeSet;
-use std::mem::ManuallyDrop;
 
+use weavon_plugin_kit::doc::{concat, copy};
 use weavon_plugin_kit::gzip;
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::work::{
+    Kept, Work, check_fuel, push, release, sort_by_name, sort_by_name_and,
+};
 use weavon_plugin_kit::zip::{self, Archive, OtherName};
 use weavon_plugin_kit::{compare, read, read_all};
-use weavon_plugin_sdk::{Failure, Input};
+use weavon_plugin_sdk::{Failure, Input, fueled};
 
 use super::tar;
 use crate::digest::Budget;
@@ -25,6 +27,9 @@ const USUAL_RATIO: usize = 32;
 const UNITS_PER_LOCAL_HEADER: u64 = 2_500;
 /// The measured fuel to check an entry, and to check a byte of its path.
 const UNITS_PER_ITEM: u64 = 4_000;
+/// The measured fuel to move an entry in the list and to release it.
+const UNITS_PER_MOVED_ITEM: u64 = 1_500;
+const UNITS_PER_COMPARED_BYTE: u64 = 20;
 pub(super) const UNITS_PER_PATH_BYTE: u64 = 130;
 /// The measured fuel to read a small entry of a ZIP archive. The digest of a
 /// file has this fuel in its padding ([`Budget::take`]).
@@ -243,7 +248,11 @@ fn shown<'p>(path: &'p str, base: &str) -> &'p str {
 
 fn other_program(path: &str, base: &str) -> String {
     let path = shown(path, base);
-    format!("A different program can read the path {path} for this entry.")
+    concat(&[
+        "A different program can read the path ",
+        path,
+        " for this entry.",
+    ])
 }
 
 fn check_names(item: &Item, name: &str, base: &str, findings: &mut Findings) {
@@ -325,6 +334,13 @@ fn cut(header: &HeaderPath, path: &str, is_short: bool) -> Option<Cut> {
     (is_same && !path.is_ascii()).then_some(Cut::NotAscii)
 }
 
+/// Asks the host for the fuel to compare the parts of `path` a few times.
+fn check_path(path: &str) -> Result<(), Failure> {
+    const UNITS: u64 = 5_000;
+    const UNITS_PER_BYTE: u64 = 400;
+    check_fuel(UNITS + path.len() as u64 * UNITS_PER_BYTE)
+}
+
 /// A path that selects a file on a disk, with the entry that has it.
 struct Placed<'i> {
     place: String,
@@ -353,20 +369,25 @@ struct Header<'i> {
 
 /// The places of the entries, in an order that puts a folder before its files,
 /// and a path of a header after each other path with its place.
-fn places(items: &[Item]) -> Vec<Placed<'_>> {
-    let mut places = Vec::with_capacity(items.len());
+fn places(items: &[Item]) -> Result<Kept<Vec<Placed<'_>>>, Failure> {
+    let mut places = Kept::new(Vec::new());
     for item in items {
+        check_path(&item.path)?;
         let full = place(&item.path);
         for name in &item.other_names {
             if let OtherName::Utf8(path) | OtherName::Cp437(path) = name {
-                places.push(Placed {
+                check_path(path)?;
+                let placed = Placed {
                     place: place(path),
                     item,
                     reading: Reading::Encoding(path),
-                });
+                };
+                push(&mut places, placed)?;
             }
         }
-        places.extend(item.header_path.as_ref().map(|path| {
+        if let Some(path) = &item.header_path {
+            check_path(&path.text)?;
+            check_path(&item.path)?;
             let place = place(&path.text);
             let is_short = is_short_form(&place, &full);
             let is_cut_at_name_end = is_cut_at_name_end(path, &item.path);
@@ -381,24 +402,23 @@ fn places(items: &[Item]) -> Vec<Placed<'_>> {
                 },
                 is_folder_of_full_path: full.starts_with(&place),
             };
-            Placed {
+            let placed = Placed {
                 place,
                 item,
                 reading: Reading::Header(header),
-            }
-        }));
-        places.push(Placed {
+            };
+            push(&mut places, placed)?;
+        }
+        let placed = Placed {
             place: full,
             item,
             reading: Reading::Usual,
-        });
+        };
+        push(&mut places, placed)?;
     }
-    places.sort_by(|a, b| {
-        let is_header = |placed: &Placed| matches!(placed.reading, Reading::Header(_));
-        compare(a.place.as_bytes(), b.place.as_bytes())
-            .then_with(|| is_header(a).cmp(&is_header(b)))
-    });
-    places
+    let is_header = |placed: &Placed| matches!(placed.reading, Reading::Header(_));
+    sort_by_name_and(&mut places, |placed| &placed.place, is_header);
+    Ok(places)
 }
 
 /// The problem of two entries that select one file on a disk. `previous` is
@@ -420,13 +440,17 @@ fn clash(previous: &Placed, next: &Placed) -> Option<&'static str> {
 
 /// The offsets of the tar entries whose header path clashes with a different entry
 /// in a program that reads only the headers.
-fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
+fn clashing_headers(places: &[Placed]) -> Result<BTreeSet<u64>, Failure> {
+    const UNITS_PER_PLACE: u64 = 600;
+    const UNITS_PER_BYTE: u64 = 30;
+    let bytes: usize = fueled(places).map(|placed| placed.place.len()).sum();
+    check_fuel(places.len() as u64 * UNITS_PER_PLACE + bytes as u64 * UNITS_PER_BYTE)?;
     let in_header = places.iter().filter(|placed| match placed.reading {
         Reading::Usual => placed.item.header_path.is_none(),
         Reading::Encoding(_) => false,
         Reading::Header(_) => true,
     });
-    let in_header: Vec<&Placed> = in_header.collect();
+    let in_header = Kept::new(in_header.collect::<Vec<&Placed>>());
     let is_folder = |placed: &Placed| placed.item.kind == Kind::Folder;
     let is_too_long = |placed: &Placed| match &placed.reading {
         Reading::Header(header) => header.cut == Some(Cut::TooLong),
@@ -473,7 +497,7 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
             file = Some(place);
         }
     }
-    clashing
+    Ok(clashing)
 }
 
 /// Adds an error for a header path that a bag cannot have, that selects a different
@@ -517,14 +541,17 @@ fn check_header_path(
 
 /// Adds a finding for each entry that a bag cannot have. `items` has the full
 /// path of each entry of the archive.
-fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
+fn check_entries(items: &[Item], base: &str, findings: &mut Findings) -> Result<(), Failure> {
+    const UNITS_PER_RELEASED_PLACE: u64 = 500;
     let base_problem = path_problem(folder_path(base));
-    let places = places(items);
-    let header_clashes = clashing_headers(&places);
+    let places = places(items)?;
+    let header_clashes = clashing_headers(&places)?;
     let mut others = 0;
     let mut previous: Option<&Placed> = None;
-    for placed in &places {
+    for placed in places.iter() {
         let item = placed.item;
+        check_path(&placed.place)?;
+        check_path(&item.path)?;
         if let Reading::Header(header) = &placed.reading {
             let is_clashing = header_clashes.contains(&item.at);
             check_header_path(placed, header, is_clashing, previous, base, findings);
@@ -567,6 +594,9 @@ fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
         let text = format!("The archive has {files} not in the folder of the bag.");
         findings.warning(base, text);
     }
+    let count = places.len() as u64;
+    release(places, count * UNITS_PER_RELEASED_PLACE);
+    Ok(())
 }
 
 impl<'i> Source<'i> {
@@ -590,7 +620,7 @@ impl<'i> Source<'i> {
             let archive = Archive::open_with(input, ZIP, &work)?;
             let entries = archive.entries();
             work.spend(entries.len(), UNITS_PER_LOCAL_HEADER)?;
-            let mut items = Vec::with_capacity(entries.len());
+            let mut items = Kept::new(Vec::new());
             for (index, entry) in entries.iter().enumerate() {
                 let (name_problem, other_names) = match archive.other_names(index) {
                     Ok(names) if entry.has_correct_name() => (None, names),
@@ -603,7 +633,7 @@ impl<'i> Source<'i> {
                 for name in &other_names {
                     work.spend(name.as_str().len(), UNITS_PER_PATH_BYTE)?;
                 }
-                items.push(Item {
+                let item = Item {
                     path: entry.name.clone(),
                     kind: zip_kind(entry),
                     len: entry.size(),
@@ -611,10 +641,11 @@ impl<'i> Source<'i> {
                     name_problem,
                     other_names,
                     header_path: None,
-                });
+                };
+                push(&mut items, item)?;
             }
             let units = (left - work.left()) / items.len().max(1) as u64;
-            (Container::Zip(archive), items, units)
+            (Container::Zip(archive), Kept::into_inner(items), units)
         } else {
             let bytes = if is_gzip(head) {
                 let bytes = gunzip(input, &work)?;
@@ -627,14 +658,14 @@ impl<'i> Source<'i> {
             (Container::Tar(bytes), items, tar::UNITS_PER_HEADER)
         };
         // After a failure the run ends, so it uses no fuel to release the entries.
-        let container = ManuallyDrop::new(container);
-        let mut items = ManuallyDrop::new(items);
-        for item in items.iter_mut() {
+        let container = Kept::new(container);
+        let mut items = Kept::new(items);
+        for item in fueled(items.iter_mut()) {
             // The folder of an archive is `.` or `./`.
             if item.path == "." && item.kind == Kind::Folder {
                 item.path.clear();
             } else if let Some(path) = item.path.strip_prefix("./") {
-                item.path = path.to_owned();
+                item.path = copy(path);
             }
             // Some programs ignore the data of a folder, and other programs
             // read the data as the next entries.
@@ -657,14 +688,19 @@ impl<'i> Source<'i> {
             }
         }
         check_fuel(checks)?;
-        check_entries(&items, &base, findings);
+        check_entries(&items, &base, findings)?;
+        let bytes: usize = items.iter().map(|item| item.path.len()).sum();
+        let moves = items.len() as u64 * UNITS_PER_MOVED_ITEM;
+        let compares = moves + bytes as u64 * UNITS_PER_COMPARED_BYTE;
+        check_fuel(compares)?;
         items.retain(is_file);
         for item in items.iter_mut() {
             item.path.drain(..base.len());
         }
         // The last one of two files with the same path is the file that a
         // program gets when it writes the files of the archive to a disk.
-        items.sort_by(|a, b| compare(a.path.as_bytes(), b.path.as_bytes()));
+        sort_by_name(&mut items, |item| &item.path);
+        check_fuel(compares)?;
         items.dedup_by(|next, kept| {
             let is_same = next.path == kept.path;
             if is_same {
@@ -673,8 +709,8 @@ impl<'i> Source<'i> {
             is_same
         });
         Ok(Source {
-            container: ManuallyDrop::into_inner(container),
-            files: ManuallyDrop::into_inner(items),
+            container: Kept::into_inner(container),
+            files: Kept::into_inner(items),
             is_repeated: is_tar_repeated,
         })
     }

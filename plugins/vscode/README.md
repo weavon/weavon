@@ -2,7 +2,7 @@
 
 This extension brings Weavon into the editor. You can convert the open document to more than 10 formats, export a PDF with no TeX installed, see lint findings as squiggles in the Problems panel, format Markdown, and write a redline of two versions of a document.
 
-You can also find text that tells an AI model what to do, build a project, and open a Weavon address.
+You can also find text that tells an AI model what to do, build a project, open a Weavon address, open a live preview, and connect the built-in Weavon language server.
 
 The extension runs the `weavon` program that you already have. It has no npm dependencies, and it passes each file name to `weavon` as one argument with no shell in between, so a file name can never run as a command.
 
@@ -30,6 +30,9 @@ Open the Command Palette and type Weavon to see the commands.
 | `Weavon: Check for Prompt Injection` | Runs `weavon check --checks injection` and shows each finding in the Problems panel, with its code, its rule and its place. |
 | `Weavon: Build Project` | Runs `weavon build` in the workspace folder, which builds each target of `weavon.yaml`. The Cancel button of its notification stops the build. |
 | `Weavon: Open Address...` | Opens the file of an address such as `notes.md#b12`, `report.pdf#p3` or `book.xlsx#Sales/A1:F40`. For a text file, the cursor moves to the start of the block. If the server gives no location, the cursor moves to the start of the file. |
+| `Weavon: Open Live Preview` | Starts `weavon preview` for the active file and opens it in a side webview panel or in the browser. Closing the panel stops the server. |
+| `Weavon: Stop Live Preview` | Stops all running live preview servers. |
+| `Weavon: Restart Language Server` | Starts or restarts `weavon lsp` over standard input and output for live diagnostics, hover, completion, definitions, references and outline. |
 
 Weavon is also a Markdown formatter. Pick it with Format Document With, or set it as the default formatter for Markdown.
 
@@ -51,6 +54,10 @@ notes.md#b12 6c8ca125ebcf84778f03a39e971a53df3f886adf2a6c1759f64107f8347d51a7
 | --- | --- | --- |
 | `weavon.binaryPath` | `weavon` | The program to run. A plain name is looked up on the PATH. |
 | `weavon.lintOnSave` | `true` | Checks Markdown, reStructuredText, Org, LaTeX and HTML documents each time you save them. |
+| `weavon.lsp.enable` | `false` | Starts `weavon lsp` automatically with zero npm dependencies for diagnostics, hover, completion, definitions, references and outline. |
+| `weavon.preview.format` | `html` | Picks the preview format (`html`, `pdf` or `slides`). |
+| `weavon.preview.port` | `0` | Sets the local preview port. Zero picks a free port. |
+| `weavon.preview.openIn` | `webview` | Opens the preview in a VS Code webview panel (`webview`) or in the default browser (`browser`). |
 
 ## Develop
 

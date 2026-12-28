@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->71<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->70 of 71<!-- /fact -->).
+The <!-- fact:crates -->72<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->71 of 72<!-- /fact -->).
 
 ### Core and library
 
@@ -16,12 +16,13 @@ The <!-- fact:crates -->71<!-- /fact --> workspace members are in [`Cargo.toml`]
 | --- | --- |
 | [`weavon-alloc`](../crates/weavon-alloc/Cargo.toml) | Global allocator of the `weavon` program, with the count for the memory limit and the arena for one conversion, the check of the macOS functions that the program finds at their first call, and the macOS call that reads an access control list through an open folder. |
 | [`weavon-ast`](../crates/weavon-ast/Cargo.toml) | Document tree, JSON codec, and tree traversal. |
+| [`weavon-base`](../crates/weavon-base/Cargo.toml) | Resource limits, digests, JSON, XML, and document math with no dependencies and no `std`. A Deflate codec is behind the feature `deflate`, which only tests turn on. |
 | [`weavon-buildutil`](../crates/weavon-buildutil/Cargo.toml) | Build-time compression helper for embedded data tables. |
 | [`weavon-core`](../crates/weavon-core/Cargo.toml) | Reader and writer interfaces, conversion context, host access, hosts, and limits. |
 | [`weavon-data`](../crates/weavon-data/Cargo.toml) | Embedded templates, document labels, language aliases, and citation data. |
 | [`weavon-layout`](../crates/weavon-layout/Cargo.toml) | Text layout, indentation, and line wrapping. |
 | [`weavon`](../crates/weavon/Cargo.toml) | Public library, registry of document formats, Cargo format features, and batch cache. |
-| [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document and its link to the document tree. |
+| [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document, its link to the document tree, and the access to it through the conversion context. |
 | [`weavon-pages`](../crates/weavon-pages/Cargo.toml) | Positioned pages, page boxes, the binary page form, and a page list with a memory budget. |
 | [`weavon-understand`](../crates/weavon-understand/Cargo.toml) | Reading order, headings, lists, tables, and figures of positioned pages, as a document tree with the page and the box of each block. |
 | [`weavon-align`](../crates/weavon-align/Cargo.toml) | Link of a filtered document tree to the layout model of its source document. |
@@ -91,12 +92,12 @@ The <!-- fact:crates -->71<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-cli`](../crates/weavon-cli/Cargo.toml) | The `weavon` command-line program. |
 | [`weavon-harness`](../crates/weavon-harness/Cargo.toml) | Test tool that runs Weavon and Pandoc and compares their output. It is not published. |
 
-### Internal hot and cold crates
+### Hot and cold crates
 
 These 10 crates hold code that moved out of a parent crate, so that the code
-can compile at a different optimization level. They have no stable API. Each
-one is used only by its parent crate, except `weavon-layout-core`, which both
-`weavon-layout` and `weavon-latex-core` depend on.
+can compile at a different optimization level. The API of `weavon-ast-core` is stable.
+The other split crates are internal. Each split crate has one parent, except
+`weavon-layout-core`, which both `weavon-layout` and `weavon-latex-core` use.
 [ADR 36](ADR.md#adr-36-hot-and-cold-split-crates) explains why they exist.
 
 | Crate | Parent | Role |
@@ -185,7 +186,7 @@ limit, and the output limit while it runs. Both crates have
 
 ADRs 28 through 34 in [`ADR.md`](ADR.md) define the seven areas that extend
 the conversion pipeline beyond Pandoc compatibility. Most of this architecture
-shipped in <!-- fact:release_binary_version_v -->v0.3.2<!-- /fact --> or an earlier release. The list below notes the remaining items.
+shipped in <!-- fact:release_binary_version_v -->v0.3.3<!-- /fact --> or an earlier release. The list below notes the remaining items.
 
 - **Dual conversion modes (ADR 28, shipped).** `--compat=pandoc` and `pandoc` symlink
   invocations preserve strict
@@ -435,8 +436,8 @@ embedded PDF engine, and `all-formats` adds all formats.
    export, and copies the result out. After a trap, the instance refuses
    later calls.
 
-With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->6.89 MB<!-- /fact -->, or
-<!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.00 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
+With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->8.10 MB<!-- /fact -->, or
+<!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.52 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
 (ADR 32).
 
 ## PDF reader

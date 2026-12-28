@@ -181,7 +181,7 @@ pub(super) struct NoteScope {
     frames: Vec<Frame>,
     frame_z: usize,
     outer_frame_pad: f64,
-    columns_on: bool,
+    columns: Option<ColumnFlow>,
     x_ref_left: f64,
     w_ref: f64,
 }
@@ -200,7 +200,7 @@ impl<'d> Layout<'d, '_> {
             frames: std::mem::take(&mut self.frames),
             frame_z: std::mem::take(&mut self.frame_z),
             outer_frame_pad: std::mem::take(&mut self.outer_frame_pad),
-            columns_on: std::mem::take(&mut self.columns_on),
+            columns: self.columns.take(),
             x_ref_left: self.x_ref_left,
             w_ref: self.w_ref,
         }
@@ -217,7 +217,7 @@ impl<'d> Layout<'d, '_> {
         self.frames = scope.frames;
         self.frame_z = scope.frame_z;
         self.outer_frame_pad = scope.outer_frame_pad;
-        self.columns_on = scope.columns_on;
+        self.columns = scope.columns;
         self.x_ref_left = scope.x_ref_left;
         self.w_ref = scope.w_ref;
     }
@@ -225,6 +225,7 @@ impl<'d> Layout<'d, '_> {
     /// Records the lowest body position on `page` before the flow leaves a
     /// column or position there, so a later note does not cover it.
     pub(super) fn leave_position(&mut self, page: usize) {
+        self.record_column();
         if self.s.notes == NotePlacement::Footnotes && self.foot.phase == Phase::Body {
             let low = self.y - self.reserved_bottom_pad();
             let notes = self.foot.page_mut(page);
@@ -292,7 +293,7 @@ impl<'d> Layout<'d, '_> {
             && self.foot.reserved(page) <= 0.0
             && self.foot.low(page).is_infinite();
         let room = Room {
-            here: (self.y - height - self.content_bottom()).min(self.foot.low(page) - floor),
+            here: (self.y - height - self.page_content_bottom()).min(self.foot.low(page) - floor),
             fresh: self.top()
                 - self.page_geom(page).bottom
                 - 2.0 * self.reserved_bottom_pad()
@@ -389,7 +390,7 @@ impl<'d> Layout<'d, '_> {
         }
         let page = self.page;
         let ceiling = self.y.min(self.foot.low(page));
-        let room = ceiling - self.content_bottom();
+        let room = ceiling - self.page_content_bottom();
         let first = !self.foot.has_parts(page);
         let rests: Vec<&[f64]> = self
             .foot
@@ -421,7 +422,7 @@ impl<'d> Layout<'d, '_> {
             }
         }
         self.foot.page_mut(page).reserved += height;
-        Ok(self.y - self.content_bottom() < self.body_lh())
+        Ok(self.y - self.page_content_bottom() < self.body_lh())
     }
 
     /// Places the notes after the body: the calls that no line admitted,

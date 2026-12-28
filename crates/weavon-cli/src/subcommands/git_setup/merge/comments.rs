@@ -98,6 +98,7 @@ pub(super) fn take(doc: &mut Pandoc) -> Comments {
     }
     let mut take = Take(Comments::new());
     walk_mut(doc, &mut take);
+    separate(doc, &mut take.0);
     take.0
 }
 
@@ -938,4 +939,33 @@ pub(super) fn are_those_of(doc: &Pandoc, comments: &Comments, file: &Side) -> bo
             let found = place.and_then(|at| file.list.get(at));
             found.is_some_and(|found| found.comment == merged.comment)
         })
+}
+
+#[test]
+fn deterministic_alignment_gives_duplicate_comments_distinct_ids() {
+    let span = |kind: &str| {
+        Inline::span(
+            weavon::ast::Attr {
+                classes: vec![kind.into()],
+                attributes: vec![(ID.into(), "7".into())],
+                ..Default::default()
+            },
+            Vec::new(),
+        )
+    };
+    for _ in 0..64 {
+        let mut doc = Pandoc::default();
+        for word in ["one", "two"] {
+            doc.blocks.push(Block::Para(vec![
+                span(START),
+                Inline::Str(word.into()),
+                span(END),
+            ]));
+        }
+        let comments = take(&mut doc);
+        let list = listed(&doc, &comments);
+        let ids: Vec<_> = list.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["7", "8"]);
+        assert_eq!(comments.len(), 2);
+    }
 }

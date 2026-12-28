@@ -781,7 +781,7 @@ fn a_caption_over_the_limit_gives_the_depth_error_at_the_next_conversion() {
 /// around a text.
 fn nested_variable(levels: usize, map: bool) -> weavon_templates::Val {
     use weavon_templates::{Context as Variables, Val};
-    let mut value = Val::Simple(weavon_layout::text("x"));
+    let mut value = Val::from(weavon_layout::text("x"));
     for _ in 0..levels {
         value = if map {
             Val::Map(Variables([("k".to_owned(), value)].into_iter().collect()))

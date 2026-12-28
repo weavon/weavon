@@ -10,6 +10,7 @@ use weavon_ast::{
 };
 use weavon_core::Extension;
 use weavon_core::FormatId;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
 use weavon_markdown_core::block::lists::example_label_len;
@@ -359,8 +360,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             }
             (text, raw)
         } else {
-            if self.starts_with("\\end")
-                && !self.s.char_at(start + 4).is_some_and(char::is_alphabetic)
+            if self.starts_with("\\end") && !self.s.char_at(start + 4).is_some_and(is_haskell_alpha)
             {
                 return false;
             }

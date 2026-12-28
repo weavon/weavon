@@ -1,7 +1,13 @@
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::{concat, copy};
+use weavon_plugin_kit::text::{
+    find, lines, lower_case, replace, skip_chars, split_once, upper_case,
+};
+use weavon_plugin_kit::work::{Kept, push, push_text};
+use weavon_plugin_sdk::{Failure, fueled, has_room, proceed};
 
-use super::{Column, Constraint, Index, Reference, Script, Table, Type, TypeBody, View};
+use super::{Column, Constraint, Index, List, Reference, Script, Table, Type, TypeBody, View};
 use crate::lexer::{Cursor, Kind, Quoted, Syntax, Token, Tokens, closing_quote, join_comments};
+use crate::schema::NameSet;
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -48,13 +54,11 @@ const MAX_NAME_BYTES: usize = 512;
 
 /// A name of SQL Server, for example `[Order Details]`.
 fn bracket_name(text: &str) -> Option<Quoted> {
-    let mut bytes = text.bytes().take(MAX_NAME_BYTES);
-    let end = bytes.position(|byte| byte == b']')?;
-    let name = text.get(1..end)?;
-    if name.is_empty() || name.contains(['\'', ',', '\n', '[']) {
-        return None;
-    }
-    Some(Quoted {
+    let is_end = |byte| matches!(byte, b']' | b'\'' | b',' | b'\n' | b'[');
+    let mut name = text.bytes().take(MAX_NAME_BYTES).skip(1);
+    let end = 1 + name.position(is_end)?;
+    let is_name = end > 1 && text.as_bytes().get(end) == Some(&b']');
+    is_name.then_some(Quoted {
         kind: Kind::QuotedName,
         start: 1,
         end,
@@ -64,16 +68,19 @@ fn bracket_name(text: &str) -> Option<Quoted> {
 
 /// A string of PostgreSQL, for example `$body$ text $body$`.
 fn dollar_text(text: &str) -> Result<Option<Quoted>> {
-    let Some(tag) = text.get(1..).and_then(|rest| rest.find('$')) else {
+    let Some(tag) = text.get(1..).and_then(|rest| find(rest, "$")) else {
         return Ok(None);
     };
     let tag = text.get(..tag + 2).unwrap_or_default();
     let name = tag.trim_matches('$');
+    if name.len() > MAX_NAME_BYTES {
+        return Ok(None);
+    }
     if !name.bytes().all(is_word_byte) || name.starts_with(|c: char| c.is_ascii_digit()) {
         return Ok(None);
     }
     let body = text.get(tag.len()..).unwrap_or_default();
-    let end = tag.len() + body.find(tag).ok_or(Failure::Malformed)?;
+    let end = tag.len() + find(body, tag).ok_or(Failure::Malformed)?;
     Ok(Some(Quoted {
         kind: Kind::QuotedText,
         start: tag.len(),
@@ -82,11 +89,14 @@ fn dollar_text(text: &str) -> Result<Option<Quoted>> {
     }))
 }
 
-/// The first word of a line that sets the end mark of statements in a script
+/// The text after the first word of a line that sets the end mark of statements in a script
 /// for the MySQL client.
-fn is_delimiter_line(line: &str) -> bool {
-    let word = line.split_whitespace().next().unwrap_or_default();
-    word.eq_ignore_ascii_case("DELIMITER")
+fn after_delimiter(line: &str) -> Option<&str> {
+    const WORD: &str = "DELIMITER";
+    let line = skip_chars(line, char::is_whitespace);
+    let (word, rest) = line.split_at_checked(WORD.len())?;
+    let is_end = rest.is_empty() || rest.starts_with(char::is_whitespace);
+    (is_end && word.eq_ignore_ascii_case(WORD)).then_some(rest)
 }
 
 #[derive(PartialEq)]
@@ -100,17 +110,20 @@ enum Skipped {
 
 /// Removes the parts that [`Skipped`] names and the commands of `psql`, and
 /// opens the comments `/*! */` that hold statements of a MySQL dump.
-fn prepare(text: &str) -> String {
+fn prepare(text: &str) -> Result<String> {
     let mut skipped = Skipped::Nothing;
-    let mut kept = String::with_capacity(text.len());
-    for line in text.lines() {
+    let mut kept = with_room(text.len() + 1)?;
+    for line in lines(text) {
         if skipped == Skipped::Rows {
             if line == "\\." {
                 skipped = Skipped::Nothing;
             }
-        } else if is_delimiter_line(line) {
-            skipped = match line.split_whitespace().nth(1) {
-                Some(";") => Skipped::Nothing,
+        } else if let Some(rest) = after_delimiter(line) {
+            let mark = skip_chars(rest, char::is_whitespace);
+            let after_mark = mark.strip_prefix(';').map(|after| after.chars().next());
+            skipped = match after_mark {
+                Some(None) => Skipped::Nothing,
+                Some(Some(next)) if next.is_whitespace() => Skipped::Nothing,
                 _ => Skipped::Routines,
             };
         } else if skipped == Skipped::Routines || line.starts_with('\\') {
@@ -121,42 +134,53 @@ fn prepare(text: &str) -> String {
             kept.push('\n');
         }
     }
-    if !kept.contains("/*!") {
-        return kept;
-    }
-    let mut open = String::with_capacity(kept.len());
-    let mut parts = kept.split("/*!");
-    open.push_str(parts.next().unwrap_or_default());
-    for part in parts {
-        let part = part.trim_start_matches(|c: char| c.is_ascii_digit());
-        match part.split_once("*/") {
+    let Some((first, mut rest)) = split_once(&kept, "/*!") else {
+        return Ok(kept);
+    };
+    let mut open = with_room(kept.len())?;
+    open.push_str(first);
+    loop {
+        let (part, next) =
+            split_once(rest, "/*!").map_or((rest, None), |(part, next)| (part, Some(next)));
+        let part = skip_chars(part, |c| c.is_ascii_digit());
+        match split_once(part, "*/") {
             Some((statement, rest)) => open.extend([" ", statement, " ", rest]),
             None => open.push_str(part),
         }
+        match next {
+            Some(next) => rest = next,
+            None => return Ok(open),
+        }
     }
-    open
+}
+
+fn with_room(len: usize) -> Result<String> {
+    let mut text = String::new();
+    let has_room = has_room(text.try_reserve_exact(len));
+    has_room.then_some(text).ok_or(Failure::Limit)
 }
 
 pub(super) fn script(text: &str) -> Result<Script> {
-    let is_mysql = text.contains('`') || text.lines().any(is_delimiter_line);
+    let is_mysql =
+        find(text, "`").is_some() || lines(text).any(|line| after_delimiter(line).is_some());
     let syntax = if is_mysql { &MYSQL } else { &STANDARD };
-    let text = prepare(text);
+    let text = prepare(text)?;
     let tokens = Tokens::read(&text, syntax)?;
     let mut parser = Parser {
         cursor: Cursor::new(&tokens),
         is_mysql,
-        script: Script::default(),
+        script: Kept::default(),
     };
     while parser.cursor.peek().is_some() {
         parser.statement()?;
     }
-    Ok(parser.script)
+    Ok(Kept::into_inner(parser.script))
 }
 
 struct Parser<'s, 't> {
     cursor: Cursor<'s, 't>,
     is_mysql: bool,
-    script: Script,
+    script: Kept<Script>,
 }
 
 const COLUMN_WORDS: [&str; 29] = [
@@ -224,23 +248,13 @@ impl<'t> Parser<'_, 't> {
     /// Tells that `token` ends a statement. SQL Server has the line `GO`
     /// between its statements.
     fn is_end(&self, token: Token<'t>) -> bool {
-        token.is_mark(b';') || (token.is_word("GO") && self.starts_line(token))
+        token.is_mark(b';') || (token.is_word("GO") && token.starts_line)
     }
 
     /// Tells that `token` starts a statement. A script for SQL Server can
     /// have no mark between two statements.
     fn is_start(&self, token: Token<'t>) -> bool {
-        token.is_word("CREATE") && self.starts_line(token)
-    }
-
-    fn starts_line(&self, token: Token<'t>) -> bool {
-        let before = self
-            .cursor
-            .tokens
-            .source
-            .get(..token.at)
-            .unwrap_or_default();
-        before.trim_end_matches([' ', '\t']).ends_with('\n')
+        token.is_word("CREATE") && token.starts_line
     }
 
     fn find_end(&mut self) {
@@ -255,7 +269,7 @@ impl<'t> Parser<'_, 't> {
     fn rest_of_statement(&mut self) -> String {
         let start = self.cursor.at;
         self.find_end();
-        self.cursor.source_from(start).to_owned()
+        copy(self.cursor.source_from(start))
     }
 
     fn statement(&mut self) -> Result<()> {
@@ -299,9 +313,13 @@ impl<'t> Parser<'_, 't> {
     }
 
     fn string(&self, token: Token<'t>) -> String {
-        let text = token.text.replace("''", "'");
+        const UNITS_PER_BYTE: u64 = 140;
+        if !proceed(token.text.len() as u64 * UNITS_PER_BYTE) {
+            return String::new();
+        }
+        let text = replace(token.text, "''", "'");
         if self.is_mysql {
-            text.replace("\\'", "'").replace("\\n", "\n")
+            replace(&replace(&text, "\\'", "'"), "\\n", "\n")
         } else {
             text
         }
@@ -316,7 +334,7 @@ impl<'t> Parser<'_, 't> {
     }
 
     fn name(&mut self) -> Result<String> {
-        let mut name = self.name_part()?.to_owned();
+        let mut name = copy(self.name_part()?);
         while self.cursor.eat_mark(b'.') {
             name.push('.');
             name.push_str(self.name_part()?);
@@ -341,12 +359,12 @@ impl<'t> Parser<'_, 't> {
         let inner = text
             .strip_prefix('(')
             .and_then(|text| text.strip_suffix(')'));
-        Ok(inner.unwrap_or_default().trim().to_owned())
+        Ok(copy(inner.unwrap_or_default().trim()))
     }
 
-    fn name_list(&mut self) -> Result<Vec<String>> {
+    fn name_list(&mut self) -> Result<List<String>> {
         self.cursor.expect_mark(b'(')?;
-        let mut names = Vec::new();
+        let mut names = List::default();
         while !self.cursor.eat_mark(b')') {
             let start = self.cursor.at;
             self.cursor
@@ -361,11 +379,12 @@ impl<'t> Parser<'_, 't> {
             };
             let first = cursor.next()?;
             let is_ascending = self.cursor.at == start + 2 && cursor.is_at_word("ASC");
-            names.push(if is_name || is_ascending {
-                first.text.to_owned()
+            let name = if is_name || is_ascending {
+                copy(first.text)
             } else {
                 self.cursor.text_from(start)
-            });
+            };
+            push(&mut names, name)?;
             self.cursor.eat_mark(b',');
         }
         Ok(names)
@@ -387,8 +406,7 @@ impl<'t> Parser<'_, 't> {
         } else {
             table.definition = self.rest_of_statement();
         }
-        self.script.add_table(table);
-        Ok(())
+        self.script.add_table(table)
     }
 
     fn table_body(&mut self, table: &mut Table) -> Result<()> {
@@ -418,7 +436,7 @@ impl<'t> Parser<'_, 't> {
                 if column.description.is_empty() {
                     column.description = join_comments(leading, trailing);
                 }
-                table.columns.push(column);
+                push(&mut table.columns, column)?;
             }
         }
         Ok(())
@@ -491,8 +509,10 @@ impl<'t> Parser<'_, 't> {
             constraint.kind = "Primary key";
             self.skip_to_list();
             constraint.columns = self.name_list()?;
-            for column in &mut table.columns {
-                column.is_primary |= constraint.columns.contains(&column.name);
+            let columns = constraint.columns.iter().map(String::as_str);
+            let names = NameSet::new(columns);
+            for column in fueled(table.columns.iter_mut()) {
+                column.is_primary |= names.contains(&column.name);
             }
         } else if self.cursor.eat_words(&["FOREIGN", "KEY"]) {
             constraint.kind = "Foreign key";
@@ -530,8 +550,7 @@ impl<'t> Parser<'_, 't> {
             self.cursor.at = self.cursor.end;
             constraint.details = self.cursor.text_from(start);
         }
-        table.constraints.push(constraint);
-        Ok(())
+        push(&mut table.constraints, constraint)
     }
 
     fn skip_to_list(&mut self) {
@@ -545,7 +564,7 @@ impl<'t> Parser<'_, 't> {
         let mut index = Index::default();
         let word = self.cursor.word()?;
         if !word.eq_ignore_ascii_case("KEY") && !word.eq_ignore_ascii_case("INDEX") {
-            index.details = word.to_uppercase();
+            index.details = upper_case(word);
             if !self.cursor.eat_word("KEY") {
                 self.cursor.eat_word("INDEX");
             }
@@ -555,8 +574,7 @@ impl<'t> Parser<'_, 't> {
         }
         self.skip_to_list();
         index.columns = self.name_list()?;
-        table.indexes.push(index);
-        Ok(())
+        push(&mut table.indexes, index)
     }
 
     fn reference(&mut self) -> Result<Reference> {
@@ -583,16 +601,15 @@ impl<'t> Parser<'_, 't> {
             {
                 self.cursor.word()?;
             }
-            reference
-                .actions
-                .push(self.cursor.text_from(start).to_lowercase());
+            let action = lower_case(&self.cursor.text_from(start));
+            push(&mut reference.actions, action)?;
         }
         Ok(reference)
     }
 
     fn column(&mut self) -> Result<Column> {
         let mut column = Column {
-            name: self.name_part()?.to_owned(),
+            name: copy(self.name_part()?),
             ..Column::default()
         };
         let start = self.cursor.at;
@@ -641,14 +658,14 @@ impl<'t> Parser<'_, 't> {
             self.name()?;
         } else if token.is_word("CHECK") {
             let check = self.group()?;
-            column.facts.push(("Check", check));
+            push(&mut column.facts, ("Check", check))?;
         } else if token.is_word("COMMENT") {
             column.description = {
                 let text = self.cursor.next()?;
                 self.string(text)
             };
         } else if token.is_word("AUTO_INCREMENT") || token.is_word("AUTOINCREMENT") {
-            column.facts.push(("Auto increment", String::new()));
+            push(&mut column.facts, ("Auto increment", String::new()))?;
         } else if token.is_word("GENERATED") || token.is_word("AS") || token.is_word("IDENTITY") {
             self.cursor.eat_words(&["ALWAYS"]);
             self.cursor.eat_words(&["BY", "DEFAULT"]);
@@ -661,20 +678,20 @@ impl<'t> Parser<'_, 't> {
             for word in ["STORED", "VIRTUAL", "PERSISTED"] {
                 self.cursor.eat_word(word);
             }
-            column.facts.push(("Option", self.cursor.text_from(start)));
+            push(&mut column.facts, ("Option", self.cursor.text_from(start)))?;
         } else {
             if token.is_word("NOT") && self.cursor.peek().is_some() {
                 self.cursor.skip_group()?;
             }
             self.cursor.skip_until(is_column_word)?;
-            column.facts.push(("Option", self.cursor.text_from(start)));
+            push(&mut column.facts, ("Option", self.cursor.text_from(start)))?;
         }
         Ok(())
     }
 
     fn view(&mut self, comment: String) -> Result<()> {
         let name = self.object_name()?;
-        let mut columns = Vec::new();
+        let mut columns = List::default();
         if self.cursor.is_at_mark(b'(') {
             columns = self.name_list()?;
         }
@@ -682,14 +699,14 @@ impl<'t> Parser<'_, 't> {
             .skip_until(|token| token.is_word("AS") || token.is_mark(b';'))?;
         self.cursor.eat_word("AS");
         let query = self.rest_of_statement();
-        self.script.views.push(View {
+        let view = View {
             name,
             description: comment,
             columns,
             query,
-            indexes: Vec::new(),
-        });
-        Ok(())
+            indexes: List::default(),
+        };
+        push(&mut self.script.views, view)
     }
 
     fn index(&mut self, is_unique: bool, comment: String) -> Result<()> {
@@ -711,18 +728,17 @@ impl<'t> Parser<'_, 't> {
         self.cursor.eat_word("ONLY");
         let owner = self.name()?;
         if self.cursor.eat_word("USING") {
-            index.details = format!("USING {}", self.cursor.word()?);
+            index.details = concat(&["USING ", self.cursor.word()?]);
         }
         index.columns = self.name_list()?;
         let start = self.cursor.at;
-        self.rest_of_statement();
+        self.find_end();
         let rest = self.cursor.text_from(start);
         if !index.details.is_empty() && !rest.is_empty() {
             index.details.push(' ');
         }
-        index.details.push_str(&rest);
-        self.script.add_index(&owner, index);
-        Ok(())
+        push_text(&mut index.details, &rest)?;
+        self.script.add_index(owner, index)
     }
 
     fn type_definition(&mut self, comment: String) -> Result<()> {
@@ -732,11 +748,11 @@ impl<'t> Parser<'_, 't> {
         let is_object = self.cursor.eat_words(&["AS", "OBJECT"]) || self.cursor.eat_word("AS");
         let body = if is_enum && self.cursor.is_at_mark(b'(') {
             self.cursor.at += 1;
-            let mut values = Vec::new();
+            let mut values = List::default();
             while !self.cursor.eat_mark(b')') {
                 let token = self.cursor.next()?;
                 if token.kind == Kind::QuotedText {
-                    values.push(self.string(token));
+                    push(&mut values, self.string(token))?;
                 }
             }
             TypeBody::Enum(values)
@@ -748,12 +764,12 @@ impl<'t> Parser<'_, 't> {
             self.cursor.at = start;
             TypeBody::Other(self.rest_of_statement())
         };
-        self.script.types.push(Type {
+        let known = Type {
             name,
             description: comment,
             body,
-        });
-        Ok(())
+        };
+        push(&mut self.script.types, known)
     }
 
     fn alter_table(&mut self) -> Result<()> {
@@ -792,7 +808,7 @@ impl<'t> Parser<'_, 't> {
                     let is_column = self.cursor.eat_word("COLUMN");
                     self.cursor.eat_words(&["IF", "NOT", "EXISTS"]);
                     if is_column || self.cursor.peek_at(1).is_some() {
-                        table.columns.push(self.column()?);
+                        push(&mut table.columns, self.column()?)?;
                     }
                 }
                 self.cursor.end = whole;
@@ -804,9 +820,9 @@ impl<'t> Parser<'_, 't> {
     }
 
     fn comment(&mut self) -> Result<()> {
-        let object = self.cursor.word()?.to_uppercase();
+        let object = upper_case(self.cursor.word()?);
         let object = if object == "MATERIALIZED" {
-            self.cursor.word()?.to_uppercase()
+            upper_case(self.cursor.word()?)
         } else {
             object
         };
@@ -822,7 +838,8 @@ impl<'t> Parser<'_, 't> {
         }
         let text = self.cursor.next()?;
         if text.kind == Kind::QuotedText {
-            self.script.describe(&object, &name, self.string(text));
+            let text = self.string(text);
+            self.script.describe(&object, &name, text);
         }
         Ok(())
     }

@@ -1,19 +1,30 @@
 //! Pandoc JSON output, written one block at a time, and the inlines of
 //! plain text.
 
+mod cell;
+mod text;
 mod units;
 
 use std::io::{self, Write};
-use std::mem::ManuallyDrop;
 
 use weavon_ast::json::{ToJson, to_json, write_escaped_str, write_json};
 use weavon_ast::{
-    self as ast, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, PANDOC_API_VERSION,
-    Pandoc, Row, Table, TableBody, TableHead,
+    self as ast, Attr, Block, Caption, ColSpec, Meta, PANDOC_API_VERSION, Pandoc, Row, Table,
+    TableBody, TableHead,
 };
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, proceed};
 
-use crate::work::{check_fuel, for_each};
+use crate::text::next_word;
+use crate::work::{Kept, abandon, can_hold, check_fuel, for_each, push, release};
+pub use cell::Cell;
+use cell::{CELL_BYTES, Rest, SPACE, STR, add_words};
+pub(crate) use text::find_space;
+use text::split_part;
+pub use text::{
+    code, concat, copy, join, meta_text, parts, push_long_text, push_word, push_words, trim_end,
+    words,
+};
+use units::Size;
 
 /// A receiver of blocks, such as a list in memory or the output document.
 pub trait Sink {
@@ -27,8 +38,102 @@ pub trait Sink {
 
 impl Sink for Vec<Block> {
     fn push(&mut self, block: Block) -> Result<(), Failure> {
-        Vec::push(self, block);
-        Ok(())
+        push(self, block)
+    }
+}
+
+/// Adds the list of `blocks` to `json`, and releases them. A large list goes to `out` in
+/// parts, after `json`.
+///
+/// # Errors
+///
+/// [`Failure::Output`] when the host refuses the write, and [`Failure::Limit`] when the
+/// host does not have the fuel.
+pub fn push_blocks(
+    blocks: Vec<Block>,
+    json: &mut Vec<u8>,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let blocks = Kept::new(blocks);
+    let mut all = Size::default();
+    for block in &*blocks {
+        let size = units::of_block(block)?;
+        all.units += size.units;
+        all.depth = all.depth.max(size.depth);
+    }
+    check_fuel(all.units)?;
+    if all.units < LARGE_UNITS {
+        encode(&*blocks, json);
+        release_all(blocks, all);
+        return Ok(());
+    }
+    json.push(b'[');
+    write_large(blocks, all, json, out)?;
+    json.push(b']');
+    Ok(())
+}
+
+/// Adds `block` to `json`, and releases it. A large block goes to `out` in parts, after
+/// `json`.
+///
+/// # Errors
+///
+/// The errors of [`push_blocks`].
+pub fn push_block(block: Block, json: &mut Vec<u8>, out: &mut dyn Write) -> Result<(), Failure> {
+    let block = Kept::new(block);
+    let size = units::of_block(&block)?;
+    if size.units < LARGE_UNITS {
+        encode(&*block, json);
+        release_all(block, size);
+        return Ok(());
+    }
+    let blocks = Kept::new(vec![Kept::into_inner(block)]);
+    write_large(blocks, size, json, out)
+}
+
+/// Gives `json` and then `blocks`, which have the size `size`, to `out` in parts. This empties
+/// `json`.
+fn write_large(
+    blocks: Kept<Vec<Block>>,
+    size: Size,
+    json: &mut Vec<u8>,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let mut document = Kept::new(Pandoc::default());
+    let start = to_json(&document).len() - END.len();
+    document.blocks = Kept::into_inner(blocks);
+    write_part(&document, start, END.len(), json, out)?;
+    release_all(document, size);
+    Ok(())
+}
+
+/// Gives `json` and then `document` to `out` in parts, without the first `start` bytes and the
+/// last `end` bytes of the document. This empties `json`.
+fn write_part(
+    document: &Pandoc,
+    start: usize,
+    end: usize,
+    json: &mut Vec<u8>,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let mut part = Part {
+        out,
+        start,
+        end,
+        held: std::mem::take(json),
+    };
+    let result = write_json(document, &mut part);
+    *json = part.held;
+    json.clear();
+    result.map_err(|_| Failure::Output)
+}
+
+/// Releases `value`, which has the size `size`. The release of one level can use two calls,
+/// and the host has a limit of 256 calls. So the memory of a very deep value stays in use.
+fn release_all<T>(value: Kept<T>, size: Size) {
+    const MAX_DEPTH: usize = 64;
+    if size.depth <= MAX_DEPTH {
+        release(value, size.units);
     }
 }
 
@@ -36,144 +141,11 @@ fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
     value.encode(json);
 }
 
-/// Releases the memory of `value` when the host has `units` of fuel. Without this fuel
-/// the run is near its end, so the memory stays in use.
-fn release<T>(value: ManuallyDrop<T>, units: u64) {
-    if check_fuel(units).is_ok() {
-        drop(ManuallyDrop::into_inner(value));
-    }
-}
-
 const FLUSH_BYTES: usize = 64 << 10;
-/// The JSON that the writer makes for a long text between two questions to the host.
+/// The bytes of a long text that a step reads between two questions to the host.
 const PART_BYTES: usize = 1 << 10;
-/// The largest number of quotes and other bytes with an escape in the JSON that a cell
-/// makes without a question to the host.
-const UNASKED_ESCAPES: u64 = 64;
 /// The fuel of a block that is large. The encoder gives it to the host in parts.
 const LARGE_UNITS: u64 = 1_000_000;
-/// The memory of a new cell above the length of its text. A usual cell fits, so it
-/// does not copy its bytes to a larger memory.
-const CELL_BYTES: usize = 96;
-
-/// The inline between two other inlines, with the commas around it.
-const SPACE: &str = r#",{"t":"Space"},"#;
-const LINE_BREAK: &str = r#",{"t":"LineBreak"},"#;
-const STR: &str = r#"{"t":"Str","c":"#;
-
-/// The inlines of a table cell or of a definition, as Pandoc JSON. It uses less
-/// fuel than a list of blocks.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Cell {
-    json: String,
-    /// The text after `json`. The writer makes its JSON in parts, because the JSON of
-    /// a long text can need more memory and more fuel than the host has.
-    rest: Option<Rest>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Rest {
-    /// The words of texts. Each text has the inline before its first word.
-    Words(Vec<(&'static str, String)>),
-    /// The text of a code inline that `json` starts.
-    Code(String),
-}
-
-/// The first word of `text`, and the text after it.
-fn next_word(text: &str) -> Option<(&str, &str)> {
-    let start = text.bytes().position(|byte| !is_space_byte(byte))?;
-    let text = text.get(start..).unwrap_or_default();
-    Some(text.split_at(find_space(text.as_bytes()).unwrap_or(text.len())))
-}
-
-/// Adds the words of `text` to `json`, with a space between two words and `mark` before
-/// the first word when `has_inline` is set. It stops at a long `json` or a long word, and
-/// gives the text that is left.
-fn add_words<'t>(
-    json: &mut String,
-    mark: &mut &'static str,
-    has_inline: &mut bool,
-    mut text: &'t str,
-) -> &'t str {
-    while let Some((word, after)) = next_word(text) {
-        if json.len().max(word.len()) > PART_BYTES {
-            break;
-        }
-        if std::mem::replace(has_inline, true) {
-            json.push_str(mark);
-        }
-        *mark = SPACE;
-        json.push_str(STR);
-        write_escaped_str(json, word);
-        json.push('}');
-        text = after;
-    }
-    text
-}
-
-/// Tells whether the JSON of `text` can need more fuel than the run keeps between two
-/// questions to the host.
-fn is_long(text: &str) -> bool {
-    text.len() > PART_BYTES || units::escapes(text) > UNASKED_ESCAPES
-}
-
-impl Cell {
-    /// The words of `text`.
-    pub fn text(text: &str) -> Cell {
-        Cell::lines([text])
-    }
-
-    /// The words of each line, with a line break between two lines. A line with
-    /// no word is not in the cell.
-    pub fn lines<'t>(lines: impl IntoIterator<Item = &'t str>) -> Cell {
-        let mut cell = Cell::default();
-        let json = &mut cell.json;
-        let mut has_inline = false;
-        for line in lines {
-            if let Some(Rest::Words(rest)) = &mut cell.rest {
-                rest.push((LINE_BREAK, line.to_owned()));
-                continue;
-            }
-            if json.is_empty() && !line.is_empty() {
-                json.reserve(line.len().min(PART_BYTES) + CELL_BYTES);
-            }
-            let mut mark = LINE_BREAK;
-            let rest = if units::escapes(line) > UNASKED_ESCAPES {
-                line
-            } else {
-                add_words(json, &mut mark, &mut has_inline, line)
-            };
-            if next_word(rest).is_some() {
-                cell.rest = Some(Rest::Words(vec![(mark, rest.to_owned())]));
-            }
-        }
-        cell
-    }
-
-    /// `text` as code.
-    pub fn code(text: &str) -> Cell {
-        let mut cell = Cell::default();
-        if text.is_empty() {
-            return cell;
-        }
-        let start = r#"{"t":"Code","c":[["",[],[]],"#;
-        if is_long(text) {
-            cell.json.push_str(start);
-            cell.rest = Some(Rest::Code(text.to_owned()));
-        } else {
-            cell.json.reserve(text.len() + CELL_BYTES);
-            cell.json.push_str(start);
-            write_escaped_str(&mut cell.json, text);
-            cell.json.push_str("]}");
-        }
-        cell
-    }
-
-    /// Tells whether the cell has no inline.
-    pub fn is_empty(&self) -> bool {
-        self.json.is_empty() && self.rest.is_none()
-    }
-}
 
 /// An item of a nested list.
 pub trait Item: Sized {
@@ -184,25 +156,28 @@ pub trait Item: Sized {
     fn children(&self) -> Vec<Self>;
 }
 
-/// Gives the blocks of a document to `out`, without the start and the end of the
-/// document.
-struct Blocks<'a> {
+/// Gives a part of the JSON of a document to `out`, without its start and its end.
+struct Part<'a> {
     out: &'a mut dyn Write,
     /// The number of bytes of the start that are not here yet.
     start: usize,
+    /// The number of bytes of the end.
+    end: usize,
     /// The bytes that can be the end of the document.
     held: Vec<u8>,
 }
 
 /// The end of a Pandoc JSON document, after its last block.
-const END: &[u8] = b"]}";
+const END: &str = "]}";
+/// The JSON between the metadata and the first block.
+const BLOCKS: &str = r#","blocks":["#;
 
-impl Write for Blocks<'_> {
+impl Write for Part<'_> {
     fn write(&mut self, json: &[u8]) -> io::Result<usize> {
-        let (start, blocks) = json.split_at(self.start.min(json.len()));
+        let (start, part) = json.split_at(self.start.min(json.len()));
         self.start -= start.len();
-        self.held.extend_from_slice(blocks);
-        let len = self.held.len().saturating_sub(END.len());
+        self.held.extend_from_slice(part);
+        let len = self.held.len().saturating_sub(self.end);
         self.out
             .write_all(self.held.get(..len).unwrap_or_default())?;
         self.held.drain(..len);
@@ -220,14 +195,8 @@ pub struct DocumentWriter<'a> {
     out: &'a mut dyn Write,
     json: Vec<u8>,
     needs_comma: bool,
-}
-
-/// The metadata with its keys in alphabetical order, so that the output does
-/// not depend on the order in which a reader finds the fields.
-pub fn sorted_meta(meta: &Meta) -> Meta {
-    let mut meta = meta.clone();
-    meta.0.sort_keys();
-    meta
+    /// The JSON at the end of each block that is open.
+    ends: Vec<&'static str>,
 }
 
 impl<'a> DocumentWriter<'a> {
@@ -236,10 +205,22 @@ impl<'a> DocumentWriter<'a> {
     /// # Errors
     ///
     /// The errors of [`DocumentWriter::block`].
-    pub fn start(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, Failure> {
-        units::check_meta(meta)?;
+    pub fn start(out: &'a mut dyn Write, mut meta: Kept<Meta>) -> Result<Self, Failure> {
+        let size = units::of_meta(&meta)?;
+        meta.0.sort_keys();
         Self::start_with(out, |doc| {
-            encode(&sorted_meta(meta), &mut doc.json);
+            if size.units < LARGE_UNITS {
+                encode(&*meta, &mut doc.json);
+                release_all(meta, size);
+                return Ok(());
+            }
+            let start = doc.json.len();
+            doc.write()?;
+            let mut document = Kept::new(Pandoc::default());
+            document.meta = Kept::into_inner(meta);
+            let end = BLOCKS.len() + END.len();
+            write_part(&document, start, end, &mut doc.json, doc.out)?;
+            release_all(document, size);
             Ok(())
         })
     }
@@ -272,9 +253,10 @@ impl<'a> DocumentWriter<'a> {
             out,
             json,
             needs_comma: false,
+            ends: Vec::new(),
         };
         meta(&mut doc)?;
-        doc.push(r#","blocks":["#);
+        doc.push(BLOCKS);
         doc.write()?;
         Ok(doc)
     }
@@ -293,29 +275,9 @@ impl<'a> DocumentWriter<'a> {
     /// [`Failure::Output`] when the host refuses the write, and
     /// [`Failure::Limit`] when the host does not have the fuel for the next step.
     pub fn block(&mut self, block: Block) -> Result<(), Failure> {
-        let block = ManuallyDrop::new(block);
-        let units = units::of_block(&block)?;
         self.separate();
-        if units < LARGE_UNITS {
-            encode(&*block, &mut self.json);
-            self.write()?;
-            release(block, units);
-            return Ok(());
-        }
-        self.write()?;
-        let mut document = ManuallyDrop::new(Pandoc::default());
-        let mut blocks = Blocks {
-            out: self.out,
-            start: to_json(&document).len() - END.len(),
-            held: std::mem::take(&mut self.json),
-        };
-        document.blocks.push(ManuallyDrop::into_inner(block));
-        let result = write_json(&document, &mut blocks);
-        self.json = blocks.held;
-        self.json.clear();
-        result.map_err(|_| Failure::Output)?;
-        release(document, units);
-        Ok(())
+        push_block(block, &mut self.json, self.out)?;
+        self.write()
     }
 
     /// Writes each of `blocks`.
@@ -325,6 +287,52 @@ impl<'a> DocumentWriter<'a> {
     /// The errors of [`DocumentWriter::block`].
     pub fn blocks(&mut self, blocks: impl IntoIterator<Item = Block>) -> Result<(), Failure> {
         for_each(blocks, |block| self.block(block))
+    }
+
+    /// Writes the start of a block quote. The next blocks are in it, until
+    /// [`DocumentWriter::close`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`DocumentWriter::block`].
+    pub fn open_quote(&mut self) -> Result<(), Failure> {
+        self.separate();
+        self.push(r#"{"t":"BlockQuote","c":["#);
+        self.open("]}")
+    }
+
+    /// Writes the start of a division with `attr`, which is short. The next blocks are in
+    /// it, until [`DocumentWriter::close`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`DocumentWriter::block`].
+    pub fn open_div(&mut self, attr: &Attr) -> Result<(), Failure> {
+        self.separate();
+        self.push(r#"{"t":"Div","c":["#);
+        encode(attr, &mut self.json);
+        self.push(",[");
+        self.open("]]}")
+    }
+
+    fn open(&mut self, end: &'static str) -> Result<(), Failure> {
+        self.needs_comma = false;
+        self.ends.push(end);
+        self.write()
+    }
+
+    /// Writes the end of the last block that is open, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`DocumentWriter::block`].
+    pub fn close(&mut self) -> Result<(), Failure> {
+        let Some(end) = self.ends.pop() else {
+            return Ok(());
+        };
+        self.push(end);
+        self.needs_comma = true;
+        self.write()
     }
 
     fn push(&mut self, json: &str) {
@@ -348,6 +356,9 @@ impl<'a> DocumentWriter<'a> {
                 self.push(",");
             }
             write(self, part)?;
+            if self.json.len() > FLUSH_BYTES {
+                self.write()?;
+            }
         }
         Ok(())
     }
@@ -369,9 +380,8 @@ impl<'a> DocumentWriter<'a> {
             }
             Some(Rest::Words(texts)) => {
                 let mut has_inline = !cell.json.is_empty();
-                texts
-                    .iter()
-                    .try_for_each(|(mark, text)| self.words(mark, text, &mut has_inline))
+                let mut texts = texts.iter();
+                texts.try_for_each(|(mark, text)| self.words(mark, text, &mut has_inline))
             }
         }
     }
@@ -522,15 +532,11 @@ impl<'a> DocumentWriter<'a> {
         }
         self.json.extend_from_slice(br#"]],[[["",[],[]],0,[],["#);
         for_each(rows.into_iter().enumerate(), |(at, row)| {
-            check_fuel(0)?;
+            self.flush_large()?;
             if at > 0 {
                 self.json.push(b',');
             }
-            self.row(&row)?;
-            if self.json.len() > FLUSH_BYTES {
-                self.write()?;
-            }
-            Ok(())
+            self.row(&row)
         })?;
         self.push(r#"]]],[["",[],[]],[]]]}"#);
         self.write()
@@ -550,7 +556,7 @@ impl<'a> DocumentWriter<'a> {
         for_each(
             entries.into_iter().enumerate(),
             |(at, (term, definition))| {
-                check_fuel(0)?;
+                self.flush_large()?;
                 if at > 0 {
                     self.push(",");
                 }
@@ -568,13 +574,16 @@ impl<'a> DocumentWriter<'a> {
         self.write()
     }
 
-    /// Writes the end of the document.
+    /// Writes the end of each block that is open, and the end of the document.
     ///
     /// # Errors
     ///
     /// The errors of [`DocumentWriter::block`].
     pub fn finish(mut self) -> Result<(), Failure> {
-        self.json.extend_from_slice(END);
+        while !self.ends.is_empty() {
+            self.close()?;
+        }
+        self.push(END);
         self.write()
     }
 }
@@ -585,112 +594,24 @@ impl Sink for DocumentWriter<'_> {
     }
 }
 
-fn is_space_byte(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
-}
-
-/// The position of the first white space in `text`. This reads a group of bytes in one
-/// step, because the check of each byte uses much more fuel.
-fn find_space(text: &[u8]) -> Option<usize> {
-    const ONES: u64 = u64::MAX / 255;
-    let (words, rest) = text.as_chunks();
-    for (at, word) in words.iter().enumerate() {
-        let bytes = u64::from_le_bytes(*word);
-        // The lowest set bit marks the first control character or space. A higher bit
-        // can be wrong.
-        let low = bytes.wrapping_sub(ONES * 0x21) & !bytes & (ONES * 0x80);
-        let first = low.trailing_zeros() as usize / 8;
-        if let Some(found) = (first..8).find(|&at| is_space_byte(word[at])) {
-            return Some(at * 8 + found);
-        }
-    }
-    let found = rest.iter().position(|&byte| is_space_byte(byte))?;
-    Some(text.len() - rest.len() + found)
-}
-
-/// Appends the words of `text` to `inlines`, with one `Space` for each run
-/// of white space between words.
-pub fn push_words(inlines: &mut Vec<Inline>, text: &str) {
-    let mut rest = text;
-    while !rest.is_empty() {
-        let word_end = find_space(rest.as_bytes()).unwrap_or(rest.len());
-        let (word, tail) = rest.split_at(word_end);
-        if !word.is_empty() {
-            match inlines.last_mut() {
-                Some(Inline::Str(last)) => last.push_str(word),
-                _ => inlines.push(Inline::Str(word.into())),
-            }
-        }
-        let space_end = tail
-            .bytes()
-            .position(|byte| !is_space_byte(byte))
-            .unwrap_or(tail.len());
-        if space_end > 0 && !matches!(inlines.last(), None | Some(Inline::Space)) {
-            inlines.push(Inline::Space);
-        }
-        rest = tail.get(space_end..).unwrap_or_default();
-    }
-}
-
-/// Appends the words of a text of any length, as [`push_words`] does. After a failure the
-/// run ends, so this uses no fuel to release the inlines.
-///
-/// # Errors
-///
-/// [`Failure::Limit`] when the host does not have the fuel or the memory for the next
-/// part of the text.
-pub fn push_long_text(inlines: &mut Vec<Inline>, text: &str) -> Result<(), Failure> {
-    let mut rest = text;
-    while !rest.is_empty() {
-        let (part, after) = split_part(rest);
-        if check_fuel(0).is_err() || inlines.try_reserve(part.len()).is_err() {
-            std::mem::forget(std::mem::take(inlines));
-            return Err(Failure::Limit);
-        }
-        push_words(inlines, part);
-        rest = after;
-    }
-    Ok(())
-}
-
-/// Splits `text` after at most [`PART_BYTES`] bytes.
-fn split_part(text: &str) -> (&str, &str) {
-    let is_end = |at: &usize| text.is_char_boundary(*at);
-    let end = (0..=PART_BYTES.min(text.len())).rev().find(is_end);
-    text.split_at(end.unwrap_or_default())
-}
-
-/// The words of `text`, with no space at the end.
-pub fn words(text: &str) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    push_words(&mut inlines, text);
-    trim_end(&mut inlines);
-    inlines
-}
-
-/// Removes the spaces and breaks at the end of `inlines`.
-pub fn trim_end(inlines: &mut Vec<Inline>) {
-    while matches!(
-        inlines.last(),
-        Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
-    ) {
-        inlines.pop();
-    }
-}
-
-/// The words of `text` as a metadata value, or `None` when `text` has no
-/// word.
-pub fn meta_text(text: &str) -> Option<MetaValue> {
-    let inlines = words(text);
-    (!inlines.is_empty()).then_some(MetaValue::MetaInlines(inlines))
-}
-
 /// A table with the header row `head`, or no header row when `head` is
 /// empty. Short rows get empty cells, so each row has the same number of
-/// cells.
+/// cells. Without the fuel or the memory for the cells, this ends the run as [`proceed`]
+/// does.
 pub fn table(head: Vec<Vec<Block>>, rows: Vec<Vec<Vec<Block>>>) -> Block {
+    const UNITS_PER_ROW: u64 = 600;
+    const UNITS_PER_CELL: u64 = 100;
     let columns = rows.iter().map(Vec::len).chain([head.len()]).max();
     let columns = columns.unwrap_or_default();
+    let row_count = rows.len() + 1;
+    let cells = columns.saturating_mul(row_count);
+    let row_bytes = row_count * size_of::<Row>();
+    let has_memory = can_hold(cells.saturating_mul(size_of::<ast::Cell>()) + row_bytes);
+    let units = row_count as u64 * UNITS_PER_ROW + cells as u64 * UNITS_PER_CELL;
+    if !has_memory || !proceed(units) {
+        abandon((head, rows));
+        return Block::HorizontalRule;
+    }
     let row = |cells: Vec<Vec<Block>>| {
         let mut cells: Vec<ast::Cell> = cells
             .into_iter()
@@ -744,38 +665,9 @@ mod tests {
     use weavon_ast::{Attr, Block, Inline, ListAttributes, Meta, Pandoc};
 
     use super::{
-        Cell, DocumentWriter, Item, PART_BYTES, find_space, meta_text, push_words, table,
-        text_cell, words,
+        Cell, DocumentWriter, Item, Kept, PART_BYTES, meta_text, push_blocks, table, text_cell,
+        words,
     };
-
-    #[test]
-    fn first_white_space_is_at_each_position_of_a_text() {
-        for space in [" ", "\t", "\n", "\r", "\u{C}"] {
-            for other in ["a", "é", "\0", "\u{1F}", "!", "\u{80}"] {
-                for len in 0..20 {
-                    let word = other.repeat(len);
-                    assert_eq!(find_space(word.as_bytes()), None);
-                    let text = format!("{word}{space}b c");
-                    assert_eq!(find_space(text.as_bytes()), Some(word.len()));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn white_space_becomes_one_space_between_words() {
-        assert_eq!(
-            words("  one \n\t two  "),
-            [
-                Inline::Str("one".into()),
-                Inline::Space,
-                Inline::Str("two".into())
-            ]
-        );
-        let mut inlines = vec![Inline::Str("a".into())];
-        push_words(&mut inlines, "b c");
-        assert_eq!(inlines[0], Inline::Str("ab".into()));
-    }
 
     const TEXTS: [&str; 6] = [
         "",
@@ -788,7 +680,7 @@ mod tests {
 
     fn written(write: impl FnOnce(&mut DocumentWriter<'_>)) -> String {
         let mut out = Vec::new();
-        let mut doc = DocumentWriter::start(&mut out, &Meta::default()).unwrap();
+        let mut doc = DocumentWriter::start(&mut out, Kept::default()).unwrap();
         doc.block(Block::HorizontalRule).unwrap();
         write(&mut doc);
         doc.finish().unwrap();
@@ -812,6 +704,26 @@ mod tests {
             let expected = written(|doc| doc.block(expected).unwrap());
             let actual = written(|doc| doc.table(&cells("A head"), texts().map(cells)).unwrap());
             assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn metadata_keys_are_sorted_in_small_and_streamed_documents() {
+        for len in [1, 200_000] {
+            let title = meta_text(&"x".repeat(len)).unwrap();
+            let author = meta_text("A").unwrap();
+            let mut meta = Meta::default();
+            meta.insert("title", title.clone());
+            meta.insert("author", author.clone());
+            let mut expected = Pandoc::default();
+            expected.meta.insert("author", author);
+            expected.meta.insert("title", title);
+            let mut json = Vec::new();
+            DocumentWriter::start(&mut json, Kept::new(meta))
+                .unwrap()
+                .finish()
+                .unwrap();
+            assert!(json == to_json(&expected).as_bytes(), "title length {len}");
         }
     }
 
@@ -843,15 +755,54 @@ mod tests {
             ];
             let division = Block::div(Attr::new("id", Vec::new(), Vec::new()), all.clone());
             for block in all.into_iter().chain([division]) {
+                let mut part = Vec::new();
+                let mut json = b"a part before ".to_vec();
+                push_blocks(vec![block.clone()], &mut json, &mut part).unwrap();
+                part.append(&mut json);
                 let blocks = vec![Block::HorizontalRule, block.clone(), Block::HorizontalRule];
                 let meta = Meta::default();
                 let expected = to_json(&Pandoc { meta, blocks });
+                let part = String::from_utf8(part).unwrap();
+                let part = part.strip_prefix("a part before [").unwrap();
+                let part = part.strip_suffix(']').unwrap();
+                assert!(expected.contains(&format!(",{part},")), "a list of blocks");
                 let actual = written(|doc| {
                     doc.blocks(vec![block, Block::HorizontalRule]).unwrap();
                 });
                 assert!(actual == expected, "a block of {} bytes", expected.len());
             }
         }
+    }
+
+    #[test]
+    fn open_blocks_have_the_bytes_of_their_blocks() {
+        let para = || Block::Para(words("a word"));
+        let attr = Attr::new("id", vec!["class".into()], Vec::new());
+        let empty = Block::div(Attr::default(), Vec::new());
+        let division = Block::div(
+            attr.clone(),
+            vec![empty, para(), Block::BlockQuote(vec![para()])],
+        );
+        let expected = written(|doc| doc.blocks([division, para()]).unwrap());
+        let actual = written(|doc| {
+            doc.open_div(&attr).unwrap();
+            doc.open_div(&Attr::default()).unwrap();
+            doc.close().unwrap();
+            doc.block(para()).unwrap();
+            doc.open_quote().unwrap();
+            doc.block(para()).unwrap();
+            doc.close().unwrap();
+            doc.close().unwrap();
+            doc.close().unwrap();
+            doc.block(para()).unwrap();
+        });
+        assert_eq!(actual, expected);
+        let unclosed = written(|doc| {
+            doc.open_quote().unwrap();
+            doc.block(para()).unwrap();
+        });
+        let closed = written(|doc| doc.block(Block::BlockQuote(vec![para()])).unwrap());
+        assert_eq!(unclosed, closed);
     }
 
     #[test]
@@ -887,7 +838,7 @@ mod tests {
     fn long_text_has_the_bytes_of_its_inlines() {
         for text in long_texts() {
             let mut meta = Meta::default();
-            meta.0.insert("title".into(), meta_text(&text).unwrap());
+            meta.insert("title", meta_text(&text).unwrap());
             let code = Inline::code(Attr::default(), text.as_str().into());
             let mut lines = words("one");
             lines.push(Inline::LineBreak);

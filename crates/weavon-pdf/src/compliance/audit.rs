@@ -70,27 +70,20 @@ pub(super) fn collect_marked_dict_strings(
     loc_prefix: &str,
     surface: &mut PdfAuditSurface,
 ) {
-    if let Ok(Object::Str(raw)) = doc.lookup(dict, "ActualText") {
+    for key in ["ActualText", "Alt", "E"] {
+        let Ok(Object::Str(raw)) = doc.lookup(dict, key) else {
+            continue;
+        };
         let text = text_string(&raw);
-        if !text.is_empty() {
-            surface
-                .actual_texts
-                .push((join_text!(loc_prefix, ":ActualText"), text));
+        if text.is_empty() {
+            continue;
         }
-    }
-    if let Ok(Object::Str(raw)) = doc.lookup(dict, "Alt") {
-        let text = text_string(&raw);
-        if !text.is_empty() {
-            surface
-                .alt_texts
-                .push((join_text!(loc_prefix, ":Alt"), text));
-        }
-    }
-    if let Ok(Object::Str(raw)) = doc.lookup(dict, "E") {
-        let text = text_string(&raw);
-        if !text.is_empty() {
-            surface.alt_texts.push((join_text!(loc_prefix, ":E"), text));
-        }
+        let entries = if key == "ActualText" {
+            &mut surface.actual_texts
+        } else {
+            &mut surface.alt_texts
+        };
+        entries.push((join_text!(loc_prefix, ":", key), text));
     }
 }
 
@@ -105,20 +98,19 @@ pub(super) fn scan_audit_content_stream(
 ) -> String {
     let mut text_out = String::new();
     let max_depth = doc.max_depth();
-    let mut parser = Parser::new(stream, 0, max_depth);
-    parser.lexer.max_tokens = MAX_CONTENT_TOKENS;
+    let mut parser = Counted::new(stream, 0, max_depth, MAX_CONTENT_TOKENS);
     let mut operands: Vec<Object> = Vec::new();
     let mut in_inline_dict = false;
 
     loop {
-        let token = match parser.lexer.next() {
+        let token = match parser.next_token() {
             Ok(Some(tok)) => tok,
             Ok(None) => break,
             Err(err) => {
                 surface.incomplete_reasons.push(say!(
                     "{}: content stream tokenization failed or exceeded limit: {}",
                     loc_prefix,
-                    err
+                    read_error(err)
                 ));
                 break;
             }
@@ -126,12 +118,12 @@ pub(super) fn scan_audit_content_stream(
         if in_inline_dict {
             if matches!(token, Token::Keyword(b"ID")) {
                 in_inline_dict = false;
-                skip_inline_image_data(&mut parser.lexer);
+                parser.skip_inline_image_data();
             }
             continue;
         }
         let Token::Keyword(op) = token else {
-            match parser.object_from(token, 0) {
+            match parser.value_as::<Object>(token, 0) {
                 Ok(obj) => {
                     if operands.len() < 256 {
                         operands.push(obj);
@@ -141,7 +133,7 @@ pub(super) fn scan_audit_content_stream(
                     surface.incomplete_reasons.push(say!(
                         "{}: content stream operand parse failed: {}",
                         loc_prefix,
-                        err
+                        read_error(err)
                     ));
                     break;
                 }
@@ -552,10 +544,7 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
                     }
                 }
                 Object::Dict(dict) => {
-                    let tag = dict
-                        .get("S")
-                        .and_then(Object::as_name)
-                        .unwrap_or("StructElem");
+                    let tag = dict.get_name("S").unwrap_or("StructElem");
                     collect_marked_dict_strings(
                         &mut doc,
                         &dict,

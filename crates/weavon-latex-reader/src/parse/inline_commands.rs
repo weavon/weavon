@@ -1,6 +1,7 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 mod accents;
 mod classify;
@@ -385,12 +386,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                                         .is_err()
                                 })
                                 && let Some((index, ch)) =
-                                    text.char_indices().find(|(_, ch)| ch.is_alphabetic())
+                                    text.char_indices().find(|(_, ch)| is_haskell_alpha(*ch))
                             {
                                 let upper: Text = ch.to_uppercase().collect();
                                 text.replace_range(index..index + ch.len_utf8(), &upper);
                             }
-                            if text.chars().any(char::is_alphabetic) {
+                            if text.chars().any(is_haskell_alpha) {
                                 first = false;
                             }
                         } else if upper {
@@ -847,7 +848,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some(tok) if tok.tag() == KindTag::Space => Err(self.error_at(tok, "unexpected  ")),
             Some(tok) => {
                 let first = self.tok_first_text(tok);
-                if first.chars().next().is_some_and(char::is_alphanumeric) {
+                if first.chars().next().is_some_and(is_haskell_alphanum) {
                     Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", first)))
                 } else {
                     self.ends_inside("unexpected end of input")

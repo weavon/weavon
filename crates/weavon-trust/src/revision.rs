@@ -1,11 +1,12 @@
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, ObjRef, XrefEntry, XrefKind,
+    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, Lexer, ObjRef, ParsePolicy, XrefEntry,
+    XrefKind, is_whitespace,
 };
 
 use crate::check::CheckLimits;
 use crate::error::{Result, TrustError};
-use crate::lexer::{Lexer, Token, is_whitespace, only_entry};
+use crate::span::{is_word, only_entry};
 
 const END_OF_FILE: &[u8] = b"%%EOF";
 const END_OF_STREAM: &[u8] = b"endstream";
@@ -71,23 +72,22 @@ struct OpenStream {
 }
 
 fn end_after(file: &[u8], at: usize) -> Option<usize> {
-    let mut lexer = Lexer::new(file, at);
-    let is_digits = |word: &[u8]| word.iter().all(u8::is_ascii_digit);
+    let mut lexer = Lexer::new(file, at, ParsePolicy::Repair);
     lexer
-        .next()
-        .filter(|(_, token)| matches!(token, Token::Word(word) if is_digits(word)))?;
-    let rest = &file[lexer.at()..];
+        .next_raw()
+        .filter(|(_, word)| word.iter().all(u8::is_ascii_digit))?;
+    let rest = &file[lexer.pos..];
     let blank = rest.iter().take_while(|&&byte| is_whitespace(byte)).count();
-    let end = lexer.at() + blank + END_OF_FILE.len();
+    let end = lexer.pos + blank + END_OF_FILE.len();
     let has_marker = rest[blank..].starts_with(END_OF_FILE);
     has_marker.then(|| end + line_end(&file[end..]))
 }
 
 fn least_data_end(file: &[u8], at: usize, keyword: usize) -> Option<usize> {
     let start = keyword + b"stream".len();
-    let mut lexer = Lexer::new(&file[..start], at);
+    let mut lexer = Lexer::new(&file[..start], at, ParsePolicy::Repair);
     let len = only_entry(&mut lexer, b"Length")?;
-    if lexer.next()?.0.start != keyword {
+    if lexer.next_raw()?.0.start != keyword {
         return None;
     }
     let start = start + line_end(&file[start..]);
@@ -144,22 +144,24 @@ pub(crate) fn last_irregular_update(
         }
         at = end;
     }
-    let has_tail = Lexer::new(file, at).next().is_some();
+    let has_tail = Lexer::new(file, at, ParsePolicy::Repair)
+        .next_raw()
+        .is_some();
     Ok(if has_tail { Some(file.len()) } else { last })
 }
 
 fn is_regular_update(doc: &CosDoc<'_>, file: &[u8], start: usize) -> Result<bool> {
     let list = &doc.revisions()[0];
-    let mut lexer = Lexer::new(file, start);
-    while let Some((place, token)) = lexer.next() {
-        let Token::Word(word) = token else {
+    let mut lexer = Lexer::new(file, start, ParsePolicy::Repair);
+    while let Some((place, word)) = lexer.next_raw() {
+        if !is_word(word) {
             return Ok(false);
-        };
+        }
         let offset = place.start as u64;
         let ends_with: &[u8] = match word {
             b"xref" => b"trailer",
             b"startxref" => {
-                lexer.next();
+                lexer.next_raw();
                 continue;
             }
             _ => {
@@ -170,19 +172,18 @@ fn is_regular_update(doc: &CosDoc<'_>, file: &[u8], start: usize) -> Result<bool
                         Some(Indirect::Stream(stream)) => {
                             usize::try_from(stream.data_offset + stream.data_len).ok()
                         }
-                        Some(Indirect::Object(_)) => Some(lexer.at()),
+                        Some(Indirect::Object(_)) => Some(lexer.pos),
                         None => None,
                     }
                 };
                 let Some(data_end) = data_end else {
                     return Ok(false);
                 };
-                lexer.seek(data_end);
+                lexer.pos = data_end;
                 b"endobj"
             }
         };
-        let mut words = lexer.by_ref().map(|(_, token)| token);
-        if !words.any(|token| token == Token::Word(ends_with)) {
+        if !std::iter::from_fn(|| lexer.next_raw()).any(|(_, word)| word == ends_with) {
             return Ok(false);
         }
         if ends_with == b"trailer" && !skip_dictionary(&mut lexer) {
@@ -217,19 +218,19 @@ fn listed_object(doc: &CosDoc<'_>, word: &[u8], offset: u64) -> Result<Option<In
 
 fn list_end(file: &[u8], offset: u64, dict: &Dict) -> Option<usize> {
     let len = usize::try_from(dict.get_int(b"Length")?).ok()?;
-    let mut lexer = Lexer::new(file, usize::try_from(offset).ok()?);
-    lexer.find(|(_, token)| *token == Token::Word(b"stream"))?;
-    let start = lexer.at() + line_end(&file[lexer.at()..]);
+    let mut lexer = Lexer::new(file, usize::try_from(offset).ok()?, ParsePolicy::Repair);
+    std::iter::from_fn(|| lexer.next_raw()).find(|(_, token)| *token == b"stream")?;
+    let start = lexer.pos + line_end(&file[lexer.pos..]);
     start.checked_add(len)
 }
 
 fn skip_dictionary(lexer: &mut Lexer<'_>) -> bool {
     let mut depth = 0usize;
-    for (_, token) in lexer {
+    while let Some((_, token)) = lexer.next_raw() {
         match token {
-            Token::DictStart => depth += 1,
-            Token::DictEnd if depth <= 1 => return depth == 1,
-            Token::DictEnd => depth -= 1,
+            b"<<" => depth += 1,
+            b">>" if depth <= 1 => return depth == 1,
+            b">>" => depth -= 1,
             _ if depth == 0 => return false,
             _ => {}
         }

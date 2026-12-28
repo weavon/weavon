@@ -213,14 +213,9 @@ fn parse_dense_rid(rid: &str) -> Option<usize> {
     (val < MAX_DENSE_RIDS).then_some(val)
 }
 
-#[inline(always)]
-fn rels_is_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
-}
-
 #[inline]
 fn rels_skip_ws(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() && rels_is_ws(bytes[pos]) {
+    while pos < bytes.len() && xml_scan::is_space(bytes[pos]) {
         pos += 1;
     }
     pos

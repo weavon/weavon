@@ -3,12 +3,12 @@
 use std::ops::Range;
 
 use flate2::Crc;
-use weavon_plugin_sdk::{Failure, Input, MAX_READ};
+use weavon_plugin_sdk::{Failure, Input, MAX_READ, proceed};
 
 use crate::charset::cp437;
 use crate::deflate;
 use crate::inflate::Inflater;
-use crate::work::{Work, check_fuel};
+use crate::work::{Kept, Work, can_sort, check_fuel, push};
 use crate::{compare, read, read_failure};
 
 /// The signature of a local file header, the first bytes of a ZIP archive.
@@ -39,13 +39,13 @@ const UNITS_PER_HEADER: u64 = 4_000;
 const UNITS_PER_NAME_BYTE: u64 = 120;
 /// The measured fuel to decode one byte of a name that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 300;
-const UNITS_PER_EXTRA_BYTE: u64 = 40;
+const UNITS_PER_EXTRA_BYTE: u64 = 60;
 /// The measured fuel to get one byte of an entry from the host.
 const UNITS_PER_INPUT_BYTE: u64 = 1;
 /// The measured fuel to check one byte of the content of an entry.
 const UNITS_PER_CONTENT_BYTE: u64 = 11;
 /// The measured fuel for the checksum of one byte.
-const UNITS_PER_CHECKED_BYTE: u64 = 8;
+const UNITS_PER_CHECKED_BYTE: u64 = 13;
 /// The measured fuel to skip a header, and one of its bytes.
 const UNITS_PER_SKIPPED_HEADER: u64 = 200;
 const UNITS_PER_SKIPPED_BYTE: u64 = 2;
@@ -117,6 +117,8 @@ struct Directory {
 }
 
 fn directory(input: &Input, limits: &Limits) -> Result<Directory, Failure> {
+    /// The number of places to look for the end record in between two questions.
+    const PLACES_PER_QUESTION: usize = 1 << 10;
     let mut magic = [0; 4];
     match input.read_exact_at(0, &mut magic) {
         Ok(()) if magic == *LOCAL => {}
@@ -134,6 +136,7 @@ fn directory(input: &Input, limits: &Limits) -> Result<Directory, Failure> {
     };
     let at = (0..=last)
         .rev()
+        .take_while(|at| !at.is_multiple_of(PLACES_PER_QUESTION) || proceed(0))
         .find(|&at| {
             let record = tail.get(at..).unwrap_or_default();
             record.starts_with(&END) && comment_len(record) == Some(record.len() - END_LEN)
@@ -399,10 +402,13 @@ fn entries(
     count: u64,
     work: Option<&Work>,
     is_wanted: impl Fn(&[u8]) -> bool,
-) -> Result<Vec<Entry>, Failure> {
+) -> Result<Kept<Vec<Entry>>, Failure> {
+    const UNITS_PER_COMPARISON: u64 = 280;
+    const UNITS_PER_COMPARED_BYTE: usize = 3;
     let mut record = Record { bytes: directory };
     let mut names = Vec::new();
-    let mut entries = Vec::new();
+    // To release the entries can use more fuel than the run can keep.
+    let mut entries = Kept::new(Vec::new());
     for _ in 0..count {
         record.signature(CENTRAL)?;
         let mut fields = Record {
@@ -415,6 +421,8 @@ fn entries(
         let name = record.take(name_len.into())?;
         let extra = record.take(extra_len.into())?;
         record.take(comment_len.into())?;
+        let name_units = u64::from(name_len) * UNITS_PER_WRONG_BYTE;
+        check_fuel(name_units + u64::from(extra_len) * UNITS_PER_EXTRA_BYTE)?;
         if !is_wanted(name) {
             continue;
         }
@@ -440,18 +448,26 @@ fn entries(
         }
         .widen(extra)?;
         let paths = unicode_paths(name, extra);
-        names.push(name);
-        entries.push(Entry {
+        push(&mut names, name)?;
+        let entry = Entry {
             name: entry_name(name, flags, &paths)?,
             unicode_paths: paths.into_iter().map(<[u8]>::to_vec).collect(),
             unix_mode: (attributes >> 16) as u16,
             is_dos_folder: attributes & 0x10 != 0,
             raw_name: name.to_vec(),
             location,
-        });
+        };
+        push(&mut entries, entry)?;
+    }
+    let name_bytes: usize = names.iter().map(|name| name.len()).sum();
+    let mean = name_bytes.div_ceil(names.len().max(1));
+    let units = UNITS_PER_COMPARISON + (mean * UNITS_PER_COMPARED_BYTE) as u64;
+    if !can_sort(&names, units) {
+        return Err(Failure::Limit);
     }
     names.sort_unstable_by(|a, b| compare(a, b));
-    if names.windows(2).any(|pair| pair.first() == pair.get(1)) {
+    let mut pairs = names.iter().zip(names.iter().skip(1));
+    if pairs.any(|(a, b)| compare(a, b).is_eq()) {
         return Err(Failure::Malformed);
     }
     Ok(entries)
@@ -462,7 +478,7 @@ fn entries(
 pub struct Archive<'i> {
     input: &'i Input,
     limits: Limits,
-    entries: Vec<Entry>,
+    entries: Kept<Vec<Entry>>,
     data_end: u64,
     inflated: u64,
     work: Work,
@@ -552,9 +568,12 @@ impl<'i> Archive<'i> {
 
     /// The index of the entry `name`, with no regard to ASCII case.
     pub fn find(&self, name: &str) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|entry| entry.name.eq_ignore_ascii_case(name))
+        const UNITS_PER_ENTRY: u64 = 40;
+        let has_fuel = proceed(self.entries.len() as u64 * UNITS_PER_ENTRY);
+        let mut names = self.entries.iter().map(|entry| &entry.name);
+        has_fuel
+            .then(|| names.position(|found| found.eq_ignore_ascii_case(name)))
+            .flatten()
     }
 
     /// Reads and checks the entry at `index`, at most `cap` bytes.
@@ -735,6 +754,7 @@ fn inflate(
     size: u64,
     work: &Work,
 ) -> Result<Vec<u8>, Failure> {
+    check_fuel(size)?;
     let size = usize::try_from(size).map_err(|_| Failure::Limit)?;
     let mut out = Vec::new();
     // Data that is longer than its size writes the last byte.
@@ -748,6 +768,7 @@ fn inflate(
         if start == filled && offset < end {
             filled = (end - offset).min(chunk.len() as u64) as usize;
             let buf = chunk.get_mut(..filled).ok_or(Failure::Malformed)?;
+            check_fuel(filled as u64)?;
             input.read_exact_at(offset, buf).map_err(read_failure)?;
             offset += filled as u64;
             start = 0;

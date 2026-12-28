@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 use std::ops::Range;
 
-use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
+use weavon_plugin_kit::doc::{concat, copy};
+use weavon_plugin_kit::json::{self, JsonKind, JsonValue};
 use weavon_plugin_kit::read_failure;
-use weavon_plugin_kit::work::{Work, collect};
-use weavon_plugin_sdk::{Failure, Input, MAX_READ};
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, Work, add, check_fuel, collect, sort_by};
+use weavon_plugin_sdk::{Failure, Input, MAX_READ, fueled};
 
 use super::cbor::{self, Value};
 use super::cose::{Signature, TimeStamp};
@@ -22,9 +23,14 @@ pub(super) const ASSERTIONS: Kind = kind(b"c2as");
 pub(super) const CLAIM: Kind = kind(b"c2cl");
 pub(super) const SIGNATURE: Kind = kind(b"c2cs");
 const MAX_JSON_VALUES: usize = 1 << 14;
+/// The measured fuel to copy a value of a JSON text.
+const UNITS_PER_JSON_VALUE: u64 = 600;
 /// The measured fuel to write a manifest and an assertion.
 const UNITS_PER_MANIFEST: u64 = 18_500;
 const UNITS_PER_ASSERTION: u64 = 10_000;
+/// The measured fuel to find the claim, the signature, and the assertions among the
+/// boxes of a manifest, for each box.
+const UNITS_PER_CHILD: u64 = 100;
 /// The measured fuel to check a reference of a claim, and a range that a digest
 /// does not cover.
 const UNITS_PER_REFERENCE: u64 = 2_500;
@@ -69,30 +75,32 @@ impl<'b> Other<'b> {
             _ => return,
         };
         if found.has_id_or_digest {
-            others.push(Other::Description(found.name()));
+            add(others, Other::Description(found.name()));
         }
         if found.has_salt {
-            others.push(Other::Salt(found.name()));
+            add(others, Other::Salt(found.name()));
         }
         let mut has_message = matches!(found.kind, CLAIM | SIGNATURE);
-        for (kind, bytes) in &found.content {
+        for (kind, bytes) in fueled(&found.content) {
             if has_message && kind == b"cbor" {
                 has_message = false;
             } else if !is_free(kind, bytes) {
-                others.push(Other::Content {
-                    parent: found.name(),
+                let parent = found.name();
+                let content = Other::Content {
+                    parent,
                     kind: *kind,
-                });
+                };
+                add(others, content);
             }
         }
         let Some(children) = children else {
             return;
         };
-        for child in &found.children {
+        for child in fueled(&found.children) {
             if children.contains(&child.kind) {
                 Other::find(child, others);
             } else {
-                others.push(Other::Superbox(child.name()));
+                add(others, Other::Superbox(child.name()));
             }
         }
     }
@@ -194,36 +202,34 @@ pub struct Report {
 }
 
 impl Report {
-    pub(super) fn unchecked_digest(&mut self, item: &str, text: impl Into<String>) {
+    pub(super) fn unchecked_digest(&mut self, item: &str, text: impl AsRef<str>) {
         self.has_unchecked_digest = true;
         self.findings.add(Level::NotChecked, item, text);
     }
 }
 
-fn data(json: JsonValue<'_>) -> Value {
-    match json.kind() {
-        JsonKind::String(text) => Value::Text(text.to_owned()),
-        JsonKind::Number(text) => text
-            .parse::<i64>()
+fn data(json: JsonValue<'_>, work: &Work) -> Result<Value, Failure> {
+    work.spend(1, UNITS_PER_JSON_VALUE)?;
+    Ok(match json.kind() {
+        JsonKind::String(text) => Value::Text(copy(text)),
+        JsonKind::Number(text) => parse_number::<i64>(text)
             .map(|number| Value::Int(number.into()))
-            .or_else(|_| text.parse().map(Value::Float))
+            .or_else(|| parse_number(text).map(Value::Float))
             .unwrap_or(Value::Null),
         JsonKind::Bool(value) => Value::Bool(value),
         JsonKind::Null => Value::Null,
-        _ if json.is_array() => Value::Array(json.items().map(data).collect()),
-        _ => Value::map(json.entries().map(|(key, value)| (key, data(value)))),
-    }
-}
-
-/// The measured fuel to read a JSON text.
-fn json_units(bytes: &[u8]) -> u64 {
-    let units = bytes.iter().map(|byte| match byte {
-        b'[' | b'{' | b',' | b':' => 750,
-        b'\\' => 1_000,
-        b'0'..=b'9' => 100,
-        _ => 75,
-    });
-    units.sum()
+        JsonKind::Array => {
+            let items = json.items().map(|item| data(item, work));
+            Value::Array(items.collect::<Result<_, _>>()?)
+        }
+        JsonKind::Object => {
+            let entries = json.entries().map(|(key, value)| {
+                let key = Value::Text(copy(key));
+                Ok((key, data(value, work)?))
+            });
+            Value::Map(entries.collect::<Result<_, _>>()?)
+        }
+    })
 }
 
 impl<'b> Content<'b> {
@@ -232,19 +238,13 @@ impl<'b> Content<'b> {
             return cbor::parse_with(bytes, work).map(Content::Data);
         }
         if let Some(bytes) = found.content(b"json") {
-            work.spend(1, json_units(bytes))?;
             let end = bytes.iter().rposition(|&byte| byte != 0);
             let bytes = bytes
                 .get(..end.map_or(0, |end| end + 1))
                 .unwrap_or_default();
-            let tape = JsonTape::parse_with_max_values(bytes, MAX_JSON_VALUES);
-            return match tape {
-                Ok(tape) => Ok(Content::Data(data(tape.root()))),
-                Err(error) if error.is_too_deep() || error.is_too_many_values() => {
-                    Err(Failure::Limit)
-                }
-                Err(_) => Err(Failure::Malformed),
-            };
+            return json::read(bytes, MAX_JSON_VALUES, |root| {
+                data(root, work).map(Content::Data)
+            });
         }
         // The box `bfdb` has flags, and the media type up to a zero byte.
         let (Some(description), Some(file)) = (found.content(b"bfdb"), found.content(b"bidb"))
@@ -276,7 +276,7 @@ impl Assertion<'_> {
 impl<'b> Manifest<'b> {
     fn parse(found: &Superbox<'b>, work: &Work) -> Result<Manifest<'b>, Failure> {
         // After a failure the run ends, so it uses no fuel to release the manifest.
-        let mut manifest = ManuallyDrop::new(Manifest {
+        let mut manifest = Kept::new(Manifest {
             label: found.label,
             is_update: found.kind == UPDATE_MANIFEST,
             is_compressed: found.kind == COMPRESSED_MANIFEST,
@@ -285,6 +285,7 @@ impl<'b> Manifest<'b> {
             signature: None,
             bytes: found.bytes,
         });
+        check_fuel(found.children.len() as u64 * UNITS_PER_CHILD)?;
         for kind in [CLAIM, SIGNATURE, ASSERTIONS] {
             // C2PA permits one box of each of these kinds.
             if found
@@ -319,7 +320,7 @@ impl<'b> Manifest<'b> {
                 _ => {}
             }
         }
-        Ok(ManuallyDrop::into_inner(manifest))
+        Ok(Kept::into_inner(manifest))
     }
 
     /// The text of the field `name` of the claim.
@@ -334,9 +335,9 @@ impl<'b> Manifest<'b> {
         let info = info.map(|info| info.items().first().unwrap_or(info));
         let part = |name| info.and_then(|info| info.get(name)?.as_text());
         match (part("name"), part("version")) {
-            (Some(name), Some(version)) => format!("{name} {version}"),
-            (Some(name), None) => name.to_owned(),
-            _ => self.text("claim_generator").to_owned(),
+            (Some(name), Some(version)) => concat(&[name, " ", version]),
+            (Some(name), None) => copy(name),
+            _ => copy(self.text("claim_generator")),
         }
     }
 
@@ -396,9 +397,11 @@ enum Match {
 
 fn compare(algorithm: &str, expected: &Value, bytes: &[u8], budget: &mut Budget) -> Match {
     let Some(algorithm) = Algorithm::from_name(algorithm) else {
-        return Match::NotChecked(format!(
-            "The plugin does not know the algorithm {algorithm}."
-        ));
+        return Match::NotChecked(concat(&[
+            "The plugin does not know the algorithm ",
+            algorithm,
+            ".",
+        ]));
     };
     if !budget.take(algorithm, bytes.len() as u64) {
         return Match::NotChecked("The digest is above the limit of one run.".to_owned());
@@ -427,14 +430,12 @@ impl<'b> Store<'b> {
         let manifests = manifests.filter(|found| MANIFESTS.contains(&found.kind));
         let content = boxes.content.iter();
         let content = content.filter(|(kind, bytes)| !is_free(kind, bytes));
-        let mut others: Vec<_> = content
-            .map(|(kind, _)| Other::Content {
-                parent: "Manifest store",
-                kind: *kind,
-            })
-            .collect();
-        let unknown = unknown.iter();
-        others.extend(unknown.map(|found| Other::Superbox(found.name())));
+        let content = content.map(|(kind, _)| Other::Content {
+            parent: "Manifest store",
+            kind: *kind,
+        });
+        let unknown = unknown.iter().map(|found| Other::Superbox(found.name()));
+        let mut others = collect(content.chain(unknown).map(Ok))?;
         for store in &stores {
             Other::find(store, &mut others);
         }
@@ -588,7 +589,7 @@ impl<'b> Store<'b> {
             let label = label.strip_prefix("/c2pa/").unwrap_or(label);
             let source = numbers.get(label);
             let Some(source) = source.and_then(|number| self.manifests.get(*number)) else {
-                let text = format!("The store does not have the manifest {label}.");
+                let text = concat(&["The store does not have the manifest ", label, "."]);
                 report.findings.error(assertion.label, text);
                 continue;
             };
@@ -742,10 +743,13 @@ fn check_asset(
 }
 
 fn merge(ranges: impl IntoIterator<Item = Range<u64>>, len: u64) -> Vec<Range<u64>> {
+    const UNITS_PER_COMPARISON: u64 = 12;
     let ranges = ranges.into_iter();
     let ranges = ranges.map(|range| range.start.min(len)..range.end.min(len));
     let mut ranges: Vec<_> = ranges.filter(|range| !range.is_empty()).collect();
-    ranges.sort_unstable_by_key(|range| range.start);
+    sort_by(&mut ranges, UNITS_PER_COMPARISON, |a, b| {
+        a.start.cmp(&b.start)
+    });
     ranges.dedup_by(|next, last| {
         let is_joined = next.start <= last.end;
         if is_joined {

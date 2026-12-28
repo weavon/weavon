@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::text_from;
 
 /// Returns the byte length of the example label at the start of `s`. In a
@@ -8,8 +9,8 @@ pub fn example_label_len(s: &str) -> usize {
     let mut chars = s.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         let joins =
-            matches!(c, '_' | '-') && chars.peek().is_some_and(|(_, c)| c.is_alphanumeric());
-        if !c.is_alphanumeric() && !joins {
+            matches!(c, '_' | '-') && chars.peek().is_some_and(|(_, c)| is_haskell_alphanum(*c));
+        if !is_haskell_alphanum(c) && !joins {
             return at;
         }
     }

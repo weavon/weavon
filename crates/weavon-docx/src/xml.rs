@@ -16,7 +16,7 @@ use weavon_archive::xml::{
     check_xmlns_binding,
 };
 use weavon_ast::Text;
-use weavon_core::shared::xml_scan;
+use weavon_core::shared::xml_scan::{self, is_space};
 
 use crate::ns::{
     A_NS_STRICT, A_NS_TRANSITIONAL, M_NS_STRICT, M_NS_TRANSITIONAL, MC_NS, PIC_NS_STRICT,
@@ -276,18 +276,13 @@ struct ParserState {
     dom: DomCharge,
 }
 
-#[inline(always)]
-fn is_xml_ws_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
-}
-
 /// Checks whether an XML prolog before the root element contains `<!DOCTYPE`.
 pub(crate) fn prolog_has_doctype(content: &str) -> bool {
     let bytes = content.as_bytes();
     let len = bytes.len();
     let mut pos = 0;
     while pos < len {
-        while pos < len && is_xml_ws_byte(bytes[pos]) {
+        while pos < len && is_space(bytes[pos]) {
             pos += 1;
         }
         if pos + 1 >= len || bytes.copy_at(pos) != b'<' {
@@ -319,7 +314,7 @@ pub(crate) fn prolog_has_doctype(content: &str) -> bool {
 
 #[inline]
 fn is_xml_whitespace(text: &str) -> bool {
-    text.bytes().all(is_xml_ws_byte)
+    text.bytes().all(is_space)
 }
 
 #[inline(always)]

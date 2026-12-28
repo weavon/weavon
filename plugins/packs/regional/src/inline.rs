@@ -1,6 +1,8 @@
 use weavon_ast::{Attr, Inline, Target};
 use weavon_plugin_kit::doc::{push_long_text, push_words, trim_end};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::text::skip_chars;
+use weavon_plugin_kit::work::{append, check_fuel, push, push_text};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use crate::Kept;
 
@@ -89,14 +91,26 @@ impl Line {
         Ok(&mut self.text)
     }
 
+    pub(crate) fn push(&mut self, text: &str, style: Style) -> Result<(), Failure> {
+        push_text(self.text(style)?, text)
+    }
+
+    pub(crate) fn push_ruby(&mut self, reading: &str, style: Style) -> Result<(), Failure> {
+        if reading.is_empty() {
+            return Ok(());
+        }
+        let mut parts = ["(", reading, ")"].into_iter();
+        parts.try_for_each(|part| self.push(part, style))
+    }
+
     pub(crate) fn inline(&mut self, inline: Inline) -> Result<(), Failure> {
+        let inline = Kept::new(inline);
         self.flush()?;
         let out = self.out();
-        if inline == Inline::LineBreak {
+        if *inline == Inline::LineBreak {
             trim_end(out);
         }
-        out.push(inline);
-        Ok(())
+        push(out, Kept::into_inner(inline))
     }
 
     pub(crate) fn open_field(&mut self, url: Option<String>) -> Result<(), Failure> {
@@ -114,7 +128,7 @@ impl Line {
             return Ok(());
         };
         match url {
-            None => self.out().extend(inlines),
+            None => append(self.out(), inlines)?,
             Some(url) => push_wrapped(self.out(), inlines, false, |inner| {
                 let target = Target {
                     url: url.into(),
@@ -132,18 +146,20 @@ impl Line {
             line.close_field()?;
         }
         line.flush()?;
-        let mut inlines = Kept::into_inner(line).inlines;
+        let mut inlines = Kept::new(Kept::into_inner(line).inlines);
         trim_end(&mut inlines);
-        if inlines.iter().all(is_blank) {
+        let is_blank = fueled(inlines.iter()).all(is_blank);
+        check_fuel(0)?;
+        if is_blank {
             inlines.clear();
         }
-        Ok(inlines)
+        Ok(Kept::into_inner(inlines))
     }
 }
 
 fn is_blank(inline: &Inline) -> bool {
     match inline {
-        Inline::Str(text) => text.trim().is_empty(),
+        Inline::Str(text) => skip_chars(text, char::is_whitespace).is_empty(),
         Inline::Space | Inline::LineBreak => true,
         _ => false,
     }
@@ -161,15 +177,9 @@ fn push_wrapped(
         push_words(out, " ");
     }
     if !inner.is_empty() {
-        out.extend(wrap(inner));
+        let _ = append(out, wrap(inner));
     }
     if trailing_space {
         push_words(out, " ");
-    }
-}
-
-pub(crate) fn push_ruby(text: &mut String, reading: &str) {
-    if !reading.is_empty() {
-        text.extend(["(", reading, ")"]);
     }
 }

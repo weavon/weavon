@@ -3,10 +3,7 @@
 
 use std::sync::OnceLock;
 
-use super::{
-    BUILTIN_COUNT, CROSS_MASK_ASCII, CROSS_MASK_CTXS, CROSS_MASK_NON_ASCII, CROSS_MASK_SYN, GROUPS,
-    ZLIB_GROUPS,
-};
+use super::{BUILTIN_COUNT, GROUPS, ZLIB_GROUPS};
 use crate::clean::{self, LazySyntax, STREAMS, take_number, take_text};
 use crate::syntax::Syntax;
 #[cfg(test)]
@@ -102,6 +99,16 @@ pub(super) struct BuiltinIndex {
     pub(super) metas: Vec<BuiltinMeta>,
     pub(super) by_name: Vec<usize>,
     pub(super) by_short_name: Vec<usize>,
+    pub(super) starts: Vec<ContextStarts>,
+}
+
+/// The first characters of the matches of a context that other syntaxes
+/// include. U+0080 stands for all characters that are not ASCII.
+#[derive(Debug)]
+pub(super) struct ContextStarts {
+    pub(super) syntax: usize,
+    pub(super) context: &'static str,
+    chars: &'static str,
 }
 
 #[inline(never)]
@@ -121,6 +128,13 @@ fn decode_index(mut text: &'static str) -> Option<BuiltinIndex> {
         for _ in 0..BUILTIN_COUNT {
             order.push(take_number(&mut text)?);
         }
+    }
+    while !text.is_empty() {
+        index.starts.push(ContextStarts {
+            syntax: take_number(&mut text)?,
+            context: take_text(&mut text)?,
+            chars: take_text(&mut text)?,
+        });
     }
     Some(index)
 }
@@ -149,19 +163,23 @@ pub(super) fn builtin_list_raw(meta: &BuiltinMeta, list: &str) -> Option<&'stati
 }
 
 pub(super) fn cross_include_mask(syntax: &str, context: &str) -> Option<(u128, bool)> {
-    let syn_idx = u8::try_from(
-        builtins()
-            .binary_search_by_key(&syntax, |m| m.name())
-            .ok()?,
-    )
-    .ok()?;
-    let idx = CROSS_MASK_SYN
+    let index = builtin_index();
+    let syntax = index
+        .metas
+        .binary_search_by_key(&syntax, |m| m.name())
+        .ok()?;
+    let starts = index
+        .starts
         .iter()
-        .zip(CROSS_MASK_CTXS.split('\0'))
-        .position(|(&s, c)| s == syn_idx && c == context)?;
-    let ascii = *CROSS_MASK_ASCII.get(idx)?;
-    let non_ascii = (CROSS_MASK_NON_ASCII >> idx) & 1 != 0;
-    Some((ascii, non_ascii))
+        .find(|starts| starts.syntax == syntax && starts.context == context)?;
+    let mask = starts.chars.chars().fold((0, false), |(ascii, other), c| {
+        if c.is_ascii() {
+            (ascii | 1 << u32::from(c), other)
+        } else {
+            (ascii, true)
+        }
+    });
+    Some(mask)
 }
 
 #[cfg(test)]
@@ -239,12 +257,15 @@ mod tests {
 
     #[test]
     fn a_damaged_group_gives_no_streams() {
-        let group = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcde";
-        assert_eq!(streams(group, 0), Some(["a", "b", "c", "d", "e"]));
+        let group = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcdefg";
+        assert_eq!(streams(group, 0), Some(["a", "b", "c", "d", "e", "f", "g"]));
         for end in 0..group.len() {
             assert_eq!(streams(&group[..end], 0), None, "{end}");
         }
-        for damaged in ["\u{10ffff}", "\u{10ffff}\u{1}\u{1}\u{1}\u{1}\u{1}abcde"] {
+        for damaged in [
+            "\u{10ffff}",
+            "\u{10ffff}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcdefg",
+        ] {
             assert_eq!(streams(damaged, 0), None, "{damaged:?}");
         }
     }

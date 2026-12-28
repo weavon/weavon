@@ -33,9 +33,10 @@ WINGET_VERSION = "packaging/winget/Weavon.Weavon.yaml"
 WINGET_INSTALLER = "packaging/winget/Weavon.Weavon.installer.yaml"
 WINGET_LOCALE = "packaging/winget/Weavon.Weavon.locale.en-US.yaml"
 AUR = "packaging/aur/PKGBUILD"
+SRCINFO = "packaging/aur/.SRCINFO"
 README = "README.md"
 RESULTS = "benchmarks/results"
-MANIFESTS = (HOMEBREW, HOMEBREW_CORE, SCOOP, WINGET_VERSION, WINGET_INSTALLER, WINGET_LOCALE, AUR)
+MANIFESTS = (HOMEBREW, HOMEBREW_CORE, SCOOP, WINGET_VERSION, WINGET_INSTALLER, WINGET_LOCALE, AUR, SRCINFO)
 BADGE_MARK = "img.shields.io/badge/release-"
 
 HOMEBREW_BLOCKS = {
@@ -239,12 +240,19 @@ def _aur(root: Path, release: PublishedRelease) -> list[Check]:
     pkgvers = _field(lines, r"^pkgver=(\S*)$", "pkgver line")
     checks = [compare(AUR, ln, v, release.version) for ln, v in pkgvers]
     pkgver = pkgvers[0][1] if pkgvers[0][0] else ""
+    fields = {"pkgver": release.version, "pkgrel": _field(lines, r"^pkgrel=(\S+)$", "pkgrel line")[0][1]}
     for arch, target in AUR_TARGETS.items():
+        fields[f"source_{arch}"] = release.url(target)
+        fields[f"sha256sums_{arch}"] = release.sha256(target)
         for ln, url in _field(lines, rf'^source_{arch}=\("([^"]*)"\)$', f"source_{arch} line"):
             expanded = url.replace("${pkgver}", pkgver).replace("$pkgver", pkgver)
             checks.append(compare(AUR, ln, expanded, release.url(target)))
         for ln, digest in _field(lines, rf"^sha256sums_{arch}=\('([^']*)'\)$", f"sha256sums_{arch} line"):
             checks.append(compare(AUR, ln, digest, release.sha256(target)))
+    srcinfo = _lines(root, SRCINFO)
+    for key, expected in fields.items():
+        for ln, value in _field(srcinfo, rf"^\s*{key} = (\S+)$", key):
+            checks.append(compare(SRCINFO, ln, value, expected))
     return checks
 
 

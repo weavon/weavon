@@ -175,12 +175,12 @@ The WebAssembly module of the npm package reads <!-- fact:native_inputs -->67<!-
 
 ## Terminal document viewers
 
-Terminal viewers such as `clview` need fast startup and predictable memory so opening a Markdown, Word DOCX, HTML, or LaTeX file feels instant in a pager. In the <!-- fact:measured_version_v -->v0.3.2<!-- /fact --> measurements on Apple Silicon ARM64, the stripped `weavon` binary starts in <!-- fact:cold_start_ms -->3.36 ms<!-- /fact --> (<!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> peak RSS) and converts a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> DOCX file to Pandoc JSON in <!-- fact:wall.docx-json.weavon_ms -->32.57 ms<!-- /fact --> (<!-- fact:wall.docx-json.weavon_rss_mib -->15.8 MiB<!-- /fact --> peak RSS) or <!-- fact:wall_input_text -->1 MB<!-- /fact --> of CommonMark to JSON in <!-- fact:wall.cm-json.weavon_ms -->24.45 ms<!-- /fact --> (<!-- fact:wall.cm-json.weavon_rss_mib -->25.6 MiB<!-- /fact --> peak RSS).
+Terminal viewers such as `clview` need fast startup and predictable memory so opening a Markdown, Word DOCX, HTML, or LaTeX file feels instant in a pager. In the <!-- fact:measured_version_v -->v0.3.3<!-- /fact --> measurements on Apple Silicon ARM64, the stripped `weavon` binary starts in <!-- fact:cold_start_ms -->5.26 ms<!-- /fact --> (<!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> peak RSS) and converts a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> DOCX file to Pandoc JSON in <!-- fact:wall.docx-json.weavon_ms -->34.19 ms<!-- /fact --> (<!-- fact:wall.docx-json.weavon_rss_mib -->15.7 MiB<!-- /fact --> peak RSS) or <!-- fact:wall_input_text -->1 MB<!-- /fact --> of CommonMark to JSON in <!-- fact:wall.cm-json.weavon_ms -->26.00 ms<!-- /fact --> (<!-- fact:wall.cm-json.weavon_rss_mib -->20.7 MiB<!-- /fact --> peak RSS).
 
 Pick the output representation that fits your terminal renderer.
 
 - **Pandoc JSON AST (`-t json`).** Parse once with Weavon and render headings, tables, code blocks, and inline styles directly to ANSI escape sequences in your viewer.
-- **Plain text (`-t plain`) or ANSI writer.** Use `-t plain --columns=80` for quick pager previews or pipe into a custom Lua writer (`-t ansi.lua`) when you want styled terminal output without maintaining a separate parser.
+- **Plain text or ANSI.** Use `-t plain --columns=80` for a pager or `-t ansi` for colors and links. Native text output shows control characters and bidirectional overrides as visible symbols on a terminal. Files and pipes keep the original text. The native ANSI writer also cleans document text and link targets in files and pipes. Raw `{=ansi}` accepts only SGR styling codes and resets styles at block boundaries. `--compat=pandoc` keeps Pandoc's output.
 - **Clean HTML (`-t html`).** Useful when your viewer wraps an HTML-to-terminal renderer or supports Sixel or Kitty image layouts.
 
 ```sh

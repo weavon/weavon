@@ -24,7 +24,7 @@ fn note(value: &str) -> Inline {
 }
 
 fn compat(format: &str, options: WriterOptions, doc: &Pandoc) -> Book {
-    let mode = CompatMode::Pandoc3_14;
+    let mode = CompatMode::Pandoc;
     write_with(format, options, doc, mode, Some("en_US.UTF-8"), None)
 }
 

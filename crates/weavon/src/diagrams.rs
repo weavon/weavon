@@ -63,7 +63,7 @@ use weavon_ast::source::{NodeRef, for_each_node};
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
-use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Result};
+use weavon_core::{ByteSpan, Context, Diagnostic, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
@@ -263,7 +263,14 @@ fn render_mermaid(
         .split(|c: char| c.is_whitespace() || c == ';' || c == ':')
         .next()
         .unwrap_or_default();
-    weavon_ast::match_name! { keyword,
+    type BodyRenderer = fn(
+        &[(usize, &str)],
+        graph::Limits,
+        &str,
+        &theme::Theme,
+        &Budget,
+    ) -> crate::StrResult<String>;
+    let render: fn(&chart::Chart<'_>) -> crate::StrResult<String> = weavon_ast::match_name! { keyword,
         "flowchart" | "graph" | "flowchart-elk" => {
             let graph = mermaid::parse_flowchart(
                 source.header_line,
@@ -272,36 +279,33 @@ fn render_mermaid(
                 limits,
                 budget,
             )?;
-            graph::render(&graph, "Flowchart", ids, &theme, budget)
+            return graph::render(&graph, "Flowchart", ids, &theme, budget);
         },
         "sequenceDiagram" => {
-            sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget)
+            return sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget);
         },
-        "erDiagram" => er::render_er(&source.body, limits, ids, &theme, budget),
-        "classDiagram" | "classDiagram-v2" => {
-            class::render_class(&source.body, limits, ids, &theme, budget)
-        },
-        "stateDiagram" | "stateDiagram-v2" => {
-            state::render_state(&source.body, limits, ids, &theme, budget)
-        },
-        "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme, budget),
-        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => {
-            c4::render_c4(&chart)
-        },
-        "gitGraph" => git_graph::render_git_graph(&chart),
-        "mindmap" => mindmap::render_mindmap(&chart, text),
-        "sankey" | "sankey-beta" => sankey::render_sankey(&chart),
-        "pie" => pie::render_pie(&chart),
-        "quadrantChart" => quadrant::render_quadrant(&chart),
-        "timeline" => timeline::render_timeline(&chart),
-        "xychart" | "xychart-beta" => xychart::render_xychart(&chart),
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => c4::render_c4,
+        "gitGraph" => git_graph::render_git_graph,
+        "mindmap" => return mindmap::render_mindmap(&chart, text),
+        "sankey" | "sankey-beta" => sankey::render_sankey,
+        "pie" => pie::render_pie,
+        "quadrantChart" => quadrant::render_quadrant,
+        "timeline" => timeline::render_timeline,
+        "xychart" | "xychart-beta" => xychart::render_xychart,
         _ => {
-            Err(
-                weavon_ast::join_text!("the Mermaid diagram type '", keyword, "' is not supported")
-                    .into(),
-            )
-        }
-    }
+            let draw: BodyRenderer = weavon_ast::match_name! { keyword,
+                "erDiagram" => er::render_er,
+                "classDiagram" | "classDiagram-v2" => class::render_class,
+                "stateDiagram" | "stateDiagram-v2" => state::render_state,
+                "gantt" => gantt::render_gantt,
+                _ => return Err(weavon_ast::join_text!(
+                    "the Mermaid diagram type '", keyword, "' is not supported"
+                ).into()),
+            };
+            return draw(&source.body, limits, ids, &theme, budget);
+        },
+    };
+    render(&chart)
 }
 
 fn prefix(text: &str, count: usize) -> &str {
@@ -538,10 +542,6 @@ pub fn expand_diagrams_with_cache(
             .as_deref()
             .filter(|dir| !sandboxed && safe_cache_dir(dir)),
     };
-    let source = context
-        .source_map()
-        .file_content(FileId(0))
-        .map(str::to_owned);
     let mut code_spans = code_block_spans(doc, context).into_iter();
     let mut search_from = 0usize;
     let mut stats = DiagramStats::default();
@@ -556,7 +556,6 @@ pub fn expand_diagrams_with_cache(
         options: &DiagramOptions,
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
-        source: Option<&str>,
         search_from: &mut usize,
         code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
@@ -622,15 +621,8 @@ pub fn expand_diagrams_with_cache(
                         weavon_ast::join_text!("the ", kind, " diagram is not drawn: ", message),
                     )
                     .with_help("the code block stays as it is");
-                    let span = own_span.or_else(|| {
-                        let source = source?;
-                        find_span_from(source, text, *search_from)
-                            .map(|(span, after)| {
-                                *search_from = after;
-                                span
-                            })
-                            .or_else(|| find_span(source, text))
-                    });
+                    let span =
+                        own_span.or_else(|| find_span(context.source_map(), text, search_from));
                     if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
                     }
@@ -647,7 +639,6 @@ pub fn expand_diagrams_with_cache(
             options,
             persistent,
             &mut cache,
-            source.as_deref(),
             &mut search_from,
             &mut code_spans,
             &mut stats,
@@ -701,23 +692,26 @@ fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
     spans
 }
 
-/// Returns the span of the first non-blank line of `text` in the source.
-pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
-    find_span_from(source, text, 0).map(|(span, _)| span)
-}
-
-/// Returns the span of the first non-blank line of `text` at or after
-/// `from`, and the offset after that span.
-fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
+/// Finds the first non-blank line of `text`, preferring the next occurrence.
+pub(crate) fn find_span(
+    sources: &weavon_core::SourceMap,
+    text: &str,
+    from: &mut usize,
+) -> Option<ByteSpan> {
+    let file = sources.file_id(0)?;
+    let source = sources.file_content(file)?;
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
-    let start = from + source.get(from..)?.find(needle)?;
-    Some((
-        ByteSpan::new(
-            FileId(0),
-            u32::try_from(start).ok()?,
-            u32::try_from(start + needle.len()).ok()?,
-        ),
-        start + needle.len(),
+    let start = if let Some(offset) = source.get(*from..)?.find(needle) {
+        let start = *from + offset;
+        *from = start + needle.len();
+        start
+    } else {
+        source.find(needle)?
+    };
+    Some(ByteSpan::new(
+        file,
+        u32::try_from(start).ok()?,
+        u32::try_from(start + needle.len()).ok()?,
     ))
 }
 

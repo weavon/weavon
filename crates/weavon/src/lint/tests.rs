@@ -586,6 +586,20 @@ fn lint_sarif_populates_rule_descriptions_and_known_rules_reject_unknown() {
 }
 
 #[test]
+fn lint_sarif_escapes_each_control_and_writes_backspace_and_form_feed_in_hex() {
+    let message = "q\"b\\/\n\r\t\u{8}\u{c}\u{1f}\u{7f}\u{80}\u{9f}\u{a0}é😀\u{2028}";
+    let sarif = render_lint_sarif(
+        &[Diagnostic::warning("W001", message)],
+        &SourceMap::new(),
+        "0",
+    );
+    let expected = r#""message":{"text":"q\"b\\/\n\r\t\u0008\u000c\u001f\u007f\u0080\u009f"#
+        .to_owned()
+        + "\u{a0}é😀\u{2028}\"}";
+    assert!(sarif.contains(&expected), "{sarif}");
+}
+
+#[test]
 fn known_targets_resolve_cross_chapter_refs_and_fragments_while_flagging_missing() {
     let ch2 = "\
 # Introduction {#sec:intro}

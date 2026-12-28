@@ -3,6 +3,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::Extension;
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::{
     KIND_COUNT, Mark, Matches, Opener, Parser, Token, inline_attributes, markup_space, push,
@@ -264,9 +265,7 @@ impl Parser<'_> {
         let (run, tail) = bytes.split_at(end);
         match self.format {
             // Capital letters before a parenthesis can be an acronym.
-            Format::Textile
-                if tail.starts_with(b"(") && !prev.is_some_and(char::is_alphanumeric) =>
-            {
+            Format::Textile if tail.starts_with(b"(") && !prev.is_some_and(is_haskell_alphanum) => {
                 run.iter()
                     .rposition(|byte| !byte.is_ascii_uppercase())
                     .map_or(0, |last| last + 1)
@@ -329,7 +328,7 @@ impl Parser<'_> {
                 || if matches!(mark, Mark::Span) {
                     bracket_close || next.is_none_or(char::is_whitespace)
                 } else {
-                    !next.is_some_and(char::is_alphanumeric)
+                    !next.is_some_and(is_haskell_alphanum)
                 });
         let bracket_kind = kind + KIND_COUNT / 2;
         let close_kind = if bracket_close && bottom.at(bracket_kind).is_some() {
@@ -395,7 +394,7 @@ impl Parser<'_> {
             };
             let muse_word = self.format == Format::Muse
                 && inner.starts_with('*')
-                && (prev.is_some_and(char::is_alphanumeric)
+                && (prev.is_some_and(is_haskell_alphanum)
                     || next.is_some_and(|c| ")]}>".contains(c)));
             let allowed = !html_close
                 && !muse_word
@@ -403,7 +402,7 @@ impl Parser<'_> {
                 && (self.format != Format::Opml || prev.is_none_or(markup_space))
                 && (bracket
                     || self.format != Format::Textile
-                    || !prev.is_some_and(char::is_alphanumeric))
+                    || !prev.is_some_and(is_haskell_alphanum))
                 && body
                     .chars()
                     .next()

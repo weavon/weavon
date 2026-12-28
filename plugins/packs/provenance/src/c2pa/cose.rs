@@ -1,6 +1,6 @@
 //! The signature of a claim, a `COSE_Sign1` message (RFC 9052).
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Kept, Work, collect, release};
 use weavon_plugin_sdk::Failure;
 
 use super::cbor::{self, Value};
@@ -65,10 +65,12 @@ impl Signature {
     /// The errors of [`cbor::parse`], and [`Failure::Malformed`] for a message
     /// that is not a `COSE_Sign1` message.
     pub(super) fn parse(bytes: &[u8], work: &Work) -> Result<Signature, Failure> {
-        let message = match cbor::parse_with(bytes, work)? {
+        /// The most fuel to release the values of one byte.
+        const UNITS_PER_RELEASED_BYTE: u64 = 60;
+        let message = Kept::new(match cbor::parse_with(bytes, work)? {
             Value::Tag(SIGN1_TAG, message) => *message,
             message => message,
-        };
+        });
         let [
             Value::Bytes(protected),
             unprotected,
@@ -78,12 +80,12 @@ impl Signature {
         else {
             return Err(Failure::Malformed);
         };
-        let protected = if protected.is_empty() {
+        let protected = Kept::new(if protected.is_empty() {
             Value::Null
         } else {
             cbor::parse_whole(protected, work)?
-        };
-        let headers = [&protected, unprotected];
+        });
+        let headers = [&*protected, unprotected];
         let code = headers.iter().find_map(|header| header.get_int(ALGORITHM));
         let algorithm = ALGORITHMS
             .iter()
@@ -100,7 +102,7 @@ impl Signature {
             },
         };
         let stamps = unsigned_stamps(unprotected, is_signed, work)?.filter(|_| is_valid);
-        Ok(Signature {
+        let signature = Signature {
             algorithm,
             certificates,
             len: value.len(),
@@ -110,7 +112,11 @@ impl Signature {
                 [time] => TimeStamp::At(std::mem::take(time)),
                 _ => TimeStamp::Several,
             },
-        })
+        };
+        let units = bytes.len() as u64 * UNITS_PER_RELEASED_BYTE;
+        release(protected, units);
+        release(message, units);
+        Ok(signature)
     }
 }
 
@@ -127,11 +133,10 @@ fn read_certificates(chain: &Value, work: &Work) -> Result<Vec<Certificate>, Fai
     if chain.is_empty() {
         return Err(Failure::Malformed);
     }
-    let certificates = chain.iter().map(|one| {
+    collect(chain.iter().map(|one| {
         let one = one.as_bytes().ok_or(Failure::Malformed)?;
         Certificate::parse(one, work)
-    });
-    certificates.collect()
+    }))
 }
 
 fn unsigned_stamps(

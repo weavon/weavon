@@ -19,8 +19,37 @@ STABLE_TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
 SHA40_RE = re.compile(r"[0-9a-f]{40}")
 
 
-def is_split_crate(name: str) -> bool:
-    return (name.endswith("-core") and name != "weavon-core") or name.endswith("-cold")
+def historical_pins(tag: str) -> bool:
+    if not SEMVER_TAG_RE.fullmatch(tag):
+        return False
+    version = tag[1:].partition("-")[0]
+    return tuple(map(int, version.split("."))) < (0, 4, 0)
+
+
+def pin_errors(manifest: str, section: str, table: dict, target: str, *, tag: str = "") -> list[str]:
+    errors = []
+    historical = historical_pins(tag)
+    workspace = section == "workspace.dependencies"
+    found = False
+    for key, spec in table.items():
+        package = spec.get("package", key) if isinstance(spec, dict) else key
+        if package != "weavon" and not package.startswith("weavon-"):
+            continue
+        found = True
+        version = spec.get("version") if isinstance(spec, dict) else spec
+        if version is None and not workspace:
+            continue
+        split = package.endswith("-cold") or (package.endswith("-core") and package != "weavon-core")
+        expected = target if historical and not split else f"={target}"
+        if version != expected:
+            label = f"{key} ({package})" if key != package else package
+            errors.append(
+                f"Internal pin mismatch in {manifest} [{section}.{label}]: "
+                f"expected '{expected}', found '{version}'."
+            )
+    if workspace and not found:
+        errors.append("Cargo.toml [workspace.dependencies] has no internal weavon dependencies.")
+    return errors
 
 
 def check_manifests_and_pins(
@@ -53,6 +82,8 @@ def check_manifests_and_pins(
     }
 
     target = expected if expected is not None else manifests["Cargo.toml [workspace.package]"]
+    if tag and tag != f"v{target}":
+        errors.append(f"Release tag '{tag}' does not match version '{target}'.")
 
     for name, version in manifests.items():
         if "-" in version and not allow_prerelease:
@@ -63,60 +94,18 @@ def check_manifests_and_pins(
                 f"Version mismatch in {name}: expected '{target}'{label}, found '{version}'."
             )
 
-    workspace_deps = cargo.get("workspace", {}).get("dependencies", {})
-    internal_deps: list[tuple[str, str, object]] = []
-    for key, spec in sorted(workspace_deps.items()):
-        pkg_name = spec.get("package", key) if isinstance(spec, dict) else key
-        if pkg_name == "weavon" or pkg_name.startswith("weavon-"):
-            internal_deps.append((key, pkg_name, spec))
-    if not internal_deps:
-        errors.append("Cargo.toml [workspace.dependencies] has no internal weavon dependencies.")
-
-    for key, pkg_name, spec in internal_deps:
-        dep_ver = spec.get("version") if isinstance(spec, dict) else spec
-        expected_pin = f"={target}" if is_split_crate(pkg_name) else target
-        if dep_ver != expected_pin:
-            label = f"{key} ({pkg_name})" if key != pkg_name else pkg_name
-            errors.append(
-                f"Internal pin mismatch in Cargo.toml [workspace.dependencies.{label}]: "
-                f"expected '{expected_pin}', found '{dep_ver}'."
-            )
-
-    def check_dep_table(manifest_label: str, table_label: str, table: dict) -> None:
-        for key, spec in table.items():
-            pkg_name = spec.get("package", key) if isinstance(spec, dict) else key
-            if not (pkg_name == "weavon" or pkg_name.startswith("weavon-")):
-                continue
-            if isinstance(spec, str):
-                dep_ver = spec
-            elif isinstance(spec, dict) and "version" in spec:
-                dep_ver = spec["version"]
-            else:
-                continue
-            expected_pin = f"={target}" if is_split_crate(pkg_name) else target
-            if dep_ver != expected_pin:
-                label = f"{key} ({pkg_name})" if key != pkg_name else pkg_name
-                errors.append(
-                    f"Internal pin mismatch in {manifest_label} [{table_label}.{label}]: "
-                    f"expected '{expected_pin}', found '{dep_ver}'."
-                )
+    dependencies = cargo["workspace"].get("dependencies", {})
+    errors.extend(pin_errors("Cargo.toml", "workspace.dependencies", dependencies, target, tag=tag))
 
     def check_crate_manifest(manifest_rel: str) -> None:
         manifest_path = root / manifest_rel
         if not manifest_path.is_file():
             return
         data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        for table_name in ("dependencies", "dev-dependencies", "build-dependencies"):
-            check_dep_table(manifest_rel, table_name, data.get(table_name, {}))
-        for target_cfg, target_table in data.get("target", {}).items():
-            if not isinstance(target_table, dict):
-                continue
-            for table_name in ("dependencies", "dev-dependencies", "build-dependencies"):
-                check_dep_table(
-                    manifest_rel,
-                    f"target.{target_cfg}.{table_name}",
-                    target_table.get(table_name, {}),
-                )
+        sections = [("", data), *((f"target.{cfg}.", table) for cfg, table in data.get("target", {}).items())]
+        for prefix, section in sections:
+            for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+                errors.extend(pin_errors(manifest_rel, prefix + table, section.get(table, {}), target, tag=tag))
 
     # Check member and native binding manifests for hardcoded internal dependency versions.
     for member in cargo.get("workspace", {}).get("members", []):

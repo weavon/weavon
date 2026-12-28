@@ -31,11 +31,13 @@ use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use weavon::ast::slicing::SliceExt as _;
+use weavon::os_path::{decode, encode};
 
 use weavon::ast::SortCold as _;
 
 use super::batch::{
-    publish, remove_temporary_files, resolve_real_path, stage_output, stop_for_test, write_state,
+    LockState, publish, remove_temporary_files, resolve_real_path, stage_output, stop_for_test,
+    write_state,
 };
 use super::document::note;
 
@@ -314,7 +316,7 @@ impl OutputRecord {
             {
                 continue;
             }
-            let path = self.root.join(&entry.path);
+            let path = self.root.join(decode(&entry.path));
             let inside = resolve_real_path(&path).is_ok_and(|real| real.starts_with(&self.root));
             let is_file = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
             if inside && is_file {
@@ -350,7 +352,7 @@ impl OutputRecord {
         for path in kept {
             note(&say!(
                 "kept '{}' because it changed after Weavon wrote it; Weavon no longer tracks this file",
-                display: self.root.join(path).display()
+                display: self.root.join(decode(&path)).display()
             ));
         }
         Ok(())
@@ -422,7 +424,7 @@ impl OutputRecord {
     fn source_is_gone(&self, entry: &Entry) -> bool {
         entry.source.as_ref().is_some_and(|source| {
             matches!(
-                std::fs::symlink_metadata(self.root.join(source)),
+                std::fs::symlink_metadata(self.root.join(decode(source))),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             )
         })
@@ -538,7 +540,7 @@ fn relative_in(root: &Path, path: &Path) -> Option<String> {
     let parts: Vec<String> = rel
         .components()
         .map(|part| match part {
-            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            Component::Normal(name) => Some(encode(name).into_owned()),
             _ => None,
         })
         .collect::<Option<_>>()?;
@@ -566,9 +568,9 @@ fn read_pending(root: &Path) -> String {
 /// record, so a file that the user changed after the stop is refused as a
 /// changed file. An intent line goes into the record when the output has its
 /// hash. Each other planned output stays in the pending file as interrupted.
-pub(super) fn recover_interrupted_build(root: &Path) {
+pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
     let is_stopped = std::fs::symlink_metadata(root.join(PENDING_FILE)).is_ok();
-    remove_temporary_files(root, is_stopped);
+    remove_temporary_files(root, is_stopped, lock);
     if !is_stopped {
         return;
     }
@@ -588,7 +590,7 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     let mut recovered = 0usize;
     written.retain(|_, (entry, is_written)| {
         let is_current =
-            hash_output(&root.join(&entry.path)).as_deref() == Some(entry.hash.as_str());
+            hash_output(&root.join(decode(&entry.path))).as_deref() == Some(entry.hash.as_str());
         recovered += usize::from(is_current);
         is_current || *is_written
     });
@@ -604,7 +606,7 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     for (key, rel) in planned {
         if !written.contains_key(&key)
             && matches!(
-                record.state_of(&root.join(&rel)),
+                record.state_of(&root.join(decode(&rel))),
                 Ok(Existing::Untracked | Existing::Changed)
             )
         {
@@ -725,7 +727,7 @@ pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
         target_parts
             .at(common..)
             .iter()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+            .map(|part| encode(part.as_os_str()).into_owned()),
     );
     parts.join("/")
 }
@@ -735,6 +737,7 @@ fn escape(text: &str) -> String {
     for ch in text.chars() {
         match ch {
             '%' => out.push_str("%25"),
+            '\0' => out.push_str("%00"),
             '\t' => out.push_str("%09"),
             '\n' => out.push_str("%0A"),
             '\r' => out.push_str("%0D"),
@@ -752,6 +755,7 @@ fn unescape(text: &str) -> Option<String> {
         let code = rest.get(at + 1..at + 3)?;
         out.push(weavon::ast::match_name! { code,
             "25" => '%',
+            "00" => '\0',
             "09" => '\t',
             "0A" => '\n',
             "0D" => '\r',
@@ -865,6 +869,24 @@ mod tests {
         let name = "a\tb\nc%d.html";
         assert_eq!(unescape(&escape(name)).as_deref(), Some(name));
         assert!(unescape("bad%zz").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn record_lines_distinguish_raw_bytes_from_literal_escapes() {
+        use super::{Entry, decode, encode};
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let name = std::ffi::OsStr::from_bytes(b"x-\xff%00fe.html");
+        let entry = Entry {
+            path: encode(name).into_owned(),
+            hash: "b".repeat(64),
+            source: None,
+        };
+        let line = entry.line();
+        assert!(!line.contains('\0'));
+        let read = parse_line(line.trim_end_matches('\n')).unwrap();
+        assert_eq!(decode(&read.path).as_os_str(), name);
     }
 
     #[test]

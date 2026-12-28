@@ -1,4 +1,5 @@
 use weavon_ast::{Block, Caption, Cell, ColSpec, Row, Table, TableBody, TableHead};
+use weavon_plugin_kit::work::{Kept, abandon, can_hold, check_fuel, sort_by};
 use weavon_plugin_sdk::Failure;
 
 use crate::Budget;
@@ -51,27 +52,40 @@ pub(crate) fn table(
     mut cells: Vec<Placed>,
     budget: &mut Budget,
 ) -> Result<Block, Failure> {
-    if let Err(failure) = budget.spend_cells(size.places()) {
-        std::mem::forget((caption, cells));
+    /// The measured fuel to put a cell or a row in its place, above the fuel of an empty cell.
+    const UNITS_PER_PLACED: u64 = 420;
+    const UNITS_PER_COMPARISON: u64 = 25;
+    let placed = (cells.len() + size.rows) as u64 * UNITS_PER_PLACED;
+    let bytes = size.places() * size_of::<Cell>() + size.rows * size_of::<Row>();
+    let has_fuel = budget.spend_cells(size.places());
+    let has_fuel = has_fuel.and_then(|()| check_fuel(placed));
+    let has_memory = has_fuel.and_then(|()| can_hold(bytes).then_some(()).ok_or(Failure::Limit));
+    if let Err(failure) = has_memory {
+        abandon((caption, cells));
         return Err(failure);
     }
-    cells.retain(|cell| cell.row < size.rows && cell.column < size.columns);
-    cells.sort_by_key(|cell| (cell.row, cell.column));
+    sort_by(&mut cells, UNITS_PER_COMPARISON, |a, b| {
+        (a.row, a.column).cmp(&(b.row, b.column))
+    });
     let mut covered = vec![false; size.places()];
-    let mut cells = cells.into_iter().peekable();
+    let mut cells = Kept::new(cells.into_iter().peekable());
     let mut header_rows = header_rows.min(size.rows);
     let mut rows: Vec<Row> = Vec::with_capacity(size.rows);
     for row in 0..size.rows {
         let mut out = Vec::with_capacity(size.columns);
         for column in 0..size.columns {
-            let mut placed = None;
-            while let Some(cell) = cells.next_if(|cell| (cell.row, cell.column) == (row, column)) {
-                placed.get_or_insert(cell);
+            let mut placed = Kept::new(None);
+            while let Some(cell) = cells.next_if(|cell| (cell.row, cell.column) <= (row, column)) {
+                if placed.is_none() && (cell.row, cell.column) == (row, column) {
+                    *placed = Some(cell);
+                } else {
+                    abandon(cell);
+                }
             }
             if is_covered(&covered, size, row, column) {
                 continue;
             }
-            let Some(placed) = placed else {
+            let Some(placed) = Kept::into_inner(placed) else {
                 out.push(Cell::default());
                 continue;
             };

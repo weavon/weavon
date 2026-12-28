@@ -3,6 +3,7 @@
 //! commands that make a raw block, and the macros of `latex_macros`. The
 //! rules were found with Pandoc as a black box.
 
+use weavon_core::shared::is_haskell_alpha;
 mod graphicspath;
 
 pub use graphicspath::{
@@ -329,7 +330,7 @@ fn command_name(text: &str) -> Option<&str> {
 fn control_word(text: &str, at_letter: bool) -> Option<&str> {
     let rest = text.strip_prefix('\\')?;
     let len = rest
-        .find(|c: char| !(c.is_alphabetic() || at_letter && c == '@'))
+        .find(|c: char| !(is_haskell_alpha(c) || at_letter && c == '@'))
         .unwrap_or(rest.len());
     rest.get(..len).filter(|name| !name.is_empty())
 }
@@ -753,7 +754,7 @@ fn dimension_len(text: &str) -> usize {
     let end = integer + if fraction > 0 { 1 + fraction } else { 0 };
     let unit = number.at(end..);
     let unit = unit.at(..unit
-        .find(|c: char| !c.is_alphabetic())
+        .find(|c: char| !is_haskell_alpha(c))
         .unwrap_or(unit.len()));
     if unit.is_empty()
         || weavon_ast::is_name!(

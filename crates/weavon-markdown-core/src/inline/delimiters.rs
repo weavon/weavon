@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 impl Inl<'_, '_> {
     pub fn code_closer(&mut self, after: usize, n: usize) -> Option<usize> {
@@ -373,7 +374,7 @@ impl Inl<'_, '_> {
         let start = k + 1;
         k = start;
         while let Some(c) = self.s.char_at(k) {
-            if !(c.is_alphanumeric() || c == '_' || c == '-') {
+            if !(is_haskell_alphanum(c) || c == '_' || c == '-') {
                 break;
             }
             k += c.len_utf8();

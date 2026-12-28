@@ -9,6 +9,7 @@ pub(super) fn run(
     arguments: &[String],
     cli: &BookCli,
     loaded: Option<crate::native::config::Loaded>,
+    canonical_project_root: &Path,
 ) -> Result<i32> {
     let folder_option = [
         ("--output-dir", cli.output_dir.is_some()),
@@ -24,30 +25,26 @@ pub(super) fn run(
     }
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
     let run = crate::native_settings("weavon", arguments, project, weavon::NativeHost.as_dyn())?;
-    let (mut settings, positional) = match run {
+    let (mut settings, positional, paths) = match run {
         crate::NativeRun::Exit(code) => return Ok(code),
-        crate::NativeRun::Convert(settings, positional) => (settings, positional),
+        crate::NativeRun::Convert(settings, positional, paths) => (settings, positional, paths),
     };
-    let inputs = settings.input_files.as_ref().map_or(0, Vec::len) + positional.len();
-    if inputs == 0 {
+    validate_project_paths(canonical_project_root, &paths)?;
+    let inputs = crate::convert::input_files(&settings, positional.clone());
+    if inputs.is_empty() {
         return Err(opt_err!(
             "weavon build: '{}' names one output file, so the build needs the INPUT files to join.\nhint: use 'weavon build INPUT... -o FILE' to join files, or '--output-dir DIR' to choose the output folder of a project.",
             option
         ));
     }
-    if inputs > 1 {
+    if inputs.len() > 1 {
         settings.native.join = Some(crate::convert::JoinInputs {
             default_from: match cli.from {
                 Some(_) => None,
                 None => settings.from.take(),
             },
         });
-    } else if let Some(input) = settings
-        .input_files
-        .iter()
-        .flatten()
-        .chain(&positional)
-        .next()
+    } else if let Some(input) = inputs.first()
         && !crate::convert::is_http_url(input)
     {
         let folder = crate::native::config::parent_folder(input);

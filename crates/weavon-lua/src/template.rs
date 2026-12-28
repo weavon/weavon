@@ -174,7 +174,7 @@ pub(crate) fn apply(cx: &Cx, template: &Template, context: &TemplateContext) -> 
         cx.lua,
         1_000u64.saturating_add((doc.estimated_size() as u64).saturating_mul(8)),
     )?;
-    doc_userdata(cx.lua, doc)
+    doc_userdata(cx.lua, doc.into_layout())
 }
 
 pub(crate) fn extract_template(cx: &Cx, value: &Value) -> Peek<Template> {
@@ -414,7 +414,7 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &ContextBudget) 
         Value::UserData(_) => {
             let doc = crate::layout::read(cx, value)?;
             budget.charge(0, doc.estimated_size())?;
-            Val::Simple(doc)
+            Val::from(doc)
         }
         _ => {
             return Err(mismatch(

@@ -13,7 +13,7 @@
 //! - A paragraph that holds only `!include PATH [KEY=VALUE ...]` or
 //!   `{{< include PATH >}}`.
 //!
-//! The attributes are `lines` (`10-20`, `10-` or `-20`, from line 1, both
+//! The attributes are `lines` (`10-20`, `10..20`, `10-` or `-20`, from line 1, both
 //! ends included), `start` and `end` (marker text: the content starts after
 //! the first line with the `start` text and stops before the next line with
 //! the `end` text), `code` (the text becomes a code block of that language),
@@ -40,6 +40,7 @@
 use weavon_core::shared::IntoText;
 pub(crate) mod data;
 mod expand;
+mod spans;
 
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{
@@ -163,8 +164,9 @@ pub fn expand_includes(
         (Some(root), false) => Some(root.clone()),
         _ => None,
     };
-    let mut expand =
-        |context: &mut Context| state.expand_list(&mut blocks, &base_dir, &mut doc.meta, context);
+    let mut expand = |context: &mut Context| {
+        state.expand_document(&mut blocks, &base_dir, &mut doc.meta, context)
+    };
     let result = match confine_to {
         Some(root) => context.with_host_layer(
             |lent| {
@@ -177,7 +179,9 @@ pub fn expand_includes(
         None => expand(context),
     };
     doc.blocks = blocks;
-    result?;
+    if let Some(file) = result? {
+        file.apply(&doc.blocks, context);
+    }
     Ok(state.included)
 }
 
@@ -509,10 +513,12 @@ fn format_for_path(path: &str) -> &'static str {
 }
 
 /// Applies `lines`, then `start` and `end`, then `dedent`.
-fn select_text(text: &str, directive: &Directive) -> std::result::Result<String, String> {
+fn select_text(text: &str, directive: &Directive) -> std::result::Result<(String, u32), String> {
+    let mut skipped = 0;
     let mut lines: Vec<&str> = text.lines().collect();
     if let Some(range) = directive.get(Key::Lines) {
         let (first, last) = parse_line_range(range, lines.len())?;
+        skipped = first;
         lines = lines
             .get(first..last)
             .map(<[&str]>::to_vec)
@@ -525,6 +531,7 @@ fn select_text(text: &str, directive: &Directive) -> std::result::Result<String,
             .ok_or_else(|| {
                 weavon_ast::join_text!("the start marker `", start, "` is not in the file")
             })?;
+        skipped += at + 1;
         lines.drain(..=at);
     }
     if let Some(end) = directive.get(Key::End) {
@@ -545,7 +552,7 @@ fn select_text(text: &str, directive: &Directive) -> std::result::Result<String,
     if !out.is_empty() {
         out.push('\n');
     }
-    Ok(out)
+    Ok((out, u32::try_from(skipped).unwrap_or(u32::MAX)))
 }
 
 /// Reads `10-20`, `10-`, `-20` or `10` as a range of line indexes. The end
@@ -562,7 +569,7 @@ fn parse_line_range(range: &str, count: usize) -> std::result::Result<(usize, us
             Ok(n) => Ok(Some(n)),
         }
     };
-    let (first, last) = match range.split_once('-') {
+    let (first, last) = match range.split_once('-').or_else(|| range.split_once("..")) {
         Some((first, last)) => (number(first)?, number(last)?),
         None => {
             let line = number(range)?.ok_or_else(bad)?;

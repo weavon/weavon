@@ -64,7 +64,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             col: 0,
             col_dx: 0.0,
             col_top: top0,
-            columns_on: false,
+            columns: None,
             html_ignored: Vec::new(),
             x_ref_left: geom0.left,
             w_ref: width0,
@@ -127,16 +127,21 @@ impl<'d, 'c> Layout<'d, 'c> {
             self.lot_block(doc)?;
         }
         if self.s.columns > 1 {
-            self.flush_gap();
-            self.columns_on = true;
-            self.col_top = self.y;
-            self.page_top = self.y;
+            self.start_body_columns(&doc.blocks)?;
         }
         let (x, w) = self.content_box();
         self.x_ref_left = x;
         self.w_ref = w;
         self.blocks(&doc.blocks, x, w, 0)?;
-        self.finish_notes()
+        // A section of notes goes under balanced columns and at the end of
+        // sequential columns.
+        if self.columns.as_ref().is_some_and(ColumnFlow::is_balanced) {
+            self.finish_columns();
+            self.refresh_content_box();
+        }
+        self.finish_notes()?;
+        self.finish_columns();
+        Ok(())
     }
 }
 

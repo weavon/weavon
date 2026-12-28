@@ -274,7 +274,7 @@ fn rendered_text(doc: &Doc) -> String {
 
 fn map_doc(val: Val, f: &dyn Fn(Doc) -> Doc) -> Val {
     match val {
-        Val::Simple(d) => Val::Simple(f(d)),
+        Val::Simple(d) => Val::from(f(d.0)),
         Val::Map(Context(m)) => {
             let mut out = OrderedMap::default();
             for (k, v) in m {
@@ -337,12 +337,12 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
     match pipe {
         Pipe::Length => {
             let len = match &val {
-                Val::Simple(d) => rendered_text(d).chars().count(),
+                Val::Simple(d) => d.render(None).chars().count(),
                 Val::Map(m) => m.0.len(),
                 Val::List(xs) => xs.len(),
                 Val::Bool(_) | Val::Null => 0,
             };
-            Val::Simple(literal(len.to_string()))
+            Val::from(literal(len.to_string()))
         }
         Pipe::Uppercase => map_doc(val, &|d| {
             d.map_text(&|s| s.chars().flat_map(char::to_uppercase).collect())
@@ -387,9 +387,7 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
                 xs.reverse();
                 Val::List(xs)
             }
-            Val::Simple(d) => {
-                Val::Simple(literal(rendered_text(&d).chars().rev().collect::<String>()))
-            }
+            Val::Simple(d) => Val::from(literal(d.render(None).chars().rev().collect::<String>())),
             other => other,
         },
         Pipe::Chomp => map_doc(val, &chomp),
@@ -410,7 +408,7 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
         Pipe::NoWrap => map_doc(val, &nowrap),
         Pipe::Block(align, width, left, right) => {
             let val = match val {
-                Val::Null => Val::Simple(Doc::default()),
+                Val::Null => Val::Simple(crate::Doc::default()),
                 other => other,
             };
             match val {
@@ -423,11 +421,11 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
                         }
                     };
                     let block = match align {
-                        Align::Left => lblock(*width, d),
-                        Align::Center => cblock(*width, d),
-                        Align::Right => rblock(*width, d),
+                        Align::Left => lblock(*width, d.0),
+                        Align::Center => cblock(*width, d.0),
+                        Align::Right => rblock(*width, d.0),
                     };
-                    Val::Simple(border(left) + block + border(right))
+                    Val::from(border(left) + block + border(right))
                 }
                 other => other,
             }
@@ -535,8 +533,8 @@ fn resolve(val: &Val, docs: &mut Vec<Doc>, budget: &mut RenderBudget) -> Option<
         }
         Val::Simple(d) if d.is_empty() => {}
         Val::Simple(d) => {
-            budget.charge_doc(d)?;
-            docs.push(remove_final_newline(d.clone()));
+            budget.charge_doc(&d.0)?;
+            docs.push(remove_final_newline(d.0.clone()));
         }
         Val::Map(_) | Val::Bool(true) => docs.push(literal("true")),
         Val::Bool(false) => docs.push(literal("false")),
@@ -632,10 +630,10 @@ fn render_node<'a>(
             if pipes.is_empty() {
                 doc
             } else {
-                match apply_pipes(pipes, Val::Simple(doc)) {
+                match apply_pipes(pipes, Val::from(doc)) {
                     Val::Simple(d) => {
-                        budget.charge_doc(&d)?;
-                        d
+                        budget.charge_doc(&d.0)?;
+                        d.0
                     }
                     _ => Doc::default(),
                 }

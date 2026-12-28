@@ -135,8 +135,8 @@ pub(super) fn os_text(text: &std::ffi::OsStr) -> Text {
 /// assert_eq!(NetworkPolicy::default(), NetworkPolicy::Disabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, false), NetworkPolicy::Enabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, true), NetworkPolicy::Disabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, false), NetworkPolicy::Enabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, true), NetworkPolicy::Disabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, false), NetworkPolicy::Enabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, true), NetworkPolicy::Disabled);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkPolicy {
@@ -258,7 +258,7 @@ impl Host for NativeHost {
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        std::path::Path::new(path).is_file()
+        crate::os_path::decode(path).is_file()
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
@@ -326,7 +326,9 @@ impl Host for NativeHost {
     fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
         match stream {
             StandardStream::Output => write_stream(stream, bytes),
-            StandardStream::Error => write_stream(stream, &crate::terminal_bytes(bytes)),
+            StandardStream::Error => {
+                write_stream(stream, &crate::diagnostics::terminal_bytes(bytes))
+            }
         }
     }
 

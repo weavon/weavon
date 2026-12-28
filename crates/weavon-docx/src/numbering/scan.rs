@@ -1,13 +1,9 @@
 use weavon_ast::slicing::SliceExt as _;
-
-#[inline(always)]
-fn is_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
-}
+use weavon_core::shared::xml_scan::is_space;
 
 #[inline]
 pub(super) fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() && is_ws(bytes[pos]) {
+    while pos < bytes.len() && is_space(bytes[pos]) {
         pos += 1;
     }
     pos

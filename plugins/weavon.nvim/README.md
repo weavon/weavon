@@ -2,7 +2,7 @@
 
 This plugin brings Weavon into Neovim. You can convert the buffer to more than 10 formats, write a PDF with no TeX installed, see lint findings as native diagnostics, format Markdown, and write a redline of two versions of a document.
 
-You can also find text that tells an AI model what to do, build a project, and open a Weavon address.
+You can also find text that tells an AI model what to do, build a project, open a Weavon address, run a live preview server, and attach the built-in Weavon language server.
 
 The plugin needs Neovim 0.10 or later and the `weavon` program on the PATH. It has no Lua dependencies. Each command passes file names to `weavon` as separate arguments with `vim.system`, so a file name with spaces or quotes always works.
 
@@ -38,6 +38,9 @@ use({ "weavon/weavon", rtp = "plugins/weavon.nvim", config = function() require(
 | `:WeavonCheck` | Runs `weavon check --checks injection`, shows each finding as a diagnostic with its code, its rule and its place, and opens the quickfix list. |
 | `:WeavonBuild [options]` | Runs `weavon build` in the current folder, which builds each target of `weavon.yaml`. The options go to `weavon build`, for example `--target pdf`. |
 | `:WeavonOpen {address} [sha256]` | Opens the file of an address such as `notes.md#b12`, `report.pdf#p3` or `book.xlsx#Sales/A1:F40`. For a text file, the cursor moves to the start of the block. If the server gives no location, the cursor moves to the start of the file. |
+| `:WeavonPreview [format]` | Starts the live preview server for the current file. The format is `html` (the default), `pdf` or `slides`. Use `:WeavonPreview!` to write the buffer first. |
+| `:WeavonPreviewStop` | Stops the active live preview server. The server also stops when you wipe out the buffer or exit Neovim. |
+| `:WeavonLsp` | Starts `weavon lsp` for the current buffer through Neovim's built-in LSP client, with no `nvim-lspconfig` dependency. |
 
 The output goes next to the source file, for example `notes.md` gives `notes.html`. A buffer with unsaved changes works too, because the plugin sends the text of the buffer to `weavon`.
 
@@ -51,8 +54,21 @@ These are the defaults.
 require("weavon").setup({
   cmd = "weavon",       -- the program to run
   lint_on_save = true,  -- check Markdown, reStructuredText, Org, LaTeX and HTML after each write
+  preview = {
+    port = 0,           -- local preview port, 0 picks a free port
+    open = true,        -- open the preview in the default browser
+    args = {},          -- extra arguments for weavon preview
+  },
+  lsp = {
+    enable = false,     -- attach weavon lsp automatically through vim.lsp.config or vim.lsp.start
+    args = { "--stdio" },
+    filetypes = { "markdown", "rst", "org", "tex", "plaintex", "html" },
+    root_markers = { "weavon.yaml", ".git" },
+  },
 })
 ```
+
+To enable the language server after setup, call `require("weavon").setup_lsp()`. On Neovim 0.11 and later it registers `vim.lsp.config("weavon", ...)` and enables it. On Neovim 0.10 it attaches through a `FileType` autocmd with `vim.lsp.start`.
 
 ## Test
 

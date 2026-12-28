@@ -1,14 +1,11 @@
 use weavon_ast::{Attr, Block, Inline, Meta};
-use weavon_plugin_kit::doc::{self, DocumentWriter, words};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::doc::{self, DocumentWriter, code, words};
+use weavon_plugin_kit::work::{Kept, abandon, append, check_fuel, collect, for_each, push};
+use weavon_plugin_sdk::{Failure, Output, proceed};
 
 use crate::MAX_ROWS;
 
 pub(crate) type Cell = Vec<Block>;
-
-pub(crate) fn code(text: &str) -> Inline {
-    Inline::code(Attr::default(), text.into())
-}
 
 pub(crate) fn cell(inlines: Vec<Inline>) -> Cell {
     if inlines.is_empty() {
@@ -28,12 +25,17 @@ pub(crate) fn code_cell(text: &str) -> Cell {
 
 pub(crate) fn join_lines(lines: impl IntoIterator<Item = Vec<Inline>>) -> Vec<Inline> {
     let mut joined = Vec::new();
-    for mut line in lines.into_iter().filter(|line| !line.is_empty()) {
-        if !joined.is_empty() {
-            joined.push(Inline::LineBreak);
+    let lines = lines.into_iter().filter(|line| !line.is_empty());
+    let _ = for_each(lines, |line| {
+        if !proceed(0) {
+            abandon(line);
+            return Err(Failure::Limit);
         }
-        joined.append(&mut line);
-    }
+        if !joined.is_empty() {
+            push(&mut joined, Inline::LineBreak)?;
+        }
+        append(&mut joined, line)
+    });
     joined
 }
 
@@ -43,7 +45,7 @@ pub(crate) struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    pub(crate) fn start(output: &'a mut Output, meta: &Meta) -> Result<Self, Failure> {
+    pub(crate) fn start(output: &'a mut Output, meta: Kept<Meta>) -> Result<Self, Failure> {
         Ok(Page {
             doc: DocumentWriter::start(output, meta)?,
             rows_left: MAX_ROWS,
@@ -69,18 +71,22 @@ impl<'a> Page<'a> {
         &mut self,
         facts: impl IntoIterator<Item = (&'n str, Vec<Inline>)>,
     ) -> Result<(), Failure> {
-        let entries: Vec<_> = facts
-            .into_iter()
-            .filter(|(_, value)| !value.is_empty())
-            .map(|(name, value)| (words(name), vec![vec![Block::Plain(value)]]))
-            .collect();
+        let facts = facts.into_iter().filter(|(_, value)| !value.is_empty());
+        let entries = facts.map(|(name, value)| (words(name), vec![vec![Block::Plain(value)]]));
+        let entries = collect(entries.map(Ok))?;
         if entries.is_empty() {
             return Ok(());
         }
         self.doc.block(Block::DefinitionList(entries))
     }
 
-    pub(crate) fn table(&mut self, head: &[&str], rows: Vec<Vec<Cell>>) -> Result<(), Failure> {
+    pub(crate) fn table(
+        &mut self,
+        head: &[&str],
+        rows: impl IntoIterator<Item = Vec<Cell>>,
+    ) -> Result<(), Failure> {
+        const UNITS_PER_ROW: u64 = 1_000;
+        let rows = Kept::new(collect(rows.into_iter().map(Ok))?);
         if rows.is_empty() {
             return Ok(());
         }
@@ -88,6 +94,7 @@ impl<'a> Page<'a> {
             .rows_left
             .checked_sub(rows.len())
             .ok_or(Failure::Limit)?;
+        check_fuel(rows.len() as u64 * UNITS_PER_ROW)?;
         let is_used: Vec<bool> = (0..head.len())
             .map(|column| {
                 rows.iter()
@@ -101,7 +108,7 @@ impl<'a> Page<'a> {
                 .collect()
         };
         let head = keep(head.iter().map(|name| cell(words(name))).collect());
-        self.doc
-            .block(doc::table(head, rows.into_iter().map(keep).collect()))
+        let rows = Kept::into_inner(rows).into_iter().map(keep);
+        self.doc.block(doc::table(head, rows.collect()))
     }
 }

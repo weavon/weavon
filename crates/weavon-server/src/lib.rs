@@ -57,7 +57,7 @@ pub struct ServerConfig {
     pub bind_addr: String,
     /// Directory for the optional native web interface.
     pub ui: Option<std::path::PathBuf>,
-    /// The server mode. [`CompatMode::Pandoc3_14`], the default, serves only
+    /// The server mode. [`CompatMode::Pandoc`], the default, serves only
     /// the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
     /// `/metrics` and the `/v1/` routes.
     pub compat: CompatMode,
@@ -125,7 +125,7 @@ impl Default for ServerConfig {
             ui: None,
             timeout_secs: 2,
             bind_addr: "0.0.0.0".into(),
-            compat: CompatMode::Pandoc3_14,
+            compat: CompatMode::Pandoc,
             lua_filters: BTreeMap::new(),
             allow_inline_lua_filters: false,
             max_memory: None,

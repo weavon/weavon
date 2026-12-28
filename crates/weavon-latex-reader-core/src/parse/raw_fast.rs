@@ -4,6 +4,7 @@ use super::options::is_conditional_word;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 impl<'a, 'c> Parser<'a, 'c> {
     #[inline(never)]
@@ -21,7 +22,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let skip_spaces = source
             .get(1..)
             .and_then(|rest| rest.chars().next())
-            .is_some_and(|ch| ch.is_alphabetic() || ch == '@')
+            .is_some_and(|ch| is_haskell_alpha(ch) || ch == '@')
             && !source.ends_with([' ', '\t'])
             && !after_overlay;
         // Pandoc reads a star only before the overlay. The spaces and the
@@ -175,10 +176,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             && source
                 .at(1..)
                 .chars()
-                .all(|ch| ch.is_alphabetic() || ch == '@')
+                .all(|ch| is_haskell_alpha(ch) || ch == '@')
             && self
                 .peek_raw()
-                .is_some_and(|tok| self.tok_text(tok).starts_with(char::is_alphanumeric))
+                .is_some_and(|tok| self.tok_text(tok).starts_with(is_haskell_alphanum))
     }
 
     /// Scans the arguments of an unknown command without a copy. False when

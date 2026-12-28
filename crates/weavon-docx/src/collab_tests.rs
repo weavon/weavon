@@ -515,7 +515,7 @@ fn heading_style_survives_after_deleted_paragraph_in_compat_and_native() {
     let diff = diff_documents(&old, &new, &DiffOptions::default()).document;
     let bytes = write_native(&diff);
 
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut options = ReaderOptions::default();
         options.track_changes = TrackChanges::AcceptChanges;
         let back =
@@ -598,7 +598,7 @@ fn surviving_heading_with_deleted_mark_before_next_heading_keeps_both_headings()
     }
     let bytes = writer.finish().unwrap();
 
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut options = ReaderOptions::default();
         options.track_changes = TrackChanges::AcceptChanges;
         let back =
@@ -668,7 +668,7 @@ fn a_deleted_mark_before_a_heading_keeps_the_body_text_only_in_native_mode() {
     let bytes = writer.finish().unwrap();
 
     for (mode, kept) in [
-        (CompatMode::Pandoc3_14, vec![]),
+        (CompatMode::Pandoc, vec![]),
         (CompatMode::Native, vec![para("Body text")]),
     ] {
         let mut options = ReaderOptions::default();
@@ -964,12 +964,12 @@ fn compat_mode_reads_source_date_epoch_as_before() {
     let first = write(
         &source,
         &options,
-        &mut host_context(CompatMode::Pandoc3_14, 1, Some("86400")),
+        &mut host_context(CompatMode::Pandoc, 1, Some("86400")),
     );
     let second = write(
         &source,
         &options,
-        &mut host_context(CompatMode::Pandoc3_14, 2, Some("86400")),
+        &mut host_context(CompatMode::Pandoc, 2, Some("86400")),
     );
     assert_eq!(first, second);
     assert!(part(&first, "docProps/core.xml").contains("1970-01-02T00:00:00Z"));
@@ -1094,7 +1094,7 @@ fn google_docs_comments_that_cross_tracked_changes_keep_their_text() {
         run("next"),
         end(1),
     );
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let blocks = read_google(&body, mode, TrackChanges::AllChanges);
         assert_eq!(span_texts(&blocks, "comment-start"), ["first", "second"]);
         assert_eq!(comment_ids(&blocks, "comment-end"), ["0", "1"]);
@@ -1137,7 +1137,7 @@ fn google_docs_comment_marks_outside_paragraphs_join_the_next_paragraph() {
     );
     // Compat mode drops the loose marks, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does, and keeps the
     // end of comment 1 with no start.
-    let compat = read_google(&body, CompatMode::Pandoc3_14, TrackChanges::AllChanges);
+    let compat = read_google(&body, CompatMode::Pandoc, TrackChanges::AllChanges);
     assert!(span_texts(&compat, "comment-start").is_empty());
     assert_eq!(comment_ids(&compat, "comment-end"), ["1"]);
 
@@ -1157,7 +1157,7 @@ fn unmatched_comment_ends_go_away_in_native_mode() {
         run("y"),
         end(1)
     );
-    let compat = read_google(&body, CompatMode::Pandoc3_14, TrackChanges::AllChanges);
+    let compat = read_google(&body, CompatMode::Pandoc, TrackChanges::AllChanges);
     assert_eq!(comment_ids(&compat, "comment-end"), ["0", "1"]);
     let native = read_google(&body, CompatMode::Native, TrackChanges::AllChanges);
     assert_eq!(comment_ids(&native, "comment-end"), ["1"]);

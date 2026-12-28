@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
 fn visit_arc_slice(
@@ -151,10 +152,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             };
             let tok_text = self.tok_text(&tok);
-            if word && tok_text.starts_with(char::is_alphabetic) {
+            if word && tok_text.starts_with(is_haskell_alpha) {
                 text.push(' ');
             }
-            word = tok.tag() == KindTag::Word && tok_text.ends_with(char::is_alphabetic);
+            word = tok.tag() == KindTag::Word && tok_text.ends_with(is_haskell_alpha);
             text.push_str(tok_text);
         }
         Ok(text)
@@ -422,7 +423,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(false);
         };
         let is_known = (macros && self.macros.contains_key(&name))
-            || name.chars().all(char::is_alphabetic)
+            || name.chars().all(is_haskell_alpha)
                 && (!is_latex_unknown_command(&name, self.native_features)
                     || self.is_active_definition(&name));
         if is_known {
@@ -513,7 +514,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if next.tag() == KindTag::Word
             && let Some(first) = expanded.first().copied()
             && first.kind() == Kind::Letters
-            && self.tok_text(&first).chars().all(char::is_alphabetic)
+            && self.tok_text(&first).chars().all(is_haskell_alpha)
         {
             let combined = weavon_ast::join_text!(self.tok_text(&next), self.tok_text(&first));
             next.span = self.pool.push_str(&combined)?;

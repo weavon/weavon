@@ -146,7 +146,7 @@ impl<'a> Request<'a> {
                             Some(file) => Box::new(file.create(&mut rollback)?),
                             None => {
                                 crate::memory::end_watch_before_output();
-                                Box::new(std::io::stdout().lock())
+                                Box::new(crate::terminal::TextStdout)
                             }
                         };
                         let pipe = Pipe {

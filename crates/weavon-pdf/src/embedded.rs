@@ -14,6 +14,10 @@
 //! claims PDF/A-2u: it has a structure tree, marked content, the document
 //! language, the sRGB output intent and XMP metadata.
 
+pub(crate) const UA_HELP: crate::messages::Message = note!(
+    "Run weavon lint on the source for line numbers. Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."
+);
+
 mod fragment;
 mod image;
 pub(crate) mod image_decode;
@@ -30,7 +34,7 @@ use weavon_core::{
 };
 use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
-use weavon_scene::SceneDoc;
+use weavon_scene::{SceneContext as _, SceneDoc};
 use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
 use weavon_typeset::font::{self, Font, FontFile, Fonts, Role, ShownText};
 use weavon_typeset::layout::{self, DocInfo};
@@ -539,7 +543,7 @@ fn render(
     // Only native mode searches the system fonts for the text, so only
     // native mode walks the document for it.
     let marks = [watermark.as_deref(), bates_raw.as_deref()];
-    let word = context.scene.clone();
+    let word = context.scene_arc();
     let word = word.filter(|_| settings.source.page.is_some());
     let shown = scene.as_deref().or(word.as_deref()).map(ShownText::of);
     let mut shown = shown.unwrap_or_default();
@@ -844,9 +848,7 @@ fn verify_profile(
                         "The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.",
                         reasons.join("; ")
                     ),
-                    cold!(
-                        "Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."
-                    ),
+                    UA_HELP.text(),
                 );
             }
         }

@@ -248,7 +248,9 @@ pub(super) fn content_stream_uses_device_cmyk(data: &[u8]) -> bool {
             {
                 return true;
             }
-            Token::Int(_) | Token::Real(_) => skip_word(&mut lexer),
+            Token::Int(_) | Token::Real(_) => {
+                lexer.word();
+            }
             Token::Keyword(b"k" | b"K") if !in_inline_dict => return true,
             Token::Keyword(b"BI") => in_inline_dict = true,
             Token::Keyword(b"ID") if in_inline_dict => {

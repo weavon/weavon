@@ -276,7 +276,7 @@ impl<'d> Layout<'d, '_> {
         };
         let limits = self.float_limits();
         if first
-            && !self.columns_on
+            && self.columns.is_none()
             && self.foot.float_height(self.page) == 0.0
             && limits.fits_bottom(spots, height)
             && height + limits.text_gap <= room
@@ -324,7 +324,7 @@ impl<'d> Layout<'d, '_> {
                 let under = self.draw_float(&float, top - used - gap, None)?;
                 used = top - under;
             } else if bottom == 0.0
-                && !self.columns_on
+                && self.columns.is_none()
                 && limits.fits_bottom(float.spots, height)
                 && used + height + limits.text_gap <= free
             {

@@ -8,14 +8,14 @@ use std::ops::Range;
 
 use weavon_ast::Block;
 use weavon_plugin_kit::doc::DocumentWriter;
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{add, check_fuel, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use super::store::Text;
 use crate::bytes::{push_utf16, utf16};
 use crate::flow::cell_content;
 use crate::grid::{self, Placed, Size};
-use crate::inline::{Line, Style, push_ruby};
+use crate::inline::{Line, Style};
 use crate::rules::{Ruled, Rules, Segment};
 use crate::{Budget, Kept, check_text, spend};
 
@@ -43,8 +43,8 @@ const UNITS_PER_RECORD: u64 = 900;
 const UNITS_PER_RULED_LINE: u64 = 4_000;
 const UNITS_PER_RULE_UNIT: u64 = 16;
 const UNITS_PER_INLINE_UNIT: u64 = 100;
-/// The measured fuel to find the end of a run of text.
-const UNITS_PER_SCANNED_UNIT: u64 = 10;
+/// The measured fuel to find the end of a run of text, and to read a unit with no text.
+const UNITS_PER_SCANNED_UNIT: u64 = 55;
 
 /// The height of a line of a ruled area. A rule can be below the line or in
 /// its middle.
@@ -68,10 +68,23 @@ enum Kind {
 struct Tokens<'a> {
     units: &'a [u16],
     at: usize,
+    ask_at: usize,
 }
 
-impl Tokens<'_> {
+impl<'a> Tokens<'a> {
+    fn new(units: &'a [u16], at: usize) -> Self {
+        Tokens {
+            units,
+            at,
+            ask_at: at,
+        }
+    }
+
     fn next(&mut self) -> Result<Option<Token>, Failure> {
+        if self.at >= self.ask_at {
+            check_fuel(0)?;
+            self.ask_at = self.at + UNASKED_LEN;
+        }
         let Some(&unit) = self.units.get(self.at) else {
             return Ok(None);
         };
@@ -99,7 +112,7 @@ impl Tokens<'_> {
             };
             let start = self.at + HEADER;
             let rest = self.units.get(start..)?;
-            let end = start + rest.iter().position(|&unit| unit == INLINE_END)?;
+            let end = start + position(rest, |unit| unit == INLINE_END)?;
             self.units.get(end..end + FOOTER)?;
             let text = start..end;
             return Some((Token::Inline { kind, text }, end + FOOTER));
@@ -111,6 +124,14 @@ impl Tokens<'_> {
         let payload = self.at + 3..self.at + len - 4;
         Some((Token::Record { class, payload }, self.at + len))
     }
+}
+
+/// The position of the first unit that `is_end` permits, while the run has fuel.
+fn position(units: &[u16], is_end: fn(u16) -> bool) -> Option<usize> {
+    let parts = fueled(units.chunks(UNASKED_LEN));
+    let ends = parts.map(|part| part.iter().position(|&unit| is_end(unit)));
+    let mut ends = ends.enumerate();
+    ends.find_map(|(at, end)| Some(at * UNASKED_LEN + end?))
 }
 
 #[derive(Debug)]
@@ -133,7 +154,7 @@ pub(crate) fn write(
     let mut reader = Reader {
         text,
         budget,
-        ruled: Vec::new(),
+        ruled: Kept::default(),
     };
     reader.read(doc)
 }
@@ -141,22 +162,17 @@ pub(crate) fn write(
 struct Reader<'t, 'b> {
     text: &'t Text,
     budget: &'b mut Budget,
-    ruled: Vec<RuledLine>,
+    ruled: Kept<Vec<RuledLine>>,
 }
 
 impl Reader<'_, '_> {
     fn read(&mut self, doc: &mut DocumentWriter<'_>) -> Result<(), Failure> {
         let units = &self.text.units;
-        let mut tokens = Tokens { units, at: 0 };
+        let mut tokens = Tokens::new(units, 0);
         let mut start = 0;
         let mut has_text = false;
         let mut next_rules = None;
-        let mut ask_at = 0;
         while let Some(token) = tokens.next()? {
-            if tokens.at > ask_at {
-                check_fuel(0)?;
-                ask_at = tokens.at + UNASKED_LEN;
-            }
             self.spend(&token)?;
             match token {
                 Token::Record {
@@ -222,10 +238,11 @@ impl Reader<'_, '_> {
             match token {
                 None | Some(Token::Unit(ROW_END)) if !line.cells.is_empty() => break,
                 None | Some(Token::Unit(ROW_END | PARAGRAPH_END)) if line.cells.is_empty() => {
-                    line.cells.push(Cell {
+                    let cell = Cell {
                         middle: f32::NEG_INFINITY,
                         text: start..before,
-                    });
+                    };
+                    push(&mut line.cells, cell)?;
                     break;
                 }
                 Some(Token::Record {
@@ -242,16 +259,16 @@ impl Reader<'_, '_> {
                         let side = tokens.units.get(payload.start + at);
                         side.map(|&side| f32::from(side)).ok_or(Failure::Malformed)
                     };
-                    line.cells.push(Cell {
+                    let cell = Cell {
                         middle: (side(1)? + side(2)?) / 2.0,
                         text: tokens.at..tokens.at,
-                    });
+                    };
+                    push(&mut line.cells, cell)?;
                 }
                 _ => {}
             }
         }
-        self.ruled.push(line);
-        Ok(())
+        push(&mut self.ruled, line)
     }
 
     fn paragraph(
@@ -273,17 +290,14 @@ impl Reader<'_, '_> {
             spend(&mut self.budget.chars, part.len())?;
             check_fuel(part.len() as u64 * UNITS_PER_SCANNED_UNIT)?;
             let units = self.text.units.get(..part.end).unwrap_or_default();
-            let mut tokens = Tokens {
-                units,
-                at: part.start,
-            };
+            let mut tokens = Tokens::new(units, part.start);
             loop {
                 let at = tokens.at;
                 let Some(token) = tokens.next()? else { break };
                 match token {
                     Token::Unit(TAB) => {
                         check_text(1)?;
-                        line.text(self.style(at))?.push(' ');
+                        line.push(" ", self.style(at))?;
                     }
                     Token::Unit(PARAGRAPH_END | PAGE_BREAK | ROW_END) => {
                         push_paragraph(std::mem::take(&mut *line), blocks)?;
@@ -303,8 +317,8 @@ impl Reader<'_, '_> {
                         let text = units.get(text).unwrap_or_default().iter().copied();
                         let text = utf16(text.filter(|&unit| unit >= 0x20));
                         match kind {
-                            Kind::Shown => line.text(style)?.push_str(&text),
-                            Kind::Reading => push_ruby(line.text(style)?, &text),
+                            Kind::Shown => line.push(&text, style)?,
+                            Kind::Reading => line.push_ruby(&text, style)?,
                             Kind::Hidden => {}
                         }
                     }
@@ -321,8 +335,9 @@ impl Reader<'_, '_> {
             None => end,
         };
         let run = self.text.units.get(at..end).unwrap_or_default();
-        let len = run.iter().position(|&unit| unit < 0x20);
-        at + len.unwrap_or(run.len()).max(1)
+        at + position(run, |unit| unit < 0x20)
+            .unwrap_or(run.len())
+            .max(1)
     }
 
     fn style(&self, at: usize) -> Style {
@@ -335,40 +350,46 @@ impl Reader<'_, '_> {
 
     fn ruled_area(&mut self, doc: &mut DocumentWriter<'_>) -> Result<(), Failure> {
         const TOLERANCE: f32 = 0.5;
+        const UNITS_PER_WORD: u64 = 60;
+        const UNITS_PER_CELL: u64 = 400;
+        const UNITS_PER_TABLE: u64 = 150;
         let lines = std::mem::take(&mut self.ruled);
         let mut rules = Rules::default();
         for (line, top) in lines.iter().zip(tops()) {
             let words = self.text.units.get(line.rules.clone()).unwrap_or_default();
+            check_fuel(words.len() as u64 * UNITS_PER_WORD)?;
             push_rules(words, top, &mut rules);
         }
-        let mut tables: Vec<Table> = rules
-            .tables(TOLERANCE, &self.budget.work)?
-            .into_iter()
-            .map(|ruled| Table {
-                parts: vec![Vec::new(); ruled.places.len()],
-                ruled,
-            })
-            .collect();
+        let tables = rules.tables(TOLERANCE, &self.budget.work)?.into_iter();
+        let tables = tables.map(|ruled| Table {
+            parts: vec![Vec::new(); ruled.places.len()],
+            ruled,
+            is_placed: false,
+        });
+        let mut tables: Kept<Vec<Table>> = Kept::new(tables.collect());
         let mut order: Vec<Part> = Vec::new();
-        for (line, top) in lines.into_iter().zip(tops()) {
-            for cell in line.cells {
+        for (line, top) in lines.iter().zip(tops()) {
+            for cell in &line.cells {
+                let work = &self.budget.work;
+                work.spend(1, UNITS_PER_CELL)?;
+                work.spend(tables.len(), UNITS_PER_TABLE)?;
                 let place = tables.iter().enumerate().find_map(|(index, table)| {
                     let place = table.ruled.locate(cell.middle, top + LINE_HEIGHT / 2.0)?;
                     Some((index, place))
                 });
-                let Some((index, place)) = place else {
-                    order.push(Part::Text(cell.text));
+                let table = place.and_then(|(index, place)| {
+                    let table = tables.get_mut(index)?;
+                    Some((index, table.parts.get_mut(place)?, &mut table.is_placed))
+                });
+                let Some((index, parts, is_placed)) = table else {
+                    push(&mut order, Part::Text(cell.text.clone()))?;
                     continue;
                 };
-                if !order.contains(&Part::Table(index)) {
-                    order.push(Part::Table(index));
+                if !*is_placed {
+                    push(&mut order, Part::Table(index))?;
+                    *is_placed = true;
                 }
-                if let Some(parts) = tables
-                    .get_mut(index)
-                    .and_then(|table| table.parts.get_mut(place))
-                {
-                    parts.push(cell.text);
-                }
+                push(parts, cell.text.clone())?;
             }
         }
         for part in order {
@@ -386,7 +407,8 @@ impl Reader<'_, '_> {
                     for (parts, place) in table.parts.iter().zip(&table.ruled.places) {
                         let mut content = Kept::new(Vec::new());
                         self.blocks(parts, &mut content)?;
-                        cells.push(Placed::new(*place, cell_content(Kept::into_inner(content))));
+                        let content = cell_content(Kept::into_inner(content));
+                        push(&mut cells, Placed::new(*place, content))?;
                     }
                     if cells.iter().any(|cell| !cell.content.is_empty()) {
                         let size = Size::of(&table.ruled);
@@ -403,9 +425,11 @@ impl Reader<'_, '_> {
 struct Table {
     ruled: Ruled,
     parts: Vec<Vec<Range<usize>>>,
+    /// The table has its place in the order of the parts.
+    is_placed: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Part {
     Table(usize),
     Text(Range<usize>),
@@ -418,7 +442,7 @@ fn tops() -> impl Iterator<Item = f32> {
 fn push_paragraph(line: Line, blocks: &mut Vec<Block>) -> Result<(), Failure> {
     let inlines = line.finish()?;
     if !inlines.is_empty() {
-        blocks.push(Block::Para(inlines));
+        push(blocks, Block::Para(inlines))?;
     }
     Ok(())
 }
@@ -465,13 +489,13 @@ fn push_rules(words: &[u16], top: f32, rules: &mut Rules) {
             (false, false) => return,
         };
         if kind & VERTICAL != 0 {
-            rules.vertical.push(Segment { at, from, to });
+            add(&mut rules.vertical, Segment { at, from, to });
         }
     };
     let mut line = |kind: u16, from: f32, to: f32| {
         for (bit, at) in [(MIDDLE, middle), (BELOW, bottom)] {
             if kind & bit != 0 && from < to {
-                rules.horizontal.push(Segment { at, from, to });
+                add(&mut rules.horizontal, Segment { at, from, to });
             }
         }
     };

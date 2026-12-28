@@ -1,10 +1,10 @@
 //! XML character class checks.
 
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::xml_scan::is_space;
 
 pub(super) fn is_xml_whitespace(text: &str) -> bool {
-    text.bytes()
-        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    text.bytes().all(is_space)
 }
 
 /// Returns the first character that XML 1.0 forbids, and its byte index.

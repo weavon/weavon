@@ -10,7 +10,7 @@ use weavon_archive::mime;
 use weavon_archive::xml::{self, XmlLimits, XmlOptions};
 use weavon_ast::json::show_double;
 use weavon_ast::{Attr, Inline, MathType, Target};
-use weavon_core::shared::{Dimension, Unit, show_fixed, stringify};
+use weavon_core::shared::{Dimension, Unit, png_dpi_from_ppm, show_fixed, stringify};
 use weavon_core::{Context, LogMessage};
 use weavon_layout::{Doc, text};
 
@@ -618,17 +618,6 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
             }
         }
         _ => None,
-    }
-}
-
-fn png_dpi_from_ppm(ppm: u32) -> u64 {
-    let scaled = u64::from(ppm) * 254;
-    let q = scaled / 10_000;
-    let r = scaled % 10_000;
-    if r > 5_000 || (r == 5_000 && q % 2 == 1) {
-        q + 1
-    } else {
-        q
     }
 }
 

@@ -1,3 +1,5 @@
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::work::{add, check_fuel, push};
 use weavon_plugin_sdk::Failure;
 
 use super::read::MAX_COLUMNS;
@@ -13,6 +15,11 @@ pub(super) struct Columns {
 
 const CONSTRAINTS: [&str; 5] = ["constraint", "primary", "unique", "check", "foreign"];
 
+/// Tells whether `c` can be in a name. For SQLite, each character that is not ASCII can.
+fn is_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii()
+}
+
 type Token<'s> = (&'s str, bool);
 
 fn tokens(sql: &str) -> Vec<Token<'_>> {
@@ -27,21 +34,21 @@ fn tokens(sql: &str) -> Vec<Token<'_>> {
         };
         let len = if let Some(close) = close {
             let end = tail.find(close).unwrap_or(tail.len());
-            tokens.push((tail.get(..end).unwrap_or_default(), true));
+            add(&mut tokens, (tail.get(..end).unwrap_or_default(), true));
             first.len_utf8() + end + close.len_utf8()
         } else if rest.starts_with("--") {
             rest.find('\n').unwrap_or(rest.len())
         } else if rest.starts_with("/*") {
             rest.find("*/").map_or(rest.len(), |end| end + 2)
-        } else if first.is_alphanumeric() || first == '_' {
-            let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
+        } else if is_name(first) {
+            let end = rest.find(|c| !is_name(c));
             let end = end.unwrap_or(rest.len());
-            tokens.push((rest.get(..end).unwrap_or_default(), false));
+            add(&mut tokens, (rest.get(..end).unwrap_or_default(), false));
             end
         } else {
             let len = first.len_utf8();
             if !first.is_whitespace() {
-                tokens.push((rest.get(..len).unwrap_or_default(), false));
+                add(&mut tokens, (rest.get(..len).unwrap_or_default(), false));
             }
             len
         };
@@ -51,6 +58,11 @@ fn tokens(sql: &str) -> Vec<Token<'_>> {
 }
 
 pub(super) fn columns(sql: &str) -> Result<Columns, Failure> {
+    /// The measured fuel to compare a name with a column of the key.
+    const UNITS_PER_COLUMN: u64 = 50;
+    const UNITS_PER_BYTE: u64 = 30;
+    const UNITS_PER_STATEMENT_BYTE: u64 = 500;
+    check_fuel(sql.len() as u64 * UNITS_PER_STATEMENT_BYTE)?;
     let tokens = tokens(sql);
     let is = |token: &Token<'_>, word: &str| !token.1 && token.0.eq_ignore_ascii_case(word);
     let has_words = |tokens: &[Token<'_>], words: &[&str]| {
@@ -77,7 +89,7 @@ pub(super) fn columns(sql: &str) -> Result<Columns, Failure> {
             }
             definitions.push(Vec::new());
         } else if let Some(last) = definitions.last_mut() {
-            last.push(*token);
+            push(last, *token)?;
         }
     }
 
@@ -102,12 +114,15 @@ pub(super) fn columns(sql: &str) -> Result<Columns, Failure> {
                 rowid = Some(names.len());
             }
         }
-        names.push(first.0.to_owned());
+        names.push(copy(first.0));
     }
     let has_rowid = !has_words(options, &["without", "rowid"]);
     if !has_rowid {
         // The record of such a table starts with the columns of its key.
         rowid = None;
+        let key_bytes: usize = key.iter().map(|column| column.len()).sum();
+        let units = key.len() as u64 * UNITS_PER_COLUMN + key_bytes as u64 * UNITS_PER_BYTE;
+        check_fuel(names.len() as u64 * units)?;
         let place = |name: &String| {
             let mut key = key.iter();
             key.position(|column| column.eq_ignore_ascii_case(name))
@@ -151,6 +166,10 @@ mod tests {
             (
                 "CREATE TABLE config (val blob, key text NOT NULL PRIMARY KEY) WITHOUT ROWID",
                 given(&["key", "val"], None, false),
+            ),
+            (
+                "CREATE TABLE words (mot_e\u{301}tranger text, \u{20ac}2 int)",
+                given(&["mot_e\u{301}tranger", "\u{20ac}2"], None, true),
             ),
         ];
         for (sql, expected) in cases {

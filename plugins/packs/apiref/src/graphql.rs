@@ -1,10 +1,13 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use weavon_ast::{Inline, Meta};
-use weavon_plugin_kit::doc::{push_words, words};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_ast::Inline;
+use weavon_plugin_kit::doc::{concat, copy, push_words, words};
+use weavon_plugin_kit::text::{find, lines, split};
+use weavon_plugin_kit::work::{Kept, append, can_hold, check_fuel, push, push_text};
+use weavon_plugin_sdk::{Failure, Output, fueled, has_room, proceed};
 
+use crate::Rows;
 use crate::lexer::{Cursor, Kind, Quoted, Syntax, Tokens, closing_quote};
 use crate::page::{Cell, Page, anchor, cell, code, code_cell, extend_facts, join, link, push_fact};
 
@@ -25,7 +28,7 @@ fn quoted(text: &str, _follows_word: bool) -> Result<Option<Quoted>, Failure> {
         let mut end = 3;
         loop {
             let rest = text.get(end..).unwrap_or_default();
-            end += rest.find(BLOCK_QUOTE).ok_or(Failure::Malformed)?;
+            end += find(rest, BLOCK_QUOTE).ok_or(Failure::Malformed)?;
             if !text.get(..end).unwrap_or_default().ends_with('\\') {
                 break;
             }
@@ -56,9 +59,9 @@ struct TypeRef<'t> {
 struct Field<'t> {
     name: &'t str,
     description: Cow<'t, str>,
-    arguments: Vec<Field<'t>>,
+    arguments: Kept<Vec<Field<'t>>>,
     kind: Option<TypeRef<'t>>,
-    facts: Vec<Inline>,
+    facts: Kept<Vec<Inline>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,16 +94,17 @@ struct Type<'t> {
     kind: TypeKind,
     name: &'t str,
     description: Cow<'t, str>,
-    facts: Vec<Inline>,
+    facts: Kept<Vec<Inline>>,
     interfaces: Vec<&'t str>,
     members: Vec<&'t str>,
-    fields: Vec<Field<'t>>,
+    fields: Kept<Vec<Field<'t>>>,
+    is_written: bool,
 }
 
 struct Directive<'t> {
     name: &'t str,
     description: Cow<'t, str>,
-    arguments: Vec<Field<'t>>,
+    arguments: Kept<Vec<Field<'t>>>,
     locations: String,
 }
 
@@ -114,18 +118,22 @@ const ROOTS: [(&str, &str, &str); 3] = [
 struct Schema<'t> {
     description: Cow<'t, str>,
     roots: BTreeMap<&'t str, &'t str>,
-    types: Vec<Type<'t>>,
-    index: BTreeMap<&'t str, usize>,
-    directives: Vec<Directive<'t>>,
+    types: Kept<Vec<Type<'t>>>,
+    index: Index<'t>,
+    directives: Kept<Vec<Directive<'t>>>,
 }
+
+/// The place of each type in the list of the types.
+#[derive(Default)]
+struct Index<'t>(Kept<BTreeMap<&'t str, usize>>);
 
 pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
     let tokens = Tokens::read(text, &SYNTAX)?;
     let mut parser = Parser {
         cursor: Cursor::new(&tokens),
     };
-    let schema = parser.document()?;
-    let mut page = Page::start(output, &Meta::default())?;
+    let mut schema = Kept::new(parser.document()?);
+    let mut page = Page::start(output, Kept::default())?;
     schema.write(&mut page)?;
     page.finish()
 }
@@ -136,39 +144,65 @@ struct Parser<'s, 't> {
 
 /// Removes the common indentation and the blank first and last lines of a
 /// block string, by the rule of the GraphQL specification.
-fn block_text(raw: &str) -> Cow<'_, str> {
-    let raw = if raw.contains("\\\"\"\"") {
-        Cow::Owned(raw.replace("\\\"\"\"", BLOCK_QUOTE))
+fn block_text(raw: &str) -> Result<Cow<'_, str>, Failure> {
+    const UNITS_PER_BYTE: u64 = 40;
+    const ESCAPED_QUOTE: &str = "\\\"\"\"";
+    check_fuel(raw.len() as u64 * UNITS_PER_BYTE)?;
+    let text = if raw.contains('\n') {
+        Cow::Owned(dedented(raw)?)
     } else {
-        Cow::Borrowed(raw)
+        Cow::Borrowed(raw.trim())
     };
-    if !raw.contains('\n') {
-        return match raw {
-            Cow::Borrowed(raw) => Cow::Borrowed(raw.trim()),
-            Cow::Owned(raw) => Cow::Owned(raw.trim().to_owned()),
-        };
+    if find(&text, ESCAPED_QUOTE).is_none() {
+        return Ok(text);
     }
-    let blanks = [' ', '\t'];
-    let indent = |line: &str| line.len() - line.trim_start_matches(blanks).len();
-    let filled = raw.lines().skip(1).filter(|line| !line.trim().is_empty());
-    let common = filled.map(indent).min().unwrap_or(0);
-    let lines = raw.lines().enumerate().map(|(index, line)| {
-        if line.trim().is_empty() {
-            ""
-        } else if index == 0 {
-            line
-        } else {
-            line.get(common..).unwrap_or_default()
+    let mut unescaped = String::new();
+    for (index, part) in split(&text, ESCAPED_QUOTE).enumerate() {
+        if index > 0 {
+            push_text(&mut unescaped, BLOCK_QUOTE)?;
         }
-    });
-    let text = lines.collect::<Vec<_>>().join("\n");
-    Cow::Owned(text.trim_end().trim_start_matches('\n').to_owned())
+        push_text(&mut unescaped, part)?;
+    }
+    Ok(Cow::Owned(unescaped))
+}
+
+fn dedented(raw: &str) -> Result<String, Failure> {
+    /// The measured fuel to find the spaces at the ends of a text, and to count them.
+    const UNITS_PER_BYTE: u64 = 75;
+    let is_blank =
+        |line: &str| !proceed(line.len() as u64 * UNITS_PER_BYTE) || line.trim().is_empty();
+    let mut text = String::new();
+    if !has_room(text.try_reserve_exact(raw.len())) {
+        return Err(Failure::Limit);
+    }
+    let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+    let filled = lines(raw).skip(1).filter(|line| !is_blank(line));
+    let common = filled.map(indent).min().unwrap_or(0);
+    for (index, line) in lines(raw).enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        if !is_blank(line) {
+            let start = if index == 0 { 0 } else { common };
+            text.push_str(line.get(start..).unwrap_or_default());
+        }
+    }
+    check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+    text.truncate(text.trim_end().len());
+    let blank = text.len() - text.trim_start_matches('\n').len();
+    text.drain(..blank);
+    Ok(text)
 }
 
 /// The escapes of a GraphQL string are the escapes of a JSON string, and
 /// `\u{...}`.
 fn json_string(raw: &str) -> Result<String, Failure> {
-    let mut json = String::from("\"");
+    let mut json = String::new();
+    // An escape as `\u{1F600}` is one third longer in JSON.
+    if !has_room(json.try_reserve_exact(raw.len() / 3 * 4 + 4)) {
+        return Err(Failure::Limit);
+    }
+    json.push('"');
     let mut rest = raw;
     while let Some(at) = rest.find('\\') {
         let (plain, escape) = rest.split_at(at);
@@ -194,15 +228,22 @@ fn json_string(raw: &str) -> Result<String, Failure> {
 }
 
 fn line_text(raw: &str) -> Result<Cow<'_, str>, Failure> {
-    if !raw.contains('\\') {
+    /// The measured fuel to find the escapes, to copy the text, and to decode it.
+    const UNITS_PER_BYTE: u64 = 60;
+    const UNITS_PER_ESCAPE: u64 = 1_200;
+    check_fuel(raw.len() as u64 * UNITS_PER_BYTE)?;
+    let escapes = raw.bytes().filter(|&byte| byte == b'\\').count();
+    if escapes == 0 {
         return Ok(Cow::Borrowed(raw));
     }
+    check_fuel(raw.len() as u64 * UNITS_PER_BYTE + escapes as u64 * UNITS_PER_ESCAPE)?;
     let json = json_string(raw)?;
+    if !can_hold(2 * json.len()) {
+        return Err(Failure::Limit);
+    }
     let tape = weavon_ast::json::JsonTape::parse_with_max_values(json.as_bytes(), 1)
         .map_err(|_| Failure::Malformed)?;
-    Ok(Cow::Owned(
-        tape.root().as_str().unwrap_or_default().to_owned(),
-    ))
+    Ok(Cow::Owned(copy(tape.root().as_str().unwrap_or_default())))
 }
 
 impl<'t> Parser<'_, 't> {
@@ -217,7 +258,7 @@ impl<'t> Parser<'_, 't> {
         self.cursor.at += 1;
         let is_block = token.end - token.at == token.text.len() + 6;
         if is_block {
-            Ok(Some(block_text(token.text)))
+            block_text(token.text).map(Some)
         } else {
             line_text(token.text).map(Some)
         }
@@ -228,7 +269,7 @@ impl<'t> Parser<'_, 't> {
     }
 
     fn document(&mut self) -> Result<Schema<'t>, Failure> {
-        let mut schema = Schema::default();
+        let mut schema = Kept::new(Schema::default());
         while self.cursor.peek().is_some() {
             let description = self.description()?;
             let is_extension = self.cursor.eat_word("extend");
@@ -248,16 +289,16 @@ impl<'t> Parser<'_, 't> {
                 }
                 "directive" => {
                     let directive = self.directive_definition(description)?;
-                    schema.directives.push(directive);
+                    push(&mut schema.directives, directive)?;
                 }
                 keyword => {
                     let kind = TypeKind::of_keyword(keyword).ok_or(Failure::Malformed)?;
                     let new = self.type_definition(kind, description)?;
-                    schema.add(new, is_extension);
+                    schema.add(new, is_extension)?;
                 }
             }
         }
-        Ok(schema)
+        Ok(Kept::into_inner(schema))
     }
 
     fn type_definition(
@@ -269,7 +310,7 @@ impl<'t> Parser<'_, 't> {
         let mut interfaces = Vec::new();
         if self.cursor.eat_word("implements") {
             self.cursor.eat_mark(b'&');
-            interfaces.push(self.cursor.word()?);
+            push(&mut interfaces, self.cursor.word()?)?;
             // An old form of the language separates the names with commas.
             while self.cursor.eat_mark(b'&')
                 || self.cursor.eat_mark(b',')
@@ -278,19 +319,19 @@ impl<'t> Parser<'_, 't> {
                     .peek()
                     .is_some_and(|token| token.kind == Kind::Word && !is_definition(token.text))
             {
-                interfaces.push(self.cursor.word()?);
+                push(&mut interfaces, self.cursor.word()?)?;
             }
         }
         let facts = self.directives()?;
         let mut members = Vec::new();
         if kind == TypeKind::Union && self.cursor.eat_mark(b'=') {
             self.cursor.eat_mark(b'|');
-            members.push(self.cursor.word()?);
+            push(&mut members, self.cursor.word()?)?;
             while self.cursor.eat_mark(b'|') {
-                members.push(self.cursor.word()?);
+                push(&mut members, self.cursor.word()?)?;
             }
         }
-        let mut fields = Vec::new();
+        let mut fields = Kept::default();
         if self.cursor.eat_mark(b'{') {
             fields = self.fields(b'}', kind == TypeKind::Enum)?;
         }
@@ -302,11 +343,12 @@ impl<'t> Parser<'_, 't> {
             interfaces,
             members,
             fields,
+            is_written: false,
         })
     }
 
-    fn fields(&mut self, close: u8, is_enum: bool) -> Result<Vec<Field<'t>>, Failure> {
-        let mut fields = Vec::new();
+    fn fields(&mut self, close: u8, is_enum: bool) -> Result<Kept<Vec<Field<'t>>>, Failure> {
+        let mut fields = Kept::<Vec<_>>::default();
         loop {
             while self.cursor.eat_mark(b',') {}
             if self.cursor.eat_mark(close) {
@@ -314,13 +356,13 @@ impl<'t> Parser<'_, 't> {
             }
             let description = self.description()?;
             let name = self.cursor.word()?;
-            let mut arguments = Vec::new();
+            let mut arguments = Kept::default();
             // An argument has no arguments, so this call does not nest more.
             if close == b'}' && self.cursor.eat_mark(b'(') {
                 arguments = self.fields(b')', false)?;
             }
             let mut kind = None;
-            let mut facts = Vec::new();
+            let mut facts = Kept::<Vec<_>>::default();
             if !is_enum {
                 self.cursor.expect_mark(b':')?;
                 kind = Some(self.type_ref()?);
@@ -330,14 +372,15 @@ impl<'t> Parser<'_, 't> {
                     push_fact(&mut facts, "Default", &self.cursor.text_from(start));
                 }
             }
-            extend_facts(&mut facts, self.directives()?);
-            fields.push(Field {
+            extend_facts(&mut facts, Kept::into_inner(self.directives()?));
+            let field = Field {
                 name,
                 description,
                 arguments,
                 kind,
                 facts,
-            });
+            };
+            push(&mut fields, field)?;
         }
     }
 
@@ -362,8 +405,8 @@ impl<'t> Parser<'_, 't> {
         }
     }
 
-    fn directives(&mut self) -> Result<Vec<Inline>, Failure> {
-        let mut facts = Vec::new();
+    fn directives(&mut self) -> Result<Kept<Vec<Inline>>, Failure> {
+        let mut facts = Kept::<Vec<_>>::default();
         while self.cursor.is_at_mark(b'@') {
             let start = self.cursor.at;
             self.cursor.at += 1;
@@ -402,7 +445,7 @@ impl<'t> Parser<'_, 't> {
     ) -> Result<Directive<'t>, Failure> {
         self.cursor.expect_mark(b'@')?;
         let name = self.cursor.word()?;
-        let mut arguments = Vec::new();
+        let mut arguments = Kept::default();
         if self.cursor.eat_mark(b'(') {
             arguments = self.fields(b')', false)?;
         }
@@ -411,10 +454,10 @@ impl<'t> Parser<'_, 't> {
             return Err(Failure::Malformed);
         }
         self.cursor.eat_mark(b'|');
-        let mut locations = self.cursor.word()?.to_owned();
+        let mut locations = copy(self.cursor.word()?);
         while self.cursor.eat_mark(b'|') {
-            locations.push_str(", ");
-            locations.push_str(self.cursor.word()?);
+            push_text(&mut locations, ", ")?;
+            push_text(&mut locations, self.cursor.word()?)?;
         }
         if is_repeatable {
             locations.push_str(", repeatable");
@@ -433,63 +476,70 @@ fn is_definition(word: &str) -> bool {
 }
 
 impl<'t> Schema<'t> {
-    fn add(&mut self, mut new: Type<'t>, is_extension: bool) {
-        match self
-            .index
-            .get(new.name)
-            .and_then(|&at| self.types.get_mut(at))
-        {
-            Some(known) => {
-                known.interfaces.append(&mut new.interfaces);
-                known.members.append(&mut new.members);
-                known.fields.append(&mut new.fields);
-                if known.description.is_empty() {
-                    known.description = new.description;
-                }
+    fn add(&mut self, mut new: Type<'t>, is_extension: bool) -> Result<(), Failure> {
+        let known = self.index.0.get(new.name).copied();
+        if let Some(known) = known.and_then(|at| self.types.get_mut(at)) {
+            append(&mut known.interfaces, new.interfaces)?;
+            append(&mut known.members, new.members)?;
+            append(&mut known.fields, Kept::into_inner(new.fields))?;
+            if known.description.is_empty() {
+                known.description = new.description;
             }
-            None => {
-                if is_extension && !ROOTS.iter().any(|(_, name, _)| *name == new.name) {
-                    push_fact(&mut new.facts, "Extension", "");
-                }
-                self.index.insert(new.name, self.types.len());
-                self.types.push(new);
-            }
+            return Ok(());
         }
+        if is_extension && !ROOTS.iter().any(|(_, name, _)| *name == new.name) {
+            push_fact(&mut new.facts, "Extension", "");
+        }
+        self.index.0.insert(new.name, self.types.len());
+        push(&mut self.types, new)
     }
 
-    fn write(&self, page: &mut Page<'_>) -> Result<(), Failure> {
+    fn write(&mut self, page: &mut Page<'_>) -> Result<(), Failure> {
         page.describe(&self.description, 0)?;
-        let mut written = BTreeSet::new();
         for (operation, default, title) in ROOTS {
             let name = match self.roots.get(operation) {
                 Some(name) => name,
                 None if self.roots.is_empty() => default,
                 None => continue,
             };
-            let Some(root) = self.index.get(name).and_then(|&at| self.types.get(at)) else {
-                continue;
-            };
-            if written.insert(root.name) {
+            let at = self.index.0.get(name).copied();
+            let root = at.and_then(|at| self.types.get_mut(at));
+            if let Some(root) = root.filter(|root| !root.is_written) {
                 page.heading(1, &anchor("type", root.name), words(title))?;
-                self.write_type(page, root, 1)?;
+                self.index.write_type(page, root, 1)?;
             }
         }
         for (kind, _, title) in TypeKind::ALL {
-            let types = self.types.iter().filter(|known| known.kind == kind);
-            for (index, known) in types.filter(|t| !written.contains(t.name)).enumerate() {
+            let types = fueled(self.types.iter_mut());
+            let types = types.filter(|known| known.kind == kind && !known.is_written);
+            for (index, known) in types.enumerate() {
                 if index == 0 {
                     page.section(1, title)?;
                 }
                 page.heading(2, &anchor("type", known.name), words(known.name))?;
-                self.write_type(page, known, 2)?;
+                self.index.write_type(page, known, 2)?;
             }
         }
-        self.write_directives(page)
+        for (index, directive) in self.directives.iter_mut().enumerate() {
+            if index == 0 {
+                page.section(1, "Directives")?;
+            }
+            self.index.write_directive(page, directive)?;
+        }
+        Ok(())
     }
+}
 
-    fn write_type(&self, page: &mut Page<'_>, known: &Type<'t>, level: i64) -> Result<(), Failure> {
+impl<'t> Index<'t> {
+    fn write_type(
+        &self,
+        page: &mut Page<'_>,
+        known: &mut Type<'t>,
+        level: i64,
+    ) -> Result<(), Failure> {
+        known.is_written = true;
         page.describe(&known.description, level)?;
-        page.para(known.facts.clone())?;
+        page.para(take(&mut known.facts))?;
         for (label, names) in [
             ("Implements", &known.interfaces),
             ("One of", &known.members),
@@ -498,9 +548,8 @@ impl<'t> Schema<'t> {
                 continue;
             }
             let mut line = words(label);
-            line.push(Inline::Space);
             let names = names.iter().map(|name| vec![self.type_name(name)]);
-            line.append(&mut join(names, ", "));
+            extend_facts(&mut line, join(names, ", "));
             push_words(&mut line, ".");
             page.para(line)?;
         }
@@ -509,44 +558,53 @@ impl<'t> Schema<'t> {
         } else {
             "Field"
         };
-        let mut rows = Vec::new();
-        for field in &known.fields {
-            rows.push([
+        let mut rows = Rows::default();
+        for field in known.fields.iter_mut() {
+            let arguments = Kept::new(self.arguments_cell(page, &mut field.arguments)?);
+            let description = page.description(&field.description, take(&mut field.facts))?;
+            let row = [
                 code_cell(field.name),
-                self.arguments_cell(page, &field.arguments)?,
+                Kept::into_inner(arguments),
                 cell(self.type_inlines(field)),
-                page.description(&field.description, field.facts.clone())?,
-            ]);
+                description,
+            ];
+            push(&mut rows, row)?;
         }
         page.table([first, "Arguments", "Type", "Description"], rows)
     }
 
-    fn write_directives(&self, page: &mut Page<'_>) -> Result<(), Failure> {
-        for (index, directive) in self.directives.iter().enumerate() {
-            if index == 0 {
-                page.section(1, "Directives")?;
-            }
-            let name = format!("@{}", directive.name);
-            page.heading(2, &anchor("directive", directive.name), words(&name))?;
-            page.describe(&directive.description, 2)?;
-            let mut line = Vec::new();
-            push_fact(&mut line, "Locations", &directive.locations);
-            page.para(line)?;
-            let mut rows = Vec::new();
-            for argument in &directive.arguments {
-                rows.push([
-                    code_cell(argument.name),
-                    cell(self.type_inlines(argument)),
-                    page.description(&argument.description, argument.facts.clone())?,
-                ]);
-            }
-            page.table(["Argument", "Type", "Description"], rows)?;
+    fn write_directive(
+        &self,
+        page: &mut Page<'_>,
+        directive: &mut Directive<'t>,
+    ) -> Result<(), Failure> {
+        let name = concat(&["@", directive.name]);
+        page.heading(2, &anchor("directive", directive.name), words(&name))?;
+        page.describe(&directive.description, 2)?;
+        let mut line = Vec::new();
+        push_fact(&mut line, "Locations", &directive.locations);
+        page.para(line)?;
+        let mut rows = Rows::default();
+        for argument in directive.arguments.iter_mut() {
+            let facts = take(&mut argument.facts);
+            let description = page.description(&argument.description, facts)?;
+            let row = [
+                code_cell(argument.name),
+                cell(self.type_inlines(argument)),
+                description,
+            ];
+            push(&mut rows, row)?;
         }
-        Ok(())
+        page.table(["Argument", "Type", "Description"], rows)
+    }
+
+    fn is_known(&self, name: &str) -> bool {
+        const UNITS_PER_BYTE: u64 = 150;
+        proceed(name.len() as u64 * UNITS_PER_BYTE) && self.0.contains_key(name)
     }
 
     fn type_name(&self, name: &str) -> Inline {
-        if self.index.contains_key(name) {
+        if self.is_known(name) {
             link(name, &anchor("type", name))
         } else {
             code(name)
@@ -558,8 +616,8 @@ impl<'t> Schema<'t> {
             return Vec::new();
         };
         let open = "[".repeat(kind.lists);
-        if !self.index.contains_key(kind.name) {
-            return vec![code(&format!("{open}{}{}", kind.name, kind.marks))];
+        if !self.is_known(kind.name) {
+            return vec![code(&concat(&[&open, kind.name, &kind.marks]))];
         }
         let mut inlines = Vec::new();
         push_words(&mut inlines, &open);
@@ -571,21 +629,26 @@ impl<'t> Schema<'t> {
     fn arguments_cell(
         &self,
         page: &mut Page<'_>,
-        arguments: &[Field<'t>],
+        arguments: &mut [Field<'t>],
     ) -> Result<Cell, Failure> {
-        let mut inlines = Vec::new();
+        let mut inlines = Kept::<Vec<_>>::default();
         for argument in arguments {
             if !inlines.is_empty() {
-                inlines.push(Inline::LineBreak);
+                push(&mut inlines, Inline::LineBreak)?;
             }
-            inlines.extend([code(argument.name), Inline::Space]);
-            inlines.append(&mut self.type_inlines(argument));
+            push(&mut inlines, code(argument.name))?;
+            push(&mut inlines, Inline::Space)?;
+            append(&mut inlines, self.type_inlines(argument))?;
             extend_facts(
                 &mut inlines,
                 page.inline_description(&argument.description)?,
             );
-            extend_facts(&mut inlines, argument.facts.clone());
+            extend_facts(&mut inlines, take(&mut argument.facts));
         }
-        Ok(cell(inlines))
+        Ok(cell(Kept::into_inner(inlines)))
     }
+}
+
+fn take(facts: &mut Kept<Vec<Inline>>) -> Vec<Inline> {
+    Kept::into_inner(std::mem::take(facts))
 }

@@ -5,7 +5,7 @@
 
 use weavon_ast::{Attr, Block, Cell, Format, Inline, Pandoc, Row, Table, TableBody, TableHead};
 use weavon_core::{
-    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, LogMessage, PureHost,
+    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, LogMessage, PureHost,
     ReaderOptions, SourceMap, SourcePos, TrackChanges, default_extensions,
 };
 
@@ -678,7 +678,7 @@ fn the_embedded_engine_hides_no_loss_of_common_raw_html() {
     assert!(embedded_events(supported, &mut native(&["here.png"])).is_empty());
 
     let mut compat = native(&["here.png"]);
-    compat.set_compat_mode(CompatMode::Pandoc3_14);
+    compat.set_compat_mode(CompatMode::Pandoc);
     let raw = embedded_events(supported, &mut compat);
     assert_eq!(raw.len(), 22, "{raw:?}");
     assert!(raw.iter().all(|event| event.starts_with("raw-")), "{raw:?}");
@@ -901,7 +901,7 @@ fn the_sarif_form_is_sarif_2_1_0() {
         serde_json::from_str(&sample_report().render(DiagnosticFormat::Sarif, false, "1.0.0"))
             .unwrap();
     assert_eq!(json["version"], "2.1.0");
-    assert_eq!(json["$schema"], weavon_core::diagnostics::SARIF_SCHEMA);
+    assert_eq!(json["$schema"], weavon_core::SARIF_SCHEMA);
     let run = &json["runs"][0];
     assert_eq!(run["tool"]["driver"]["name"], "weavon");
     assert_eq!(run["tool"]["driver"]["version"], "1.0.0");
@@ -948,7 +948,7 @@ fn file_ids_beyond_the_first_file_keep_their_names() {
         Some("b.md")
     );
     assert_eq!(events[0].category, LossCategory::Media);
-    assert_ne!(second, FileId(0));
+    assert_eq!(second.index(), 1);
 }
 
 #[test]

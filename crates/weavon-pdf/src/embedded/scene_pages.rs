@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use weavon_ast::Pandoc;
 use weavon_core::Context;
-use weavon_scene::SceneDoc;
+use weavon_scene::{SceneContext as _, SceneDoc};
 use weavon_typeset::{has_scene_sections, unchanged_scene};
 
 use super::EmbeddedPdfOptions;
@@ -16,7 +16,7 @@ pub(super) fn source_pages(
     css: &str,
     lookup: &dyn Fn(&str) -> Vec<String>,
 ) -> Option<Arc<SceneDoc>> {
-    let scene = context.scene.as_ref()?;
+    let scene = context.scene()?;
     let flow = !context.compat_mode().is_native()
         || !css.trim().is_empty()
         || options.preset.is_some()
@@ -37,5 +37,5 @@ pub(super) fn source_pages(
     let shown = !flow
         && has_scene_sections(scene)
         && unchanged_scene(scene, doc, context.conversion_limits().max_xml_memory);
-    shown.then(|| Arc::clone(scene))
+    if shown { context.scene_arc() } else { None }
 }

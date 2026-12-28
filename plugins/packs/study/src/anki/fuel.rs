@@ -7,10 +7,9 @@
 //! the budget. The writer of the output also asks the host for the fuel that is
 //! left.
 
+use weavon_plugin_kit::entity;
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::{Failure, Input};
-
-use crate::entity;
 
 use super::collection;
 use super::field::Units;

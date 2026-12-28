@@ -3,85 +3,84 @@ use super::*;
 
 pub(super) fn scan_dirs(context: &mut Context, roots: &[(String, usize)]) -> FontIndex {
     let mut index = FontIndex {
-        roots: roots.iter().map(|(d, _)| d.clone()).collect(),
-        watched: Vec::new(),
-        paths: Vec::new(),
-        faces: Vec::new(),
+        roots: roots.to_vec(),
+        ..FontIndex::default()
     };
-    let mut seen_dirs = HashSet::new();
-    let mut seen_files = HashSet::new();
-    let mut remaining = MAX_SCAN_ENTRIES;
-    let limits = FontLimits::default();
-
+    let mut scan = Scan {
+        seen_dirs: HashSet::new(),
+        seen_files: HashSet::new(),
+        remaining: MAX_SCAN_ENTRIES,
+        limits: FontLimits::default(),
+        watched: Some(Vec::new()),
+    };
     for (dir, depth) in roots {
-        scan_dir_rec(
-            context,
-            dir,
-            *depth,
-            &limits,
-            &mut seen_dirs,
-            &mut seen_files,
-            &mut remaining,
-            &mut index,
-        );
+        scan.directory(context, dir, *depth, &mut index);
     }
+    index.watched = scan.watched.unwrap_or_default();
     index
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "recursive directory scan carries limits, dedup sets, budget, and output index"
-)]
-pub(super) fn scan_dir_rec(
-    context: &mut Context,
-    dir: &str,
-    depth: usize,
-    limits: &FontLimits,
-    seen_dirs: &mut HashSet<String>,
-    seen_files: &mut HashSet<String>,
-    remaining: &mut usize,
-    index: &mut FontIndex,
-) {
-    if depth == 0 || *remaining == 0 || !seen_dirs.insert(dir.to_owned()) {
-        return;
+struct Scan {
+    seen_dirs: HashSet<String>,
+    seen_files: HashSet<String>,
+    remaining: usize,
+    limits: FontLimits,
+    watched: Option<Vec<PathStamp>>,
+}
+
+impl Scan {
+    fn watch(&mut self, path: &str, times: std::io::Result<PathTimes>) {
+        let Ok(times) = times else {
+            self.watched = None;
+            return;
+        };
+        if let Some(watched) = &mut self.watched {
+            watched.push(PathStamp {
+                path: path.to_owned(),
+                mtime_sec: times.modified.unix_seconds,
+                mtime_nsec: times.modified.nanoseconds,
+            });
+        }
     }
-    let Ok(mut names) = context.host().list_directory(dir) else {
-        return;
-    };
-    if let Some(stamp) = dir_stamp(context, dir) {
-        index.watched.push(stamp);
-    }
-    names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
-    let prefix = dir.trim_end_matches('/');
-    for entry in names {
-        if *remaining == 0 {
+
+    fn directory(&mut self, context: &mut Context, dir: &str, depth: usize, index: &mut FontIndex) {
+        if depth == 0 || self.remaining == 0 || !self.seen_dirs.insert(dir.to_owned()) {
             return;
         }
-        *remaining -= 1;
-        let name = entry.as_str();
-        if name.is_empty() || name.starts_with('.') {
-            continue;
-        }
-        let path = weavon_ast::join_text!(prefix, "/", name);
-        let lower = normalize_nfc(name).to_lowercase();
-        if is_font_extension(&lower) {
-            if is_placeholder_file(&lower) || !seen_files.insert(path.clone()) {
+        let times = context.host().path_times(dir);
+        let Ok(mut names) = context.host().list_directory(dir) else {
+            return;
+        };
+        self.watch(dir, times);
+        names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
+        let prefix = dir.trim_end_matches('/');
+        for entry in names {
+            if self.remaining == 0 {
+                return;
+            }
+            self.remaining -= 1;
+            let name = entry.as_str();
+            if name.is_empty() || name.starts_with('.') {
                 continue;
             }
-            index_font_file(context, &path, limits, index);
-        } else if depth > 1
-            && context.host().path_kind(&path, true).ok() == Some(PathKind::Directory)
-        {
-            scan_dir_rec(
-                context,
-                &path,
-                depth - 1,
-                limits,
-                seen_dirs,
-                seen_files,
-                remaining,
-                index,
-            );
+            let path = weavon_ast::join_text!(prefix, "/", name);
+            let lower = normalize_nfc(name).to_lowercase();
+            if is_font_extension(&lower) {
+                if is_placeholder_file(&lower) || !self.seen_files.insert(path.clone()) {
+                    continue;
+                }
+                self.watch(&path, context.host().path_times(&path));
+                if let Ok(bytes) = context
+                    .host()
+                    .read_font(&path, self.limits.max_collection_bytes)
+                {
+                    index_font_file(&bytes, &path, &self.limits, index);
+                }
+            } else if depth > 1
+                && context.host().path_kind(&path, true).ok() == Some(PathKind::Directory)
+            {
+                self.directory(context, &path, depth - 1, index);
+            }
         }
     }
 }
@@ -98,16 +97,8 @@ pub(super) fn is_placeholder_file(lower: &str) -> bool {
     weavon_ast::is_name!(lower, "lastresort.otf" | "lastresort.ttf")
 }
 
-pub(super) fn index_font_file(
-    context: &mut Context,
-    path: &str,
-    limits: &FontLimits,
-    index: &mut FontIndex,
-) {
-    let Ok(bytes) = context.host().read_font(path, limits.max_collection_bytes) else {
-        return;
-    };
-    let Ok(collection) = Collection::parse(&bytes, limits) else {
+fn index_font_file(bytes: &[u8], path: &str, limits: &FontLimits, index: &mut FontIndex) {
+    let Ok(collection) = Collection::parse(bytes, limits) else {
         return;
     };
     let mut path_id: Option<u32> = None;

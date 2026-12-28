@@ -5,6 +5,7 @@
 
 use crate::lists::CollectVec as _;
 use std::path::Path;
+use weavon::ast::SortCold as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -40,11 +41,12 @@ pub fn nearby_file_hint(path: &str) -> Option<String> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let entries: Vec<String> = std::fs::read_dir(parent)
+    let mut entries: Vec<String> = std::fs::read_dir(parent)
         .ok()?
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().into_string().ok())
         .collect_vec();
+    entries.sort_cold();
     let near = did_you_mean(target, entries.iter().map(String::as_str))?;
     let (folder, _) = path.rsplit_once(target)?;
     Some(weavon_data::concat2(folder, near))
@@ -235,6 +237,18 @@ fn typed_extension(args: &[String], extension: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deterministic_hint_breaks_filename_ties_by_name() {
+        let dir = std::env::temp_dir().join(format!("weavon-hint-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for name in ["abcf.md", "abce.md", "abcA.md"] {
+            std::fs::write(dir.join(name), []).unwrap();
+        }
+        let hint = super::nearby_file_hint(dir.join("abcd.md").to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(std::path::Path::new(&hint), dir.join("abcA.md"));
+    }
 
     #[test]
     fn options_formats_and_extensions_get_hints() {

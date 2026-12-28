@@ -497,7 +497,7 @@ mod tests {
             assert_eq!(bytes[method..method + 2], STORED.to_le_bytes());
             bytes[method..method + 2].copy_from_slice(&DEFLATED.to_le_bytes());
         }
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             let open = || Archive::open_in_mode(&bytes, ArchiveLimits::default(), mode).unwrap();
             let alone = open().read("b");
             assert!(
@@ -796,7 +796,7 @@ mod tests {
 
     #[test]
     fn compat_mode_keeps_each_limit() {
-        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc3_14);
+        let compat = |bytes, limits| Archive::open_in_mode(bytes, limits, CompatMode::Pandoc);
         let zeros = vec![0u8; 4 * 1024 * 1024];
         let bomb = make_zip(&[("bomb.bin", &zeros, false)]);
         let small_entry = ArchiveLimits {
@@ -896,8 +896,7 @@ mod tests {
             Some(ArchiveError::DuplicateNames)
         );
         let mut arc =
-            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc3_14)
-                .unwrap();
+            Archive::open_in_mode(&twice, ArchiveLimits::default(), CompatMode::Pandoc).unwrap();
         assert_eq!(arc.read("a.txt").unwrap().as_deref(), Some(&b"first"[..]));
     }
 
@@ -1322,7 +1321,7 @@ mod tests {
             .expect("a central entry");
         bytes[central + 10..central + 12].copy_from_slice(&99u16.to_le_bytes());
         let opened =
-            Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+            Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc).err();
         assert_eq!(
             opened,
             Some(ArchiveOpenError::Malformed(Malformed::UnknownMethod(99)))
@@ -1351,10 +1350,7 @@ mod tests {
     #[test]
     fn a_native_refusal_exists_only_in_native_mode_and_for_a_named_cause() {
         let encrypted = ArchiveOpenError::CompoundFile(CompoundFile::Encrypted);
-        assert_eq!(
-            encrypted.native_refusal("DOCX", CompatMode::Pandoc3_14),
-            None
-        );
+        assert_eq!(encrypted.native_refusal("DOCX", CompatMode::Pandoc), None);
         let Some(Error::Parse(message)) = encrypted.native_refusal("DOCX", CompatMode::Native)
         else {
             panic!("an encrypted file has a native refusal");
@@ -1428,7 +1424,7 @@ mod tests {
                 "{overlay:?}"
             );
             let compat =
-                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14);
+                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc);
             assert!(compat.is_ok());
         }
     }

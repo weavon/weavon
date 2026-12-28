@@ -326,7 +326,7 @@ fn native_images_keep_their_alternate_text() -> Result<()> {
             CompatMode::Native,
             &["</draw:image><svg:desc>Costs &lt;&amp;&gt;</svg:desc></draw:frame>"][..],
         ),
-        (CompatMode::Pandoc3_14, &[]),
+        (CompatMode::Pandoc, &[]),
     ] {
         let mut context = Context::pure().with_compat(mode);
         let fodt = write_fodt(&doc, &options, &mut context)?;
@@ -708,8 +708,8 @@ fn compat_mode_reads_source_date_epoch_as_before() -> Result<()> {
 
     let doc = Pandoc::default();
     let options = WriterOptions::default();
-    let mut first = clock_context(CompatMode::Pandoc3_14, 1, Some("86400"));
-    let mut second = clock_context(CompatMode::Pandoc3_14, 2, Some("86400"));
+    let mut first = clock_context(CompatMode::Pandoc, 1, Some("86400"));
+    let mut second = clock_context(CompatMode::Pandoc, 2, Some("86400"));
     let odt = write_odt(&doc, &options, &mut first)?;
     assert_eq!(write_odt(&doc, &options, &mut second)?, odt);
     let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
@@ -1050,7 +1050,7 @@ fn a_reference_country_goes_away_for_a_language_without_a_region_in_native_mode(
             r#"fo:language="de" fo:country="DE" />"#,
         ),
         (
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             "ja",
             r#"fo:language="ja" fo:country="" />"#,
         ),

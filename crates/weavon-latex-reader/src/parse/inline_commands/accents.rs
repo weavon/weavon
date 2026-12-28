@@ -25,6 +25,8 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
             | b'O'
             | b'p'
             | b'P'
+            | b'q'
+            | b'r'
             | b's'
             | b'S'
             | b't'
@@ -49,17 +51,28 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
         "copyright" | "textcopyright" => "\u{a9}",
         "textregistered" => "®",
         "textdegree" => "°",
+        "textonequarter" => "¼",
+        "textonehalf" => "½",
+        "textthreequarters" => "¾",
+        "texttwosuperior" => "²",
+        "textthreesuperior" => "³",
+        "textpertenthousand" => "‱",
         "textasciitilde" => "~",
         "textasciicircum" => "^",
-        "textquotesingle" => "'",
         "textless" => "<",
         "textgreater" => ">",
-        "textquoteleft" => "‘",
-        "textquoteright" => "’",
-        "textquotedblleft" => "“",
+        "textquotesingle" => "'",
+        "textquotedbl" | "dq" => "\"",
+        "textquoteleft" | "lq" | "grq" => "‘",
+        "textquoteright" | "rq" => "’",
+        "textquotedblleft" | "grqq" => "“",
         "textquotedblright" => "”",
-        "guillemotleft" => "«",
-        "guillemotright" => "»",
+        "glq" => "‚",
+        "quotedblbase" | "glqq" => "„",
+        "guilsinglleft" | "flq" => "‹",
+        "guilsinglright" | "frq" => "›",
+        "guillemotleft" | "guillemetleft" | "flqq" => "«",
+        "guillemotright" | "guillemetright" | "frqq" => "»",
         "S" => "§",
         "P" => "¶",
         "pounds" => "£",
@@ -72,7 +85,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
         "textbullet" => "•",
         "bar" => "|",
         "slash" => "/",
-        "sep" => ",",
+        "sep" | "quotesinglbase" => ",",
     }
 }
 

@@ -262,8 +262,6 @@ fn parse_target_body(
     Ok(cfg)
 }
 
-/// Applies one key. A key that this type does not hold, for example a
-/// Pandoc defaults key such as `toc`, has no effect here.
 pub(super) fn apply(
     config: &mut ExtendedConfig,
     key: &str,
@@ -291,6 +289,9 @@ pub(super) fn apply(
         "output-dir" => (key, Slot::Text(&mut base.output_dir)),
         "title" => (key, Slot::Text(&mut base.title)),
         "author" => (key, Slot::Texts(&mut base.author)),
+        "input-file" | "input-files" => ("input-files", Slot::Texts(&mut config.input_files)),
+        "epub-cover-image" => (key, Slot::Text(&mut config.epub_cover_image)),
+        "epub-fonts" | "epub-embed-font" => ("epub-fonts", Slot::Texts(&mut config.epub_fonts)),
         "chapters" => (key, Slot::Texts(&mut base.chapters)),
         "targets" => {
             base.targets = parse_targets(path, node, &mut base.unknown_key_warnings)?;
@@ -357,10 +358,14 @@ pub(super) fn apply(
         },
         "metadata" | "variables" => return apply_text_map(base, key, node, origin, path),
         _ => {
-            if !KNOWN_KEYS.split(' ').any(|known| known == key) {
-                let warning = unknown_key(path, key, key, node, KNOWN_KEYS);
-                base.unknown_key_warnings.push(warning);
-            }
+            let warning = if key == "profiles" {
+                at_line(path, node, "`profiles` has no effect inside a profile. Put it at the top level of weavon.yaml.")
+            } else if KNOWN_KEYS.split(' ').any(|known| known == key) {
+                at_line(path, node, &format!("`{key}` has no effect in weavon.yaml. Use a defaults file with -d instead."))
+            } else {
+                unknown_key(path, key, key, node, KNOWN_KEYS)
+            };
+            base.unknown_key_warnings.push(warning);
             return Ok(());
         }
     };

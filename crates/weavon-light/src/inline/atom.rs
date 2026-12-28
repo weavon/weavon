@@ -3,6 +3,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline, QuoteType, Target};
 use weavon_core::shared;
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::{Atom, Cursor, Matches, Parser};
 use crate::Format;
@@ -103,8 +104,8 @@ impl Parser<'_> {
         }
         if self.smart()
             && ch == '\''
-            && prev.is_some_and(char::is_alphanumeric)
-            && after_char.starts_with(char::is_alphanumeric)
+            && prev.is_some_and(is_haskell_alphanum)
+            && after_char.starts_with(is_haskell_alphanum)
         {
             return Break(Some((
                 pos + 1,

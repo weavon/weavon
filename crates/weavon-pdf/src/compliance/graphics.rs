@@ -2,7 +2,6 @@ use weavon_ast::join_text;
 
 use super::xmp::metadata_defect;
 use super::*;
-use crate::PdfResult;
 use crate::messages::Message;
 use crate::reader::parser::Stream;
 
@@ -331,17 +330,20 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn inline_image(&mut self, parser: &mut Parser<'_>) -> PdfResult<()> {
+    fn inline_image<'a>(
+        &mut self,
+        parser: &mut Counted<'a>,
+    ) -> std::result::Result<(), ReadFault<'a>> {
         let mut key: Option<String> = None;
-        while let Some(token) = parser.lexer.next()? {
+        while let Some(token) = parser.next_token()? {
             match (token, key.take()) {
                 (Token::Keyword(b"ID"), _) => {
-                    skip_inline_image_data(&mut parser.lexer);
+                    parser.skip_inline_image_data();
                     return Ok(());
                 }
-                (Token::Name(name), None) => key = Some(name),
+                (Token::Name(name), None) => key = Some(name.into_string_lossy()),
                 (token, key) => {
-                    let value = parser.object_from(token, 0)?;
+                    let value = parser.value_as::<Object>(token, 0)?;
                     self.inline_entry(key.as_deref().unwrap_or_default(), &value);
                 }
             }
@@ -374,14 +376,13 @@ impl Walk<'_, '_> {
     }
 
     fn content(&mut self, content: &[u8]) {
-        let mut parser = Parser::new(content, 0, self.doc.max_depth());
-        parser.lexer.max_tokens = MAX_CONTENT_TOKENS;
+        let mut parser = Counted::new(content, 0, self.doc.max_depth(), MAX_CONTENT_TOKENS);
         let mut intent: Option<String> = None;
         loop {
-            let read = match parser.lexer.next() {
+            let read = match parser.next_token() {
                 Ok(Some(Token::Keyword(b"BI"))) => self.inline_image(&mut parser),
                 Ok(Some(Token::Name(name))) => {
-                    intent = Some(name);
+                    intent = Some(name.into_string_lossy());
                     continue;
                 }
                 Ok(Some(Token::Keyword(b"ri"))) => {
@@ -396,7 +397,7 @@ impl Walk<'_, '_> {
             };
             intent = None;
             if read.is_err() {
-                self.doc.limited |= parser.lexer.at_token_limit();
+                self.doc.limited |= parser.at_token_limit();
                 return self.refuse(note!("has content that cannot be read"));
             }
         }

@@ -647,7 +647,7 @@ fn pptx_shared_reference_matches_for_metadata_title_slide() {
         ..weavon_core::PureHost::default()
     }));
     for mode in [
-        weavon_core::CompatMode::Pandoc3_14,
+        weavon_core::CompatMode::Pandoc,
         weavon_core::CompatMode::Native,
     ] {
         context.set_compat_mode(mode);

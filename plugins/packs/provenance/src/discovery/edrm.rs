@@ -2,19 +2,20 @@
 //! of documents. A document has files, tags, and locations with a custodian.
 //! Relationships and folders name the documents by their identifiers.
 
-use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use weavon_archive::xml::XmlElement;
-use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::{check_fuel, collect};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::doc::{Cell, concat, copy, join};
+use weavon_plugin_kit::text::{has_part, parse_number};
+use weavon_plugin_kit::work::{Kept, can_find_name, check_fuel, collect};
+use weavon_plugin_sdk::{Failure, Output, proceed};
 
 use super::concordance::Role;
 use crate::digest::Digest;
 use crate::finding::Findings;
+use crate::names::check_texts;
 use crate::page::{Page, Value};
-use crate::xml::{Writer, check_read, check_texts, child_text, descendants, sort_by_text};
+use crate::xml::{Writer, check_read, child_text, descendants};
 
 /// The measured fuel to read an element that is in a document, a folder, or a
 /// relationship.
@@ -191,7 +192,7 @@ fn batch(element: &XmlElement) -> Result<Batch<'_>, Failure> {
     let relationships = element.children_local("Relationships");
     let relationships = relationships.flat_map(|list| list.children_local("Relationship"));
     // After a failure the run ends, so it uses no fuel to release the batch.
-    let mut batch = ManuallyDrop::new(Batch {
+    let mut batch = Kept::new(Batch {
         name: attr_ignoring_case(element, &["Name"]),
         documents: collect(documents.map(document))?,
         ..Batch::default()
@@ -207,7 +208,7 @@ fn batch(element: &XmlElement) -> Result<Batch<'_>, Failure> {
     for list in element.children_local("Folders") {
         folders(list, &[], &mut batch.folders)?;
     }
-    Ok(ManuallyDrop::into_inner(batch))
+    Ok(Kept::into_inner(batch))
 }
 
 impl<'e> Package<'e> {
@@ -262,7 +263,7 @@ impl<'e> Package<'e> {
                 } else if file.algorithm().is_none() {
                     findings.error(item, "The digest of the file is not valid.");
                 }
-                if !file.size.is_empty() && file.size.parse::<u64>().is_err() {
+                if !file.size.is_empty() && parse_number::<u64>(file.size).is_none() {
                     findings.error(item, "The size of the file is not a number.");
                 }
             }
@@ -440,42 +441,42 @@ impl Document<'_> {
 /// Tells whether `head`, the start of an XML document, is an EDRM load file.
 /// Other XML formats also use the root element `Root`.
 pub(crate) fn is_load_file(head: &[u8]) -> bool {
-    [&b"DataInterchangeType"[..], b"<Batch"]
-        .iter()
-        .any(|mark| head.windows(mark.len()).any(|window| window == *mark))
+    has_part(head, b"DataInterchangeType") || has_part(head, b"<Batch")
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let package = ManuallyDrop::new(Package::parse(root)?);
+    let package = Kept::new(Package::parse(root)?);
     let documents: Vec<_> = package.batches.iter().flat_map(|b| &b.documents).collect();
     let title = match package.description {
         "" => "EDRM load file",
         description => description,
     };
     let (major, minor) = package.version;
-    let version = [major, minor].map(str::to_owned).join(".");
+    let version = concat(&[major, ".", minor]);
     let mut page = Page::start(output, title)?;
     page.facts([
         (
             "Format",
-            Cell::text(&format!("EDRM XML {}", version.trim_matches('.'))),
+            Cell::text(&concat(&["EDRM XML ", version.trim_matches('.')])),
         ),
         ("Interchange", Cell::text(package.interchange)),
         ("Documents", Cell::text(&documents.len().to_string())),
     ])?;
     page.findings(&package.check()?)?;
-    let mut custodians: HashMap<&str, usize> = HashMap::with_capacity(documents.len());
+    let mut custodians: BTreeMap<&str, usize> = BTreeMap::new();
     for document in &documents {
         let custodian = document.custodian()?;
-        check_texts(&[custodian])?;
+        if !can_find_name(custodian.len()) {
+            return Err(Failure::Limit);
+        }
         *custodians.entry(custodian).or_default() += 1;
     }
     custodians.remove("");
     if !custodians.is_empty() {
+        let custodians: Vec<_> = custodians.into_iter().collect();
         page.heading(1, "Custodians")?;
-        let mut custodians: Vec<_> = custodians.into_iter().collect();
-        sort_by_text(&mut custodians, |(name, _)| name)?;
-        page.table_of(["Custodian", "Documents"], &custodians, |(name, number)| {
+        let head = ["Custodian", "Documents"];
+        page.table_of(head, &custodians, |(name, number)| {
             [Value::text(*name), Value::text(number.to_string())]
         })?;
     }
@@ -519,11 +520,11 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
         1,
         &match batch.name {
             "" => "Batch".to_owned(),
-            name => format!("Batch {name}"),
+            name => concat(&["Batch ", name]),
         },
     )?;
-    let mut parents: ManuallyDrop<HashMap<&str, Vec<&Relationship<'_>>>> =
-        ManuallyDrop::new(HashMap::with_capacity(batch.relationships.len()));
+    let mut parents: Kept<HashMap<&str, Vec<&Relationship<'_>>>> =
+        Kept::new(HashMap::with_capacity(batch.relationships.len()));
     for relationship in &batch.relationships {
         check_texts(&[relationship.child])?;
         parents
@@ -549,7 +550,7 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
         let locations = locations.map(|location| ("Location", Cell::text(location.uri)));
         let parents = parents.get(document.id).into_iter().flatten();
         let parents = parents.map(|relationship| {
-            let text = format!("{} ({})", relationship.parent, relationship.kind);
+            let text = concat(&[relationship.parent, " (", relationship.kind, ")"]);
             ("Parent", Cell::text(&text))
         });
         let tags = document.tags.iter();
@@ -558,15 +559,19 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
         page.facts(facts.chain(tags))?;
         let head = ["File", "Type", "Bytes", "Algorithm", "Digest"];
         page.table_of(head, &document.files, |file| {
+            const UNITS_PER_PATH_BYTE: usize = 55;
+            let has_fuel = proceed((file.path.len() * UNITS_PER_PATH_BYTE) as u64);
             let path = match (file.path, file.name) {
-                ("", name) => name.to_owned(),
+                _ if !has_fuel => String::new(),
+                ("", name) => copy(name),
                 (path, name) => {
                     let mark = if path.contains('\\') { '\\' } else { '/' };
-                    format!("{}{mark}{name}", path.trim_end_matches(mark))
+                    let folder = path.trim_end_matches(mark);
+                    concat(&[folder, mark.encode_utf8(&mut [0; 4]), name])
                 }
             };
             [
-                Value::code(path.trim().to_owned()),
+                Value::code(copy(path.trim())),
                 Value::text(file.kind),
                 Value::text(file.size),
                 Value::text(file.algorithm().map_or("", |algorithm| algorithm.name())),
@@ -578,8 +583,8 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
         page.heading(2, "Folders")?;
         page.table_of(["Folder", "Documents"], &batch.folders, |folder| {
             [
-                Value::text(folder.path.join(" / ")),
-                Value::text(folder.documents.join(", ")),
+                Value::text(join(&folder.path, " / ")),
+                Value::text(join(&folder.documents, ", ")),
             ]
         })?;
     }

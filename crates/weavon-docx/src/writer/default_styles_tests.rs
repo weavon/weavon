@@ -99,7 +99,7 @@ fn style<'a>(styles: &'a str, id: &str) -> &'a str {
 
 #[test]
 fn each_style_that_the_package_names_is_defined() {
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let parts = write(sample(), mode);
         let defined = values(&parts.styles, r#"w:styleId=""#);
         let mut used = BTreeSet::new();
@@ -118,7 +118,7 @@ fn each_style_that_the_package_names_is_defined() {
 
 #[test]
 fn compat_headings_and_title_use_the_sizes_of_pandoc() {
-    let styles = write(sample(), CompatMode::Pandoc3_14).styles;
+    let styles = write(sample(), CompatMode::Pandoc).styles;
     for (id, half_points) in [
         ("Title", 56),
         ("Heading1", 40),
@@ -136,7 +136,7 @@ fn compat_headings_and_title_use_the_sizes_of_pandoc() {
 
 #[test]
 fn compat_defines_the_style_ids_of_the_pandoc_default() {
-    let styles = write(Vec::new(), CompatMode::Pandoc3_14).styles;
+    let styles = write(Vec::new(), CompatMode::Pandoc).styles;
     let mut ids = vec![
         "Bibliography".to_owned(),
         "Caption".into(),
@@ -157,7 +157,7 @@ fn a_block_quote_in_a_note_uses_the_footnote_block_style_in_compat_mode() {
         para("Note."),
         Block::BlockQuote(vec![para("Quote.")]),
     ])])];
-    let compat = write(note.clone(), CompatMode::Pandoc3_14).footnotes;
+    let compat = write(note.clone(), CompatMode::Pandoc).footnotes;
     assert!(
         compat.contains(r#"<w:pStyle w:val="FootnoteBlockText" />"#),
         "{compat}"
@@ -296,7 +296,7 @@ fn effective_values(styles_xml: &str) -> std::collections::BTreeMap<String, Valu
 #[test]
 fn compat_default_style_values_match_pandoc() {
     let expected = include_str!("../../tests/data/pandoc-default-style-values.tsv");
-    let actual = effective_values(&write(Vec::new(), CompatMode::Pandoc3_14).styles);
+    let actual = effective_values(&write(Vec::new(), CompatMode::Pandoc).styles);
     let mut lines = expected.lines().filter(|line| !line.starts_with('#'));
     assert_eq!(
         lines
@@ -336,7 +336,7 @@ fn styles_with_lang(lang: &str, reference: Option<&[u8]>) -> String {
         ..weavon_core::PureHost::default()
     };
     let mut context = Context::new(Box::new(host));
-    context.set_compat_mode(CompatMode::Pandoc3_14);
+    context.set_compat_mode(CompatMode::Pandoc);
     let mut options = WriterOptions::default();
     if reference.is_some() {
         options.reference_doc = Some("ref.docx".into());

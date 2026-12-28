@@ -314,7 +314,7 @@ impl FormatSpec {
     /// Fails with [`Error::UnsupportedExtension`] when the format does not
     /// accept an extension, as Pandoc does. An `x_` name fails too.
     pub fn extensions(&self) -> Result<Extensions> {
-        self.extensions_with_mode(CompatMode::Pandoc3_14)
+        self.extensions_with_mode(CompatMode::Pandoc)
     }
 
     /// Applies the extension changes in a mode. Compat mode gives the result
@@ -601,7 +601,7 @@ mod tests {
             all.enable(*extension);
             assert_eq!(Extension::from_name(extension.name()), None);
             assert_eq!(
-                Extension::from_name_with_mode(extension.name(), CompatMode::Pandoc3_14),
+                Extension::from_name_with_mode(extension.name(), CompatMode::Pandoc),
                 None
             );
             assert_eq!(
@@ -611,7 +611,7 @@ mod tests {
         }
         assert_eq!(all.iter().count(), 101);
         assert_eq!(
-            Extension::from_name_with_mode("smart", CompatMode::Pandoc3_14),
+            Extension::from_name_with_mode("smart", CompatMode::Pandoc),
             Some(Extension::Smart)
         );
         assert_eq!(
@@ -634,13 +634,13 @@ mod tests {
             let error = FormatSpec::parse(spec).extensions().unwrap_err();
             assert_eq!(error.exit_code(), 23, "{spec}");
             assert_eq!(
-                FormatSpec::parse_with_mode(spec, CompatMode::Pandoc3_14).unwrap_err(),
+                FormatSpec::parse_with_mode(spec, CompatMode::Pandoc).unwrap_err(),
                 error
             );
         }
         for format in ["markdown", "html", "docx", "nosuch"] {
             assert_eq!(
-                supported_extensions_for_mode(format, CompatMode::Pandoc3_14),
+                supported_extensions_for_mode(format, CompatMode::Pandoc),
                 supported_extensions(format)
             );
         }

@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::rc::Rc;
 use weavon_ast::slicing::{CellExt as _, EditExt as _};
 use weavon_core::shared::{FastHashMap, text_from};
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 use crate::block::{FenceMemo, Ln, MATH_ENVIRONMENTS, Parser, starts_comment_or_pi};
 use weavon_markdown_core::labels::Labels;
@@ -639,11 +640,11 @@ impl TokenIndex {
         };
         let name_end = body
             .char_indices()
-            .take_while(|(_, c)| c.is_alphanumeric() || matches!(c, '-' | ':' | '_'))
+            .take_while(|(_, c)| is_haskell_alphanum(*c) || matches!(c, '-' | ':' | '_'))
             .last()
             .map_or(0, |(i, c)| i + c.len_utf8());
         let name = body.get(..name_end)?;
-        if !name.starts_with(char::is_alphabetic)
+        if !name.starts_with(is_haskell_alpha)
             || name.ends_with(':')
             || !matches!(
                 body.get(name_end..)?.chars().next(),
@@ -663,11 +664,11 @@ impl TokenIndex {
             if c == '/' && view.byte(view.advance(p, 1)) == Some(b'>') {
                 return Some(view.advance(p, 2));
             }
-            if !(c.is_alphabetic() || c == '_') {
+            if !(is_haskell_alpha(c) || c == '_') {
                 return None;
             }
             while let Some(ch) = Self::char_at(view, p)
-                .filter(|ch| ch.is_alphanumeric() || matches!(ch, '-' | ':' | '_' | '.'))
+                .filter(|ch| is_haskell_alphanum(*ch) || matches!(ch, '-' | ':' | '_' | '.'))
             {
                 p.1 += ch.len_utf8();
                 crate::step(1);

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_scene::SceneContext as _;
 
 #[path = "office_deck.rs"]
 mod office_deck;
@@ -91,7 +92,7 @@ fn workbook(sheet: SheetSection, blocks: Vec<Block>) -> (Pandoc, Context) {
     let built = scene.finish(&doc);
     assert!(built.faults.is_empty() && built.warnings.is_empty());
     let mut context = context_with_files(&[]);
-    context.scene = Some(std::sync::Arc::new(built.scene));
+    context.set_scene(Some(std::sync::Arc::new(built.scene)));
     (doc, context)
 }
 
@@ -244,7 +245,7 @@ fn xlsx_to_pdf_prints_the_last_cell_of_each_sheet_of_a_workbook_before_the_deadl
     }
     let doc = doc(&[], vec![]);
     let mut context = context_with_files(&[]);
-    context.scene = Some(std::sync::Arc::new(scene.finish(&doc).scene));
+    context.set_scene(Some(std::sync::Arc::new(scene.finish(&doc).scene)));
     context.set_deadline(Some(Instant::now() + std::time::Duration::from_secs(5)));
     let pdf = render_with(&doc, &mut context);
     assert_eq!(cells_of_pages(&pdf), vec![["Last."]; 100]);
@@ -478,7 +479,7 @@ fn limited_pdf(
     }
     let doc = doc(&[], vec![]);
     let mut context = context_with_files(&[]);
-    context.scene = Some(std::sync::Arc::new(scene.finish(&doc).scene));
+    context.set_scene(Some(std::sync::Arc::new(scene.finish(&doc).scene)));
     context.set_deadline(Some(
         Instant::now() + std::time::Duration::from_secs(seconds),
     ));
@@ -851,7 +852,7 @@ fn xlsx_to_pdf_uses_the_document_flow_after_a_change_or_with_page_options() {
 fn a_slide_deck_becomes_one_tagged_page_for_each_shown_slide() {
     let (doc, scene) = office_deck::deck();
     let mut context = media_context(&[("photo.jpg", RGB_JPEG)]).with_compat(CompatMode::Native);
-    context.scene = Some(scene);
+    context.set_scene(Some(scene));
     let pdf = render_with(&doc, &mut context);
     assert_eq!(codes(&context), [""; 0]);
     let body = text(&pdf);

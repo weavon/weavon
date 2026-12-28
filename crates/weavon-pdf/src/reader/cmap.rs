@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use weavon_cos::read::{CmapEvent, MAX_CMAP_ENTRIES, visit_cmap};
 use weavon_cos::{BaseEncoding, glyph_text};
 
 use crate::PdfResult as Result;
@@ -17,26 +18,12 @@ use super::document::Document;
 use super::parser::{Dict, Object};
 use weavon_typeset::font::Font as StandardFont;
 
-mod parse;
-
-use parse::font_cmap;
-pub(crate) use parse::parse_cmap;
-
-/// The largest number of entries that the reader processes in one CMap.
-/// Each entry of a `bfrange` counts, a duplicate entry too.
-pub(crate) const MAX_CMAP_ENTRIES: usize = 65_536;
 /// The largest number of entries that the reader processes in one `/W`
 /// or `/Differences` array. Each entry of a range counts, a duplicate
 /// entry too.
 const MAX_WIDTH_ENTRIES: usize = 65_536;
-/// The largest number of operands that a CMap section keeps. An array
-/// counts, and each of its items too.
-const MAX_CMAP_OPERANDS: usize = 3 * MAX_CMAP_ENTRIES;
-/// The largest destination of one CMap code, in bytes of UTF-16 data. The
-/// reader cuts a longer destination. Real ligatures use a few code units.
-pub(crate) const MAX_CMAP_DESTINATION: usize = 64;
 /// The largest number of bytes of text that one CMap keeps.
-const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
+pub(crate) const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
 /// The number of CIDs, which is the largest number of entries of a
 /// `/CIDToGIDMap`.
 const CIDS: usize = 1 << 16;
@@ -63,6 +50,39 @@ pub(crate) struct CMap {
     vertical: bool,
     /// `true` when a work or text limit dropped a part of the CMap.
     pub(crate) truncated: bool,
+}
+
+/// Parses the CMap of a font. The work takes from the font work of the
+/// document.
+pub(super) fn font_cmap(document: &mut Document<'_>, data: &[u8]) -> Result<CMap> {
+    let mut steps = document.font_steps(MAX_CMAP_ENTRIES);
+    let max_text = document.cmap_text.min(MAX_CMAP_TEXT_PER_CMAP);
+    let cmap = parse_cmap(data, &mut steps, max_text)?;
+    document.spend_font_steps(&steps);
+    document.cmap_text = document.cmap_text.saturating_sub(cmap.text);
+    document.cmap_truncated |= cmap.truncated;
+    Ok(cmap)
+}
+
+pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) -> Result<CMap> {
+    let mut cmap = CMap::default();
+    let complete = visit_cmap(data, &mut |event| {
+        match event {
+            CmapEvent::Step => return steps.step(),
+            CmapEvent::CheckDeadline => steps.check_deadline()?,
+            CmapEvent::Truncated => cmap.truncated = true,
+            CmapEvent::Vertical(vertical) => cmap.vertical = vertical,
+            CmapEvent::Space { len, low, high } => {
+                cmap.codespaces.push(Codespace { len, low, high })
+            }
+            CmapEvent::Text(code, text) => return Ok(cmap.insert(code, text, max_text)),
+            _ => {}
+        }
+        Ok(true)
+    })?;
+    cmap.truncated |= !complete;
+    cmap.finish();
+    Ok(cmap)
 }
 
 impl CMap {
@@ -265,12 +285,8 @@ impl Font {
     /// Loads a font dictionary. Damaged parts fall back to defaults; only
     /// limits and the deadline are errors.
     pub(crate) fn load(document: &mut Document<'_>, dict: &Dict) -> Result<Font> {
-        let subtype = dict.get("Subtype").and_then(Object::as_name).unwrap_or("");
-        let base_font = dict
-            .get("BaseFont")
-            .and_then(Object::as_name)
-            .unwrap_or("")
-            .to_owned();
+        let subtype = dict.get_name("Subtype").unwrap_or("");
+        let base_font = dict.get_name("BaseFont").unwrap_or("");
         let composite = subtype == "Type0";
         let descendant = if composite {
             match document.lookup(dict, "DescendantFonts")? {
@@ -285,34 +301,22 @@ impl Font {
         };
         let metrics_dict = descendant.as_ref().unwrap_or(dict);
         let descriptor = document.lookup_dict(metrics_dict, "FontDescriptor")?;
-        let flags = descriptor
-            .get("Flags")
-            .and_then(Object::as_i64)
-            .unwrap_or(0);
-        let weight = descriptor
-            .get("FontWeight")
-            .and_then(Object::as_f64)
-            .unwrap_or(0.0);
-        let angle = descriptor
-            .get("ItalicAngle")
-            .and_then(Object::as_f64)
-            .unwrap_or(0.0);
-        let name = strip_subset(&base_font).to_ascii_lowercase();
-        let bold = ["bold", "black", "heavy", "semibold", "demi"]
-            .iter()
-            .any(|word| name.contains(word))
+        let flags = descriptor.get_i64("Flags").unwrap_or(0);
+        let weight = descriptor.get_f64("FontWeight").unwrap_or(0.0);
+        let angle = descriptor.get_f64("ItalicAngle").unwrap_or(0.0);
+        let name = strip_subset(base_font).to_ascii_lowercase();
+        let bold = has_word(&name, &["bold", "black", "heavy", "semibold", "demi"])
             || weight >= 600.0
             || flags & 0x40000 != 0;
-        let italic = ["italic", "oblique"].iter().any(|word| name.contains(word))
-            || angle.abs() > 0.5
-            || flags & 0x40 != 0;
+        let italic =
+            has_word(&name, &["italic", "oblique"]) || angle.abs() > 0.5 || flags & 0x40 != 0;
         let name_without_unicode = name.replace("unicode", "");
-        let monospace = [
-            "courier", "mono", "code", "consol", "menlo", "cousine", "monaco",
-        ]
-        .iter()
-        .any(|word| name_without_unicode.contains(word))
-            || flags & 1 != 0;
+        let monospace = has_word(
+            &name_without_unicode,
+            &[
+                "courier", "mono", "code", "consol", "menlo", "cousine", "monaco",
+            ],
+        ) || flags & 1 != 0;
 
         let (to_unicode, identity_unicode) = match document.lookup(dict, "ToUnicode")? {
             Object::Stream(stream) => match document.decode_stream(&stream)? {
@@ -349,9 +353,9 @@ impl Font {
                 && !["FontFile", "FontFile2", "FontFile3"]
                     .iter()
                     .any(|key| descriptor.get(key).is_some())
-                && !matches!(
-                    base_font.split('-').next(),
-                    Some("Helvetica" | "Times" | "Courier" | "Symbol" | "ZapfDingbats")
+                && !weavon_ast::is_name!(
+                    base_font.split('-').next().unwrap_or_default(),
+                    "Helvetica" | "Times" | "Courier" | "Symbol" | "ZapfDingbats"
                 ),
             name: Rc::from(
                 dict.get("BaseFont")
@@ -365,7 +369,7 @@ impl Font {
         if composite {
             let (codespaces, vertical) = match encoding {
                 Object::Stream(stream) => {
-                    let mode = stream.dict.get("WMode").and_then(Object::as_i64) == Some(1);
+                    let mode = stream.dict.get_i64("WMode") == Some(1);
                     match document.decode_stream(&stream)? {
                         Ok(data) => {
                             let cmap = font_cmap(document, &data)?;
@@ -393,10 +397,7 @@ impl Font {
                     high: 0xFFFF,
                 });
             }
-            let default = metrics_dict
-                .get("DW")
-                .and_then(Object::as_f64)
-                .unwrap_or(1000.0);
+            let default = metrics_dict.get_f64("DW").unwrap_or(1000.0);
             let widths = cid_metrics(document, metrics_dict, "W", 1)?;
             let widths = widths.into_iter().map(|(cid, [width, ..])| (cid, width));
             font.widths = Widths::Composite {
@@ -415,7 +416,7 @@ impl Font {
                     metrics: cid_metrics(document, metrics_dict, "W2", 3)?,
                 });
             }
-            if metrics_dict.get("Subtype").and_then(Object::as_name) == Some("CIDFontType2")
+            if metrics_dict.get_name("Subtype") == Some("CIDFontType2")
                 && let Object::Stream(map) = document.lookup(metrics_dict, "CIDToGIDMap")?
                 && let Ok(map) = document.decode_stream(&map)?
             {
@@ -438,7 +439,7 @@ impl Font {
             }
             font.widths = simple_widths(document, dict, &descriptor, &name, bold)?;
         }
-        let metric = |key| descriptor.get(key).and_then(Object::as_f64);
+        let metric = |key| descriptor.get_f64(key);
         if let (Some(ascent), Some(descent)) = (metric("Ascent"), metric("Descent"))
             && ascent > descent
         {
@@ -604,11 +605,11 @@ const fn space(len: usize, low: u32, high: u32) -> Codespace {
 /// UTF-32 or UTF-8 bytes, so the text needs no table.
 fn unicode_cmap(name: &str) -> Option<(UnicodeCodes, &'static [Codespace])> {
     let form = name.strip_prefix("Uni")?.split('-').nth(1)?;
-    Some(match form {
-        "UCS2" => (UnicodeCodes::Scalar, &UCS2),
-        "UTF16" => (UnicodeCodes::Utf16, &UTF16),
-        "UTF32" => (UnicodeCodes::Scalar, &UTF32),
-        "UTF8" => (UnicodeCodes::Utf8, &UTF8),
+    Some(weavon_ast::match_name! { form,
+        "UCS2" => (UnicodeCodes::Scalar, &UCS2[..]),
+        "UTF16" => (UnicodeCodes::Utf16, &UTF16[..]),
+        "UTF32" => (UnicodeCodes::Scalar, &UTF32[..]),
+        "UTF8" => (UnicodeCodes::Utf8, &UTF8[..]),
         _ => return None,
     })
 }
@@ -642,6 +643,10 @@ fn be(bytes: &[u8]) -> u32 {
         .fold(0u32, |value, &byte| value << 8 | u32::from(byte))
 }
 
+fn has_word(name: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| name.contains(word))
+}
+
 /// Removes a subset prefix such as `ABCDEF+`.
 fn strip_subset(name: &str) -> &str {
     match name.split_once('+') {
@@ -672,7 +677,7 @@ fn simple_encoding(
     subtype: &str,
     name: &str,
 ) -> Result<Vec<Option<String>>> {
-    let symbolic = name.contains("symbol") || name.contains("dingbats");
+    let symbolic = has_word(name, &["symbol", "dingbats"]);
     let default = if subtype == "TrueType" || symbolic {
         BaseEncoding::WinAnsi
     } else {
@@ -685,8 +690,7 @@ fn simple_encoding(
         ),
         Object::Dict(encoding) => {
             let base = encoding
-                .get("BaseEncoding")
-                .and_then(Object::as_name)
+                .get_name("BaseEncoding")
                 .and_then(|name| BaseEncoding::from_name(name.as_bytes()))
                 .unwrap_or(default);
             let differences = match document.lookup(&encoding, "Differences")? {
@@ -748,11 +752,8 @@ fn simple_widths(
     name: &str,
     bold: bool,
 ) -> Result<Widths> {
-    let first = dict.get("FirstChar").and_then(Object::as_i64).unwrap_or(0);
-    let missing = descriptor
-        .get("MissingWidth")
-        .and_then(Object::as_f64)
-        .unwrap_or(0.0);
+    let first = dict.get_i64("FirstChar").unwrap_or(0);
+    let missing = descriptor.get_f64("MissingWidth").unwrap_or(0.0);
     if let Object::Array(items) = document.lookup(dict, "Widths")? {
         let mut widths = Vec::new();
         for item in items.iter().take(256) {
@@ -766,9 +767,7 @@ fn simple_widths(
             });
         }
     }
-    let fixed = ["courier", "mono", "code", "consol", "menlo"]
-        .iter()
-        .any(|word| name.contains(word));
+    let fixed = has_word(name, &["courier", "mono", "code", "consol", "menlo"]);
     Ok(if fixed {
         Widths::Fixed(0.6)
     } else if bold {
@@ -891,6 +890,43 @@ mod tests {
     }
 
     #[test]
+    fn completed_sections_apply_in_source_order() {
+        let cmap = parse(
+            b"/WMode 1 def begincodespacerange <00> <FF> <0000> <FFFF> endcodespacerange
+            beginbfchar <01> <0058> <0102> <0059> endbfchar
+            beginbfrange <01> <03> <0041> <02> <03> <0044> endbfrange
+            beginbfchar <02> <005A> <04> /A endbfchar
+            beginbfchar <03> <0046> (",
+        );
+        assert!(cmap.vertical);
+        assert_eq!(cmap.decode_bytes(&[1, 2, 3]).as_deref(), Some("AZE"));
+        assert_eq!(cmap.get(4), None);
+        assert_eq!(cmap.text, 8);
+        assert!(!cmap.truncated);
+    }
+
+    #[test]
+    fn odd_destinations_and_short_arrays_keep_their_charges() {
+        let data = b"beginbfchar <01> <41> <02> <D800> <03> <> endbfchar
+            beginbfrange <04> <05> <0041FF> <06> <08> [<D83DDE00> <41>]
+            <09> <0A> <41> <0B> <0C> <FFFF> <11> <0012> <> <20> <10> <> <30> endbfrange";
+        let mut steps = Steps::new(15, None);
+        let cmap = parse_cmap(data, &mut steps, 100).unwrap();
+        assert_eq!(steps.done(), 15);
+        assert!(!cmap.truncated);
+        assert_eq!(
+            cmap.decode_bytes(&[1, 2, 3, 4, 5, 6, 7]).as_deref(),
+            Some("\u{4100}�A\u{ff00}B\u{ff00}😀\u{4100}")
+        );
+        assert_eq!(cmap.get(8), None);
+        assert_eq!(
+            cmap.decode_bytes(&[9, 10, 11, 12]).as_deref(),
+            Some("AB\u{ffff}\0")
+        );
+        assert_eq!(cmap.get(17), None);
+    }
+
+    #[test]
     fn limits_huge_ranges() {
         let cmap = parse(
             b"3 beginbfrange <00000000> <FFFFFFFF> <0041> <0000> <FFFF> <0041> <0000> <FFFF> <0041> endbfrange",
@@ -937,10 +973,11 @@ mod tests {
             })
             .collect();
         let data = format!("4 beginbfrange {arrays} endbfrange");
-        let mut steps = Steps::new(2 * MAX_CMAP_OPERANDS, None);
+        let max_operands = 3 * MAX_CMAP_ENTRIES;
+        let mut steps = Steps::new(2 * max_operands, None);
         let cmap = parse_cmap(data.as_bytes(), &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
         assert_eq!(cmap.get(0), Some("\u{4100}"));
-        assert!(cmap.map.len() <= MAX_CMAP_OPERANDS, "{}", cmap.map.len());
+        assert!(cmap.map.len() <= max_operands, "{}", cmap.map.len());
         assert!(cmap.truncated);
     }
 

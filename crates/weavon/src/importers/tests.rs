@@ -370,7 +370,7 @@ fn notion_and_confluence_are_native_only_formats() {
         assert!(formats::native_reader_names().contains(&name));
         assert!(formats::is_native_only_format(name));
         assert!(formats::reader(name).is_none());
-        assert!(formats::reader_with_mode(name, CompatMode::Pandoc3_14).is_none());
+        assert!(formats::reader_with_mode(name, CompatMode::Pandoc).is_none());
         assert!(matches!(
             formats::reader_with_mode(name, CompatMode::Native),
             Some(Reader::Binary(_))

@@ -1,6 +1,7 @@
 use std::convert::Infallible;
 
 use crate::object::{Dict, Name, Object, PdfString, StringForm};
+use crate::raw::RawObject;
 use crate::syntax::is_regular;
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -48,6 +49,37 @@ pub fn write_object(object: &Object, out: &mut Vec<u8>) {
     let Ok(()) = write_capped(object, out, &NoCap);
 }
 
+/// Appends the PDF syntax of `object` to `out`. Every dictionary entry
+/// keeps its place and every number keeps its spelling. Names, strings,
+/// references and separators use the same syntax as [`write_object`].
+pub fn write_raw_object(object: &RawObject, out: &mut Vec<u8>) {
+    match object {
+        RawObject::Null => out.extend_from_slice(b"null"),
+        RawObject::Bool(true) => out.extend_from_slice(b"true"),
+        RawObject::Bool(false) => out.extend_from_slice(b"false"),
+        RawObject::Number(number) => out.extend_from_slice(number.as_str().as_bytes()),
+        RawObject::Name(name) => write_name(name, out),
+        RawObject::String(string) => write_string(string, out),
+        RawObject::Array(items) => {
+            let Ok(()) = write_array(items, out, write_raw);
+        }
+        RawObject::Dict(dict) => {
+            let Ok(()) = write_entries(
+                dict.entries().iter().map(|(key, value)| (key, value)),
+                out,
+                &NoCap,
+                write_raw,
+            );
+        }
+        RawObject::Ref(r) => out.extend_from_slice(r.to_string().as_bytes()),
+    }
+}
+
+fn write_raw(object: &RawObject, out: &mut Vec<u8>) -> Result<(), Infallible> {
+    write_raw_object(object, out);
+    Ok(())
+}
+
 pub(crate) fn write_dict(dict: &Dict, out: &mut Vec<u8>) {
     let Ok(()) = write_dict_capped(dict, out, &NoCap);
 }
@@ -71,20 +103,27 @@ pub(crate) fn write_capped<C: Cap>(
             cap.check(out.len().saturating_add(string_len(string)))?;
             write_string(string, out);
         }
-        Object::Array(items) => {
-            out.push(b'[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(b' ');
-                }
-                write_capped(item, out, cap)?;
-            }
-            out.push(b']');
-        }
+        Object::Array(items) => write_array(items, out, |item, out| write_capped(item, out, cap))?,
         Object::Dict(dict) => write_dict_capped(dict, out, cap)?,
         Object::Ref(r) => out.extend_from_slice(r.to_string().as_bytes()),
     }
     cap.check(out.len())
+}
+
+fn write_array<T, E>(
+    items: &[T],
+    out: &mut Vec<u8>,
+    write: impl Fn(&T, &mut Vec<u8>) -> Result<(), E>,
+) -> Result<(), E> {
+    out.push(b'[');
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(b' ');
+        }
+        write(item, out)?;
+    }
+    out.push(b']');
+    Ok(())
 }
 
 pub(crate) fn write_dict_capped<C: Cap>(
@@ -92,15 +131,26 @@ pub(crate) fn write_dict_capped<C: Cap>(
     out: &mut Vec<u8>,
     cap: &C,
 ) -> Result<(), C::Exceeded> {
+    write_entries(dict.iter(), out, cap, |item, out| {
+        write_capped(item, out, cap)
+    })
+}
+
+fn write_entries<'a, T: 'a, C: Cap>(
+    entries: impl IntoIterator<Item = (&'a Name, &'a T)>,
+    out: &mut Vec<u8>,
+    cap: &C,
+    write: impl Fn(&T, &mut Vec<u8>) -> Result<(), C::Exceeded>,
+) -> Result<(), C::Exceeded> {
     out.extend_from_slice(b"<<");
-    for (index, (key, value)) in dict.iter().enumerate() {
+    for (index, (key, value)) in entries.into_iter().enumerate() {
         cap.check(out.len().saturating_add(name_len(key)).saturating_add(2))?;
         if index > 0 {
             out.push(b' ');
         }
         write_name(key, out);
         out.push(b' ');
-        write_capped(value, out, cap)?;
+        write(value, out)?;
     }
     out.extend_from_slice(b">>");
     cap.check(out.len())

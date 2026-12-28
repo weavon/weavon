@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -538,7 +539,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                                     return None;
                                 }
                                 dim += 2;
-                            } else if after_text.chars().next().is_some_and(char::is_alphabetic) {
+                            } else if after_text.chars().next().is_some_and(is_haskell_alpha) {
                                 return None;
                             }
                         }

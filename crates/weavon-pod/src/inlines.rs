@@ -1,6 +1,7 @@
 use crate::{BoxError, CrateResult as Result};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Target};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::{auto_identifier, named_entity, stringify};
 use weavon_core::{Error, Extensions};
 
@@ -395,7 +396,7 @@ fn uri_scheme(parts: &[Inline]) -> bool {
 
 fn has_url_prefix(text: &str) -> bool {
     text.split_once(':').is_some_and(|(scheme, rest)| {
-        !scheme.is_empty() && scheme.chars().all(char::is_alphanumeric) && !rest.starts_with(':')
+        !scheme.is_empty() && scheme.chars().all(is_haskell_alphanum) && !rest.starts_with(':')
     })
 }
 

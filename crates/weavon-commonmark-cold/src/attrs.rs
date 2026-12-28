@@ -1,10 +1,11 @@
 //! Attribute syntax of the `attributes` extension: `{#id .class key=value}`.
 
 use weavon_ast::Attr;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::text_from;
 
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || crate::marks::is_mark(c)
+    is_haskell_alphanum(c) || crate::marks::is_mark(c)
 }
 
 /// A list of attributes in source order. The key `id` sets the identifier

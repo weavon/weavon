@@ -642,6 +642,16 @@ pub(crate) fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
     archive
 }
 
+/// An archive with one file, whose path is in a GNU record before it.
+pub(crate) fn tar_with_long_path(path: &str, data: &[u8]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    let record = path.as_bytes();
+    tar_entry(&mut archive, "././@LongLink", b'L', record.len(), record);
+    tar_entry(&mut archive, "1", b'0', data.len(), data);
+    end_tar(&mut archive);
+    archive
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Outline(String),

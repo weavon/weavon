@@ -1,6 +1,7 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Inline, QuoteType};
 use weavon_core::ReaderOptions;
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::Format;
 pub(crate) use weavon_core::shared::words_to_inlines as words;
@@ -319,7 +320,8 @@ pub(crate) fn t2t_macro(text: &str) -> Option<(&str, usize)> {
                 || rest.starts_with(markup_space)
                 || rest.starts_with("%%")
                 || path
-                    && !rest.starts_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '('))
+                    && !rest
+                        .starts_with(|ch: char| is_haskell_alphanum(ch) || matches!(ch, '_' | '('))
             {
                 return Some((spelling, text.len() - rest.len()));
             }

@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::{PushCold as _, text_from};
 
 pub fn fence_open(s: &str) -> Option<(char, usize, usize, &str)> {
@@ -182,7 +183,7 @@ impl Parser {
         (!name.is_empty()
             && name
                 .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '-'))
+                .all(|c| is_haskell_alphanum(c) || c == '_' || c == '-'))
         .then(|| text_from(name))
     }
 

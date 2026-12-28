@@ -1,3 +1,4 @@
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 mod tex;
 
 use super::eval::decode_string;
@@ -284,7 +285,7 @@ impl<'a> Math<'a, '_> {
         }
         let spaced = std::mem::take(&mut self.spaced);
         let first = self.peek().ok_or(Error::Incomplete)?;
-        let symbolic = !first.is_alphanumeric();
+        let symbolic = !is_haskell_alphanum(first);
         for shorthand in SHORTHANDS.split(' ').take_while(|_| symbolic) {
             let end = shorthand
                 .char_indices()
@@ -323,7 +324,7 @@ impl<'a> Math<'a, '_> {
                 Atom::ordinary(self.text(&text, spaced))
             }
             '#' => {
-                let word = self.scan(|c| c.is_alphanumeric() || c == '.' || c == '-');
+                let word = self.scan(|c| is_haskell_alphanum(c) || c == '.' || c == '-');
                 if let Some(value) = self.variable(word)? {
                     Atom::ordinary(value)
                 } else if word == "h" && self.take("(") {
@@ -355,16 +356,16 @@ impl<'a> Math<'a, '_> {
                 self.scan(|c| c.is_ascii_digit() || c == '.');
                 Atom::ordinary(self.since(c, start))
             }
-            c if c.is_alphabetic() => {
-                self.scan(char::is_alphanumeric);
+            c if is_haskell_alpha(c) => {
+                self.scan(is_haskell_alphanum);
                 while self.rest.len() < start.len()
                     && self
                         .rest
                         .strip_prefix('.')
-                        .is_some_and(|rest| rest.starts_with(char::is_alphabetic))
+                        .is_some_and(|rest| rest.starts_with(is_haskell_alpha))
                 {
                     self.pop();
-                    self.scan(char::is_alphanumeric);
+                    self.scan(is_haskell_alphanum);
                 }
                 let name = self.since(c, start);
                 let operator = operator(&name);
@@ -571,7 +572,7 @@ impl<'a> Math<'a, '_> {
             }
             let save = self.rest;
             self.trim();
-            let key = self.scan(|c| c.is_alphabetic() || c == '-').to_owned();
+            let key = self.scan(|c| is_haskell_alpha(c) || c == '-').to_owned();
             self.trim();
             if !key.is_empty() && self.take(":") {
                 self.trim();

@@ -313,13 +313,32 @@ weavon report.md --css print.css -o report.pdf
 - Inline code styles from the `code` rule (`color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `text-decoration`, `padding`, and `border`).
 - Code block styles from the `pre` rule, from class rules, and from the `style` attribute of a code block (`font-size`, `line-height`, `color`, `background`, `border` and the border of one side, `font-family`, `font-weight`, `font-style`, `text-decoration`, and `display: none`).
 - Table cell styles from `th`, `td`, and `tr` rules, class rules such as `td.total`, and the `style` attribute of a cell (`background`, `color`, and `font-family`). A `none` or `transparent` background removes the default header background. The cells of the row head columns (`row_head_columns`) are header cells, so the `th` rule styles them.
-- Typography and columns (`font-size`, `line-height`, `color`, `text-align`, `columns` set to `1` or `2`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`). Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, `p` rules apply `margin-top` and `margin-bottom` around paragraphs, and an `a` rule sets the link color.
+- Typography (`font-size`, `line-height`, `color`, `text-align`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`). Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, `p` rules apply `margin-top` and `margin-bottom` around paragraphs, and an `a` rule sets the link color.
 - CJK layout and annotations: Knuth-Plass line breaking with inter-character spacing for prose and table cells, automatic quarter-em spacing between CJK ideographs or kana and Latin letters or digits (excluding Korean Hangul particles and explicit spaces), adjacent fullwidth punctuation compression and line-edge trimming with freed width used in justification, CLReq/JLReq/KLReq kinsoku and indivisible sequences (`——`, `……`), HTML `<ruby>`/`<rb>`/`<rt>`/`<rp>` annotations, and span-aware column width distribution and horizontal banding for wide portrait tables with merged columns.
 - Flexbox containers and boxes (`display: flex`, `display: none`, `flex-direction`, `flex-wrap`, `flex-flow`, `gap`, `row-gap`, `column-gap`, `justify-content`, `align-items`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `width`, `min-width`, `background`, `border`, `border-top`, `border-right`, `border-bottom`, `border-left`, `border-radius`, `padding`, `padding-top`, `padding-right`, `padding-bottom`, `padding-left`).
 
+### Columns in a PDF
+
+Set `column-count` or `columns` to a positive whole number of columns on `body` or a div. The largest count is 6. `columns` reads only the count, so `columns: 2 100pt` gives two columns of equal width and ignores `100pt`. Use a style sheet or the div's `style` attribute. For example, this rule puts a table of contents in two columns.
+
+```css
+.toc {
+  column-count: 2;
+  column-gap: 8mm;
+  column-rule: 1pt solid #888;
+}
+.toc a::after {
+  content: leader('.') target-counter(attr(href), page);
+}
+```
+
+The first column starts where the div begins, or on the next page when the first lines of the div do not fit. Text fills each column in turn before it moves to the next page. `column-fill: balance` balances the last page, and `column-fill: auto` fills each column to the bottom on that page too. A div balances by default, and `body` does not. Text after the div resumes at full width below the longest column. `column-rule` draws a line between two columns that both have content.
+
+Use `column-gap` or `gap` to set the space between columns. A gap in `em` follows the font size of the div. The default is twice the body font size. A narrow page reduces the column count or the gap to keep each column at least 36 points wide. A div in a box or another column keeps the available width. A `.columns` div with explicit `.column` children keeps those children side by side.
+
 ### Footnotes and raw HTML
 
-In native mode, each note goes at the foot of the page that shows its call. This applies to a note in a paragraph, a heading, a table cell, or a 2-column section. A heading or a table row moves to the next page with its notes when the notes do not fit, and a long note continues on the next pages. To put all notes in one section at the end of the document, set `pdf-notes` to `endnotes`.
+In native mode, each note goes at the foot of the page that shows its call. This applies to a note in a paragraph, a heading, a table cell, or a section with multiple columns. A heading or a table row moves to the next page with its notes when the notes do not fit, and a long note continues on the next pages. To put all notes in one section at the end of the document, set `pdf-notes` to `endnotes`.
 
 ```sh
 weavon paper.md -V pdf-notes=endnotes -o paper.pdf
@@ -452,13 +471,21 @@ weavon build docs/ --profile web
 weavon --print-config --profile pdf
 ```
 
+When you omit input files, Weavon uses `input-files` or `input-file` from the project or profile. Files on the command line or in a defaults file supplied with `-d` take precedence, and `input-files: []` in that defaults file selects standard input. With `--ignore-args`, Weavon uses the project inputs instead of the files on the command line. Pass `-` to read standard input. Only `weavon build` uses `chapters`. A book build uses `input-files` if you omit both `chapters` and command-line inputs.
+
+Set `epub-cover-image` to a cover image and `epub-fonts` to a list of font files. You can also use `epub-embed-font` for a font. These settings apply to EPUB conversions and EPUB book targets. The input, cover, and font paths start at the folder of `weavon.yaml` and need [trust](#trust-boundary-and-weavon-trust). For these keys, `weavon build` refuses URLs, `-`, and paths that point outside the project folder. Covers and fonts can also use a `data:` URI in any letter case.
+
+When you build without book targets, `--epub-cover-image` replaces the project cover and `--epub-embed-font` adds a font. You can name files outside the project with these options.
+
 ### Supported `weavon.yaml` keys
 
-- Conversion settings (`from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
-- Resources and filters (`template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
+- Conversion settings (`input-files` or `input-file`, `from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
+- Resources and filters (`epub-cover-image`, `epub-fonts` or `epub-embed-font`, `template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
 - Batch and multi-target book builds (`title`, `author`, `chapters`, `targets`, `search`, `jobs`, `keep-going`, `emit-llms-txt`, `optimize-assets`, `max-image-width`). Each entry in `targets` accepts `output-file`, `preset` (`pdf-preset`), `standard` (`pdf-standard`), `css`, `search`, `template`, `reference-doc`, `toc`, and `number-sections`.
 - The rule levels of `weavon lint` (`lint`, with the map `rules`).
 - Named profiles under `profiles`.
+
+Weavon warns when a key only works in a defaults file. Pass that file with `-d FILE`.
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
 

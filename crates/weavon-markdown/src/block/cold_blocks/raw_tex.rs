@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
 
@@ -277,7 +278,7 @@ fn blank_group_comment(parsed: &mut String, groups: &Groups, comment: &mut Optio
 /// `\let`) whose defined control sequence can follow on the next line.
 fn is_definition_head(line: &str) -> bool {
     let s = line.trim_end_matches([' ', '\t', '*']);
-    let name_start = s.trim_end_matches(char::is_alphabetic);
+    let name_start = s.trim_end_matches(is_haskell_alpha);
     let name = s.get(name_start.len()..).unwrap_or("");
     name_start.ends_with('\\')
         && !name.is_empty()
@@ -319,7 +320,7 @@ fn arguments_after(line: &str) -> Arguments {
         };
         s = s.get(..start).unwrap_or("").trim_end_matches([' ', '\t']);
     }
-    let name_start = s.trim_end_matches(char::is_alphabetic);
+    let name_start = s.trim_end_matches(is_haskell_alpha);
     let name = s.get(name_start.len()..).unwrap_or("");
     if !name_start.ends_with('\\') || name.is_empty() {
         return Arguments::Closed;
@@ -330,7 +331,7 @@ fn arguments_after(line: &str) -> Arguments {
         .strip_suffix('\\')
         .unwrap_or("")
         .trim_end_matches([' ', '\t', '*']);
-    let definer_start = definer.trim_end_matches(char::is_alphabetic);
+    let definer_start = definer.trim_end_matches(is_haskell_alpha);
     let definer_name = definer.get(definer_start.len()..).unwrap_or("");
     if definer_start.ends_with('\\')
         && !weavon_ast::is_name!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
@@ -411,7 +412,7 @@ impl<'t> TexBlocks<'t> {
         let rest = self.text.get(i..).unwrap_or("");
         let name = rest.get(1..).unwrap_or("");
         let name = name.at(..name
-            .find(|c: char| !c.is_alphabetic())
+            .find(|c: char| !is_haskell_alpha(c))
             .unwrap_or(name.len()));
         if name == "begin" {
             return self.environment_starts_at(i, rest);
@@ -521,10 +522,7 @@ impl Cold<'_> {
         }
         // Commands: this line and the lines after it that start with a
         // backslash, as a command can follow a command on the next line.
-        if !s
-            .get(1..)
-            .is_some_and(|r| r.starts_with(char::is_alphabetic))
-        {
+        if !s.get(1..).is_some_and(|r| r.starts_with(is_haskell_alpha)) {
             return Ok(None);
         }
         let clock = self.clock();

@@ -39,6 +39,11 @@ jobs:
         run: python3 -I scripts/ci_changes.py >> "$GITHUB_OUTPUT"
 
   check:
+    name: check-part (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -57,6 +62,8 @@ jobs:
           rustup show
           rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
+        with:
+          key: part-${{ strategy.job-index }}
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           # The pins are PINNED_TOOLS in scripts/gate.py.
@@ -76,18 +83,26 @@ jobs:
           gem install --user-install --local --no-document asciidoctor-2.0.26.gem
           rm asciidoctor-2.0.26.gem
       - name: Install the Pandoc 3.15 oracle with a SHA-256 check
-        env:
-          PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz
-          PANDOC_SHA256: b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/pandoc.tar.gz" "$PANDOC_URL"
-          echo "$PANDOC_SHA256  $RUNNER_TEMP/pandoc.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/pandoc.tar.gz" -C "$RUNNER_TEMP"
-          echo "WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.15/bin/pandoc" >> "$GITHUB_ENV"
+        run: bash tools/measure/install_ci_oracle.sh
       - name: Run the unified CI gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -B scripts/gate.py --profile ci --keep-going
+          PART: ${{ matrix.part }}
+        run: python3 -B scripts/gate.py --profile ci --part "$PART" --keep-going
+
+  check-result:
+    name: check
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RESULT: ${{ needs.check.result }}
+        with:
+          script: |
+            if (process.env.RESULT !== "success") core.setFailed("CI parts did not all pass")
 
   platform:
     needs: changes
@@ -186,7 +201,9 @@ jobs:
       matrix:
         features: [default, next]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
+    env:
+      DIST_KEY: dist-v1-x86_64-unknown-linux-gnu-${{ matrix.features }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -195,8 +212,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: base
+        if: github.event_name == 'pull_request'
+        with:
+          path: target/dist/weavon
+          key: ${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.event.pull_request.base.sha }}
       - name: Install the Rust toolchain from rust-toolchain.toml
-        run: rustup show
+        env:
+          BASE_HIT: ${{ steps.base.outputs.cache-hit }}
+        run: |
+          rustup show
+          if [[ "$BASE_HIT" == true ]]; then
+            mv target/dist/weavon "$RUNNER_TEMP/weavon-base"
+            echo "WEAVON_DIST_BASE=$RUNNER_TEMP/weavon-base" >> "$GITHUB_ENV"
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk poppler-utils
+          bash tools/measure/install_ci_oracle.sh
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
         with:
           key: ${{ matrix.features }}
@@ -204,9 +237,13 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           FEATURES: ${{ matrix.features }}
-          # On a pull request, GitHub checks out a merge commit. Its first parent is the base branch.
-          BASE: HEAD^1
+          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^1' }}
         run: python3 -B scripts/gate.py --profile dist --keep-going --features "$FEATURES" --base "$BASE"
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: target/dist/weavon
+          key: ${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
       - name: Build the Debian and RPM packages
         if: ${{ !cancelled() && matrix.features == 'default' }}
         shell: bash

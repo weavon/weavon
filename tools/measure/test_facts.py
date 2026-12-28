@@ -95,6 +95,7 @@ def _build_minimal_repo_copy(dst_root: Path) -> None:
         "bindings/node/native/Cargo.toml",
         "plugins/vscode/package.json",
         "packaging/aur/PKGBUILD",
+        "packaging/aur/.SRCINFO",
         "packaging/homebrew/weavon.rb",
         "packaging/homebrew-core/weavon.rb",
         "packaging/scoop/weavon.json",

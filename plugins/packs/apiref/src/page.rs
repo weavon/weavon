@@ -2,10 +2,15 @@ use std::collections::BTreeSet;
 
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Target};
 use weavon_plugin_kit::doc::{self, DocumentWriter, push_words, words};
-use weavon_plugin_sdk::{Failure, Output};
+pub(crate) use weavon_plugin_kit::doc::{code, concat, copy};
+use weavon_plugin_kit::text::{can_look_up, skip_chars};
+use weavon_plugin_kit::work::{
+    Kept, abandon, append, can_find_name, check_fuel, for_each, push, release,
+};
+use weavon_plugin_sdk::{Failure, Output, fueled, has_room};
 
 use crate::markdown::{Markdown, append_sentences};
-use crate::{MAX_ITEMS, MAX_TEXT_BYTES};
+use crate::{MAX_ITEMS, MAX_TEXT_BYTES, Rows};
 
 pub(crate) type Cell = Vec<Block>;
 
@@ -14,21 +19,17 @@ pub(crate) struct Page<'a> {
     markdown: Markdown,
     items_left: usize,
     text_left: usize,
-    ids: BTreeSet<String>,
+    ids: Kept<BTreeSet<String>>,
 }
 
-pub(crate) fn meta(fields: &[(&str, &str)]) -> Meta {
-    let mut meta = Meta::default();
+pub(crate) fn meta(fields: &[(&str, &str)]) -> Kept<Meta> {
+    let mut meta = Kept::new(Meta::default());
     for (name, value) in fields {
-        if !value.trim().is_empty() {
+        if !skip_chars(value, char::is_whitespace).is_empty() {
             meta.insert(*name, MetaValue::MetaInlines(words(value)));
         }
     }
     meta
-}
-
-pub(crate) fn code(text: &str) -> Inline {
-    Inline::code(Attr::default(), text.into())
 }
 
 pub(crate) fn cell(inlines: Vec<Inline>) -> Cell {
@@ -57,16 +58,25 @@ pub(crate) fn flag_cell(flag: bool) -> Cell {
 
 pub(crate) fn join(items: impl IntoIterator<Item = Vec<Inline>>, separator: &str) -> Vec<Inline> {
     let mut joined = Vec::new();
-    for (index, mut item) in items.into_iter().enumerate() {
+    for (index, item) in fueled(items).enumerate() {
         if index > 0 {
             push_words(&mut joined, separator);
         }
-        joined.append(&mut item);
+        extend(&mut joined, item);
     }
     joined
 }
 
+/// Adds `more` to `inlines`.
+pub(crate) fn extend(inlines: &mut Vec<Inline>, more: Vec<Inline>) {
+    let _ = append(inlines, more);
+}
+
 pub(crate) fn push_fact(inlines: &mut Vec<Inline>, name: &str, value: &str) {
+    const INLINES: usize = 4;
+    if !has_room(inlines.try_reserve(INLINES)) {
+        return;
+    }
     if !inlines.is_empty() {
         inlines.push(Inline::Space);
     }
@@ -77,15 +87,20 @@ pub(crate) fn push_fact(inlines: &mut Vec<Inline>, name: &str, value: &str) {
     push_words(inlines, ".");
 }
 
-pub(crate) fn extend_facts(facts: &mut Vec<Inline>, mut more: Vec<Inline>) {
+pub(crate) fn extend_facts(facts: &mut Vec<Inline>, more: Vec<Inline>) {
     if !facts.is_empty() && !more.is_empty() {
-        facts.push(Inline::Space);
+        // `extend` fails after a failure here.
+        let _ = push(facts, Inline::Space);
     }
-    facts.append(&mut more);
+    extend(facts, more);
 }
 
 pub(crate) fn anchor(kind: &str, name: &str) -> String {
-    let mut id = String::with_capacity(kind.len() + name.len() + 1);
+    let mut id = String::new();
+    let len = kind.len() + name.len() + 1;
+    if !can_look_up(name) || !has_room(id.try_reserve_exact(len)) {
+        return id;
+    }
     id.push_str(kind);
     id.push('-');
     id.extend(name.chars().map(|c| {
@@ -99,7 +114,7 @@ pub(crate) fn anchor(kind: &str, name: &str) -> String {
 }
 
 pub(crate) fn link(name: &str, id: &str) -> Inline {
-    let target = Target::new(format!("#{id}"), "");
+    let target = Target::new(concat(&["#", id]), "");
     Inline::link(Attr::default(), vec![code(name)], target)
 }
 
@@ -108,7 +123,7 @@ pub(crate) fn web_link(label: &str, address: &str) -> Vec<Inline> {
         return words(label);
     }
     let label = if label.is_empty() { address } else { label };
-    let target = Target::new(address, "");
+    let target = Target::new(copy(address), "");
     vec![Inline::link(Attr::default(), words(label), target)]
 }
 
@@ -123,13 +138,13 @@ fn lower_headings(blocks: &mut [Block], level: i64) {
 }
 
 impl<'a> Page<'a> {
-    pub(crate) fn start(output: &'a mut Output, meta: &Meta) -> Result<Self, Failure> {
+    pub(crate) fn start(output: &'a mut Output, meta: Kept<Meta>) -> Result<Self, Failure> {
         Ok(Page {
             doc: DocumentWriter::start(output, meta)?,
             markdown: Markdown::default(),
             items_left: MAX_ITEMS,
             text_left: MAX_TEXT_BYTES,
-            ids: BTreeSet::new(),
+            ids: Kept::default(),
         })
     }
 
@@ -149,8 +164,9 @@ impl<'a> Page<'a> {
     }
 
     pub(crate) fn push(&mut self, block: Block) -> Result<(), Failure> {
+        let block = Kept::new(block);
         self.take_item()?;
-        self.doc.block(block)
+        self.doc.block(Kept::into_inner(block))
     }
 
     pub(crate) fn heading(
@@ -159,8 +175,12 @@ impl<'a> Page<'a> {
         id: &str,
         text: Vec<Inline>,
     ) -> Result<(), Failure> {
-        let is_new = self.ids.insert(id.to_owned());
-        let id = if is_new { id } else { "" };
+        if !can_find_name(id.len()) {
+            abandon(text);
+            return Err(Failure::Limit);
+        }
+        let is_new = !id.is_empty() && self.ids.insert(copy(id));
+        let id = if is_new { copy(id) } else { String::new() };
         let attr = Attr::new(id, Vec::new(), Vec::new());
         self.push(Block::header(level, attr, text))
     }
@@ -179,17 +199,19 @@ impl<'a> Page<'a> {
     pub(crate) fn code_block(&mut self, language: &str, text: &str) -> Result<(), Failure> {
         self.take_text(text)?;
         let attr = Attr::new("", vec![language.into()], Vec::new());
-        self.push(Block::code_block(attr, text.into()))
+        self.push(Block::code_block(attr, copy(text).into()))
     }
 
     pub(crate) fn describe(&mut self, text: &str, level: i64) -> Result<(), Failure> {
         self.take_text(text)?;
         let mut blocks = self.markdown.blocks(text)?;
         lower_headings(&mut blocks, level);
-        blocks.into_iter().try_for_each(|block| self.push(block))
+        for_each(blocks, |block| self.push(block))
     }
 
     pub(crate) fn description(&mut self, text: &str, facts: Vec<Inline>) -> Result<Cell, Failure> {
+        let facts = Kept::new(facts);
+        check_fuel(0)?;
         self.take_text(text)?;
         let mut blocks = self.markdown.blocks(text)?;
         for block in &mut blocks {
@@ -197,7 +219,7 @@ impl<'a> Page<'a> {
                 *block = Block::Para(vec![Inline::Strong(std::mem::take(&mut header.2))]);
             }
         }
-        append_sentences(&mut blocks, facts);
+        append_sentences(&mut blocks, Kept::into_inner(facts));
         if let [Block::Para(inlines)] = blocks.as_mut_slice() {
             blocks = vec![Block::Plain(std::mem::take(inlines))];
         }
@@ -205,11 +227,14 @@ impl<'a> Page<'a> {
     }
 
     pub(crate) fn inline_description(&mut self, text: &str) -> Result<Vec<Inline>, Failure> {
-        let mut blocks = self.description(text, Vec::new())?;
-        Ok(match blocks.as_mut_slice() {
+        const UNITS_PER_RELEASED_BYTE: u64 = 150;
+        let mut blocks = Kept::new(self.description(text, Vec::new())?);
+        let inlines = match blocks.as_mut_slice() {
             [Block::Plain(inlines)] => std::mem::take(inlines),
             _ => words(text),
-        })
+        };
+        release(blocks, text.len() as u64 * UNITS_PER_RELEASED_BYTE);
+        Ok(inlines)
     }
 
     pub(crate) fn facts(&mut self, facts: Vec<(&str, Vec<Inline>)>) -> Result<(), Failure> {
@@ -227,13 +252,13 @@ impl<'a> Page<'a> {
     pub(crate) fn table<const N: usize>(
         &mut self,
         head: [&str; N],
-        rows: Vec<[Cell; N]>,
+        rows: Rows<N>,
     ) -> Result<(), Failure> {
         if rows.is_empty() {
             return Ok(());
         }
         let mut is_used = [false; N];
-        for row in &rows {
+        for row in fueled(rows.iter()) {
             self.take_item()?;
             for (used, cell) in is_used.iter_mut().zip(row) {
                 *used |= !cell.is_empty();
@@ -249,7 +274,8 @@ impl<'a> Page<'a> {
                 .collect()
         };
         let head = keep(head.map(text_cell));
-        self.doc
-            .block(doc::table(head, rows.into_iter().map(keep).collect()))
+        let mut rows = Kept::new(Kept::into_inner(rows).into_iter());
+        let rows = fueled(rows.by_ref()).map(keep).collect();
+        self.doc.block(doc::table(head, rows))
     }
 }

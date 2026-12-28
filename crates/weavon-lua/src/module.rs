@@ -232,48 +232,36 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             let text = stringify_value(cx, &argument(rest, 0))?;
             push::one(push::text(lua, &text)?)
         },
-        "construct" | "walk" | "utils" | "structure" | "layout" | "image" | "simple_table"
-        | "options" | "source" | "template" | "scaffolding" | "path" | "text" | "json"
-        | "format" => {
+        other => {
+            let handler: fn(&Call) -> Peek<Vec<Value>> = weavon_ast::match_name! { other,
+                "construct" => |call| push::one(constructor(call)?),
+                "walk" => |call| push::one(walk_function(call)?),
+                "utils" => |call| push::one(match call.name.strip_prefix("structure_") {
+                    Some(name) => crate::structure::call(&Call { name, ..*call })?,
+                    None => utils::call(call, call.name)?,
+                }),
+                "structure" => |call| push::one(crate::structure::call(call)?),
+                "layout" => |call| push::one(crate::layout::call(call)?),
+                "options" => |call| push::one(crate::options::call(call)?),
+                "source" => |call| push::one(crate::source::call(call)?),
+                "image" => |call| push::one(crate::image::call(call)?),
+                "template" => |call| push::one(crate::template::call(call, call.name)?),
+                "scaffolding" => |call| push::one(crate::scaffolding::call(call)?),
+                "simple_table" => |call| push::one(crate::simple_table::call(call)?),
+                "path" => |call| path::call(call, call.name),
+                "text" => |call| text::call(call, call.name),
+                "format" => |call| formats::call(call, call.name),
+                "json" => |call| json::call(call, call.name),
+                _ => return Err(PeekError::throw(weavon_ast::join_text!("internal error: unknown operation ", other))),
+            };
             let name = name_argument(rest, 0)?;
-            let call = Call {
+            handler(&Call {
                 cx,
                 name: &name,
                 arguments: rest.get(1..).unwrap_or_default(),
-            };
-            function(&call, &operation)
+            })
         },
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown operation ",
-            other
-        ))),
     }
-}
-
-fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
-    weavon_ast::match_name! { group,
-        "path" => return path::call(call, call.name),
-        "text" => return text::call(call, call.name),
-        "format" => return formats::call(call, call.name),
-        _ => {}
-    }
-    push::one(weavon_ast::match_name! { group,
-        "construct" => constructor(call)?,
-        "walk" => walk_function(call)?,
-        "utils" => match call.name.strip_prefix("structure_") {
-            Some(name) => crate::structure::call(&Call { name, ..*call })?,
-            None => utils::call(call, call.name)?,
-        },
-        "structure" => crate::structure::call(call)?,
-        "layout" => crate::layout::call(call)?,
-        "options" => crate::options::call(call)?,
-        "source" => crate::source::call(call)?,
-        "image" => crate::image::call(call)?,
-        "template" => crate::template::call(call, call.name)?,
-        "scaffolding" => crate::scaffolding::call(call)?,
-        "simple_table" => crate::simple_table::call(call)?,
-        _ => return json::call(call, call.name),
-    })
 }
 
 fn constructor(call: &Call) -> Peek<Value> {

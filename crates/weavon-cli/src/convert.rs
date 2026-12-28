@@ -31,7 +31,9 @@ pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]
 pub(crate) use depfile::active as active_depfile;
-pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited, utf8_decoding_error};
+pub(crate) use input::{
+    check_utf8, input_files, native_format_spec, read_stdin_limited, utf8_decoding_error,
+};
 pub use input::{decode, expand_tabs};
 pub use join::JoinInputs;
 pub(crate) use join::image_document;
@@ -73,8 +75,8 @@ use crate::subsystem::Subsystem;
 use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use ast_cache::read_cached_document;
 use input::{
-    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files, input_path,
-    read_inputs, reader_options,
+    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_path, read_inputs,
+    reader_options,
 };
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
@@ -103,6 +105,8 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> BoxError 
     if error.kind() == std::io::ErrorKind::IsADirectory
         || (cfg!(windows) && Path::new(path).is_dir())
     {
+        let name = crate::display_path(path);
+        let path = name.as_ref();
         Error::file(
             path,
             weavon::error::FileFailure::Output,
@@ -485,7 +489,7 @@ pub(crate) fn run_with(
         .clone()
         .unwrap_or_else(crate::default_user_data_dir);
     if settings.dump_args {
-        return dump_args(settings.output_file.as_deref(), positional);
+        return dump_args(&settings, positional);
     }
     let inputs = input_files(&settings, positional);
     targets::check(&settings, &inputs)?;
@@ -497,7 +501,13 @@ pub(crate) fn run_with(
         && output.is_none()
         && settings.native.outputs.is_empty()
         && rule.is_none()
-        && !settings.native.envelope;
+        && !settings.native.envelope
+        && !(settings.native.mode.is_native()
+            && settings
+                .output_file
+                .as_deref()
+                .is_none_or(|path| path == "-")
+            && std::io::stdout().is_terminal());
     // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
@@ -620,7 +630,10 @@ pub(crate) fn run_with(
                 *sources = std::mem::take(context.source_map_mut());
             }
             if let Some(slot) = output {
-                if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
+                if let Converted::Bytes(bytes)
+                | Converted::Ansi(bytes)
+                | Converted::ChunkedHtml(bytes) = converted
+                {
                     *slot = Some(bytes);
                 }
                 return Ok(());
@@ -636,9 +649,13 @@ pub(crate) fn run_with(
                 (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
                     write_chunked_html_dir(dir, &bytes)
                 }
-                (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
-                    write_output(settings.native.mode, path, &bytes)
-                }
+                (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
+                (
+                    path,
+                    Converted::Bytes(bytes)
+                    | Converted::Ansi(bytes)
+                    | Converted::ChunkedHtml(bytes),
+                ) => write_output(settings.native.mode, path, &bytes),
                 (_, Converted::Streamed) => Ok(()),
             }
         }
@@ -710,8 +727,8 @@ fn new_context(
     context
 }
 
-fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
-    let mut text = output_file.unwrap_or("-").to_owned();
+fn dump_args(settings: &Settings, positional: Vec<String>) -> Result<()> {
+    let mut text = crate::display_path(settings.output_file.as_deref().unwrap_or("-")).into_owned();
     text.push('\n');
     let inputs = if positional.is_empty() {
         vec!["-".to_owned()]
@@ -719,10 +736,10 @@ fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
         positional
     };
     for input in inputs {
-        text.push_str(&input);
+        text.push_str(&crate::display_path(&input));
         text.push('\n');
     }
-    Ok(crate::write_stdout(text.as_bytes())?)
+    write_output(settings.native.mode, None, text.as_bytes())
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -778,7 +795,7 @@ fn check_written_file(
         .filter(|_| flag != "--loss-report-file")
         .map(|report| ("the --loss-report-file", report));
     for (role, path) in inputs.chain(outputs).chain(log).chain(report) {
-        if same_file(Path::new(file), Path::new(path)) {
+        if same_file(Path::new(file), &weavon::os_path::decode(path)) {
             return Err(overwrite_error(flag, file, role));
         }
     }
@@ -886,6 +903,7 @@ fn emit_loss_report(
 /// the output sink.
 enum Converted {
     Bytes(Vec<u8>),
+    Ansi(Vec<u8>),
     /// The ZIP archive of `chunkedhtml`. As in Pandoc, an output path
     /// without the `.zip` extension gets a folder with the files.
     ChunkedHtml(Vec<u8>),
@@ -900,7 +918,9 @@ enum Converted {
 impl Converted {
     fn into_bytes(self) -> Vec<u8> {
         match self {
-            Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => bytes,
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
+                bytes
+            }
             Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }

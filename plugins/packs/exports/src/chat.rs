@@ -2,8 +2,12 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use weavon_ast::{Attr, Block, Inline, Target};
-use weavon_plugin_kit::doc::{DocumentWriter, push_words, trim_end, words};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::{
+    DocumentWriter, code, concat, copy, join, push_words, trim_end, words,
+};
+use weavon_plugin_kit::text::{self, replace};
+use weavon_plugin_kit::work::{Kept, add, append, can_find_name, collect, push};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::MAX_TEXT_BYTES;
 
@@ -14,7 +18,28 @@ const TOKEN: usize = 1;
 const STYLES: usize = 2;
 const DAYS_BEFORE_10000: i64 = 2_932_897;
 
-pub(crate) type Names = BTreeMap<String, String>;
+/// The names of the users of an export. The run keeps them to its end.
+#[derive(Default)]
+pub(crate) struct Names(Kept<BTreeMap<String, String>>);
+
+impl Names {
+    /// Reads the names while the run has fuel.
+    pub(crate) fn read(users: impl Iterator<Item = (String, String)>) -> Self {
+        let mut names = Names::default();
+        for (user, name) in fueled(users) {
+            if can_find_name(user.len()) {
+                names.0.insert(user, name);
+            }
+        }
+        names
+    }
+
+    pub(crate) fn get(&self, user: &str) -> Option<&str> {
+        can_find_name(user.len())
+            .then(|| self.0.get(user).map(String::as_str))
+            .flatten()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Style {
@@ -49,14 +74,16 @@ pub(crate) struct Message<'t> {
 }
 
 pub(crate) fn decode(text: &str) -> Cow<'_, str> {
-    if !text.contains('&') {
+    const UNITS_PER_BYTE: u64 = 10;
+    const UNITS_PER_BYTE_WITH_ESCAPES: u64 = 200;
+    let has_fuel = |units| proceed(text.len() as u64 * units);
+    let has_escape = has_fuel(UNITS_PER_BYTE) && text.contains('&');
+    if !has_escape || !has_fuel(UNITS_PER_BYTE_WITH_ESCAPES) {
         return text.into();
     }
-    let text = text
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&");
-    text.into()
+    let text = replace(text, "&lt;", "<");
+    let text = replace(&text, "&gt;", ">");
+    replace(&text, "&amp;", "&").into()
 }
 
 fn is_word(c: Option<char>) -> bool {
@@ -90,11 +117,13 @@ impl Inlines<'_> {
         if self.failed.get(slot).is_some_and(|&failed| from >= failed) {
             return None;
         }
-        let found = text
-            .get(from..)?
-            .match_indices(needle)
-            .map(|(at, _)| from + at)
-            .find(|&at| at > from && accept(at));
+        let mut at = from;
+        let mut places = std::iter::from_fn(|| {
+            let place = at + text::find(text.get(at..)?, needle)?;
+            at = place + needle.len();
+            Some(place)
+        });
+        let found = places.find(|&place| place > from && accept(place));
         if found.is_none()
             && let Some(failed) = self.failed.get_mut(slot)
         {
@@ -111,7 +140,7 @@ impl Inlines<'_> {
             return self.close(text, at + 1, ">", TOKEN, |_| true);
         }
         let rest = text.get(at + 1..)?;
-        let end = rest.find(|c: char| c == '>' || c == '<' || c.is_whitespace())?;
+        let end = text::find_char(rest, |c| c == '>' || c == '<' || c.is_whitespace())?;
         rest[end..].starts_with('>').then_some(at + 1 + end)
     }
 
@@ -166,17 +195,16 @@ impl Inlines<'_> {
         let mut out = Vec::new();
         let bytes = text.as_bytes();
         let (mut plain, mut at) = (0, 0);
-        while let Some(skip) = bytes
-            .get(at..)
-            .and_then(|rest| rest.iter().position(|&byte| self.marks[usize::from(byte)]))
+        while let Some(rest) = bytes.get(at..).filter(|_| proceed(0))
+            && let Some(skip) = text::position(rest, |&byte| self.marks[usize::from(byte)])
         {
             at += skip;
             let found = match bytes.get(at) {
                 Some(b'`') => self
                     .close(text, at + 1, "`", CODE, |_| true)
                     .and_then(|end| {
-                        let code = self.syntax.text(text.get(at + 1..end)?);
-                        Some((Inline::code(Attr::default(), code.as_ref().into()), end + 1))
+                        let content = self.syntax.text(text.get(at + 1..end)?);
+                        Some((code(&content), end + 1))
                     })
                     .map(|(inline, end)| (vec![inline], end)),
                 Some(b'<') => self.token_end(text, at).and_then(|end| {
@@ -190,7 +218,7 @@ impl Inlines<'_> {
             match found {
                 Some((inlines, end)) => {
                     self.plain(text.get(plain..at).unwrap_or_default(), &mut out);
-                    out.extend(inlines);
+                    let _ = append(&mut out, inlines);
                     (plain, at) = (end, end);
                 }
                 None => at += 1,
@@ -237,11 +265,16 @@ impl Syntax {
     }
 
     fn inlines(&self, text: &str, names: &Names) -> Vec<Inline> {
+        /// The measured fuel to find the spaces at the end of a line.
+        const UNITS_PER_BYTE: u64 = 120;
         let marks = self.marks();
         let mut out = Vec::new();
-        for (at, line) in text.lines().enumerate() {
+        for (at, line) in text::lines(text).enumerate() {
+            if !proceed(line.len() as u64 * UNITS_PER_BYTE) {
+                break;
+            }
             if at > 0 {
-                out.push(Inline::LineBreak);
+                add(&mut out, Inline::LineBreak);
             }
             let mut parse = Inlines {
                 syntax: self,
@@ -249,49 +282,62 @@ impl Syntax {
                 marks: &marks,
                 failed: [usize::MAX; STYLES + MAX_STYLES],
             };
-            out.extend(parse.parse(line.trim_end(), 0));
+            let _ = append(&mut out, parse.parse(line.trim_end(), 0));
         }
         out
     }
 
     fn paragraphs(&self, text: &str, names: &Names, out: &mut Vec<Block>, rest_quote: bool) {
+        const UNITS_PER_JOINED_LINE: u64 = 100;
+        /// To find the spaces at the ends of a line.
+        const UNITS_PER_BYTE: u64 = 120;
         let mut lines: Vec<&str> = Vec::new();
         let mut quoted: Vec<&str> = Vec::new();
         let flush = |lines: &mut Vec<&str>, quoted: bool, out: &mut Vec<Block>| {
             if lines.is_empty() {
                 return;
             }
-            let para = Block::Para(self.inlines(&lines.join("\n"), names));
+            if !proceed(lines.len() as u64 * UNITS_PER_JOINED_LINE) {
+                return;
+            }
+            let para = Block::Para(self.inlines(&join(lines, "\n"), names));
             lines.clear();
-            out.push(if quoted {
+            let para = if quoted {
                 Block::BlockQuote(vec![para])
             } else {
                 para
-            });
+            };
+            add(out, para);
         };
         let mut rest = text;
-        while !rest.is_empty() {
-            let (line, tail) = rest.split_once('\n').unwrap_or((rest, ""));
+        while !rest.is_empty() && proceed(0) {
+            let (line, tail) = text::split_once(rest, "\n").unwrap_or((rest, ""));
             rest = tail;
+            if !proceed(line.len() as u64 * UNITS_PER_BYTE) {
+                return;
+            }
             let quote_rest = self.quote_rest.filter(|_| rest_quote);
             if let Some(all) = quote_rest.and_then(|start| line.strip_prefix(start)) {
                 flush(&mut lines, false, out);
                 flush(&mut quoted, true, out);
-                let text = [all.trim_start(), rest].join("\n");
+                if !proceed(rest.len() as u64 * UNITS_PER_BYTE) {
+                    return;
+                }
+                let text = concat(&[all.trim_start(), "\n", rest]);
                 let mut inner = Vec::new();
                 self.paragraphs(text.trim_end(), names, &mut inner, false);
-                out.push(Block::BlockQuote(inner));
+                add(out, Block::BlockQuote(inner));
                 return;
             }
             if let Some(line) = line.strip_prefix(self.quote) {
                 flush(&mut lines, false, out);
-                quoted.push(line.strip_prefix(' ').unwrap_or(line));
+                add(&mut quoted, line.strip_prefix(' ').unwrap_or(line));
             } else if line.trim().is_empty() {
                 flush(&mut lines, false, out);
                 flush(&mut quoted, true, out);
             } else {
                 flush(&mut quoted, true, out);
-                lines.push(line);
+                add(&mut lines, line);
             }
         }
         flush(&mut lines, false, out);
@@ -299,18 +345,24 @@ impl Syntax {
     }
 
     fn blocks(&self, text: &str, names: &Names, out: &mut Vec<Block>) {
-        let parts: Vec<&str> = text.split("```").collect();
-        for (at, part) in parts.iter().enumerate() {
+        let Ok(parts) = collect(text::split(text, "```").map(Ok)) else {
+            return;
+        };
+        for (at, part) in fueled(&parts).enumerate() {
+            const UNITS_PER_LINE_BREAK: usize = 100;
             let fenced = at % 2 == 1;
             if fenced && at + 1 < parts.len() {
+                if !proceed((part.len() * UNITS_PER_LINE_BREAK) as u64) {
+                    return;
+                }
                 let body = part
                     .strip_prefix('\n')
                     .unwrap_or(part)
                     .trim_end_matches('\n');
                 let body = self.text(body);
-                out.push(Block::code_block(Attr::default(), body.as_ref().into()));
+                add(out, Block::code_block(Attr::default(), copy(&body).into()));
             } else if fenced {
-                self.paragraphs(&format!("```{part}"), names, out, true);
+                self.paragraphs(&concat(&["```", part]), names, out, true);
             } else {
                 self.paragraphs(part, names, out, true);
             }
@@ -326,7 +378,7 @@ fn cut(text: &str) -> std::borrow::Cow<'_, str> {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}\u{2026}", text.get(..end).unwrap_or_default()).into()
+    concat(&[text.get(..end).unwrap_or_default(), "\u{2026}"]).into()
 }
 
 pub(crate) struct Chat<'d, 'w> {
@@ -353,11 +405,11 @@ impl<'d, 'w> Chat<'d, 'w> {
         self.day.clear();
         let attr = Attr::new(id, vec![], vec![]);
         self.doc.block(Block::header(1, attr, words(name)))?;
-        if about.trim().is_empty() {
+        if text::trim(about).is_empty() {
             return Ok(());
         }
         self.doc
-            .block(Block::Para(self.syntax.inlines(about, &Names::new())))
+            .block(Block::Para(self.syntax.inlines(about, &Names::default())))
     }
 
     pub(crate) fn message(&mut self, message: &Message<'_>, names: &Names) -> Result<(), Failure> {
@@ -372,12 +424,12 @@ impl<'d, 'w> Chat<'d, 'w> {
             head.push(Inline::Space);
         }
         head.extend(words(message.time));
-        let mut blocks = vec![Block::Plain(head)];
+        let mut blocks = Kept::new(vec![Block::Plain(head)]);
         self.syntax.blocks(&cut(message.text), names, &mut blocks);
-        for (name, url) in &message.files {
-            let target = Target::new(*url, "");
+        for (name, url) in fueled(&message.files) {
+            let target = Target::new(copy(url), "");
             let link = Inline::link(Attr::default(), words(name), target);
-            blocks.push(Block::Plain(vec![link]));
+            push(&mut blocks, Block::Plain(vec![link]))?;
         }
         let mut classes = vec!["message".into()];
         if message.reply {
@@ -385,7 +437,7 @@ impl<'d, 'w> Chat<'d, 'w> {
         }
         let time = format!("{} {}", message.day, message.time);
         let attr = Attr::new("", classes, vec![("time".into(), time.into())]);
-        self.doc.block(Block::div(attr, blocks))
+        self.doc.block(Block::div(attr, Kept::into_inner(blocks)))
     }
 }
 

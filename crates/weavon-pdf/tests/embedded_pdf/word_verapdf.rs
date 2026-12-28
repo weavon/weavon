@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use weavon_scene::SceneContext as _;
 
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 use weavon_scene::tree::{PandocCell, Slot, TreePath};
@@ -412,7 +413,7 @@ impl Word {
         self.end_section();
         let reader_doc = doc(meta, self.blocks);
         context.set_compat_mode(CompatMode::Native);
-        context.scene = Some(Arc::new(self.b.finish(&reader_doc).scene));
+        context.set_scene(Some(Arc::new(self.b.finish(&reader_doc).scene)));
         let pdf = write_embedded_pdf(&reader_doc, &EmbeddedPdfOptions::default(), context);
         let pdf = pdf.unwrap();
         check_structure(&pdf);

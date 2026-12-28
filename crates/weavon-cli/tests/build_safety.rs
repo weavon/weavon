@@ -148,7 +148,7 @@ fn source_date_epoch_fixes_the_bytes_of_a_build_with_no_trust_record() {
         "sandbox",
     ];
     work.builds(&sandbox);
-    assert!(!has_date("sandbox/a.pdf"));
+    assert!(has_date("sandbox/a.pdf"));
 }
 
 #[cfg(unix)]
@@ -363,6 +363,8 @@ end
         .spawn()
         .unwrap();
     wait_for(&work.0.join("started"));
+    let temporary = "dist/.weavon-build-0123456789abcdef0123456789abcdef.tmp";
+    work.write(temporary, "in progress");
     let mut second = work.command(&["build", "docs"]).spawn().unwrap();
     let stderr_pipe = second.stderr.take().unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -373,6 +375,7 @@ end
     });
     let message = receiver.recv_timeout(Duration::from_secs(60));
     let ended = second.try_wait().unwrap();
+    let while_locked = fs::read(work.0.join(temporary));
     work.write("docs/a.md", "# A\n\nnewest\n");
     first.stdin.take().unwrap().write_all(b"g").unwrap();
     let first = first.wait_with_output().unwrap();
@@ -380,6 +383,8 @@ end
     reader.join().unwrap();
     let message = message.unwrap();
     assert!(ended.is_none(), "{message}");
+    assert_eq!(while_locked.unwrap(), b"in progress");
+    assert!(!work.0.join(temporary).exists());
     for run in [&first, &second] {
         assert_eq!(run.status.code(), Some(0), "{}", stderr(run));
     }

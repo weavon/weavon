@@ -59,9 +59,11 @@ Each check reports `PASS`, `FAIL`, or `SKIP` with the reason. A skip is a failur
 
 The pinned versions of `cargo-deny`, `cargo-audit` and `cargo-semver-checks` are `PINNED_TOOLS` in `scripts/gate.py`. Each `taiki-e/install-action` step installs only the pinned tools that the gate calls of its job use. To update a pin, change it in `PINNED_TOOLS` and in each `tool:` input that names the tool. The workflow audit fails until both agree.
 
-The `cargo-semver-checks` check compares the public API of `weavon`, `weavon-ast`, `weavon-ast-core`, `weavon-core`, `weavon-templates` and `weavon-c` with their 0.3.2 release on crates.io. A breaking change fails the check. The `semver` job of `ci.yml` runs it beside the `check` job, and the `release` and `publish` profiles run it before a release.
+The `semver` job compares the public APIs of `weavon`, `weavon-ast`, `weavon-ast-core`, `weavon-core`, `weavon-templates` and `weavon-c` with their 0.3.3 release on crates.io. The `release` and `publish` profiles run the same checks.
 
-The `api-breaks` check runs in the same profiles, because `cargo-semver-checks` does not find a change of the type of a field. It compares each signature and each field type of the same crates with the same release. It also compiles `crates/weavon/tests/model_v032_api.rs`, which uses the API as a downstream crate does. To approve a breaking change for the next minor release, add the text that the check prints to `spec/api-breaks.toml` with a reason. An entry with no breaking change fails the check. When `cargo-semver-checks` also finds an approved change, set the level of its lint in `package.metadata.cargo-semver-checks.lints` of the crate.
+The `api-breaks` check compares signatures, fields and Cargo features against the release graph in `spec/api-baseline.toml`. It also compiles the downstream consumer in `crates/weavon/tests/model_v040_api.rs`. For 0.4.0, both semver checks require this comparison. The minor lint of `cargo-semver-checks` runs on patch releases.
+
+Record each approved change in `spec/api-approvals.toml` with its exact diagnostic, reason and migration. Name each removed path in the upgrade guide. The check rejects duplicate or stale approvals. A patch release also requires a dated `owner_approval`.
 
 A test does not assert on a wall-clock time, because a loaded machine makes it fail on correct code. Assert on a deterministic measure, for example a step count, and put a real time limit inside `if std::env::var_os("WEAVON_TIMING").is_some() { ... }`. The `wallclock-tests` check finds a time limit outside that block. `scripts/gate.sh --profile timing` runs `tools/timing_tests.py`. It sets `WEAVON_TIMING`, runs each guarded test one at a time, and runs a failed test 2 more times. A guarded test that does not run is a failure. The workflow `timing.yml` runs this profile on each push to `main` and once each day. It is not a required check.
 
@@ -73,7 +75,7 @@ The `platform` job of `ci.yml` runs on Linux, macOS and Windows at the same time
 
 ## Engineering standards
 
-- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->67 of 71<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), `crates/weavon-wasm/src/abi.rs` (ADR 29), `crates/weavon-alloc/src/lazy_imports.rs` (ADR 48), and `crates/weavon-alloc/src/macos_acl.rs` (ADR 39), and at the global allocator and its arena in `crates/weavon-alloc/src/` (ADR 40). Every exception carries a `SAFETY` comment.
+- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->68 of 72<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), `crates/weavon-wasm/src/abi.rs` (ADR 29), `crates/weavon-alloc/src/lazy_imports.rs` (ADR 48), and `crates/weavon-alloc/src/macos_acl.rs` (ADR 39), and at the global allocator and its arena in `crates/weavon-alloc/src/` (ADR 40). Every exception carries a `SAFETY` comment.
 - **Treat all input as untrusted.** Reachable input paths have no `unwrap()`, `expect()`, `panic!()`, `todo!()`, or `unimplemented!()`. Enforce `context.limits` (`max_nesting_depth`, `max_input_size`, `max_table_cells`, and the archive limits), the LaTeX macro expansion limit, the filter step limits, and the Lua sandbox caps (ADR 30).
 - **Use `Context` and `Host` for system access.** Readers and writers never call `std::fs`, `std::env`, `std::time`, or `std::process` directly. This keeps `--sandbox`, `weavon-c`, `weavon-server`, and WebAssembly builds working from one codebase.
 - **Document public items.** Every public type, function, and module needs rustdoc comments. Clippy and rustdoc run with `-D warnings`.
@@ -172,6 +174,8 @@ Each crate keeps its fuzz targets in `crates/CRATE/fuzz/`. Follow the layout of 
 ## Releases
 
 Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows. `release.yml` builds the archives and the GitHub Release, `publish.yml` publishes the crates and the Python, Node.js, and VS Code packages, and `docker.yml` builds the container image.
+
+When a fault in the gate stops the publish run of a released tag, correct the gate on `main`. Then run `publish.yml` from `main` with the `tag` input. The run builds the packages from the tag. It takes the gate and the build flags from the files of `main` that `GATE_FILES` in `publish.yml` lists. A dry run with the `pypi` input puts the checked wheels and the source distribution in the artifact `python-dist`. The registry environments accept only `v*` tags, so a run from `main` cannot upload a package.
 
 1. Set the new version in these files. The `verify-version` job of `release.yml` and `publish.yml` runs the gate check `release-manifests`, which stops when one of them is different from the tag.
    - `Cargo.toml` (`[workspace.package]` and each `weavon-*` line in `[workspace.dependencies]`)

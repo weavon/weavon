@@ -2,6 +2,7 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Format, Inline, MetaValue, Text};
@@ -108,7 +109,7 @@ fn parameter_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
-            .all(|c| c.is_alphanumeric() || "-_".contains(c))
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
 }
 
 /// Splits text at white space. A word that starts with a quote goes to the

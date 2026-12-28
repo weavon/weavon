@@ -122,7 +122,7 @@ fn compat_reads_the_parts_of_the_main_document_at_their_fixed_paths() {
     let blocks = read(
         "word/document.xml",
         &relationship_and_fixed_parts(),
-        CompatMode::Pandoc3_14,
+        CompatMode::Pandoc,
     );
     assert_eq!(blocks, vec![heading()]);
 }
@@ -144,7 +144,7 @@ fn compat_reads_notes_and_styles_with_no_document_relationships() {
         ("word/footnotes.xml", footnotes("fixed")),
         ("word/styles.xml", styles("H")),
     ];
-    let blocks = read("word/document.xml", &parts, CompatMode::Pandoc3_14);
+    let blocks = read("word/document.xml", &parts, CompatMode::Pandoc);
     assert_eq!(blocks, vec![heading()]);
 }
 
@@ -162,7 +162,7 @@ fn compat_takes_the_relationships_of_a_moved_main_part_from_word() {
             rels(&rel("rId9", "hyperlink", "https://word.example/")),
         ),
     ];
-    let blocks = read("x/main.xml", &parts, CompatMode::Pandoc3_14);
+    let blocks = read("x/main.xml", &parts, CompatMode::Pandoc);
     assert_eq!(
         blocks,
         vec![para(vec![link("x", "https://word.example/", "")])]
@@ -196,7 +196,7 @@ fn hyperlinks(mode: CompatMode) -> Vec<Block> {
 #[test]
 fn compat_keeps_a_hyperlink_whose_relationship_is_missing() {
     assert_eq!(
-        hyperlinks(CompatMode::Pandoc3_14),
+        hyperlinks(CompatMode::Pandoc),
         vec![
             para(vec![link("h1", "", "")]),
             para(vec![link("h2", "#", "")]),
@@ -242,12 +242,7 @@ fn compat_keeps_the_end_of_a_comment_that_has_no_definition() {
     let mut options = ReaderOptions::default();
     options.track_changes = TrackChanges::AllChanges;
     assert_eq!(
-        read_with(
-            "word/document.xml",
-            &parts,
-            CompatMode::Pandoc3_14,
-            &options
-        ),
+        read_with("word/document.xml", &parts, CompatMode::Pandoc, &options),
         vec![para(vec![
             str("x"),
             comment_end("5", vec![comment_end("7", vec![])])

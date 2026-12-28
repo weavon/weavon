@@ -22,13 +22,7 @@ fn main() {
             std::process::exit(62);
         }));
     }
-    // Pandoc decodes each argument with replacement characters, so an
-    // argument that is not UTF-8 is not an error.
-    // Server dispatch also uses the executable name.
-    let args: Vec<String> = std::env::args_os()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let args = weavon_cli::memory::child::enter(args);
+    let args = weavon_cli::memory::child::enter_os(std::env::args_os().collect());
     if converts_one_document(&args) {
         weavon_alloc::arena::open();
     }

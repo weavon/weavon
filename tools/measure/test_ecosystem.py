@@ -681,8 +681,10 @@ class PackagingTest(unittest.TestCase):
         published = f"v{self.pkgbuild('$pkgver')[0]}"
         self.update.update(published, self.sums(published), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgrel"), ["3"])
+        self.assertIn("\tpkgrel = 3\n", (self.packaging / "aur/.SRCINFO").read_text())
         self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel"), [NEXT_RELEASE, "1"])
+        self.assertIn("\tpkgrel = 1\n", (self.packaging / "aur/.SRCINFO").read_text())
 
     def test_homebrew_core_installs_the_dist_profile(self):
         core = (self.packaging / "homebrew-core" / "weavon.rb").read_text()
@@ -978,16 +980,23 @@ class VSCodeTest(unittest.TestCase):
         registered = set(re.findall(r'registerCommand\(\s*"([^"]+)"', self.source))
         self.assertEqual(declared, registered)
         self.assertEqual(declared, {"weavon.convert", "weavon.exportPdf", "weavon.lint", "weavon.format",
-                                    "weavon.diff", "weavon.checkInjection", "weavon.build", "weavon.openAddress"})
+                                    "weavon.diff", "weavon.checkInjection", "weavon.build", "weavon.openAddress",
+                                    "weavon.preview", "weavon.previewStop", "weavon.restartLsp"})
         settings = self.manifest["contributes"]["configuration"]["properties"]
         self.assertEqual(settings["weavon.binaryPath"]["default"], "weavon")
         self.assertIs(settings["weavon.lintOnSave"]["default"], True)
+        self.assertIs(settings["weavon.lsp.enable"]["default"], False)
+        self.assertEqual(settings["weavon.preview.format"]["default"], "html")
+        self.assertEqual(settings["weavon.preview.port"]["default"], 0)
+        self.assertEqual(settings["weavon.preview.openIn"]["default"], "webview")
         self.assertEqual(self.manifest["dependencies"], {})
         self.assertEqual(self.manifest["main"], "./extension.js")
 
     def test_no_shell(self):
         self.assertIn("execFile(", self.source)
-        self.assertNotRegex(self.source, r"\b(exec|execSync|spawnSync)\(|shell:\s*true")
+        for name in ("extension.js", "lsp.js", "preview.js"):
+            text = (VSCODE / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\b(exec|execSync|spawnSync)\(|shell:\s*true", name)
         self.assertIn("createDiagnosticCollection", self.source)
         self.assertIn("registerDocumentFormattingEditProvider", self.source)
         self.assertIn("onDidSaveTextDocument", self.source)
@@ -1006,8 +1015,9 @@ class VSCodeTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_extension_runs(self):
-        check = subprocess.run(["node", "--check", str(VSCODE / "extension.js")], capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stderr)
+        for name in ("extension.js", "lsp.js", "preview.js"):
+            check = subprocess.run(["node", "--check", str(VSCODE / name)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stderr)
         env = dict(os.environ)
         program = weavon_program()
         if program:
@@ -1022,7 +1032,8 @@ class NeovimTest(unittest.TestCase):
         source = (NVIM / "lua" / "weavon" / "init.lua").read_text(encoding="utf-8")
         self.assertIn("vim.system", source)
         self.assertNotRegex(source, r"os\.execute|io\.popen|vim\.fn\.system|jobstart")
-        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff",
+                     "WeavonPreview", "WeavonPreviewStop", "WeavonLsp"):
             self.assertIn(f'command("{name}"', source)
 
     @unittest.skipUnless(shutil.which("luajit"), "needs luajit")
@@ -1040,8 +1051,10 @@ class VimTest(unittest.TestCase):
     def test_no_shell(self):
         source = (VIM / "autoload" / "weavon.vim").read_text(encoding="utf-8")
         self.assertIn("job_start", source)
-        self.assertNotRegex(source, r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(")
-        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+        for path in sorted((VIM / "autoload").rglob("*.vim")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(", path)
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff",
+                     "WeavonCheck", "WeavonBuild", "WeavonOpen"):
             self.assertIn(name, source)
 
     @unittest.skipUnless(shutil.which("vim"), "needs vim")
@@ -1188,8 +1201,9 @@ def c_abi_builds(workflow: dict) -> dict[str, list[tuple[str, dict, str]]]:
 def c_abi_build(env: dict, script: str) -> list[str]:
     """Runs a step up to its weavon-c build and returns the cargo arguments and the build variables."""
     stub = 'cargo() { printf "arg %s\\n" "$@"; env; }\n'
+    stub += 'python() { "$PYTHON" "$@"; }\n'
     script = stub + script[: C_ABI_BUILD.search(script).end()]
-    fixed = {"PATH": os.environ["PATH"], "HOME": "/home/runner", "GITHUB_WORKSPACE": "/work"}
+    fixed = {"PATH": os.environ["PATH"], "PYTHON": sys.executable, "HOME": "/home/runner", "GITHUB_WORKSPACE": "/work"}
     result = subprocess.run(["bash", "-e", "-c", script], env={**fixed, **env}, cwd=ROOT, capture_output=True, text=True, check=True)
     lines = result.stdout.splitlines()
     return [line for line in lines if line.startswith("arg ")] + sorted(filter(BUILD_VARIABLE.match, lines))
@@ -1238,10 +1252,10 @@ class CAbiFlagsTest(unittest.TestCase):
             return edit
 
         changes = {
-            "outliner flag": (edit_scripts(" -Cllvm-args=-machine-outliner-reruns=1", ""), "aarch64-apple-darwin"),
+            "outliner flag": (edit_scripts("export RUSTFLAGS", 'export RUSTFLAGS="${RUSTFLAGS/-Cllvm-args=-machine-outliner-reruns=1/}"'), "aarch64-apple-darwin"),
             "feature": (edit_scripts("-p weavon-c", "-p weavon-c --features x"), "x86_64-unknown-linux-gnu"),
             "profile": (edit_scripts("--profile dist-lib", "--profile dist"), "x86_64-pc-windows-msvc"),
-            "static CRT": (edit_scripts("+crt-static", "-crt-static"), "x86_64-pc-windows-msvc"),
+            "static CRT": (edit_scripts("export RUSTFLAGS", 'export RUSTFLAGS="${RUSTFLAGS/+crt-static/-crt-static}"'), "x86_64-pc-windows-msvc"),
             "deployment target": (edit_scripts("TARGET=13.0", "TARGET=14.0"), "x86_64-apple-darwin"),
             "workflow variable": (without_zopfli, "aarch64-unknown-linux-gnu"),
         }

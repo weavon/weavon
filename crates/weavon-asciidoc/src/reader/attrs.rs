@@ -1,6 +1,7 @@
 use weavon_ast::Attr;
 use weavon_ast::SortCold as _;
 use weavon_core::CompatMode;
+use weavon_core::shared::is_haskell_alphanum;
 
 const SHORTHAND: [char; 3] = ['#', '.', '%'];
 
@@ -49,7 +50,7 @@ impl Attributes<'_> {
                 }
                 continue;
             }
-            let name = |ch: char| ch.is_alphanumeric() || matches!(ch, '-' | '_');
+            let name = |ch: char| is_haskell_alphanum(ch) || matches!(ch, '-' | '_');
             let mut rest = field.trim_start_matches(name);
             let first = index == 0 || mode.is_native() && rest.len() == field.len();
             if !first || !rest.starts_with(SHORTHAND) {
@@ -124,7 +125,7 @@ pub(super) fn entry(line: &str) -> Option<(&str, &str)> {
     (!key.is_empty()
         && key
             .chars()
-            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+            .all(|ch| is_haskell_alphanum(ch) || matches!(ch, '-' | '_'))
         && (value.is_empty() || value.starts_with([' ', '\t'])))
     .then(|| (key, value.trim()))
 }

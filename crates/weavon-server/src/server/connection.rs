@@ -95,7 +95,7 @@ pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
     }
     let short = Deadline::new(deadline.timeout().min(IDLE_FIRST_BYTE_TIMEOUT));
     let conn_deadline = accepted + deadline.timeout().max(MIN_CONNECTION_LIFETIME);
-    let _in_flight = shared.metrics.enter();
+    let in_flight = shared.metrics.enter();
     let mut reader = RequestReader::new(&stream, short);
     let Ok(request) = reader.head(false) else {
         return;
@@ -112,12 +112,12 @@ pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
         ),
     };
     if let Some(response) = response {
-        shared.metrics.respond(response.status);
+        in_flight.respond(response.status);
         send(&stream, response, is_head, short, conn_deadline, false);
         return;
     }
     shared.metrics.reject();
-    shared.metrics.respond(503);
+    in_flight.respond(503);
     send(
         &stream,
         busy_response(structured),
@@ -246,17 +246,17 @@ fn serve_request<'a>(
 ) -> bool {
     let deadline = budgets.request;
     let conn_deadline = budgets.conn_deadline;
-    let _in_flight = shared.metrics.enter();
+    let in_flight = shared.metrics.enter();
     let native = shared.compat.is_native();
     let timed_out = shared.timeout_status();
-    let respond = |status: u16| {
+    let respond = |request: metrics::InFlight<'_>, status: u16| {
         if status == timed_out {
             shared.metrics.timeout();
         }
-        shared.metrics.respond(status);
+        request.respond(status);
     };
     if deadline.remaining().is_zero() {
-        respond(timed_out);
+        respond(in_flight, timed_out);
         send_timeout(stream, conn_deadline, timed_out);
         return false;
     }
@@ -268,7 +268,7 @@ fn serve_request<'a>(
                 _ => error.status(native),
             };
             if let Some(status) = status {
-                respond(status);
+                respond(in_flight, status);
                 let response = if error == ReadError::LuaHeaderLimit {
                     v1::lua_header_too_large()
                 } else {
@@ -282,7 +282,7 @@ fn serve_request<'a>(
     let is_head = request.method == "HEAD";
     let structured = native && v1::handles(&request.target);
     if let Some(refusal) = shared.refusal(&request) {
-        respond(403);
+        respond(in_flight, 403);
         let response = refused(refusal, &request, structured, shared);
         send(stream, response, is_head, deadline, conn_deadline, true);
         return false;
@@ -295,7 +295,7 @@ fn serve_request<'a>(
                 if status == 400 {
                     response.cors(shared.cors(&request));
                 }
-                respond(status);
+                respond(in_flight, status);
                 send(stream, response, is_head, deadline, conn_deadline, true);
             }
             return false;
@@ -321,7 +321,7 @@ fn serve_request<'a>(
             )
         })
     {
-        respond(response.status);
+        respond(in_flight, response.status);
         return send_reply(
             stream,
             response,
@@ -365,7 +365,7 @@ fn serve_request<'a>(
         },
         Err(_) => {
             shared.metrics.reject();
-            shared.metrics.respond(503);
+            in_flight.respond(503);
             send(
                 stream,
                 busy_response(structured),
@@ -377,7 +377,7 @@ fn serve_request<'a>(
             return false;
         }
     };
-    respond(response.status);
+    respond(in_flight, response.status);
     send_reply(
         stream,
         response,

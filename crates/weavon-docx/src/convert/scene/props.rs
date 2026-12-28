@@ -388,7 +388,9 @@ impl StyleTable {
                     .unwrap_or_default(),
                 table: (kind == "table").then(|| TableStyle::read(&ns, style)),
             };
-            if !table.style_index.contains_key(id) {
+            if let Some(&idx) = table.style_index.get(id) {
+                table.style_defs[idx] = def;
+            } else {
                 let idx = table.style_defs.len();
                 table.style_defs.push(def);
                 table.style_index.insert(id.to_owned(), idx);

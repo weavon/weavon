@@ -8,6 +8,7 @@
 //! - [`render_llms_txt`] writes `llms.txt` and `llms-full.txt` for a site.
 
 use weavon_core::shared::IntoText;
+use weavon_core::shared::json::{Escapes, push_string};
 mod clean;
 mod split;
 mod tokens;
@@ -456,23 +457,9 @@ pub fn chunks_to_jsonl(chunks: &[DocChunk]) -> String {
     out
 }
 
-/// Appends a JSON string literal with the escapes of RFC 8259.
+/// Appends a JSON string with only the escapes that RFC 8259 requires.
 fn push_json_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    push_string(out, text, Escapes::Required);
 }
 
 /// One page of a site for [`render_llms_txt`].

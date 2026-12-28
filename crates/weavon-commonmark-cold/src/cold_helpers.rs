@@ -2,6 +2,7 @@
 
 use weavon_ast::{Attr, Block, Caption, Inline, MathType, Text};
 use weavon_core::shared::emoji_from_alias;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::text_from;
 
 use crate::attrs;
@@ -9,7 +10,7 @@ use crate::marks::is_mark;
 
 #[inline]
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || is_mark(c)
+    is_haskell_alphanum(c) || is_mark(c)
 }
 
 #[inline]

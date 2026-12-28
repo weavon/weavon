@@ -24,6 +24,7 @@ weavon-commonmark = { workspace = true }
 weavon-yaml = { workspace = true }
 
 [dev-dependencies]
+weavon-alloc = { workspace = true }
 weavon-plugin-kit = { workspace = true, features = ["testing"] }
 weavon-wasm-filter = { workspace = true }
 

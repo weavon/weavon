@@ -1,5 +1,7 @@
 //! The lexer of the PDF syntax (ISO 32000-1, 7.2 and 7.3).
 
+use std::ops::Range;
+
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
 use crate::object::{Name, PdfString};
@@ -80,6 +82,12 @@ pub fn is_delimiter(byte: u8) -> bool {
         byte,
         b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
     )
+}
+
+pub(crate) fn named<T: Copy>(name: &[u8], names: &[(&[u8], T)]) -> Option<T> {
+    names
+        .iter()
+        .find_map(|&(word, value)| (name == word).then_some(value))
 }
 
 pub(crate) fn is_regular(byte: u8) -> bool {
@@ -206,7 +214,62 @@ impl<'a> Lexer<'a> {
         self.token()
     }
 
+    /// Reads a token and its byte range in the input, excluding leading
+    /// white space and comments. For a name, the range includes the slash
+    /// and the original escapes. Set [`pos`](Self::pos) to seek.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::next_token`].
+    pub fn next_spanned(&mut self) -> Result<Option<(Range<usize>, Token<'a>)>> {
+        self.skip_space();
+        let start = self.pos;
+        Ok(self.token()?.map(|token| (start..self.pos, token)))
+    }
+
+    /// Scans the next token without decoding or allocating. Returns its
+    /// range and the corresponding input bytes, including any delimiters.
+    ///
+    /// This scan skips comments and white space. It keeps each bare word
+    /// whole, even when it starts with digits. It reads an unclosed string
+    /// to the end of the input and a stray delimiter as one byte, regardless
+    /// of the parse policy. Use [`Self::next_spanned`] to validate tokens.
+    pub fn next_raw(&mut self) -> Option<(Range<usize>, &'a [u8])> {
+        self.skip_space();
+        let start = self.pos;
+        match self.bump()? {
+            b'<' if self.eat(b'<') => {}
+            b'<' => while self.bump().is_some_and(|byte| byte != b'>') {},
+            b'>' => {
+                self.eat(b'>');
+            }
+            b'(' => {
+                let mut depth = 1usize;
+                while let Some(byte) = self.bump() {
+                    match byte {
+                        b'\\' => {
+                            self.bump();
+                        }
+                        b'(' => depth += 1,
+                        b')' if depth == 1 => break,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            byte if byte == b'/' || is_regular(byte) => {
+                self.word();
+            }
+            _ => {}
+        }
+        Some((start..self.pos, self.since(start)))
+    }
+
     pub(crate) fn token(&mut self) -> Result<Option<Token<'a>>> {
+        self.value_token::<false>()
+    }
+
+    pub(crate) fn value_token<const RAW: bool>(&mut self) -> Result<Option<Token<'a>>> {
         let start = self.pos;
         let Some(byte) = self.bump() else {
             return Ok(None);
@@ -222,7 +285,22 @@ impl<'a> Lexer<'a> {
             b'[' => Token::ArrayOpen,
             b']' => Token::ArrayClose,
             _ if is_number_start(byte) => match self.policy {
-                ParsePolicy::Strict => self.strict_number(start)?,
+                ParsePolicy::Strict => self.strict_number::<RAW>(start)?,
+                ParsePolicy::Repair if RAW => {
+                    let word = self.regular_run(start, MAX_NUMBER_LEN)?;
+                    if !word.iter().any(u8::is_ascii_digit) {
+                        return Err(malformed(start, "a number has no digits"));
+                    }
+                    let text = std::str::from_utf8(word).unwrap_or_default();
+                    if let Ok(value) = text.parse() {
+                        Token::Int(value)
+                    } else {
+                        let value = text
+                            .parse()
+                            .map_err(|_| malformed(start, "invalid number"))?;
+                        Token::Real(value)
+                    }
+                }
                 ParsePolicy::Repair => match self.number_prefix(start) {
                     Token::Real(value) if !value.is_finite() => Token::Real(0.0),
                     number => number,
@@ -266,7 +344,7 @@ impl<'a> Lexer<'a> {
         Ok(self.since(start))
     }
 
-    fn strict_number(&mut self, start: usize) -> Result<Token<'a>> {
+    fn strict_number<const RAW: bool>(&mut self, start: usize) -> Result<Token<'a>> {
         let run = self.regular_run(start, MAX_NUMBER_LEN)?;
         self.pos = start;
         let number = self.number_prefix(start);
@@ -278,7 +356,7 @@ impl<'a> Lexer<'a> {
             ));
         }
         match number {
-            Token::Real(value) if !value.is_finite() => {
+            Token::Real(value) if !RAW && !value.is_finite() => {
                 Err(malformed(start, "a number is out of range"))
             }
             number => Ok(number),

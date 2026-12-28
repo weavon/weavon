@@ -1,5 +1,7 @@
 //! The fuel to write a block as JSON. Each number is a little above the measured fuel.
 
+use std::ops::RangeInclusive;
+
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Row, Text};
 use weavon_plugin_sdk::Failure;
 
@@ -10,23 +12,29 @@ const UNASKED_UNITS: u64 = 100_000;
 
 const UNITS_PER_TEXT_BYTE: u64 = 8;
 const UNITS_PER_ESCAPE: u64 = 175;
-/// The first escape in a text ends the fast copy of the encoder.
-const UNITS_OF_FIRST_ESCAPE: u64 = 130;
+/// The first escape in a text ends the fast copy of the encoder. It then copies groups of
+/// bytes, and the bytes after the last group one after the other.
+const UNITS_OF_FIRST_ESCAPE: u64 = 300;
+const UNITS_PER_SLOW_BYTE: u64 = 6;
+const UNITS_PER_LAST_BYTE: u64 = 65;
+const MAX_LAST_BYTES: u64 = 7;
 
-/// Counts the bytes of `text` that need an escape in JSON. A byte after such a byte can
-/// also be in the count, and a byte near the end can be in it two times. This reads a
-/// group of bytes in one step, because the check of each byte uses much more fuel.
+/// Counts the bytes of `text` that need an escape in JSON, and each `!`, because the encoder
+/// writes a word with this character as slowly as a word with an escape. A byte after such
+/// a byte can also be in the count, and a byte near the end can be in it two times. This
+/// reads a group of bytes in one step, because the check of each byte uses much more fuel.
 pub(super) fn escapes(text: &str) -> u64 {
     const ONES: u64 = u64::MAX / 255;
     const HIGH: u64 = ONES * 0x80;
     let marks = |bytes: [u8; 8]| {
         let bytes = u64::from_le_bytes(bytes);
-        let quote = bytes ^ (ONES * u64::from(b'"'));
+        // The control characters, the space, `!`, and `"`.
+        let low = bytes.wrapping_sub(ONES * u64::from(b'#')) & !bytes;
+        let space = bytes ^ (ONES * u64::from(b' '));
+        let not_space = ((space & !HIGH) + !HIGH) | space;
         let backslash = bytes ^ (ONES * u64::from(b'\\'));
-        let control = bytes.wrapping_sub(ONES * 0x20) & !bytes;
-        let quote = quote.wrapping_sub(ONES) & !quote;
         let backslash = backslash.wrapping_sub(ONES) & !backslash;
-        u64::from(((control | quote | backslash) & HIGH).count_ones())
+        u64::from(((low & not_space | backslash) & HIGH).count_ones())
     };
     let bytes = text.as_bytes();
     // The last group can have bytes of the group before it, so no byte needs a step.
@@ -35,8 +43,35 @@ pub(super) fn escapes(text: &str) -> u64 {
         return groups.iter().map(|group| marks(*group)).sum::<u64>() + marks(*last);
     }
     let bytes = bytes.iter();
-    let bytes = bytes.filter(|&&byte| byte < 0x20 || matches!(byte, b'"' | b'\\'));
+    let bytes = bytes.filter(|&&byte| byte < b'#' && byte != b' ' || byte == b'\\');
     bytes.count() as u64
+}
+
+/// The fuel of the escapes in `text`, above the fuel of a text with no escape.
+fn escape_units(text: &str) -> u64 {
+    let escapes = escapes(text);
+    if escapes == 0 {
+        return 0;
+    }
+    let len = text.len() as u64;
+    let last_bytes = MAX_LAST_BYTES.min(len - 1);
+    UNITS_OF_FIRST_ESCAPE
+        + escapes * UNITS_PER_ESCAPE
+        + len * UNITS_PER_SLOW_BYTE
+        + last_bytes * UNITS_PER_LAST_BYTE
+}
+
+/// The largest fuel of the escapes in `texts` texts that have `bytes` bytes together.
+fn largest_escape_units(texts: u64, bytes: u64) -> u64 {
+    const UNITS_PER_BYTE: u64 = UNITS_PER_ESCAPE + UNITS_PER_SLOW_BYTE + UNITS_PER_LAST_BYTE;
+    texts * UNITS_OF_FIRST_ESCAPE + bytes * UNITS_PER_BYTE
+}
+
+/// The fuel to write a value, and how many lists of blocks and inlines are in each other.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Size {
+    pub(super) units: u64,
+    pub(super) depth: usize,
 }
 
 /// The fuel of the parts of one block. The count asks the host as it goes, so it stops
@@ -48,36 +83,38 @@ struct Count {
     /// Whether the count reads each text. Without this, each byte of a text has the fuel
     /// of an escape.
     is_exact: bool,
+    level: usize,
+    depth: usize,
 }
 
-/// The fuel to write `block`. The release of its memory uses less. Most hosts have the
+/// The size of `block`. The release of its memory uses less. Most hosts have the
 /// fuel for a block that has only quotes, so this reads the texts only when that count
 /// is too large.
 ///
 /// # Errors
 ///
 /// [`Failure::Limit`] when the host does not have the fuel.
-pub(super) fn of_block(block: &Block) -> Result<u64, Failure> {
-    let units = |is_exact| {
+pub(super) fn of_block(block: &Block) -> Result<Size, Failure> {
+    let size = |is_exact| {
         let mut count = Count::new(is_exact);
         count.block(block)?;
-        check_fuel(count.units).map(|()| count.units)
+        count.size()
     };
-    units(false).or_else(|_| units(true))
+    size(false).or_else(|_| size(true))
 }
 
-/// Asks the host for the fuel to write `meta`.
+/// The size of `meta`. The release of its memory uses less.
 ///
 /// # Errors
 ///
 /// [`Failure::Limit`] when the host does not have the fuel.
-pub(super) fn check_meta(meta: &Meta) -> Result<(), Failure> {
+pub(super) fn of_meta(meta: &Meta) -> Result<Size, Failure> {
     let mut count = Count::new(true);
     for (name, value) in &meta.0 {
         count.text(name)?;
         count.meta(value)?;
     }
-    check_fuel(count.units)
+    count.size()
 }
 
 impl Count {
@@ -86,7 +123,19 @@ impl Count {
             units: 0,
             ask_at: UNASKED_UNITS,
             is_exact,
+            level: 0,
+            depth: 0,
         }
+    }
+
+    fn size(&self) -> Result<Size, Failure> {
+        let &Count { units, depth, .. } = self;
+        check_fuel(units).map(|()| Size { units, depth })
+    }
+
+    fn enter(&mut self) {
+        self.level += 1;
+        self.depth = self.depth.max(self.level);
     }
 
     fn add(&mut self, units: u64) -> Result<(), Failure> {
@@ -98,22 +147,13 @@ impl Count {
         check_fuel(self.units)
     }
 
-    /// The fuel of `text`. A text of one word is short, so this does not ask the host.
-    fn text_units(&self, text: &str) -> u64 {
-        let len = text.len() as u64;
-        if !self.is_exact {
-            return UNITS_OF_FIRST_ESCAPE + len * (UNITS_PER_TEXT_BYTE + UNITS_PER_ESCAPE);
-        }
-        let units = len * UNITS_PER_TEXT_BYTE;
-        match escapes(text) {
-            0 => units,
-            escapes => units + UNITS_OF_FIRST_ESCAPE + escapes * UNITS_PER_ESCAPE,
-        }
-    }
-
     fn text(&mut self, text: &str) -> Result<(), Failure> {
-        self.add(text.len() as u64 * UNITS_PER_TEXT_BYTE)?;
-        self.add(self.text_units(text))
+        let len = text.len() as u64;
+        self.add(len * UNITS_PER_TEXT_BYTE)?;
+        self.add(match self.is_exact {
+            true => escape_units(text),
+            false => largest_escape_units(1, len),
+        })
     }
 
     fn texts<'t>(&mut self, texts: impl IntoIterator<Item = &'t Text>) -> Result<(), Failure> {
@@ -140,29 +180,54 @@ impl Count {
 
     fn inlines(&mut self, inlines: &[Inline]) -> Result<(), Failure> {
         const UNITS_PER_WORD: u64 = 160;
-        const UNITS_PER_SPACE: u64 = 41;
+        const UNITS_PER_SPACE: u64 = 45;
+        const UNITS_PER_BREAK: u64 = 80;
+        /// The encoder has a quick copy for a word of this length.
+        const USUAL_WORD: RangeInclusive<usize> = 1..=24;
+        const UNITS_PER_UNUSUAL_WORD: u64 = 180;
         /// To add the units of each word uses more fuel than one sum of a group.
         const GROUP: usize = 128;
+        const LONG_WORD: usize = 1 << 10;
+        let is_exact = self.is_exact;
+        self.enter();
         for group in inlines.chunks(GROUP) {
-            let mut units = 0;
+            let (mut words, mut bytes, mut breaks, mut units) = (0, 0, 0, 0);
             for inline in group {
                 match inline {
-                    Inline::Str(text) => units += UNITS_PER_WORD + self.text_units(text),
-                    Inline::Space | Inline::SoftBreak | Inline::LineBreak => {
-                        units += UNITS_PER_SPACE;
+                    Inline::Str(text) if is_exact && text.len() > LONG_WORD => {
+                        self.add(UNITS_PER_WORD)?;
+                        self.text(text)?;
                     }
+                    Inline::Str(text) => {
+                        words += 1;
+                        bytes += text.len() as u64;
+                        if is_exact {
+                            units += escape_units(text);
+                            if !USUAL_WORD.contains(&text.len()) {
+                                units += UNITS_PER_UNUSUAL_WORD;
+                            }
+                        }
+                    }
+                    Inline::Space | Inline::SoftBreak => {}
+                    Inline::LineBreak => breaks += 1,
                     inline => self.inline(inline)?,
                 }
             }
-            self.add(units)?;
+            if !is_exact {
+                units = largest_escape_units(words, bytes);
+            }
+            units += words * UNITS_PER_WORD + bytes * UNITS_PER_TEXT_BYTE;
+            units += breaks * UNITS_PER_BREAK;
+            self.add(units + group.len() as u64 * UNITS_PER_SPACE)?;
         }
+        self.level -= 1;
         Ok(())
     }
 
     /// Counts an inline that is not a word or a space.
     fn inline(&mut self, inline: &Inline) -> Result<(), Failure> {
         const UNITS_PER_WRAPPER: u64 = 480;
-        const UNITS_PER_CODE: u64 = 310;
+        const UNITS_PER_CODE: u64 = 370;
         const UNITS_PER_MATH: u64 = 460;
         const UNITS_PER_RAW: u64 = 740;
         const UNITS_PER_LINK: u64 = 2_100;
@@ -225,11 +290,16 @@ impl Count {
     }
 
     fn blocks(&mut self, blocks: &[Block]) -> Result<(), Failure> {
-        blocks.iter().try_for_each(|block| self.block(block))
+        self.enter();
+        for block in blocks {
+            self.block(block)?;
+        }
+        self.level -= 1;
+        Ok(())
     }
 
     fn items(&mut self, items: &[Vec<Block>]) -> Result<(), Failure> {
-        const UNITS_PER_ITEM: u64 = 160;
+        const UNITS_PER_ITEM: u64 = 225;
         items.iter().try_for_each(|item| {
             self.add(UNITS_PER_ITEM)?;
             self.blocks(item)
@@ -239,6 +309,7 @@ impl Count {
     fn block(&mut self, block: &Block) -> Result<(), Failure> {
         const UNITS_PER_BLOCK: u64 = 350;
         const UNITS_PER_CODE_BLOCK: u64 = 100;
+        const UNITS_PER_RAW_BLOCK: u64 = 60;
         const UNITS_PER_ORDERED_LIST: u64 = 120;
         const UNITS_PER_LINE: u64 = 530;
         const UNITS_PER_DEFINITION: u64 = 1_100;
@@ -258,6 +329,7 @@ impl Count {
                 self.text(&code.1)
             }
             Block::RawBlock(raw) => {
+                self.add(UNITS_PER_RAW_BLOCK)?;
                 self.text(raw.0.as_str())?;
                 self.text(&raw.1)
             }
@@ -313,7 +385,7 @@ impl Count {
 
     fn rows(&mut self, rows: &[Row]) -> Result<(), Failure> {
         const UNITS_PER_ROW: u64 = 250;
-        const UNITS_PER_CELL: u64 = 200;
+        const UNITS_PER_CELL: u64 = 340;
         for row in rows {
             self.add(UNITS_PER_ROW)?;
             self.attr(&row.attr)?;

@@ -443,7 +443,7 @@ fn prepare(
         host,
     )? {
         NativeRun::Exit(code) => return Ok(Err(code)),
-        NativeRun::Convert(settings, positional) => (*settings, positional),
+        NativeRun::Convert(settings, positional, _) => (*settings, positional),
     };
     if settings.native.output_dir.is_some() {
         return Err(option_error(cold!(
@@ -456,8 +456,7 @@ fn prepare(
     let Some(output) = settings.output_file.clone().filter(|path| path != "-") else {
         return Err(option_error(cold!("give the output file with -o OUTPUT.")));
     };
-    let mut inputs = settings.input_files.clone().unwrap_or_default();
-    inputs.extend(positional.iter().cloned());
+    let inputs = crate::convert::input_files(&settings, positional.clone());
     if inputs.is_empty() || inputs.iter().any(|input| input == "-") {
         return Err(option_error(cold!(
             "give an input file. Standard input cannot be watched."

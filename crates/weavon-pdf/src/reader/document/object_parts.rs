@@ -3,9 +3,13 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use weavon_core::Context;
+use weavon_cos::{
+    ObjRef, Token,
+    read::{Counted, ReadFault},
+};
 
 use super::super::budget::Steps;
-use super::super::parser::{Dict, Object, Parser, Token, parse_error};
+use super::super::parser::{Dict, Object, read_error};
 use super::Document;
 use super::entries::Entries;
 use crate::PdfResult as Result;
@@ -15,7 +19,7 @@ const MAX_KEPT_TOKENS: usize = 1 << 17;
 
 /// The entries of a stream that PDF/A-2 has rules for.
 fn is_kept(key: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         key,
         "DecodeParms" | "F" | "FDecodeParms" | "FFilter" | "Filter" | "Length" | "Metadata"
     )
@@ -46,30 +50,30 @@ impl ObjectParts {
 
     pub(super) fn read(
         &mut self,
-        parser: &mut Parser<'_>,
+        parser: &mut Counted<'_>,
         entries: &Entries,
         context: &Context,
     ) -> Result<Object> {
         *self = ObjectParts::new(self.first_beyond_size, false);
-        let start = parser.lexer.pos;
-        parser.lexer.max_tokens = parser.lexer.tokens + MAX_KEPT_TOKENS;
-        let object = parser.object();
-        if !parser.lexer.at_token_limit() {
+        let start = parser.pos();
+        parser.set_token_limit(parser.tokens() + MAX_KEPT_TOKENS);
+        let object = parser.object_as::<Object>().map_err(read_error);
+        if !parser.at_token_limit() {
             return object;
         }
         *self = ObjectParts::new(self.first_beyond_size, true);
-        self.bytes_read_again = parser.lexer.pos - start;
-        parser.lexer.pos = start;
-        parser.lexer.max_tokens = usize::MAX;
+        self.bytes_read_again = parser.pos() - start;
+        parser.lexer().pos = start;
+        parser.set_token_limit(usize::MAX);
         let mut scan = Scan {
             parts: self,
             entries,
             steps: Steps::new(usize::MAX, Some(context)),
         };
-        match parser.lexer.next()? {
+        match parser.next_token().map_err(read_error)? {
             Some(Token::DictOpen) => scan.dictionary(parser),
             Some(token) => scan.value(parser, token, 0).map(|_| Object::Null),
-            None => Err(parse_error(note!("unexpected end of data"))),
+            None => Err(read_error(ReadFault::End)),
         }
     }
 }
@@ -81,43 +85,44 @@ struct Scan<'s> {
 }
 
 impl Scan<'_> {
-    fn dictionary(&mut self, parser: &mut Parser<'_>) -> Result<Object> {
+    fn dictionary(&mut self, parser: &mut Counted<'_>) -> Result<Object> {
         let mut kept = Dict::new();
-        while let Some((key, token)) = parser.entry()? {
+        while let Some((key, token)) = parser.entry().map_err(read_error)? {
+            let key = key.into_string_lossy();
             if !is_kept(&key) {
                 self.value(parser, token, 1)?;
                 continue;
             }
-            let (tokens, start) = (parser.lexer.tokens, parser.lexer.pos);
-            parser.lexer.max_tokens = tokens + (MAX_KEPT_TOKENS - self.parts.kept_tokens);
-            kept.insert(key, parser.object_from(token, 1)?);
-            self.parts.kept_tokens += parser.lexer.tokens - tokens;
-            self.parts.kept_bytes += parser.lexer.pos - start;
-            parser.lexer.max_tokens = usize::MAX;
+            let (tokens, start) = (parser.tokens(), parser.pos());
+            parser.set_token_limit(tokens + (MAX_KEPT_TOKENS - self.parts.kept_tokens));
+            kept.insert(key, parser.value_as(token, 1).map_err(read_error)?);
+            self.parts.kept_tokens += parser.tokens() - tokens;
+            self.parts.kept_bytes += parser.pos() - start;
+            parser.set_token_limit(usize::MAX);
         }
         Ok(Object::Dict(Rc::new(kept)))
     }
 
     fn value<'d>(
         &mut self,
-        parser: &mut Parser<'d>,
+        parser: &mut Counted<'d>,
         token: Token<'d>,
         depth: usize,
-    ) -> Result<Option<Object>> {
+    ) -> Result<Option<ObjRef>> {
         self.steps.step()?;
         match token {
             Token::ArrayOpen => {
-                parser.check_depth(depth)?;
-                while let Some(token) = parser.item()? {
+                parser.check_depth(depth).map_err(read_error)?;
+                while let Some(token) = parser.item().map_err(read_error)? {
                     self.value(parser, token, depth + 1)?;
                 }
             }
             Token::DictOpen => {
-                parser.check_depth(depth)?;
+                parser.check_depth(depth).map_err(read_error)?;
                 let mut metadata = None;
-                while let Some((key, token)) = parser.entry()? {
+                while let Some((key, token)) = parser.entry().map_err(read_error)? {
                     let value = self.value(parser, token, depth + 1)?;
-                    if key == "Metadata" {
+                    if key.as_bytes() == b"Metadata" {
                         metadata = value;
                     }
                 }
@@ -126,20 +131,21 @@ impl Scan<'_> {
                 }
             }
             token => {
-                let value = parser.object_from(token, depth)?;
-                if value.ref_id().is_some() {
-                    self.keep(value.clone(), false);
-                    return Ok(Some(value));
+                let value = parser
+                    .value_as::<Object>(token, depth)
+                    .map_err(read_error)?;
+                if let Object::Ref(id, generation) = value {
+                    let reference = ObjRef::new(id, generation);
+                    self.keep(reference, false);
+                    return Ok(Some(reference));
                 }
             }
         }
         Ok(None)
     }
 
-    fn keep(&mut self, reference: Object, is_metadata: bool) {
-        let Some(id) = reference.ref_id() else {
-            return;
-        };
+    fn keep(&mut self, reference: ObjRef, is_metadata: bool) {
+        let id = reference.num;
         let is_needed = is_metadata || id >= self.parts.first_beyond_size;
         if !is_needed
             || self.entries.get(id).is_none()
@@ -147,6 +153,7 @@ impl Scan<'_> {
         {
             return;
         }
+        let reference = Object::Ref(id, reference.generation);
         self.parts.kept.push(if is_metadata {
             let mut dict = Dict::new();
             dict.insert("Metadata".to_owned(), reference);
@@ -160,12 +167,12 @@ impl Scan<'_> {
 impl Document<'_> {
     pub(super) fn read_object(
         &self,
-        parser: &mut Parser<'_>,
+        parser: &mut Counted<'_>,
         parts: Option<&mut ObjectParts>,
     ) -> Result<Object> {
         match parts {
             Some(parts) => parts.read(parser, &self.entries, self.context),
-            None => parser.object(),
+            None => parser.object_as::<Object>().map_err(read_error),
         }
     }
 

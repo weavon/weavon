@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use std::ops::ControlFlow::{self, Break, Continue};
 use weavon_ast::{Attr, Format as RawFormat, Inline, Target};
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::{Atom, Cursor, Mark, Matches, Parser, is_image, markup_space, t2t_macro};
 
@@ -31,7 +32,7 @@ impl Parser<'_> {
                 let punctuation = next
                     .chars()
                     .next()
-                    .filter(|c| !c.is_alphanumeric() && !c.is_whitespace() && *c != ch);
+                    .filter(|c| !is_haskell_alphanum(*c) && !c.is_whitespace() && *c != ch);
                 let attached = punctuation.map_or(0, |p| {
                     weavon_core::shared::str_from(next, p.len_utf8())
                         .bytes()

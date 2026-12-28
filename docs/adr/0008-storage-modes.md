@@ -1,6 +1,6 @@
 # 0008. Storage modes
 
-Status. Accepted. Recorded on 2026-12-09. The modes are accepted. The command names in the table come from [0001](0001-commands.md). When a name changes there, the row in this record follows the new name. The raw copy of container entries, the byte-range splice and the two `edit` rows for them come with [0012](0012-revisions-and-anchors.md), which is proposed. They bind when the owner accepts 0012.
+Status. Accepted. Recorded on 2026-12-09. The modes are accepted. The command names in the table come from [0001](0001-commands.md). When a name changes there, the row in this record follows the new name. The raw copy of container entries, the byte-range splice and the two `edit` rows for them come with [0012](0012-revisions-and-anchors.md), accepted on 2026-12-25.
 
 ## Context
 
@@ -42,7 +42,7 @@ An overlay has one of three forms. The form depends on the input format.
 | Raw copy of container entries | DOCX, PPTX, XLSX, ODT, EPUB | `weavon-archive` copies each ZIP entry that the edit does not touch, with its compressed bytes and its CRC (cyclic redundancy check) unchanged. It writes new bytes only for the changed entries and for the package parts that list them. These are `[Content_Types].xml` and the relationship parts in DOCX, PPTX and XLSX, `META-INF/manifest.xml` in ODT, and the package document in EPUB. |
 | Byte-range splice | Markdown, HTML, LaTeX and the other text formats | The writer copies the source text and replaces only the byte ranges of the changed blocks. Each byte outside these ranges stays the same. |
 
-[0012](0012-revisions-and-anchors.md) gives the checks of an edit that writes in place, and the receipt that maps each old locator to its new locator.
+[0012](0012-revisions-and-anchors.md) gives the checks of an edit that writes in place, and the receipt that lists each changed part and each moved locator.
 
 `redact` never uses this mode. An incremental update keeps the original bytes in the file (ISO 32000-1, 7.5.6), so the redacted text would stay in the file.
 

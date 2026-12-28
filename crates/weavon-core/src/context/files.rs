@@ -333,7 +333,7 @@ pub(super) fn read_open_file(file: std::fs::File, max_bytes: Option<usize>) -> i
 /// the opened handle (never clearing `O_NONBLOCK` on a non-regular file).
 pub(super) fn open_real_regular_file(path: &str) -> io::Result<std::fs::File> {
     #[cfg(unix)]
-    let file = open_nonblock_unix(Path::new(path), false)?;
+    let file = open_nonblock_unix(&crate::os_path::decode(path), false)?;
     #[cfg(not(unix))]
     let file = std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))?;
     require_regular(file, Path::new(path))
@@ -498,7 +498,7 @@ fn open_input(path: &str) -> io::Result<(Vec<u8>, std::fs::File)> {
 
     let refused = |reason: &'static str| io::Error::new(io::ErrorKind::InvalidInput, reason);
     let mut start = Vec::new();
-    let mut file = open_nonblock_unix(Path::new(path), false)?;
+    let mut file = open_nonblock_unix(&crate::os_path::decode(path), false)?;
     let meta = file.metadata()?;
     let kind = meta.file_type();
     if kind.is_file() || kind.is_dir() || is_null_device(&meta) {
@@ -591,6 +591,7 @@ pub(super) fn list_real_directory(path: &str) -> io::Result<Vec<Text>> {
     for entry in std::fs::read_dir(path)? {
         out.push(name_text(entry?.file_name())?);
     }
+    out.sort_cold();
     Ok(out)
 }
 
@@ -627,6 +628,7 @@ pub(super) fn temporary_folder_names(template: &str) -> impl Iterator<Item = Str
 }
 
 pub(super) fn real_path_kind(path: &str, follow_links: bool) -> io::Result<PathKind> {
+    let path = crate::os_path::decode(path);
     let metadata = if follow_links {
         std::fs::metadata(path)
     } else {

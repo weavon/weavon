@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use weavon::Text;
+use weavon::ast::SortCold as _;
 use weavon::byte_source::ByteSource;
 use weavon::pack::{PackError, PackKind, PackManifest, PackName, VerifiedPack};
 use weavon::revision::Sha256Digest;
@@ -159,8 +160,9 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
     ));
     let mut parents = vec![String::new()];
     while let Some(parent) = parents.pop() {
-        for entry in fs::read_dir(folder.join(&parent))? {
-            let entry = entry?;
+        let mut entries = fs::read_dir(folder.join(&parent))?.collect::<io::Result<Vec<_>>>()?;
+        entries.sort_cold_by_key(|entry| entry.file_name());
+        for entry in entries {
             let path = weavon_data::concat2(&parent, &entry.file_name().to_string_lossy());
             let kind = entry.file_type()?;
             if kind.is_dir() {
@@ -179,8 +181,8 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
             return Err(refuse(&entry.path(), cold!("is not a file of the pack")));
         }
     }
-    match expected.first() {
-        Some((path, ..)) => Err(refuse(&folder.join(path), "is missing")),
+    match expected.iter().map(|(path, ..)| *path).min() {
+        Some(path) => Err(refuse(&folder.join(path), "is missing")),
         None => Ok(()),
     }
 }

@@ -360,6 +360,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-base"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-buildutil"
 version = "0.3.3"
 dependencies = [
@@ -397,10 +401,10 @@ dependencies = [
  "rustix",
  "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
- "weavon-scene",
  "weavon-templates",
 ]
 
@@ -468,6 +472,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -477,6 +482,7 @@ name = "weavon-plugin-kit"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
@@ -504,6 +510,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -513,6 +520,7 @@ name = "weavon-plugin-provenance"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
@@ -526,6 +534,7 @@ name = "weavon-plugin-regional"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
@@ -542,6 +551,7 @@ version = "0.1.0"
 name = "weavon-plugin-study"
 version = "0.1.0"
 dependencies = [
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-commonmark",
@@ -575,13 +585,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "weavon-scene"
-version = "0.3.3"
-dependencies = [
- "weavon-ast",
-]
-
-[[package]]
 name = "weavon-templates"
 version = "0.3.3"
 dependencies = [
@@ -600,6 +603,9 @@ dependencies = [
 [[package]]
 name = "weavon-yaml"
 version = "0.3.3"
+dependencies = [
+ "weavon-ast",
+]
 
 [[package]]
 name = "winapi"

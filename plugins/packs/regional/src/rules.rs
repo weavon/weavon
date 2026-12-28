@@ -1,9 +1,16 @@
-use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Work, can_hold, check_fuel, sort_by};
+use weavon_plugin_sdk::{Failure, proceed};
 
-const UNITS_PER_SEGMENT: u64 = 800;
+const UNITS_PER_SEGMENT: u64 = 900;
+/// The measured fuel to compare two segments or two positions.
+const UNITS_PER_COMPARISON: u64 = 40;
+/// The measured fuel to find the position of a segment, for each time that the number of
+/// segments doubles.
+const UNITS_PER_SEARCH: u64 = 25;
+/// The measured fuel to find whether a line is in a table.
+const UNITS_PER_MEMBER: u64 = 115;
 const UNITS_PER_PAIR: u64 = 210;
-const UNITS_PER_PLACE_AND_LINE: u64 = 11;
+const UNITS_PER_PLACE_AND_LINE: u64 = 23;
 
 const MAX_SEGMENTS: usize = 512;
 const MAX_PLACES: usize = 1 << 14;
@@ -61,6 +68,8 @@ impl Rules {
     pub(crate) fn tables(self, tolerance: f32, work: &Work) -> Result<Vec<Ruled>, Failure> {
         let segments = self.horizontal.len() + self.vertical.len();
         work.spend(segments, UNITS_PER_SEGMENT)?;
+        let doubles = u64::from(segments.max(1).ilog2());
+        check_fuel(segments as u64 * doubles * UNITS_PER_SEARCH)?;
         let horizontal = join(self.horizontal, tolerance);
         let vertical = join(self.vertical, tolerance);
         if horizontal.len() > MAX_SEGMENTS || vertical.len() > MAX_SEGMENTS {
@@ -71,20 +80,30 @@ impl Rules {
         for (h, line) in horizontal.iter().enumerate() {
             for (v, post) in vertical.iter().enumerate() {
                 if line.covers(post.at, tolerance) && post.covers(line.at, tolerance) {
-                    let (line, post) = (root(&group, h), root(&group, horizontal.len() + v));
+                    let line = root(&mut group, h);
+                    let post = root(&mut group, horizontal.len() + v);
                     if let Some(parent) = group.get_mut(line.max(post)) {
                         *parent = line.min(post);
                     }
                 }
             }
         }
+        for at in 0..group.len() {
+            let first = root(&mut group, at);
+            if let Some(parent) = group.get_mut(at) {
+                *parent = first;
+            }
+        }
         (0..horizontal.len())
             .filter(|&at| group.get(at) == Some(&at))
             .filter_map(|at| {
+                if let Err(failure) = work.spend(group.len(), UNITS_PER_MEMBER) {
+                    return Some(Err(failure));
+                }
                 let members = |lines: &[Segment], first: usize| -> Vec<Segment> {
                     let lines = lines.iter().zip(first..);
                     lines
-                        .filter(|&(_, index)| root(&group, index) == at)
+                        .filter(|&(_, index)| group.get(index) == Some(&at))
                         .map(|(line, _)| *line)
                         .collect()
                 };
@@ -99,37 +118,48 @@ impl Rules {
     }
 }
 
-fn root(group: &[usize], mut at: usize) -> usize {
+/// Finds the first line of a group, and makes the way to it shorter for the next search.
+fn root(group: &mut [usize], mut at: usize) -> usize {
     while let Some(&parent) = group.get(at)
         && parent != at
     {
-        at = parent;
+        let next = group.get(parent).copied().unwrap_or(parent);
+        if let Some(parent) = group.get_mut(at) {
+            *parent = next;
+        }
+        at = next;
     }
     at
 }
 
 fn join(mut lines: Vec<Segment>, tolerance: f32) -> Vec<Segment> {
     lines.retain(|line| line.at.is_finite() && line.from.is_finite() && line.to.is_finite());
+    if !can_hold(lines.len() * size_of::<f32>()) {
+        return Vec::new();
+    }
     let positions = edges(lines.iter().map(|line| line.at), tolerance);
+    if !proceed(0) {
+        return Vec::new();
+    }
     for line in &mut lines {
         line.at = nearest(&positions, line.at).unwrap_or(line.at);
     }
-    lines.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.from.total_cmp(&b.from)));
-    let mut joined: Vec<Segment> = Vec::new();
-    for line in lines {
-        match joined.last_mut() {
-            Some(last) if last.at == line.at && line.from <= last.to + tolerance => {
-                last.to = last.to.max(line.to);
-            }
-            _ => joined.push(line),
+    sort_by(&mut lines, UNITS_PER_COMPARISON, |a, b| {
+        a.at.total_cmp(&b.at).then(a.from.total_cmp(&b.from))
+    });
+    lines.dedup_by(|line, last| {
+        let continues = last.at == line.at && line.from <= last.to + tolerance;
+        if continues {
+            last.to = last.to.max(line.to);
         }
-    }
-    joined
+        continues
+    });
+    lines
 }
 
 fn edges(positions: impl Iterator<Item = f32>, tolerance: f32) -> Vec<f32> {
     let mut positions: Vec<f32> = positions.collect();
-    positions.sort_by(f32::total_cmp);
+    sort_by(&mut positions, UNITS_PER_COMPARISON, f32::total_cmp);
     positions.dedup_by(|next, edge| *next - *edge <= tolerance);
     positions
 }

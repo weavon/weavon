@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::reader::{Parser, append_paragraph, is_code_block_tag};
 use crate::scan::{Scan, attrs, char_len, line_end};
@@ -678,7 +679,9 @@ fn media_row_start(
             return (stop, Some(Refusal::Argument(at)));
         }
         let name = at + braces;
-        if braces < 2 || !text(name, close).starts_with(|c: char| c.is_alphanumeric() || c == ':') {
+        if braces < 2
+            || !text(name, close).starts_with(|c: char| is_haskell_alphanum(c) || c == ':')
+        {
             return (stop, Some(Refusal::Char(name)));
         }
         let Some(template) = scan.region(at, close) else {

@@ -10,7 +10,7 @@ mod texts;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use texts::Texts;
+use texts::{Texts, similar_together};
 
 fn main() -> io::Result<()> {
     let manifest = env::var_os("CARGO_MANIFEST_DIR")
@@ -101,24 +101,21 @@ fn pack_files(data: &Path, texts: &mut Texts) -> io::Result<()> {
         paths.push(format!("templates/{name}"));
     }
     paths.sort_by_key(|path| (file_group(path), path.clone()));
-    let groups: Vec<&[String]> = paths
-        .chunk_by(|a, b| file_group(a) == file_group(b))
-        .collect();
-    for (index, group) in groups.iter().enumerate() {
+    let mut names = Vec::new();
+    for group in paths.chunk_by(|a, b| file_group(a) == file_group(b)) {
         let mut files = Vec::new();
-        for path in *group {
-            files.push(read(&data.join(path))?);
+        for path in group {
+            let name = path.replace("templates/default.", DEFAULT_TEMPLATE_MARK);
+            files.push((name, read(&data.join(path))?));
         }
-        if index + 1 == groups.len() {
+        let (group_names, mut files) = similar_together(files);
+        names.extend(group_names);
+        if names.len() == paths.len() {
             let aliases = read(&data.join("babel_aliases.tsv"))?;
             files.extend(aliases.split_once('\n').map(|(_, rows)| rows.to_string()));
         }
         texts.add(&files)?;
     }
-    let names: Vec<String> = paths
-        .iter()
-        .map(|path| path.replace("templates/default.", DEFAULT_TEMPLATE_MARK))
-        .collect();
     texts.list("FILES", &names);
     texts.list("DEFAULT_TEMPLATE_MARK", &[DEFAULT_TEMPLATE_MARK]);
     texts.number("BABEL_ALIASES", names.len());
@@ -155,10 +152,10 @@ fn pack_labels(data: &Path, texts: &mut Texts) -> io::Result<()> {
             "terms.tsv: a tag occurs in two places or has other terms",
         ));
     }
-    let script_order = |a: &Labels, b: &Labels| a.2.cmp(&b.2);
-    tags.sort_by(script_order);
-    let values: Vec<String> = tags.iter().map(|(.., values)| values.join("\n")).collect();
-    let tags: Vec<&str> = tags.iter().map(|&(tag, ..)| tag).collect();
+    let labels = tags
+        .iter()
+        .map(|(tag, _, values)| (*tag, values.join("\n")));
+    let (tags, values) = similar_together(labels.collect());
     let first = texts.add(&values)?;
     texts.number("LABELS", first);
     texts.number("LABEL_TAG_COUNT", tags.len());
@@ -181,22 +178,22 @@ fn pack_cold_tables(data: &Path, texts: &mut Texts) -> io::Result<String> {
     let dir = data.join("cold");
     let mut names = file_names(&dir)?;
     names.retain(|name| name.ends_with(".txt"));
-    names.sort_by_key(|name| {
-        let other = !name.ends_with("_languages.txt");
-        (cold_group(name), other, name.clone())
-    });
+    names.sort_by_key(|name| (cold_group(name), name.clone()));
+    let mut ordered = Vec::new();
     let mut first = None;
     for group in names.chunk_by(|a, b| cold_group(a) == cold_group(b)) {
         let mut tables = Vec::new();
         for name in group {
-            tables.push(read(&dir.join(name))?);
+            tables.push((name, read(&dir.join(name))?));
         }
+        let (group_names, tables) = similar_together(tables);
+        ordered.extend(group_names);
         let slot = texts.add(&tables)?;
         first.get_or_insert(slot);
     }
     texts.number("COLD", first.unwrap_or_default());
     let mut ids = String::new();
-    for (id, name) in names.iter().enumerate() {
+    for (id, name) in ordered.iter().enumerate() {
         let name = name.trim_end_matches(".txt").to_ascii_uppercase();
         ids += &format!("pub const {name}: usize = {id};\n");
     }

@@ -738,6 +738,21 @@ fn scratch(name: &str) -> String {
 }
 
 #[test]
+fn deterministic_directory_listings_use_name_bytes() {
+    let dir = scratch("directory-order");
+    for name in ["b", "a", "C"] {
+        std::fs::write(Path::new(&dir).join(name), []).unwrap();
+    }
+    let names = NativeHost.list_directory(&dir).unwrap();
+    #[cfg(unix)]
+    let pinned = OpenFolder::open(Path::new(&dir)).unwrap().names().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(names, ["C", "a", "b"]);
+    #[cfg(unix)]
+    assert_eq!(pinned, ["C", "a", "b"]);
+}
+
+#[test]
 fn native_host_manages_files_and_directories() {
     let dir = scratch("files");
     let mut host = NativeHost;
@@ -1304,7 +1319,7 @@ fn policy_host_compares_ip_addresses_in_canonical_form() {
 #[test]
 fn a_new_context_is_in_compat_mode_with_empty_native_state() {
     let context = Context::pure();
-    assert_eq!(context.compat_mode(), crate::CompatMode::Pandoc3_14);
+    assert_eq!(context.compat_mode(), crate::CompatMode::Pandoc);
     assert!(context.source_map().is_empty());
     assert!(context.span_table().is_empty());
     assert!(context.diagnostics().is_empty());
@@ -1312,7 +1327,7 @@ fn a_new_context_is_in_compat_mode_with_empty_native_state() {
     assert!(context.progress_sink().is_none());
     let mut context = context.with_compat(crate::CompatMode::Native);
     assert!(context.compat_mode().is_native());
-    context.set_compat_mode(crate::CompatMode::Pandoc3_14);
+    context.set_compat_mode(crate::CompatMode::Pandoc);
     assert!(context.compat_mode().is_compat());
 }
 
@@ -1863,7 +1878,8 @@ fn a_cancel_token_stops_the_template_renders() {
 
 #[test]
 fn the_layout_stop_follows_the_cancel_token() {
-    use weavon_layout::{Parts, literal, space};
+    use weavon_layout::{literal, space};
+    use weavon_templates::Parts;
     let mut context = Context::pure();
     assert!(context.layout_stop().is_none());
     let token = crate::CancelToken::new();
@@ -1877,18 +1893,19 @@ fn the_layout_stop_follows_the_cancel_token() {
     let mut body = context
         .template_body(&template, &mut fields, Some(40))
         .expect("the template has one body");
-    body.push(literal("before"));
+    body.push(literal("before").into());
     token.cancel();
     assert!(stop().step());
     for i in 0..4_000 {
-        body.push(literal(format!("w{i}")) + space());
+        body.push((literal(format!("w{i}")) + space()).into());
     }
     assert_eq!(context.finish_template_body(body), Err(Error::Cancelled));
 }
 
 #[test]
 fn a_large_body_renders_as_in_one_piece() {
-    use weavon_layout::{Doc, Parts, blankline, cr, literal, space};
+    use weavon_layout::{Doc, blankline, cr, literal, space};
+    use weavon_templates::Parts;
     let compile = |source: &str| {
         weavon_templates::Template::compile("t", source, 16, &mut |_| Err::<String, ()>(()))
             .expect("the template compiles")
@@ -1935,7 +1952,7 @@ fn a_large_body_renders_as_in_one_piece() {
                 let parts = context.template_body(&template, &mut fields, width);
                 assert_eq!(parts.is_some(), streams, "{source:?}");
                 if let Some(mut out) = parts {
-                    out.push_items(body.clone());
+                    out.push_items(body.clone().into());
                     let text = context.finish_template_body(out).expect("the body fits");
                     assert_eq!(text.as_ref(), Some(&expected), "{source:?} in parts");
                 }

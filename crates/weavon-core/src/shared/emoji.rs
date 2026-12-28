@@ -7,70 +7,25 @@ use weavon_ast::SortCold as _;
 
 use weavon_ast::Text;
 
-use super::entities::{BloomFilter, has_bit};
-use super::packed;
-
-#[rustfmt::skip]
-#[path = "../../data/emoji_tables.rs"]
-#[allow(dead_code, reason = "`build.rs` reads the other tables of this file")]
-mod emoji_tables;
+use super::packed::{self, NameFilter};
 
 /// The largest number of characters of an emoji.
 const MAX_EMOJI_CHARS: usize = 8;
 
-static ALIASES: BloomFilter<2560> =
-    BloomFilter::new(emoji_tables::EMOJI_TEXT, &emoji_tables::EMOJI_BY_ALIAS);
+static ALIASES: NameFilter =
+    NameFilter::new(include_bytes!(concat!(env!("OUT_DIR"), "/emoji.filter")), 7);
 
-static STARTS: Starts = Starts::new();
-
-/// One bit for each character that starts an emoji without U+FE0F after it.
+/// The low 16 bits of each character that starts an emoji without U+FE0F after
+/// it, in the format of [`packed::in_runs`].
 ///
 /// U+FE0F is the second character of each other emoji, for example `#`
 /// U+FE0F U+20E3.
-struct Starts([u8; 640]);
+static STARTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/emoji.starts"));
 
-impl Starts {
-    const fn new() -> Self {
-        use emoji_tables::{EMOJI_BY_ALIAS, EMOJI_TEXT};
-        let mut bits = [0; 640];
-        let mut row = 0;
-        while row < EMOJI_BY_ALIAS.len() {
-            let (_, (start, end)) = EMOJI_BY_ALIAS[row];
-            let (head, _) = EMOJI_TEXT.as_bytes().split_at(end as usize);
-            let (first, rest) = split_char(head.split_at(start as usize).1);
-            if !matches!(rest, [0xEF, 0xB8, 0x8F, ..]) {
-                let position = Self::position(first);
-                bits[position / 8] |= 1 << (position % 8);
-            }
-            row += 1;
-        }
-        Self(bits)
-    }
-
-    fn contains(&self, c: char) -> bool {
-        has_bit(&self.0, Self::position(u32::from(c)))
-    }
-
-    /// A character outside the two blocks has a position after the last bit,
-    /// so that [`Starts::new`] does not compile when it needs one.
-    const fn position(c: u32) -> usize {
-        match c {
-            0x2300..=0x2BFF => (c - 0x2300) as usize,
-            0x1F000..=0x1FAFF => (c - 0x1F000 + 0x900) as usize,
-            _ => usize::MAX,
-        }
-    }
-}
-
-const fn split_char(text: &[u8]) -> (u32, &[u8]) {
-    let length = text[0].leading_ones() as usize;
-    let mut c = text[0] as u32 & (0x7F >> length);
-    let mut i = 1;
-    while i < length {
-        c = c << 6 | (text[i] & 0x3F) as u32;
-        i += 1;
-    }
-    (c, text.split_at(i).1)
+/// Returns `false` for a character that starts no emoji without U+FE0F after it.
+fn may_start_emoji(c: char) -> bool {
+    matches!(c, '\u{2300}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}')
+        && packed::in_runs(STARTS.as_chunks().0, c)
 }
 
 /// A string of [`Tables::text`]: its start and end byte offsets.
@@ -262,7 +217,7 @@ pub fn replace_emoji_with_aliases(text: &str) -> Text {
 fn longest_emoji(text: &str) -> Option<(usize, &'static str)> {
     let mut chars = text.chars();
     let first = chars.next()?;
-    if !STARTS.contains(first) && chars.next() != Some('\u{FE0F}') {
+    if !may_start_emoji(first) && chars.next() != Some('\u{FE0F}') {
         return None;
     }
     let mut ends = [0; MAX_EMOJI_CHARS];

@@ -1,5 +1,6 @@
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alpha;
 
 /// The text of the tokens read since each open recording started. The
 /// recordings share one log, so a token is copied once however many are open.
@@ -14,10 +15,10 @@ pub struct Recorders {
 /// True when `text` ends with a control word such as `\alpha`. As Pandoc
 /// joins tokens, a space comes between such a word and a letter after it.
 fn ends_with_control_word(text: &str) -> bool {
-    if !text.ends_with(char::is_alphabetic) {
+    if !text.ends_with(is_haskell_alpha) {
         return false;
     }
-    let before = text.trim_end_matches(|ch: char| ch.is_alphabetic() || ch == '@');
+    let before = text.trim_end_matches(|ch: char| is_haskell_alpha(ch) || ch == '@');
     (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
 }
 
@@ -51,12 +52,12 @@ impl Recorders {
         if self.open.is_empty() {
             return;
         }
-        if text.starts_with(char::is_alphabetic) {
+        if text.starts_with(is_haskell_alpha) {
             let len = self.log.len();
             let spaced = ends_with_control_word(self.log.at(self.examined..));
             if spaced {
                 self.log.push(' ');
-            } else if self.log.ends_with(char::is_alphabetic) {
+            } else if self.log.ends_with(is_haskell_alpha) {
                 self.examined = len;
             }
             let empty = self.open.iter_mut().rev();

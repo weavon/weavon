@@ -362,3 +362,41 @@ fn each_native_error_gives_the_code_of_its_kind() -> Result {
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+const SKILL: &str = include_str!("../../../skills/weavon/SKILL.md");
+
+#[test]
+fn offline_agent_help_matches_the_skill() -> Result {
+    let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["help", "agent"])
+        .env("WEAVON_OFFLINE", "1")
+        .env_remove("WEAVON_COMPAT")
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout)?.replace("\r\n", "\n"),
+        SKILL.replace("\r\n", "\n")
+    );
+    assert!(String::from_utf8(run(&["help"])?.stdout)?.contains("weavon help agent"));
+    Ok(())
+}
+
+#[cfg(all(feature = "server", feature = "pdf-edit"))]
+#[test]
+fn agent_skill_flags_exist_in_json_help() -> Result {
+    let root = help(&["--help", "--json"])?;
+    let flags: BTreeSet<_> = root["commands"]
+        .as_array()
+        .ok_or("commands")?
+        .iter()
+        .flat_map(|command| command["options"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    for word in SKILL.split(|c: char| c.is_whitespace() || c == '`') {
+        let flag = word.split('=').next().unwrap_or_default();
+        if flag.starts_with('-') && flag.chars().any(|c| c.is_ascii_alphabetic()) {
+            assert!(flags.contains(flag), "unknown option {flag}");
+        }
+    }
+    Ok(())
+}

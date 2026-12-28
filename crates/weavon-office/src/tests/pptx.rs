@@ -1095,8 +1095,8 @@ fn pptx_compat_mode_reads_source_date_epoch_as_before() {
         ..Pandoc::default()
     };
     let options = WriterOptions::default();
-    let mut first = clock_context(CompatMode::Pandoc3_14, 1, Some("86400"));
-    let mut second = clock_context(CompatMode::Pandoc3_14, 2, Some("86400"));
+    let mut first = clock_context(CompatMode::Pandoc, 1, Some("86400"));
+    let mut second = clock_context(CompatMode::Pandoc, 2, Some("86400"));
     let pptx = write(&doc, &options, &mut first).unwrap();
     assert_eq!(write(&doc, &options, &mut second).unwrap(), pptx);
     assert!(core_xml(&pptx).contains("1970-01-02T00:00:00Z"));
@@ -1214,15 +1214,15 @@ fn native_pptx_round_trip_preserves_layout_notes_columns_and_merges() {
     let mut ctx = shadow_context();
     let doc = read("pptx", &source, &mut ctx).unwrap();
     let original = pptx_parts(&source);
-    let shadow = ctx.office_shadow.as_ref().unwrap();
-    assert_eq!(shadow.family, weavon_core::OfficeFamily::Pptx);
-    assert_eq!(shadow.slides.len(), 3);
+    let shadow = ctx.office_shadow().unwrap();
+    assert_eq!(shadow.family(), weavon_core::OfficeFamily::Pptx);
+    assert_eq!(shadow.slides().len(), 3);
     assert_eq!(
-        shadow.slides[0].layout_name.as_deref(),
+        shadow.slides()[0].layout_name.as_deref(),
         Some("Custom Split")
     );
     assert!(
-        pptx_xml(&original, shadow.slides[0].notes_path.as_deref().unwrap())
+        pptx_xml(&original, shadow.slides()[0].notes_path.as_deref().unwrap())
             .contains("Speaker notes")
     );
     let Block::Header(heading) = &doc.blocks[0] else {
@@ -1266,7 +1266,7 @@ fn native_pptx_partial_edit_selects_the_named_layout_and_replays_other_slides() 
     let original = pptx_parts(&source);
     let mut ctx = shadow_context();
     let mut doc = read("pptx", &source, &mut ctx).unwrap();
-    let layout_path = ctx.office_shadow.as_ref().unwrap().slides[0]
+    let layout_path = ctx.office_shadow().unwrap().slides()[0]
         .layout_path
         .clone()
         .unwrap();
@@ -1305,7 +1305,7 @@ fn native_pptx_partial_edit_selects_the_named_layout_and_replays_other_slides() 
     let mut reread = shadow_context();
     let _ = read("pptx", &output, &mut reread).unwrap();
     assert_eq!(
-        reread.office_shadow.as_ref().unwrap().slides[0]
+        reread.office_shadow().unwrap().slides()[0]
             .layout_name
             .as_deref(),
         Some("Custom Split")
@@ -1313,7 +1313,7 @@ fn native_pptx_partial_edit_selects_the_named_layout_and_replays_other_slides() 
     assert!(
         pptx_xml(
             &changed,
-            reread.office_shadow.as_ref().unwrap().slides[0]
+            reread.office_shadow().unwrap().slides()[0]
                 .notes_path
                 .as_deref()
                 .unwrap()
@@ -1328,11 +1328,11 @@ fn compat_pptx_read_and_write_do_not_use_the_shadow() {
     let mut ctx = Context::pure();
     ctx.set_preserve_office_shadow(true);
     let doc = read("pptx", &source, &mut ctx).unwrap();
-    assert!(ctx.office_shadow.is_none());
+    assert!(ctx.office_shadow().is_none());
     let expected = write(&doc, &WriterOptions::default(), &mut ctx).unwrap();
     let mut other = shadow_context();
     let _ = read("pptx", &source, &mut other).unwrap();
-    ctx.office_shadow = other.office_shadow.take();
+    ctx.set_office_shadow(other.take_office_shadow());
     let actual = write(&doc, &WriterOptions::default(), &mut ctx).unwrap();
     assert_eq!(pptx_parts(&expected), pptx_parts(&actual));
 }
@@ -1435,14 +1435,14 @@ fn pptx_shadow_is_opt_in_and_uses_one_archive_budget() {
     let source = native_presentation();
     let mut ctx = native();
     let without = read("pptx", &source, &mut ctx).unwrap();
-    assert!(ctx.office_shadow.is_none());
+    assert!(ctx.office_shadow().is_none());
 
     ctx.set_preserve_office_shadow(true);
     let parts = pptx_parts(&source);
     ctx.limits.max_archive_size = parts.values().map(|part| part.len() as u64).sum();
     let with = read("pptx", &source, &mut ctx).unwrap();
     assert_eq!(with, without);
-    assert_eq!(ctx.office_shadow.as_ref().unwrap().package.entries, parts);
+    assert_eq!(ctx.office_shadow().unwrap().package().entries, parts);
 }
 
 #[test]

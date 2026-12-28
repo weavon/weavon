@@ -4,6 +4,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Table};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::stringify;
 use weavon_core::{FormatId, LogMessage, WrapOption};
 
@@ -472,7 +473,7 @@ fn text_tokens(text: &str, out: &mut Vec<Token>) {
         let rest = weavon_core::shared::str_from(text, at);
         let face = FACES.split(' ').find(|face| {
             rest.strip_prefix(*face)
-                .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+                .is_some_and(|rest| !rest.starts_with(is_haskell_alphanum))
         });
         if let Some(face) = face {
             weavon_data::push2(&mut word, "\\", face);
@@ -519,9 +520,7 @@ fn print_tokens(tokens: &[Token]) -> String {
             Token::Special(ch) => print_special(*ch, before, next, &mut out),
             Token::Styled(mark, text) => {
                 let word = match next {
-                    Some(Token::Word(word)) if word.starts_with(char::is_alphanumeric) => {
-                        Some(word)
-                    }
+                    Some(Token::Word(word)) if word.starts_with(is_haskell_alphanum) => Some(word),
                     _ => None,
                 };
                 let after_word = matches!(before, Some(Token::Word(_)));

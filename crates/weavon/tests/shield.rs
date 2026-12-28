@@ -733,10 +733,11 @@ fn json_and_human_output_list_each_finding() {
 #[test]
 fn diagnostics_carry_the_code_and_the_fix_of_each_finding() {
     for report in sample_reports() {
-        let entries = report.to_diagnostic_entries();
+        let file = weavon::SourceMap::new().add_file(report.source_name().unwrap_or("-"), "");
+        let entries = report.to_diagnostic_entries(file);
         assert_eq!(entries.len(), report.findings().len());
         for (finding, listed) in report.findings().iter().zip(&entries) {
-            let entry = finding.to_diagnostic_entry();
+            let entry = finding.to_diagnostic_entry(file);
             assert_eq!(entry.diagnostic().code, finding.code);
             assert_eq!(listed.diagnostic().code, finding.code);
             if finding.code == INCOMPLETE {

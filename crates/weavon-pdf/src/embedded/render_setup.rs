@@ -1,6 +1,5 @@
 use super::*;
 use std::path::{Path, PathBuf};
-use weavon_core::FileId;
 use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
@@ -118,8 +117,8 @@ pub(super) fn settings(
             MAX_EMBEDDED_MAX_PAGES
         )));
     }
-    if !(1..=2).contains(&options.columns) {
-        return invalid(cold!("The column count must be 1 or 2."));
+    if !(1..=6).contains(&options.columns) {
+        return invalid(cold!("The column count must be from 1 to 6."));
     }
     Ok(layout::Settings {
         width,
@@ -338,7 +337,8 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
         .filter(|folder| !working_folder.contains(&folder.as_str()))
         .map(|folder| Path::new(folder.as_str()).join(path))
         .collect();
-    let input = context.source_map().file_name(FileId(0));
+    let sources = context.source_map();
+    let input = sources.file_id(0).and_then(|id| sources.file_name(id));
     files.extend(input.map(|name| Path::new(name).with_file_name(path)));
     files.push(PathBuf::from(path));
     for file in &files {

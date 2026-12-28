@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::ucd;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::text_from;
 use weavon_latex_reader::RawTex;
 use weavon_markdown_core::block::Clock;
@@ -67,7 +68,7 @@ fn prefix(text: &str, bytes: usize) -> &str {
 }
 
 pub(super) fn inline_command(text: &str) -> Option<RawTex> {
-    if !text.strip_prefix('\\')?.starts_with(char::is_alphabetic) {
+    if !text.strip_prefix('\\')?.starts_with(is_haskell_alpha) {
         return None;
     }
     let short = prefix(text, 64);

@@ -29,6 +29,29 @@ fn read_sources(sources: &Sources, context: &mut Context) -> Result<Pandoc> {
     reader.read(sources, &options, context)
 }
 
+#[test]
+fn citation_keys_keep_marks_only_in_native_mode() -> Result<()> {
+    let Some(Reader::Text(org)) = reader("org") else {
+        return Err(Error::App("Missing Org reader.".into()));
+    };
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("org");
+    for (native, key) in [(false, "ह"), (true, "हिन्दी")] {
+        options.native_features = native;
+        for input in ["[cite:@हिन्दी]", "cite:हिन्दी"] {
+            let doc = org.read(&Sources::from_text(input), &options, &mut Context::pure())?;
+            let [Block::Para(inlines)] = doc.blocks.as_slice() else {
+                panic!("no paragraph in {input}");
+            };
+            let Some(Inline::Cite(cite)) = inlines.first() else {
+                panic!("no citation in {input}");
+            };
+            assert_eq!(cite.0[0].id, key, "{input}");
+        }
+    }
+    Ok(())
+}
+
 fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<String> {
     let Some(Writer::Text(writer)) = writer("org") else {
         return Err(weavon_core::Error::App("Missing Org writer.".into()));

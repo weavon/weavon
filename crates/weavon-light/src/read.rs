@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod haddock;
 mod lists;
 mod metadata;
@@ -496,9 +497,11 @@ fn reference(line: &str) -> Option<(&str, &str)> {
     let (id, url) = line.strip_prefix('[')?.split_once(']')?;
     let url = url.trim_end();
     if !id.is_empty()
-        && id.chars().all(|c| c.is_alphanumeric() || "-_".contains(c))
+        && id
+            .chars()
+            .all(|c| is_haskell_alphanum(c) || "-_".contains(c))
         && !url.contains(char::is_whitespace)
-        && url.starts_with(|c: char| c.is_alphanumeric() || "/#".contains(c))
+        && url.starts_with(|c: char| is_haskell_alphanum(c) || "/#".contains(c))
     {
         Some((id, url))
     } else {
@@ -531,7 +534,10 @@ fn heading(format: Format, line: &str) -> Option<(i64, Attr, &str)> {
             }
             let (text, anchor) =
                 if let Some((text, id)) = line.strip_suffix(']').and_then(|s| s.rsplit_once('[')) {
-                    if id.chars().all(|c| c.is_alphanumeric() || "_-".contains(c)) {
+                    if id
+                        .chars()
+                        .all(|c| is_haskell_alphanum(c) || "_-".contains(c))
+                    {
                         (text, id)
                     } else {
                         return None;

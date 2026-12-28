@@ -5,6 +5,7 @@
 
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 mod inlines;
 #[cfg(test)]
@@ -262,7 +263,7 @@ impl<'a> Parser<'a> {
             if initial.is_some_and(|ch| ch.is_ascii_alphabetic()) {
                 self.active = true;
                 self.command(line)?;
-            } else if initial.is_some_and(char::is_alphabetic) {
+            } else if initial.is_some_and(is_haskell_alpha) {
                 return Err(self.unexpected(self.pos, 1, Some("Pod command")));
             } else if !self.active || blank(line) {
                 self.pos += 1;
@@ -602,7 +603,7 @@ impl<'a> Parser<'a> {
         let tail = tail.trim_start_matches(HORIZONTAL_SPACE);
         let name = tail.strip_prefix(':').unwrap_or(tail);
         let length = name
-            .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '-' | '_')))
+            .find(|ch: char| !(is_haskell_alphanum(ch) || matches!(ch, '-' | '_')))
             .unwrap_or(name.len());
         if length == 0 {
             return Err(self.unexpected(self.pos, line.len() - name.len(), None));

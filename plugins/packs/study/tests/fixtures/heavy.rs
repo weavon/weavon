@@ -1,10 +1,13 @@
 //! Collections with a small number of notes or settings that need much fuel.
 
+use std::ops::Range;
+
 use weavon_plugin_kit::testing::{RawFile, raw_zip};
 
 use super::damage::{
-    CARDS, Case, LARGE_PAGE, LIMIT, MALFORMED, NOTES, SUCCESS, Table, Value, card, cell,
-    collection, long_cell, notes, old_collection, old_package, one_card, one_note, pages, text,
+    CARDS, Case, FIELDS, LARGE_PAGE, LIMIT, MALFORMED, NAMES, NOTES, SUCCESS, Table, Value, card,
+    cell, collection, encoded_collection, long_cell, notes, old_collection, old_package, one_card,
+    one_note, pages, text,
 };
 
 /// The number of the first note in [`deck`]. Each number has four bytes.
@@ -31,8 +34,34 @@ fn of_settings(models: &str) -> Vec<u8> {
     })
 }
 
-fn of_long_field(field: &str) -> Vec<u8> {
-    let values = [(0, &[][..]), (1, &[1]), text(""), text(field)];
+/// A collection with `name` in the only row of the table `of`.
+fn of_name(of: &str, name: &str) -> Vec<u8> {
+    let short = |id: Value<'_>| cell(1, &[id, text("a")]);
+    with_long_row(&[(0, &[]), text(name)], |row| {
+        let names = |table: &'static str| {
+            let row = if table == of {
+                row.clone()
+            } else {
+                short((0, &[]))
+            };
+            (table, NAMES, pages([row]))
+        };
+        collection(&[
+            one_note(),
+            one_card(),
+            names("notetypes"),
+            ("fields", FIELDS, pages([short((1, &[1]))])),
+            names("decks"),
+        ])
+    })
+}
+
+fn of_type_name(name: &str) -> Vec<u8> {
+    of_name("notetypes", name)
+}
+
+fn of_long_note(tags: &str, fields: &str) -> Vec<u8> {
+    let values = [(0, &[][..]), (1, &[1]), text(tags), text(fields)];
     with_long_row(&values, |row| {
         old_collection(("notes", NOTES, pages([row])), one_card())
     })
@@ -79,6 +108,66 @@ pub(crate) fn notes_with_images() -> Vec<u8> {
     of_fields(&vec![image; 31])
 }
 
+/// A collection in UTF-16 whose only note has `len` bytes.
+fn of_wide_note(len: usize) -> Vec<u8> {
+    const ENCODING: Range<usize> = 56..60;
+    const UTF_16: u32 = 2;
+    let wide = |text: &str| text.chars().flat_map(|c| [c, '\0']).collect();
+    // These two bytes are one character in UTF-16.
+    let note = "\"o".repeat(len / 2);
+    let values = [(0, &[][..]), (1, &[1]), text(""), text(&note)];
+    with_long_row(&values, |row| {
+        let notes = ("notes", NOTES, pages([row]));
+        let settings = cell(1, &[text("{\0}\0"), text("{\0}\0")]);
+        let settings = ("col", "models, decks", pages([settings]));
+        let tables = [notes, one_card(), settings];
+        let mut file = encoded_collection(&tables, wide);
+        file[ENCODING].copy_from_slice(&UTF_16.to_be_bytes());
+        file
+    })
+}
+
+/// A collection whose only note has `len` bytes that are not UTF-8.
+fn of_wrong_note(len: usize) -> Vec<u8> {
+    let note = vec![0xFF; len];
+    let note = (13 + 2 * len, &note[..]);
+    with_long_row(&[(0, &[]), (1, &[1]), text(""), note], |row| {
+        old_collection(("notes", NOTES, pages([row])), one_card())
+    })
+}
+
+/// Collections with one long name, or with one note that has many fields, a long tag, or a
+/// long text.
+pub(crate) fn long_texts() -> Vec<(String, Vec<u8>)> {
+    let of_len = |len: usize| {
+        let name = of_type_name(&"a ".repeat(len / 2));
+        let fields = of_long_note("", &"a\u{1F}".repeat(len / 2));
+        let word = "a".repeat(len);
+        let tag = of_long_note(&word, "a");
+        let deck = of_name("decks", &word);
+        [
+            (format!("a name of {len} bytes"), name),
+            (format!("fields of {len} bytes"), fields),
+            (format!("a tag of {len} bytes"), tag),
+            (format!("a deck name of {len} bytes"), deck),
+            (
+                format!("a text of {len} bytes in UTF-16"),
+                of_wide_note(len),
+            ),
+            (
+                format!("{len} bytes that are not UTF-8"),
+                of_wrong_note(len),
+            ),
+        ]
+    };
+    let word = "a".repeat(2_400_000);
+    let formula = format!("\\({{{{c1::a}}}}{word}{{{{c1::b}}}}\\)");
+    let formula = ("a formula".to_owned(), of_long_note("", &formula));
+    let lengths = [400_000, 1_500_000, 4_000_000];
+    let files = lengths.into_iter().flat_map(of_len);
+    files.chain([formula]).collect()
+}
+
 pub(super) fn cases() -> Vec<Case> {
     const DEPTH: usize = 28;
     let tower = format!("{}1{}", "{\"\":".repeat(DEPTH), "}".repeat(DEPTH));
@@ -116,6 +205,11 @@ pub(super) fn cases() -> Vec<Case> {
             of_settings(&(towers(200) + "}")),
             MALFORMED,
         ),
+        (
+            "a note type with many quotation marks in its name",
+            of_type_name(&"\"".repeat(100_000)),
+            LIMIT,
+        ),
         ("a note with many quotation marks", quotes(1), SUCCESS),
         ("5 notes with many quotation marks", quotes(5), LIMIT),
         ("10 notes with many quotation marks", quotes(10), LIMIT),
@@ -146,7 +240,7 @@ pub(super) fn cases() -> Vec<Case> {
         ),
         (
             "a note with too many backslashes",
-            of_long_field(&"\\".repeat(500_000)),
+            of_long_note("", &"\\".repeat(500_000)),
             LIMIT,
         ),
         (

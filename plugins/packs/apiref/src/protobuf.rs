@@ -1,13 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use weavon_ast::Inline;
-use weavon_plugin_kit::doc::{push_words, words};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::doc::{concat, copy, push_words, words};
+use weavon_plugin_kit::work::{Kept, can_find_name, can_hold, push, push_text};
+use weavon_plugin_sdk::{Failure, Output, fueled};
 
+use crate::Rows;
 use crate::lexer::{Cursor, Kind, Quoted, Syntax, Tokens, closing_quote, join_comments};
 use crate::page::{
     Page, anchor, cell, code, code_cell, extend_facts, link, meta, push_fact, text_cell,
 };
+use crate::schema::NameSet;
 
 const MAX_MESSAGE_DEPTH: usize = 32;
 
@@ -33,6 +36,8 @@ fn quoted(text: &str, _follows_word: bool) -> Result<Option<Quoted>, Failure> {
     }))
 }
 
+type Facts = Kept<Vec<Inline>>;
+
 #[derive(Default)]
 struct Field {
     name: String,
@@ -41,15 +46,15 @@ struct Field {
     kind: String,
     label: String,
     description: String,
-    facts: Vec<Inline>,
+    facts: Facts,
 }
 
 struct Definition {
     name: String,
     group: Group,
     description: String,
-    facts: Vec<Inline>,
-    fields: Vec<Field>,
+    facts: Facts,
+    fields: Kept<Vec<Field>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,14 +69,14 @@ struct Method {
     request: (bool, String),
     response: (bool, String),
     description: String,
-    facts: Vec<Inline>,
+    facts: Facts,
 }
 
 struct Service {
     name: String,
     description: String,
-    facts: Vec<Inline>,
-    methods: Vec<Method>,
+    facts: Facts,
+    methods: Kept<Vec<Method>>,
 }
 
 #[derive(Default)]
@@ -79,9 +84,9 @@ struct File {
     syntax: String,
     package: String,
     description: String,
-    imports: Vec<String>,
-    services: Vec<Service>,
-    definitions: Vec<Definition>,
+    imports: Kept<Vec<String>>,
+    services: Kept<Vec<Service>>,
+    definitions: Kept<Vec<Definition>>,
 }
 
 pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
@@ -91,7 +96,7 @@ pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
         file: File::default(),
     }
     .file()?;
-    let mut page = Page::start(output, &meta(&[("title", &file.package)]))?;
+    let mut page = Page::start(output, meta(&[("title", &file.package)]))?;
     file.write(&mut page)?;
     page.finish()
 }
@@ -103,9 +108,9 @@ struct Parser<'s, 't> {
 
 fn joined(scope: &str, name: &str) -> String {
     if scope.is_empty() {
-        name.to_owned()
+        copy(name)
     } else {
-        format!("{scope}.{name}")
+        concat(&[scope, ".", name])
     }
 }
 
@@ -117,7 +122,7 @@ impl Parser<'_, '_> {
             .peek()
             .filter(|token| token.kind == Kind::QuotedText)
         {
-            text.push_str(token.text);
+            push_text(&mut text, token.text)?;
             self.cursor.at += 1;
         }
         Ok(text)
@@ -145,7 +150,7 @@ impl Parser<'_, '_> {
                     self.cursor.expect_mark(b';')?;
                 }
                 "package" => {
-                    self.file.package = self.cursor.word()?.to_owned();
+                    self.file.package = copy(self.cursor.word()?);
                     if !comment.is_empty() {
                         self.file.description = comment;
                     }
@@ -156,7 +161,7 @@ impl Parser<'_, '_> {
                         self.cursor.eat_word("option");
                     }
                     let import = self.text()?;
-                    self.file.imports.push(import);
+                    push(&mut self.file.imports, import)?;
                     self.cursor.expect_mark(b';')?;
                 }
                 "option" => {
@@ -180,7 +185,7 @@ impl Parser<'_, '_> {
 
     fn extension(&mut self, scope: &str, depth: usize) -> Result<(), Failure> {
         let description = self.cursor.leading_comment();
-        let extended = self.cursor.word()?.to_owned();
+        let extended = copy(self.cursor.word()?);
         let mut facts = Vec::new();
         if !scope.is_empty() {
             push_fact(&mut facts, "In the scope of", scope);
@@ -204,15 +209,16 @@ impl Parser<'_, '_> {
         }
         self.cursor.expect_mark(b'{')?;
         let place = self.file.definitions.len();
-        self.file.definitions.push(Definition {
-            name: name.clone(),
+        let definition = Definition {
+            name: copy(&name),
             group,
             description,
-            facts: Vec::new(),
-            fields: Vec::new(),
-        });
-        let mut fields = Vec::new();
-        let mut facts = Vec::new();
+            facts: Facts::default(),
+            fields: Kept::default(),
+        };
+        push(&mut self.file.definitions, definition)?;
+        let mut fields = Kept::<Vec<_>>::default();
+        let mut facts = Facts::default();
         let mut oneof: Option<&str> = None;
         loop {
             if self.cursor.eat_mark(b';') {
@@ -256,9 +262,9 @@ impl Parser<'_, '_> {
                     self.cursor.at = start;
                     let mut field = self.field(&name, comment, depth)?;
                     if let Some(oneof) = oneof {
-                        field.label = format!("oneof {oneof}");
+                        field.label = concat(&["oneof ", oneof]);
                     }
-                    fields.push(field);
+                    push(&mut fields, field)?;
                 }
             }
         }
@@ -278,27 +284,27 @@ impl Parser<'_, '_> {
         };
         for label in ["optional", "required", "repeated"] {
             if is_next_word(&self.cursor) && self.cursor.eat_word(label) {
-                field.label = label.to_owned();
+                field.label = copy(label);
                 break;
             }
         }
         let kind = self.cursor.word()?;
         if kind == "map" && self.cursor.eat_mark(b'<') {
-            field.key = Some(self.cursor.word()?.to_owned());
+            field.key = Some(copy(self.cursor.word()?));
             self.cursor.expect_mark(b',')?;
-            field.kind = self.cursor.word()?.to_owned();
+            field.kind = copy(self.cursor.word()?);
             self.cursor.expect_mark(b'>')?;
         } else {
-            field.kind = kind.to_owned();
+            field.kind = copy(kind);
         }
-        field.name = self.cursor.word()?.to_owned();
+        field.name = copy(self.cursor.word()?);
         self.cursor.expect_mark(b'=')?;
-        field.number = self.cursor.word()?.to_owned();
+        field.number = copy(self.cursor.word()?);
         field.facts = self.options()?;
         if kind == "group" && self.cursor.is_at_mark(b'{') {
             field.kind = joined(scope, &field.name);
-            field.description = comment.clone();
-            self.body(field.kind.clone(), Group::Message, comment, depth + 1)?;
+            field.description = copy(&comment);
+            self.body(copy(&field.kind), Group::Message, comment, depth + 1)?;
             return Ok(field);
         }
         self.cursor.expect_mark(b';')?;
@@ -306,8 +312,8 @@ impl Parser<'_, '_> {
         Ok(field)
     }
 
-    fn options(&mut self) -> Result<Vec<Inline>, Failure> {
-        let mut facts = Vec::new();
+    fn options(&mut self) -> Result<Facts, Failure> {
+        let mut facts = Facts::default();
         if !self.cursor.eat_mark(b'[') {
             return Ok(facts);
         }
@@ -330,8 +336,8 @@ impl Parser<'_, '_> {
     fn enumeration(&mut self, scope: &str, description: String) -> Result<(), Failure> {
         let name = joined(scope, self.cursor.word()?);
         self.cursor.expect_mark(b'{')?;
-        let mut facts = Vec::new();
-        let mut fields = Vec::new();
+        let mut facts = Facts::default();
+        let mut fields = Kept::<Vec<_>>::default();
         while !self.cursor.eat_mark(b'}') {
             if self.cursor.eat_mark(b';') {
                 continue;
@@ -352,37 +358,38 @@ impl Parser<'_, '_> {
                 }
                 _ => {
                     self.cursor.expect_mark(b'=')?;
-                    let number = self.cursor.word()?.to_owned();
+                    let number = copy(self.cursor.word()?);
                     let facts = self.options()?;
                     self.cursor.expect_mark(b';')?;
-                    fields.push(Field {
-                        name: word.to_owned(),
+                    let field = Field {
+                        name: copy(word),
                         number,
                         description: join_comments(comment, self.cursor.trailing_comment()),
                         facts,
                         ..Field::default()
-                    });
+                    };
+                    push(&mut fields, field)?;
                 }
             }
         }
-        self.file.definitions.push(Definition {
+        let definition = Definition {
             name,
             group: Group::Enum,
             description,
             facts,
             fields,
-        });
-        Ok(())
+        };
+        push(&mut self.file.definitions, definition)
     }
 
     fn service(&mut self, description: String) -> Result<(), Failure> {
-        let name = self.cursor.word()?.to_owned();
+        let name = copy(self.cursor.word()?);
         self.cursor.expect_mark(b'{')?;
         let mut service = Service {
             name,
             description,
-            facts: Vec::new(),
-            methods: Vec::new(),
+            facts: Facts::default(),
+            methods: Kept::default(),
         };
         while !self.cursor.eat_mark(b'}') {
             if self.cursor.eat_mark(b';') {
@@ -397,23 +404,22 @@ impl Parser<'_, '_> {
                 }
                 "rpc" => {
                     let method = self.method(comment)?;
-                    service.methods.push(method);
+                    push(&mut service.methods, method)?;
                 }
                 _ => return Err(Failure::Malformed),
             }
         }
-        self.file.services.push(service);
-        Ok(())
+        push(&mut self.file.services, service)
     }
 
     fn method(&mut self, comment: String) -> Result<Method, Failure> {
-        let name = self.cursor.word()?.to_owned();
+        let name = copy(self.cursor.word()?);
         let request = self.method_type()?;
         if !self.cursor.eat_word("returns") {
             return Err(Failure::Malformed);
         }
         let response = self.method_type()?;
-        let mut facts = Vec::new();
+        let mut facts = Facts::default();
         let mut trailing = String::new();
         if self.cursor.eat_mark(b'{') {
             while !self.cursor.eat_mark(b'}') {
@@ -450,7 +456,7 @@ impl Parser<'_, '_> {
             .peek_at(1)
             .is_some_and(|token| token.is_mark(b')'));
         let is_stream = !is_named && self.cursor.eat_word("stream");
-        let name = self.cursor.word()?.to_owned();
+        let name = copy(self.cursor.word()?);
         self.cursor.expect_mark(b')')?;
         Ok((is_stream, name))
     }
@@ -466,7 +472,7 @@ fn http_route(mut option: Cursor<'_, '_>) -> Option<String> {
         option.eat_mark(b':');
         let value = option.peek()?;
         if HTTP_METHODS.contains(&method) && value.kind == Kind::QuotedText {
-            return Some(format!("{} {}", method.to_uppercase(), value.text));
+            return Some(concat(&[&method.to_uppercase(), " ", value.text]));
         }
         option.skip_group().ok()?;
         while option.eat_mark(b',') || option.eat_mark(b';') {}
@@ -475,7 +481,7 @@ fn http_route(mut option: Cursor<'_, '_>) -> Option<String> {
 
 struct Index<'f> {
     package: &'f str,
-    names: BTreeMap<&'f str, String>,
+    names: Kept<BTreeMap<&'f str, String>>,
 }
 
 impl Index<'_> {
@@ -489,11 +495,14 @@ impl Index<'_> {
             .and_then(|rest| rest.strip_prefix('.'))
             .filter(|_| !self.package.is_empty());
         let mut scope = if is_full { "" } else { scope };
-        while !scope.is_empty() {
+        while !scope.is_empty() && can_find_name(scope.len() + name.len()) {
             if let Some(id) = self.names.get(joined(scope, name).as_str()) {
                 return Some(id);
             }
             scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
+        }
+        if !can_find_name(name.len()) {
+            return None;
         }
         let id = self.names.get(local.unwrap_or(name));
         id.or_else(|| self.names.get(name)).map(String::as_str)
@@ -510,27 +519,36 @@ impl Index<'_> {
 impl File {
     fn write(&self, page: &mut Page<'_>) -> Result<(), Failure> {
         page.describe(&self.description, 0)?;
-        let imports: BTreeSet<&str> = self.imports.iter().map(String::as_str).collect();
-        let imports = imports.into_iter().map(|import| vec![code(import)]);
+        let names = self.imports.iter().map(String::as_str);
+        let imports = NameSet::new(names).0.into_iter();
+        let imports = imports.map(|import| vec![code(import)]);
         page.facts(vec![
             ("Syntax", words(&self.syntax)),
             ("Imports", crate::page::join(imports, ", ")),
         ])?;
-        let is_type = |definition: &&Definition| definition.group != Group::Extension;
-        let types = self.definitions.iter().filter(is_type);
+        let types = self
+            .definitions
+            .iter()
+            .filter(|d| d.group != Group::Extension);
+        let types = types.take_while(|d| can_find_name(d.name.len()));
+        let mut names = Kept::<BTreeMap<_, _>>::default();
+        names.extend(types.map(|d| (d.name.as_str(), anchor("type", &d.name))));
         let index = Index {
             package: &self.package,
-            names: types
-                .map(|d| (d.name.as_str(), anchor("type", &d.name)))
-                .collect(),
+            names,
         };
-        self.write_services(page, &index)?;
+        for (at, service) in self.services.iter().enumerate() {
+            if at == 0 {
+                page.section(1, "Services")?;
+            }
+            service.write(page, &index)?;
+        }
         for (group, title) in [
             (Group::Message, "Messages"),
             (Group::Enum, "Enums"),
             (Group::Extension, "Extensions"),
         ] {
-            let definitions = self.definitions.iter().filter(|d| d.group == group);
+            let definitions = fueled(self.definitions.iter()).filter(|d| d.group == group);
             for (at, definition) in definitions.enumerate() {
                 if at == 0 {
                     page.section(1, title)?;
@@ -540,32 +558,40 @@ impl File {
         }
         Ok(())
     }
+}
 
-    fn write_services(&self, page: &mut Page<'_>, index: &Index<'_>) -> Result<(), Failure> {
-        for (at, service) in self.services.iter().enumerate() {
-            if at == 0 {
-                page.section(1, "Services")?;
-            }
-            page.heading(2, &anchor("service", &service.name), words(&service.name))?;
-            page.describe(&service.description, 2)?;
-            page.para(service.facts.clone())?;
-            let mut rows = Vec::new();
-            for method in &service.methods {
-                let side = |(is_stream, name): &(bool, String)| {
-                    let mut side = words(if *is_stream { "stream of" } else { "" });
-                    extend_facts(&mut side, vec![index.type_inline("", name)]);
-                    cell(side)
-                };
-                rows.push([
-                    code_cell(&method.name),
-                    side(&method.request),
-                    side(&method.response),
-                    page.description(&method.description, method.facts.clone())?,
-                ]);
-            }
-            page.table(["Method", "Request", "Response", "Description"], rows)?;
+/// A copy of the facts of one definition.
+fn copied(facts: &Facts) -> Vec<Inline> {
+    let can_copy = |fact: &&Inline| match fact {
+        Inline::Code(code) => can_hold(code.1.len()),
+        _ => true,
+    };
+    let facts = fueled(facts.iter()).take_while(can_copy);
+    facts.cloned().collect()
+}
+
+impl Service {
+    fn write(&self, page: &mut Page<'_>, index: &Index<'_>) -> Result<(), Failure> {
+        page.heading(2, &anchor("service", &self.name), words(&self.name))?;
+        page.describe(&self.description, 2)?;
+        page.para(copied(&self.facts))?;
+        let mut rows = Rows::default();
+        for method in self.methods.iter() {
+            let side = |(is_stream, name): &(bool, String)| {
+                let mut side = words(if *is_stream { "stream of" } else { "" });
+                extend_facts(&mut side, vec![index.type_inline("", name)]);
+                cell(side)
+            };
+            let description = page.description(&method.description, copied(&method.facts))?;
+            let row = [
+                code_cell(&method.name),
+                side(&method.request),
+                side(&method.response),
+                description,
+            ];
+            push(&mut rows, row)?;
         }
-        Ok(())
+        page.table(["Method", "Request", "Response", "Description"], rows)
     }
 }
 
@@ -577,9 +603,10 @@ impl Definition {
             page.heading(2, &anchor("type", &self.name), words(&self.name))?;
         }
         page.describe(&self.description, 2)?;
-        page.para(self.facts.clone())?;
-        let mut rows = Vec::new();
-        for field in &self.fields {
+        page.para(copied(&self.facts))?;
+        let mut rows = Rows::default();
+        for field in self.fields.iter() {
+            let description = page.description(&field.description, copied(&field.facts))?;
             let mut kind = Vec::new();
             if let Some(key) = &field.key {
                 push_words(&mut kind, "map of ");
@@ -589,13 +616,14 @@ impl Definition {
             if !field.kind.is_empty() {
                 kind.push(index.type_inline(&self.name, &field.kind));
             }
-            rows.push([
+            let row = [
                 code_cell(&field.name),
                 text_cell(&field.number),
                 cell(kind),
                 text_cell(&field.label),
-                page.description(&field.description, field.facts.clone())?,
-            ]);
+                description,
+            ];
+            push(&mut rows, row)?;
         }
         let first = if self.group == Group::Enum {
             "Value"

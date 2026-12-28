@@ -39,7 +39,7 @@ fn headings_and_forward_links() -> weavon_core::Result<()> {
 fn block_image_keeps_its_anchor() -> weavon_core::Result<()> {
     for mode in [
         weavon_core::CompatMode::Native,
-        weavon_core::CompatMode::Pandoc3_14,
+        weavon_core::CompatMode::Pandoc,
     ] {
         let mut context = Context::pure();
         context.set_compat_mode(mode);

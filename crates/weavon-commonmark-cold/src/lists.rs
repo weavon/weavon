@@ -1,6 +1,7 @@
 //! Cold fancy-list, Roman-numeral, and GFM alert helpers split out of `weavon-commonmark`.
 
 use crate::marks::{is_lower, is_mark, is_upper};
+use weavon_core::shared::is_haskell_alphanum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumStyle {
@@ -13,7 +14,7 @@ pub enum NumStyle {
 
 #[inline]
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || is_mark(c)
+    is_haskell_alphanum(c) || is_mark(c)
 }
 
 fn parse_number(digits: &[u8]) -> Option<i64> {

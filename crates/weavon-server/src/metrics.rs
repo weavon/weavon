@@ -28,7 +28,7 @@ impl ServerMetrics {
     /// drops. A panic or an early return also drops the guard.
     pub(crate) fn enter(&self) -> InFlight<'_> {
         self.in_flight.fetch_add(1, Ordering::Relaxed);
-        InFlight(&self.in_flight)
+        InFlight(self)
     }
 
     /// Counts a response with status `status`.
@@ -71,7 +71,7 @@ impl ServerMetrics {
             &self.in_flight,
         ];
         let spec = cold!(
-            "weavon_requests_total\tcounter\tHTTP requests that got a response.\nweavon_conversions_total\tcounter\tJobs that the conversion pool completed.\nweavon_errors_total\tcounter\tResponses with a status of 400 or more.\nweavon_timeouts_total\tcounter\tRequests that passed the request deadline.\nweavon_rejected_503_total\tcounter\tRequests that got 503 because a queue was full.\nweavon_in_flight\tgauge\tRequests that a connection worker serves now."
+            "weavon_requests_total\tcounter\tHTTP requests that got a response.\nweavon_conversions_total\tcounter\tJobs that the conversion pool completed.\nweavon_errors_total\tcounter\tResponses with a status of 400 or more.\nweavon_timeouts_total\tcounter\tRequests that passed the request deadline.\nweavon_rejected_503_total\tcounter\tRequests that got 503 because a queue was full.\nweavon_in_flight\tgauge\tRequests for which the server has not yet chosen a response."
         );
         let mut text = String::new();
         for (line, counter) in spec.lines().zip(counters) {
@@ -102,11 +102,17 @@ impl ServerMetrics {
 }
 
 /// Decrements the in-flight gauge when it drops.
-pub(crate) struct InFlight<'a>(&'a AtomicU64);
+pub(crate) struct InFlight<'a>(&'a ServerMetrics);
+
+impl InFlight<'_> {
+    pub(crate) fn respond(self, status: u16) {
+        self.0.respond(status);
+    }
+}
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        self.0.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

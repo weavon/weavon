@@ -1,10 +1,20 @@
 //! A bounded XML parse of UTF-8 or UTF-16 bytes, and the root element of
 //! the first bytes of a document.
 
+mod build;
+mod fuel;
+
 use std::borrow::Cow;
 
-use weavon_archive::xml::{self, XmlElement, XmlError, XmlLimits, XmlOptions};
-use weavon_plugin_sdk::Failure;
+use weavon_archive::xml::{
+    self, XmlElement, XmlError, XmlLimits, XmlNode, XmlOptions, first_invalid_xml_char,
+};
+use weavon_ast::Text;
+use weavon_plugin_sdk::{Failure, fueled, has_fuel, has_room, proceed};
+
+use crate::doc::copy;
+use crate::text::{can_check_utf8, trim};
+use crate::work::{abandon, can_hold, check_fuel, has_memory};
 
 /// The largest XML document, in bytes, that [`parse`] reads.
 pub const MAX_XML_BYTES: u64 = 4 << 20;
@@ -16,7 +26,7 @@ pub const MAX_DEPTH: usize = 48;
 pub const SNIFF_BYTES: u64 = 64 << 10;
 
 /// The largest number of bytes that [`parse`] puts in place of the entities of a document.
-pub const MAX_ENTITY_BYTES: usize = 1 << 20;
+const MAX_ENTITY_BYTES: usize = 1 << 20;
 
 const LIMITS: XmlLimits = XmlLimits {
     max_depth: MAX_DEPTH,
@@ -40,27 +50,43 @@ fn utf16_unit(bytes: &[u8]) -> Option<fn([u8; 2]) -> u16> {
 /// # Errors
 ///
 /// [`Failure::Malformed`] for bytes that are not text in one of those
-/// encodings.
+/// encodings, and [`Failure::Limit`] when the host does not have the fuel.
 pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Failure> {
+    /// The measured fuel to decode a byte of UTF-16, and to check its character.
+    const UNITS_PER_BYTE: u64 = 55;
+    /// The largest length of one character in UTF-8.
+    const MAX_CHAR: usize = 4;
     let Some(unit) = utf16_unit(bytes) else {
+        if !can_check_utf8(bytes) {
+            return Err(Failure::Limit);
+        }
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         return std::str::from_utf8(bytes)
             .map(Cow::Borrowed)
             .map_err(|_| Failure::Malformed);
     };
+    check_fuel(bytes.len() as u64 * UNITS_PER_BYTE)?;
     let (units, []) = bytes.get(2..).unwrap_or_default().as_chunks() else {
         return Err(Failure::Malformed);
     };
-    char::decode_utf16(units.iter().copied().map(unit))
-        .collect::<Result<String, _>>()
-        .map(Cow::Owned)
-        .map_err(|_| Failure::Malformed)
+    let mut text = String::new();
+    for c in char::decode_utf16(units.iter().copied().map(unit)) {
+        let c = c.map_err(|_| Failure::Malformed)?;
+        if text.capacity() - text.len() < MAX_CHAR && !has_room(text.try_reserve(MAX_CHAR)) {
+            return Err(Failure::Limit);
+        }
+        text.push(c);
+    }
+    Ok(Cow::Owned(text))
 }
 
 /// A parsed XML document. Its drop does not recurse, so a deep document
-/// does not use a stack frame for each level.
+/// does not use a stack frame for each level. In a run that is near the end of its fuel,
+/// the drop keeps the memory in use.
 pub struct Document {
     root: XmlElement,
+    /// The fuel to release the elements, or `None` when their number is not known.
+    units_to_drop: Option<u64>,
 }
 
 impl Document {
@@ -72,7 +98,12 @@ impl Document {
 
 impl Drop for Document {
     fn drop(&mut self) {
-        xml::drop_nodes(std::mem::take(&mut self.root.children));
+        let children = std::mem::take(&mut self.root.children);
+        if self.units_to_drop.is_some_and(has_fuel) {
+            xml::drop_nodes(children);
+        } else {
+            abandon(children);
+        }
     }
 }
 
@@ -83,51 +114,136 @@ impl Drop for Document {
 /// # Errors
 ///
 /// [`Failure::Limit`] for a document that passes the depth, entity, or
-/// memory cap, and [`Failure::Malformed`] for each other error.
+/// memory cap, or that needs more fuel than the host has, and
+/// [`Failure::Malformed`] for each other error.
 pub fn parse(bytes: &[u8], html_entities: bool) -> Result<Document, Failure> {
-    if bytes.len() as u64 > MAX_XML_BYTES {
-        return Err(Failure::Limit);
-    }
-    parse_text(&decode(bytes)?, html_entities, MAX_ENTITY_BYTES)
+    parse_with_depth(bytes, html_entities, MAX_DEPTH)
 }
 
-/// Parses the text of an XML document, as [`parse`] does. The entities of the document
-/// can give at most `max_entity_bytes` bytes.
+/// Parses an XML document as [`parse`] does, with at most `max_depth` levels of elements.
 ///
 /// # Errors
 ///
 /// The errors of [`parse`].
-pub fn parse_text(
-    text: &str,
+pub fn parse_with_depth(
+    bytes: &[u8],
     html_entities: bool,
-    max_entity_bytes: usize,
+    max_depth: usize,
 ) -> Result<Document, Failure> {
+    const UNITS_TO_DROP_NODE: u64 = 500;
+    if bytes.len() as u64 > MAX_XML_BYTES {
+        return Err(Failure::Limit);
+    }
+    let text = decode(bytes)?;
+    if first_invalid_xml_char(&text).is_some() {
+        return Err(Failure::Malformed);
+    }
     let limits = XmlLimits {
-        max_entity_bytes,
+        max_depth,
         ..LIMITS
+    };
+    if let Some(tree) = build::build(&text, html_entities, limits)? {
+        return Ok(Document {
+            root: tree.root,
+            units_to_drop: Some(tree.nodes * UNITS_TO_DROP_NODE),
+        });
+    }
+    let limits = XmlLimits {
+        max_dom_bytes: max_dom_bytes()?,
+        max_entity_bytes: fuel::max_entity_bytes(&text, html_entities)?,
+        ..limits
     };
     let options = XmlOptions {
         html_entities,
         ..XmlOptions::default()
     };
-    let doc = xml::parse(text, &limits, options).map_err(|error| match error {
-        XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget => Failure::Limit,
-        _ => Failure::Malformed,
-    })?;
-    Ok(Document { root: doc.root })
+    let doc = xml::parse(&text, &limits, options).map_err(failure)?;
+    Ok(Document {
+        root: doc.root,
+        units_to_drop: None,
+    })
 }
 
-/// The value of the attribute `local` of `element`, with any prefix.
+/// The largest tree that the run has the memory for.
+fn max_dom_bytes() -> Result<usize, Failure> {
+    /// A list that grows has its old and its new memory, which has room for more nodes.
+    const MEMORY_PER_BYTE: usize = 3;
+    /// The length of the new memory that uses one unit.
+    const BYTES_PER_UNIT: usize = 64;
+    const UNITS: u64 = (LIMITS.max_dom_bytes * MEMORY_PER_BYTE / BYTES_PER_UNIT) as u64;
+    check_fuel(UNITS)?;
+    let mut bytes = LIMITS.max_dom_bytes;
+    while !has_memory(bytes * MEMORY_PER_BYTE) {
+        bytes /= 2;
+    }
+    Ok(bytes)
+}
+
+fn failure(error: XmlError) -> Failure {
+    match error {
+        XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget => Failure::Limit,
+        _ => Failure::Malformed,
+    }
+}
+
+/// The value of the attribute `local` of `element`, which has no prefix.
 pub fn attr<'e>(element: &'e XmlElement, local: &str) -> Option<&'e str> {
-    element.attr_unqualified(local)
+    const USUAL_ATTRIBUTES: usize = 1_000;
+    const UNITS_PER_ATTRIBUTE: u64 = 60;
+    let count = element.attrs.len();
+    let has_fuel = count < USUAL_ATTRIBUTES || proceed(count as u64 * UNITS_PER_ATTRIBUTE);
+    has_fuel.then(|| element.attr_unqualified(local)).flatten()
+}
+
+/// The child elements of `element`, while the run has fuel.
+pub fn elements(element: &XmlElement) -> impl Iterator<Item = &XmlElement> {
+    fueled(&element.children).filter_map(|node| match node {
+        XmlNode::Element(element) => Some(element),
+        XmlNode::Text(_) => None,
+    })
+}
+
+/// The child elements of `element` with the local name `local`, while the run has fuel.
+pub fn children<'e>(element: &'e XmlElement, local: &str) -> impl Iterator<Item = &'e XmlElement> {
+    elements(element).filter(move |child| child.name.local == local)
+}
+
+/// The first child element of `element` with the local name `local`.
+pub fn child<'e>(element: &'e XmlElement, local: &str) -> Option<&'e XmlElement> {
+    children(element, local).next()
 }
 
 /// The qualified name of the first element of `head`, the first bytes of a
 /// document, after the XML declaration, comments, processing instructions,
 /// and the document type declaration.
-pub fn root_name(head: &[u8]) -> Option<String> {
-    let text = match utf16_unit(head) {
-        Some(unit) => {
+///
+/// # Errors
+///
+/// [`Failure::Limit`] when the host does not have the fuel for the longest search.
+pub fn root_name(head: &[u8]) -> Result<Option<String>, Failure> {
+    /// Most documents have the name in these bytes.
+    const USUAL_BYTES: usize = 1 << 10;
+    const UNITS_PER_BYTE: u64 = 180;
+    if let Some(start) = head.get(..USUAL_BYTES) {
+        check_fuel(start.len() as u64 * UNITS_PER_BYTE)?;
+        let name = find_root_name(start, false);
+        if name.is_some() {
+            return Ok(name);
+        }
+    }
+    check_fuel(head.len() as u64 * UNITS_PER_BYTE)?;
+    Ok(find_root_name(head, true))
+}
+
+/// The name in `head`. A name can end at the end of `head` when `is_whole` is true.
+fn find_root_name(head: &[u8], is_whole: bool) -> Option<String> {
+    /// A wrong byte becomes U+FFFD, and a text doubles its memory when it is full.
+    const MEMORY_PER_BYTE: usize = 9;
+    let text = match (utf16_unit(head), str::from_utf8(head)) {
+        (None, Ok(text)) => Cow::Borrowed(text),
+        _ if !can_hold(head.len() * MEMORY_PER_BYTE) => return None,
+        (None, Err(_)) => String::from_utf8_lossy(head),
+        (Some(unit), _) => {
             let (units, _) = head.get(2..).unwrap_or_default().as_chunks();
             Cow::Owned(
                 char::decode_utf16(units.iter().copied().map(unit))
@@ -135,7 +251,6 @@ pub fn root_name(head: &[u8]) -> Option<String> {
                     .collect(),
             )
         }
-        None => String::from_utf8_lossy(head),
     };
     let mut rest = text.trim_start_matches('\u{FEFF}');
     loop {
@@ -150,8 +265,8 @@ pub fn root_name(head: &[u8]) -> Option<String> {
             let name = rest.get(1..)?;
             let end = name
                 .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-                .unwrap_or(name.len());
-            return Some(name.get(..end)?.to_owned()).filter(|name| !name.is_empty());
+                .or(is_whole.then_some(name.len()))?;
+            return Some(copy(name.get(..end)?)).filter(|name| !name.is_empty());
         }
     }
 }
@@ -172,7 +287,7 @@ fn skip_declaration(text: &str) -> Option<&str> {
 /// The first descendant of `element`, in document order, with the local
 /// name `local`.
 pub fn find<'e>(element: &'e XmlElement, local: &str) -> Option<&'e XmlElement> {
-    element.elements().find_map(|child| {
+    elements(element).find_map(|child| {
         if child.name.local == local {
             Some(child)
         } else {
@@ -184,7 +299,33 @@ pub fn find<'e>(element: &'e XmlElement, local: &str) -> Option<&'e XmlElement> 
 /// The text of the descendants of `element`, with white space at its ends
 /// removed.
 pub fn text(element: &XmlElement) -> String {
-    element.all_text().trim().to_owned()
+    let mut text = String::new();
+    push_text(element, &mut text);
+    let trimmed = trim(&text);
+    if trimmed.len() < text.len() {
+        return copy(trimmed);
+    }
+    text
+}
+
+/// The text of the descendants of `element`.
+pub fn all_text(element: &XmlElement) -> Text {
+    let mut text = String::new();
+    push_text(element, &mut text);
+    text.into()
+}
+
+fn push_text(element: &XmlElement, out: &mut String) {
+    for node in fueled(&element.children) {
+        match node {
+            XmlNode::Text(text) => {
+                if has_room(out.try_reserve(text.len())) {
+                    out.push_str(text);
+                }
+            }
+            XmlNode::Element(child) => push_text(child, out),
+        }
+    }
 }
 
 /// The local part of a qualified name.
@@ -193,22 +334,4 @@ pub fn local(name: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use weavon_plugin_sdk::Failure;
-
-    use super::{MAX_DEPTH, parse, root_name};
-
-    #[test]
-    fn root_name_skips_the_prolog() {
-        let head = br#"<?xml version="1.0"?><!-- a > b --><!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd" [<!ENTITY e "x">]><?pi x?><xbrli:xbrl xmlns:xbrli="u">"#;
-        assert_eq!(root_name(head).as_deref(), Some("xbrli:xbrl"));
-        assert_eq!(root_name(b"plain text"), None);
-    }
-
-    #[test]
-    fn deep_nesting_is_a_limit() {
-        let deep = "<a>".repeat(MAX_DEPTH + 1);
-        assert_eq!(parse(deep.as_bytes(), false).err(), Some(Failure::Limit));
-        assert_eq!(parse(b"<a>", false).err(), Some(Failure::Malformed));
-    }
-}
+mod tests;

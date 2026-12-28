@@ -1,6 +1,7 @@
 //! The writer of a conversion, the log and the output files.
 
 use super::*;
+use weavon::os_path::decode;
 
 use crate::staged::{StagedFile, TEMPORARY, replaced_permissions};
 
@@ -50,18 +51,19 @@ pub(super) fn create_parent_dirs(path: &str) -> Result<()> {
 }
 
 fn create_dir_if_missing(dir: &str) -> Result<()> {
-    if Path::new(dir).is_dir() {
+    let path = decode(dir);
+    if path.is_dir() {
         return Ok(());
     }
-    match std::fs::create_dir(dir) {
+    match std::fs::create_dir(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if let Some(parent) = Path::new(dir).parent() {
                 let parent_str = parent.to_string_lossy();
                 if !parent_str.is_empty() && parent_str != dir {
                     create_dir_if_missing(&parent_str)?;
-                    return Ok(std::fs::create_dir(dir).or_else(|retry_error| {
-                        if Path::new(dir).is_dir() {
+                    return Ok(std::fs::create_dir(&path).or_else(|retry_error| {
+                        if path.is_dir() {
                             Ok(())
                         } else {
                             Err(io_error(dir, "createDirectory", &retry_error))
@@ -71,7 +73,7 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
             }
             Err(io_error(dir, "createDirectory", &error).into())
         }
-        Err(_) if Path::new(dir).is_dir() => Ok(()),
+        Err(_) if path.is_dir() => Ok(()),
         Err(error) => Err(io_error(dir, "createDirectory", &error).into()),
     }
 }
@@ -86,10 +88,12 @@ pub(super) fn write_output(
         // The output file is written also in sandbox mode, so it bypasses the host.
         Some(path) => {
             crate::memory::end_watch_before_output();
-            crate::memory::child::record_output(Path::new(path));
+            let target = decode(path);
+            crate::memory::child::record_output(&target);
             create_parent_dirs(path)?;
-            std::fs::write(path, bytes).map_err(|error| write_error(path, "withFile", &error))
+            std::fs::write(target, bytes).map_err(|error| write_error(path, "withFile", &error))
         }
+        None if mode.is_native() => Ok(crate::write_stdout(bytes)?),
         None => {
             crate::memory::end_watch_before_output();
             let mut stdout = std::io::stdout().lock();
@@ -129,7 +133,7 @@ pub(super) fn is_zip_path(path: &str) -> bool {
 
 /// The error for an output folder that the program could not make.
 fn new_folder_error(dir: &str, error: &std::io::Error) -> BoxError {
-    if error.kind() == std::io::ErrorKind::AlreadyExists && Path::new(dir).is_dir() {
+    if error.kind() == std::io::ErrorKind::AlreadyExists && decode(dir).is_dir() {
         app_err!("Output directory '{}' already exists.", dir)
     } else {
         io_error(dir, "createDirectory", error).into()
@@ -144,9 +148,10 @@ fn new_folder_error(dir: &str, error: &std::io::Error) -> BoxError {
 pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
     use weavon_archive::zip::{Archive, ArchiveLimits};
     crate::memory::end_watch_before_output();
-    crate::memory::child::record_output(Path::new(dir));
+    let folder = decode(dir);
+    crate::memory::child::record_output(&folder);
     create_parent_dirs(dir)?;
-    std::fs::create_dir(dir).map_err(|error| new_folder_error(dir, &error))?;
+    std::fs::create_dir(&folder).map_err(|error| new_folder_error(dir, &error))?;
     let archive_error = |error: weavon_archive::zip::ArchiveError| {
         crate::io_err(&weavon_data::concat3(dir, ": ", &error.to_string()))
     };
@@ -173,7 +178,7 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
                 name
             ));
         }
-        let path = Path::new(dir).join(&name);
+        let path = folder.join(&name);
         let shown = path.to_string_lossy().into_owned();
         crate::memory::child::record_output(&path);
         if let Some(parent) = path.parent() {
@@ -227,9 +232,10 @@ pub(super) fn stream_json_output(
     crate::memory::end_watch_before_output();
     match output {
         Some(path) => {
-            crate::memory::child::record_output(Path::new(path));
+            let target = decode(path);
+            crate::memory::child::record_output(&target);
             create_parent_dirs(path)?;
-            let file = std::fs::File::create(path)
+            let file = std::fs::File::create(target)
                 .map_err(|error| write_error(path, "withFile", &error))?;
             stream_json(doc, trailer, file).map_err(|error| write_error(path, "withFile", &error))
         }
@@ -361,7 +367,7 @@ pub(super) fn envelope(
     };
     let wrap = |converted| {
         let text = match converted {
-            Converted::Bytes(bytes) => String::from_utf8(bytes).ok(),
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) => String::from_utf8(bytes).ok(),
             _ => None,
         };
         let text = text.ok_or_else(|| {
@@ -391,18 +397,19 @@ pub(super) fn commit(
     let mut staged = Vec::with_capacity(outputs.len());
     let mut folders = Vec::new();
     for (path, converted) in outputs {
-        crate::memory::child::record_output(Path::new(&path));
+        let target = decode(&path);
+        crate::memory::child::record_output(&target);
         match converted {
             Converted::ChunkedHtml(zip) if !is_zip_path(&path) => folders.push((path, zip)),
-            Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => {
-                staged.push(stage(Path::new(&path), &bytes)?);
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
+                staged.push(stage(&target, &bytes)?);
             }
             Converted::Streamed | Converted::Targets { .. } => {}
         }
     }
     if let Some((dir, _)) = folders
         .iter()
-        .find(|(dir, _)| std::fs::symlink_metadata(dir).is_ok())
+        .find(|(dir, _)| std::fs::symlink_metadata(decode(dir)).is_ok())
     {
         let exists = std::io::ErrorKind::AlreadyExists.into();
         return Err(new_folder_error(dir, &exists));

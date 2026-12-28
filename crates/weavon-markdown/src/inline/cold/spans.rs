@@ -4,6 +4,7 @@
 use super::*;
 use crate::block::{Parser, escape_uri_cow};
 use std::ops::Range;
+use weavon_core::shared::is_haskell_alphanum;
 
 impl<'a, 's> ColdInl<'_, 'a, 's> {
     fn tag_window_end(&mut self, from: usize) -> usize {
@@ -379,13 +380,13 @@ fn make_span(attr: Attr, inner: Vec<Inline>) -> Inline {
 }
 
 pub(crate) fn bare_email_len(s: &str) -> Option<usize> {
-    let at = s.find(|c: char| !(c.is_alphanumeric() || "._%+-".contains(c)))?;
+    let at = s.find(|c: char| !(is_haskell_alphanum(c) || "._%+-".contains(c)))?;
     if at == 0 || s.as_bytes().get(at) != Some(&b'@') {
         return None;
     }
     let domain_part = s.get(at + 1..)?;
     let end = domain_part
-        .find(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-'))
+        .find(|c: char| !(is_haskell_alphanum(c) || c == '.' || c == '-'))
         .unwrap_or(domain_part.len());
     let domain = domain_part.get(..end)?.trim_end_matches(['.', '-']);
     if !domain.contains('.') || domain.starts_with('.') {
@@ -403,10 +404,10 @@ fn is_email(s: &str) -> bool {
         && !user.contains(':')
         && user
             .chars()
-            .all(|c| c.is_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c))
+            .all(|c| is_haskell_alphanum(c) || ".!#$%&'*+/=?^_`{|}~-".contains(c))
         && domain
             .chars()
-            .all(|c| c.is_alphanumeric() || c == '.' || c == '-')
+            .all(|c| is_haskell_alphanum(c) || c == '.' || c == '-')
 }
 
 fn autolink_info(s: &str, html_tag_len: fn(&str) -> Option<usize>) -> Option<(usize, bool)> {

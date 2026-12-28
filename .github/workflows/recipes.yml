@@ -5,6 +5,7 @@ on:
     tags: ["v*"]
   pull_request:
     paths:
+      - "crates/weavon-cli/**"
       - "docs/recipes/**"
       - "tools/recipes/**"
       - ".github/workflows/recipes.yml"

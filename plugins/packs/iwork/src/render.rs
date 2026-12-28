@@ -1,7 +1,8 @@
 use std::io::Write;
 
-use weavon_ast::json::value_to_json;
-use weavon_ast::{Attr, Block, Meta, MetaValue, PANDOC_API_VERSION};
+use weavon_ast::{Attr, Block, Meta, MetaValue};
+use weavon_plugin_kit::doc;
+use weavon_plugin_kit::work::{Kept, abandon, push};
 use weavon_plugin_sdk::Failure;
 
 use crate::text::inlines;
@@ -9,120 +10,75 @@ use crate::text::inlines;
 const PREVIEW_NOTICE: &str =
     "The package has a preview image and no text that the iwork plugin can read.";
 
+/// Starts the document at its first block, because a package with no text has its own
+/// metadata.
 pub(crate) struct DocumentWriter<'a> {
-    out: &'a mut dyn Write,
-    unwritten_meta: Option<Meta>,
-    placeholders: Vec<Block>,
-    needs_comma: bool,
-    open_divs: usize,
+    /// The output, until the document starts.
+    out: Option<&'a mut dyn Write>,
+    doc: Option<doc::DocumentWriter<'a>>,
+    placeholders: Kept<Vec<Block>>,
 }
 
 impl<'a> DocumentWriter<'a> {
     pub(crate) fn new(out: &'a mut dyn Write) -> Self {
         DocumentWriter {
-            out,
-            unwritten_meta: Some(Meta::default()),
-            placeholders: Vec::new(),
-            needs_comma: false,
-            open_divs: 0,
+            out: Some(out),
+            doc: None,
+            placeholders: Kept::default(),
         }
     }
 
-    fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
-        self.out.write_all(bytes).map_err(|_| Failure::Output)
-    }
-
-    fn start(&mut self) -> Result<(), Failure> {
-        let Some(mut meta) = self.unwritten_meta.take() else {
-            return Ok(());
-        };
-        meta.0.sort_keys();
-        let start = format!(
-            "{{\"pandoc-api-version\":{},\"meta\":{},\"blocks\":[",
-            value_to_json(PANDOC_API_VERSION),
-            value_to_json(&meta)
-        );
-        self.write(start.as_bytes())
-    }
-
-    fn separate(&mut self) -> Result<(), Failure> {
-        self.start()?;
-        if self.needs_comma {
-            self.write(b",")?;
+    fn start(&mut self, meta: Kept<Meta>) -> Result<&mut doc::DocumentWriter<'a>, Failure> {
+        if let Some(out) = self.out.take() {
+            self.doc = Some(doc::DocumentWriter::start(out, meta)?);
         }
-        self.needs_comma = true;
-        Ok(())
+        let doc = self.doc.as_mut().ok_or(Failure::Output)?;
+        doc.blocks(std::mem::take(&mut *self.placeholders))?;
+        Ok(doc)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.unwritten_meta.is_some()
+        self.doc.is_none()
     }
 
-    fn write_placeholders(&mut self) -> Result<(), Failure> {
-        for block in std::mem::take(&mut self.placeholders) {
-            self.separate()?;
-            self.write(value_to_json(&block).as_bytes())?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn block(&mut self, block: &Block) -> Result<(), Failure> {
-        self.write_placeholders()?;
-        self.separate()?;
-        self.write(value_to_json(block).as_bytes())
+    pub(crate) fn block(&mut self, block: Block) -> Result<(), Failure> {
+        let block = Kept::new(block);
+        self.start(Kept::default())?.block(Kept::into_inner(block))
     }
 
     pub(crate) fn placeholder(&mut self, block: Block) -> Result<(), Failure> {
         if self.is_empty() {
-            self.placeholders.push(block);
-            Ok(())
+            push(&mut self.placeholders, block)
         } else {
-            self.block(&block)
+            self.block(block)
         }
     }
 
     pub(crate) fn open_div(&mut self, attr: &Attr) -> Result<(), Failure> {
-        self.write_placeholders()?;
-        self.separate()?;
-        let start = format!("{{\"t\":\"Div\",\"c\":[{},[", value_to_json(attr));
-        self.write(start.as_bytes())?;
-        self.needs_comma = false;
-        self.open_divs += 1;
-        Ok(())
+        self.start(Kept::default())?.open_div(attr)
     }
 
     pub(crate) fn close_div(&mut self) -> Result<(), Failure> {
-        if self.open_divs > 0 {
-            self.open_divs -= 1;
-            self.needs_comma = true;
-            self.write(b"]]}")?;
-        }
-        Ok(())
+        self.start(Kept::default())?.close()
     }
 
     pub(crate) fn preview_notice(&mut self, name: &str) -> Result<(), Failure> {
-        self.placeholders.clear();
-        if let Some(meta) = &mut self.unwritten_meta {
-            meta.insert("iwork-preview", MetaValue::MetaString(name.into()));
-            meta.insert(
-                "iwork-notice",
-                MetaValue::MetaInlines(inlines(PREVIEW_NOTICE)?),
-            );
-        }
+        abandon(std::mem::take(&mut *self.placeholders));
+        let mut meta = Kept::new(Meta::default());
+        meta.insert("iwork-preview", MetaValue::MetaString(name.into()));
+        meta.insert(
+            "iwork-notice",
+            MetaValue::MetaInlines(inlines(PREVIEW_NOTICE)?),
+        );
         let attr = Attr::new("", vec!["iwork-notice".into()], Vec::new());
-        self.block(&Block::div(
-            attr,
-            vec![Block::Para(inlines(PREVIEW_NOTICE)?)],
-        ))
+        let notice = Block::Para(inlines(PREVIEW_NOTICE)?);
+        self.start(meta)?.block(Block::div(attr, vec![notice]))
     }
 
     pub(crate) fn finish(mut self) -> Result<(), Failure> {
-        self.write_placeholders()?;
-        self.start()?;
-        while self.open_divs > 0 {
-            self.close_div()?;
-        }
-        self.write(b"]}")
+        self.start(Kept::default())?;
+        self.doc
+            .map_or(Err(Failure::Output), doc::DocumentWriter::finish)
     }
 }
 
@@ -140,7 +96,7 @@ mod tests {
         let para = Block::Para(vec![Inline::Str("x".into())]);
         assert_eq!(doc.open_div(&Attr::default()), Ok(()));
         assert_eq!(doc.close_div(), Ok(()));
-        assert_eq!(doc.block(&para), Ok(()));
+        assert_eq!(doc.block(para.clone()), Ok(()));
         assert_eq!(doc.finish(), Ok(()));
         let blocks = from_json(std::str::from_utf8(&out).unwrap_or_default()).map(|doc| doc.blocks);
         assert_eq!(

@@ -287,7 +287,7 @@ impl<'d> Layout<'d, '_> {
 
     fn table_area(&self, x: f64, w: f64) -> Range<f64> {
         let (left, text) = self.content_box();
-        if self.columns_on || w < text - 0.5 {
+        if self.columns.is_some() || w < text - 0.5 {
             return x..x + w;
         }
         let edge = x - left;

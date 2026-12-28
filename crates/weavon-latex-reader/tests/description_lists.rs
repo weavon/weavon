@@ -18,7 +18,7 @@ mod tests {
     }
 
     fn assert_compat_trees(cases: &[(&str, &str)]) {
-        assert_trees_in(CompatMode::Pandoc3_14, cases);
+        assert_trees_in(CompatMode::Pandoc, cases);
     }
 
     fn assert_modes(cases: &[(&str, &str, &str)]) {
@@ -365,7 +365,7 @@ mod tests {
                 "[ RawBlock\n    (Format \"latex\")\n    \"\\\\begin{tabular}{l}\\na & b \\\\begin{t}c\\\\end{t}\\n\\\\end{tabular}\"\n, Div\n    ( \"\" , [ \"t\" ] , [] )\n    [ Para\n        [ Strong [ Str \"T\" , Space , Str \"2\" ]\n        , Str \".\"\n        , Space\n        , Space\n        , Emph [ Str \"d\" ]\n        ]\n    ]\n]\n",
             ),
         ] {
-            for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+            for mode in [CompatMode::Pandoc, CompatMode::Native] {
                 let (code, native, _) = eval_in(mode, "latex+raw_tex", input, false, false, &[]);
                 assert_eq!((code, native.as_str()), (0, tree), "{input}");
             }
@@ -381,7 +381,7 @@ mod tests {
             "\\item y\\end{description}".repeat(depth)
         );
         for (mode, element) in [
-            (CompatMode::Pandoc3_14, "\"description\""),
+            (CompatMode::Pandoc, "\"description\""),
             (CompatMode::Native, "DefinitionList"),
         ] {
             let (code, native, messages) = eval_in(mode, "latex", &input, false, false, &[]);
@@ -398,7 +398,7 @@ mod tests {
         for end in ["", "\\begin{description}\\item[z] z\\end{description}\n"] {
             let input = format!("{macros}{}{end}", failed.repeat(2_000));
             let (code, _, messages) =
-                eval_in(CompatMode::Pandoc3_14, "latex", &input, false, false, &[]);
+                eval_in(CompatMode::Pandoc, "latex", &input, false, false, &[]);
             assert_eq!((code, messages.as_str()), (0, ""), "{end}");
         }
     }

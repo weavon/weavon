@@ -169,12 +169,6 @@ impl Progress {
             if slot.is_some() {
                 return None;
             }
-            let _ = weavon::set_stream_writer(|stream, bytes| {
-                let _ = match stream {
-                    StandardStream::Output => write_stdout(bytes),
-                    _ => write_stderr(bytes),
-                };
-            });
             let now = Instant::now();
             *slot = Some(Board {
                 kind,
@@ -282,6 +276,15 @@ impl Drop for Progress {
     }
 }
 
+pub(crate) fn install_stream_writer() {
+    let _ = weavon::set_stream_writer(|stream, bytes| {
+        let _ = match stream {
+            StandardStream::Output => write_stdout(bytes),
+            _ => write_stderr(bytes),
+        };
+    });
+}
+
 /// Writes `bytes` to standard error above the drawing. Text that does not
 /// end a line stops the drawing until a later write ends the line.
 ///
@@ -296,7 +299,7 @@ pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
 /// output is a terminal, for example the output of `print` in a Lua filter.
 fn write_stdout(bytes: &[u8]) -> io::Result<()> {
     write_above(bytes, io::stdout().is_terminal(), |bytes| {
-        let mut stdout = io::stdout().lock();
+        let mut stdout = super::TextStdout;
         stdout.write_all(bytes).and_then(|()| stdout.flush())
     })
 }

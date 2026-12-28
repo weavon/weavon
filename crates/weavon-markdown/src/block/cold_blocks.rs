@@ -4,6 +4,7 @@
 use super::*;
 use weavon_ast::MetaValue;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::{IntoText, text_from};
 
 mod raw_tex;
@@ -747,7 +748,7 @@ impl Cold<'_> {
             if key.is_empty()
                 || !key
                     .chars()
-                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '_' || c == '-')
+                    .all(|c| is_haskell_alphanum(c) || c == ' ' || c == '_' || c == '-')
             {
                 return 0;
             }

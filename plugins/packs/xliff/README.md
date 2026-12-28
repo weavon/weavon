@@ -74,15 +74,15 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel grows in proportion to the number of segments. The table is for segments with ten words in the source and the target together.
+The plugin asks the host for its fuel before each step, and a file that needs more fuel than the limit of the host ends with `Limit`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel grows in proportion to the number of segments. The table is for segments with ten words in the source and the target together.
 
 | Format | Fuel for each segment | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
-| XLIFF | approximately 46,000 | 540 segments | 1,080 segments |
-| PO | approximately 26,000 | 910 messages | 1,820 messages |
-| TMX | approximately 47,000 | 520 segments | 1,050 segments |
+| XLIFF | approximately 39,000 | 565 segments | 1,130 segments |
+| PO | approximately 26,000 | 850 messages | 1,700 messages |
+| TMX | approximately 38,500 | 585 segments | 1,180 segments |
 
-Approximately half of the fuel of an XML file is for the XML parse. The release profile builds this module and the shared crates for speed (`opt-level = 3`).
+Approximately two fifths of the fuel of an XML file are for the XML parse. The release profile builds this module and the shared crates for speed (`opt-level = 3`).
 
 ## Not read
 

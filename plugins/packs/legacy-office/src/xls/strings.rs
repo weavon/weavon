@@ -1,4 +1,6 @@
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::work::{Kept, check_fuel, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use crate::bytes::{index, u32_at, units};
 use crate::charset::utf16;
@@ -24,10 +26,11 @@ impl<'p, 'a> Text<'p, 'a> {
     }
 
     fn is_at_end(&self) -> bool {
-        self.rest.is_empty() && self.parts.as_slice().iter().all(|part| part.is_empty())
+        self.rest.is_empty() && fueled(self.parts.as_slice()).all(|part| part.is_empty())
     }
 
     fn next_part(&mut self) -> Result<(), Failure> {
+        check_fuel(0)?;
         self.rest = self.parts.next().ok_or(Failure::Malformed)?;
         Ok(())
     }
@@ -60,11 +63,14 @@ impl<'p, 'a> Text<'p, 'a> {
     /// Reads `count` characters. When the characters continue in the next
     /// part, its first byte tells whether the rest has a high byte.
     fn characters(&mut self, count: usize, mut flags: u8) -> Result<String, Failure> {
+        /// The measured fuel to copy a character and to decode it.
+        const UNITS_PER_CHARACTER: u64 = 80;
         let mut decoded: Vec<u16> = Vec::new();
         let mut left = count;
         loop {
             let width = 1 + usize::from(flags & HIGH_BYTE);
             let taken = left.min(self.rest.len() / width);
+            check_fuel(taken as u64 * UNITS_PER_CHARACTER)?;
             let (bytes, rest) = self.rest.split_at(taken * width);
             if width == 1 {
                 if taken == count
@@ -72,7 +78,7 @@ impl<'p, 'a> Text<'p, 'a> {
                     && let Ok(text) = str::from_utf8(bytes)
                 {
                     self.rest = rest;
-                    return Ok(text.to_owned());
+                    return Ok(copy(text));
                 }
                 decoded.extend(bytes.iter().copied().map(u16::from));
             } else {
@@ -129,16 +135,16 @@ impl<'p, 'a> Text<'p, 'a> {
 /// Reads the shared string table from the parts of an `SST` record. Some
 /// programs write a count that is larger than the number of strings, so the
 /// table also ends at the end of the parts.
-pub(super) fn shared(parts: &[&[u8]]) -> Result<Vec<Box<str>>, Failure> {
+pub(super) fn shared(parts: &[&[u8]]) -> Result<Kept<Vec<Box<str>>>, Failure> {
     let count = parts.first().and_then(|first| u32_at(first, 4));
     let count = index(count.ok_or(Failure::Malformed)?);
     let mut text = Text::new(parts).skip(8)?;
-    let mut strings = Vec::new();
+    let mut strings = Kept::<Vec<_>>::default();
     while strings.len() < count && !text.is_at_end() {
         if strings.len() == MAX_SHARED_STRINGS {
             return Err(Failure::Limit);
         }
-        strings.push(text.rich()?.into_boxed_str());
+        push(&mut strings, text.rich()?.into_boxed_str())?;
     }
     Ok(strings)
 }

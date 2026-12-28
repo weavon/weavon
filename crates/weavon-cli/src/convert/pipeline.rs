@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{Seek as _, SeekFrom};
+use weavon::parts::SceneContext as _;
 
 use super::*;
 use weavon::shared::IntoText;
@@ -101,7 +102,7 @@ impl DescriptorInputs {
             inputs
                 .iter()
                 .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
-                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter(|path| weavon::os_path::decode(path).is_file())
                 .filter_map(position)
                 .collect_vec(),
         )
@@ -447,7 +448,7 @@ fn resolve_formats<'a>(
             let first = paths
                 .iter()
                 .find(|path| *path != "-" && !is_http_url(path))
-                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter(|path| weavon::os_path::decode(path).is_file())
                 .and_then(|path| {
                     let bytes = context.host().read_regular_file(path, Some(limit)).ok()?;
                     Some((path, bytes))
@@ -752,8 +753,8 @@ fn configure_run(
         return Err(terminal_output_error("pdf"));
     }
     context.set_preserve_office_shadow(format.preserves_office_shadow());
-    context.office_shadow = None;
-    context.scene = None;
+    context.set_office_shadow(None);
+    context.set_scene(None);
     context.set_capture_scene(needs_source_layout);
     if mode.is_native()
         && let Some(fallback) = &settings.native.pdf_fallback
@@ -968,6 +969,12 @@ fn write_document(
     };
     if process_exits {
         std::mem::forget(doc);
+    }
+    if mode.is_native()
+        && to_spec.name == FormatId::Ansi
+        && matches!(writer, OutputWriter::Builtin(_))
+    {
+        return Ok(Converted::Ansi(bytes));
     }
     if to_spec.name == FormatId::Chunkedhtml {
         return Ok(Converted::ChunkedHtml(bytes));

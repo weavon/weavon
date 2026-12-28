@@ -15,7 +15,7 @@ pub(crate) const TEMPORARY: &str = ".weavon-";
 /// target, and a drop before that removes it.
 pub(crate) struct StagedFile {
     temporary: PathBuf,
-    pub(crate) target: PathBuf,
+    target: PathBuf,
 }
 
 impl StagedFile {

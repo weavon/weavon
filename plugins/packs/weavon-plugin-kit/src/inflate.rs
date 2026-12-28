@@ -4,7 +4,7 @@
 use weavon_plugin_sdk::Failure;
 use zlib_rs::{Inflate, InflateFlush, Status};
 
-use crate::work::Work;
+use crate::work::{Work, check_fuel};
 
 const WINDOW_BITS: u8 = 15;
 
@@ -13,8 +13,18 @@ const WINDOW_BITS: u8 = 15;
 const UNITS_PER_BYTE: u64 = 3_100;
 /// The measured fuel of a block with the largest codes.
 const UNITS_PER_BLOCK: u64 = 160_000;
+/// The measured fuel of the steps around a block.
+const UNITS_PER_STEP: u64 = 20_000;
 /// The measured fuel of a block that is shorter than one byte.
 const MIN_UNITS: u64 = 1_000;
+/// The measured fuel of each byte that the shortest copy gives. No other copy
+/// uses more, and a byte without a copy uses less.
+const UNITS_PER_WRITTEN_BYTE: u64 = 122;
+/// The largest number of bytes that one byte of the data gives.
+const MAX_RATIO: usize = 1_032;
+/// The largest number of bytes that one step writes. A small number keeps the
+/// question for fuel near the use of a usual entry.
+const MAX_WRITTEN: usize = 8 << 10;
 
 /// The result of [`Inflater::step`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,12 +37,14 @@ pub(crate) struct Step {
     pub(crate) is_end: bool,
 }
 
-/// Decompresses one deflate stream. A usual entry has one step or few steps. So
-/// the first step is free, and each other step spends from a [`Work`].
+/// Decompresses one deflate stream. A usual entry has one block or few blocks. So
+/// the first block is free, and each other block spends from a [`Work`].
 pub(crate) struct Inflater {
     state: Inflate,
     work: Work,
     is_first: bool,
+    /// The number of bytes that the steps read from the current block.
+    taken: usize,
 }
 
 impl Inflater {
@@ -41,11 +53,13 @@ impl Inflater {
             state: Inflate::new(false, WINDOW_BITS),
             work: work.clone(),
             is_first: true,
+            taken: 0,
         }
     }
 
-    /// Decompresses `input` to the end of a block, or to the end of `input` or
-    /// `output`. An empty `input` tells that the data has no more bytes.
+    /// Decompresses `input` to the end of a block, to the end of `input` or
+    /// `output`, or until the step wrote [`MAX_WRITTEN`] bytes. An empty `input`
+    /// tells that the data has no more bytes.
     ///
     /// # Errors
     ///
@@ -56,6 +70,10 @@ impl Inflater {
         if output.is_empty() {
             return Err(Failure::Limit);
         }
+        let room = output.len().min(MAX_WRITTEN);
+        let output = output.get_mut(..room).ok_or(Failure::Limit)?;
+        let written = room.min(input.len().saturating_mul(MAX_RATIO)) as u64;
+        check_fuel(UNITS_PER_STEP + UNITS_PER_BLOCK + written * UNITS_PER_WRITTEN_BYTE)?;
         let flush = if input.is_empty() {
             InflateFlush::NoFlush
         } else {
@@ -72,9 +90,13 @@ impl Inflater {
         if input.is_empty() && step.written == 0 && !step.is_end {
             return Err(Failure::Malformed);
         }
-        if !std::mem::take(&mut self.is_first) {
-            let units = (step.taken as u64 * UNITS_PER_BYTE).clamp(MIN_UNITS, UNITS_PER_BLOCK);
-            self.work.spend(1, units)?;
+        self.taken += step.taken;
+        if step.written < room {
+            let taken = std::mem::take(&mut self.taken) as u64;
+            if !std::mem::take(&mut self.is_first) {
+                let units = (taken * UNITS_PER_BYTE).clamp(MIN_UNITS, UNITS_PER_BLOCK);
+                self.work.spend(1, units)?;
+            }
         }
         Ok(step)
     }

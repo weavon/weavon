@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use weavon_ast::{Block, Inline, ListNumberDelim, ListNumberStyle};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Kept, check_fuel, push, sort_by};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::Budget;
 use crate::bytes::{Cursor, index, u32_at, units};
@@ -102,15 +103,20 @@ impl<'a> TextBody<'a> {
 
 #[derive(Debug, Default)]
 pub(super) struct TextBodies<'a> {
-    bodies: Vec<TextBody<'a>>,
+    bodies: Kept<Vec<TextBody<'a>>>,
     hyperlink: Option<u32>,
 }
 
 impl<'a> TextBodies<'a> {
-    pub(super) fn finish(mut self) -> Vec<TextBody<'a>> {
-        for text in &mut self.bodies {
-            text.links.sort_by_key(|range| range.start);
-            text.fields.sort_by_key(|(at, _)| *at);
+    pub(super) fn finish(mut self) -> Kept<Vec<TextBody<'a>>> {
+        const UNITS_PER_COMPARISON: u64 = 12;
+        for text in fueled(self.bodies.iter_mut()) {
+            sort_by(&mut text.links, UNITS_PER_COMPARISON, |a, b| {
+                a.start.cmp(&b.start)
+            });
+            sort_by(&mut text.fields, UNITS_PER_COMPARISON, |(a, _), (b, _)| {
+                a.cmp(b)
+            });
         }
         self.bodies
     }
@@ -120,8 +126,7 @@ impl<'a> TextBodies<'a> {
         let body = record.body;
         if record.kind == kind::TEXT_HEADER_ATOM {
             let text = u32_at(body, 0).ok_or(Failure::Malformed)?;
-            self.bodies.push(TextBody::new(TextKind::new(text)));
-            return Ok(());
+            return push(&mut self.bodies, TextBody::new(TextKind::new(text)));
         }
         let Some(text) = self.bodies.last_mut() else {
             return Ok(());
@@ -138,20 +143,22 @@ impl<'a> TextBodies<'a> {
                 if let Some(link) = self.hyperlink.take()
                     && let (Some(start), Some(end)) = (u32_at(body, 0), u32_at(body, 4))
                 {
-                    text.links.push(LinkRange { start, end, link });
+                    push(&mut text.links, LinkRange { start, end, link })?;
                 }
             }
             kind::SLIDE_NUMBER_ATOM => {
-                let position = u32_at(body, 0).map(|at| (at, Field::SlideNumber));
-                text.fields.extend(position);
+                if let Some(at) = u32_at(body, 0) {
+                    push(&mut text.fields, (at, Field::SlideNumber))?;
+                }
             }
             kind::DATE_TIME_ATOM
             | kind::GENERIC_DATE_ATOM
             | kind::HEADER_ATOM
             | kind::FOOTER_ATOM
             | kind::RTF_DATE_TIME_ATOM => {
-                text.fields
-                    .extend(u32_at(body, 0).map(|at| (at, Field::Other)));
+                if let Some(at) = u32_at(body, 0) {
+                    push(&mut text.fields, (at, Field::Other))?;
+                }
             }
             _ => {}
         }
@@ -219,6 +226,7 @@ fn read_levels(instance: u16, body: &[u8], levels: &mut [Option<bool>]) -> Optio
     let mut cursor = Cursor(body);
     let count = cursor.u16()?;
     for number in 0..count {
+        proceed(0).then_some(())?;
         let level = if instance >= FIRST_WITH_LEVEL_NUMBERS {
             cursor.u16()?
         } else {
@@ -334,9 +342,9 @@ impl<T: Copy + Default> Ranges<T> {
         self.0.last().map_or(0, |(end, _)| *end)
     }
 
-    fn push(&mut self, count: u32, value: T) {
+    fn push(&mut self, count: u32, value: T) -> Option<()> {
         let end = self.end().saturating_add(index(count));
-        self.0.push((end, value));
+        push(&mut self.0, (end, value)).ok()
     }
 
     fn walk(&self) -> Walk<'_, T> {
@@ -350,6 +358,7 @@ impl<T: Copy + Default> Walk<'_, T> {
     fn at(&mut self, position: usize) -> T {
         while let [(end, _), rest @ ..] = self.0
             && *end <= position
+            && proceed(0)
         {
             self.0 = rest;
         }
@@ -379,15 +388,18 @@ impl Formatting {
 
     fn read_runs(&mut self, mut cursor: Cursor<'_>, length: usize) -> Option<()> {
         while self.paragraphs.end() < length {
+            proceed(0).then_some(())?;
             let count = cursor.u32()?;
             let level = usize::from(cursor.u16()?).min(MAX_LEVEL - 1);
             let bullet = paragraph_format(&mut cursor)?;
             self.paragraphs
-                .push(count, ParagraphFormat { level, bullet });
+                .push(count, ParagraphFormat { level, bullet })?;
         }
         while self.characters.end() < length {
+            proceed(0).then_some(())?;
             let count = cursor.u32()?;
-            self.characters.push(count, character_format(&mut cursor)?);
+            self.characters
+                .push(count, character_format(&mut cursor)?)?;
         }
         Some(())
     }
@@ -396,6 +408,7 @@ impl Formatting {
     /// `StyleTextProp9Atom`. The item `i` is for a sequence with the group
     /// `i % 16`, so an item for another group belongs to no sequence.
     fn read_numbers(&mut self, mut cursor: Cursor<'_>, length: usize) -> Option<()> {
+        const UNITS_PER_COMPARED_RUN: u64 = 15;
         let mut items = (0..16).cycle();
         let whole = [(length, CharacterFormat::default())];
         let runs = if self.characters.0.is_empty() {
@@ -403,13 +416,15 @@ impl Formatting {
         } else {
             &self.characters.0
         };
+        proceed(runs.len() as u64 * UNITS_PER_COMPARED_RUN).then_some(())?;
         for sequence in runs.chunk_by(|(_, a), (_, b)| a.group == b.group) {
             let &(end, CharacterFormat { group, .. }) = sequence.last()?;
+            proceed(0).then_some(())?;
             let mut number = read_number(&mut cursor)?;
             while items.next()? != group {
                 number = read_number(&mut cursor)?;
             }
-            self.numbers.0.push((end, number));
+            push(&mut self.numbers.0, (end, number)).ok()?;
         }
         Some(())
     }
@@ -575,7 +590,13 @@ impl TextContext<'_> {
         let mut numbers = formatting.numbers.walk();
         let mut paragraph_start = 0;
         let mut position = 0;
+        let mut ask_at = 0;
         loop {
+            const ASKED_CHARS: usize = 64;
+            if position >= ask_at {
+                check_fuel(0)?;
+                ask_at = position + ASKED_CHARS;
+            }
             let ch = decoded.next();
             if matches!(ch, None | Some('\r')) {
                 let format = paragraphs.at(paragraph_start);
@@ -588,7 +609,7 @@ impl TextContext<'_> {
             let CharacterFormat {
                 style, symbol_font, ..
             } = formats.at(position);
-            while fields.next_if(|(at, _)| index(*at) < position).is_some() {}
+            while fields.next_if(|(at, _)| index(*at) < position).is_some() && proceed(0) {}
             let field = fields.next_if(|(at, _)| index(*at) == position);
             match (field, ch) {
                 (Some((_, Field::SlideNumber)), _) => {
@@ -629,6 +650,7 @@ impl<'l> Links<'l> {
     fn at(&mut self, position: usize) -> Option<&'l Rc<str>> {
         while let [range, rest @ ..] = self.ranges
             && index(range.end) <= position
+            && proceed(0)
         {
             self.ranges = rest;
         }

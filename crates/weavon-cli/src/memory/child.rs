@@ -6,6 +6,7 @@
 //! child process of itself.
 
 use crate::lists::CollectVec as _;
+use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
@@ -42,7 +43,7 @@ enum Stream {
 }
 
 enum Role {
-    Parent { args: Vec<String> },
+    Parent { args: Vec<OsString> },
     Child { stream: Stream, record: PathBuf },
 }
 
@@ -52,6 +53,12 @@ static ROLE: OnceLock<Role> = OnceLock::new();
 /// arguments of the conversion. A child gets its arguments without the child
 /// marker and the standard error kind.
 pub fn enter(args: Vec<String>) -> Vec<String> {
+    enter_os(args.into_iter().map(OsString::from).collect())
+}
+
+/// Keeps the original arguments for a conversion with a memory limit.
+pub fn enter_os(raw: Vec<OsString>) -> Vec<String> {
+    let args = crate::opts::os_arguments(&raw);
     let record = std::env::var_os(RECORD_VARIABLE).map(PathBuf::from);
     let (role, args) = match record.and_then(|record| Some((record, child_args(&args)?))) {
         Some((record, (stream, child_args))) => {
@@ -59,7 +66,7 @@ pub fn enter(args: Vec<String>) -> Vec<String> {
             end_with_parent();
             (Role::Child { stream, record }, child_args)
         }
-        None => (Role::Parent { args: args.clone() }, args),
+        None => (Role::Parent { args: raw }, args),
     };
     let _ = ROLE.set(role);
     args
@@ -137,23 +144,36 @@ pub(crate) fn record_output(path: &Path) {
         .ancestors()
         .filter(|path| fs::symlink_metadata(path).is_err())
         .collect_vec();
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     for path in made.into_iter().rev() {
-        text.push_str(&path.to_string_lossy());
-        text.push('\0');
+        #[cfg(unix)]
+        bytes.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        #[cfg(not(unix))]
+        bytes.extend_from_slice(path.to_string_lossy().as_bytes());
+        bytes.push(0);
     }
     let _ = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(record)
-        .and_then(|mut file| file.write_all(text.as_bytes()));
+        .and_then(|mut file| file.write_all(&bytes));
 }
 
 fn remove_recorded(record: &Path) {
-    let Ok(text) = fs::read_to_string(record) else {
+    let Ok(bytes) = fs::read(record) else {
         return;
     };
-    for path in text.split('\0').rev().filter(|path| !path.is_empty()) {
+    for name in bytes
+        .split(|b| *b == 0)
+        .rev()
+        .filter(|path| !path.is_empty())
+    {
+        #[cfg(unix)]
+        let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name);
+        #[cfg(not(unix))]
+        let Ok(path) = std::str::from_utf8(name) else {
+            continue;
+        };
         let _ = match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.is_dir() => fs::remove_dir(path),
             Ok(_) => fs::remove_file(path),
@@ -162,8 +182,10 @@ fn remove_recorded(record: &Path) {
     }
 }
 
-fn run_child(args: &[String], report: &str) -> io::Result<i32> {
-    let program = args.first().map_or("weavon", String::as_str);
+fn run_child(args: &[OsString], report: &str) -> io::Result<i32> {
+    let program = args
+        .first()
+        .map_or(std::ffi::OsStr::new("weavon"), OsString::as_os_str);
     let drawing = crate::terminal::draws_stages();
     let stderr = if drawing {
         "drawing"
@@ -178,7 +200,9 @@ fn run_child(args: &[String], report: &str) -> io::Result<i32> {
         RandomState::new().hash_one(0_u8)
     ));
     let mut child = Command::new(super::this_program()?)
-        .args([CHILD_ARGUMENT, program, stderr])
+        .arg(CHILD_ARGUMENT)
+        .arg(program)
+        .arg(stderr)
         .args(args.get(1..).unwrap_or_default())
         .env(RECORD_VARIABLE, &record)
         .stdin(Stdio::inherit())

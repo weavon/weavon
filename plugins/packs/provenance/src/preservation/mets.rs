@@ -2,19 +2,19 @@
 //! the files of one digital object, their metadata, and their structure.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
-use weavon_plugin_kit::doc::{Cell, Item};
+use weavon_plugin_kit::doc::{Cell, Item, concat};
+use weavon_plugin_kit::text::lower_case;
+use weavon_plugin_kit::work::{Kept, collect, push, sort_by_name};
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::premis::{NAMESPACE, Premis, check_digest};
 use crate::digest::Algorithm;
 use crate::finding::Findings;
+use crate::names::check_texts;
 use crate::page::{Page, Value};
-use crate::xml::{
-    Writer, check_read, check_texts, child_text, descendants, plain_text, sort_by_text, value,
-};
+use crate::xml::{Writer, check_read, child_text, descendants, plain_text, value};
 
 /// The measured fuel to read an element, without the PREMIS metadata.
 const UNITS_PER_ELEMENT: u64 = 700;
@@ -75,8 +75,9 @@ pub struct Mets<'e> {
 }
 
 impl<'e> Division<'e> {
-    fn parse(element: &'e XmlElement) -> Division<'e> {
-        Division {
+    fn parse(element: &'e XmlElement) -> Result<Division<'e>, Failure> {
+        let children = element.children_local("div").map(Division::parse);
+        Ok(Division {
             kind: value(element, "TYPE"),
             label: value(element, "LABEL"),
             files: element
@@ -89,8 +90,8 @@ impl<'e> Division<'e> {
                         .chain(areas.into_iter().map(|area| value(area, "FILEID")))
                 })
                 .collect(),
-            children: element.children_local("div").map(Division::parse).collect(),
-        }
+            children: collect(children)?,
+        })
     }
 
     fn collect_files(&self, found: &mut Vec<&'e str>) {
@@ -101,7 +102,11 @@ impl<'e> Division<'e> {
     }
 }
 
-fn files<'e>(element: &'e XmlElement, usage: &'e str, found: &mut Vec<File<'e>>) {
+fn files<'e>(
+    element: &'e XmlElement,
+    usage: &'e str,
+    found: &mut Vec<File<'e>>,
+) -> Result<(), Failure> {
     for child in element.elements() {
         match child.name.local.as_str() {
             "fileGrp" => {
@@ -109,10 +114,10 @@ fn files<'e>(element: &'e XmlElement, usage: &'e str, found: &mut Vec<File<'e>>)
                     "" => usage,
                     usage => usage,
                 };
-                files(child, usage, found);
+                files(child, usage, found)?;
             }
             "file" => {
-                found.push(File {
+                let file = File {
                     id: value(child, "ID"),
                     usage,
                     mime: value(child, "MIMETYPE"),
@@ -122,12 +127,14 @@ fn files<'e>(element: &'e XmlElement, usage: &'e str, found: &mut Vec<File<'e>>)
                     href: child.child_local("FLocat").map_or("", |locat| {
                         locat.attr_local("href").unwrap_or_default().trim()
                     }),
-                });
-                files(child, usage, found);
+                };
+                push(found, file)?;
+                files(child, usage, found)?;
             }
             _ => {}
         }
     }
+    Ok(())
 }
 
 impl<'e> Mets<'e> {
@@ -141,33 +148,30 @@ impl<'e> Mets<'e> {
         check_read(root, UNITS_PER_ELEMENT)?;
         let header = root.child_local("metsHdr");
         let agents = header.into_iter().flat_map(|h| h.children_local("agent"));
+        let agents = collect(agents.map(|agent| {
+            Ok((
+                value(agent, "ROLE"),
+                value(agent, "TYPE"),
+                child_text(agent, "name"),
+            ))
+        }))?;
+        let maps = root.children_local("structMap");
+        let divisions = maps.flat_map(|map| map.children_local("div"));
         // After a failure the run ends, so it uses no fuel to release the document.
-        let mut mets = ManuallyDrop::new(Mets {
+        let mut mets = Kept::new(Mets {
             object_id: value(root, "OBJID"),
             label: value(root, "LABEL"),
             kind: value(root, "TYPE"),
             created: header.map_or("", |header| value(header, "CREATEDATE")),
-            agents: agents
-                .map(|agent| {
-                    (
-                        value(agent, "ROLE"),
-                        value(agent, "TYPE"),
-                        child_text(agent, "name"),
-                    )
-                })
-                .collect(),
-            structure: root
-                .children_local("structMap")
-                .flat_map(|map| map.children_local("div"))
-                .map(Division::parse)
-                .collect(),
+            agents,
+            structure: collect(divisions.map(Division::parse))?,
             ..Mets::default()
         });
         for section in root.children_local("dmdSec") {
-            dublin_core(section, &mut mets.description);
+            dublin_core(section, &mut mets.description)?;
         }
         for section in root.children_local("fileSec") {
-            files(section, "", &mut mets.files);
+            files(section, "", &mut mets.files)?;
         }
         for section in root.children_local("amdSec") {
             check_read(section, UNITS_PER_ELEMENT)?;
@@ -175,7 +179,7 @@ impl<'e> Mets<'e> {
                 mets.premis.read(data)?;
             }
         }
-        Ok(ManuallyDrop::into_inner(mets))
+        Ok(Kept::into_inner(mets))
     }
 
     /// Checks the identifiers of the files, the digests, the structural map,
@@ -216,7 +220,7 @@ impl<'e> Mets<'e> {
                 unknown.push(id);
             }
         }
-        sort_by_text(&mut unknown, |id| id)?;
+        sort_by_name(&mut unknown, |id| id);
         for id in unknown {
             check_texts(&[id])?;
             findings.error(id, "The structural map names a file that does not exist.");
@@ -470,21 +474,25 @@ const DUBLIN_CORE: [(&str, &str); 15] = [
     ("rights", "dc:rights"),
 ];
 
-fn dublin_core<'e>(element: &'e XmlElement, found: &mut Vec<(&'e str, &'e str)>) {
+fn dublin_core<'e>(
+    element: &'e XmlElement,
+    found: &mut Vec<(&'e str, &'e str)>,
+) -> Result<(), Failure> {
     for child in element.elements() {
         let name = child.name.local.as_str();
         let text = plain_text(child);
         let is_known = child.name.ns.as_deref() == Some(DUBLIN_CORE_NAMESPACE)
             && DUBLIN_CORE.iter().any(|(known, _)| *known == name);
         if is_known && !text.is_empty() {
-            found.push((name, text));
+            push(found, (name, text))?;
         }
-        dublin_core(child, found);
+        dublin_core(child, found)?;
     }
+    Ok(())
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let mets = ManuallyDrop::new(Mets::parse(root)?);
+    let mets = Kept::new(Mets::parse(root)?);
     let title = [mets.label, mets.object_id, "METS document"];
     let title = title.into_iter().find(|text| !text.is_empty());
     let mut page = Page::start(output, title.unwrap_or_default())?;
@@ -498,9 +506,9 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
         let kind = if kind.is_empty() {
             String::new()
         } else {
-            format!(" ({})", kind.to_lowercase())
+            concat(&[" (", &lower_case(kind), ")"])
         };
-        let text = format!("{name}, {}{kind}", role.to_lowercase());
+        let text = concat(&[name, ", ", &lower_case(role), &kind]);
         ("Agent", Cell::text(&text))
     });
     page.facts(facts.into_iter().chain(agents))?;

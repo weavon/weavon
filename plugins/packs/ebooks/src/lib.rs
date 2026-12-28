@@ -19,14 +19,15 @@ mod huff;
 mod indx;
 mod lz77;
 mod markup;
+mod meta;
 mod mobi;
 mod palm;
-mod render;
 mod xml;
 mod xps;
 
+use weavon_plugin_kit::read;
 use weavon_plugin_kit::zip::{self, Archive};
-use weavon_plugin_sdk::{Error, Failure, Input, Output};
+use weavon_plugin_sdk::{Failure, Input, Output};
 
 /// The size in bytes of the largest input that the plugin reads.
 pub const MAX_INPUT_BYTES: u64 = 4 << 30;
@@ -128,16 +129,8 @@ impl Format {
     }
 }
 
-fn read_failure(error: Error) -> Failure {
-    match error {
-        Error::TooLarge { .. } => Failure::Limit,
-        Error::UnexpectedEof => Failure::Malformed,
-        _ => Failure::Input,
-    }
-}
-
-fn read(input: &Input, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, Failure> {
-    input.read_slice_at(offset, len, cap).map_err(read_failure)
+fn is_space(c: char) -> bool {
+    c.is_ascii_whitespace()
 }
 
 fn sniff(input: &Input) -> Result<Family, Failure> {
@@ -154,7 +147,7 @@ fn sniff(input: &Input) -> Result<Family, Failure> {
         Ok(Family::Kindle)
     } else if head.starts_with(zip::LOCAL) {
         Ok(Family::Zip(None))
-    } else if xml::has_start_tag(&head, fdx::ROOT) {
+    } else if xml::has_start_tag(&head, fdx::ROOT)? {
         Ok(Family::Screenplay)
     } else {
         Err(Failure::UnknownFormat)

@@ -8,9 +8,9 @@
   </a>
 </p>
 
-<p align="center">Drop-in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> in one <!-- fact:binary_size_mb -->11.36 MB<!-- /fact --> Rust binary, with a built-in PDF engine that needs no TeX.</p>
+<p align="center">Drop-in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> in one <!-- fact:binary_size_mb -->11.33 MB<!-- /fact --> Rust binary, with a built-in PDF engine that needs no TeX.</p>
 
-<p align="center"><a href="https://github.com/weavon/weavon/releases/tag/v0.3.2"><img alt="Release v0.3.2" src="https://img.shields.io/badge/release-v0.3.2-0b0b0b"></a> <a href="https://weavon.org/dashboard.html"><img alt="100.00% of stored Pandoc 3.15 conformance tests pass" src="https://img.shields.io/badge/Pandoc%203.15%20conformance%20tests-100.00%25-0b0b0b"></a> <a href="#license"><img alt="License MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-262626"></a></p>
+<p align="center"><a href="https://github.com/weavon/weavon/releases/tag/v0.3.3"><img alt="Release v0.3.3" src="https://img.shields.io/badge/release-v0.3.3-0b0b0b"></a> <a href="https://weavon.org/dashboard.html"><img alt="100.00% of stored Pandoc 3.15 conformance tests pass" src="https://img.shields.io/badge/Pandoc%203.15%20conformance%20tests-100.00%25-0b0b0b"></a> <a href="#license"><img alt="License MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-262626"></a></p>
 
 ```sh
 # Convert Markdown to HTML, Word, and PDF. The PDF needs no TeX installation.
@@ -62,11 +62,11 @@ The [changelog](CHANGELOG.md#033---2026-12-26) lists every item.
 | Command line, multilingual, and fixes | Single flat help list, basic script coverage | `--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo suggestions, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ fixes, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, and a fix for macOS APFS `ENOATTR` errors |
 | Bindings, packages, and Rust version | <!-- facts:history-start -->5 release targets, Rust 1.99<!-- facts:history-end -->, Python ctypes, Node.js WASM | <!-- fact:release_targets -->7<!-- /fact --> release targets with static Linux musl, Rust <!-- fact:msrv -->1.88<!-- /fact --> MSRV, `cargo install weavon-cli` on crates.io, prebuilt C ABI archives with cancel and timeout (`weavon_convert_ex`), Python and Node.js timeouts, and `weavon/ast` |
 
-On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `<!-- fact:measured_version_v -->v0.3.2<!-- /fact -->` is <!-- fact:speed_geomean_x -->40x<!-- /fact --> faster than
-<!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> as the geometric mean of <!-- fact:wall_count -->11<!-- /fact --> workloads, with a range of
-<!-- fact:speed_range -->22x to 115x<!-- /fact -->. Markdown to HTML takes
-<!-- fact:wall.md-html.weavon_ms -->30.99 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->32.57 ms<!-- /fact -->. The shipped macOS ARM64 binary is
-<!-- fact:binary_size_mb -->11.36 MB<!-- /fact -->.
+On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `<!-- fact:measured_version_v -->v0.3.3<!-- /fact -->` is <!-- fact:speed_geomean_x -->28x<!-- /fact --> faster than
+<!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact --> as the geometric mean of <!-- fact:wall_count -->11<!-- /fact --> workloads, with a range of
+<!-- fact:speed_range -->17x to 43x<!-- /fact -->. Markdown to HTML takes
+<!-- fact:wall.md-html.weavon_ms -->52.29 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->34.19 ms<!-- /fact -->. The shipped macOS ARM64 binary is
+<!-- fact:binary_size_mb -->11.33 MB<!-- /fact -->.
 Weavon targets a sub-10 MB binary on Apple silicon by `v0.4.0`.
 See the [native features guide](docs/NATIVE_FEATURES.md) for syntax and
 copy-paste examples.
@@ -276,6 +276,7 @@ weavon diff contract-v1.docx contract-v2.docx -o redline.docx
 `weavon --help` lists the commands in groups. `weavon help convert` and
 `weavon convert --help` explain the conversion options, and
 `weavon --help-all` prints every native and Pandoc option.
+`weavon help agent` shows the [CLI and MCP guide](skills/weavon/SKILL.md) offline.
 
 `weavon init` does not overwrite an existing `weavon.yaml` unless you add
 `--force`, and `--dir PATH` writes the file into another folder.
@@ -385,8 +386,8 @@ weavon paper.md -o paper.pdf --pdf-engine=lualatex
 
 ## Performance
 
-<!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> converts Markdown, CommonMark, HTML, LaTeX, Pandoc JSON, and
-DOCX faster than <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact -->. The table gives the
+<!-- fact:measured_release_v -->Weavon v0.3.3<!-- /fact --> converts Markdown, CommonMark, HTML, LaTeX, Pandoc JSON, and
+DOCX faster than <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact -->. The table gives the
 median wall time in milliseconds and the peak resident set size (RSS) in
 mebibytes on <!-- fact:bench_machine -->a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0<!-- /fact -->.
 Each number is the median of <!-- fact:wall_runs -->15<!-- /fact --> interleaved runs. RSS is the
@@ -394,41 +395,41 @@ memory that the operating system keeps for the process. Text workloads use
 <!-- fact:wall_input_text -->1 MB<!-- /fact --> inputs, and `docx-json` uses a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> compressed DOCX file. The suffix
 `-nohl` means that syntax highlighting is off.
 
-| Workload | Input | <!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> | <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> | Speedup vs Pandoc |
+| Workload | Input | <!-- fact:measured_release_v -->Weavon v0.3.3<!-- /fact --> | <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact --> | Speedup vs Pandoc |
 | --- | ---: | ---: | ---: | ---: |
-| `cm-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.cm-json.weavon_ms_num -->24.45<!-- /fact --> / <!-- fact:wall.cm-json.weavon_rss_num -->25.6<!-- /fact --> | <!-- fact:wall.cm-json.pandoc_ms_num -->979.22<!-- /fact --> / <!-- fact:wall.cm-json.pandoc_rss_num -->235.3<!-- /fact --> | <!-- fact:wall.cm-json.speedup_x -->40.0x<!-- /fact --> |
-| `html-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.html-json.weavon_ms_num -->19.02<!-- /fact --> / <!-- fact:wall.html-json.weavon_rss_num -->19.6<!-- /fact --> | <!-- fact:wall.html-json.pandoc_ms_num -->1,160.53<!-- /fact --> / <!-- fact:wall.html-json.pandoc_rss_num -->353.5<!-- /fact --> | <!-- fact:wall.html-json.speedup_x -->61.0x<!-- /fact --> |
-| `json-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-json.weavon_ms_num -->8.66<!-- /fact --> / <!-- fact:wall.json-json.weavon_rss_num -->5.8<!-- /fact --> | <!-- fact:wall.json-json.pandoc_ms_num -->190.35<!-- /fact --> / <!-- fact:wall.json-json.pandoc_rss_num -->138.6<!-- /fact --> | <!-- fact:wall.json-json.speedup_x -->22.0x<!-- /fact --> |
-| `json-html` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-html.weavon_ms_num -->11.14<!-- /fact --> / <!-- fact:wall.json-html.weavon_rss_num -->9.6<!-- /fact --> | <!-- fact:wall.json-html.pandoc_ms_num -->298.29<!-- /fact --> / <!-- fact:wall.json-html.pandoc_rss_num -->152.1<!-- /fact --> | <!-- fact:wall.json-html.speedup_x -->26.8x<!-- /fact --> |
-| `json-html-nohl` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-html-nohl.weavon_ms_num -->9.55<!-- /fact --> / <!-- fact:wall.json-html-nohl.weavon_rss_num -->9.1<!-- /fact --> | <!-- fact:wall.json-html-nohl.pandoc_ms_num -->293.47<!-- /fact --> / <!-- fact:wall.json-html-nohl.pandoc_rss_num -->146.5<!-- /fact --> | <!-- fact:wall.json-html-nohl.speedup_x -->30.7x<!-- /fact --> |
-| `json-latex` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-latex.weavon_ms_num -->11.73<!-- /fact --> / <!-- fact:wall.json-latex.weavon_rss_num -->9.2<!-- /fact --> | <!-- fact:wall.json-latex.pandoc_ms_num -->317.62<!-- /fact --> / <!-- fact:wall.json-latex.pandoc_rss_num -->150.7<!-- /fact --> | <!-- fact:wall.json-latex.speedup_x -->27.1x<!-- /fact --> |
-| `json-latex-nohl` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-latex-nohl.weavon_ms_num -->15.55<!-- /fact --> / <!-- fact:wall.json-latex-nohl.weavon_rss_num -->8.7<!-- /fact --> | <!-- fact:wall.json-latex-nohl.pandoc_ms_num -->354.46<!-- /fact --> / <!-- fact:wall.json-latex-nohl.pandoc_rss_num -->149.0<!-- /fact --> | <!-- fact:wall.json-latex-nohl.speedup_x -->22.8x<!-- /fact --> |
-| `md-html` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.md-html.weavon_ms_num -->30.99<!-- /fact --> / <!-- fact:wall.md-html.weavon_rss_num -->29.1<!-- /fact --> | <!-- fact:wall.md-html.pandoc_ms_num -->3,172.87<!-- /fact --> / <!-- fact:wall.md-html.pandoc_rss_num -->290.5<!-- /fact --> | <!-- fact:wall.md-html.speedup_x -->102.4x<!-- /fact --> |
-| `md-html-nohl` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.md-html-nohl.weavon_ms_num -->24.16<!-- /fact --> / <!-- fact:wall.md-html-nohl.weavon_rss_num -->28.3<!-- /fact --> | <!-- fact:wall.md-html-nohl.pandoc_ms_num -->2,768.92<!-- /fact --> / <!-- fact:wall.md-html-nohl.pandoc_rss_num -->260.7<!-- /fact --> | <!-- fact:wall.md-html-nohl.speedup_x -->114.6x<!-- /fact --> |
-| `latex-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.latex-json.weavon_ms_num -->38.69<!-- /fact --> / <!-- fact:wall.latex-json.weavon_rss_num -->21.2<!-- /fact --> | <!-- fact:wall.latex-json.pandoc_ms_num -->898.55<!-- /fact --> / <!-- fact:wall.latex-json.pandoc_rss_num -->152.6<!-- /fact --> | <!-- fact:wall.latex-json.speedup_x -->23.2x<!-- /fact --> |
-| `docx-json` | <!-- fact:wall_input_docx -->106 KB<!-- /fact --> | <!-- fact:wall.docx-json.weavon_ms_num -->32.57<!-- /fact --> / <!-- fact:wall.docx-json.weavon_rss_num -->15.8<!-- /fact --> | <!-- fact:wall.docx-json.pandoc_ms_num -->1,622.24<!-- /fact --> / <!-- fact:wall.docx-json.pandoc_rss_num -->361.7<!-- /fact --> | <!-- fact:wall.docx-json.speedup_x -->49.8x<!-- /fact --> |
+| `cm-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.cm-json.weavon_ms_num -->26.00<!-- /fact --> / <!-- fact:wall.cm-json.weavon_rss_num -->20.7<!-- /fact --> | <!-- fact:wall.cm-json.pandoc_ms_num -->796.95<!-- /fact --> / <!-- fact:wall.cm-json.pandoc_rss_num -->231.5<!-- /fact --> | <!-- fact:wall.cm-json.speedup_x -->30.6x<!-- /fact --> |
+| `html-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.html-json.weavon_ms_num -->20.07<!-- /fact --> / <!-- fact:wall.html-json.weavon_rss_num -->15.6<!-- /fact --> | <!-- fact:wall.html-json.pandoc_ms_num -->788.89<!-- /fact --> / <!-- fact:wall.html-json.pandoc_rss_num -->181.7<!-- /fact --> | <!-- fact:wall.html-json.speedup_x -->39.3x<!-- /fact --> |
+| `json-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-json.weavon_ms_num -->10.57<!-- /fact --> / <!-- fact:wall.json-json.weavon_rss_num -->7.9<!-- /fact --> | <!-- fact:wall.json-json.pandoc_ms_num -->175.65<!-- /fact --> / <!-- fact:wall.json-json.pandoc_rss_num -->121.9<!-- /fact --> | <!-- fact:wall.json-json.speedup_x -->16.6x<!-- /fact --> |
+| `json-html` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-html.weavon_ms_num -->13.94<!-- /fact --> / <!-- fact:wall.json-html.weavon_rss_num -->9.5<!-- /fact --> | <!-- fact:wall.json-html.pandoc_ms_num -->278.49<!-- /fact --> / <!-- fact:wall.json-html.pandoc_rss_num -->131.5<!-- /fact --> | <!-- fact:wall.json-html.speedup_x -->20.0x<!-- /fact --> |
+| `json-html-nohl` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-html-nohl.weavon_ms_num -->12.90<!-- /fact --> / <!-- fact:wall.json-html-nohl.weavon_rss_num -->8.9<!-- /fact --> | <!-- fact:wall.json-html-nohl.pandoc_ms_num -->235.73<!-- /fact --> / <!-- fact:wall.json-html-nohl.pandoc_rss_num -->127.8<!-- /fact --> | <!-- fact:wall.json-html-nohl.speedup_x -->18.3x<!-- /fact --> |
+| `json-latex` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-latex.weavon_ms_num -->14.94<!-- /fact --> / <!-- fact:wall.json-latex.weavon_rss_num -->9.3<!-- /fact --> | <!-- fact:wall.json-latex.pandoc_ms_num -->296.93<!-- /fact --> / <!-- fact:wall.json-latex.pandoc_rss_num -->133.1<!-- /fact --> | <!-- fact:wall.json-latex.speedup_x -->19.9x<!-- /fact --> |
+| `json-latex-nohl` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.json-latex-nohl.weavon_ms_num -->11.21<!-- /fact --> / <!-- fact:wall.json-latex-nohl.weavon_rss_num -->8.6<!-- /fact --> | <!-- fact:wall.json-latex-nohl.pandoc_ms_num -->227.68<!-- /fact --> / <!-- fact:wall.json-latex-nohl.pandoc_rss_num -->128.4<!-- /fact --> | <!-- fact:wall.json-latex-nohl.speedup_x -->20.3x<!-- /fact --> |
+| `md-html` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.md-html.weavon_ms_num -->52.29<!-- /fact --> / <!-- fact:wall.md-html.weavon_rss_num -->30.3<!-- /fact --> | <!-- fact:wall.md-html.pandoc_ms_num -->1,932.81<!-- /fact --> / <!-- fact:wall.md-html.pandoc_rss_num -->224.3<!-- /fact --> | <!-- fact:wall.md-html.speedup_x -->37.0x<!-- /fact --> |
+| `md-html-nohl` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.md-html-nohl.weavon_ms_num -->36.56<!-- /fact --> / <!-- fact:wall.md-html-nohl.weavon_rss_num -->29.2<!-- /fact --> | <!-- fact:wall.md-html-nohl.pandoc_ms_num -->1,578.00<!-- /fact --> / <!-- fact:wall.md-html-nohl.pandoc_rss_num -->206.7<!-- /fact --> | <!-- fact:wall.md-html-nohl.speedup_x -->43.2x<!-- /fact --> |
+| `latex-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.latex-json.weavon_ms_num -->25.02<!-- /fact --> / <!-- fact:wall.latex-json.weavon_rss_num -->23.1<!-- /fact --> | <!-- fact:wall.latex-json.pandoc_ms_num -->969.23<!-- /fact --> / <!-- fact:wall.latex-json.pandoc_rss_num -->199.5<!-- /fact --> | <!-- fact:wall.latex-json.speedup_x -->38.7x<!-- /fact --> |
+| `docx-json` | <!-- fact:wall_input_docx -->106 KB<!-- /fact --> | <!-- fact:wall.docx-json.weavon_ms_num -->34.19<!-- /fact --> / <!-- fact:wall.docx-json.weavon_rss_num -->15.7<!-- /fact --> | <!-- fact:wall.docx-json.pandoc_ms_num -->1,295.53<!-- /fact --> / <!-- fact:wall.docx-json.pandoc_rss_num -->207.9<!-- /fact --> | <!-- fact:wall.docx-json.speedup_x -->37.9x<!-- /fact --> |
 
-<!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> runs <!-- fact:speed_range -->22x to 115x<!-- /fact --> as fast as <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> on these <!-- fact:wall_count -->11<!-- /fact --> workloads,
-uses <!-- fact:rss_range -->7x to 24x<!-- /fact --> lower peak RSS, and writes byte-identical output in all <!-- fact:wall_count -->11<!-- /fact -->
+<!-- fact:measured_release_v -->Weavon v0.3.3<!-- /fact --> runs <!-- fact:speed_range -->17x to 43x<!-- /fact --> as fast as <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact --> on these <!-- fact:wall_count -->11<!-- /fact --> workloads,
+uses <!-- fact:rss_range -->7x to 15x<!-- /fact --> lower peak RSS, and writes byte-identical output in all <!-- fact:wall_count -->11<!-- /fact -->
 cases under `--compat=pandoc`. On cold start (`--version`), Weavon takes
-<!-- fact:cold_start_ms -->3.36 ms<!-- /fact --> and <!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> RSS against <!-- fact:pandoc_cold_start_ms -->55.21 ms<!-- /fact --> and <!-- fact:pandoc_cold_start_rss_mib -->34.2 MiB<!-- /fact --> for <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact -->.
+<!-- fact:cold_start_ms -->5.26 ms<!-- /fact --> and <!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> RSS against <!-- fact:pandoc_cold_start_ms -->101.04 ms<!-- /fact --> and <!-- fact:pandoc_cold_start_rss_mib -->34.7 MiB<!-- /fact --> for <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact -->.
 
-The shipped macOS ARM64 `dist` binary is <!-- fact:binary_size_bytes -->11,359,856 bytes<!-- /fact -->
-(<!-- fact:binary_size_mb -->11.36 MB<!-- /fact -->, <!-- fact:binary_size_mib -->10.83 MiB<!-- /fact -->). On macOS it links only to `/usr/lib/libSystem.B.dylib`. The
-WebAssembly module with the `pdf` feature (`weavon_wasm.wasm`) is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->6.89 MB<!-- /fact -->,
-or <!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.00 MB<!-- /fact --> with gzip.
+The shipped macOS ARM64 `dist` binary is <!-- fact:binary_size_bytes -->11,332,080 bytes<!-- /fact -->
+(<!-- fact:binary_size_mb -->11.33 MB<!-- /fact -->, <!-- fact:binary_size_mib -->10.81 MiB<!-- /fact -->). On macOS it links only to `/usr/lib/libSystem.B.dylib`. The
+WebAssembly module with the `pdf` feature (`weavon_wasm.wasm`) is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->8.10 MB<!-- /fact -->,
+or <!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.52 MB<!-- /fact --> with gzip.
 
 The embedded PDF engine also starts and finishes faster than the other
 engines that we measured. Each cell gives the median wall time and the median
 peak RSS of one process.
 
-| Workload | <!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> (`embedded`) | Typst | Tectonic | <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> with Typst | <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> with Tectonic |
+| Workload | <!-- fact:measured_release_v -->Weavon v0.3.3<!-- /fact --> (`embedded`) | Typst | Tectonic | <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact --> with Typst | <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact --> with Tectonic |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Cold start (`--version`) | <!-- fact:pdf.cold-start.weavon-embedded.ms -->3.35 ms<!-- /fact --> / <!-- fact:pdf.cold-start.weavon-embedded.mib -->2.5 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.typst.ms -->5.55 ms<!-- /fact --> / <!-- fact:pdf.cold-start.typst.mib -->5.3 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.tectonic.ms -->6.88 ms<!-- /fact --> / <!-- fact:pdf.cold-start.tectonic.mib -->6.0 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.pandoc-typst.ms -->68.12 ms<!-- /fact --> / <!-- fact:pdf.cold-start.pandoc-typst.mib -->34.0 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.pandoc-tectonic.ms -->45.63 ms<!-- /fact --> / <!-- fact:pdf.cold-start.pandoc-tectonic.mib -->34.2 MiB<!-- /fact --> |
-| Short note (1 page) | <!-- fact:pdf.short-note.weavon-embedded.ms -->38.20 ms<!-- /fact --> / <!-- fact:pdf.short-note.weavon-embedded.mib -->10.7 MiB<!-- /fact --> | <!-- fact:pdf.short-note.typst.ms -->93.80 ms<!-- /fact --> / <!-- fact:pdf.short-note.typst.mib -->38.3 MiB<!-- /fact --> | <!-- fact:pdf.short-note.tectonic.ms -->274.62 ms<!-- /fact --> / <!-- fact:pdf.short-note.tectonic.mib -->225.7 MiB<!-- /fact --> | <!-- fact:pdf.short-note.pandoc-typst.ms -->188.93 ms<!-- /fact --> / <!-- fact:pdf.short-note.pandoc-typst.mib -->107.9 MiB<!-- /fact --> | <!-- fact:pdf.short-note.pandoc-tectonic.ms -->1,428.02 ms<!-- /fact --> / <!-- fact:pdf.short-note.pandoc-tectonic.mib -->255.2 MiB<!-- /fact --> |
-| Technical report (8 sections) | <!-- fact:pdf.tech-report.weavon-embedded.ms -->61.89 ms<!-- /fact --> / <!-- fact:pdf.tech-report.weavon-embedded.mib -->11.5 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.typst.ms -->124.69 ms<!-- /fact --> / <!-- fact:pdf.tech-report.typst.mib -->47.8 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.tectonic.ms -->309.41 ms<!-- /fact --> / <!-- fact:pdf.tech-report.tectonic.mib -->227.7 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.pandoc-typst.ms -->221.84 ms<!-- /fact --> / <!-- fact:pdf.tech-report.pandoc-typst.mib -->110.2 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.pandoc-tectonic.ms -->1,541.75 ms<!-- /fact --> / <!-- fact:pdf.tech-report.pandoc-tectonic.mib -->259.9 MiB<!-- /fact --> |
+| Cold start (`--version`) | <!-- fact:pdf.cold-start.weavon-embedded.ms -->4.59 ms<!-- /fact --> / <!-- fact:pdf.cold-start.weavon-embedded.mib -->2.5 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.typst.ms -->10.70 ms<!-- /fact --> / <!-- fact:pdf.cold-start.typst.mib -->5.3 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.tectonic.ms -->12.79 ms<!-- /fact --> / <!-- fact:pdf.cold-start.tectonic.mib -->6.0 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.pandoc-typst.ms -->101.27 ms<!-- /fact --> / <!-- fact:pdf.cold-start.pandoc-typst.mib -->34.5 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.pandoc-tectonic.ms -->81.52 ms<!-- /fact --> / <!-- fact:pdf.cold-start.pandoc-tectonic.mib -->34.5 MiB<!-- /fact --> |
+| Short note (1 page) | <!-- fact:pdf.short-note.weavon-embedded.ms -->20.81 ms<!-- /fact --> / <!-- fact:pdf.short-note.weavon-embedded.mib -->10.9 MiB<!-- /fact --> | <!-- fact:pdf.short-note.typst.ms -->112.77 ms<!-- /fact --> / <!-- fact:pdf.short-note.typst.mib -->38.7 MiB<!-- /fact --> | <!-- fact:pdf.short-note.tectonic.ms -->363.13 ms<!-- /fact --> / <!-- fact:pdf.short-note.tectonic.mib -->224.8 MiB<!-- /fact --> | <!-- fact:pdf.short-note.pandoc-typst.ms -->192.36 ms<!-- /fact --> / <!-- fact:pdf.short-note.pandoc-typst.mib -->114.8 MiB<!-- /fact --> | <!-- fact:pdf.short-note.pandoc-tectonic.ms -->1,747.50 ms<!-- /fact --> / <!-- fact:pdf.short-note.pandoc-tectonic.mib -->255.9 MiB<!-- /fact --> |
+| Technical report (8 sections) | <!-- fact:pdf.tech-report.weavon-embedded.ms -->34.90 ms<!-- /fact --> / <!-- fact:pdf.tech-report.weavon-embedded.mib -->11.7 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.typst.ms -->168.20 ms<!-- /fact --> / <!-- fact:pdf.tech-report.typst.mib -->48.2 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.tectonic.ms -->419.17 ms<!-- /fact --> / <!-- fact:pdf.tech-report.tectonic.mib -->227.3 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.pandoc-typst.ms -->285.60 ms<!-- /fact --> / <!-- fact:pdf.tech-report.pandoc-typst.mib -->117.2 MiB<!-- /fact --> | <!-- fact:pdf.tech-report.pandoc-tectonic.ms -->2,052.90 ms<!-- /fact --> / <!-- fact:pdf.tech-report.pandoc-tectonic.mib -->258.3 MiB<!-- /fact --> |
 
-These PDF rows come from <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact --> on <!-- fact:wall_date -->2026-12-22<!-- /fact -->. Each
+These PDF rows come from <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact --> on <!-- fact:wall_date -->2026-12-27<!-- /fact -->. Each
 number is the median of <!-- fact:pdf_runs -->11<!-- /fact --> interleaved runs. Native Typst and Tectonic compile
 their own source files, and Weavon and Pandoc convert the same Markdown file.
 
@@ -695,7 +696,7 @@ The table below lists every user-visible difference from Pandoc, and
 ## Safety
 
 Weavon treats each input as untrusted. Its readers stop at limits instead of
-stopping the program with a panic. The workspace has <!-- fact:crates -->71<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->70<!-- /fact --> of
+stopping the program with a panic. The workspace has <!-- fact:crates -->72<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->71<!-- /fact --> of
 them to crates.io. Each pure Rust crate sets
 `#![forbid(unsafe_code)]`. <!-- fact:crates_unsafe_boundary -->4<!-- /fact --> crates permit audited `unsafe` code at a
 boundary.

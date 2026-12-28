@@ -2,6 +2,7 @@
 
 use weavon_ast::MetaValue;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 use super::{State, t2t_comment, trim_line};
 use crate::Format;
@@ -131,7 +132,7 @@ impl State<'_> {
                 } else if let Some((name, value)) = setting
                     && !run_ended
                     && !name.is_empty()
-                    && name.chars().all(char::is_alphanumeric)
+                    && name.chars().all(is_haskell_alphanum)
                 {
                     settings.push((name.to_lowercase(), value.trim_start().to_lowercase()));
                 } else if !blank && !t2t_comment(line) {
@@ -164,7 +165,7 @@ impl State<'_> {
         while let Some(line) = lines.get(start).filter(|line| line.starts_with('#')) {
             let rest = weavon_core::shared::str_from(line, 1);
             let name_end = rest
-                .find(|c: char| !(c.is_alphabetic() || c == '-'))
+                .find(|c: char| !(is_haskell_alpha(c) || c == '-'))
                 .unwrap_or(rest.len());
             let (name, after) = rest.split_at(name_end);
             if !after.starts_with([' ', '\t']) {

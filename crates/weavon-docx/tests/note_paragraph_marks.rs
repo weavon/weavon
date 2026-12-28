@@ -208,7 +208,7 @@ fn a_removed_mark_in_a_note_keeps_the_text_in_the_note() -> TestResult {
         let mut options = ReaderOptions::default();
         options.track_changes = track_changes;
         for (index, case) in cases(mark).iter().enumerate() {
-            let mut context = Context::pure().with_compat(CompatMode::Pandoc3_14);
+            let mut context = Context::pure().with_compat(CompatMode::Pandoc);
             let doc = reader.read(&docx(case)?, &options, &mut context)?;
             let got = shape(&doc.blocks);
             if got != case.want {

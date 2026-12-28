@@ -7,9 +7,9 @@ mod sandbox_host;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, is_separator};
 
+use weavon::Abbreviations;
 use weavon::ast::{Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
-use weavon::options::Abbreviations;
 use weavon::{CompatMode, Context, Error, LocalResource, LogMessage};
 
 use super::input::{decode_owned, utf8_decoding_error};

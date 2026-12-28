@@ -147,6 +147,63 @@ fn lint_findings_keep_the_exact_range_of_their_node_after_an_include() {
 }
 
 #[test]
+fn lint_reports_included_files_and_original_lines() {
+    let work = Work::new("lint-include-lines");
+    work.write("part.md", "Intro.\n\n### Three\n\n[x](#absent)\n");
+    work.write("nested.md", "Before.\n\n!include part.md lines=3-5\n");
+    for directive in [
+        "!include part.md",
+        "!include part.md lines=3-5",
+        "!include part.md lines=3..5",
+        "!include nested.md",
+        "> !include part.md lines=3..5",
+        "- !include part.md lines=3-5",
+        "!include part.md start=Intro.",
+    ] {
+        work.write("doc.md", &format!("# One\n\n{directive}\n\n[y](#after)\n"));
+        let out = run(
+            &work,
+            &[
+                "lint",
+                "-f",
+                "markdown+x_include",
+                "--diagnostics",
+                "json",
+                "doc.md",
+            ],
+            "",
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{directive}: {}",
+            text(&out.stderr)
+        );
+        let found: Vec<Value> = serde_json::from_slice(&out.stdout).expect("JSON findings");
+        let locations: Vec<_> = found
+            .iter()
+            .map(|item| {
+                let at = &item["location"];
+                (
+                    item["code"].as_str(),
+                    at["file"].as_str(),
+                    at["start_line"].as_u64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            locations,
+            [
+                (Some("W005"), Some("doc.md"), Some(5)),
+                (Some("W001"), Some("part.md"), Some(3)),
+                (Some("W005"), Some("part.md"), Some(5)),
+            ],
+            "{directive}"
+        );
+    }
+}
+
+#[test]
 fn lint_findings_have_exact_ranges_in_crlf_markdown() {
     let work = Work::new("lint-crlf");
     let source = "# One\r\n\r\n### Three\r\n";

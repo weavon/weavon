@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 use flate2::Compression;
@@ -337,12 +337,12 @@ fn the_length_of_flate_data_stops_at_a_deadline_and_a_cancel() {
 /// the output can stop the short data with much output.
 #[test]
 fn flate_data_stops_at_a_deadline_during_the_read() {
-    const OUTPUT: usize = 24 << 20;
+    const OUTPUT: usize = 48 << 20;
     let empty_blocks = [0, 0, 0, 0xFF, 0xFF].repeat(4_000_000);
     let end = [1, 0, 0, 0xFF, 0xFF, 0, 0, 0, 1];
     let empty = [&[0x78, 0x01], &empty_blocks[..], &end].concat();
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
-    encoder.write_all(&vec![0; OUTPUT]).unwrap();
+    std::io::copy(&mut std::io::repeat(0).take(OUTPUT as u64), &mut encoder).unwrap();
     let large = encoder.finish().unwrap();
     for (label, data, policy) in [
         ("empty", &empty, ParsePolicy::Strict),

@@ -65,6 +65,59 @@ fn comments_and_each_form_of_end_of_line_separate_tokens() {
 }
 
 #[test]
+fn token_ranges_skip_comments_and_keep_the_original_name() {
+    let data = b"xx % a\r\n/#41#20B % b\n+.25(hi)";
+    let mut lexer = Lexer::new(data, 2, ParsePolicy::Strict);
+    let (span, name) = lexer.next_spanned().unwrap().unwrap();
+    assert_eq!(span, 8..16);
+    assert_eq!(name, Token::Name(Name::from("A B")));
+    assert_eq!(&data[span.clone()], b"/#41#20B");
+    let (number, value) = lexer.next_spanned().unwrap().unwrap();
+    assert_eq!(&data[number], b"+.25");
+    assert_eq!(value, Token::Real(0.25));
+    assert_eq!(
+        lexer.next_token().unwrap(),
+        Some(Token::String(PdfString::literal(b"hi")))
+    );
+    assert_eq!(lexer.next_spanned().unwrap(), None);
+    lexer.pos = span.start;
+    assert_eq!(lexer.next_raw(), Some((span, &b"/#41#20B"[..])));
+}
+
+#[test]
+fn a_raw_scan_keeps_words_strings_and_delimiters_intact() {
+    let data = b"% skip\n<</#41[12x -1.2.3 / (a\\)(b)%c)<4 1>]>> } > (open\\";
+    let mut lexer = Lexer::new(data, 0, ParsePolicy::Repair);
+    let expected: &[&[u8]] = &[
+        b"<<",
+        b"/#41",
+        b"[",
+        b"12x",
+        b"-1.2.3",
+        b"/",
+        b"(a\\)(b)%c)",
+        b"<4 1>",
+        b"]",
+        b">>",
+        b"}",
+        b">",
+        b"(open\\",
+    ];
+    for &want in expected {
+        let (span, bytes) = lexer.next_raw().unwrap();
+        assert_eq!(bytes, want);
+        assert_eq!(span.end, lexer.pos);
+        assert_eq!(&data[span], want);
+    }
+    assert_eq!(lexer.next_raw(), None);
+    let mut lexer = Lexer::new(b" <41", 0, ParsePolicy::Strict);
+    assert_eq!(lexer.next_raw(), Some((1..4, &b"<41"[..])));
+    lexer.pos = usize::MAX;
+    assert_eq!(lexer.next_raw(), None);
+    assert_eq!(lexer.next_spanned().unwrap(), None);
+}
+
+#[test]
 fn numbers_read_as_integers_or_reals() {
     let numbers = parse(b"[+17 -98 0 34.5 -3.62 +123.6 4. -.002 0.0 99999999999999999999]");
     let expected = vec![

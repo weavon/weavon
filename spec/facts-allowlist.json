@@ -3470,7 +3470,7 @@
     },
     {
       "path": "docs/BENCHMARKS.md",
-      "text": "| `benchmarks/results/` | The schema-v2 result files of one `benchmarks.yml` run, one for each platform, such as `41bbdc4-macos-arm64.json`. The first baselines, `main.json` (Weavon) and `oracle.json` (Pandoc 3.13), and the release results `0.1.0-*.json`. <!-- history --> |",
+      "text": "| `benchmarks/results/` | The schema-v2 result files of one `benchmarks.yml` run, one for each platform, such as `3960483-macos-arm64.json`. The first baselines, `main.json` (Weavon) and `oracle.json` (Pandoc 3.13), and the release results `0.1.0-*.json`. <!-- history --> |",
       "class": "record",
       "reason": "benchmark methodology parameter, sample count, or threshold"
     },
@@ -4489,6 +4489,12 @@
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
+      "path": "plugins/vscode/preview.js",
+      "text": "    \"  <style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;}</style>\\n\" +",
+      "class": "not-a-fact",
+      "reason": "The CSS sizes the preview to fill the webview."
+    },
+    {
       "path": "plugins/weavon.nvim/README.md",
       "text": "This plugin brings Weavon into Neovim. You can convert the buffer to more than 10 formats, write a PDF with no TeX installed, see lint findings as native diagnostics, format Markdown, and write a redline of two versions of a document.",
       "class": "not-a-fact",
@@ -5336,7 +5342,7 @@
     },
     {
       "path": "crates/weavon-latex-reader/examples/latex_eval.rs",
-      "text": "//! `CompatMode::Pandoc3_14` and `weavon-native`, or measures 1 MB and deeply",
+      "text": "//! `CompatMode::Pandoc` and `weavon-native`, or measures 1 MB and deeply",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (1 MB)"
     },
@@ -6173,6 +6179,54 @@
       "text": "| Total | 310 | 2 |",
       "class": "not-a-fact",
       "reason": "example output of tools/recipes/chapter_report.lua for a test book"
+    },
+    {
+      "path": "docs/recipes/read-along-epub.md",
+      "text": "5. Validates the package structure and writes a JSON alignment report listing matched passages, unmatched passages, unmatched cues, and time gaps above `--gap-ms` (default 500 milliseconds).",
+      "class": "not-a-fact",
+      "reason": "The gap threshold is a recipe option default."
+    },
+    {
+      "path": "tools/compat/README.md",
+      "text": "| `--read-timeout SECONDS` | The default deadline for the request headers and body is `15` seconds. The idle timeout is `3` seconds or the request deadline, whichever is shorter. Either timeout returns status 408. |",
+      "class": "not-a-fact",
+      "reason": "The shim sets a request deadline and an idle timeout for each read."
+    },
+    {
+      "path": "tools/recipes/edl_cutlist.py",
+      "text": "    return hours * 3600.0 + minutes * 60.0 + seconds + millis / 1000.0",
+      "class": "not-a-fact",
+      "reason": "The timestamp parser converts minutes to seconds."
+    },
+    {
+      "path": "tools/recipes/edl_cutlist.py",
+      "text": "    ms = max(0, int(round(seconds * 1000)))",
+      "class": "not-a-fact",
+      "reason": "WebVTT timestamps use milliseconds."
+    },
+    {
+      "path": "tools/recipes/email_html.py",
+      "text": "        gmail.append(f\"HTML exceeds Gmail 102 KB clip limit ({len(html_text.encode('utf-8'))} bytes)\")",
+      "class": "not-a-fact",
+      "reason": "The message names the Gmail clipping threshold."
+    },
+    {
+      "path": "tools/recipes/read_along_epub.py",
+      "text": "    return ((hours * 3600 + minutes * 60 + seconds) * 1000) + millis",
+      "class": "not-a-fact",
+      "reason": "The caption parser converts time to milliseconds."
+    },
+    {
+      "path": "tools/recipes/tests/test_edl_cutlist.py",
+      "text": "        self.assertEqual(breaks, [\"1000ms\", \"3000ms\", \"4000ms\"])",
+      "class": "not-a-fact",
+      "reason": "The test checks pause lengths for a sample transcript."
+    },
+    {
+      "path": "tools/recipes/tests/test_email_html.py",
+      "text": "        self.assertTrue(any(\"102 KB\" in item for item in matrix[\"gmail\"]))",
+      "class": "not-a-fact",
+      "reason": "The test checks the Gmail clipping warning."
     },
     {
       "path": "tools/recipes/tests/test_run_recipes.py",

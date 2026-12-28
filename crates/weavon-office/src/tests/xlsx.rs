@@ -51,7 +51,7 @@ fn a_small_column_letter_has_its_character_code_in_compat_mode() {
         "worksheets/sheet.xml",
     );
     for (mode, columns) in [
-        (weavon_core::CompatMode::Pandoc3_14, 34),
+        (weavon_core::CompatMode::Pandoc, 34),
         (weavon_core::CompatMode::Native, 2),
     ] {
         let doc = read("xlsx", &bytes, &mut Context::pure().with_compat(mode)).unwrap();

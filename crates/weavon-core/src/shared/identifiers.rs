@@ -78,6 +78,7 @@ pub fn is_haskell_space(c: char) -> bool {
 
 /// The `isAlphaNum` function of GHC: Unicode General Categories L* and N*
 /// (excluding `Other_Alphabetic` combining marks such as U+0345).
+#[inline]
 pub fn is_haskell_alphanum(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphanumeric()
@@ -96,8 +97,19 @@ fn is_space(c: char) -> bool {
     }
 }
 
+/// Native citation keys keep the marks attached to letters in the source.
 #[inline]
-fn is_letter(c: char) -> bool {
+pub fn is_citation_alphanum(c: char, native: bool) -> bool {
+    if !native || c.is_ascii() {
+        return is_haskell_alphanum(c);
+    }
+    let category = ucd::general_category(c);
+    category.is_alphanumeric() || category.is_mark()
+}
+
+/// Returns whether GHC classifies the character as a letter (Unicode category L).
+#[inline]
+pub fn is_haskell_alpha(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphabetic()
     } else {
@@ -306,7 +318,7 @@ impl PandocSink {
         if let Some(fc) = ascii_form(self.fold, c) {
             if self.seen_letter {
                 self.out.push(fc);
-            } else if is_letter(fc) {
+            } else if is_haskell_alpha(fc) {
                 self.seen_letter = true;
                 self.out.push(fc);
             }
@@ -1037,9 +1049,9 @@ mod tests {
                 "is_space byte {byte:#x}"
             );
             assert_eq!(
-                is_letter(c),
+                is_haskell_alpha(c),
                 from_table == Some(Class::Letter),
-                "is_letter byte {byte:#x}"
+                "is_haskell_alpha byte {byte:#x}"
             );
         }
         for quote in ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'] {

@@ -216,12 +216,7 @@ impl<'a> PdfPages<'a> {
             &page,
         )?;
         self.document.trim_cache();
-        if content.skipped_streams > 0 {
-            self.diagnostics.push(super::skipped_streams_warning(
-                index,
-                content.skipped_streams,
-            ));
-        }
+        super::report_skipped_streams(index, &content, &mut self.diagnostics);
         if content.truncated {
             self.diagnostics.push(super::page_truncated_warning(index));
         }
@@ -341,12 +336,7 @@ impl<'a> PdfPages<'a> {
             (!preflight).then_some(visible),
             usize::try_from(self.context.limits.max_output_size).unwrap_or(usize::MAX),
         )?;
-        if content.skipped_streams > 0 {
-            self.diagnostics.push(super::skipped_streams_warning(
-                index,
-                content.skipped_streams,
-            ));
-        }
+        super::report_skipped_streams(index, &content, &mut self.diagnostics);
         if self.budget.exhausted {
             let after = self.order.len() - self.next;
             self.diagnostics

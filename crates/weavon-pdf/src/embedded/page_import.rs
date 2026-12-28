@@ -62,14 +62,12 @@ use content_scan::{
 };
 use copier::{Copier, CopyMode};
 use source::{Source, file_of};
-use syntax::{
-    eat_prefix, lexer, next_token, parse_object, serialize_dict_with_length, skip_word, write_obj,
-};
+use syntax::{eat_prefix, lexer, next_token, serialize_dict_with_length, write_obj};
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosError, CosLimits, Lexer, Limit, ParsePolicy, Token, XrefEntry};
 
 use crate::reader::budget::{MAX_CMAP_TEXT, Steps};
-use crate::reader::cmap::{CMap, parse_cmap};
+use crate::reader::cmap::{CMap, MAX_CMAP_TEXT_PER_CMAP, parse_cmap};
 use crate::reader::parser::{find, is_delimiter, is_white};
 
 /// The deepest nesting of arrays and dictionaries.
@@ -301,7 +299,7 @@ impl<'a> FooterFonts<'a> {
             raw
         };
         let mut steps = Steps::new(self.steps.min(50_000), None);
-        let cmap = parse_cmap(data, &mut steps, self.text.min(1 << 20)).ok()?;
+        let cmap = parse_cmap(data, &mut steps, self.text.min(MAX_CMAP_TEXT_PER_CMAP)).ok()?;
         self.steps -= steps.done();
         self.text -= cmap.text;
         Some(cmap)
@@ -638,6 +636,7 @@ pub(super) fn import_all_pages(
 
 #[cfg(test)]
 mod tests {
+    mod parity;
     use super::*;
     use std::io::Write as _;
 

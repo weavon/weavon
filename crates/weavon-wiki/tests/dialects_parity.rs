@@ -361,7 +361,7 @@ fn zimwiki_truncates_fractional_image_dimensions() {
         ])],
     };
 
-    for compat in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for compat in [CompatMode::Pandoc, CompatMode::Native] {
         let mut context = Context::pure();
         context.set_compat_mode(compat);
         assert_eq!(

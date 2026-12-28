@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 /// No word of a run of text starts after this number of bytes. The reader does
 /// not check the deadline between the words of a run.
@@ -592,7 +593,7 @@ impl<'a> Tokenizer<'a, '_> {
     #[inline(never)]
     fn non_ascii(&mut self, out: &mut Vec<Tok>, pos: usize) -> Option<usize> {
         let ch = self.input.at(pos..).chars().next()?;
-        if ch.is_alphanumeric() {
+        if is_haskell_alphanum(ch) {
             self.out = std::mem::take(out);
             self.pos = pos;
             self.letters_unicode(pos + ch.len_utf8());
@@ -616,7 +617,8 @@ impl<'a> Tokenizer<'a, '_> {
     fn letters_unicode(&mut self, mut end: usize) {
         let input = self.input;
         for (read, ch) in (1..).zip(input.at(end..).chars()) {
-            if !ch.is_alphanumeric() || read % BYTES_PER_DEADLINE_CHECK == 0 && self.must_stop() {
+            if !is_haskell_alphanum(ch) || read % BYTES_PER_DEADLINE_CHECK == 0 && self.must_stop()
+            {
                 break;
             }
             end += ch.len_utf8();
@@ -641,7 +643,7 @@ impl<'a> Tokenizer<'a, '_> {
                 end += 1;
             } else if b >= 0x80 {
                 if let Some(ch) = self.input.at(end..).chars().next()
-                    && ch.is_alphabetic()
+                    && is_haskell_alpha(ch)
                 {
                     end += ch.len_utf8();
                 } else {

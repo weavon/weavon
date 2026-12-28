@@ -91,3 +91,33 @@ fn an_object_stream_decodes_only_into_the_budget_that_is_left() {
         assert_eq!(decoded, if fits { object_stream as u64 } else { 0 });
     }
 }
+
+#[test]
+fn an_invalid_packed_value_still_pays_for_the_object_stream() {
+    for (value, expected) in [
+        ("<< /A", "the file ends in an object"),
+        ("[1", "the file ends in an array"),
+        ("<<", "a dictionary key is not a name"),
+        ("(x", "the file ends in a string"),
+        ("[ 1z", "a bad number at byte 2"),
+        ("[ xyz", "an unexpected token at byte 2"),
+    ] {
+        let pdf = object_stream_pdf(value, zlib);
+        let file = file_of(&pdf).unwrap();
+        let mut source = Source::open(&file, 4096).unwrap();
+        let before = source.budget;
+        assert_eq!(String::from(source.get(3).unwrap_err()), expected);
+        assert_eq!(before - source.budget, 4 + value.len());
+    }
+}
+
+#[test]
+fn raw_deflate_accepts_only_a_whitespace_suffix() {
+    for (suffix, valid) in [(" \r\n", true), ("tail", false)] {
+        let mut data = raw_deflate(CONTENT);
+        data.extend(suffix.bytes());
+        let mut out = Vec::new();
+        assert_eq!(inflate_raw(&data, 1024, &mut out), valid);
+        assert_eq!(out, CONTENT);
+    }
+}

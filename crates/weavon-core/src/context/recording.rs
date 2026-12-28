@@ -36,8 +36,18 @@ pub enum ReadDigest {
 #[derive(Debug, Default)]
 struct LogState {
     paths: Vec<String>,
-    read_digests: Vec<(String, ReadDigest)>,
+    read_digests: Vec<(String, Option<ReadDigest>)>,
+    messages: Option<String>,
+    warning: bool,
     untrackable: bool,
+}
+
+impl LogState {
+    fn record(&mut self, path: &str) {
+        if let Err(idx) = self.paths.binary_search_by(|p| p.as_str().cmp(path)) {
+            self.paths.insert_at(idx, path.to_owned());
+        }
+    }
 }
 
 /// The paths and content digests that a [`RecordingHost`] recorded. Each clone
@@ -51,53 +61,73 @@ impl DependencyLog {
     }
 
     fn record(&self, path: &str) {
-        let mut state = self.lock();
-        if let Err(idx) = state.paths.binary_search_by(|p| p.as_str().cmp(path)) {
-            state.paths.insert_at(idx, path.to_owned());
-        }
+        self.lock().record(path);
     }
 
     fn record_read(&self, path: &str, result: &io::Result<Vec<u8>>) {
+        let digest = match result {
+            Ok(bytes) => Some(ReadDigest::Consistent {
+                sha256: sha256_hex(bytes),
+                bytes: bytes.len() as u64,
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => Some(ReadDigest::Inconsistent),
+        };
+        self.observe(path, digest);
+    }
+
+    fn observe(&self, path: &str, digest: Option<ReadDigest>) {
         let mut state = self.lock();
-        if let Err(idx) = state.paths.binary_search_by(|p| p.as_str().cmp(path)) {
-            state.paths.insert_at(idx, path.to_owned());
-        }
-        let pos = state
+        state.record(path);
+        match state
             .read_digests
-            .binary_search_by(|(k, _)| k.as_str().cmp(path));
-        match result {
-            Ok(bytes) => {
-                let sha256 = sha256_hex(bytes);
-                let len = bytes.len() as u64;
-                match pos {
-                    Err(idx) => {
-                        state.read_digests.insert_at(
-                            idx,
-                            (
-                                path.to_owned(),
-                                ReadDigest::Consistent { sha256, bytes: len },
-                            ),
-                        );
-                    }
-                    Ok(idx) => {
-                        if let ReadDigest::Consistent {
-                            sha256: prev,
-                            bytes: prev_len,
-                        } = &state.read_digests[idx].1
-                            && (*prev != sha256 || *prev_len != len)
-                        {
-                            state.read_digests[idx].1 = ReadDigest::Inconsistent;
-                        }
-                    }
-                }
+            .binary_search_by(|(key, _)| key.as_str().cmp(path))
+        {
+            Err(idx) => state.read_digests.insert_at(idx, (path.to_owned(), digest)),
+            Ok(idx) if state.read_digests[idx].1 != digest => {
+                state.read_digests[idx].1 = Some(ReadDigest::Inconsistent);
             }
-            Err(_) => match pos {
-                Ok(idx) => state.read_digests[idx].1 = ReadDigest::Inconsistent,
-                Err(idx) => state
-                    .read_digests
-                    .insert_at(idx, (path.to_owned(), ReadDigest::Inconsistent)),
-            },
+            Ok(_) => {}
         }
+    }
+
+    /// Wraps a batch host, buffering its messages in this log until the job reports them.
+    pub fn batch_host(&self, host: Box<dyn Host>) -> Box<dyn Host> {
+        self.lock().messages.get_or_insert_default();
+        super::Context::new(host).with_host_layer(
+            |inner| {
+                Box::new(RecordingHost {
+                    inner,
+                    log: self.clone(),
+                })
+            },
+            |ctx| ctx.replace_host(super::PureHost::default().boxed()),
+        )
+    }
+
+    /// Takes the messages shown by a batch host and whether any could fail the build.
+    pub fn take_messages(&self) -> (String, bool) {
+        let mut state = self.lock();
+        (state.messages.take().unwrap_or_default(), state.warning)
+    }
+
+    /// Returns the reads of a repeatable conversion. A missing path has no hash.
+    /// An inconsistent read or a query without a matching read prevents reuse.
+    pub fn build_reads(&self) -> Option<Vec<(String, Option<String>)>> {
+        let state = self.lock();
+        if state.untrackable || state.paths.len() != state.read_digests.len() {
+            return None;
+        }
+        let mut reads = Vec::with_capacity(state.paths.len());
+        for (path, digest) in &state.read_digests {
+            let hash = match digest {
+                Some(ReadDigest::Consistent { sha256, .. }) => Some(sha256.clone()),
+                Some(ReadDigest::Inconsistent) => return None,
+                None => None,
+            };
+            reads.push((path.clone(), hash));
+        }
+        Some(reads)
     }
 
     fn mark_untrackable(&self) {
@@ -122,7 +152,10 @@ impl DependencyLog {
         let state = self.lock();
         let mut out = BTreeMap::new();
         for (path, digest) in &state.read_digests {
-            out.insert(path.clone(), digest.clone());
+            out.insert(
+                path.clone(),
+                digest.clone().unwrap_or(ReadDigest::Inconsistent),
+            );
         }
         out
     }
@@ -133,6 +166,10 @@ impl DependencyLog {
         state.paths.clear();
         state.read_digests.clear();
         state.untrackable = false;
+        state.warning = false;
+        if let Some(messages) = &mut state.messages {
+            messages.clear();
+        }
     }
 }
 
@@ -209,8 +246,13 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        self.log.record(path);
-        self.inner.file_exists(path)
+        let exists = self.inner.file_exists(path);
+        if !exists && self.log.lock().messages.is_some() {
+            self.log.observe(path, None);
+        } else {
+            self.log.record(path);
+        }
+        exists
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
@@ -269,7 +311,14 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn show_log_message(&mut self, message: &LogMessage) {
-        self.inner.show_log_message(message);
+        let mut state = self.log.lock();
+        if let Some(messages) = &mut state.messages {
+            messages.push_str(&message.render());
+            state.warning |= message.level() <= crate::Verbosity::Warning;
+        } else {
+            drop(state);
+            self.inner.show_log_message(message);
+        }
     }
 
     fn show_process_stderr(&mut self, bytes: &[u8]) {
@@ -323,7 +372,15 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
-        self.inner.canonical_path(path)
+        let result = self.inner.canonical_path(path);
+        if result
+            .as_ref()
+            .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+            && self.log.lock().messages.is_some()
+        {
+            self.log.observe(path, None);
+        }
+        result
     }
 
     fn read_link(&mut self, path: &str) -> io::Result<Text> {
@@ -464,6 +521,21 @@ mod tests {
         let mut context = Context::new(Box::new(host));
         assert!(context.read_file("b.md").is_ok());
         assert_eq!(log.paths(), ["b.md"]);
+    }
+
+    #[test]
+    fn a_missing_read_is_repeatable_until_the_path_appears() {
+        let (mut host, log) = RecordingHost::new(pure());
+        for _ in 0..2 {
+            assert!(host.read_file("later").is_err());
+            assert_eq!(log.build_reads(), Some(vec![("later".into(), None)]));
+        }
+        host.write_file("later", b"new").unwrap();
+        assert_eq!(host.read_file("later").unwrap(), b"new");
+        assert!(log.build_reads().is_none());
+        log.clear();
+        assert!(host.read_file_limited("later", 1).is_err());
+        assert!(log.build_reads().is_none());
     }
 
     #[test]

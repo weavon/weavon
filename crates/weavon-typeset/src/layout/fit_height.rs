@@ -15,41 +15,16 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<(f64, bool)> {
         let mut index = 0;
         while let Some(cur) = children.get(index) {
-            if is_column_div(cur) {
-                let mut end = index;
-                while children.get(end).is_some_and(is_column_div) {
-                    end += 1;
+            let cols = side_by_side(children, index);
+            if let Some((widths, _)) = track_widths(&cols, gap, cw) {
+                let mut max_h = self.body_lh();
+                let mut fb = false;
+                for (&(a, c), &col_w) in cols.iter().zip(&widths) {
+                    let (h, b) = self.column_initial_fit_height(a, c, col_w, extra_pad, depth)?;
+                    max_h = max_h.max(h);
+                    fb |= b;
                 }
-                if end - index >= 2 && cw >= (end - index) as f64 * MIN_COLUMN_WIDTH {
-                    let count = end - index;
-                    let max_gap =
-                        ((cw - count as f64 * MIN_COLUMN_WIDTH) / (count - 1) as f64).max(0.0);
-                    let gap = gap.min(max_gap);
-                    let available = cw - gap * (count - 1) as f64;
-                    let cols: Vec<(&Attr, &'d [Block])> = children
-                        .get(index..end)
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter_map(|blk| match blk {
-                            Block::Div(d) => Some((&d.0, d.1.as_slice())),
-                            _ => None,
-                        })
-                        .collect();
-                    let specs: Vec<Option<f64>> = cols
-                        .iter()
-                        .map(|(a, _)| column_width_spec(a, available))
-                        .collect();
-                    let widths = resolve_column_widths(&specs, available, MIN_COLUMN_WIDTH);
-                    let mut max_h = self.body_lh();
-                    let mut fb = false;
-                    for (&(a, c), &col_w) in cols.iter().zip(&widths) {
-                        let (h, b) =
-                            self.column_initial_fit_height(a, c, col_w, extra_pad, depth)?;
-                        max_h = max_h.max(h);
-                        fb |= b;
-                    }
-                    return Ok((max_h, fb));
-                }
+                return Ok((max_h, fb));
             }
             let (h, fb) = self.block_initial_fit_height(cur, cw, extra_pad, depth)?;
             if h > 0.0 || fb {
@@ -199,11 +174,12 @@ impl<'d> Layout<'d, '_> {
                 let (idx, heading_lh, line_count) =
                     self.measure_heading_lines(*level, inlines, w)?;
                 let force_break = idx < self.s.heading_break;
-                let keep = line_count as f64 * heading_lh + 2.5 * lh;
+                let heading = &self.s.headings[idx];
+                let keep = line_count as f64 * heading_lh + self.heading_follow_height(heading);
                 let before = if self.at_top() && extra_pad == 0.0 {
                     0.0
                 } else {
-                    self.s.headings.get(idx).map_or(0.0, |h| h.before)
+                    heading.before
                 };
                 Ok((before + keep, force_break))
             }

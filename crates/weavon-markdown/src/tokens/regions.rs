@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 /// Matched multi-line bracket spans for one non-blank paragraph region, cached
 /// in `TokenIndex` coordinates and shared across nested containers so later
@@ -75,7 +76,7 @@ impl TokenIndex {
         // A missing brace ends the attempt before the attribute grammar runs.
         self.next(view, view.advance(at, 1), Mark::Byte(b'}'), true)?;
         let ident =
-            |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.') || !c.is_ascii();
+            |c: char| is_haskell_alphanum(c) || matches!(c, '-' | '_' | ':' | '.') || !c.is_ascii();
         let mut p = view.advance(at, 1);
         loop {
             p = self.skip_space(view, p)?;

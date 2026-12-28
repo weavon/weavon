@@ -68,6 +68,21 @@
         "command": "weavon.openAddress",
         "title": "Open Address...",
         "category": "Weavon"
+      },
+      {
+        "command": "weavon.preview",
+        "title": "Open Live Preview",
+        "category": "Weavon"
+      },
+      {
+        "command": "weavon.previewStop",
+        "title": "Stop Live Preview",
+        "category": "Weavon"
+      },
+      {
+        "command": "weavon.restartLsp",
+        "title": "Restart Language Server",
+        "category": "Weavon"
       }
     ],
     "menus": {
@@ -78,7 +93,8 @@
         { "command": "weavon.format", "when": "editorLangId == markdown" },
         { "command": "weavon.diff", "when": "editorIsOpen" },
         { "command": "weavon.checkInjection", "when": "editorIsOpen" },
-        { "command": "weavon.build", "when": "workspaceFolderCount > 0" }
+        { "command": "weavon.build", "when": "workspaceFolderCount > 0" },
+        { "command": "weavon.preview", "when": "editorIsOpen" }
       ]
     },
     "configuration": {
@@ -94,12 +110,36 @@
           "type": "boolean",
           "default": true,
           "description": "Check a document with weavon lint each time you save it."
+        },
+        "weavon.lsp.enable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start the built-in weavon lsp language server for diagnostics, hover, completion, definitions, references and outline."
+        },
+        "weavon.preview.format": {
+          "type": "string",
+          "enum": ["html", "pdf", "slides"],
+          "default": "html",
+          "description": "The output format for weavon preview."
+        },
+        "weavon.preview.port": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The local loopback port for weavon preview. Use 0 for a free port."
+        },
+        "weavon.preview.openIn": {
+          "type": "string",
+          "enum": ["webview", "browser"],
+          "default": "webview",
+          "description": "Show the live preview in a VS Code webview panel or in the default browser."
         }
       }
     }
   },
   "scripts": {
-    "check": "node --check extension.js",
+    "check": "node --check extension.js && node --check lsp.js && node --check preview.js",
     "test": "node --test test/extension.test.js"
   },
   "dependencies": {}

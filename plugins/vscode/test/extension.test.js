@@ -33,6 +33,8 @@ const stub = {
   Selection: Range,
   Diagnostic,
   CancellationError,
+  CompletionItemKind: { Text: 0, Snippet: 14, Reference: 17 },
+  SymbolKind: { String: 14 },
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   ProgressLocation: { Window: 10, Notification: 15 },
   TextEdit: {
@@ -72,6 +74,10 @@ Module._resolveFilename = function (request, ...rest) {
 require.cache.vscode = { id: "vscode", filename: "vscode", loaded: true, exports: stub };
 
 const extension = require("../extension.js");
+const lsp = require("../lsp.js");
+const preview = require("../preview.js");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
 const skip = process.env.WEAVON_BIN ? false : "WEAVON_BIN is not set";
 const REPO = path.join(__dirname, "..", "..", "..");
 
@@ -695,6 +701,305 @@ test("openAddressedFile checks the revision with the real weavon mcp", { skip },
     fs.writeFileSync(path.join(dir, "data.md"), Buffer.from([0xca, 0xfe, 0xba, 0xbe]));
     await assert.rejects(extension.openAddressedFile(`data.md#b1 ${sha}`, dir), /^Error: E_UTF8_DECODING: /);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("LSP framing encodes UTF-8 byte lengths and decodes split and batched chunks", () => {
+  const parser = new lsp.MessageParser();
+  const a = { jsonrpc: "2.0", id: 1, result: { text: "héllo 😃" } };
+  const b = { jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: { uri: "file:///a.md", diagnostics: [] } };
+  const wire = Buffer.concat([lsp.encodeMessage(a), lsp.encodeMessage(b)]);
+  const firstHalf = wire.subarray(0, 27);
+  const secondHalf = wire.subarray(27);
+  assert.deepEqual(parser.feed(firstHalf), []);
+  assert.deepEqual(parser.feed(secondHalf), [a, b]);
+});
+
+test("completion replaces the full prefix with the server text edit", () => {
+  const range = { start: { line: 0, character: 4 }, end: { line: 0, character: 6 } };
+  const [item] = extension.lspCompletionToVsCode([
+    { label: "Note", insertText: "note", textEdit: { range, newText: ".callout-note" } },
+  ]);
+  assert.equal(item.insertText, ".callout-note");
+  assert.deepEqual(item.range, new Range(0, 4, 0, 6));
+});
+
+test("completion and document symbols use VS Code kinds", () => {
+  const items = extension.lspCompletionToVsCode([{ label: "note", kind: 15 }, { label: "@cite", kind: 18 }]);
+  assert.equal(items[0].kind, stub.CompletionItemKind.Snippet);
+  assert.equal(items[1].kind, stub.CompletionItemKind.Reference);
+  const [heading] = extension.lspSymbolsToVsCode([{ name: "Title", kind: 15 }]);
+  assert.equal(heading.kind, stub.SymbolKind.String);
+});
+
+test("LSP-to-VSCode converters map diagnostics, hover, completion, locations and symbols", () => {
+  const diag = extension.lspDiagnosticToVsCode({
+    range: { start: { line: 2, character: 0 }, end: { line: 2, character: 10 } },
+    severity: 2,
+    code: "W001",
+    source: "weavon",
+    message: "heading level skips",
+  });
+  assert.equal(diag.code, "W001");
+  assert.equal(diag.severity, stub.DiagnosticSeverity.Warning);
+  assert.deepEqual(diag.range.start, { line: 2, character: 0 });
+
+  const hover = extension.lspHoverToVsCode({
+    contents: { kind: "markdown", value: "**Heading**" },
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+  });
+  assert.deepEqual(hover.contents, ["**Heading**"]);
+  assert.deepEqual(hover.range.end, { line: 0, character: 5 });
+  assert.equal(extension.lspHoverToVsCode({ contents: "" }), undefined);
+
+  const items = extension.lspCompletionToVsCode({
+    items: [{ label: "@smith2024", kind: 18, detail: "Citation", documentation: { value: "Paper" } }],
+  });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].label, "@smith2024");
+  assert.equal(items[0].documentation, "Paper");
+
+  const loc = extension.lspLocationToVsCode({
+    uri: "file:///docs/a.md",
+    range: { start: { line: 4, character: 2 }, end: { line: 4, character: 8 } },
+  });
+  assert.equal(loc.uri.fsPath, "/docs/a.md");
+  assert.deepEqual(loc.range.start, { line: 4, character: 2 });
+
+  const syms = extension.lspSymbolsToVsCode([
+    {
+      name: "Title",
+      detail: "#",
+      kind: 15,
+      range: { start: { line: 0, character: 0 }, end: { line: 3, character: 0 } },
+      selectionRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } },
+      children: [
+        {
+          name: "Sub",
+          detail: "##",
+          kind: 15,
+          range: { start: { line: 2, character: 0 }, end: { line: 3, character: 0 } },
+          selectionRange: { start: { line: 2, character: 0 }, end: { line: 2, character: 6 } },
+          children: [],
+        },
+      ],
+    },
+  ]);
+  assert.equal(syms[0].name, "Title");
+  assert.equal(syms[0].children[0].name, "Sub");
+});
+
+test("LspClient initializes, publishes diagnostics, queries symbols and stops cleanly with real weavon lsp", { skip }, async () => {
+  const dir = tempDir();
+  const notifications = [];
+  let notifyDiagnostics;
+  const diagPromise = new Promise((resolve) => {
+    notifyDiagnostics = resolve;
+  });
+  const client = new lsp.LspClient({
+    command: process.env.WEAVON_BIN,
+    cwd: dir,
+    rootUri: `file://${dir}`,
+    onNotification: (method, params) => {
+      notifications.push({ method, params });
+      if (method === "textDocument/publishDiagnostics") notifyDiagnostics(params);
+    },
+  });
+  try {
+    const caps = await client.start();
+    assert.equal(client.state, "running");
+    assert.equal(caps.hoverProvider, true);
+    assert.equal(caps.documentSymbolProvider, true);
+    const uri = `file://${path.join(dir, "doc.md")}`;
+    client.didOpen({
+      uri,
+      languageId: "markdown",
+      version: 1,
+      text: "# Title\n\n### Skipped\n\nParagraph.\n",
+    });
+    const diagParams = await diagPromise;
+    assert.equal(diagParams.uri, uri);
+    assert.ok(diagParams.diagnostics.some((d) => d.code === "W001"));
+
+    const symbols = await client.documentSymbols(uri);
+    assert.equal(symbols[0].name, "Title");
+    assert.equal(symbols[0].children[0].name, "Skipped");
+
+    await client.stop();
+    assert.equal(client.state, "stopped");
+    await client.stop();
+    assert.equal(client.state, "stopped");
+  } finally {
+    await client.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("LspClient rejects cleanly when the binary is missing", async () => {
+  const client = new lsp.LspClient({ command: "/no/such/weavon" });
+  await assert.rejects(client.start(), /Weavon could not start \/no\/such\/weavon/);
+  assert.equal(client.state, "stopped");
+});
+
+test("parsePreviewUrl and previewWebviewHtml parse loopback URLs and lock down CSP", () => {
+  assert.deepEqual(preview.parsePreviewUrl("weavon preview: notes.md at http://127.0.0.1:43210/\r"), {
+    url: "http://127.0.0.1:43210/",
+    port: 43210,
+  });
+  assert.equal(preview.parsePreviewUrl("weavon preview: Address already in use"), null);
+  const html = preview.previewWebviewHtml("http://127.0.0.1:43210/", 'Notes <script>"x"</script>');
+  assert.match(html, /frame-src http:\/\/127\.0\.0\.1:43210;/);
+  const escapedTitle = "Notes &lt;script&gt;&quot;x&quot;&lt;/script&gt;";
+  assert.ok(html.includes(`<title>${escapedTitle}</title>`));
+  assert.ok(html.includes(`<iframe src="http://127.0.0.1:43210/" title="${escapedTitle}">`));
+  assert.equal(html.toLowerCase().includes("<script"), false);
+});
+
+function fakeSpawnChild() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.killed = false;
+  child.kill = () => {
+    child.killed = true;
+    child.exitCode = 0;
+    child.emit("exit", 0, "SIGTERM");
+  };
+  return child;
+}
+
+test("a failed preview startup leaves its replacement running", async () => {
+  const first = fakeSpawnChild();
+  const second = fakeSpawnChild();
+  const children = [first, second];
+  const manager = new preview.PreviewManager({ spawnFn: () => children.shift() });
+  const file = "/work/notes.md";
+  const opening = manager.open({ file });
+  const replacement = manager.open({ file });
+  second.stderr.write("weavon preview: /work/notes.md at http://127.0.0.1:50505/\n");
+  await assert.rejects(opening, /stopped/);
+  assert.equal(manager.get(file), await replacement);
+  assert.equal(second.killed, false);
+  manager.stopAll();
+});
+
+test("PreviewManager opens a webview panel, tears down on panel dispose and reports port errors", async () => {
+  const spawned = [];
+  const manager = new preview.PreviewManager({
+    spawnFn: (program, args, options) => {
+      const child = fakeSpawnChild();
+      spawned.push({ program, args, options, child });
+      return child;
+    },
+  });
+
+  const panels = [];
+  const fakeVsCode = {
+    ViewColumn: { Beside: 2 },
+    window: {
+      createWebviewPanel: (_type, title) => {
+        const listeners = [];
+        const panel = {
+          title,
+          disposed: false,
+          webview: { html: "" },
+          onDidDispose: (fn) => listeners.push(fn),
+          dispose: () => {
+            if (panel.disposed) return;
+            panel.disposed = true;
+            for (const fn of listeners) fn();
+          },
+        };
+        panels.push(panel);
+        return panel;
+      },
+      showInformationMessage: async () => undefined,
+    },
+  };
+
+  const openPromise = manager.open({
+    file: "/work/notes.md",
+    format: "html",
+    port: 0,
+    openIn: "webview",
+    program: "weavon",
+    vscode: fakeVsCode,
+  });
+  assert.deepEqual(spawned[0].args, ["preview", "/work/notes.md", "--format", "html", "--port", "0"]);
+  spawned[0].child.stderr.write("weavon preview: /work/notes.md at http://127.0.0.1:50505/\n");
+
+  const session = await openPromise;
+  assert.equal(session.url, "http://127.0.0.1:50505/");
+  assert.equal(manager.activeCount(), 1);
+  assert.match(panels[0].webview.html, /http:\/\/127\.0\.0\.1:50505\//);
+
+  panels[0].dispose();
+  assert.equal(spawned[0].child.killed, true);
+  assert.equal(manager.activeCount(), 0);
+  assert.equal(manager.stop("/work/notes.md"), false);
+
+  const failPromise = manager.open({
+    file: "/work/notes.md",
+    format: "pdf",
+    port: 8080,
+    openIn: "browser",
+    program: "weavon",
+    vscode: fakeVsCode,
+  });
+  assert.deepEqual(spawned[1].args, ["preview", "/work/notes.md", "--format", "pdf", "--port", "8080", "--open"]);
+  spawned[1].child.stderr.write("weavon preview: Address already in use\n");
+  spawned[1].child.exitCode = 4;
+  spawned[1].child.emit("exit", 4, null);
+  await assert.rejects(failPromise, /Address already in use/);
+  assert.equal(manager.activeCount(), 0);
+
+  await assert.rejects(manager.open({ file: "/work/notes.md", format: "nope", vscode: fakeVsCode }), /preview format/);
+});
+
+test("PreviewManager runs real weavon preview and cleans up on panel dispose", { skip }, async () => {
+  const dir = tempDir();
+  const manager = new preview.PreviewManager();
+  let disposePanel;
+  const fakeVsCode = {
+    ViewColumn: { Beside: 2 },
+    window: {
+      createWebviewPanel: () => {
+        const listeners = [];
+        const panel = {
+          webview: { html: "" },
+          onDidDispose: (fn) => listeners.push(fn),
+          dispose: () => {
+            for (const fn of listeners) fn();
+          },
+        };
+        disposePanel = () => panel.dispose();
+        return panel;
+      },
+    },
+  };
+  try {
+    const file = path.join(dir, "live.md");
+    fs.writeFileSync(file, "# Live Preview\n\nHello.\n");
+    const session = await manager.open({
+      file,
+      format: "html",
+      port: 0,
+      openIn: "webview",
+      program: process.env.WEAVON_BIN,
+      cwd: dir,
+      vscode: fakeVsCode,
+    });
+    assert.match(session.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    assert.equal(manager.activeCount(), 1);
+    const child = session.child;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    disposePanel();
+    await exited;
+    assert.equal(manager.activeCount(), 0);
+  } finally {
+    manager.stopAll();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

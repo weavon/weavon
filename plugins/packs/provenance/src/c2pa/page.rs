@@ -1,10 +1,9 @@
 use std::fmt::Write as _;
-use std::mem::ManuallyDrop;
 
 use weavon_ast::{Block, Inline};
-use weavon_plugin_kit::doc::{Cell, words};
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_sdk::{Failure, Input, Output};
+use weavon_plugin_kit::doc::{Cell, concat, copy, words};
+use weavon_plugin_kit::work::{Kept, append, check_fuel, collect};
+use weavon_plugin_sdk::{Failure, Input, Output, fueled};
 
 use super::cbor::Value;
 use super::container::{self, Container};
@@ -51,14 +50,14 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let parse_units = input.scale(PARSE_UNITS).min(MAX_PARSE_UNITS);
     // To release the boxes and the values uses more fuel than the run can keep.
     let boxes = work.with_cap(parse_units, || jumbf::parse_with(&found.bytes, work))?;
-    let boxes = ManuallyDrop::new(boxes);
+    let boxes = Kept::new(boxes);
     if !boxes.superboxes.iter().any(|found| found.kind == STORE) {
         budget.need(boxes_units(&boxes))?;
         return write_boxes(&boxes, output);
     }
     let store = work.with_cap(parse_units, || Store::parse(&boxes, &budget))?;
-    let store = ManuallyDrop::new(store);
-    let units = store.manifests.iter().map(manifest_units).sum();
+    let store = Kept::new(store);
+    let units = fueled(&store.manifests).map(manifest_units).sum();
     budget.need(output_units(units))?;
     let mut asset = None;
     if container != Container::Jumbf {
@@ -131,11 +130,10 @@ fn shown_units(value: &Value) -> u64 {
         Value::Bytes(bytes) => 3_600 + bytes.len().min(MAX_SHOWN_BYTES) as u64 * 500,
         // The output has each digit of a number, and no exponent.
         Value::Float(_) => 30_000,
-        Value::Array(items) => 6_000 + items.iter().map(shown_units).sum::<u64>(),
+        Value::Array(items) => 6_000 + fueled(items).map(shown_units).sum::<u64>(),
         Value::Map(entries) => {
-            let units = entries
-                .iter()
-                .map(|(key, value)| shown_units(key) + shown_units(value));
+            let units = fueled(entries);
+            let units = units.map(|(key, value)| shown_units(key) + shown_units(value));
             6_000 + units.sum::<u64>()
         }
         Value::Tag(_, value) => shown_units(value),
@@ -150,7 +148,7 @@ fn manifest_units(manifest: &Manifest<'_>) -> u64 {
         let names = [&signer.subject, &signer.organization, &signer.issuer];
         names.map(|name| text_units(name)).iter().sum::<u64>()
     });
-    let assertions = manifest.assertions.iter().map(|assertion| {
+    let assertions = fueled(&manifest.assertions).map(|assertion| {
         let content = match &assertion.content {
             Content::Data(data) => shown_units(data),
             _ => 0,
@@ -189,7 +187,7 @@ fn write_manifest(
             facts.push(("Signer", Cell::text(&signer.subject)));
             facts.push(("Organization", Cell::text(&signer.organization)));
             facts.push(("Issuer", Cell::text(&signer.issuer)));
-            let dates = format!("{} to {}", signer.not_before, signer.not_after);
+            let dates = concat(&[&signer.not_before, " to ", &signer.not_after]);
             facts.push(("Certificate validity", Cell::text(&dates)));
         }
         let time = match &signature.time {
@@ -209,10 +207,10 @@ fn write_manifest(
             }
         })
     };
-    let actions: Vec<_> = data("c2pa.actions")
+    let actions = data("c2pa.actions")
         .filter_map(|(data, check)| Some((data.get("actions")?.items(), check)))
-        .flat_map(|(actions, check)| actions.iter().map(move |action| action_row(action, check)))
-        .collect();
+        .flat_map(|(actions, check)| actions.iter().map(move |action| action_row(action, check)));
+    let actions = collect(actions.map(Ok))?;
     if !actions.is_empty() {
         page.heading(2, "Actions")?;
         page.table(
@@ -221,9 +219,8 @@ fn write_manifest(
         )?;
     }
     let ingredients = data("c2pa.ingredient");
-    let ingredients: Vec<_> = ingredients
-        .map(|(ingredient, check)| ingredient_row(ingredient, check))
-        .collect();
+    let ingredients = ingredients.map(|(ingredient, check)| ingredient_row(ingredient, check));
+    let ingredients = collect(ingredients.map(Ok))?;
     if !ingredients.is_empty() {
         page.heading(2, "Ingredients")?;
         page.table(
@@ -241,7 +238,7 @@ fn write_manifest(
             _ if check == Check::Failed => String::new(),
             Content::Data(_) => "Data".to_owned(),
             Content::File { media_type, len } => {
-                format!("{media_type}, {}", count(*len, "byte", "bytes"))
+                concat(&[media_type, ", ", &count(*len, "byte", "bytes")])
             }
             Content::Other => "Other".to_owned(),
         };
@@ -275,10 +272,10 @@ fn action_row(action: &Value, check: Check) -> Vec<Cell> {
     // The agent is a text, or from version 2 a map with a name and a version.
     let program = match action.get("softwareAgent") {
         Some(agent @ Value::Map(_)) => {
-            let text = format!("{} {}", field(agent, "name"), field(agent, "version"));
-            text.trim().to_owned()
+            let text = concat(&[field(agent, "name"), " ", field(agent, "version")]);
+            copy(text.trim())
         }
-        _ => field(action, "softwareAgent").to_owned(),
+        _ => copy(field(action, "softwareAgent")),
     };
     let source = field(action, "digitalSourceType");
     vec![
@@ -318,6 +315,11 @@ fn write_data(assertion: &Assertion<'_>, page: &mut Page<'_>) -> Result<(), Fail
     Ok(())
 }
 
+/// The `items` of a list. Without the memory for them, the run ends, and this gives no item.
+fn collect_or_stop(items: impl Iterator<Item = Vec<Block>>) -> Vec<Vec<Block>> {
+    collect(items.map(Ok)).unwrap_or_default()
+}
+
 fn inlines(value: &Value) -> Vec<Inline> {
     match value {
         Value::Int(number) => words(&number.to_string()),
@@ -346,7 +348,7 @@ fn blocks(value: &Value, depth: usize) -> Vec<Block> {
         Value::Tag(_, value) => blocks(value, depth),
         Value::Array(items) if depth < MAX_LIST_DEPTH && !items.is_empty() => {
             let items = items.iter().map(|item| blocks(item, depth + 1));
-            vec![Block::BulletList(items.collect())]
+            vec![Block::BulletList(collect_or_stop(items))]
         }
         Value::Map(entries) if depth < MAX_LIST_DEPTH && !entries.is_empty() => {
             let items = entries.iter().map(|(key, value)| {
@@ -362,7 +364,7 @@ fn blocks(value: &Value, depth: usize) -> Vec<Block> {
                 nested.insert(0, Block::Plain(line));
                 nested
             });
-            vec![Block::BulletList(items.collect())]
+            vec![Block::BulletList(collect_or_stop(items))]
         }
         value => vec![Block::Plain(inlines(value))],
     }
@@ -373,7 +375,7 @@ fn boxes_units(boxes: &Boxes<'_>) -> u64 {
 }
 
 fn superboxes_units(boxes: &[Superbox<'_>]) -> u64 {
-    let units = boxes.iter().map(|found| {
+    let units = fueled(boxes).map(|found| {
         UNITS_PER_BOX
             + text_units(found.name())
             + found.content.len() as u64 * UNITS_PER_CONTENT
@@ -388,11 +390,12 @@ fn write_boxes(boxes: &Boxes<'_>, output: &mut Output) -> Result<(), Failure> {
         return Err(Failure::Malformed);
     }
     let mut page = Page::start(output, "JUMBF boxes")?;
-    let mut items = tree(&boxes.superboxes);
+    let mut items = Kept::new(tree(&boxes.superboxes));
     let content = boxes.content.iter();
-    items
-        .extend(content.map(|(kind, bytes)| vec![Block::Plain(words(&content_text(kind, bytes)))]));
-    page.block(Block::BulletList(items))?;
+    let content =
+        content.map(|(kind, bytes)| vec![Block::Plain(words(&content_text(kind, bytes)))]);
+    append(&mut items, collect_or_stop(content))?;
+    page.block(Block::BulletList(Kept::into_inner(items)))?;
     page.finish()
 }
 
@@ -413,5 +416,5 @@ fn tree(boxes: &[Superbox<'_>]) -> Vec<Vec<Block>> {
         }
         item
     });
-    items.collect()
+    collect_or_stop(items)
 }

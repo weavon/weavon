@@ -89,8 +89,8 @@ use links::{
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
 use paths::{
-    check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
-    validate_book_input_paths,
+    check_metadata_css, ensure_project_file, is_remote, metadata_css_key, normalized_css,
+    resolve_metadata_css, validate_book_input_paths, validate_project_paths,
 };
 pub(super) use paths::{ensure_within_root, resolve_real_path};
 use target_steps::{BookFilters, expand_target_figures};
@@ -98,7 +98,8 @@ use weavon::shared::is_scheme_url as is_url_like;
 use weavon::shared::{Quotes, escape_html};
 use writes::BuildLock;
 pub(super) use writes::{
-    publish, remove_temporary_files, stage_output, stop_for_test, write_output, write_state,
+    LockState, publish, remove_temporary_files, stage_output, stop_for_test, write_output,
+    write_state,
 };
 
 /// The largest default number of threads.
@@ -219,6 +220,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     {
         apply_book_trust_policy(loaded.clone())?;
     }
+    let project_dir = loaded
+        .as_ref()
+        .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
+        .unwrap_or_else(|| ".".to_owned());
+    let canonical_project_root = resolve_real_path(Path::new(&project_dir))
+        .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
     let output_file_arg = arguments.iter().take_while(|arg| *arg != "--").find(|arg| {
         *arg == "-o"
             || *arg == "--output"
@@ -226,7 +233,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             || (arg.starts_with("-o") && !arg.starts_with("--"))
     });
     if let Some(arg) = output_file_arg {
-        return join::run(arg, arguments, &cli, loaded);
+        return join::run(arg, arguments, &cli, loaded, &canonical_project_root);
     }
     let forwarded_args: Vec<String> = {
         let mut out = Vec::with_capacity(arguments.len());
@@ -244,10 +251,6 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         }
         out
     };
-    let project_dir = loaded
-        .as_ref()
-        .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
-        .unwrap_or_else(|| ".".to_owned());
     let has_config = loaded.is_some();
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
     match crate::native_settings(
@@ -257,14 +260,13 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         weavon::NativeHost.as_dyn(),
     )? {
         crate::NativeRun::Exit(code) => Ok(code),
-        crate::NativeRun::Convert(mut settings, positional) => {
+        crate::NativeRun::Convert(mut settings, positional, paths) => {
             settings.native.json = json;
             if settings.native.output_dir.is_none() {
                 settings.native.output_dir = Some("dist".to_owned());
             }
             let output_dir = settings.native.output_dir.as_deref().unwrap_or("dist");
-            let canonical_project_root = resolve_real_path(Path::new(&project_dir))
-                .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
+            validate_project_paths(&canonical_project_root, &paths)?;
             if cli.output_dir.is_none() {
                 ensure_within_root(
                     &canonical_project_root,
@@ -284,6 +286,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 cli.clean_output,
                 cli.force,
                 has_config.then_some(canonical_project_root),
+                !paths.inputs.is_empty(),
             )
         }
     }
@@ -295,18 +298,18 @@ fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded
             let trusted = loaded.trust.is_trusted();
             let applied = apply_book_trust_policy(loaded)?;
             check_book_settings(&applied.config)?;
-            let mut cfg = applied.config.base;
-            resolve_book_pdf_css_paths(&mut cfg);
+            let mut cfg = applied.config;
+            resolve_book_pdf_css_paths(&mut cfg.base);
             (cfg, trusted, applied.scripts)
         }
         None => {
             if let Some(profile) = &cli.profile {
                 return Err(opt_err!("--profile {} needs a weavon.yaml file.", profile));
             }
-            (ResolvedConfig::default(), true, None)
+            (ExtendedConfig::default(), true, None)
         }
     };
-    apply_book_cli_overrides(&mut config, cli);
+    apply_book_cli_overrides(&mut config.base, cli);
     run_multi_target_book(cli, config, trusted, scripts)
 }
 
@@ -348,33 +351,51 @@ fn note_summary(
 }
 
 #[inline(never)]
-fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) {
+fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) -> Result<()> {
+    let ready = Mutex::new(false);
     std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(threads);
-        for _ in 0..threads {
-            if let Ok(handle) = std::thread::Builder::new()
+        start_workers(threads, &ready, || {
+            std::thread::Builder::new()
                 .stack_size(crate::CONVERSION_STACK_BYTES)
                 .spawn_scoped(scope, || {
-                    let _pool = crate::lua::enable_thread_pool();
-                    worker();
+                    if *ready
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        let _pool = crate::lua::enable_thread_pool();
+                        worker();
+                    }
                 })
-            {
-                handles.push(handle);
-            }
-        }
-        for handle in handles {
-            let _ = handle.join();
-        }
-    });
+                .map(drop)
+        })
+    })
+}
+
+fn start_workers(
+    threads: usize,
+    ready: &Mutex<bool>,
+    mut spawn: impl FnMut() -> std::io::Result<()>,
+) -> Result<()> {
+    let mut started = ready
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for _ in 0..threads {
+        spawn().map_err(|error| {
+            Error::ShouldNeverHappen(say!("Cannot start a build worker. {}", display: error).into())
+        })?;
+    }
+    *started = true;
+    Ok(())
 }
 
 fn run_multi_target_book(
     cli: &BookCli,
-    config: ResolvedConfig,
+    extended: ExtendedConfig,
     trusted: bool,
     scripts: Option<Arc<crate::native::trust::TrustedScripts>>,
 ) -> Result<i32> {
     let started = Instant::now();
+    let config = &extended.base;
     let project_dir = config
         .config_path
         .as_deref()
@@ -383,26 +404,26 @@ fn run_multi_target_book(
     let canonical_project_root = resolve_real_path(Path::new(&project_dir))
         .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
 
-    let chapters = book_chapters(cli, &config)?;
-    let targets = resolve_targets(cli, &config)?;
-    let filters = BookFilters::new(&config, cli, scripts, &chapters);
+    let chapters = book_chapters(cli, &extended)?;
+    let targets = resolve_targets(cli, config)?;
+    let filters = BookFilters::new(config, cli, scripts, &chapters);
 
     // Enforce canonical path containment on ALL project input/resource paths before any read.
     let input_paths =
-        validate_book_input_paths(&canonical_project_root, &config, &chapters, &targets)?;
+        validate_book_input_paths(&canonical_project_root, &extended, &chapters, &targets)?;
 
     let (output_dir, approved_output_root) =
-        book_output_root(cli, &config, &project_dir, &canonical_project_root)?;
+        book_output_root(cli, config, &project_dir, &canonical_project_root)?;
 
     // The plan compares the identities of the old outputs, and a running build replaces them.
-    let _lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
+    let lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
 
     // Pre-compute and validate ALL destination paths (targets + search indices) for containment
     // and zero collisions (including against input files) BEFORE assembling or spawning workers.
     let (plans, planner, named_book_outputs) = plan_target_outputs(
         &output_dir,
         &approved_output_root,
-        &config,
+        config,
         &targets,
         &chapters,
         &input_paths,
@@ -411,14 +432,14 @@ fn run_multi_target_book(
 
     let persistent_cache = book_persistent_cache(cli, &project_dir);
     let book_dep_hash = if persistent_cache.is_some() {
-        build_dep_hash_for_book(&config, &project_dir, &targets, trusted, cli)
+        build_dep_hash_for_book(config, &project_dir, &targets, trusted, cli)
     } else {
         String::new()
     };
     let cache = BatchCache::new();
     let access = BookAccess::new(cli.sandbox, cli.offline, trusted);
     let (mut assembled, book_extensions, mut book_media, chapter_anchors) = assemble_book(
-        &config,
+        config,
         &project_dir,
         &canonical_project_root,
         &chapters,
@@ -430,7 +451,7 @@ fn run_multi_target_book(
     )?;
 
     for target in &targets {
-        if css_items(target, &config).is_empty()
+        if css_items(target, config).is_empty()
             && let Some(key) = metadata_css_key(&target.format)
         {
             let mut meta = assembled.meta.clone();
@@ -439,6 +460,7 @@ fn run_multi_target_book(
         }
     }
 
+    recover_interrupted_build(&approved_output_root, lock.state());
     let (mut record, journal) = begin_book_record(
         cli,
         &plans,
@@ -453,7 +475,7 @@ fn run_multi_target_book(
         opt_ctx.media = std::mem::take(&mut book_media);
         let optimized = optimize_book_assets(
             cli,
-            &config,
+            config,
             &project_dir,
             &canonical_project_root,
             &approved_output_root,
@@ -493,7 +515,7 @@ fn run_multi_target_book(
             let outcome = emit_book_target(
                 &assembled,
                 book_extensions,
-                &config,
+                &extended,
                 &filters,
                 plan,
                 &approved_output_root,
@@ -522,7 +544,7 @@ fn run_multi_target_book(
         }
     };
 
-    run_workers(threads, &worker);
+    run_workers(threads, &worker)?;
     drop(progress);
 
     let mut errors = Vec::new();
@@ -537,7 +559,10 @@ fn run_multi_target_book(
             note(&summary);
         }
         note_summary(built, failed, plans.len(), "targets", |counts| {
-            format!("Built {counts} into {output_dir} in {elapsed_ms} ms")
+            format!(
+                "Built {counts} into {} in {elapsed_ms} ms",
+                crate::display_path(&output_dir)
+            )
         });
     }
     report_cache_and_summary(
@@ -552,18 +577,19 @@ fn run_multi_target_book(
     Ok(i32::from(failed > 0 || built < plans.len()))
 }
 
-/// The chapters of `weavon.yaml`, or else the input files of the command line.
-fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<String>> {
-    if !config.chapters.is_empty() {
+fn book_chapters(cli: &BookCli, config: &ExtendedConfig) -> Result<Vec<String>> {
+    if !config.base.chapters.is_empty() {
         if !cli.positionals.is_empty() {
             return Err(opt_err!(
                 "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
                 cli.positionals[0]
             ));
         }
-        Ok(config.chapters.clone())
+        Ok(config.base.chapters.clone())
     } else if !cli.positionals.is_empty() {
         Ok(cli.positionals.clone())
+    } else if !config.input_files.is_empty() {
+        Ok(config.input_files.clone())
     } else {
         Err(opt_err!(
             "weavon build: no chapters or input files declared in weavon.yaml."
@@ -582,7 +608,7 @@ fn book_output_root(
 ) -> Result<(String, PathBuf)> {
     Ok(match &cli.output_dir {
         Some(dir) => {
-            let root = resolve_real_path(Path::new(dir))
+            let root = resolve_real_path(&weavon::os_path::decode(dir))
                 .map_err(|error| crate::io_error(dir, "canonicalize", &error))?;
             (dir.clone(), root)
         }
@@ -720,7 +746,7 @@ fn report_cache_and_summary(
             .field_u64("total", total as u64)
             .field_u64("failed", failed as u64)
             .field_u64("elapsed_ms", u64::try_from(elapsed_ms).unwrap_or(u64::MAX))
-            .field_str("output_dir", output_dir)
+            .field_str("output_dir", &crate::display_path(output_dir))
             .field_bool("cache_enabled", persistent_cache.is_some());
         if !errors.is_empty() {
             crate::report::partial(w);
@@ -770,7 +796,7 @@ fn is_self_contained_binary_target(format: &str) -> bool {
 fn emit_book_target(
     assembled: &Pandoc,
     extensions: Extensions,
-    config: &ResolvedConfig,
+    extended: &ExtendedConfig,
     filters: &BookFilters,
     plan: &TargetPlan,
     approved_output_root: &Path,
@@ -787,6 +813,7 @@ fn emit_book_target(
     persistent_cache: Option<&PersistentCache>,
     journal: &Journal,
 ) -> Result<()> {
+    let config = &extended.base;
     let target = &plan.target;
     let out_path = &plan.output_path;
     let mut ctx = book_context(project_dir, canonical_project_root, access);
@@ -896,38 +923,7 @@ fn emit_book_target(
             );
         }
         Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => {
-            if let Some(css) = css_items(target, config)
-                .iter()
-                .find(|css| weavon::config::is_inline_css(css))
-            {
-                return Err(opt_err!(
-                    "The {} target needs a .css file in css, and '{}' is not one.",
-                    format,
-                    css
-                ));
-            }
-            let epub2 = format == FormatId::Epub2;
-            let epub_fmt = if epub2 { "epub2" } else { "epub3" };
-            let writer = formats::writer_with_mode(epub_fmt, CompatMode::Native)
-                .ok_or_else(|| crate::unknown_writer_err(epub_fmt))?;
-            let mut opts = WriterOptions::default();
-            opts.native_features = true;
-            opts.extensions = default_extensions(epub_fmt);
-            opts.syntax_definitions = syntax_definitions;
-            opts.table_of_contents = target.toc.or(config.toc).unwrap_or(true);
-            opts.number_sections = target
-                .number_sections
-                .or(config.number_sections)
-                .unwrap_or(false);
-            let tpl_path = target.template.as_deref().or(config.template.as_deref());
-            opts.template = Some(load_cached_template(
-                tpl_path,
-                epub_fmt,
-                cache,
-                ctx.limits.max_nesting_depth,
-            )?);
-            apply_writer_css(&mut opts, target, config);
-            writer.write(&doc, &opts, &mut ctx)?.into_bytes()
+            target_steps::render_epub(&doc, target, extended, syntax_definitions, cache, &mut ctx)?
         }
         _ => {
             let writer = formats::writer_with_mode(format, CompatMode::Native)
@@ -981,6 +977,24 @@ mod tests {
     use super::html_book::{build_search_index, escape_css_for_style_tag, escape_js_single_quoted};
     use super::output_plan::{AssetCopyGuard, AssetReservation};
     use super::*;
+
+    #[test]
+    fn a_spawn_error_stops_the_whole_batch() {
+        for fail_at in 0..2 {
+            let ready = Mutex::new(false);
+            let mut count = 0;
+            let error = start_workers(2, &ready, || {
+                if count == fail_at {
+                    return Err(std::io::Error::other("no thread available"));
+                }
+                count += 1;
+                Ok(())
+            })
+            .unwrap_err();
+            assert!(error.to_string().contains("no thread available"));
+            assert!(!*ready.lock().unwrap());
+        }
+    }
 
     #[test]
     fn book_progress_is_for_human_diagnostics_only() -> Result<()> {

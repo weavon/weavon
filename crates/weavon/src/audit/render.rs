@@ -4,7 +4,7 @@ use weavon_ast::SortCold as _;
 
 use std::fmt::Write as _;
 
-use weavon_core::diagnostics::SARIF_SCHEMA;
+use weavon_core::SARIF_SCHEMA;
 use weavon_core::{Paint, TerminalText};
 
 use crate::util::{push_json_str, push_u64};

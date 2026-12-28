@@ -1,4 +1,5 @@
-use weavon_core::options::Abbreviations;
+use weavon_core::Abbreviations;
+use weavon_core::shared::is_haskell_alphanum;
 
 /// Returns the trailing abbreviation candidate word of `s` (alphanumeric or `.`).
 #[inline]
@@ -16,7 +17,7 @@ pub fn abbrev_tail(s: &str) -> &str {
         }
         s.get(start..).unwrap_or(s)
     } else {
-        s.rsplit(|c: char| !c.is_alphanumeric() && c != '.')
+        s.rsplit(|c: char| !is_haskell_alphanum(c) && c != '.')
             .next()
             .unwrap_or(s)
     }
@@ -144,7 +145,7 @@ impl AbbreviationEnds {
             self.may_end_ascii(last)
         } else {
             match s.chars().next_back() {
-                Some(c) if c.is_alphanumeric() => self.ends.contains(&c),
+                Some(c) if is_haskell_alphanum(c) => self.ends.contains(&c),
                 _ => self.empty,
             }
         }

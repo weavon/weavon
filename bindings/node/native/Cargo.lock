@@ -798,6 +798,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-base"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-bibtex"
 version = "0.3.3"
 dependencies = [
@@ -860,10 +864,10 @@ dependencies = [
  "rustix",
  "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
- "weavon-scene",
  "weavon-templates",
 ]
 
@@ -932,7 +936,6 @@ dependencies = [
  "weavon-data",
  "weavon-html",
  "weavon-html-reader",
- "weavon-layout",
  "weavon-tagsoup",
  "weavon-templates",
 ]
@@ -951,6 +954,7 @@ name = "weavon-highlight"
 version = "0.3.3"
 dependencies = [
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",
@@ -1288,6 +1292,7 @@ name = "weavon-scene"
 version = "0.3.3"
 dependencies = [
  "weavon-ast",
+ "weavon-core",
 ]
 
 [[package]]
@@ -1431,6 +1436,9 @@ dependencies = [
 [[package]]
 name = "weavon-yaml"
 version = "0.3.3"
+dependencies = [
+ "weavon-ast",
+]
 
 [[package]]
 name = "winapi"

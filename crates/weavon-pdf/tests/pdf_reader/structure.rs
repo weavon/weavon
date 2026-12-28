@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn skipped_streams_name_the_filters_on_the_page_and_in_a_form() {
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm 6 0 R >> >> /Contents [4 0 R 5 0 R] >>".to_vec(),
+            stream("/Filter /BrotliDecode", b"x"),
+            stream("", b"/Fm Do"),
+            stream("/Subtype /Form /Filter /JBIG2Decode", b"y"),
+        ],
+        "/Root 1 0 R",
+    );
+    let (_, context) = read(&pdf);
+    let warning = context
+        .diagnostics()
+        .iter()
+        .find(|d| d.code == weavon_pdf::STREAM_SKIPPED_DIAGNOSTIC_CODE)
+        .expect("a warning for the skipped streams");
+    for part in [
+        "page 1",
+        "2 content stream",
+        "/BrotliDecode",
+        "/JBIG2Decode",
+    ] {
+        assert!(warning.message.contains(part), "{}", warning.message);
+    }
+}
+
+#[test]
 fn embedded_pdf_round_trip_keeps_structure() {
     let mut context = Context::pure();
     context.set_source_date_epoch(Some(1_700_000_000));

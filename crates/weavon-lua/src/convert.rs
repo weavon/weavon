@@ -56,24 +56,7 @@ pub(crate) fn without_system_access<T>(
     if mode != Mode::Restricted {
         return convert(context);
     }
-    context.load_pending_translations();
-    let mut inner = Context::new(
-        PureHost {
-            time: context.host().current_time(),
-            sandboxed: context.is_sandboxed(),
-            ..PureHost::default()
-        }
-        .boxed(),
-    );
-    inner.state = context.state.clone();
-    inner.set_conversion_limits(context.conversion_limits());
-    inner.media = std::mem::take(&mut context.media);
-    let result = convert(&mut inner);
-    context.media = std::mem::take(&mut inner.media);
-    for message in inner.log() {
-        context.report(message.clone());
-    }
-    result
+    with_read_env(context, BTreeMap::new(), convert)
 }
 
 /// The default format of both functions in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (probed; the
@@ -275,7 +258,7 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
         clamp_limits_to_memory(&mut context.limits, remaining);
     }
     let run_reader = |context: &mut Context| -> Peek<weavon_ast::Pandoc> {
-        let outer_shadow = context.office_shadow.take();
+        let outer_shadow = context.take_office_shadow();
         let native = context.compat_mode().is_native();
         let preserve_shadow = context.preserve_office_shadow();
         if native {
@@ -297,7 +280,7 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
                 .map_err(|error| thrown(&error))
             }
         })();
-        context.office_shadow = outer_shadow;
+        context.set_office_shadow(outer_shadow);
         if native {
             context.set_preserve_office_shadow(preserve_shadow);
         }
@@ -338,6 +321,7 @@ fn with_read_env<T>(
         }
         .boxed(),
     );
+    inner.set_source_date_epoch(context.source_date_epoch());
     inner.state = context.state.clone();
     inner.set_conversion_limits(context.conversion_limits());
     inner.media = std::mem::take(&mut context.media);

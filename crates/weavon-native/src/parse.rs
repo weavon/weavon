@@ -8,6 +8,7 @@
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 use crate::value::Value;
 
@@ -45,7 +46,7 @@ fn is_symbol(c: char) -> bool {
 }
 
 fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '\''
+    is_haskell_alphanum(c) || c == '_' || c == '\''
 }
 
 /// The names of the ASCII control characters 0..=32 in order, followed by DEL (127).
@@ -123,7 +124,7 @@ impl<'a> Lexer<'a> {
                 "=" => Token::Equals,
                 _ => return Err(ParseError),
             },
-            _ if c.is_alphabetic() || c == '_' => {
+            _ if is_haskell_alpha(c) || c == '_' => {
                 Token::Ident(text_from(self.take_while(is_ident_char)))
             }
             _ => return Err(ParseError),

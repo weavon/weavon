@@ -8,7 +8,7 @@ use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::error::pandoc_exit_codes;
 
-use crate::cold_text::{LOCAL_CONVERT_HELP, local};
+use crate::cold_text::{LOCAL_AGENT_HELP, LOCAL_CONVERT_HELP, local};
 #[cfg(feature = "server")]
 use crate::write_native_server_help;
 use crate::{info, licenses, native, selftest, subcommands, write_stdout, write_stdout_text};
@@ -18,6 +18,10 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         write_stdout_text(&info::native_help())?;
         return Ok(0);
     };
+    if topic == "agent" {
+        write_stdout(local(LOCAL_AGENT_HELP).as_bytes())?;
+        return Ok(0);
+    }
     if topic == "exit-codes" {
         let mut out = String::new();
         for &(name, code) in EXIT_CODES {
@@ -38,7 +42,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         return Ok(0);
     }
     if weavon::ast::is_name!(topic, "help" | "-h" | "--help") {
-        write_stdout_text(cold!("Usage: weavon help [COMMAND | --all]\n\n"))?;
+        write_stdout_text(cold!("Usage: weavon help [COMMAND | agent | --all]\n\n"))?;
         write_stdout_text(&info::native_help())?;
         return Ok(0);
     }

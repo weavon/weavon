@@ -33,7 +33,7 @@ case "$*" in
   *"-f {silent}"*) exit 0 ;;
 esac
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
-printf '{{"pandoc-api-version":[%s],"blocks":[],"meta":{{}}}}' "$(printf %s '{version}' | cksum | cut -d' ' -f1)" > "$out"
+printf '{{"pandoc-api-version":[{api}],"blocks":[],"meta":{{}}}}' > "$out"
 """
 
 
@@ -61,7 +61,8 @@ class ProgramTest(unittest.TestCase):
 
     def fake(self, name: str, version: str, extra: str = "", broken: str = "none", silent: str = "none") -> pathlib.Path:
         path = self.dir / name
-        path.write_text(FAKE.format(version=version, extra=extra, broken=broken, silent=silent), encoding="utf-8")
+        api = "1,23,1,2" if version == f"pandoc {OLD}" else "1,24"
+        path.write_text(FAKE.format(api=api, version=version, extra=extra, broken=broken, silent=silent), encoding="utf-8")
         path.chmod(0o755)
         return path
 
@@ -86,7 +87,52 @@ class RunTest(ProgramTest):
         self.assertEqual(set(csv_job["tools"]), {"weavon", f"pandoc-{NEW}", f"pandoc-{OLD}"})
         self.assertEqual([len(tool["cpu_ms"]) for tool in csv_job["tools"].values()], [2, 2, 2])
         self.assertNotIn(str(self.dir), json.dumps(measured))
-        self.assertEqual({row.output for row in breadth.rows(measured)}, {"equal"})
+        outputs = {(row.rival, row.output) for row in breadth.rows(measured)}
+        self.assertEqual(outputs, {(f"pandoc-{NEW}", "equal"), (f"pandoc-{OLD}", "different")})
+
+    def test_a_changed_api_version_is_not_equal_even_for_the_current_oracle(self):
+        self.weavon.write_text(self.weavon.read_text().replace("[1,24]", "[1,25]"))
+        measured = self.measure("--suite", "matrix", "--only", "read:csv")
+        current = {row.output for row in breadth.rows(measured) if row.rival == f"pandoc-{NEW}"}
+        self.assertEqual(current, {"different"})
+
+    def test_each_timed_output_must_match_the_warmup(self):
+        document = b'{"pandoc-api-version":[1,24],"blocks":[],"meta":{}}'
+        for changed in (document.replace(b"24", b"25"), document + b" "):
+            with self.subTest(changed=changed):
+                job = breadth.Job("read:csv", "matrix", "in", ("-t", "json"))
+                record = self.run_outputs(job, [document, document, changed])
+                self.assertEqual(record.error, "output mismatch on run 2")
+                self.assertEqual(len(record.cpu_ms), 1)
+
+    def test_missing_or_invalid_timed_output_names_the_run(self):
+        document = b'{"pandoc-api-version":[1,24],"blocks":[],"meta":{}}'
+        job = breadth.Job("read:csv", "matrix", "in", ("-t", "json"))
+        for changed in (None, b"{}", b""):
+            with self.subTest(changed=changed):
+                record = self.run_outputs(job, [document, changed])
+                self.assertIn("output mismatch on run 1", record.error)
+                self.assertEqual(record.cpu_ms, [])
+
+    def test_a_changed_pdf_page_count_invalidates_the_sample(self):
+        (job,) = breadth_inputs.pdf_jobs()
+        with mock.patch.object(breadth.pdf_engines, "count_pdf_pages", side_effect=[2, 1]):
+            record = self.run_outputs(job, [b"pdf", b"pdf"])
+        self.assertEqual(record.error, "output mismatch on run 1")
+        self.assertEqual(record.pages, 2)
+        self.assertEqual(record.cpu_ms, [])
+
+    def run_outputs(self, job, outputs):
+        data = iter(outputs)
+
+        def run_once(*args, **kwargs):
+            if (output := next(data)) is not None:
+                (self.dir / job.output).write_bytes(output)
+            return 0, breadth.bench_run.Sample(1, 1, 0, 1, 1)
+
+        tool = breadth.Tool("weavon", self.weavon)
+        with mock.patch.object(breadth.bench_run, "run_once", run_once):
+            return breadth.run_job(job, [tool], self.dir / "in", len(outputs) - 1, 5, self.dir)["weavon"]
 
     def test_a_format_that_only_weavon_fails_breaks_the_check(self):
         self.measure("--suite", "matrix", "--only", "read:ris")

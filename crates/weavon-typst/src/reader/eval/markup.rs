@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::rc::Rc;
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::super::lower::{Flow, Item, finish, push_text, wrap};
 use super::super::parser::{Expr, Kind, Mark};
@@ -442,7 +443,7 @@ fn typographic(text: &str, quotes: bool, follows_word: bool) -> Cow<'_, str> {
             c => (c, c.len_utf8()),
         };
         out.push(made);
-        previous = c.is_alphanumeric() || matches!(made, '.' | ',' | '!' | '?' | ')');
+        previous = is_haskell_alphanum(c) || matches!(made, '.' | ',' | '!' | '?' | ')');
         rest = weavon_core::shared::str_from(rest, len);
     }
     Cow::Owned(out)

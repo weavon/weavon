@@ -2,19 +2,19 @@
 //! events that changed or checked them, and the agents of the events.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
-use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::doc::{Cell, concat, join};
+use weavon_plugin_kit::work::{Kept, check_fuel, push};
 use weavon_plugin_kit::xml::local;
 use weavon_plugin_sdk::{Failure, Output};
 
 use crate::MAX_ROWS;
 use crate::digest::{Algorithm, Digest};
 use crate::finding::{Findings, Level};
+use crate::names::check_texts;
 use crate::page::{Page, Value};
-use crate::xml::{Writer, check_read, check_texts, child_text, descendants, value};
+use crate::xml::{Writer, check_read, child_text, descendants, value};
 
 /// The measured fuel to read an element that is in an object, an event, or an agent.
 const UNITS_PER_ELEMENT: u64 = 1_300;
@@ -190,7 +190,7 @@ pub(super) fn check_digest(
     let Some(known) = Algorithm::from_name(algorithm) else {
         let text = match algorithm {
             "" => "The digest has no algorithm.".to_owned(),
-            _ => format!("The plugin does not know the algorithm {algorithm}."),
+            _ => concat(&["The plugin does not know the algorithm ", algorithm, "."]),
         };
         findings.add(Level::NotChecked, item, text);
         return Ok(());
@@ -211,9 +211,9 @@ impl<'e> Premis<'e> {
     /// have the fuel to read them.
     pub fn parse(element: &'e XmlElement) -> Result<Premis<'e>, Failure> {
         // After a failure the run ends, so it uses no fuel to release the entities.
-        let mut premis = ManuallyDrop::new(Premis::default());
+        let mut premis = Kept::new(Premis::default());
         premis.read(element)?;
-        Ok(ManuallyDrop::into_inner(premis))
+        Ok(Kept::into_inner(premis))
     }
 
     /// Adds the entities in `element`.
@@ -232,10 +232,10 @@ impl<'e> Premis<'e> {
             }
             check_read(child, UNITS_PER_ELEMENT)?;
             match name {
-                "object" => self.objects.push(Object::parse(child)),
-                "event" => self.events.push(Event::parse(child)),
-                _ => self.agents.push(Agent::parse(child)),
-            }
+                "object" => push(&mut self.objects, Object::parse(child)),
+                "event" => push(&mut self.events, Event::parse(child)),
+                _ => push(&mut self.agents, Agent::parse(child)),
+            }?;
         }
         Ok(())
     }
@@ -257,6 +257,8 @@ impl<'e> Premis<'e> {
     }
 
     pub(super) fn check_into(&self, findings: &mut Findings) -> Result<(), Failure> {
+        /// The start of `failure` and of `failed`.
+        const FAILED: &str = "fail";
         const UNITS_PER_OBJECT: u64 = 20;
         check_fuel(self.objects.len() as u64 * UNITS_PER_OBJECT)?;
         let identifiers = self.objects.iter().map(|object| object.identifiers.len());
@@ -291,7 +293,8 @@ impl<'e> Premis<'e> {
             if event.time.is_empty() {
                 findings.error(event.name(), "The event has no date.");
             }
-            if event.outcome.to_ascii_lowercase().starts_with("fail") {
+            let start = event.outcome.get(..FAILED.len());
+            if start.is_some_and(|start| start.eq_ignore_ascii_case(FAILED)) {
                 findings.warning(event.name(), "The event did not succeed.");
             }
             for (links, known, kind) in [
@@ -301,7 +304,13 @@ impl<'e> Premis<'e> {
                 for link in links {
                     check_texts(&[event.name(), link.value])?;
                     if !known.contains(link.value) {
-                        let text = format!("The file does not describe the {kind} {}.", link.value);
+                        let text = concat(&[
+                            "The file does not describe the ",
+                            kind,
+                            " ",
+                            link.value,
+                            ".",
+                        ]);
                         findings.warning(event.name(), text);
                     }
                 }
@@ -328,7 +337,7 @@ impl<'e> Premis<'e> {
                     Value::code(object.name()),
                     Value::text(object.category),
                     Value::text(object.original_name),
-                    Value::text([object.format, object.format_version].join(" ")),
+                    Value::text(concat(&[object.format, " ", object.format_version])),
                     Value::text(object.size),
                     Value::text(algorithm),
                     Value::code(digest),
@@ -356,8 +365,8 @@ impl<'e> Premis<'e> {
                     Value::text(event.kind),
                     Value::text(event.outcome),
                     Value::text(event.detail),
-                    Value::text(agents.join(", ")),
-                    Value::text(objects.join(", ")),
+                    Value::text(join(&agents, ", ")),
+                    Value::text(join(&objects, ", ")),
                 ]
             })?;
         }
@@ -526,7 +535,7 @@ impl Agent<'_> {
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let premis = ManuallyDrop::new(Premis::parse(root)?);
+    let premis = Kept::new(Premis::parse(root)?);
     if premis.len() == 0 {
         return Err(Failure::Malformed);
     }

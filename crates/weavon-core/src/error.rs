@@ -7,8 +7,6 @@ use weavon_ast::slicing::EditExt as _;
 use crate::FormatId;
 use weavon_ast::Text;
 
-use crate::CompatMode;
-
 /// The result type of Weavon operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -239,13 +237,6 @@ impl Error {
         Error::Fatal(
             weavon_data::concat5("pandoc: ", message, "\n", origin.call_stack(), "\n").into_text(),
         )
-    }
-
-    /// Returns the error as it is. Pandoc prints a failed file operation with
-    /// its plain message and no call stack, as [`Error::Io`] does.
-    #[deprecated(since = "0.3.3", note = "use the error as it is")]
-    pub fn uncaught_io(self, _mode: CompatMode) -> Error {
-        self
     }
 
     /// Returns the message of the error without the call stack that

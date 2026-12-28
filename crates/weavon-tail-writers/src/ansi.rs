@@ -1,3 +1,6 @@
+mod raw;
+
+use raw::RawStyle;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Write;
@@ -12,6 +15,7 @@ use weavon_ast::{
 use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, WriterOptions};
+use weavon_core::{terminal_line, terminal_text};
 use weavon_highlight::{Registry, Style, TokenStyle};
 use weavon_layout::{
     Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
@@ -98,16 +102,16 @@ pub(super) fn write(
             } else {
                 titleblock
             };
-            scope.insert("titleblock", Val::Simple(titleblock));
+            scope.insert("titleblock", Val::from(titleblock));
         }
-        scope.insert("body", Val::Simple(body));
+        scope.insert("body", Val::from(body));
         let output_limit =
             usize::try_from(render.context.limits.max_output_size).unwrap_or(usize::MAX);
         let output = template.render_doc_until(&scope, limit.min(output_limit), || {
             render.context.check_deadline().is_err()
         });
         render.context.check_deadline()?;
-        output.ok_or_else(super::output_limit_error)?
+        output.ok_or_else(super::output_limit_error)?.into_layout()
     } else {
         body
     };
@@ -138,9 +142,11 @@ pub(super) fn write(
         render.context.layout_stop(),
     );
     render.context.check_deadline()?;
-    output
-        .ok_or_else(super::output_limit_error)
-        .map_err(Into::into)
+    let mut output = output.ok_or_else(super::output_limit_error)?;
+    if raw_ansi {
+        raw::finish_document(&mut output);
+    }
+    Ok(output)
 }
 
 fn inlines_write_nothing(items: &[Inline], raw_ansi: bool) -> bool {
@@ -268,7 +274,7 @@ fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
 
 fn as_doc(value: &Val) -> Option<&Doc> {
     if let Val::Simple(doc) = value {
-        Some(doc)
+        Some(doc.as_layout())
     } else {
         None
     }
@@ -297,6 +303,14 @@ struct Renderer<'a> {
 }
 
 impl Renderer<'_> {
+    fn document_text<'a>(&self, value: &'a str) -> Cow<'a, str> {
+        if self.raw_ansi {
+            terminal_text(value)
+        } else {
+            Cow::Borrowed(value)
+        }
+    }
+
     fn separator(&self) -> Doc {
         center(self.width, separator())
     }
@@ -347,8 +361,9 @@ impl Renderer<'_> {
                     title
                 };
                 let number = if self.options.number_sections && !attr.has_class("unnumbered") {
-                    attr.get("number")
-                        .map_or_else(Doc::default, |number| style(text(number)) + space())
+                    attr.get("number").map_or_else(Doc::default, |number| {
+                        style(text(self.document_text(number))) + space()
+                    })
                 } else {
                     Doc::default()
                 };
@@ -356,7 +371,7 @@ impl Renderer<'_> {
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
-                self.code_block(attr, code)
+                self.code_block(attr, &self.document_text(code))
             }
             Block::BlockQuote(blocks) => cr() + prefixed("│ ", self.chomped(blocks)) + blankline(),
             Block::HorizontalRule => blankline() + text("────────────────────") + blankline(),
@@ -393,7 +408,9 @@ impl Renderer<'_> {
             }
             Block::Table(table) => self.table(table),
             Block::RawBlock(b) if self.raw_ansi && b.0 == FormatId::Ansi => {
-                literal(&b.1) + blankline()
+                let mut style = RawStyle::default();
+                let body = style.render(&b.1);
+                style.finish(body) + blankline()
             }
             Block::RawBlock(..) => Doc::default(),
         }
@@ -701,20 +718,26 @@ impl Renderer<'_> {
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {
-        hcat(items.iter().map(|item| self.inline(item)))
+        let mut style = RawStyle::default();
+        let body = self.span(items, &mut style);
+        style.finish(body)
     }
 
-    fn inline(&mut self, item: &Inline) -> Doc {
+    fn span(&mut self, items: &[Inline], style: &mut RawStyle) -> Doc {
+        hcat(items.iter().map(|item| self.inline(item, style)))
+    }
+
+    fn inline(&mut self, item: &Inline, style: &mut RawStyle) -> Doc {
         match item {
-            Inline::Str(value) => text(value),
+            Inline::Str(value) => text(self.document_text(value)),
             Inline::Space => space(),
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
             Inline::SoftBreak => space(),
             Inline::LineBreak => cr(),
-            Inline::Strong(items) => bold(self.inlines(items)),
-            Inline::Emph(items) => italic(self.inlines(items)),
-            Inline::Underline(items) => underlined(self.inlines(items)),
-            Inline::Strikeout(items) => strikeout(self.inlines(items)),
+            Inline::Strong(items) => bold(self.span(items, style)),
+            Inline::Emph(items) => italic(self.span(items, style)),
+            Inline::Underline(items) => underlined(self.span(items, style)),
+            Inline::Strikeout(items) => strikeout(self.span(items, style)),
             Inline::Subscript(items) | Inline::Superscript(items) => {
                 let superscript = matches!(item, Inline::Superscript(_));
                 let translated: Option<String> = items
@@ -724,16 +747,16 @@ impl Renderer<'_> {
                         _ => None,
                     })
                     .collect();
-                translated.map_or_else(|| text("(") + self.inlines(items) + text(")"), text)
+                translated.map_or_else(|| text("(") + self.span(items, style) + text(")"), text)
             }
-            Inline::SmallCaps(items) => self.inlines(items),
+            Inline::SmallCaps(items) => self.span(items, style),
             Inline::Span(b) => {
                 let (_, items) = &**b;
-                self.inlines(items)
+                self.span(items, style)
             }
             Inline::Cite(b) => {
                 let (_, items) = &**b;
-                self.inlines(items)
+                self.span(items, style)
             }
             Inline::Quoted(kind, items) => {
                 let (left, right) = if *kind == QuoteType::SingleQuote {
@@ -741,10 +764,11 @@ impl Renderer<'_> {
                 } else {
                     ("“", "”")
                 };
-                text(left) + self.inlines(items) + text(right)
+                text(left) + self.span(items, style) + text(right)
             }
             Inline::Code(b) => {
                 let (_, code) = &**b;
+                let code = self.document_text(code);
                 let words: Vec<&str> = code
                     .split(is_haskell_space)
                     .filter(|word| !word.is_empty())
@@ -754,16 +778,21 @@ impl Renderer<'_> {
             }
             Inline::Link(b) => {
                 let (_, items, target) = &**b;
-                let label = self.inlines(items);
-                link(&target.url, fg(Color::Cyan, underlined(label)))
+                let label = self.span(items, style);
+                let url = if self.raw_ansi {
+                    Cow::Owned(terminal_line(&target.url))
+                } else {
+                    Cow::Borrowed(target.url.as_str())
+                };
+                link(&url, fg(Color::Cyan, underlined(label)))
             }
             Inline::Image(b) => {
                 let (_, items, _) = &**b;
-                text("[image: ") + self.inlines(items) + text("]")
+                text("[image: ") + self.span(items, style) + text("]")
             }
             Inline::Math(kind, tex) => {
                 match weavon_math::to_inlines(*kind, tex, self.context.limits.max_nesting_depth) {
-                    Ok(items) => self.inlines(&items),
+                    Ok(items) => self.span(&items, style),
                     Err(error) => {
                         self.context.report(LogMessage::CouldNotConvertTexMath(
                             tex.clone(),
@@ -774,7 +803,11 @@ impl Renderer<'_> {
                         } else {
                             "$"
                         };
-                        text(weavon_data::concat3(delimiter, tex, delimiter))
+                        text(weavon_data::concat3(
+                            delimiter,
+                            &self.document_text(tex),
+                            delimiter,
+                        ))
                     }
                 }
             }
@@ -793,7 +826,7 @@ impl Renderer<'_> {
                 let label = (index + 1).to_string();
                 text(script(&label, true).unwrap_or(label))
             }
-            Inline::RawInline(b) if self.raw_ansi && b.0 == FormatId::Ansi => literal(&b.1),
+            Inline::RawInline(b) if self.raw_ansi && b.0 == FormatId::Ansi => style.render(&b.1),
             Inline::RawInline(..) => Doc::default(),
         }
     }

@@ -61,11 +61,11 @@ pub(super) fn join_template(
             context.check_deadline().is_err()
         })?;
     let render = |tape: Tape| tape.render_limited_with_stop(width, limit, context.layout_stop());
-    let mut tape = weavon_layout::doc_to_tape(&before)?;
+    let mut tape = weavon_layout::doc_to_tape(before.as_layout())?;
     tape.text(LINE_BEFORE);
     let before = render(tape)?;
     let before = before.strip_suffix(LINE_BEFORE)?;
-    let after = weavon_layout::doc_to_tape(&after)?;
+    let after = weavon_layout::doc_to_tape(after.as_layout())?;
     let mut starts_with_newline = None;
     after.for_each_event(|event| {
         starts_with_newline.get_or_insert(matches!(event, TapeEvent::NewLine));

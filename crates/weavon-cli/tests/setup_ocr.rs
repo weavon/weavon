@@ -296,6 +296,35 @@ fn a_failed_ocr_install_keeps_the_installed_ocr_pack() {
 }
 
 #[test]
+fn deterministic_ocr_error_names_the_first_unexpected_or_missing_file() {
+    let work = serve(
+        "order",
+        "ocr",
+        &ocr_pack("ocr", &target(std::env::consts::ARCH)),
+    );
+    assert!(work.weavon(INSTALLS[0]).status.success());
+    let folder = unpacked(&work).remove(0);
+    for name in ["b", "a", "C"] {
+        fs::write(folder.join(name), []).unwrap();
+    }
+    let status = ocr_status(&work);
+    assert!(status.contains("C is not a file of the pack"), "{status}");
+    for name in [
+        "b",
+        "a",
+        "C",
+        "models/det.onnx",
+        "ocr.json",
+        "manifest.json",
+    ] {
+        fs::remove_file(folder.join(name)).unwrap();
+    }
+    fs::remove_dir(folder.join("models")).unwrap();
+    let status = ocr_status(&work);
+    assert!(status.contains("manifest.json is missing"), "{status}");
+}
+
+#[test]
 fn an_unpacked_folder_with_a_missing_or_an_extra_entry_is_refused() {
     let work = serve(
         "entries",

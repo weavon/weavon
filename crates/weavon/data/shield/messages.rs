@@ -50,6 +50,7 @@ messages! {
     EncryptedEpub = "The EPUB package holds encrypted parts, so the scan could not read them.";
     DocumentScript = "The document holds a script or an event macro, which can run code when a program opens it.";
     ZipEntryEncoding = "The ZIP package has entries with non-UTF-8 names, so the scan could not read them.";
+    ZipUnlistedEntry = "The ZIP directory omits a local file header, so the scan could not check that entry.";
     ZipBinaryComment = "The ZIP package has a binary comment that the scan cannot read.";
     DuplicateParts = "The package has two parts whose names differ only in case, so a program can read either part.";
     EmbeddedObject = "The part is an embedded object, and the scan does not read embedded objects.";

@@ -1,5 +1,6 @@
 use std::ops::ControlFlow::{self, Break, Continue};
 use weavon_ast::{Attr, Inline, MathType};
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::{Atom, Cursor, DISPLAY_MATH_CLOSE, INLINE_MATH_CLOSE, Matches, Parser};
 
@@ -64,7 +65,7 @@ impl Parser<'_> {
             ..
         } = *at;
         if matches!(ch, '@' | '"' | '\'' | '`' | '#')
-            && (matches!(ch, '@' | '#') || !prev.is_some_and(char::is_alphanumeric))
+            && (matches!(ch, '@' | '#') || !prev.is_some_and(is_haskell_alphanum))
             && let Some(end) = look.next(ch, pos + 1)
             && let Some(body) = text.get(pos + 1..end)
             && !body.is_empty()
@@ -115,6 +116,6 @@ fn haddock_module(body: &str) -> bool {
     module.starts_with(char::is_uppercase)
         && module
             .chars()
-            .all(|c| c.is_alphanumeric() || "._'".contains(c))
+            .all(|c| is_haskell_alphanum(c) || "._'".contains(c))
         && !anchor.contains(char::is_whitespace)
 }

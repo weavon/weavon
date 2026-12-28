@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Citation, CitationMode, Inline, Target};
+use weavon_core::shared::is_citation_alphanum;
 use weavon_core::shared::words_to_inlines as plain_words;
 
 use super::index::citation_key_char;
@@ -209,7 +210,9 @@ impl Parser<'_> {
                 }
                 continue;
             };
-            let end = after.find(|c| !citation_key_char(c)).unwrap_or(after.len());
+            let end = after
+                .find(|c| !citation_key_char(c, self.options.native_features))
+                .unwrap_or(after.len());
             let (key, suffix) = after.split_at(end);
             if key.is_empty() {
                 return Ok(None);
@@ -256,7 +259,7 @@ impl Parser<'_> {
 }
 
 /// Reads an org-ref citation link such as `cite:&key1,key2`.
-pub(super) fn org_ref_citation(tail: &str) -> Option<(usize, Inline)> {
+pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inline)> {
     // The command is a short ASCII word, so the colon search stops early.
     let length = tail
         .find(|c: char| !(c.is_ascii_lowercase() || c == '*'))
@@ -274,10 +277,10 @@ pub(super) fn org_ref_citation(tail: &str) -> Option<(usize, Inline)> {
         let item = weavon_core::shared::str_from(tail, end);
         let key = item.strip_prefix('&').unwrap_or(item);
         let run = key
-            .find(|c: char| !(c.is_alphanumeric() || "_-:./".contains(c)))
+            .find(|c: char| !(is_citation_alphanum(c, native) || "_-:./".contains(c)))
             .unwrap_or(key.len());
-        let id =
-            weavon_core::shared::str_to(key, run).trim_end_matches(|c: char| !c.is_alphanumeric());
+        let id = weavon_core::shared::str_to(key, run)
+            .trim_end_matches(|c: char| !is_citation_alphanum(c, native));
         if id.is_empty() {
             break;
         }
@@ -296,7 +299,7 @@ pub(super) fn org_ref_citation(tail: &str) -> Option<(usize, Inline)> {
         let next = weavon_core::shared::str_from(tail, end + 1)
             .strip_prefix('&')
             .unwrap_or(weavon_core::shared::str_from(tail, end + 1));
-        if !next.starts_with(|c: char| c.is_alphanumeric() || "_-:./".contains(c)) {
+        if !next.starts_with(|c: char| is_citation_alphanum(c, native) || "_-:./".contains(c)) {
             break;
         }
         end += 1;

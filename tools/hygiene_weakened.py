@@ -4,7 +4,8 @@ A check gets weaker when a change adds an ignore mark, a skip condition, an
 exclusion entry, or raises a baseline number. Each such addition must carry
 a register id (`LIM-<n>`) or an issue id (`I-<AREA>-<n>`, `issue #<n>`,
 `issues/<n>`) in the same line or entry. Without an id, the weaker check has
-no record, and this check fails.
+no record, and this check fails. Binary size goals cannot increase even
+with an id.
 
 Marks compare by their first line, per file and kind. A mark line that the
 base does not have must carry an id, unless it takes the place of a removed
@@ -74,6 +75,7 @@ class Number:
     value: int
     entry: str
     moved_from: str = ""
+    lower_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,7 +99,8 @@ def size_budget_numbers(text: str) -> list[Number]:
     for target, entry in raw["targets"].items():
         line = json.dumps(entry)
         found += [Number(f"{target}:budget:{features}", value, line) for features, value in entry["budget"].items()]
-        found += [Number(f"{target}:{key}", entry[key], line) for key in ("goal", "reference")]
+        found.append(Number(f"{target}:goal", entry["goal"], line, lower_only=True))
+        found.append(Number(f"{target}:reference", entry["reference"], line))
     return found
 
 
@@ -253,7 +256,11 @@ def weakened_numbers(root: Path, base: str) -> list[str]:
             if key not in before and not spec.new_key_is_weaker:
                 continue
             old, value = before.get(key, 0), sum(n.value for n in numbers)
-            if value > old and not all(ID_RE.search(n.entry) for n in numbers):
+            if value <= old:
+                continue
+            if any(n.lower_only for n in numbers):
+                findings.append(f"{spec.path}:1: '{key}' cannot increase ({old} to {value})")
+            elif not all(ID_RE.search(n.entry) for n in numbers):
                 findings.append(
                     f"{spec.path}:1: '{key}' got weaker ({old} to {value}) "
                     "with no register or issue id in its line or entry"

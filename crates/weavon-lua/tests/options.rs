@@ -43,7 +43,7 @@ fn environment_for(case: &str) -> FilterEnvironment {
     environment
         .writer_options
         .variables
-        .insert("outputfile", Val::Simple(weavon_layout::literal("out")));
+        .insert("outputfile", Val::from(weavon_layout::literal("out")));
     let reader = &mut environment.reader_options;
     let writer = &mut environment.writer_options;
     let mut index = 0;
@@ -120,7 +120,7 @@ fn environment_for(case: &str) -> FilterEnvironment {
             "--default-image-extension" => reader.default_image_extension = value.into(),
             "-V" | "--variable" => {
                 let (name, text) = value.split_once('=').unwrap_or((value, "true"));
-                let text = Val::Simple(weavon_layout::literal(text));
+                let text = Val::from(weavon_layout::literal(text));
                 let variables = &mut writer.variables.0;
                 let new = match variables.remove(name) {
                     None => text,
@@ -278,7 +278,7 @@ fn svg_math_needs_native_mode_and_no_url() {
         (table, r#"{"method":"mathsvg"}"#),
     ] {
         assert_eq!(filter_error(source, CompatMode::Native), None);
-        let error = filter_error(source, CompatMode::Pandoc3_14).unwrap();
+        let error = filter_error(source, CompatMode::Pandoc).unwrap();
         assert!(
             error.contains(&format!(
                 "failed to decode: Unknown HTML math method {shown}"
@@ -296,7 +296,7 @@ fn svg_math_needs_native_mode_and_no_url() {
 #[test]
 fn writer_options_html_math_method_matches_pandoc_json_decoding() {
     let numeric_url = br#"pandoc.WriterOptions{html_math_method = {method = "katex", url = 42}}"#;
-    let error = filter_error(numeric_url, CompatMode::Pandoc3_14)
+    let error = filter_error(numeric_url, CompatMode::Pandoc)
         .expect("numeric url must be rejected to match Pandoc");
     assert!(
         error.contains("failed to decode"),
@@ -308,10 +308,10 @@ local opts = pandoc.WriterOptions{html_math_method = {method = "katex", url = "\
 assert(opts.html_math_method.method == "katex")
 assert(opts.html_math_method.url == "\239\191\189", tostring(opts.html_math_method.url))
 "#;
-    assert_eq!(filter_error(lossy_url, CompatMode::Pandoc3_14), None);
+    assert_eq!(filter_error(lossy_url, CompatMode::Pandoc), None);
 
     let invalid_method = br#"pandoc.WriterOptions{html_math_method = {method = "\255"}}"#;
-    let error = filter_error(invalid_method, CompatMode::Pandoc3_14)
+    let error = filter_error(invalid_method, CompatMode::Pandoc)
         .expect("unknown lossy method must be rejected");
     assert!(
         error.contains("Unknown HTML math method {\"method\":\"\u{fffd}\"}"),
@@ -319,8 +319,8 @@ assert(opts.html_math_method.url == "\239\191\189", tostring(opts.html_math_meth
     );
 
     let numeric_method = br#"pandoc.WriterOptions{html_math_method = {method = 42}}"#;
-    let error = filter_error(numeric_method, CompatMode::Pandoc3_14)
-        .expect("numeric method must be rejected");
+    let error =
+        filter_error(numeric_method, CompatMode::Pandoc).expect("numeric method must be rejected");
     assert!(
         error.contains("failed to decode"),
         "unexpected error for numeric method: {error}"
@@ -341,7 +341,7 @@ for _, case in ipairs{
   assert(not ok and tostring(err):find(expected, 1, true), tostring(err))
 end
 "#;
-    assert_eq!(filter_error(source, CompatMode::Pandoc3_14), None);
+    assert_eq!(filter_error(source, CompatMode::Pandoc), None);
 }
 
 #[test]
@@ -376,7 +376,7 @@ end
 local ok, err = pcall(W, {top_level_division = 'TopLevelChapter'})
 assert(not ok and tostring(err):find('Unknown top level division "TopLevelChapter"', 1, true))
 "#;
-    assert_eq!(filter_error(source, CompatMode::Pandoc3_14), None);
+    assert_eq!(filter_error(source, CompatMode::Pandoc), None);
 }
 
 #[test]

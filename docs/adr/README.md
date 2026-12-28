@@ -12,10 +12,10 @@ Each record in this folder answers where code goes or what a public output promi
 | [0006. Crates and layers](0006-crates.md) | Which crate owns what, and which crate can depend on which crate? |
 | [0007. Layout input](0007-layout-input.md) | Where does the layout of a Word, PowerPoint or Excel source stay, and how does it find its block after a filter? |
 | [0008. Storage modes](0008-storage-modes.md) | How does a command hold a document in memory? |
-| [0009. Scope guard](0009-scope-guard.md) | Which products does Weavon not build? |
+| [0009. Scope guard](0009-scope-guard.md) | Which products does Weavon not build, and which optional offline perception packs are allowed? |
 | [0010. CSS crates under MPL-2.0](0010-css-licence.md) | Under which rules can Weavon use `cssparser` and `lightningcss`? |
-| [0011. Errors and diagnostics](0011-errors.md) | Which fields tell a program the code, the place and the fix of a problem? |
-| [0012. Revisions and anchors](0012-revisions-and-anchors.md) | How does an edit find its target after the file changes, and what does it report? |
+| [0011. Errors and diagnostics](0011-errors.md) | Which fields and `E_` codes tell a program the problem, the place, and the fix? |
+| [0012. Revisions and anchors](0012-revisions-and-anchors.md) | How does an edit find its target after the file changes, what does it report, and why does redaction use its own receipt? |
 | [0013. Pack signatures and the plugin interface](0013-pack-signatures.md) | How does Weavon check a pack before it uses it, and how does a plugin read a large input? |
 | [0014. Text measurement](0014-text-measurement.md) | How does Weavon measure the text of a diagram when the font of the viewer is unknown? |
 | [0015. The theme of diagram output](0015-theme-model.md) | Where do the colors of a diagram come from, and how does a later user theme replace them? |
@@ -64,6 +64,6 @@ The tests of both scripts are in `tools/adr/`. Run them with `python3 -m unittes
 1. Use the sections `Context`, `Decision`, `Reasons` and `Rejected options` of an existing record.
 2. Add `Not decided` when a part of the question stays open, and name who decides it.
 3. Add `Later records` when a later record must decide a related question. Say in one sentence what that record decides.
-4. Give the file the next free number, for example `0011-name.md`.
+4. Use the next free four-digit number and a short name, as in `0001-commands.md`.
 5. Add a row for the file to the table of this index.
 6. Run `python3 tools/check_adrs.py`.

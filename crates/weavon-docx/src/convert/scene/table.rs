@@ -386,6 +386,7 @@ fn width(ns: &DocxNs, el: ElemRef<'_>) -> Width {
 mod tests {
     use weavon_archive::zip::ArchiveWriter;
     use weavon_core::{CompatMode, Context, ReaderOptions};
+    use weavon_scene::SceneContext as _;
     use weavon_scene::tree::PandocCell;
     use weavon_scene::{Attach, Color, SceneDoc, TableId};
 
@@ -486,7 +487,7 @@ mod tests {
         context.set_compat_mode(CompatMode::Native);
         context.set_capture_scene(true);
         let doc = crate::convert::read_docx(docx, &ReaderOptions::default(), &mut context).unwrap();
-        (doc, context.scene.take().unwrap())
+        (doc, context.take_scene().unwrap())
     }
 
     #[test]

@@ -61,7 +61,9 @@ Compat mode serves the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> HTT
 | `POST /v1/chunk` | Native only | Splits an uploaded document into JSON Lines chunks for retrieval pipelines. |
 | `POST /v1/lint` | Native only | Checks accessibility and DocOps rules and returns human text, JSON, or SARIF 2.1.0. |
 | `GET /healthz` | Native only | Readiness probe. It returns HTTP 200, or HTTP 503 when no conversion process can start. |
-| `GET /metrics` | Native only | Prometheus counters (`weavon_requests_total`, `weavon_conversions_total`, `weavon_errors_total`, `weavon_timeouts_total`, and `weavon_in_flight`). |
+| `GET /metrics` | Native only | Prometheus counters (`weavon_requests_total`, `weavon_conversions_total`, `weavon_errors_total`, `weavon_timeouts_total` and `weavon_rejected_503_total`) and the `weavon_in_flight` gauge. |
+
+`weavon_in_flight` counts requests until the server chooses a response. It includes the current `/metrics` request. A connection that is sending a reply or draining unread data no longer counts.
 
 ```sh
 curl --data-binary @paper.md "http://localhost:3030/v1/convert?to=pdf" -o paper.pdf
@@ -102,7 +104,7 @@ On the command line, the limit is off by default. In native mode, `--max-memory 
 
 Choose the build profile that fits how you operate `weavon server` in production.
 
-- **Supervisor fail-fast (`--profile dist`).** The prebuilt `dist` CLI binary and the published `ghcr.io/weavon/weavon` container image are compiled with `panic = "abort"` (giving an <!-- fact:binary_size_mb -->11.36 MB<!-- /fact --> shipped macOS ARM64 binary at <!-- fact:binary_size_bytes -->11,359,856 bytes<!-- /fact -->). On an unexpected internal error, the panic hook prints a diagnostic and exits with code 62. Run the `dist` binary or `ghcr.io/weavon/weavon` with `--restart` or behind a process supervisor such as `systemd` or Kubernetes so any fatal internal error restarts a fresh worker immediately.
+- **Supervisor fail-fast (`--profile dist`).** The prebuilt `dist` CLI binary and the published `ghcr.io/weavon/weavon` container image are compiled with `panic = "abort"` (giving an <!-- fact:binary_size_mb -->11.33 MB<!-- /fact --> shipped macOS ARM64 binary at <!-- fact:binary_size_bytes -->11,332,080 bytes<!-- /fact -->). On an unexpected internal error, the panic hook prints a diagnostic and exits with code 62. Run the `dist` binary or `ghcr.io/weavon/weavon` with `--restart` or behind a process supervisor such as `systemd` or Kubernetes so any fatal internal error restarts a fresh worker immediately.
 - **In-process HTTP 500 recovery (`--profile dist-lib` or `--release`).** If you want worker threads to catch an unexpected panic in process with `catch_unwind` and return HTTP 500 without restarting the server process, build `weavon-cli` with `--profile dist-lib` or `--release`, or build the Docker image from source with `docker build --build-arg WEAVON_SOURCE=source .`, which keeps `panic = "unwind"`.
 
 ```sh

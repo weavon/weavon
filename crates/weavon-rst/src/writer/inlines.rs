@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, Target};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
 
 use super::nesting::{flatten, inlines_nest_within, is_flat};
@@ -47,7 +48,7 @@ fn escape(text: &str) -> Cow<'_, str> {
         let next = chars.peek().copied();
         let marks = match c {
             '\\' => true,
-            '_' => before || !next.is_some_and(char::is_alphanumeric),
+            '_' => before || !next.is_some_and(is_haskell_alphanum),
             '*' | '`' | '|' if before => !next.is_some_and(char::is_whitespace),
             '*' | '`' | '|' => {
                 next.is_none_or(|next| next.is_whitespace() || "-:/'\">)]}.,;!?".contains(next))

@@ -70,14 +70,21 @@ impl FilterParms {
 impl Filter {
     /// Returns the filter with this PDF name or its short form.
     pub fn from_name(name: &[u8]) -> Option<Self> {
-        Some(match name {
-            b"FlateDecode" | b"Fl" => Filter::Flate,
-            b"LZWDecode" | b"LZW" => Filter::Lzw,
-            b"ASCIIHexDecode" | b"AHx" => Filter::AsciiHex,
-            b"ASCII85Decode" | b"A85" => Filter::Ascii85,
-            b"RunLengthDecode" | b"RL" => Filter::RunLength,
-            _ => return None,
-        })
+        crate::syntax::named(
+            name,
+            &[
+                (b"FlateDecode", Filter::Flate),
+                (b"Fl", Filter::Flate),
+                (b"LZWDecode", Filter::Lzw),
+                (b"LZW", Filter::Lzw),
+                (b"ASCIIHexDecode", Filter::AsciiHex),
+                (b"AHx", Filter::AsciiHex),
+                (b"ASCII85Decode", Filter::Ascii85),
+                (b"A85", Filter::Ascii85),
+                (b"RunLengthDecode", Filter::RunLength),
+                (b"RL", Filter::RunLength),
+            ],
+        )
     }
 
     /// Adds the decoded `data` to `out`, which must be empty. The output of a

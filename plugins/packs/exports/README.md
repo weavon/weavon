@@ -73,13 +73,13 @@ The fuel of a run grows in proportion to the input. This table gives the fuel of
 
 | Input | Unit | Fuel for each unit | Units with `PluginLimits::restricted()` | Units with the default limits |
 | --- | --- | --- | --- | --- |
-| Slack messages with markup (`slack_message(SLACK_MARKUP)`) | message | approximately 118,000 | approximately 210 | approximately 420 |
-| Discord messages with markup (`discord_message(DISCORD_MARKUP)`) | message | approximately 105,000 | approximately 230 | approximately 470 |
-| Text of one message (`slack_message`) | word | approximately 1,200 | approximately 20,000 | approximately 41,000 |
-| Text of one note (`enex_long_note`) | byte | approximately 180 | approximately 136,000 | approximately 274,000 |
-| Attachment of one note (`enex_resource`) | decoded byte | approximately 210 | approximately 113,000 | approximately 233,000 |
+| Slack messages with markup (`slack_message(SLACK_MARKUP)`) | message | approximately 90,000 | approximately 260 | approximately 530 |
+| Discord messages with markup (`discord_message(DISCORD_MARKUP)`) | message | approximately 90,000 | approximately 260 | approximately 530 |
+| Text of one message (`slack_message`) | word | approximately 350 to 390 | approximately 58,000 | approximately 134,000 |
+| Text of one note (`enex_long_note`) | byte | approximately 100 to 120 | approximately 220,000 | approximately 390,000 |
+| Attachment of one note (`enex_resource`) | decoded byte | approximately 200 | approximately 115,000 | approximately 234,000 |
 
-A run that uses all of its fuel ends with `PluginError::OutOfFuel` from the host. So with the restricted or the default limits, the fuel ends before a note reaches `MAX_XML_BYTES` and before a file reaches `MAX_JSON_VALUES`. The host tests check those caps. An Evernote export with a large image, or a chat export with many messages, needs more fuel than the default limits give.
+The plugin asks the host for its fuel before each step, and an export that needs more fuel ends with `Limit`. With the restricted or the default limits, the fuel ends before a note reaches `MAX_XML_BYTES` and before a file reaches `MAX_JSON_VALUES`. The host tests check those caps. An Evernote export with a large image, or a chat export with many messages, needs more fuel than the default limits give.
 
 ## Not read
 

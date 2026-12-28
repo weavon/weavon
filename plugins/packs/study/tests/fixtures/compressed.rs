@@ -159,6 +159,14 @@ fn block_cases() -> Vec<Case> {
     let default_codes = [0, 1, 0, 0, 0, 2];
     let long_codes = [0, 1, 0xA8, 0xF4, 0x3F, 0xF3, 0x1F, 0xF4, 0x3F, 0, 0, 0, 4];
     let no_bits = [0, 255, 0, 0, RLE_CODES, 0, 0, 0, 1];
+    // Each sequence has one literal and a match of four bytes that starts one byte before it.
+    let near_matches = {
+        const SEQUENCES: usize = 19_500;
+        let literals = (0xD | (SEQUENCES as u32) << 4).to_le_bytes();
+        let codes = [(SEQUENCES >> 8) as u8 | 0x80, SEQUENCES as u8, RLE_CODES];
+        let block = [&literals[..3], b"x", &codes, &[1, 0, 1, 1]].concat();
+        [ZstdBlock::Raw(b"x".to_vec()), compressed(&block)]
+    };
     let huffman = {
         const LITERALS: usize = 1 << 16;
         const WEIGHTS: [u8; 2] = [128, 0x10];
@@ -209,6 +217,11 @@ fn block_cases() -> Vec<Case> {
             "blocks with sequences of no bits",
             after(compressed(&no_bits), 2),
             LIMIT,
+        ),
+        (
+            "blocks with matches that are longer than their distances",
+            new_package(&zstd_frame(None, &near_matches)),
+            MALFORMED,
         ),
         (
             "blocks with literals of one bit",

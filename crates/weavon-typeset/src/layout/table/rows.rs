@@ -62,6 +62,12 @@ impl Layout<'_, '_> {
         let mut start = vec![0; row.cells.cells.len()];
         let fits_page = is_whole(row, &self.part(row, geometry, &start, page));
         let fits_page = fits_page && row.rule.least <= page;
+        let line = geometry.lh + geometry.pad.y();
+        let kept = if fits_page && !row.rule.splits {
+            self.row_height(row, geometry).max(row.rule.least)
+        } else {
+            line
+        };
         let mut first = true;
         // After a page break, the row draws at least one line once no earlier
         // note continues, so the loop always ends.
@@ -74,8 +80,8 @@ impl Layout<'_, '_> {
             let least_fits = row.rule.least <= room + 0.01;
             let stays = if whole { least_fits } else { row.rule.splits };
             let moves = stuck || (first && fits_page && !stays);
-            if moves && !fresh && !self.at_top() {
-                self.table_break(geometry, repeat)?;
+            if moves && !fresh && !self.at_fresh_top() {
+                self.table_break(geometry, repeat, if first { kept } else { line })?;
                 fresh = true;
                 continue;
             }
@@ -86,7 +92,7 @@ impl Layout<'_, '_> {
             }
             let Some(part) = self.admit_row_notes(row, geometry, part, repeat.reserve, fresh)?
             else {
-                self.table_break(geometry, repeat)?;
+                self.table_break(geometry, repeat, if first { kept } else { line })?;
                 fresh = true;
                 continue;
             };
@@ -96,7 +102,7 @@ impl Layout<'_, '_> {
             }
             start = part.into_iter().map(|part| part.end).collect();
             first = false;
-            self.table_break(geometry, repeat)?;
+            self.table_break(geometry, repeat, line)?;
             fresh = true;
         }
     }
@@ -193,10 +199,20 @@ impl Layout<'_, '_> {
 
     /// Draws the foot rows, starts a new page and draws the header rows. The
     /// repeated rows are artifact content, as one copy of them is the document
-    /// content.
-    fn table_break(&mut self, geometry: &TableGeometry<'_>, repeat: &Repeat<'_>) -> Result<()> {
+    /// content. A column that is too short for them and `least` stays empty.
+    fn table_break(
+        &mut self,
+        geometry: &TableGeometry<'_>,
+        repeat: &Repeat<'_>,
+        least: f64,
+    ) -> Result<()> {
         self.repeated_rows(repeat.foot, geometry)?;
         self.new_page()?;
+        if self.at_short_top() {
+            let rows = repeat.head.iter();
+            let head: f64 = rows.map(|row| self.row_height(row, geometry)).sum();
+            self.ensure(head + least + repeat.reserve)?;
+        }
         self.repeated_rows(repeat.head, geometry)
     }
 

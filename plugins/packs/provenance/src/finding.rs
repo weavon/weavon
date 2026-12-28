@@ -1,5 +1,8 @@
 //! The result of a check of a file.
 
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_sdk::fueled;
+
 use crate::page::{UNITS_PER_BYTE, text_units};
 
 /// The result level of a [`Finding`]. The order is from the least to the most
@@ -62,30 +65,30 @@ pub(crate) const UNITS_OF_FINDINGS: u64 = 2_000_000;
 impl Findings {
     /// Adds a finding. The list does not keep a finding with
     /// [`Level::Passed`].
-    pub fn add(&mut self, level: Level, item: impl Into<String>, text: impl Into<String>) {
+    pub fn add(&mut self, level: Level, item: impl AsRef<str>, text: impl AsRef<str>) {
         self.counts[level as usize] += 1;
         let has_space = self.list.len() < MAX_FINDINGS && self.bytes < MAX_FINDING_BYTES;
         if level != Level::Passed && has_space {
-            let (item, text) = (item.into(), text.into());
+            let (item, text) = (copy(item.as_ref()), copy(text.as_ref()));
             self.bytes += item.len() + text.len();
             self.list.push(Finding { level, item, text });
         }
     }
 
     /// Adds a finding with [`Level::Error`].
-    pub fn error(&mut self, item: impl Into<String>, text: impl Into<String>) {
+    pub fn error(&mut self, item: impl AsRef<str>, text: impl AsRef<str>) {
         self.add(Level::Error, item, text);
     }
 
     /// Adds a finding with [`Level::Warning`].
-    pub fn warning(&mut self, item: impl Into<String>, text: impl Into<String>) {
+    pub fn warning(&mut self, item: impl AsRef<str>, text: impl AsRef<str>) {
         self.add(Level::Warning, item, text);
     }
 
     /// The measured fuel to write the findings.
     pub(crate) fn units(&self) -> u64 {
         const UNITS_PER_FINDING: u64 = 6_000;
-        let units = self.list.iter().map(|finding| {
+        let units = fueled(&self.list).map(|finding| {
             let text = finding.text.len() as u64 * UNITS_PER_BYTE;
             UNITS_PER_FINDING + text_units(&finding.item) + text
         });

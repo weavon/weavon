@@ -325,7 +325,7 @@ pub(crate) fn check_fixtures(fixtures: &[(&str, Vec<u8>)]) {
 }
 
 pub(crate) fn read_docx_with(bytes: &[u8], mode: TrackChanges) -> Pandoc {
-    read_docx_in(bytes, mode, CompatMode::Pandoc3_14)
+    read_docx_in(bytes, mode, CompatMode::Pandoc)
 }
 
 pub(crate) fn read_docx_in(bytes: &[u8], mode: TrackChanges, compat: CompatMode) -> Pandoc {

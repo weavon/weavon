@@ -16,7 +16,9 @@ pub(super) fn lexical_path(path: &str) -> Vec<String> {
             std::path::Component::ParentDir => {
                 parts.pop();
             }
-            std::path::Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            std::path::Component::Normal(part) => {
+                parts.push(weavon::os_path::encode(part).into_owned())
+            }
             _ => {}
         }
     }
@@ -201,7 +203,7 @@ fn walk_dir(
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let name = weavon::os_path::encode(&entry.file_name()).into_owned();
         if !name.starts_with('.') {
             entries.push((name, entry.path(), kind));
         }

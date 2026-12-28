@@ -4,6 +4,8 @@
 //! the table. Each string of a row is a [`Span`] of that text. The rows hold
 //! no pointers, so the loader does not rebase them at start.
 
+use super::name_filter::Key;
+
 /// A string of a packed table: its start and end byte offsets in the text of the table.
 pub(super) type Span = (u16, u16);
 
@@ -54,86 +56,47 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Returns `true` when `target` is in a sorted ASCII front-coded table where
-/// each entry starts with `0x80 | prefix_len` followed by ASCII suffix bytes.
-#[inline(never)]
-pub(super) fn front_coded_contains(table: &[u8], target: &str, ignore_ascii_case: bool) -> bool {
-    let target = target.as_bytes();
-    if target.is_empty() || target.len() > 64 {
-        return false;
-    }
-    let first = if ignore_ascii_case {
-        target[0].to_ascii_lowercase()
-    } else {
-        target[0]
-    };
-    let mut cur = [0u8; 64];
-    let mut i = 0;
-    let mut in_bucket = false;
-    while i < table.len() {
-        let prefix = usize::from(table[i] & 0x7F);
-        i += 1;
-        if prefix == 0 {
-            if in_bucket {
-                return false;
-            }
-            let Some(&lead) = table.get(i) else {
-                return false;
-            };
-            if lead > first {
-                return false;
-            }
-            if lead < first {
-                while i < table.len() && table[i] != 0x80 {
-                    i += 1;
-                }
-                continue;
-            }
-            in_bucket = true;
-        }
-        let mut len = prefix;
-        while i < table.len() && table[i] < 0x80 {
-            if len < cur.len() {
-                cur[len] = table[i];
-                len += 1;
-            }
-            i += 1;
-        }
-        let entry = &cur[..len];
-        let ord = if ignore_ascii_case {
-            entry
-                .iter()
-                .copied()
-                .cmp(target.iter().map(u8::to_ascii_lowercase))
-        } else {
-            entry.cmp(target)
-        };
-        match ord {
-            std::cmp::Ordering::Equal => return true,
-            std::cmp::Ordering::Greater => return false,
-            std::cmp::Ordering::Less => {}
-        }
-    }
-    false
+/// Returns `true` when the low 16 bits of `c` are in one of the sorted `runs`.
+///
+/// Each run stores its first code as a little-endian u16 followed by the count of remaining codes.
+pub(super) fn in_runs(runs: &[[u8; 3]], c: char) -> bool {
+    let code = c as u16;
+    let after = runs.partition_point(|&[low, high, _]| u16::from_le_bytes([low, high]) <= code);
+    after
+        .checked_sub(1)
+        .and_then(|index| runs.get(index))
+        .is_some_and(|&[low, high, more]| code - u16::from_le_bytes([low, high]) <= u16::from(more))
 }
 
-/// Decodes every entry of a front-coded ASCII table for tests.
-#[cfg(test)]
-pub(super) fn front_coded_entries(table: &[u8]) -> Vec<String> {
-    let mut entries = Vec::new();
-    let mut cur = Vec::new();
-    let mut i = 0;
-    while i < table.len() {
-        let prefix = usize::from(table[i] & 0x7F);
-        i += 1;
-        cur.truncate(prefix);
-        while i < table.len() && table[i] < 0x80 {
-            cur.push(table[i]);
-            i += 1;
+/// The names of a compressed table, in the format of [`Key`].
+pub(super) struct NameFilter {
+    data: &'static [u8],
+    columns: usize,
+    size: usize,
+}
+
+impl NameFilter {
+    pub(super) const fn new(data: &'static [u8], columns: usize) -> Self {
+        Self {
+            data,
+            columns,
+            size: data.len() / columns,
         }
-        entries.push(String::from_utf8(cur.clone()).expect("ASCII entry"));
     }
-    entries
+
+    /// Returns `false` for most names that are not in the table.
+    pub(super) fn may_have(&self, name: &str) -> bool {
+        let key = Key::new(name, self.size);
+        (0..self.columns).all(|column| {
+            self.data
+                .get(column * self.size + key.start..)
+                .and_then(|rest| rest.first_chunk())
+                .is_some_and(|&window| {
+                    let selected = u64::from_le_bytes(window) & key.mask;
+                    u64::from(selected.count_ones()) & 1 == key.tag >> column & 1
+                })
+        })
+    }
 }
 
 /// FNV-1a 64 over each field of each row, in order, with 0xFF after each field.

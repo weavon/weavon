@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 
 use weavon_ast::{ListNumberDelim, ListNumberStyle};
+use weavon_plugin_kit::work::{Kept, push};
+use weavon_plugin_sdk::proceed;
 
 use crate::bytes::{Cursor, i32_at, index, units};
 use crate::flow::{Item, Marker};
@@ -34,9 +36,9 @@ struct Override {
 
 #[derive(Debug, Default)]
 pub(super) struct Lists {
-    lists: Vec<List>,
+    lists: Kept<Vec<List>>,
     overrides: Vec<Override>,
-    counters: BTreeMap<u32, [Option<i64>; LEVELS]>,
+    counters: Kept<BTreeMap<u32, [Option<i64>; LEVELS]>>,
 }
 
 impl Lists {
@@ -64,17 +66,21 @@ impl Lists {
         let count = index(cursor.u32()?);
         let headers = cursor.take(count.checked_mul(OVERRIDE)?)?;
         let (headers, _) = headers.as_chunks::<OVERRIDE>();
-        let mut numbers: BTreeMap<i32, usize> = BTreeMap::new();
+        let mut numbers: Kept<BTreeMap<i32, usize>> = Kept::default();
         for (number, list) in self.lists.iter().enumerate() {
+            proceed(0).then_some(())?;
             numbers.entry(list.id).or_insert(number);
         }
         for header in headers {
-            self.overrides.push(Override {
+            proceed(0).then_some(())?;
+            let item = Override {
                 list: numbers.get(&i32_at(header, 0)?).copied(),
                 ..Override::default()
-            });
+            };
+            push(&mut self.overrides, item).ok()?;
         }
         for (header, item) in headers.iter().zip(&mut self.overrides) {
+            proceed(0).then_some(())?;
             cursor.u32()?;
             for _ in 0..*header.get(OVERRIDE_LEVELS)? {
                 let start = cursor.u32()?.cast_signed();
@@ -136,16 +142,18 @@ fn read_lists(bytes: &[u8], lists: &mut Vec<List>) -> Option<()> {
     let count = usize::from(cursor.u16()?);
     let (headers, _) = cursor.take(count * LIST)?.as_chunks::<LIST>();
     for header in headers {
+        proceed(0).then_some(())?;
         let count = if header.get(FLAGS)? & SIMPLE == 0 {
             LEVELS
         } else {
             1
         };
         let levels: Option<Vec<Level>> = (0..count).map(|_| read_level(&mut cursor)).collect();
-        lists.push(List {
+        let list = List {
             id: i32_at(header, 0)?,
             levels: levels?,
-        });
+        };
+        push(lists, list).ok()?;
     }
     Some(())
 }
@@ -153,6 +161,7 @@ fn read_lists(bytes: &[u8], lists: &mut Vec<List>) -> Option<()> {
 /// Reads an `LVL` structure.
 fn read_level(cursor: &mut Cursor<'_>) -> Option<Level> {
     const HEADER: usize = 28;
+    const UNITS_PER_CHARACTER: u64 = 40;
     let header = cursor.take(HEADER)?;
     let format = *header.get(4)?;
     let characters = usize::from(*header.get(24)?);
@@ -160,6 +169,7 @@ fn read_level(cursor: &mut Cursor<'_>) -> Option<Level> {
     cursor.take(characters + paragraph)?;
     let len = usize::from(cursor.u16()?);
     let text = cursor.take(len * 2)?;
+    proceed(len as u64 * UNITS_PER_CHARACTER).then_some(())?;
     Some(Level {
         start: i32_at(header, 0)?,
         marker: marker(format, text),

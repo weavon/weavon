@@ -55,6 +55,7 @@ class Release:
     hashes: dict[str, str]
     source_sha256: str | None
     date: str
+    pkgrel: str
 
     @property
     def version(self) -> str:
@@ -146,12 +147,20 @@ def winget(**fields: Callable[[Release], str]) -> Callable[[str, Release], str]:
 def update_pkgbuild(text: str, release: Release) -> str:
     if "-" in release.version:
         raise ManifestError(f"the AUR PKGBUILD cannot take {release.version}, because pkgver allows no hyphen")
-    old = re.search(r"^pkgver=(\S*)$", text, re.M)
     text = set_value(text, r"^pkgver=(?P<value>\S*)$", release.version, "the AUR PKGBUILD")
-    if old is None or old[1] != release.version:
-        text = set_value(text, r"^pkgrel=(?P<value>\S*)$", "1", "the AUR PKGBUILD")
+    text = set_value(text, r"^pkgrel=(?P<value>\S*)$", release.pkgrel, "the AUR PKGBUILD")
     for arch, target in AUR_TARGETS.items():
         text = set_value(text, rf"^sha256sums_{arch}=\('(?P<value>[^']*)'\)$", release.hashes[target], "the AUR PKGBUILD")
+    return text
+
+
+def update_srcinfo(text: str, release: Release) -> str:
+    fields = {"pkgver": release.version, "pkgrel": release.pkgrel}
+    for arch, target in AUR_TARGETS.items():
+        fields[f"source_{arch}"] = release.url(target)
+        fields[f"sha256sums_{arch}"] = release.hashes[target]
+    for key, value in fields.items():
+        text = set_value(text, rf"^\s*{key} = (?P<value>\S+)$", value, "the AUR .SRCINFO")
     return text
 
 
@@ -176,6 +185,7 @@ MANIFESTS: dict[str, Callable[[str, Release], str]] = {
         ReleaseNotesUrl=lambda r: f"{RELEASE_PAGES}/{r.tag}",
     ),
     "aur/PKGBUILD": update_pkgbuild,
+    "aur/.SRCINFO": update_srcinfo,
 }
 
 
@@ -194,7 +204,10 @@ def update(
     if not DATE.fullmatch(date):
         raise ManifestError(f"--release-date needs the form YYYY-MM-DD. Received {date!r}.")
     source = source_sha256.lower() if source_sha256 is not None else None
-    release = Release(tag, wanted_hashes(tag, read_sums(sums_text)), source, date)
+    pkgbuild = (packaging / "aur/PKGBUILD").read_text(encoding="utf-8")
+    current = dict(re.findall(r"^(pkgver|pkgrel)=(\S+)$", pkgbuild, re.M))
+    pkgrel = current.get("pkgrel", "1") if current.get("pkgver") == tag[1:] else "1"
+    release = Release(tag, wanted_hashes(tag, read_sums(sums_text)), source, date, pkgrel)
     texts = {}
     for name, rewrite in MANIFESTS.items():
         old = (packaging / name).read_text(encoding="utf-8")

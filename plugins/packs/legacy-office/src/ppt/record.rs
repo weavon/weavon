@@ -1,3 +1,4 @@
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, slice, u16_at, u32_at};
@@ -86,6 +87,10 @@ impl<'a> Iterator for Records<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         if self.0.len() < HEADER {
             return None;
+        }
+        if let Err(failure) = check_fuel(0) {
+            self.0 = &[];
+            return Some(Err(failure));
         }
         let record = Record::at(self.0, 0);
         let used = record.map_or(self.0.len(), |record| HEADER + record.body.len());

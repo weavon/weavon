@@ -1,5 +1,6 @@
 use super::CellParser;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 /// Scans `bytes` starting at `from` for the end of `<!-- ... -->` (`-->`),
 /// returning the exclusive byte index after `-->`.
@@ -281,13 +282,13 @@ pub(super) fn html_tag_end_checked(
     };
     let name_end = body
         .char_indices()
-        .take_while(|(_, c)| c.is_alphanumeric() || matches!(c, '-' | ':' | '_'))
+        .take_while(|(_, c)| is_haskell_alphanum(*c) || matches!(c, '-' | ':' | '_'))
         .last()
         .map_or(0, |(i, c)| i + c.len_utf8());
     let Some(name) = body.get(..name_end) else {
         return Ok(None);
     };
-    if !name.starts_with(char::is_alphabetic)
+    if !name.starts_with(is_haskell_alpha)
         || name.ends_with(':')
         || !matches!(
             body.get(name_end..).and_then(|s| s.chars().next()),
@@ -333,11 +334,11 @@ pub(super) fn html_tag_end_checked(
         if ch == '/' && bytes.get(p + 1) == Some(&b'>') {
             return Ok(Some(p + 2));
         }
-        if !(ch.is_alphabetic() || ch == '_') {
+        if !(is_haskell_alpha(ch) || ch == '_') {
             return Ok(None);
         }
         while let Some(c) = line.get(p..).and_then(|s| s.chars().next()) {
-            if !(c.is_alphanumeric() || matches!(c, '-' | ':' | '_' | '.')) {
+            if !(is_haskell_alphanum(c) || matches!(c, '-' | ':' | '_' | '.')) {
                 break;
             }
             p += c.len_utf8();

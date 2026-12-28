@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::mem::ManuallyDrop;
 
-use weavon_ast::json::{JsonValue, parse_value};
-use weavon_plugin_kit::work::{Work, check_fuel};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::json::{self, JsonValue};
+use weavon_plugin_kit::text::{parse_number, split};
+use weavon_plugin_kit::work::{Kept, Work, append, check_fuel, collect, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use crate::sqlite::{Database, Table};
 
@@ -12,11 +14,9 @@ use super::fuel::{Caps, NoteFuel};
 
 type Result<T> = std::result::Result<T, Failure>;
 
-const MAX_JSON_DEPTH: usize = 32;
-
 /// The mark between the names of a deck and the deck in it. An old
 /// collection has two colons.
-const DECK_MARK: char = '\u{1F}';
+const DECK_MARK: &str = "\u{1F}";
 
 /// The measured fuel for one byte of a note with its output. No note needs less.
 const UNITS_PER_BYTE: u64 = 60;
@@ -30,9 +30,7 @@ const UNITS_PER_MISSING_FIELD: u64 = 300;
 const UNITS_PER_NAME: u64 = 2_200;
 /// The measured fuel of a deck in a different deck, with its heading.
 const UNITS_PER_DECK_PART: u64 = 2_600;
-/// The measured fuel to read JSON, for each byte of a text, and each note type
-/// or deck.
-const UNITS_PER_JSON_BYTE: u64 = 45;
+/// The measured fuel to keep a note type or a deck of a JSON text.
 const UNITS_PER_JSON_ENTRY: u64 = 2_500;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +51,12 @@ pub(crate) struct Note {
 }
 
 impl Note {
+    /// Asks the host for the fuel to find each field and each tag.
+    pub(crate) fn check_search(&self) -> Result<()> {
+        const UNITS_PER_BYTE: u64 = 40;
+        check_fuel((self.fields.len() + self.tags.len()) as u64 * UNITS_PER_BYTE)
+    }
+
     /// The fields, and whether each field can have a mark. A field with no mark has
     /// only words.
     pub(crate) fn fields(&self) -> impl Iterator<Item = (&str, bool)> {
@@ -78,14 +82,14 @@ pub(crate) struct Collection {
     pub(crate) decks: BTreeMap<DeckPath, Vec<Note>>,
 }
 
-fn deck_path(name: &str) -> DeckPath {
-    let names = name.split(DECK_MARK).flat_map(|name| name.split("::"));
-    names.map(str::to_owned).collect()
+fn deck_path(name: &str) -> Result<DeckPath> {
+    let names = split(name, DECK_MARK).flat_map(|name| split(name, "::"));
+    collect(names.map(|name| Ok(copy(name))))
 }
 
 impl Collection {
     pub(crate) fn read(db: &Database<'_>, work: &Work, caps: Caps) -> Result<Self> {
-        let (note_types, names) = match db.table("notetypes")? {
+        let (note_types, mut names) = match db.table("notetypes")? {
             Some(_) => (note_types(db, work)?, deck_names(db, work)?),
             None => settings(db, work)?,
         };
@@ -94,28 +98,25 @@ impl Collection {
         let table = db.table("notes")?.ok_or(Failure::Malformed)?;
         let cards = db.table("cards")?.ok_or(Failure::Malformed)?;
         let mut fuel = NoteFuel::new(work, caps, db.count(&table)?, db.count(&cards)?);
-        let all = ManuallyDrop::new(notes(db, &table, &mut fuel)?);
+        let all = notes(db, &table, &mut fuel)?;
         let cards = first_cards(db, &cards, work)?;
         fuel.end()?;
         let mut cards = cards.into_iter().peekable();
-        let mut notes: BTreeMap<Option<i64>, Vec<Note>> = BTreeMap::new();
-        for (id, note) in ManuallyDrop::into_inner(all) {
+        let mut notes: Kept<BTreeMap<Option<i64>, Vec<Note>>> = Kept::default();
+        for (id, note) in fueled(Kept::into_inner(all)) {
             while cards.next_if(|card| card.note < id).is_some() {}
             let deck = cards.peek().filter(|card| card.note == id);
-            notes
-                .entry(deck.map(|card| card.deck))
-                .or_default()
-                .push(note);
+            push(notes.entry(deck.map(|card| card.deck)).or_default(), note)?;
         }
-        let mut decks: BTreeMap<DeckPath, Vec<Note>> = BTreeMap::new();
-        for (deck, notes) in notes {
-            let path = deck.and_then(|deck| names.get(&deck)).cloned();
-            decks
-                .entry(path.unwrap_or_default())
-                .or_default()
-                .extend(notes);
+        let mut decks: Kept<BTreeMap<DeckPath, Vec<Note>>> = Kept::default();
+        for (deck, notes) in fueled(Kept::into_inner(notes)) {
+            let path = deck.and_then(|deck| names.remove(&deck));
+            append(decks.entry(path.unwrap_or_default()).or_default(), notes)?;
         }
-        Ok(Collection { note_types, decks })
+        Ok(Collection {
+            note_types: Kept::into_inner(note_types),
+            decks: Kept::into_inner(decks),
+        })
     }
 }
 
@@ -143,13 +144,24 @@ impl Size {
     }
 }
 
+/// The text of a row, which can be most of the file.
+fn owned(text: Cow<'_, str>) -> String {
+    match text {
+        Cow::Borrowed(text) => copy(text),
+        Cow::Owned(text) => text,
+    }
+}
+
 /// Reads the notes with their numbers, in the order of the table.
-fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Vec<(i64, Note)>> {
+fn notes(
+    db: &Database<'_>,
+    table: &Table,
+    fuel: &mut NoteFuel<'_>,
+) -> Result<Kept<Vec<(i64, Note)>>> {
     let [id, note_type, tags, fields] =
         ["id", "mid", "tags", "flds"].map(|name| table.column(name));
     let (id, note_type, tags, fields) = (id?, note_type?, tags?, fields?);
-    // After a failure the run ends, so it uses no fuel to release the notes.
-    let mut notes = ManuallyDrop::new(Vec::new());
+    let mut notes = Kept::new(Vec::new());
     let mut types: BTreeMap<i64, Size> = BTreeMap::new();
     db.rows(table, &mut |row| {
         let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
@@ -163,17 +175,16 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
         fuel.note(&units)?;
         let note = Note {
             note_type: row.int(note_type).ok_or(Failure::Malformed)?,
-            fields: fields.into_owned(),
-            tags: tags.into_owned(),
+            fields: owned(fields),
+            tags: owned(tags),
             marks: units.marks,
             units: units.total(),
         };
         let missing = types.entry(note.note_type).or_default().add(units.fields);
         fuel.unusual(missing, UNITS_PER_MISSING_FIELD)?;
-        notes.push((row.int(id).ok_or(Failure::Malformed)?, note));
-        Ok(())
+        push(&mut notes, (row.int(id).ok_or(Failure::Malformed)?, note))
     })?;
-    Ok(ManuallyDrop::into_inner(notes))
+    Ok(notes)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -193,7 +204,7 @@ fn first_cards(db: &Database<'_>, table: &Table, work: &Work) -> Result<Vec<Card
         let home = row.int(home).filter(|&home| home != 0);
         if let (Some(note), Some(deck)) = (row.int(note), home.or(row.int(deck))) {
             let order = row.int(order).unwrap_or(i64::MAX);
-            cards.push(Card { note, order, deck });
+            push(&mut cards, Card { note, order, deck })?;
         }
         Ok(())
     })?;
@@ -205,7 +216,11 @@ fn first_cards(db: &Database<'_>, table: &Table, work: &Work) -> Result<Vec<Card
     Ok(cards)
 }
 
-type Settings = (BTreeMap<i64, NoteType>, BTreeMap<i64, DeckPath>);
+/// The entries of a table with their numbers. After a failure the run ends, so it uses no
+/// fuel to release them.
+type Numbered<T> = Kept<BTreeMap<i64, T>>;
+
+type Settings = (Numbered<NoteType>, Numbered<DeckPath>);
 
 /// Reads the note types and the decks of an old collection, which are JSON
 /// text in the one row of the table `col`.
@@ -225,53 +240,46 @@ fn settings(db: &Database<'_>, work: &Work) -> Result<Settings> {
 fn json_entries<T>(
     text: &str,
     work: &Work,
-    read: impl Fn(&JsonValue<'_>) -> Option<T>,
-) -> Result<BTreeMap<i64, T>> {
-    let marks = text.bytes().map(|byte| match byte {
-        b'\\' => 400,
-        b',' | b'{' | b'[' => 240,
-        b'"' | b':' => 130,
-        _ => 0,
-    });
-    let units = marks.sum::<u64>() + text.len() as u64 * UNITS_PER_JSON_BYTE;
-    work.spend(1, units)?;
-    let tape = parse_value(text, MAX_JSON_DEPTH).map_err(|_| Failure::Malformed)?;
-    work.spend(tape.root().entries().count(), UNITS_PER_JSON_ENTRY)?;
-    let entries = tape.root().entries();
-    let entry = |(key, value): (&str, JsonValue<'_>)| Some((key.parse().ok()?, read(&value)?));
-    let entries: Option<BTreeMap<i64, T>> = entries.map(entry).collect();
-    entries.ok_or(Failure::Malformed)
+    read: impl Fn(&JsonValue<'_>) -> Result<T>,
+) -> Result<Numbered<T>> {
+    json::read_with(work, text.as_bytes(), text.len(), |root| {
+        work.spend(root.len(), UNITS_PER_JSON_ENTRY)?;
+        let mut all = Kept::new(BTreeMap::new());
+        for (key, value) in root.entries() {
+            let id = parse_number(key).ok_or(Failure::Malformed)?;
+            all.insert(id, read(&value)?);
+        }
+        Ok(all)
+    })
 }
 
-fn name(value: &JsonValue<'_>) -> Option<String> {
-    Some(value.lookup("name")?.as_str()?.to_owned())
+fn name(value: &JsonValue<'_>) -> Result<String> {
+    let name = value.lookup("name").and_then(|name| name.as_str());
+    name.map(copy).ok_or(Failure::Malformed)
 }
 
-fn json_note_types(text: &str, work: &Work) -> Result<BTreeMap<i64, NoteType>> {
+fn json_note_types(text: &str, work: &Work) -> Result<Numbered<NoteType>> {
     json_entries(text, work, |value| {
-        let fields = value.lookup("flds")?;
-        Some(NoteType {
+        let fields = value.lookup("flds").ok_or(Failure::Malformed)?;
+        Ok(NoteType {
             name: name(value)?,
-            fields: fields
-                .items()
-                .map(|field| name(&field))
-                .collect::<Option<_>>()?,
+            fields: collect(fields.items().map(|field| name(&field)))?,
         })
     })
 }
 
-fn json_decks(text: &str, work: &Work) -> Result<BTreeMap<i64, DeckPath>> {
-    json_entries(text, work, |value| name(value).map(|name| deck_path(&name)))
+fn json_decks(text: &str, work: &Work) -> Result<Numbered<DeckPath>> {
+    json_entries(text, work, |value| deck_path(&name(value)?))
 }
 
-fn note_types(db: &Database<'_>, work: &Work) -> Result<BTreeMap<i64, NoteType>> {
-    let mut types = BTreeMap::new();
+fn note_types(db: &Database<'_>, work: &Work) -> Result<Numbered<NoteType>> {
+    let mut types = Kept::new(BTreeMap::new());
     let table = db.table("notetypes")?.ok_or(Failure::Malformed)?;
     let (id, name) = (table.column("id")?, table.column("name")?);
     db.rows(&table, &mut |row| {
         work.spend(1, UNITS_PER_NAME)?;
         let note_type = NoteType {
-            name: row.text(name)?.unwrap_or_default().into_owned(),
+            name: owned(row.text(name)?.unwrap_or_default()),
             fields: Vec::new(),
         };
         types.insert(row.int(id).ok_or(Failure::Malformed)?, note_type);
@@ -285,19 +293,19 @@ fn note_types(db: &Database<'_>, work: &Work) -> Result<BTreeMap<i64, NoteType>>
         let note_type = row.int(id).and_then(|id| types.get_mut(&id));
         if let Some(note_type) = note_type {
             let name = row.text(name)?.unwrap_or_default();
-            note_type.fields.push(name.into_owned());
+            push(&mut note_type.fields, owned(name))?;
         }
         Ok(())
     })?;
     Ok(types)
 }
 
-fn deck_names(db: &Database<'_>, work: &Work) -> Result<BTreeMap<i64, DeckPath>> {
+fn deck_names(db: &Database<'_>, work: &Work) -> Result<Numbered<DeckPath>> {
     let table = db.table("decks")?.ok_or(Failure::Malformed)?;
     let (id, name) = (table.column("id")?, table.column("name")?);
-    let mut names = BTreeMap::new();
+    let mut names = Kept::new(BTreeMap::new());
     db.rows(&table, &mut |row| {
-        let path = deck_path(&row.text(name)?.unwrap_or_default());
+        let path = deck_path(&row.text(name)?.unwrap_or_default())?;
         work.spend(1, UNITS_PER_NAME)?;
         names.insert(row.int(id).ok_or(Failure::Malformed)?, path);
         Ok(())

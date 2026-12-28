@@ -1,8 +1,9 @@
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Target};
-use weavon_plugin_kit::doc::{DocumentWriter, meta_text, words};
+use weavon_plugin_kit::doc::{DocumentWriter, copy, meta_text, words};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker};
-use weavon_plugin_kit::xml::{attr, find, text};
+use weavon_plugin_kit::work::{Kept, append};
+use weavon_plugin_kit::xml::{attr, child, children, elements, find, text};
 use weavon_plugin_sdk::{Failure, Output};
 
 pub(crate) const MAX_MAP_ENTRIES: usize = 10_000;
@@ -60,27 +61,22 @@ fn is_map(root: &XmlElement) -> bool {
 }
 
 fn title(root: &XmlElement) -> Option<String> {
-    let element = root
-        .child_local("title")
-        .or_else(|| root.child_local("glossterm"))
-        .or_else(|| root.child_local("booktitle")?.child_local("mainbooktitle"));
-    element
-        .map(text)
-        .or_else(|| attr(root, "title").map(str::to_owned))
+    let element = child(root, "title")
+        .or_else(|| child(root, "glossterm"))
+        .or_else(|| child(child(root, "booktitle")?, "mainbooktitle"));
+    element.map(text).or_else(|| attr(root, "title").map(copy))
 }
 
-fn meta(root: &XmlElement) -> Meta {
-    let mut meta = Meta::default();
+fn meta(root: &XmlElement) -> Kept<Meta> {
+    let mut meta = Kept::new(Meta::default());
     if let Some(title) = title(root).as_deref().and_then(meta_text) {
         meta.insert("title", title);
     }
-    let prolog = root
-        .child_local("prolog")
-        .or_else(|| root.child_local("topicmeta"))
-        .or_else(|| root.child_local("bookmeta"));
+    let prolog = child(root, "prolog")
+        .or_else(|| child(root, "topicmeta"))
+        .or_else(|| child(root, "bookmeta"));
     if let Some(prolog) = prolog {
-        let authors: Vec<MetaValue> = prolog
-            .children_local("author")
+        let authors: Vec<MetaValue> = children(prolog, "author")
             .filter_map(|author| meta_text(&text(author)))
             .collect();
         if !authors.is_empty() {
@@ -88,15 +84,15 @@ fn meta(root: &XmlElement) -> Meta {
         }
         let created = find(prolog, "created").and_then(|created| attr(created, "date"));
         if let Some(date) = created {
-            meta.insert("date", MetaValue::MetaString(date.into()));
+            meta.insert("date", MetaValue::MetaString(copy(date).into()));
         }
     }
     meta
 }
 
 fn label(entry: &XmlElement) -> Vec<Inline> {
-    let navtitle = attr(entry, "navtitle").map(str::to_owned).or_else(|| {
-        let navtitle = entry.child_local("topicmeta")?.child_local("navtitle")?;
+    let navtitle = attr(entry, "navtitle").map(copy).or_else(|| {
+        let navtitle = child(child(entry, "topicmeta")?, "navtitle")?;
         Some(text(navtitle))
     });
     let href = attr(entry, "href");
@@ -106,7 +102,7 @@ fn label(entry: &XmlElement) -> Vec<Inline> {
             vec![Inline::link(
                 Attr::default(),
                 inlines,
-                Target::new(href, ""),
+                Target::new(copy(href), ""),
             )]
         }
         _ => inlines,
@@ -114,12 +110,12 @@ fn label(entry: &XmlElement) -> Vec<Inline> {
 }
 
 fn map_items(element: &XmlElement, count: &mut usize) -> Result<Vec<Vec<Block>>, Failure> {
-    let mut items = Vec::new();
-    for child in element.elements() {
+    let mut items = Kept::new(Vec::new());
+    for child in elements(element) {
         match child.name.local.as_str() {
             "title" | "topicmeta" | "bookmeta" | "booktitle" | "reltable" | "keydef" => {}
             "topicgroup" | "frontmatter" | "backmatter" | "booklists" => {
-                items.extend(map_items(child, count)?);
+                append(&mut items, map_items(child, count)?)?;
             }
             _ => {
                 *count += 1;
@@ -141,11 +137,11 @@ fn map_items(element: &XmlElement, count: &mut usize) -> Result<Vec<Vec<Block>>,
             }
         }
     }
-    Ok(items)
+    Ok(Kept::into_inner(items))
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let mut doc = DocumentWriter::start(output, &meta(root))?;
+    let mut doc = DocumentWriter::start(output, meta(root))?;
     if is_map(root) {
         let items = map_items(root, &mut 0)?;
         if !items.is_empty() {

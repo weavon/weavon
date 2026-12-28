@@ -339,6 +339,11 @@ impl<'d> Layout<'d, '_> {
         self.heading_index.get(&heading_key(inlines)).copied()
     }
 
+    pub(super) fn heading_follow_height(&self, heading: &HeadingStyle) -> f64 {
+        let (_, line_height, _) = self.paragraph_metrics(None);
+        (2.5 * self.body_lh()).max(heading.after + line_height)
+    }
+
     pub(super) fn heading(
         &mut self,
         level: i64,
@@ -392,8 +397,7 @@ impl<'d> Layout<'d, '_> {
         let heading_align = heading.align;
         let mut lines =
             self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir)?;
-        // Keep the heading with at least two lines of the next block.
-        let keep = lines.len() as f64 * lh + 2.5 * self.body_lh();
+        let keep = lines.len() as f64 * lh + self.heading_follow_height(&heading);
         self.ensure(keep)?;
         let next_w = self.effective_width(x, w);
         if (next_w - cur_w).abs() >= 0.5 {

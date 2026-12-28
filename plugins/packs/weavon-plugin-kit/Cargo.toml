@@ -14,13 +14,17 @@ publish.workspace = true
 weavon-plugin-sdk = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }
+weavon-core = { workspace = true }
 flate2 = { workspace = true }
 zlib-rs = { workspace = true }
-weavon-core = { workspace = true, optional = true }
 weavon-wasm-filter = { workspace = true, optional = true }
 
+[dev-dependencies]
+weavon-alloc = { workspace = true }
+weavon-wasm-filter = { workspace = true }
+
 [features]
-testing = ["dep:weavon-core", "dep:weavon-wasm-filter"]
+testing = ["dep:weavon-wasm-filter"]
 
 [lints]
 workspace = true

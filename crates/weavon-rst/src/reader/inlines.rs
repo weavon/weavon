@@ -1,6 +1,7 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::{Extension, SourcePos};
 
 use super::directives::field;
@@ -108,7 +109,7 @@ fn closing(text: &str, start: usize, marker: &str) -> Option<usize> {
         // Pandoc ends emphasis at the first marker, also after white space.
         if rest.strip_prefix(marker).is_some_and(|tail| match marker {
             "*" | "**" => true,
-            "`" => first(tail).is_none_or(|c| !c.is_alphanumeric()),
+            "`" => first(tail).is_none_or(|c| !is_haskell_alphanum(c)),
             "|" => after_text(),
             _ => after_text() && after(first(tail)),
         }) {
@@ -259,11 +260,11 @@ fn autolink(label: &str, email: bool) -> Inline {
 fn name_char(c: char) -> bool {
     #[cfg(test)]
     NAME_STEPS.with(|steps| steps.set(steps.get() + 1));
-    c.is_alphanumeric() || "-.:+_".contains(c)
+    is_haskell_alphanum(c) || "-.:+_".contains(c)
 }
 
 fn internal_name(text: &str) -> Option<&str> {
-    if !first(text).is_some_and(char::is_alphanumeric) {
+    if !first(text).is_some_and(is_haskell_alphanum) {
         return None;
     }
     let mut end = 0;
@@ -272,7 +273,7 @@ fn internal_name(text: &str) -> Option<&str> {
         if !name_char(c) {
             break;
         }
-        if c.is_alphanumeric() {
+        if is_haskell_alphanum(c) {
             end = i + c.len_utf8();
             separator = false;
         } else if separator {
@@ -442,7 +443,7 @@ impl ScanState<'_> {
             .chars()
             .rev()
             .take(2)
-            .filter(|&c| !c.is_alphanumeric() && name_char(c))
+            .filter(|&c| !is_haskell_alphanum(c) && name_char(c))
             .count()
             == 2
         {
@@ -723,18 +724,14 @@ impl Parser<'_> {
     ) -> Option<(usize, Inline)> {
         if s.non_name_end > s.name_start
             || s.invalid_name_end > s.name_start
-            || !s
-                .word
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
+            || !s.word.chars().next_back().is_some_and(is_haskell_alphanum)
         {
             return None;
         }
         let len = if rest.starts_with("__") { 2 } else { 1 };
         if !(after(first(weavon_core::shared::str_from(rest, len)))
             && first(weavon_core::shared::str_from(&s.word, s.name_start))
-                .is_some_and(char::is_alphanumeric))
+                .is_some_and(is_haskell_alphanum))
         {
             return None;
         }

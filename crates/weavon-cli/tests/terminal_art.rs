@@ -922,3 +922,6 @@ fn has_sequence_finds_moves_and_erases_but_not_styles() {
     assert!(!has_sequence(styled, MOVE_UP));
     assert!(!has_sequence(styled, ERASE));
 }
+
+#[path = "terminal_art/document.rs"]
+mod document;

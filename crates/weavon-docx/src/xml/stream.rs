@@ -574,7 +574,7 @@ impl ParserState {
         let mut tail_pos = look.pos;
         let len = bytes.len();
         for expected in [body_raw, root_raw] {
-            while tail_pos < len && is_xml_ws_byte(bytes[tail_pos]) {
+            while tail_pos < len && is_space(bytes[tail_pos]) {
                 tail_pos += 1;
             }
             if bytes.get(tail_pos..tail_pos + 2) != Some(b"</") {
@@ -585,7 +585,7 @@ impl ParserState {
                 return false;
             }
             tail_pos += expected.len();
-            while tail_pos < len && is_xml_ws_byte(bytes[tail_pos]) {
+            while tail_pos < len && is_space(bytes[tail_pos]) {
                 tail_pos += 1;
             }
             if bytes.get(tail_pos) != Some(&b'>') {
@@ -593,7 +593,7 @@ impl ParserState {
             }
             tail_pos += 1;
         }
-        while tail_pos < len && is_xml_ws_byte(bytes[tail_pos]) {
+        while tail_pos < len && is_space(bytes[tail_pos]) {
             tail_pos += 1;
         }
         if tail_pos != len {

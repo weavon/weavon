@@ -152,6 +152,8 @@ class PublishedReleaseTest(unittest.TestCase):
             (PR.AUR, f"{update_manifests.RELEASES}/", "https://example.org/weavon/releases/download/"),
             (PR.AUR, good["x86_64-unknown-linux-musl"]["archive_sha256"], digest("other")),
             (PR.AUR, good["aarch64-unknown-linux-musl"]["archive_sha256"], digest("other")),
+            (PR.SRCINFO, good["x86_64-unknown-linux-musl"]["archive_sha256"], digest("other")),
+            (PR.SRCINFO, good["aarch64-unknown-linux-musl"]["archive_name"], "other.tar.gz"),
         )
         for rel, old, new in cases:
             with self.subTest(rel=rel, new=new):

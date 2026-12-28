@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use weavon_cos::{Token, read::Counted};
 use weavon_pages::{PathOp, Rect, Transform2D};
 
 use crate::PdfResult as Result;
@@ -17,7 +18,7 @@ use crate::PdfResult as Result;
 use super::budget::{Budget, MAX_PAGE_TOKENS};
 use super::cmap::Font;
 use super::document::{Document, Page};
-use super::parser::{Dict, Object, Parser, Token, is_delimiter, is_white};
+use super::parser::{Dict, Object, is_white};
 
 mod bidi;
 mod function;
@@ -163,6 +164,16 @@ pub(crate) struct PageContent {
     pub(crate) truncated: bool,
     /// The number of content streams that did not decode.
     pub(crate) skipped_streams: usize,
+    pub(super) skip_reasons: Vec<String>,
+}
+
+impl PageContent {
+    fn skip_stream(&mut self, reason: String) {
+        self.skipped_streams += 1;
+        if self.skip_reasons.len() < 4 && !self.skip_reasons.contains(&reason) {
+            self.skip_reasons.push(reason);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -367,7 +378,7 @@ impl<'d, 'a> Interpreter<'d, 'a> {
                         data.extend_from_slice(&bytes);
                         data.push(b'\n');
                     }
-                    Err(_) => self.out.skipped_streams += 1,
+                    Err(reason) => self.out.skip_stream(reason),
                 }
             }
         }
@@ -403,34 +414,34 @@ impl Interpreter<'_, '_> {
             return Ok(());
         }
         let max_depth = self.document.max_depth();
-        let mut parser = Parser::new(data, 0, max_depth);
+        let mut parser = Counted::new(data, 0, max_depth, self.tokens_left());
         let mut operands: Vec<Object> = Vec::new();
         let mut counted = 0usize;
         let mut limited = false;
         loop {
-            let used = parser.lexer.tokens - counted;
-            counted = parser.lexer.tokens;
+            let used = parser.tokens() - counted;
+            counted = parser.tokens();
             self.tokens += used;
             self.budget.take_tokens(used);
             if self.stopped {
                 break;
             }
             take_step(&mut self.steps, self.document)?;
-            parser.lexer.max_tokens = counted.saturating_add(self.tokens_left());
-            let token = match parser.lexer.next() {
+            parser.set_token_limit(counted.saturating_add(self.tokens_left()));
+            let token = match parser.next_token() {
                 Ok(Some(token)) => token,
                 Ok(None) => break,
                 Err(_) => {
-                    limited = parser.lexer.at_token_limit();
+                    limited = parser.at_token_limit();
                     break;
                 }
             };
             let Token::Keyword(operator) = token else {
-                match parser.object_from(token, 0) {
+                match parser.value_as::<Object>(token, 0) {
                     Ok(object) if operands.len() < MAX_OPERANDS => operands.push(object),
                     Ok(_) => {}
                     Err(_) => {
-                        limited = parser.lexer.at_token_limit();
+                        limited = parser.at_token_limit();
                         break;
                     }
                 }
@@ -443,7 +454,7 @@ impl Interpreter<'_, '_> {
             }
             operands.clear();
         }
-        let used = parser.lexer.tokens - counted;
+        let used = parser.tokens() - counted;
         self.tokens += used;
         self.budget.take_tokens(used);
         // A token limit stops the page. Another lexer error ends this data
@@ -649,7 +660,7 @@ impl Interpreter<'_, '_> {
     ) -> Result<(Option<i64>, Option<String>)> {
         Ok(match operands.get(1) {
             Some(Object::Dict(dict)) => (
-                dict.get("MCID").and_then(Object::as_i64),
+                dict.get_i64("MCID"),
                 dict.get("ActualText")
                     .and_then(Object::as_bytes)
                     .map(super::text::text_string),

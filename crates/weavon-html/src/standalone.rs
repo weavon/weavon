@@ -103,8 +103,8 @@ impl Html<'_> {
                 .is_some_and(|slide| slide.format == SlideFormat::S5)
             && let Some(toc) = self.table_of_contents()?
         {
-            set_default(context, "toc", Val::Simple(toc.clone()));
-            set_default(context, "table-of-contents", Val::Simple(toc));
+            set_default(context, "toc", Val::from(toc.clone()));
+            set_default(context, "table-of-contents", Val::from(toc));
         }
         let text = |value: String| Val::text(escape_attribute(&value, false));
         let title = meta
@@ -157,7 +157,7 @@ impl Html<'_> {
             set_default(context, "csl-css", Val::Bool(true));
         }
         if let Some(math) = self.math_variable()? {
-            set_default(context, "math", Val::Simple(math));
+            set_default(context, "math", Val::from(math));
         }
         if matches!(
             self.options.html_math_method,

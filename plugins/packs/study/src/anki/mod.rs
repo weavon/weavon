@@ -6,9 +6,7 @@ pub(crate) mod field;
 mod fuel;
 mod page;
 
-use std::mem::ManuallyDrop;
-
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_kit::zip::{Archive, Limits, RATIO_MIN_BYTES};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -54,5 +52,5 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let collection = Collection::read(&Database::open(&bytes, &work)?, &work, caps)?;
     drop(bytes);
     // The run ends after the collection, so it uses no fuel to release the collection.
-    page::write(&ManuallyDrop::new(collection), &work, output)
+    page::write(&Kept::new(collection), &work, output)
 }

@@ -23,6 +23,18 @@ fn unknown(count: u32) -> Vec<u8> {
     set
 }
 
+/// A document of Ichitaro whose property `id` has `text` in code page 932.
+pub(crate) fn in_page_932(id: u32, text: &[u8]) -> Vec<u8> {
+    let properties = [(1, Property::Codepage(932)), (id, Property::Bytes(text))];
+    in_jtd(property_set(&properties))
+}
+
+/// A document whose title has a million characters.
+pub(crate) fn long_title() -> Vec<u8> {
+    let title = "\u{6F22}".repeat(1_000_000);
+    in_hwp(property_set(&[(2, Property::Utf16(&title))]))
+}
+
 pub(crate) fn cases() -> Vec<Case> {
     let titles = |count: usize| {
         let titles: Vec<_> = (0..count).map(|_| (2, Property::Codepage(1))).collect();

@@ -8,6 +8,9 @@ use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
 use crate::{MAX_DEPTH, MAX_INDEX_ENTRIES, MAX_TABLE_RECORDS, MAX_TEXT_BYTES, MAX_XML_BYTES};
 use fixtures::*;
 
+/// The limit of the kit for the entities of an XML document.
+const MAX_ENTITIES: usize = 1_024;
+
 fn convert(input: &[u8]) -> String {
     let run = run_on_bytes(crate::run, input);
     assert_eq!(run.status, 0, "the plugin fails");
@@ -439,7 +442,7 @@ fn hostile_xml_ends_with_a_limit() {
         "]><FinalDraft><Content><Paragraph><Text>&a11;</Text></Paragraph></Content></FinalDraft>",
     );
     assert_eq!(status(entities.as_bytes()), LIMIT);
-    let declarations: String = (0..=crate::xml::LIMITS.max_entities)
+    let declarations: String = (0..=MAX_ENTITIES)
         .map(|number| format!("<!ENTITY e{number} \"x\">"))
         .collect();
     let flood = format!("<!DOCTYPE ComicInfo [{declarations}]><ComicInfo/>");

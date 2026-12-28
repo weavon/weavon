@@ -11,6 +11,7 @@ use std::io::Write;
 
 use weavon_ast::{Attr, Block};
 use weavon_plugin_kit::doc::{DocumentWriter, words};
+use weavon_plugin_kit::work::{Kept, push};
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, u16_at, u32_at};
@@ -31,8 +32,8 @@ struct SheetEntry {
 
 #[derive(Default)]
 struct Workbook {
-    sheets: Vec<SheetEntry>,
-    strings: Vec<Box<str>>,
+    sheets: Kept<Vec<SheetEntry>>,
+    strings: Kept<Vec<Box<str>>>,
     numbers: NumberFormats,
 }
 
@@ -52,17 +53,21 @@ impl Workbook {
             match record.kind {
                 kind::EOF => return Ok(workbook),
                 kind::FILE_PASS => return Err(Failure::Encrypted),
-                kind::BOUND_SHEET => workbook.sheets.extend(sheet_entry(body)?),
+                kind::BOUND_SHEET => {
+                    if let Some(sheet) = sheet_entry(body)? {
+                        push(&mut workbook.sheets, sheet)?;
+                    }
+                }
                 kind::SST => workbook.strings = strings::shared(&records.joined(body)?)?,
                 kind::DATE_1904 => workbook.numbers.date_1904 = u16_at(body, 0) == Some(1),
                 kind::FORMAT => {
                     let id = u16_at(body, 0).ok_or(Failure::Malformed)?;
                     let code = Text::new(&[body]).skip(2)?.unicode()?;
-                    workbook.numbers.define(id, &code);
+                    workbook.numbers.define(id, &code)?;
                 }
                 kind::XF => {
                     let format = u16_at(body, 2).ok_or(Failure::Malformed)?;
-                    workbook.numbers.cell_formats.push(format);
+                    push(&mut workbook.numbers.cell_formats, format)?;
                 }
                 _ => {}
             }
@@ -91,9 +96,10 @@ pub(crate) fn write(
     let stream = container.stream(stream)?;
     let workbook = Workbook::read(&stream)?;
     let mut budget = Budget::new();
-    let mut doc = DocumentWriter::start(out, &summary::read(container)?)?;
+    let meta = summary::read(container)?;
+    let mut doc = DocumentWriter::start(out, meta)?;
     let mut records = Records::new(&stream, 0)?;
-    for (number, entry) in (1..).zip(&workbook.sheets) {
+    for (number, entry) in (1..).zip(workbook.sheets.iter()) {
         let attr = Attr::new(format!("sheet-{number}"), Vec::new(), Vec::new());
         doc.block(Block::header(2, attr, words(&entry.name)))?;
         records.seek(entry.offset)?;

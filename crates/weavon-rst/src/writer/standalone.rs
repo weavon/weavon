@@ -47,7 +47,7 @@ impl Writer<'_> {
             },
         )?;
         if !titleblock.is_empty() {
-            fields.insert("titleblock", Val::Simple(titleblock));
+            fields.insert("titleblock", Val::from(titleblock));
         }
         if options.table_of_contents {
             fields.insert("toc", Val::Bool(true));

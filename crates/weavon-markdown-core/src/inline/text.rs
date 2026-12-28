@@ -1,6 +1,7 @@
 use super::*;
 use weavon_core::FormatId;
 use weavon_core::shared::PushCold as _;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 /// Lookup table of ASCII bytes that end a plain `str_run`.
 /// Non-ASCII bytes (`>= 0x80`) are always `false`, so scanning raw bytes never
@@ -57,7 +58,7 @@ impl Inl<'_, '_> {
                     let Some(c) = self.s.char_at(i) else {
                         break;
                     };
-                    let cur_alnum = c.is_alphanumeric();
+                    let cur_alnum = is_haskell_alphanum(c);
                     if cur_alnum && !prev_alnum {
                         break;
                     }
@@ -145,7 +146,7 @@ impl Inl<'_, '_> {
 
     pub fn escapable(&self, c: char) -> bool {
         if self.ext(Extension::AllSymbolsEscapable) {
-            !c.is_alphanumeric() && !c.is_whitespace() || c == ' '
+            !is_haskell_alphanum(c) && !c.is_whitespace() || c == ' '
         } else {
             "\\`*_{}[]()>#+-.!".contains(c)
                 || (self.ext(Extension::AngleBracketsEscapable) && (c == '<' || c == '>'))
@@ -197,7 +198,7 @@ impl Inl<'_, '_> {
                 t.push_cold(c);
                 out.push(Inline::Str(t));
             }
-            Some(c) if c.is_alphabetic() && self.ext(Extension::RawTex) => {
+            Some(c) if is_haskell_alpha(c) && self.ext(Extension::RawTex) => {
                 if (self.p.cold.inline_raw_tex)(self, out) {
                     return;
                 }

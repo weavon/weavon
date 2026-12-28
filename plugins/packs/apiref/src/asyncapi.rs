@@ -4,16 +4,18 @@
 //! refers to its channel.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use weavon_ast::Inline;
-use weavon_ast::json::{JsonValue, JsonWriter};
-use weavon_plugin_kit::doc::{push_words, words};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::doc::{concat, copy, push_words, words};
+use weavon_plugin_kit::json::JsonValue;
+use weavon_plugin_kit::work::{collect, push};
+use weavon_plugin_sdk::{Failure, Output, fueled};
 
-use crate::info;
-use crate::page::{Page, anchor, cell, code, code_cell, extend_facts, join, link, push_fact};
-use crate::schema::{Schemas, entries, items, reference_name, shown, text};
+use crate::page::{
+    Page, anchor, cell, code, code_cell, extend, extend_facts, join, link, push_fact,
+};
+use crate::schema::{NameSet, Schemas, entries, items, reference_name, shown, text};
+use crate::{Rows, info};
 
 pub(crate) fn is_supported(root: JsonValue<'_>) -> bool {
     root.lookup("asyncapi")
@@ -42,7 +44,7 @@ struct Message<'t> {
 struct Writer<'t> {
     root: JsonValue<'t>,
     schemas: Schemas<'t>,
-    shared: BTreeSet<&'t str>,
+    shared: NameSet<'t>,
 }
 
 impl<'t> Writer<'t> {
@@ -52,17 +54,17 @@ impl<'t> Writer<'t> {
         Writer {
             root,
             schemas: Schemas::new(root),
-            shared: messages.map(|(name, _)| name).collect(),
+            shared: NameSet::new(messages.map(|(name, _)| name)),
         }
     }
 
     fn write_servers(&self, page: &mut Page<'_>) -> Result<(), Failure> {
-        let mut rows = Vec::new();
+        let mut rows = Rows::default();
         for (name, server) in entries(self.root, "servers") {
             let server = self.schemas.resolve(server);
             let address = match text(server, "url") {
-                "" => format!("{}{}", text(server, "host"), text(server, "pathname")),
-                url => url.to_owned(),
+                "" => concat(&[text(server, "host"), text(server, "pathname")]),
+                url => copy(url),
             };
             let mut protocol = words(text(server, "protocol"));
             if let Some(version) = server.lookup("protocolVersion") {
@@ -71,12 +73,14 @@ impl<'t> Writer<'t> {
             }
             let security = server.lookup("security");
             let security = security.map_or_else(Vec::new, info::authorization);
-            rows.push([
+            let description = page.description(text(server, "description"), security)?;
+            let row = [
                 code_cell(name),
                 code_cell(&address),
                 cell(protocol),
-                page.description(text(server, "description"), security)?,
-            ]);
+                description,
+            ];
+            push(&mut rows, row)?;
         }
         if rows.is_empty() {
             return Ok(());
@@ -112,22 +116,24 @@ impl<'t> Writer<'t> {
             }
             let messages = entries(channel, "messages");
             let messages = messages.map(|(name, value)| self.message(Cow::Borrowed(name), value));
-            self.write_messages(page, messages.collect(), 3)?;
+            self.write_messages(page, collect(messages.map(Ok))?, 3)?;
         }
         Ok(())
     }
 
     fn write_parameters(&self, page: &mut Page<'_>, channel: JsonValue<'t>) -> Result<(), Failure> {
-        let mut rows = Vec::new();
+        let mut rows = Rows::default();
         for (name, parameter) in entries(channel, "parameters") {
             let parameter = self.schemas.resolve(parameter);
             let schema = parameter.lookup("schema");
             let facts = self.schemas.facts(schema.unwrap_or(parameter));
-            rows.push([
+            let description = page.description(text(parameter, "description"), facts)?;
+            let row = [
                 code_cell(name),
                 cell(schema.map(|s| self.schemas.type_of(s)).unwrap_or_default()),
-                page.description(text(parameter, "description"), facts)?,
-            ]);
+                description,
+            ];
+            push(&mut rows, row)?;
         }
         page.table(["Parameter", "Type", "Description"], rows)
     }
@@ -162,16 +168,16 @@ impl<'t> Writer<'t> {
                 "" => text(value, "messageId"),
                 name => name,
             };
-            self.message(Cow::Borrowed(name), value)
+            Ok(self.message(Cow::Borrowed(name), value))
         });
-        self.write_messages(page, messages.collect(), 4)
+        self.write_messages(page, collect(messages)?, 4)
     }
 
     fn message(&self, name: Cow<'t, str>, value: JsonValue<'t>) -> Message<'t> {
         let (reference, value) = self.schemas.resolve_named(value);
         let name = reference.map_or(name, reference_name);
         Message {
-            is_shared: reference.is_some() && self.shared.contains(&*name),
+            is_shared: reference.is_some() && self.shared.contains(&name),
             name,
             value,
         }
@@ -183,12 +189,12 @@ impl<'t> Writer<'t> {
         messages: Vec<Message<'t>>,
         level: i64,
     ) -> Result<(), Failure> {
-        let shared = messages.iter().filter(|message| message.is_shared);
-        let links: Vec<_> = shared.map(|m| vec![message_link(&m.name)]).collect();
-        if !links.is_empty() {
+        let shared = fueled(&messages).filter(|message| message.is_shared);
+        let mut links = shared.map(|m| vec![message_link(&m.name)]).peekable();
+        if links.peek().is_some() {
             page.para(label("Messages", join(links, ", ")))?;
         }
-        for message in messages.iter().filter(|message| !message.is_shared) {
+        for message in fueled(&messages).filter(|message| !message.is_shared) {
             self.write_message(page, &message.name, message.value, level)?;
         }
         Ok(())
@@ -323,12 +329,12 @@ impl<'t> Writer<'t> {
             let channel = link(&name, &anchor("channel", &name));
             page.para(label(channel_label, vec![channel]))?;
         }
-        let messages: Vec<_> = items(value, "messages")
+        let messages = items(value, "messages")
             .map(|value| self.message(Cow::Borrowed(""), value))
             .filter(|message| !message.name.is_empty())
-            .map(|message| vec![message_link(&message.name)])
-            .collect();
-        if messages.is_empty() {
+            .map(|message| vec![message_link(&message.name)]);
+        let mut messages = messages.peekable();
+        if messages.peek().is_none() {
             return Ok(());
         }
         page.para(label(messages_label, join(messages, ", ")))
@@ -355,13 +361,11 @@ fn message_link(name: &str) -> Inline {
 fn label(name: &str, value: Vec<Inline>) -> Vec<Inline> {
     let mut line = words(name);
     line.push(Inline::Space);
-    line.extend(value);
+    extend(&mut line, value);
     push_words(&mut line, ".");
     line
 }
 
 fn write_json(page: &mut Page<'_>, value: JsonValue<'_>) -> Result<(), Failure> {
-    let mut writer = JsonWriter::pretty(2);
-    writer.value(value);
-    page.code_block("json", writer.as_str())
+    page.code_block("json", &value.to_json(2))
 }

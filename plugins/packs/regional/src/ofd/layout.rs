@@ -1,22 +1,27 @@
 //! The reading order of a page. A page has only positions, so the reader
 //! finds the lines, the paragraphs, the headings, and the tables from them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Inline};
-use weavon_plugin_kit::doc::push_long_text;
-use weavon_plugin_kit::work::{check_fuel, collect};
-use weavon_plugin_kit::xml::attr;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::{copy, push_long_text};
+use weavon_plugin_kit::work::{
+    abandon, add, append, can_hold, check_fuel, collect, for_each, push, push_text, sort_by,
+};
+use weavon_plugin_kit::xml::{attr, children};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use super::page::{Page, Piece, is_wide};
 use crate::grid::{self, Placed, Size};
 use crate::rules::{Ruled, Rules};
 use crate::{Budget, Kept};
 
+/// The measured fuel to compare two positions on a page.
+const UNITS_PER_COMPARISON: u64 = 20;
+
 #[derive(Debug, Default)]
-pub(crate) struct Outline(HashMap<String, u8>);
+pub(crate) struct Outline(BTreeMap<String, u8>);
 
 impl Outline {
     pub(crate) fn read(outlines: &XmlElement) -> Self {
@@ -26,8 +31,13 @@ impl Outline {
     }
 
     fn elements(&mut self, parent: &XmlElement, level: u8) {
-        for element in parent.children_local("OutlineElem") {
-            let title = plain(attr(element, "Title").unwrap_or_default());
+        const UNITS_PER_BYTE: u64 = 500;
+        for element in children(parent, "OutlineElem") {
+            let title = attr(element, "Title").unwrap_or_default();
+            if !proceed(title.len() as u64 * UNITS_PER_BYTE) {
+                return;
+            }
+            let title = plain(title);
             if !title.is_empty() {
                 self.0.entry(title).or_insert(level);
             }
@@ -77,53 +87,66 @@ pub(crate) fn blocks(
     let pieces: usize = drawings.map(|drawing| drawing.pieces.len()).sum();
     check_fuel(pieces as u64 * UNITS_PER_PIECE)?;
     let mut rules = Rules::default();
-    let mut pieces = Vec::new();
+    let mut pieces = Kept::new(Vec::new());
     for drawing in page.drawings {
+        if !can_hold(drawing.bytes()) {
+            return Err(Failure::Limit);
+        }
         let drawing = drawing.into_owned();
-        rules.horizontal.extend(drawing.horizontal);
-        rules.vertical.extend(drawing.vertical);
-        pieces.extend(drawing.pieces);
+        append(&mut rules.horizontal, drawing.horizontal)?;
+        append(&mut rules.vertical, drawing.vertical)?;
+        append(&mut pieces, drawing.pieces)?;
     }
     let mut tables = rules.tables(TOLERANCE, &budget.work)?;
     tables.retain(|table| table.places.len() > 1);
     let body = body_size(&pieces);
-    let mut cells: Vec<Vec<Vec<Piece>>> = tables
+    let cells = tables
         .iter()
-        .map(|table| vec![Vec::new(); table.places.len()])
-        .collect();
-    let mut text = Vec::new();
-    for piece in pieces {
+        .map(|table| vec![Vec::new(); table.places.len()]);
+    let mut cells: Kept<Vec<Vec<Vec<Piece>>>> = Kept::new(cells.collect());
+    let mut text = Kept::new(Vec::new());
+    for_each(Kept::into_inner(pieces), |piece| {
         let (x, y) = (
             (piece.left + piece.right) / 2.0,
             (piece.top + piece.bottom) / 2.0,
         );
         let place = tables
             .iter()
-            .zip(&mut cells)
+            .zip(cells.iter_mut())
             .find_map(|(table, cells)| cells.get_mut(table.locate(x, y)?));
         match place {
-            Some(cell) => cell.push(piece),
-            None => text.push(piece),
+            Some(cell) => push(cell, piece),
+            None => push(&mut text, piece),
         }
-    }
+    })?;
     let mut placed: Kept<Vec<(f32, Block)>> = Kept::new(Vec::new());
-    for (table, cells) in tables.iter().zip(cells) {
+    for (table, cells) in tables.iter().zip(Kept::into_inner(cells)) {
         if let Some(block) = ruled_table(table, cells, budget)? {
-            placed.push((table.rows.first().copied().unwrap_or_default(), block));
+            let top = table.rows.first().copied().unwrap_or_default();
+            push(&mut placed, (top, block))?;
         }
     }
-    let columns = columns(lines(text)).into_iter();
+    let columns = columns(lines(Kept::into_inner(text))).into_iter();
     let blocks = columns.flat_map(|column| paragraphs(column, None));
     let blocks = blocks.map(|paragraph| Ok((paragraph.top, block(paragraph, body, outline)?)));
-    placed.extend(collect(blocks)?);
+    append(&mut placed, collect(blocks)?)?;
     Ok(in_order(Kept::into_inner(placed)))
 }
 
 fn in_order(placed: Vec<(f32, Block)>) -> Vec<Block> {
+    /// The tables, the text, and the blocks in their order each have a list. The memory of a
+    /// list can be twice as long as its items.
+    const LISTS: usize = 4;
+    if !can_hold(placed.len() * LISTS * size_of::<(f32, Block)>()) {
+        abandon(placed);
+        return Vec::new();
+    }
     let (mut tables, text): (Vec<_>, Vec<_>) = placed
         .into_iter()
         .partition(|(_, block)| matches!(block, Block::Table(_)));
-    tables.sort_by(|a, b| a.0.total_cmp(&b.0));
+    sort_by(&mut tables, UNITS_PER_COMPARISON, |a, b| {
+        a.0.total_cmp(&b.0)
+    });
     let mut tables = tables.into_iter().peekable();
     let mut blocks = Vec::with_capacity(tables.len() + text.len());
     for (top, block) in text {
@@ -138,6 +161,9 @@ fn in_order(placed: Vec<(f32, Block)>) -> Vec<Block> {
 
 fn block(paragraph: Paragraph, body: f32, outline: &Outline) -> Result<Block, Failure> {
     const MAX_HEADING_CHARS: usize = 80;
+    /// The measured fuel to compare the text with the titles of the outline.
+    const UNITS_PER_BYTE: u64 = 60;
+    check_fuel(paragraph.text.len() as u64 * UNITS_PER_BYTE)?;
     let level = outline.level(&paragraph.text).or_else(|| {
         let is_short = paragraph.lines <= 2 && paragraph.text.chars().count() <= MAX_HEADING_CHARS;
         match paragraph.size / body {
@@ -159,7 +185,7 @@ fn body_size(pieces: &[Piece]) -> f32 {
         .iter()
         .map(|piece| (piece.size, piece.text.chars().count()))
         .collect();
-    sizes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    sort_by(&mut sizes, UNITS_PER_COMPARISON, |a, b| a.0.total_cmp(&b.0));
     sizes.dedup_by(|next, size| {
         let is_same = next.0 - size.0 < 0.1;
         size.1 += if is_same { next.1 } else { 0 };
@@ -207,11 +233,15 @@ impl Line {
         let gap = next.left - self.right;
         let is_dense = gap < self.size && touches_wide(&self.text, &next.text, |a, b| a && b);
         if gap > 0.15 * self.size && !is_dense {
-            self.text.push(' ');
+            push_part(&mut self.text, " ");
         }
-        self.text.push_str(&next.text);
+        push_part(&mut self.text, &next.text);
         self.right = self.right.max(next.right);
     }
+}
+
+fn push_part(text: &mut String, part: &str) {
+    let _ = push_text(text, part);
 }
 
 fn touches_wide(before: &str, after: &str, join: fn(bool, bool) -> bool) -> bool {
@@ -223,9 +253,11 @@ fn touches_wide(before: &str, after: &str, join: fn(bool, bool) -> bool) -> bool
 
 fn lines(mut pieces: Vec<Piece>) -> Vec<Vec<Line>> {
     const GAP: f32 = 2.0;
-    pieces.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+    sort_by(&mut pieces, UNITS_PER_COMPARISON, |a, b| {
+        a.baseline.total_cmp(&b.baseline)
+    });
     let mut rows: Vec<Vec<Line>> = Vec::new();
-    for piece in pieces {
+    for piece in fueled(pieces) {
         let line = Line {
             text: piece.text,
             left: piece.left,
@@ -240,13 +272,13 @@ fn lines(mut pieces: Vec<Piece>) -> Vec<Vec<Line>> {
                     line.baseline - first.baseline <= 0.4 * first.size.min(line.size)
                 }) =>
             {
-                row.push(line);
+                add(row, line);
             }
-            _ => rows.push(vec![line]),
+            _ => add(&mut rows, vec![line]),
         }
     }
     for row in &mut rows {
-        row.sort_by(|a, b| a.left.total_cmp(&b.left));
+        sort_by(row, UNITS_PER_COMPARISON, |a, b| a.left.total_cmp(&b.left));
         row.dedup_by(|next, line| {
             let is_near = next.left - line.right <= GAP * next.size;
             if is_near {
@@ -272,6 +304,12 @@ fn joined(rows: Vec<Vec<Line>>) -> Vec<Line> {
 /// The columns of a newspaper have long lines on the two sides of one gap. The
 /// names and the values of a form also have a gap, but they have short lines.
 fn columns(rows: Vec<Vec<Line>>) -> Vec<Vec<Line>> {
+    let lines = rows.iter().map(Vec::len).sum::<usize>();
+    // Each line goes to a new list, and its memory can be twice as long as its lines.
+    if !can_hold(lines * 2 * size_of::<Line>()) {
+        abandon(rows);
+        return Vec::new();
+    }
     let Some(gap) = column_gap(&rows) else {
         return vec![joined(rows)];
     };
@@ -297,11 +335,14 @@ fn column_gap(rows: &[Vec<Line>]) -> Option<f32> {
     const MAX_GAPS: usize = 64;
     const MIN_LINES: usize = 6;
     const MIN_CHARS: f32 = 12.0;
+    /// The measured fuel to find the side of a line.
+    const UNITS_PER_LINE: u64 = 200;
     let lines = || rows.iter().flatten();
     let mut gaps: Vec<f32> = lines().map(|line| line.left - line.size / 2.0).collect();
-    gaps.sort_by(f32::total_cmp);
+    sort_by(&mut gaps, UNITS_PER_COMPARISON, f32::total_cmp);
     gaps.dedup_by(|next, gap| *next - *gap < 1.0);
-    if gaps.len() > MAX_GAPS {
+    let units = lines().count() as u64 * UNITS_PER_LINE;
+    if gaps.len() > MAX_GAPS || !proceed(gaps.len() as u64 * units) {
         return None;
     }
     let is_long = |lines: &[&Line]| {
@@ -352,17 +393,20 @@ fn paragraphs(lines: Vec<Line>, cell: Option<(f32, f32)>) -> Vec<Paragraph> {
         match paragraphs.last_mut() {
             Some(paragraph) if continues => {
                 if !touches_wide(&paragraph.text, &line.text, |a, b| a || b) {
-                    paragraph.text.push(' ');
+                    push_part(&mut paragraph.text, " ");
                 }
-                paragraph.text.push_str(&line.text);
+                push_part(&mut paragraph.text, &line.text);
                 paragraph.lines += 1;
             }
-            _ => paragraphs.push(Paragraph {
-                text: line.text.clone(),
-                top: line.baseline - line.size,
-                size: line.size,
-                lines: 1,
-            }),
+            _ => add(
+                &mut paragraphs,
+                Paragraph {
+                    text: copy(&line.text),
+                    top: line.baseline - line.size,
+                    size: line.size,
+                    lines: 1,
+                },
+            ),
         }
         last = Some(line);
     }

@@ -38,7 +38,7 @@ use std::sync::Arc;
 use crate::Result;
 use weavon_archive::media::sha1_hex;
 use weavon_archive::opc::Relationship;
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
 use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
     BinaryWriter, BlockHash, Context, Extension, OfficeFamily, OfficeShadow, WriterOptions,
@@ -74,9 +74,8 @@ impl BinaryWriter for DocxWriter {
         let native = context.compat_mode().is_native();
         let replay = if native {
             context
-                .office_shadow
-                .as_ref()
-                .filter(|shadow| shadow.family == OfficeFamily::Docx)
+                .office_shadow()
+                .filter(|shadow| shadow.family() == OfficeFamily::Docx)
                 .map(|shadow| Replay {
                     shadow: shadow.clone(),
                     used: Vec::new(),
@@ -96,14 +95,14 @@ impl BinaryWriter for DocxWriter {
             && !metadata::meta_truthy(&doc.meta, "lot")
             && replay
                 .shadow
-                .blocks
-                .contains_key(&crate::shadow::document_hash(doc))
+                .block_occurrences(&crate::shadow::document_hash(doc))
+                .is_some()
         {
             let stamp = archive_timestamp(context);
             return package::write_source(&replay.shadow, context, stamp).map_err(Into::into);
         }
         let reference = match &replay {
-            Some(replay) => package::Reference::from_shadow(&replay.shadow.package, context)?,
+            Some(replay) => package::Reference::from_shadow(replay.shadow.package(), context)?,
             None => package::Reference::load(options, context)?,
         };
         let clock = archive_timestamp(context);
@@ -210,12 +209,12 @@ impl BinaryWriter for DocxWriter {
         }
         let document = renderer.document(doc, &reference.section)?;
         if !renderer.comment_ids.is_empty() {
-            let mut unclosed: Vec<String> = renderer
+            let mut unclosed: Vec<&str> = renderer
                 .comment_ids
                 .iter()
-                .map(|(key, _)| key.clone())
+                .map(|(key, _)| key.as_str())
                 .collect();
-            unclosed.sort_unstable();
+            unclosed.sort_cold();
             for key in unclosed {
                 renderer
                     .context
@@ -696,7 +695,7 @@ struct Replay {
 impl Replay {
     fn block(&mut self, block: &Block) -> Option<Arc<str>> {
         let hash = hash_block(block);
-        let originals = self.shadow.blocks.get(&hash)?;
+        let originals = self.shadow.block_occurrences(&hash)?;
         let index = if let Some((_, count)) = self.used.iter_mut().find(|(h, _)| *h == hash) {
             let i = *count;
             *count += 1;

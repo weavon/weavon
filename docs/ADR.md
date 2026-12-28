@@ -1065,7 +1065,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      the existing unknown-extension, unknown-option, or input-file path. Thus
      the error text and the exit code stay equal to Pandoc.
   3. **`SpanTable` and `SourceMap`.** A reader records source spans in a
-     side table, `SpanTable` (`weavon_ast::source::SourceMap`), only when the
+     side table, `SpanTable` (`weavon_ast::source::SpanTable`), only when the
      caller calls `Context::set_track_source_spans(true)`. `weavon lint` and
      `weavon lsp` do this. The key of a span is the `NodePath` of its node:
      one child index for each level from the document root. A
@@ -1298,8 +1298,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   4. The workspace pins each split crate with an exact version requirement,
      for example `version = "=0.3.0"`. A parent crate and its split crate are
      always released together, so a crates.io install cannot mix versions.
-  5. The crate descriptions say "internal crate of Weavon; no semver
-     stability guarantee". Other projects must not depend on them.
+  5. The public API of `weavon-ast-core` has the same version policy as
+     `weavon-ast`. The other split crates are internal.
 - **Consequences.** The split saved about 710 KB of stripped binary size and
   kept the speed of the hot paths. Together with other size work, the
   stripped macOS ARM64 binary went from 9.26 MB in v0.2.0 to 9.00 MB. The

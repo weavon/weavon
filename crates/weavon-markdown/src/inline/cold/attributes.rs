@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::{IntoText, text_from};
 
 pub(crate) fn parse_attributes(s: &str, escapable: impl Fn(u8) -> bool) -> Option<(Attr, usize)> {
@@ -118,7 +119,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             return None;
         }
         let ident =
-            |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.') || !c.is_ascii();
+            |c: char| is_haskell_alphanum(c) || matches!(c, '-' | '_' | ':' | '.') || !c.is_ascii();
         let mut attr = Attr::default();
         let mut k = from + 1;
         loop {

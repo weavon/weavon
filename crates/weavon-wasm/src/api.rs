@@ -726,8 +726,7 @@ fn convert_with_log_request(
             weavon::log_json::write_log_array(w, context.log(), context.limits.max_nesting_depth);
         });
         w.field("diagnostics", |w| {
-            let diagnostics =
-                weavon_core::diagnostics::render_json(context.diagnostics(), context.source_map());
+            let diagnostics = weavon_core::render_json(context.diagnostics(), context.source_map());
             w.raw(diagnostics.trim_end());
         });
     });

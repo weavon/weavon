@@ -7,7 +7,7 @@ use weavon_core::{
 
 fuzz_target!(|data: &[u8]| {
     for (format, mode) in [
-        ("odt", CompatMode::Pandoc3_14),
+        ("odt", CompatMode::Pandoc),
         ("ods", CompatMode::Native),
         ("odp", CompatMode::Native),
     ] {

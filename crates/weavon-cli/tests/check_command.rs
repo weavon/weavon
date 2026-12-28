@@ -14,6 +14,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+#[path = "check_command/package.rs"]
+mod package;
 #[path = "check_command/pdf.rs"]
 mod pdf;
 
@@ -50,7 +52,8 @@ impl Work {
     }
 
     fn write_zip(&self, name: &str, entries: &[(&str, &str)]) {
-        std::fs::write(self.0.join(name), stored_zip(entries)).expect("the file is written");
+        std::fs::write(self.0.join(name), package::stored_zip(entries, None))
+            .expect("the file is written");
     }
 
     fn run(&self, args: &[&str]) -> Output {
@@ -312,56 +315,6 @@ fn selector_text(text: &str) -> String {
             _ => char::from_u32(0xE0100 + u32::from(byte) - 16),
         })
         .collect()
-}
-
-/// Returns a ZIP archive that stores each entry without compression
-/// (APPNOTE.TXT 6.3.10, clause 4.3).
-fn stored_zip(entries: &[(&str, &str)]) -> Vec<u8> {
-    let mut archive = Vec::new();
-    let mut directory = Vec::new();
-    for (name, text) in entries {
-        let mut crc = flate2::Crc::new();
-        crc.update(text.as_bytes());
-        let size = u32::try_from(text.len()).expect("a small entry");
-        let mut fields = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        fields.extend(crc.sum().to_le_bytes());
-        fields.extend(size.to_le_bytes());
-        fields.extend(size.to_le_bytes());
-        fields.extend(
-            u16::try_from(name.len())
-                .expect("a short name")
-                .to_le_bytes(),
-        );
-        fields.extend([0, 0]);
-        directory.extend(0x0201_4b50_u32.to_le_bytes());
-        directory.extend([20, 0]);
-        directory.extend(&fields);
-        directory.extend([0; 10]);
-        directory.extend(
-            u32::try_from(archive.len())
-                .expect("a small archive")
-                .to_le_bytes(),
-        );
-        directory.extend(name.as_bytes());
-        archive.extend(0x0403_4b50_u32.to_le_bytes());
-        archive.extend(fields);
-        archive.extend(name.as_bytes());
-        archive.extend(text.as_bytes());
-    }
-    let count = u16::try_from(entries.len())
-        .expect("few entries")
-        .to_le_bytes();
-    let offset = u32::try_from(archive.len()).expect("a small archive");
-    let length = u32::try_from(directory.len()).expect("a small directory");
-    archive.extend(directory);
-    archive.extend(0x0605_4b50_u32.to_le_bytes());
-    archive.extend([0, 0, 0, 0]);
-    archive.extend(count);
-    archive.extend(count);
-    archive.extend(length.to_le_bytes());
-    archive.extend(offset.to_le_bytes());
-    archive.extend([0, 0]);
-    archive
 }
 
 const DOCX: (&str, &[(&str, &str)]) = (

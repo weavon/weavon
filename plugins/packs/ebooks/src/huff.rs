@@ -1,4 +1,5 @@
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Kept, Work, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use crate::palm::{be_u16, be_u32};
 use crate::{MAX_DEPTH, MAX_DICTIONARY_BYTES};
@@ -27,8 +28,10 @@ pub(crate) struct Huffman {
     lookup: [Lookup; 256],
     min_code: [u64; 33],
     max_code: [u64; 33],
-    phrases: Vec<Phrase>,
+    phrases: Kept<Vec<Phrase>>,
     dictionary_bytes: usize,
+    /// The steps ask the host through it. It has no other limit.
+    work: Work,
 }
 
 fn shifted(value: u32, length: u32) -> u64 {
@@ -71,8 +74,9 @@ impl Huffman {
             lookup,
             min_code,
             max_code,
-            phrases: Vec::new(),
+            phrases: Kept::default(),
             dictionary_bytes: 0,
+            work: Work::new(u64::MAX),
         })
     }
 
@@ -95,18 +99,19 @@ impl Huffman {
             return Err(Failure::Malformed);
         }
         let count = (1usize << bits).min(total.saturating_sub(self.phrases.len()));
-        for number in 0..count {
+        for number in fueled(0..count) {
             let offset = be_u16(cdic, CDIC_HEADER + 2 * number).ok_or(Failure::Malformed)?;
             let at = CDIC_HEADER + usize::from(offset);
             let header = be_u16(cdic, at).ok_or(Failure::Malformed)?;
             let len = usize::from(header & 0x7FFF);
             let bytes = cdic.get(at + 2..at + 2 + len).ok_or(Failure::Malformed)?;
             self.charge(PHRASE_ENTRY_BYTES + len)?;
-            self.phrases.push(if header & 0x8000 != 0 {
+            let phrase = if header & 0x8000 != 0 {
                 Phrase::Plain(bytes.to_vec())
             } else {
                 Phrase::Packed(bytes.to_vec())
-            });
+            };
+            push(&mut self.phrases, phrase)?;
         }
         Ok(())
     }
@@ -175,6 +180,8 @@ impl Huffman {
         depth: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), Failure> {
+        const UNITS_PER_PHRASE: u64 = 400;
+        self.work.spend(1, UNITS_PER_PHRASE)?;
         let slot = self.phrases.get_mut(index).ok_or(Failure::Malformed)?;
         let plain = match std::mem::replace(slot, Phrase::Busy) {
             Phrase::Plain(bytes) => bytes,
@@ -188,6 +195,7 @@ impl Huffman {
         if depth > 0 {
             self.charge(plain.len())?;
         }
+        self.work.spend(plain.len(), 1)?;
         out.extend_from_slice(&plain);
         if let Some(slot) = self.phrases.get_mut(index) {
             *slot = Phrase::Plain(plain);

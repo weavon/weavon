@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_scene::SceneContext as _;
 use weavon_scene::tree::PandocCell;
 
 use crate::CrateResult as Result;
@@ -251,7 +252,7 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
         blocks,
         ..Pandoc::default()
     };
-    context.scene = scene.map(|scene| Arc::new(scene.finish(&doc)));
+    context.set_scene(scene.map(|scene| Arc::new(scene.finish(&doc))));
     Ok(doc)
 }
 
@@ -1029,7 +1030,7 @@ mod tests {
         );
         let bytes =
             build_workbook_with_parts(&sheet, &[("xl/worksheets/_rels/sheet1.xml.rels", &rels)]);
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             let table = read_xlsx_table(&bytes, &mut Context::pure().with_compat(mode))
                 .unwrap()
                 .unwrap();

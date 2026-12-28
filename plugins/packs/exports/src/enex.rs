@@ -1,15 +1,16 @@
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Attr, Block, Inline, Meta, Target};
-use weavon_plugin_kit::doc::{DocumentWriter, words};
+use weavon_ast::{Attr, Block, Inline, Target};
+use weavon_plugin_kit::doc::{DocumentWriter, concat, copy, join, words};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
 use weavon_plugin_kit::read;
-use weavon_plugin_kit::xml::{self, MAX_XML_BYTES, attr, text};
-use weavon_plugin_sdk::{Failure, Input, Output};
+use weavon_plugin_kit::work::{Kept, append, check_fuel, collect};
+use weavon_plugin_kit::xml::{self, MAX_XML_BYTES, attr, child, children, text};
+use weavon_plugin_sdk::{Failure, Input, Output, has_room, proceed};
 
 use crate::MAX_TAG_BYTES;
 use crate::md5::Md5;
 
-const CHUNK: u64 = 64 << 10;
+const CHUNK: u64 = 16 << 10;
 
 struct Stream<'i> {
     input: &'i Input,
@@ -60,6 +61,7 @@ impl<'i> Stream<'i> {
         sink: &mut dyn FnMut(&[u8]) -> Result<(), Failure>,
     ) -> Result<bool, Failure> {
         loop {
+            check_fuel(0)?;
             let window = self.window(1)?;
             if window.is_empty() {
                 return Ok(false);
@@ -79,11 +81,13 @@ impl<'i> Stream<'i> {
         needle: &[u8],
         sink: &mut dyn FnMut(&[u8]) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
+        const UNITS_PER_SEARCHED_BYTE: u64 = 120;
         loop {
             let window = self.window(needle.len())?;
             if window.len() < needle.len() {
                 return Err(Failure::Malformed);
             }
+            check_fuel(window.len() as u64 * UNITS_PER_SEARCHED_BYTE)?;
             if let Some(at) = find(window, needle) {
                 sink(window.get(..at).unwrap_or_default())?;
                 self.at += at + needle.len();
@@ -189,7 +193,8 @@ impl DataDigest {
 }
 
 fn push(note: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Failure> {
-    if (note.len() + bytes.len()) as u64 > MAX_XML_BYTES {
+    let is_long = (note.len() + bytes.len()) as u64 > MAX_XML_BYTES;
+    if is_long || !has_room(note.try_reserve(bytes.len())) {
         return Err(Failure::Limit);
     }
     note.extend_from_slice(bytes);
@@ -197,6 +202,8 @@ fn push(note: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Failure> {
 }
 
 fn note_with_digests(stream: &mut Stream<'_>) -> Result<Vec<u8>, Failure> {
+    /// The fuel to decode a character of an attachment and to add it to the digest.
+    const UNITS_PER_DATA_BYTE: u64 = 105;
     let mut note = Vec::new();
     loop {
         if !stream.seek_tag(&mut |bytes| push(&mut note, bytes))? {
@@ -226,6 +233,7 @@ fn note_with_digests(stream: &mut Stream<'_>) -> Result<Vec<u8>, Failure> {
             let mut data = DataDigest::new();
             if !tag.ends_with(b"/") {
                 stream.past(b"</data>", &mut |bytes| {
+                    check_fuel(bytes.len() as u64 * UNITS_PER_DATA_BYTE)?;
                     data.push(bytes);
                     Ok(())
                 })?;
@@ -246,27 +254,47 @@ struct Resource {
 }
 
 fn resource(number: usize, element: &XmlElement) -> Resource {
-    let data = element.child_local("data");
+    let data = child(element, "data");
     let hash = data.and_then(|data| attr(data, "hash")).unwrap_or_default();
-    let name = element
-        .child_local("resource-attributes")
-        .and_then(|attributes| attributes.child_local("file-name"))
+    let name = child(element, "resource-attributes")
+        .and_then(|attributes| child(attributes, "file-name"))
         .map(text)
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| format!("resource-{number}"));
     Resource {
-        hash: hash.to_owned(),
+        hash: copy(hash),
         name,
-        mime: element.child_local("mime").map(text).unwrap_or_default(),
-        size: data
-            .and_then(|data| attr(data, "size"))
-            .unwrap_or_default()
-            .to_owned(),
+        mime: child(element, "mime").map(text).unwrap_or_default(),
+        size: copy(data.and_then(|data| attr(data, "size")).unwrap_or_default()),
     }
 }
 
 struct Enml<'r> {
     resources: &'r [Resource],
+    /// The fuel to compare a hash with the hash of each resource.
+    units_per_search: u64,
+}
+
+impl<'r> Enml<'r> {
+    fn new(resources: &'r [Resource]) -> Self {
+        const UNITS_PER_RESOURCE: u64 = 40;
+        const UNITS_PER_BYTE: u64 = 5;
+        let units = resources.iter().map(|resource| {
+            let bytes = resource.hash.len() as u64;
+            UNITS_PER_RESOURCE + bytes * UNITS_PER_BYTE
+        });
+        Enml {
+            resources,
+            units_per_search: units.sum(),
+        }
+    }
+
+    fn find(&self, hash: &str) -> Option<&'r Resource> {
+        let mut resources = self.resources.iter();
+        proceed(self.units_per_search)
+            .then(|| resources.find(|resource| resource.hash == hash))
+            .flatten()
+    }
 }
 
 impl Dialect for Enml<'_> {
@@ -291,11 +319,10 @@ impl Dialect for Enml<'_> {
             }
             "en-media" => {
                 let hash = attr(element, "hash").unwrap_or_default();
-                let found = self.resources.iter().find(|resource| resource.hash == hash);
-                let Some(resource) = found else {
+                let Some(resource) = self.find(hash) else {
                     return words(attr(element, "type").unwrap_or("attachment"));
                 };
-                let target = Target::new(resource.name.as_str(), "");
+                let target = Target::new(copy(&resource.name), "");
                 if resource.mime.starts_with("image/") {
                     vec![Inline::image(
                         Attr::default(),
@@ -330,29 +357,32 @@ fn time(text: &str) -> String {
         {
             format!("{year}-{month}-{day}T{hour}:{minute}:{second}Z")
         }
-        _ => text.to_owned(),
+        _ => copy(text),
     }
 }
 
 fn fields(note: &XmlElement) -> Vec<(Vec<Inline>, Vec<Vec<Block>>)> {
-    let attributes = note.child_local("note-attributes");
-    let field = |local: &str| attributes.and_then(|attributes| attributes.child_local(local));
-    let tags: Vec<String> = note.children_local("tag").map(text).collect();
+    let attributes = child(note, "note-attributes");
+    let field = |local: &str| attributes.and_then(|attributes| child(attributes, local));
+    let tags: Kept<Vec<String>> = Kept::new(children(note, "tag").map(text).collect());
     let mut fields = vec![
         (
             "Created",
-            note.child_local("created").map(|e| words(&time(&text(e)))),
+            child(note, "created").map(|e| words(&time(&text(e)))),
         ),
         (
             "Updated",
-            note.child_local("updated").map(|e| words(&time(&text(e)))),
+            child(note, "updated").map(|e| words(&time(&text(e)))),
         ),
-        ("Tags", (!tags.is_empty()).then(|| words(&tags.join(", ")))),
+        (
+            "Tags",
+            (!tags.is_empty()).then(|| words(&join(&tags, ", "))),
+        ),
         ("Author", field("author").map(|e| words(&text(e)))),
     ];
     let source = field("source-url").map(text).filter(|url| !url.is_empty());
     let source = source.map(|url| {
-        let target = Target::new(url.as_str(), "");
+        let target = Target::new(copy(&url), "");
         vec![Inline::link(Attr::default(), words(&url), target)]
     });
     fields.push(("Source", source));
@@ -370,7 +400,7 @@ fn write_note(
     note: &XmlElement,
     number: usize,
 ) -> Result<(), Failure> {
-    let title = note.child_local("title").map(text).unwrap_or_default();
+    let title = child(note, "title").map(text).unwrap_or_default();
     let id = format!("note-{number}");
     doc.block(Block::header(
         1,
@@ -381,46 +411,40 @@ fn write_note(
     if !fields.is_empty() {
         doc.block(Block::DefinitionList(fields))?;
     }
-    let resources: Vec<Resource> = note
-        .children_local("resource")
-        .enumerate()
-        .map(|(at, element)| resource(at + 1, element))
-        .collect();
-    if let Some(content) = note.child_local("content") {
+    let resources = children(note, "resource").enumerate();
+    let resources = resources.map(|(at, element)| resource(at + 1, element));
+    let resources: Kept<Vec<Resource>> = Kept::new(resources.collect());
+    if let Some(content) = child(note, "content") {
         let enml = xml::parse(text(content).as_bytes(), true)?;
-        let dialect = Enml {
-            resources: &resources,
-        };
+        let dialect = Enml::new(&resources);
         Walker::new(&dialect).write(&enml.root().children, 2, doc)?;
     }
     if resources.is_empty() {
         return Ok(());
     }
     doc.block(Block::header(2, Attr::default(), words("Attachments")))?;
-    let items = resources
-        .iter()
-        .map(|resource| {
-            let target = Target::new(resource.name.as_str(), "");
-            let mut inlines = vec![Inline::link(Attr::default(), words(&resource.name), target)];
-            let size = (!resource.size.is_empty()).then(|| format!("{} bytes", resource.size));
-            let details: Vec<&str> = [resource.mime.as_str()]
-                .into_iter()
-                .chain(size.as_deref())
-                .filter(|part| !part.is_empty())
-                .collect();
-            if !details.is_empty() {
-                inlines.push(Inline::Space);
-                inlines.extend(words(&format!("({})", details.join(", "))));
-            }
-            vec![Block::Plain(inlines)]
-        })
-        .collect();
-    doc.block(Block::BulletList(items))
+    let items = resources.iter().map(|resource| {
+        let target = Target::new(copy(&resource.name), "");
+        let mut inlines = vec![Inline::link(Attr::default(), words(&resource.name), target)];
+        let size = (!resource.size.is_empty()).then(|| concat(&[&resource.size, " bytes"]));
+        let details: Vec<&str> = [resource.mime.as_str()]
+            .into_iter()
+            .chain(size.as_deref())
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !details.is_empty() {
+            inlines.push(Inline::Space);
+            let details = concat(&["(", &join(&details, ", "), ")"]);
+            append(&mut inlines, words(&details))?;
+        }
+        Ok(vec![Block::Plain(inlines)])
+    });
+    doc.block(Block::BulletList(collect(items)?))
 }
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let mut stream = Stream::new(input);
-    let mut doc = DocumentWriter::start(output, &Meta::default())?;
+    let mut doc = DocumentWriter::start(output, Kept::default())?;
     let mut number = 0;
     while stream.seek_tag(&mut |_| Ok(()))? {
         if stream.starts_with(b"<!--")? {

@@ -1,7 +1,9 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::mem::ManuallyDrop;
+use std::collections::{BTreeMap, BTreeSet};
 
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::doc::{concat, copy};
+use weavon_plugin_kit::work::{
+    Kept, add, can_find_name, check_fuel, collect, push, release, sort_by_name,
+};
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::manifest::{self, Entry, Fetch};
@@ -111,6 +113,12 @@ const UNITS_PER_TAG: u64 = 5_000;
 /// More than the fuel to release a file of the archive or a line of a manifest.
 const UNITS_PER_RELEASED_PART: u64 = 500;
 
+/// Asks the host for the fuel to find `path` in the names of the files, and to copy it.
+fn check_path(path: &str) -> Result<(), Failure> {
+    const UNITS_PER_BYTE: u64 = 900;
+    check_fuel(path.len() as u64 * UNITS_PER_BYTE)
+}
+
 struct Manifest {
     algorithm: Algorithm,
     is_payload: bool,
@@ -122,7 +130,7 @@ struct Manifest {
 /// that only a manifest names.
 struct Files {
     list: Vec<FileReport>,
-    missing: HashMap<String, usize>,
+    missing: BTreeMap<String, usize>,
     /// The algorithms of the manifests that name the file, one bit for each.
     named: Vec<u8>,
 }
@@ -136,12 +144,13 @@ impl Files {
             return index;
         }
         let index = self.list.len();
-        self.missing.insert(path.to_owned(), index);
-        self.list.push(FileReport {
-            path: path.to_owned(),
+        self.missing.insert(copy(path), index);
+        let report = FileReport {
+            path: copy(path),
             len: None,
             checks: Vec::new(),
-        });
+        };
+        add(&mut self.list, report);
         self.named.push(0);
         index
     }
@@ -171,8 +180,8 @@ impl Files {
 pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let head = weavon_plugin_kit::read(input, 0, input.len().min(512), 512)?;
     // After a failure the run ends, so it uses no fuel to release these parts.
-    let mut report = ManuallyDrop::new(Report::default());
-    let mut source = ManuallyDrop::new(Source::open(input, &head, budget, &mut report.findings)?);
+    let mut report = Kept::new(Report::default());
+    let mut source = Kept::new(Source::open(input, &head, budget, &mut report.findings)?);
     declaration(&mut source, &mut report, budget)?;
     if let Some(tags) = tags(&mut source, "bag-info.txt", budget)? {
         report.info = tags;
@@ -182,7 +191,7 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
             let file = file?;
             let url = file.url.len() as u64 * UNITS_PER_BYTE;
             text.spend(budget, UNITS_PER_FETCH + url + text_units(&file.path))?;
-            report.fetch.push(file);
+            push(&mut report.fetch, file)?;
         }
     }
     let list = source.files().iter().map(|item| FileReport {
@@ -190,14 +199,14 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
         len: Some(item.len),
         checks: Vec::new(),
     });
-    let list: Vec<_> = list.collect();
+    let list = collect(list.map(Ok))?;
     budget.spend_output(list.len() as u64 * UNITS_PER_FILE)?;
-    let mut files = ManuallyDrop::new(Files {
+    let mut files = Kept::new(Files {
         named: vec![0; list.len()],
         list,
-        missing: HashMap::new(),
+        missing: BTreeMap::new(),
     });
-    let manifests = ManuallyDrop::new(manifests(&mut source, &mut files, &mut report, budget)?);
+    let manifests = Kept::new(manifests(&mut source, &mut files, &mut report, budget)?);
     check_names(&manifests, &files.list, &mut report, budget)?;
     let entries = manifests.iter().flat_map(|manifest| &manifest.entries);
     let paths = files.list.iter().map(|file| &file.path);
@@ -217,16 +226,16 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let entries = manifests.iter().map(|manifest| manifest.entries.len());
     let released = files.list.len() + entries.sum::<usize>();
     check_fuel(released as u64 * UNITS_PER_RELEASED_PART)?;
-    drop(ManuallyDrop::into_inner(source));
-    drop(ManuallyDrop::into_inner(manifests));
-    let mut files = ManuallyDrop::into_inner(files);
+    drop(Kept::into_inner(source));
+    drop(Kept::into_inner(manifests));
+    let mut files = Kept::into_inner(files);
     if !files.missing.is_empty() {
-        files.list.sort_by(|a, b| a.path.cmp(&b.path));
+        sort_by_name(&mut files.list, |file| &file.path);
     }
     let is_payload = |file: &FileReport| file.path.starts_with(PAYLOAD);
     (report.payload, report.tags) = files.list.into_iter().partition(is_payload);
     oxum(&mut report)?;
-    Ok(ManuallyDrop::into_inner(report))
+    Ok(Kept::into_inner(report))
 }
 
 fn tags(
@@ -249,13 +258,14 @@ fn declaration(
     budget: &mut Budget,
 ) -> Result<(), Failure> {
     const FILE: &str = "bagit.txt";
-    let tags = tags(source, FILE, budget)?.unwrap_or_default();
+    const UNITS_PER_RELEASED_TAG: u64 = 800;
+    let tags = Kept::new(tags(source, FILE, budget)?.unwrap_or_default());
     let value = |label: &str| {
         let tag = tags.iter().find(|(known, _)| known == label);
         tag.map(|(_, value)| value.as_str())
     };
     match value("BagIt-Version") {
-        Some(version) => version.clone_into(&mut report.version),
+        Some(version) => report.version = copy(version),
         None => report
             .findings
             .error(FILE, "The file has no BagIt-Version."),
@@ -264,12 +274,18 @@ fn declaration(
         Some(encoding) if encoding.eq_ignore_ascii_case("UTF-8") => {}
         Some(encoding) => report.findings.warning(
             FILE,
-            format!("The plugin reads the tag files as UTF-8, and their encoding is {encoding}."),
+            concat(&[
+                "The plugin reads the tag files as UTF-8, and their encoding is ",
+                encoding,
+                ".",
+            ]),
         ),
         None => report
             .findings
             .error(FILE, "The file has no Tag-File-Character-Encoding."),
     }
+    let released = tags.len() as u64 * UNITS_PER_RELEASED_TAG;
+    release(tags, released);
     Ok(())
 }
 
@@ -281,7 +297,7 @@ fn manifests(
     budget: &mut Budget,
 ) -> Result<Vec<Manifest>, Failure> {
     let findings = &mut report.findings;
-    let mut manifests: ManuallyDrop<Vec<Manifest>> = ManuallyDrop::new(Vec::new());
+    let mut manifests: Kept<Vec<Manifest>> = Kept::new(Vec::new());
     for index in 0..source.files().len() {
         let path = files.list[index].path.clone();
         let Some(name) = path.strip_suffix(".txt").filter(|name| !name.contains('/')) else {
@@ -295,7 +311,7 @@ fn manifests(
             },
         };
         let Some(algorithm) = Algorithm::from_name(token) else {
-            let text = format!("The plugin does not know the algorithm {token}.");
+            let text = concat(&["The plugin does not know the algorithm ", token, "."]);
             findings.add(Level::NotChecked, path, text);
             continue;
         };
@@ -306,13 +322,19 @@ fn manifests(
             continue;
         }
         let text = source.text(&path, budget)?.unwrap_or_default();
-        let mut entries = ManuallyDrop::new(Vec::new());
+        let mut entries = Kept::new(Vec::new());
         for entry in manifest::entries(&text.text) {
-            check_fuel(0)?;
             let entry = entry?;
+            check_path(&entry.path)?;
             if entry.digest.0.len() != algorithm.digest_len() {
                 let name = algorithm.name();
-                let text = format!("The digest of {} is not a {name} digest.", entry.path);
+                let text = concat(&[
+                    "The digest of ",
+                    &entry.path,
+                    " is not a ",
+                    name,
+                    " digest.",
+                ]);
                 findings.error(&path, text);
             }
             let index = files.index(&entry.path, source);
@@ -330,12 +352,12 @@ fn manifests(
             } else {
                 text.spend(budget, units)?;
             }
-            entries.push((entry, index));
+            push(&mut entries, (entry, index))?;
         }
         manifests.push(Manifest {
             algorithm,
             is_payload,
-            entries: ManuallyDrop::into_inner(entries),
+            entries: Kept::into_inner(entries),
         });
     }
     let rank = |algorithm| Algorithm::ALL.iter().position(|known| *known == algorithm);
@@ -345,7 +367,7 @@ fn manifests(
     if report.algorithms.is_empty() {
         findings.error("manifest", "The bag has no payload manifest.");
     }
-    Ok(ManuallyDrop::into_inner(manifests))
+    Ok(Kept::into_inner(manifests))
 }
 
 fn check_names(
@@ -359,11 +381,13 @@ fn check_names(
     let fetched = report.fetch.iter().map(|fetch| fetch.path.as_str());
     let mut paths = BTreeSet::new();
     for path in missing.map(|file| file.path.as_str()).chain(fetched) {
-        check_fuel(0)?;
+        if !can_find_name(path.len()) {
+            return Err(Failure::Limit);
+        }
         paths.insert(path);
     }
     for path in paths {
-        check_fuel(0)?;
+        check_path(path)?;
         if let Some(problem) = path_problem(path) {
             findings.error(path, problem);
         }
@@ -402,9 +426,13 @@ fn check_names(
     Ok(())
 }
 
-fn fetched(fetch: &[Fetch]) -> Result<HashSet<&str>, Failure> {
-    let paths = fetch.iter().map(|fetch| fetch.path.as_str());
-    paths.map(|path| check_fuel(0).map(|()| path)).collect()
+fn fetched(fetch: &[Fetch]) -> Result<BTreeSet<&str>, Failure> {
+    let mut paths = BTreeSet::new();
+    for file in fetch {
+        check_path(&file.path)?;
+        paths.insert(file.path.as_str());
+    }
+    Ok(paths)
 }
 
 fn digests(
@@ -420,7 +448,7 @@ fn digests(
         let algorithm = manifest.algorithm;
         let name = algorithm.name();
         for (entry, index) in &manifest.entries {
-            check_fuel(0)?;
+            check_path(&entry.path)?;
             let file = &mut files[*index];
             let check = match file.len {
                 None => Check::Missing,
@@ -480,7 +508,8 @@ fn oxum(report: &mut Report) -> Result<(), Failure> {
     let actual = format!("{bytes}.{count}");
     let fetched = fetched(&report.fetch)?;
     let mut missing = report.payload.iter().filter(|file| file.len.is_none());
-    let is_waiting = missing.any(|file| fetched.contains(file.path.as_str()));
+    let is_waiting =
+        missing.any(|file| check_path(&file.path).is_ok() && fetched.contains(file.path.as_str()));
     if *value == actual {
         report
             .findings
@@ -489,7 +518,13 @@ fn oxum(report: &mut Report) -> Result<(), Failure> {
         let text = "The bag does not have each payload file.";
         report.findings.add(Level::NotChecked, LABEL, text);
     } else {
-        let text = format!("The value is {value}, and the payload has {actual}.");
+        let text = concat(&[
+            "The value is ",
+            value,
+            ", and the payload has ",
+            &actual,
+            ".",
+        ]);
         report.findings.error(LABEL, text);
     }
     Ok(())

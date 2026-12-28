@@ -3,6 +3,7 @@
 //! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
 
 use std::sync::Arc;
+use weavon_scene::SceneContext as _;
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline, Pandoc};
@@ -121,7 +122,7 @@ impl Docx {
     }
 
     fn scene(&self) -> TestResult<Arc<SceneDoc>> {
-        let scene = self.read(CompatMode::Native)?.1.scene;
+        let scene = self.read(CompatMode::Native)?.1.take_scene();
         Ok(scene.ok_or("Native mode fills the layout model.")?)
     }
 }
@@ -252,10 +253,7 @@ fn a_break_outside_a_run_breaks_the_line_only_in_native_mode() -> TestResult {
         docx.texts(CompatMode::Native)?,
         ["a/b/c", "d/e/f", "g/h", "i"]
     );
-    assert_eq!(
-        docx.texts(CompatMode::Pandoc3_14)?,
-        ["abc", "def", "gh", "i"]
-    );
+    assert_eq!(docx.texts(CompatMode::Pandoc)?, ["abc", "def", "gh", "i"]);
     assert_eq!(
         body_texts(&*docx.scene()?),
         ["a/b/c", "d^e|f", "g/h", "/i/"]
@@ -301,7 +299,7 @@ fn text_in_a_symbol_font_reads_as_the_symbols_that_word_shows() -> TestResult {
     assert_eq!(docx.texts(CompatMode::Native)?, native);
     assert_eq!(body_texts(&*docx.scene()?), native);
     assert_eq!(
-        docx.texts(CompatMode::Pandoc3_14)?,
+        docx.texts(CompatMode::Pandoc)?,
         [
             "⮚▪🗹■",
             "☑⬜",
@@ -343,7 +341,7 @@ fn a_symbol_font_bullet_gives_the_label_that_word_shows() -> TestResult {
         );
         let task = if is_task { "☐ a" } else { "a" };
         assert_eq!(docx.texts(CompatMode::Native)?, [task], "{font} {label}");
-        assert_eq!(docx.texts(CompatMode::Pandoc3_14)?, ["a"], "{font} {label}");
+        assert_eq!(docx.texts(CompatMode::Pandoc)?, ["a"], "{font} {label}");
         let scene = docx.scene()?;
         let list = scene.para(paras(&scene, scene.body())[0]).list.clone();
         assert_eq!(
@@ -417,12 +415,12 @@ fn a_tab_character_in_the_text_is_a_tab() -> TestResult {
 
 #[test]
 fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
-    let (doc, context) = letterhead().read(CompatMode::Native)?;
+    let (doc, mut context) = letterhead().read(CompatMode::Native)?;
     let texts: Vec<String> = doc.blocks.iter().map(block_text).collect();
     assert_eq!(texts, ["Body"], "the header is not body text");
     let logo = context.media.get("media/logo.png").ok_or("no logo")?;
     assert_eq!(logo.contents, PNG);
-    let scene = context.scene.ok_or("no scene")?;
+    let scene = context.take_scene().ok_or("no scene")?;
     let header = first_section(&scene)?.headers.default.ok_or("no header")?;
     assert_eq!(
         story_text(&scene, header),

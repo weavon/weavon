@@ -5,6 +5,7 @@ use weavon_citeproc::csljson::reference_to_meta;
 use weavon_citeproc::reference::{Date, DateParts, Reference, Val, Variable, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
 use weavon_core::shared::PushCold as _;
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::{Context, Limits};
 use weavon_latex_reader::FieldOptions;
 
@@ -148,7 +149,7 @@ impl<'a> Record<'a> {
                 if let Inline::Span(b) = item
                     && b.0.classes.is_empty()
                     && b.1.iter().any(|item| matches!(item, Inline::Str(text)
-                        if text.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(char::is_lowercase))))
+                        if text.split(|c: char| !is_haskell_alphanum(c)).any(|word| word.starts_with(char::is_lowercase))))
                 {
                     b.0.classes.push(weavon_core::shared::text_from("nocase"));
                 }

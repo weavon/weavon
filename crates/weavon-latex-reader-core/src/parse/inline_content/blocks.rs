@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
@@ -240,7 +241,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     fn finish_span_round(
         &mut self,
-        round: Option<(usize, usize, weavon_core::spans::RecorderMark)>,
+        round: Option<(usize, usize, weavon_core::RecorderMark)>,
         blocks: &[Block],
     ) {
         let Some((start, count, mark)) = round else {
@@ -350,17 +351,17 @@ impl<'a, 'c> Parser<'a, 'c> {
                     let text = self.tok_text(tok);
                     mode = inside == 0 && MODES.contains(&text);
                     inside += 1;
-                    only_letters &= text.chars().all(char::is_alphabetic);
+                    only_letters &= text.chars().all(is_haskell_alpha);
                 }
                 Kind::Space => {
                     inside += 1;
                     only_letters = false;
                 }
                 Kind::Other(c)
-                    if c.is_alphanumeric() || matches!(c, ',' | '+' | '-' | '|' | '@' | ':') =>
+                    if is_haskell_alphanum(c) || matches!(c, ',' | '+' | '-' | '|' | '@' | ':') =>
                 {
                     inside += 1;
-                    only_letters &= c.is_alphabetic();
+                    only_letters &= is_haskell_alpha(c);
                 }
                 _ => return None,
             }

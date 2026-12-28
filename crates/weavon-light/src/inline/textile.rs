@@ -3,6 +3,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, Target};
 use weavon_core::Extension;
+use weavon_core::shared::is_haskell_alphanum;
 
 use super::{Atom, Cursor, EQUALS, Matches, Parser, UNDERSCORES, attributes};
 
@@ -36,7 +37,7 @@ impl Parser<'_> {
                 )));
             }
         }
-        if ch.is_ascii_uppercase() && !prev.is_some_and(char::is_alphanumeric) {
+        if ch.is_ascii_uppercase() && !prev.is_some_and(is_haskell_alphanum) {
             let len = rest.bytes().take_while(u8::is_ascii_uppercase).count();
             if len >= 2
                 && weavon_core::shared::str_from(rest, len).starts_with('(')
@@ -83,8 +84,8 @@ impl Parser<'_> {
                 )));
             }
             if ch == '\''
-                && (prev.is_some_and(char::is_alphanumeric)
-                    && after_char.starts_with(char::is_alphanumeric)
+                && (prev.is_some_and(is_haskell_alphanum)
+                    && after_char.starts_with(is_haskell_alphanum)
                     || rest.starts_with("'("))
             {
                 return Break(Some((

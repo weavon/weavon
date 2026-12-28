@@ -29,6 +29,12 @@ impl fmt::Display for ObjRef {
 pub struct Name(Vec<u8>);
 
 impl Name {
+    /// Decodes the name as UTF-8 and replaces invalid sequences.
+    pub fn into_string_lossy(self) -> String {
+        String::from_utf8(self.0)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+    }
+
     /// Returns the name with these bytes.
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
         Name(bytes.into())
@@ -108,6 +114,11 @@ impl PdfString {
 /// A PDF dictionary. The entries keep their order, and each key occurs once.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Dict(Vec<(Name, Object)>);
+
+/// Consumes a dictionary in entry order, including explicit null values.
+pub fn into_entries(dict: Dict) -> Vec<(Name, Object)> {
+    dict.0
+}
 
 const SMALL_DICT: usize = 16;
 
@@ -253,6 +264,18 @@ pub enum Object {
     Dict(Dict),
     /// An indirect reference, as in `12 0 R`.
     Ref(ObjRef),
+}
+
+impl From<i64> for Object {
+    fn from(value: i64) -> Self {
+        Self::Int(value)
+    }
+}
+
+impl From<f64> for Object {
+    fn from(value: f64) -> Self {
+        Self::Real(value)
+    }
 }
 
 impl Object {

@@ -1,5 +1,6 @@
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, SortCold};
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::Wiki;
 use crate::reader::is_code_block_tag;
@@ -653,8 +654,9 @@ impl<'a> Scan<'a> {
             let name_start = at + offset + width;
             if wiki != Wiki::Media
                 || width == 3
-                || weavon_core::shared::str_from(self.text, name_start)
-                    .starts_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | ':' | '#'))
+                || weavon_core::shared::str_from(self.text, name_start).starts_with(|ch: char| {
+                    is_haskell_alphanum(ch) || matches!(ch, '_' | ':' | '#')
+                })
             {
                 braces.push((at + offset, width));
             }

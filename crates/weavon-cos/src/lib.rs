@@ -68,6 +68,10 @@ mod parser;
 #[cfg(feature = "document")]
 mod pdfx;
 #[cfg(feature = "document")]
+mod raw;
+#[cfg(feature = "document")]
+pub mod read;
+#[cfg(feature = "document")]
 mod redact;
 #[cfg(feature = "document")]
 mod repair;
@@ -116,12 +120,13 @@ pub use {
     optimize::{OptimizeOptions, OptimizeStats, optimize_pdf},
     page_range::{PageRange, PageRangeError},
     pages::Page,
-    parser::parse_object,
+    parser::{parse_object, parse_object_at, parse_raw_object, parse_raw_object_at},
     pdfx::{
         CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfAClaim,
         PdfXFinding, PdfXProfile, PdfXReport, PdfXRuleId, StandardClaims, Xmp, check_facturx,
         check_pdfx, check_pdfx_source, remove_claims, unshared_claims,
     },
+    raw::{RawDict, RawNumber, RawObject},
     redact::{
         LeakPlace, PdfAudit, RedactOptions, RedactStats, RedactTarget, RedactionLeak,
         RedactionReport, RemainingText, audit_text, count_text_matches, redact_pdf, remaining_text,
@@ -129,7 +134,7 @@ pub use {
     },
     repair::object_header,
     revision::{Anomaly, AnomalyKind},
-    serialize::write_object,
+    serialize::{write_object, write_raw_object},
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },

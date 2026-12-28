@@ -1,8 +1,6 @@
-use std::mem::ManuallyDrop;
-
 use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_sdk::{Failure, Input, Output};
+use weavon_plugin_kit::work::{Kept, check_fuel, push};
+use weavon_plugin_sdk::{Failure, Input, Output, fueled, has_room};
 
 use super::manifest;
 use super::verify::{Check, FileReport, Summary, verify};
@@ -18,7 +16,7 @@ const UNITS_PER_MANIFEST_BYTE: u64 = 100;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     // The run ends after the report, so it uses no fuel to release the report.
-    let report = ManuallyDrop::new(verify(input, &mut Budget::plugin(input))?);
+    let report = Kept::new(verify(input, &mut Budget::plugin(input))?);
     let title = report
         .info
         .iter()
@@ -34,7 +32,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     })?;
     let (files, bytes) = report.payload_size();
     let algorithms: Vec<&str> = report.algorithms.iter().map(|known| known.name()).collect();
-    let mut facts = vec![
+    let facts = [
         ("BagIt version", Cell::text(&report.version)),
         (
             "Payload",
@@ -43,8 +41,8 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         ("Algorithms", Cell::text(&algorithms.join(", "))),
     ];
     let info = report.info.iter();
-    facts.extend(info.map(|(label, value)| (label.as_str(), Cell::text(value))));
-    page.facts(facts)?;
+    let info = info.map(|(label, value)| (label.as_str(), Cell::text(value)));
+    page.facts(facts.into_iter().chain(info))?;
     page.findings(&report.findings)?;
     write_files("Payload files", &report.payload, &mut page)?;
     write_files("Tag files", &report.tags, &mut page)?;
@@ -64,30 +62,32 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
 }
 
 fn write_files(title: &str, files: &[FileReport], page: &mut Page<'_>) -> Result<(), Failure> {
+    const MAX_CHECK_BYTES: usize = 64;
     if files.is_empty() {
         return Ok(());
     }
     page.heading(1, title)?;
     let rows = files.iter().map(|file| {
-        let checks: Vec<String> = file
-            .checks
-            .iter()
-            .map(|(algorithm, check)| {
-                let result = match check {
-                    Check::Match => "matches",
-                    Check::Mismatch => "does not match",
-                    Check::Missing => "no file",
-                    Check::Unreadable => "cannot be read",
-                    Check::NotChecked => "not checked",
-                };
-                format!("{} {result}", algorithm.name())
-            })
-            .collect();
+        let mut checks = String::new();
+        for (algorithm, check) in fueled(file.checks.iter()) {
+            let result = match check {
+                Check::Match => "matches",
+                Check::Mismatch => "does not match",
+                Check::Missing => "no file",
+                Check::Unreadable => "cannot be read",
+                Check::NotChecked => "not checked",
+            };
+            let separator = if checks.is_empty() { "" } else { ", " };
+            if !has_room(checks.try_reserve(MAX_CHECK_BYTES)) {
+                break;
+            }
+            checks.extend([separator, algorithm.name(), " ", result]);
+        }
         let len = file.len.map(|len| len.to_string());
         vec![
             Cell::code(&file.path),
             Cell::text(&len.unwrap_or_default()),
-            Cell::text(&checks.join(", ")),
+            Cell::text(&checks),
         ]
     });
     page.table(&["File", "Bytes", "Fixity"], rows)
@@ -100,11 +100,11 @@ pub(crate) fn write_manifest(
     output: &mut Output,
 ) -> Result<(), Failure> {
     check_fuel(text.len() as u64 * UNITS_PER_MANIFEST_BYTE)?;
-    let mut entries = ManuallyDrop::new(Vec::new());
+    let mut entries = Kept::new(Vec::new());
     for entry in manifest::entries(text) {
         let entry = entry?;
         budget.spend_output(UNITS_PER_ENTRY + text_units(&entry.path))?;
-        entries.push(entry);
+        push(&mut entries, entry)?;
     }
     let algorithm = manifest::detect(text).ok_or(Failure::UnknownFormat)?;
     let mut page = Page::start(output, "BagIt manifest")?;

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_scene::SceneContext as _;
 
 /// Builds a minimal synthetic `sbix`-only SFNT font file (no `glyf`/`loca`)
 /// mapping U+1F469 to glyph 1, portable across macOS, Linux, and Windows CI.
@@ -296,6 +297,14 @@ fn default_pdf_omits_false_pdfua1_claim_when_ua_checks_fail() {
         .iter()
         .find(|d| d.code == "W_PDF_UA_NONCOMPLIANT")
         .expect("expected W_PDF_UA_NONCOMPLIANT diagnostic");
+    assert!(
+        ua_warn
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("weavon lint")),
+        "{:?}",
+        ua_warn.help
+    );
     assert!(
         ua_warn.message.contains("pdfua.figure_alt"),
         "{}",
@@ -1345,7 +1354,7 @@ fn word_cell_bookmark_only_para_keeps_line_and_leading_blank() {
         let document = doc(&[], vec![tbl, Block::Para(vec![link("#bma", "L")])]);
         let mut ctx = Context::pure();
         ctx.set_compat_mode(CompatMode::Native);
-        ctx.scene = Some(Arc::new(b.finish(&document).scene));
+        ctx.set_scene(Some(Arc::new(b.finish(&document).scene)));
         write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap()
     };
 

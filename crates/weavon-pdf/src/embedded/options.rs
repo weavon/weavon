@@ -90,7 +90,7 @@ pub struct EmbeddedPdfOptions {
     /// [`PdfFallbackMode::Off`]. The `pdf-fallback` metadata field never
     /// enables an external engine.
     pub fallback: Option<PdfFallbackMode>,
-    /// The number of body columns: 1 or 2. The default is 1.
+    /// The number of body columns, from 1 to 6. The default is 1.
     pub columns: usize,
     /// The text at the left of the page header. `{page}`, `{pages}` and
     /// `{title}` become the page number, the page count and the title.

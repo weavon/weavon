@@ -63,7 +63,7 @@ pub(crate) fn write(
             },
         )?;
         if fields.get("body").is_none() {
-            fields.insert("body", Val::Simple(layout::literal(text)));
+            fields.insert("body", Val::from(layout::literal(text)));
         }
         return Ok(context.render_template(template, &fields, None)?);
     }

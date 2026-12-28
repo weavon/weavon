@@ -90,14 +90,7 @@ impl<'d> Layout<'d, '_> {
 
     pub(super) fn content_box_for(&self, page_index: usize) -> (f64, f64) {
         let g = self.page_geom(page_index);
-        let full = g.width - g.left - g.right;
-        if self.columns_on {
-            let count = self.s.columns as f64;
-            let gap = (self.s.font_size * 2.0).min(full / 4.0);
-            (g.left, (full - gap * (count - 1.0)) / count)
-        } else {
-            (g.left, full)
-        }
+        (g.left, self.column_geometry(g).1)
     }
 
     pub(super) fn top(&self) -> f64 {
@@ -116,26 +109,12 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    fn bottom_of(&self, page: usize) -> f64 {
+    pub(super) fn bottom_of(&self, page: usize) -> f64 {
         self.page_geom(page).bottom + self.foot.reserved(page)
     }
 
     pub(super) fn content_box(&self) -> (f64, f64) {
-        let g = self.page_geom(self.page);
-        let full = g.width - g.left - g.right;
-        if self.columns_on {
-            let count = self.s.columns as f64;
-            let gap = (self.s.font_size * 2.0).min(full / 4.0);
-            (g.left, (full - gap * (count - 1.0)) / count)
-        } else {
-            (g.left, full)
-        }
-    }
-
-    pub(super) fn current_column_gap(&self) -> f64 {
-        let g = self.page_geom(self.page);
-        let full = g.width - g.left - g.right;
-        (self.s.font_size * 2.0).min(full / 4.0)
+        self.content_box_for(self.page)
     }
 
     pub(super) fn body_lh(&self) -> f64 {
@@ -217,6 +196,7 @@ impl<'d> Layout<'d, '_> {
             col_top: self.col_top,
             page_top: self.page_top,
             y: self.y,
+            column: self.columns.as_ref().map(|flow| flow.state),
         }
     }
 
@@ -250,6 +230,9 @@ impl<'d> Layout<'d, '_> {
         self.col_top = pos.col_top;
         self.page_top = pos.page_top;
         self.y = pos.y;
+        if let (Some(flow), Some(state)) = (&mut self.columns, pos.column) {
+            flow.state = state;
+        }
         self.pending_gap = 0.0;
     }
 
@@ -270,8 +253,12 @@ impl<'d> Layout<'d, '_> {
         self.total_frame_pad().min(self.max_frame_pad())
     }
 
-    pub(super) fn content_bottom(&self) -> f64 {
+    pub(super) fn page_content_bottom(&self) -> f64 {
         self.bottom() + self.reserved_bottom_pad()
+    }
+
+    pub(super) fn content_bottom(&self) -> f64 {
+        self.column_floor(self.bottom()) + self.reserved_bottom_pad()
     }
 
     pub(super) fn gap(&mut self, gap: f64) {
@@ -280,11 +267,18 @@ impl<'d> Layout<'d, '_> {
 
     pub(super) fn flush_gap(&mut self) {
         if !self.at_top() {
-            let floor = self.content_bottom();
+            let is_empty = self.at_column_top();
+            let mut floor = self.content_bottom();
+            if self.y < floor {
+                floor = self.page_content_bottom();
+            }
             if self.y >= floor {
                 self.y = (self.y - self.pending_gap).max(floor);
             } else {
                 self.y -= self.pending_gap;
+            }
+            if is_empty {
+                self.set_column_head();
             }
         }
         self.pending_gap = 0.0;
@@ -294,7 +288,7 @@ impl<'d> Layout<'d, '_> {
         if self.foot.in_note() {
             return Ok(());
         }
-        while self.y - height < self.content_bottom() - 0.01 && !self.at_top() {
+        while self.y - height < self.content_bottom() - 0.01 && !self.at_fresh_top() {
             self.new_page()?;
         }
         Ok(())
@@ -304,7 +298,7 @@ impl<'d> Layout<'d, '_> {
     /// stepping each enclosing frame below its inner frame by its bottom padding
     /// while staying above the content area bottom when content fit above it.
     pub(super) fn draw_outgoing_frames(&mut self) {
-        if self.frames.is_empty() {
+        if self.frames.is_empty() || self.at_short_top() {
             return;
         }
         let max_pad = self.max_frame_pad();
@@ -332,7 +326,8 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         self.ctx.check_deadline()?;
-        if self.columns_on && self.col + 1 < self.s.columns {
+        if self.col + 1 < self.column_geometry(self.page_geom(self.page)).0 && !self.at_short_top()
+        {
             return self.next_column();
         }
         self.new_physical_page()
@@ -369,6 +364,7 @@ impl<'d> Layout<'d, '_> {
         self.draw_outgoing_frames();
         let old = self.page;
         self.leave_position(old);
+        self.finish_column();
         let (old_box_x, old_box_w) = self.content_box();
         if let Some(p) = self.pages.get_mut(old) {
             self.tags.set_offset(&mut p.fg, 0.0);
@@ -397,14 +393,16 @@ impl<'d> Layout<'d, '_> {
         self.draw_outgoing_frames();
         let index = self.page_index();
         self.leave_position(index);
+        self.finish_column();
         self.col += 1;
-        let (box_x, w) = self.content_box();
-        self.col_dx = self.col as f64 * (w + self.current_column_gap());
+        let g = self.page_geom(index);
+        let (_, w, gap) = self.column_geometry(g);
+        self.col_dx = self.col as f64 * (w + gap);
         if let Some(p) = self.pages.get_mut(index) {
             self.tags.set_offset(&mut p.fg, self.col_dx);
         }
         self.y = self.col_top - self.outer_frame_pad.min(self.max_frame_pad());
-        self.reopen_frames(box_x, w, box_x, w);
+        self.reopen_frames(g.left, w, g.left, w);
         Ok(())
     }
 
@@ -439,6 +437,7 @@ impl<'d> Layout<'d, '_> {
             used_pad = next_used;
         }
         self.page_top = self.y;
+        self.set_column_head();
     }
 
     /// Stops the layout when the finished pages and the current page
@@ -465,6 +464,7 @@ impl<'d> Layout<'d, '_> {
         self.flush_gap();
         self.ensure(min_height)?;
         let at_top = self.at_top();
+        let is_empty = self.at_column_top();
         let frame_x = self.shift_x(x);
         let frame_w = self.effective_width(x, w);
         self.frames.push(Frame {
@@ -479,6 +479,9 @@ impl<'d> Layout<'d, '_> {
         // the frame, so the first block does not break the page again.
         if at_top {
             self.page_top = self.y;
+        }
+        if is_empty {
+            self.set_column_head();
         }
         Ok(())
     }
@@ -646,10 +649,17 @@ impl<'d> Layout<'d, '_> {
             prefix_pads.push(pad_acc.min(max_pad));
             pad_acc += frame.kind.pad_top();
         }
-        let saved_dx = self.col_dx;
+        let (saved_page, saved_dx) = (self.page, self.col_dx);
         let (start_box_x, start_box_w) = self.content_box_for(start_pos.page);
         let start_left = self.page_geom(start_pos.page).left;
-        let start_bottom = self.bottom_of(start_pos.page);
+        // Balanced columns end above the page bottom, and so do their frames.
+        let frames_bottom = |layout: &Self, page: usize, col: usize| {
+            let flow = layout.columns.as_ref();
+            let bottom = layout.bottom_of(page);
+            flow.and_then(|flow| flow.balanced_low(page, col))
+                .map_or(bottom, |low| bottom.max(low))
+        };
+        let start_bottom = frames_bottom(self, start_pos.page, start_pos.col);
         self.switch_page(start_pos.page);
         self.col_dx = start_pos.col_dx;
         for (&frame, &prefix_pad) in outer_frames.iter().zip(&prefix_pads) {
@@ -657,12 +667,10 @@ impl<'d> Layout<'d, '_> {
         }
         let (mut p, mut c) = (start_pos.page, start_pos.col);
         while (p, c) < (furthest.page, furthest.col) {
-            let (slot_top, dx) = if self.columns_on && c + 1 < self.s.columns {
+            let g = self.page_geom(p);
+            let (count, cw, gap) = self.column_geometry(g);
+            let (slot_top, dx) = if c + 1 < count {
                 c += 1;
-                let g = self.page_geom(p);
-                let full = g.width - g.left - g.right;
-                let gap = (self.s.font_size * 2.0).min(full / 4.0);
-                let cw = (full - gap * (self.s.columns as f64 - 1.0)) / self.s.columns as f64;
                 let top = if p == start_pos.page {
                     start_pos.col_top
                 } else {
@@ -694,11 +702,12 @@ impl<'d> Layout<'d, '_> {
                             shifted.w = shifted.w.min((box_right - shifted.x).max(1.0)).max(1.0);
                         }
                     }
-                    let bottom = self.bottom_of(p);
+                    let bottom = frames_bottom(self, p, c);
                     self.draw_frame(shifted, slot_top - prefix_pad, bottom + prefix_pad);
                 }
             }
         }
+        self.switch_page(saved_page);
         self.col_dx = saved_dx;
         let furthest_dx = self.page_geom(furthest.page).left - start_left;
         let (furthest_box_x, furthest_box_w) = self.content_box_for(furthest.page);

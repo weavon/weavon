@@ -1,7 +1,7 @@
 use super::*;
-use weavon_core::shared::IntoText;
+use weavon_core::shared::{IntoText, is_citation_alphanum};
 
-fn bare_key(s: &str) -> Option<(Text, usize)> {
+fn bare_key(s: &str, native: bool) -> Option<(Text, usize)> {
     let rest = s.strip_prefix('@')?;
     let bytes = rest.as_bytes();
     let &b0 = bytes.first()?;
@@ -15,7 +15,7 @@ fn bare_key(s: &str) -> Option<(Text, usize)> {
             let b = bytes[i];
             if b >= 0x80 {
                 // Non-ASCII continuation; fall back to full char iterator.
-                return cite_key_unicode(rest);
+                return cite_key_unicode(rest, native);
             }
             if b.is_ascii_alphanumeric() || b == b'_' {
                 len = i + 1;
@@ -39,7 +39,7 @@ fn bare_key(s: &str) -> Option<(Text, usize)> {
                     break;
                 };
                 if nb >= 0x80 {
-                    return cite_key_unicode(rest);
+                    return cite_key_unicode(rest, native);
                 }
                 if nb.is_ascii_alphanumeric()
                     || nb == b'_'
@@ -56,16 +56,16 @@ fn bare_key(s: &str) -> Option<(Text, usize)> {
         }
         return Some((rest.get(..len)?.into_text(), len + 1));
     }
-    cite_key_unicode(rest)
+    cite_key_unicode(rest, native)
 }
 
 #[cold]
-fn cite_key_unicode(rest: &str) -> Option<(Text, usize)> {
+fn cite_key_unicode(rest: &str, native: bool) -> Option<(Text, usize)> {
     let mut chars = rest.char_indices().peekable();
     let (_, first) = chars.next()?;
     // `*` starts a key too, for the `nocite: '@*'` of all references
     // (oracle: `@*x` is the key `*x`, `@**` the key `*` and a `*`).
-    if !(first.is_alphanumeric() || first == '_' || first == '*') {
+    if !(is_citation_alphanum(first, native) || first == '_' || first == '*') {
         return None;
     }
     let mut len = first.len_utf8();
@@ -74,9 +74,11 @@ fn cite_key_unicode(rest: &str) -> Option<(Text, usize)> {
             c,
             ':' | '.' | '#' | '$' | '%' | '&' | '-' | '+' | '?' | '<' | '>' | '~' | '/'
         ) && chars.peek().is_some_and(|&(_, next)| {
-            next.is_alphanumeric() || next == '_' || (next == '/' && matches!(c, ':' | '/'))
+            is_citation_alphanum(next, native)
+                || next == '_'
+                || (next == '/' && matches!(c, ':' | '/'))
         });
-        if c.is_alphanumeric() || c == '_' || inner_punct {
+        if is_citation_alphanum(c, native) || c == '_' || inner_punct {
             len = offset + c.len_utf8();
         } else {
             break;
@@ -144,12 +146,15 @@ impl Inl<'_, '_> {
             end += 1;
         }
         while let Some(c) = self.s.char_at(end) {
-            if !(c.is_alphanumeric() || c == '_' || ":.#$%&-+?<>~/".contains(c)) {
+            if !(is_citation_alphanum(c, self.p.native_features)
+                || c == '_'
+                || ":.#$%&-+?<>~/".contains(c))
+            {
                 break;
             }
             end += c.len_utf8();
         }
-        let (key, len) = bare_key(self.slice(at, end))?;
+        let (key, len) = bare_key(self.slice(at, end), self.p.native_features)?;
         Some((key, at + len))
     }
 
@@ -166,7 +171,7 @@ impl Inl<'_, '_> {
                 None => (CitationMode::NormalCitation, body),
             };
             if key_slice.starts_with('@')
-                && let Some((id, len)) = bare_key(key_slice)
+                && let Some((id, len)) = bare_key(key_slice, self.p.native_features)
                 && len == key_slice.len()
             {
                 let note = self.cite_note_num();

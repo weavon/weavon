@@ -2,6 +2,7 @@
 
 use std::{io::Read, sync::OnceLock};
 
+use crate::parse::{TEMPLATES, Tokens};
 use crate::tree::Class;
 
 /// Lists the symbol commands in name order with their class, MathML text, and inline text.
@@ -83,6 +84,12 @@ pub(crate) fn eqn_name(text: &str) -> Option<&'static str> {
 /// Returns the StarMath symbol spelling for `text`, if mapped.
 pub(crate) fn starmath_name(text: &str) -> Option<&'static str> {
     table().starmath.get(text)
+}
+
+/// Returns the template of a list of expected tokens.
+pub(crate) fn template(tokens: Tokens) -> &'static str {
+    let templates = &table().templates;
+    templates.get(tokens as usize).copied().unwrap_or_default()
 }
 
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.zlib"));
@@ -171,6 +178,7 @@ struct Table {
     typst: WordMap,
     eqn: WordMap,
     starmath: WordMap,
+    templates: Words,
 }
 
 fn table() -> &'static Table {
@@ -215,6 +223,7 @@ impl Table {
             typst: WordMap::read(input)?,
             eqn: WordMap::read(input)?,
             starmath: WordMap::read(input)?,
+            templates: words(input).filter(|list| list.len() == TEMPLATES.len())?,
         }))
     }
 }
@@ -312,6 +321,9 @@ mod tests {
         }
         for key in original::SIZED {
             assert!(is_delimiter(text(key)));
+        }
+        for (list, text) in table().templates.iter().zip(TEMPLATES) {
+            assert_eq!(*list, text);
         }
         assert_eq!(symbol("\0"), None);
         assert_eq!(char_class('\0'), None);

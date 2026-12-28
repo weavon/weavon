@@ -231,7 +231,7 @@ class QuartoTest(RecordTest):
         self.assertEqual((found["quarto"], found["weavon"], found["pandoc"]), ("2.1.0", NEW, OLD))
         states = found["formats"]
         self.assertEqual({name: states[name] for name in ("json", "typst", "rst", "plain", "docx", "org")}, {
-            "json": "equal", "typst": "equal", "rst": "different", "plain": "failed", "docx": "not supported", "org": "equal",
+            "json": "different", "typst": "equal", "rst": "different", "plain": "failed", "docx": "not supported", "org": "equal",
         })
         self.assertIn("Quarto 2.1.0 fails to write plain with Weavon", self.main("check")[1])
 

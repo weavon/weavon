@@ -271,7 +271,7 @@ pub(super) fn read_cached_document(
     }
     let deps_opt = finalize_recorded_deps(&recorded, &included_files, context.host());
     let reader_changed_context = !context.media.is_empty()
-        || context.office_shadow.is_some()
+        || context.office_shadow().is_some()
         || context.state.resource_path.len() != resource_path_len_before;
     let has_warning_or_error = context
         .log()

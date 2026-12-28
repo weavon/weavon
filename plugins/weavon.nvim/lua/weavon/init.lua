@@ -4,10 +4,19 @@ local locator = require("weavon.locator")
 local M = {}
 
 M.config = {
-  -- The weavon program. A plain name is looked up on the PATH.
   cmd = "weavon",
-  -- Check a document with weavon lint after each write.
   lint_on_save = true,
+  preview = {
+    port = 0,
+    open = true,
+    args = {},
+  },
+  lsp = {
+    enable = false,
+    args = { "--stdio" },
+    filetypes = { "markdown", "rst", "org", "tex", "plaintex", "html" },
+    root_markers = { "weavon.yaml", ".git" },
+  },
 }
 
 -- The Weavon input format of each Neovim file type.
@@ -56,7 +65,19 @@ local checks = {
 }
 local json_nil = { luanil = { object = true, array = true } }
 local binary_extensions = { pdf = true, docx = true, pptx = true, xlsx = true, odt = true, ods = true, epub = true }
+local preview_formats = { html = true, pdf = true, slides = true }
 local group = vim.api.nvim_create_augroup("weavon", { clear = true })
+local preview_group = vim.api.nvim_create_augroup("weavon-preview", { clear = true })
+local lsp_group = vim.api.nvim_create_augroup("weavon-lsp", { clear = true })
+local preview_state = {
+  process = nil,
+  token = 0,
+  stopping = false,
+  buf = nil,
+  port = nil,
+  url = nil,
+  stderr_buf = "",
+}
 
 local function notify(message, level)
   vim.notify(message, level or vim.log.levels.INFO, { title = "Weavon" })
@@ -352,10 +373,233 @@ function M.diff(other, to, output)
   end)
 end
 
+--- Parses a `weavon preview` startup line and returns its URL and port.
+function M.parse_preview_url(line)
+  if type(line) ~= "string" then
+    return nil
+  end
+  local url, port = line:match(" at (http://127[.]0[.]0[.]1:(%d+)/)\r?$")
+  if not url then
+    return nil
+  end
+  return url, tonumber(port)
+end
+
+--- Returns a snapshot of the active preview state.
+function M.preview_state()
+  return {
+    running = preview_state.process ~= nil,
+    buf = preview_state.buf,
+    port = preview_state.port,
+    url = preview_state.url,
+  }
+end
+
+local function reset_preview_state()
+  preview_state.process = nil
+  preview_state.buf = nil
+  preview_state.port = nil
+  preview_state.url = nil
+  preview_state.stderr_buf = ""
+end
+
+--- Stops the active live preview server if one is running.
+function M.preview_stop()
+  local proc = preview_state.process
+  reset_preview_state()
+  if not proc then
+    preview_state.stopping = false
+    return false
+  end
+  preview_state.stopping = true
+  pcall(proc.kill, proc, "sigterm")
+  return true
+end
+
+--- Starts `weavon preview` for `buf` in `format` (`html`, `pdf`, or `slides`).
+function M.preview(buf, format, opts)
+  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  opts = opts or {}
+  local file = vim.api.nvim_buf_get_name(buf)
+  if file == "" then
+    notify("Save the buffer before :WeavonPreview.", vim.log.levels.ERROR)
+    return false
+  end
+  format = (format == nil or format == "") and "html" or format
+  if not preview_formats[format] then
+    notify(("%s is not a preview format. Use html, pdf or slides."):format(format), vim.log.levels.ERROR)
+    return false
+  end
+  if vim.bo[buf].modified then
+    if opts.bang then
+      local ok, err = pcall(vim.cmd, "silent write")
+      if not ok then
+        notify(err, vim.log.levels.ERROR)
+        return false
+      end
+    else
+      notify("The buffer has unsaved changes. The preview shows the saved file. Use :WeavonPreview! to write first.", vim.log.levels.WARN)
+    end
+  end
+  local path = vim.fn.fnamemodify(file, ":p")
+  local cfg = M.config.preview or {}
+  local cmd = { M.config.cmd, "preview", path, "--format", format, "--port", tostring(cfg.port or 0) }
+  if cfg.open ~= false then
+    table.insert(cmd, "--open")
+  end
+  vim.list_extend(cmd, cfg.args or {})
+  M.preview_stop()
+  preview_state.token = preview_state.token + 1
+  preview_state.stopping = false
+  preview_state.buf = buf
+  local token = preview_state.token
+  local function on_stderr(err, data)
+    if err or type(data) ~= "string" or token ~= preview_state.token or preview_state.port ~= nil then
+      return
+    end
+    local combined = preview_state.stderr_buf .. data
+    local start = 1
+    while true do
+      local newline = combined:find("\n", start, true)
+      if not newline then
+        preview_state.stderr_buf = combined:sub(start)
+        return
+      end
+      local url, port = M.parse_preview_url(combined:sub(start, newline - 1))
+      if url then
+        preview_state.port = port
+        preview_state.url = url
+        preview_state.stderr_buf = ""
+        vim.schedule(function()
+          if token == preview_state.token then
+            notify(("Weavon preview at %s"):format(url))
+          end
+        end)
+        return
+      end
+      start = newline + 1
+    end
+  end
+  local ok, proc = pcall(vim.system, cmd, {
+    cwd = vim.fs.dirname(path),
+    text = true,
+    stderr = on_stderr,
+  }, function(result)
+    vim.schedule(function()
+      if token ~= preview_state.token then
+        return
+      end
+      local was_stopping = preview_state.stopping
+      preview_state.stopping = false
+      reset_preview_state()
+      if not was_stopping and result.code ~= 0 then
+        failed(result)
+      end
+    end)
+  end)
+  if not ok then
+    reset_preview_state()
+    notify(("Weavon could not start %s. Install weavon or set cmd in setup(). %s"):format(M.config.cmd, proc), vim.log.levels.ERROR)
+    return false
+  end
+  preview_state.process = proc
+  return true
+end
+
+--- Resolves the project root folder for the Weavon language server.
+function M.lsp_root(buf)
+  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  local markers = (M.config.lsp and M.config.lsp.root_markers) or { "weavon.yaml", ".git" }
+  if vim.fs and type(vim.fs.root) == "function" then
+    local found = vim.fs.root(buf, markers)
+    if found and found ~= "" then
+      return found
+    end
+  end
+  local file = vim.api.nvim_buf_get_name(buf)
+  return file ~= "" and vim.fs.dirname(file) or vim.fn.getcwd()
+end
+
+--- Builds the Neovim LSP client configuration for `weavon lsp`.
+function M.lsp_config(opts)
+  local base = M.config.lsp or {}
+  local cfg = vim.tbl_deep_extend("force", {}, base, opts or {})
+  local cmd = { M.config.cmd, "lsp" }
+  vim.list_extend(cmd, cfg.args or { "--stdio" })
+  return {
+    name = "weavon",
+    cmd = cmd,
+    filetypes = vim.list_extend({}, cfg.filetypes or { "markdown", "rst", "org", "tex", "plaintex", "html" }),
+    root_markers = vim.list_extend({}, cfg.root_markers or { "weavon.yaml", ".git" }),
+  }
+end
+
+--- Starts or attaches `weavon lsp` to `buf` using Neovim's built-in LSP client.
+function M.start_lsp(buf, opts)
+  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  if not (vim.lsp and type(vim.lsp.start) == "function") then
+    notify("Weavon LSP requires Neovim with built-in vim.lsp.start.", vim.log.levels.ERROR)
+    return nil
+  end
+  local config = M.lsp_config(opts)
+  config.root_dir = (opts and opts.root_dir) or M.lsp_root(buf)
+  local ok, client_id = pcall(vim.lsp.start, config, { bufnr = buf })
+  if not ok then
+    notify(("Weavon could not start %s lsp. %s"):format(M.config.cmd, client_id), vim.log.levels.ERROR)
+    return nil
+  end
+  return client_id
+end
+
+--- Configures `weavon lsp` without nvim-lspconfig, using vim.lsp.config on 0.11+ and FileType autocmds on 0.10.
+function M.setup_lsp(opts)
+  if opts then
+    M.config.lsp = vim.tbl_deep_extend("force", M.config.lsp or {}, opts)
+  end
+  vim.api.nvim_clear_autocmds({ group = lsp_group })
+  if vim.lsp and vim.lsp.config ~= nil and type(vim.lsp.enable) == "function" then
+    vim.lsp.config("weavon", M.lsp_config())
+    vim.lsp.enable("weavon")
+    return "native"
+  end
+  local filetypes = (M.config.lsp and M.config.lsp.filetypes) or { "markdown", "rst", "org", "tex", "plaintex", "html" }
+  vim.api.nvim_create_autocmd("FileType", {
+    group = lsp_group,
+    pattern = filetypes,
+    callback = function(event)
+      M.start_lsp(event.buf)
+    end,
+  })
+  return "autocmd"
+end
+
+--- Registers lifecycle cleanup autocmds for live preview processes.
+function M.create_autocmds()
+  vim.api.nvim_clear_autocmds({ group = preview_group })
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    group = preview_group,
+    callback = function(event)
+      if preview_state.buf ~= nil and event.buf == preview_state.buf then
+        M.preview_stop()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = preview_group,
+    callback = function()
+      M.preview_stop()
+    end,
+  })
+end
+
 local function formats()
   local names = vim.tbl_keys(M.output_extensions)
   table.sort(names)
   return names
+end
+
+local function preview_format_names()
+  return { "html", "pdf", "slides" }
 end
 
 --- Makes the user commands. Calling it again replaces them.
@@ -403,12 +647,31 @@ function M.create_commands()
   command("WeavonDiff", function(opts)
     M.diff(opts.fargs[1], opts.fargs[2], opts.fargs[3])
   end, { nargs = "+", complete = "file", desc = "Write a redline of OTHER_FILE and the buffer" })
+  command("WeavonPreview", function(opts)
+    M.preview(0, opts.fargs[1], { bang = opts.bang })
+  end, {
+    nargs = "?",
+    bang = true,
+    desc = "Start the live preview server for the current file",
+    complete = function(lead)
+      return vim.tbl_filter(function(name)
+        return vim.startswith(name, lead)
+      end, preview_format_names())
+    end,
+  })
+  command("WeavonPreviewStop", function()
+    M.preview_stop()
+  end, { nargs = 0, desc = "Stop the active Weavon live preview server" })
+  command("WeavonLsp", function()
+    M.start_lsp(0)
+  end, { nargs = 0, desc = "Attach the Weavon language server to the current buffer" })
 end
 
 --- Sets the options and makes the commands. lazy.nvim calls it with `opts`.
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", M.config, opts or {})
   M.create_commands()
+  M.create_autocmds()
   vim.api.nvim_clear_autocmds({ group = group })
   if M.config.lint_on_save then
     vim.api.nvim_create_autocmd("BufWritePost", {
@@ -419,6 +682,10 @@ function M.setup(opts)
         end
       end,
     })
+  end
+  vim.api.nvim_clear_autocmds({ group = lsp_group })
+  if M.config.lsp and M.config.lsp.enable then
+    M.setup_lsp()
   end
 end
 

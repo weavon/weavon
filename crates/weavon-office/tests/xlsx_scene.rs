@@ -8,6 +8,7 @@
 )]
 
 use std::sync::Arc;
+use weavon_scene::SceneContext as _;
 
 use weavon_align::TreeIx;
 use weavon_archive::zip::ArchiveWriter;
@@ -100,7 +101,10 @@ impl Book<'_> {
         let mut context = native();
         context.set_capture_scene(true);
         let doc = read(&self.bytes(), &mut context);
-        (doc, context.scene.expect("the reader fills the scene"))
+        (
+            doc,
+            context.take_scene().expect("the reader fills the scene"),
+        )
     }
 }
 
@@ -689,13 +693,13 @@ fn the_document_is_the_same_with_and_without_the_scene() {
     let mut capture = native();
     capture.set_capture_scene(true);
     assert_eq!(read(&bytes, &mut plain), read(&bytes, &mut capture));
-    assert!(plain.scene.is_none() && capture.scene.is_some());
+    assert!(plain.scene().is_none() && capture.scene().is_some());
 
-    let mut pandoc = Context::pure().with_compat(CompatMode::Pandoc3_14);
-    let mut asked = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut pandoc = Context::pure().with_compat(CompatMode::Pandoc);
+    let mut asked = Context::pure().with_compat(CompatMode::Pandoc);
     asked.set_capture_scene(true);
     assert_eq!(read(&bytes, &mut pandoc), read(&bytes, &mut asked));
-    assert!(asked.scene.is_none());
+    assert!(asked.scene().is_none());
 }
 
 #[test]
@@ -717,6 +721,6 @@ fn a_scene_over_its_limit_leaves_the_document() {
         context.set_conversion_limits(limits);
         context.set_capture_scene(true);
         assert_eq!(read(&bytes, &mut context), expected);
-        assert_eq!(context.scene.is_some(), has_scene, "{limit}");
+        assert_eq!(context.scene().is_some(), has_scene, "{limit}");
     }
 }

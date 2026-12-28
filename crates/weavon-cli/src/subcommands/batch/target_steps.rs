@@ -174,6 +174,61 @@ pub(super) fn expand_target_figures(
     Ok(())
 }
 
+pub(super) fn render_epub(
+    doc: &Pandoc,
+    target: &TargetConfig,
+    extended: &ExtendedConfig,
+    syntax_definitions: Vec<weavon::LoadedFile>,
+    cache: &Arc<BatchCache>,
+    ctx: &mut Context,
+) -> Result<Vec<u8>> {
+    let config = &extended.base;
+    let format = target.format.as_str();
+    if let Some(css) = css_items(target, config)
+        .iter()
+        .find(|css| weavon::config::is_inline_css(css))
+    {
+        return Err(opt_err!(
+            "The {} target needs a .css file in css, and '{}' is not one.",
+            format,
+            css
+        ));
+    }
+    let epub2 = format == FormatId::Epub2;
+    let epub_fmt = if epub2 { "epub2" } else { "epub3" };
+    let writer = formats::writer_with_mode(epub_fmt, CompatMode::Native)
+        .ok_or_else(|| crate::unknown_writer_err(epub_fmt))?;
+    let mut opts = WriterOptions::default();
+    opts.native_features = true;
+    opts.extensions = default_extensions(epub_fmt);
+    if let Some(cover) = &extended.epub_cover_image {
+        opts.variables.insert(
+            "epub-cover-image",
+            weavon_templates::Val::text(cover.as_str()),
+        );
+    }
+    opts.epub_fonts = extended
+        .epub_fonts
+        .iter()
+        .map(|font| font.as_str().into())
+        .collect_vec();
+    opts.syntax_definitions = syntax_definitions;
+    opts.table_of_contents = target.toc.or(config.toc).unwrap_or(true);
+    opts.number_sections = target
+        .number_sections
+        .or(config.number_sections)
+        .unwrap_or(false);
+    let tpl_path = target.template.as_deref().or(config.template.as_deref());
+    opts.template = Some(load_cached_template(
+        tpl_path,
+        epub_fmt,
+        cache,
+        ctx.limits.max_nesting_depth,
+    )?);
+    apply_writer_css(&mut opts, target, config);
+    Ok(writer.write(doc, &opts, ctx)?.into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

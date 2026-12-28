@@ -194,6 +194,16 @@ fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn local_signatures_in_listed_data_are_not_extra_entries() {
+    for descriptor in [Descriptor::None, Descriptor::Signed, Descriptor::Unsigned] {
+        let mut entry = spec("part", b"inside PK\x03\x04 stored data");
+        entry.descriptor = descriptor;
+        let bytes = build(b"", &[entry]);
+        assert!(!open(&bytes).has_unlisted_local_header().unwrap());
+    }
+}
+
+#[test]
 fn copying_each_entry_of_a_written_archive_gives_the_same_bytes() {
     let mut writer = ArchiveWriter::new();
     writer
@@ -306,8 +316,7 @@ fn only_native_mode_reads_a_local_header_offset_from_the_zip64_extra_field() {
         open(&bytes).read("second.txt").unwrap().as_deref(),
         Some(&b"second"[..])
     );
-    let compat =
-        Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+    let compat = Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc).err();
     assert_eq!(
         compat,
         Some(ArchiveOpenError::Malformed(Malformed::NoDataAtOffset(
@@ -477,7 +486,7 @@ fn raw_entries_with_a_bad_record_or_layout_are_corrupt() {
         }),
     );
     let compat =
-        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc3_14).unwrap();
+        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc).unwrap();
     assert!(matches!(
         compat.raw_entry(0),
         Err(ArchiveError::Corrupt { .. })

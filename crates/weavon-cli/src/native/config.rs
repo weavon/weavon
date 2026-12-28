@@ -82,6 +82,25 @@ pub struct Applied {
     pub include_root: Option<String>,
 }
 
+/// The project file of a native command line, from [`select`].
+#[derive(Default)]
+pub(crate) struct Selected {
+    pub(crate) applied: Option<Applied>,
+    /// The file has `targets` or `chapters`, so its settings apply only to a
+    /// conversion of its own `input-files`.
+    pub(crate) only_for_its_inputs: bool,
+    /// Only `weavon build` uses the inputs of the file.
+    pub(crate) has_only_chapters: bool,
+}
+
+/// The paths of a project file that a conversion uses.
+#[derive(Default)]
+pub(crate) struct ProjectPaths {
+    pub(crate) inputs: Vec<String>,
+    pub(crate) epub_cover_image: Option<String>,
+    pub(crate) epub_fonts: Vec<String>,
+}
+
 impl Loaded {
     /// Returns the name of the file for a message, for example
     /// `weavon.yaml`.
@@ -285,7 +304,8 @@ pub(crate) fn select(
     native: &NativeSettings,
     parsed: &Parsed,
     host: &mut dyn Host,
-) -> Result<Option<Applied>> {
+) -> Result<Selected> {
+    let conversion = matches!(project, ProjectConfig::Find);
     let loaded = match project {
         ProjectConfig::Find => {
             let data_dir = parsed
@@ -299,16 +319,27 @@ pub(crate) fn select(
         ProjectConfig::Loaded(loaded) => loaded.map(|loaded| *loaded),
     };
     let Some(loaded) = loaded else {
-        return Ok(None);
+        return Ok(Selected::default());
     };
-    if native.config.is_none()
+    let config = &loaded.config;
+    let has_only_chapters =
+        conversion && !config.base.chapters.is_empty() && config.input_files.is_empty();
+    let only_for_its_inputs = native.config.is_none()
         && native.profile.is_none()
         && !native.print_config
-        && loaded.config.base.is_multi_target()
-    {
-        return Ok(None);
-    }
-    Ok(Some(loaded.apply_trust()))
+        && config.base.is_multi_target();
+    let can_use_its_inputs = loaded.trust.is_trusted()
+        && !config.input_files.is_empty()
+        && (parsed.positional.is_empty()
+            || parsed
+                .actions
+                .iter()
+                .any(|action| matches!(action.opt, Opt::IgnoreArgs | Opt::Defaults)));
+    Ok(Selected {
+        applied: (!only_for_its_inputs || can_use_its_inputs).then(|| loaded.apply_trust()),
+        only_for_its_inputs,
+        has_only_chapters,
+    })
 }
 
 fn read(
@@ -372,6 +403,10 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
     set(&mut settings.csl, &config.csl);
     set(&mut settings.reference_doc, &config.reference_doc);
     set(&mut settings.template, &config.template);
+    set(&mut settings.epub_cover_image, &extended.epub_cover_image);
+    settings
+        .epub_fonts
+        .extend(extended.epub_fonts.iter().cloned());
     if let Some(standalone) = config.standalone {
         settings.standalone = standalone;
     }
@@ -529,6 +564,24 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
     }
     for key in &changed {
         cli(key);
+    }
+    let inputs = crate::convert::input_files(settings, parsed.positional.clone());
+    let uses_arguments = !settings.ignore_args && !parsed.positional.is_empty();
+    if uses_arguments || inputs != extended.input_files {
+        cli("input-files");
+        extended.input_files = inputs;
+    }
+    if typed.contains(&Opt::EpubCoverImage)
+        || extended.epub_cover_image != settings.epub_cover_image
+    {
+        cli("epub-cover-image");
+        extended
+            .epub_cover_image
+            .clone_from(&settings.epub_cover_image);
+    }
+    if typed.contains(&Opt::EpubEmbedFont) || settings.epub_fonts != extended.epub_fonts {
+        cli("epub-fonts");
+        extended.epub_fonts = settings.epub_fonts.iter().cloned().collect_vec();
     }
     let native_opts = native;
     let native = &settings.native;

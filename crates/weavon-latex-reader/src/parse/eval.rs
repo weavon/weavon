@@ -3,6 +3,7 @@
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
+use weavon_core::shared::is_haskell_alpha;
 
 pub(super) fn evaluate(input: &str, integer: bool) -> Option<Text> {
     let mut expr = Expression {
@@ -55,7 +56,7 @@ impl Expression<'_> {
         } else if self.take("(") {
             let value = self.parse(0, depth + 1)?;
             self.take(")").then_some(value)?
-        } else if !self.integer && self.rest.starts_with(char::is_alphabetic) {
+        } else if !self.integer && self.rest.starts_with(is_haskell_alpha) {
             self.function(depth + 1)?
         } else {
             self.number()?

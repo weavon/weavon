@@ -385,24 +385,6 @@ pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> Ve
     (false, message)
 }
 
-pub(super) fn skip_inline_image_data(lexer: &mut Lexer<'_>) {
-    let data = lexer.data;
-    let mut position = lexer.pos + 1;
-    while position + 2 <= data.len() {
-        if data.get(position - 1).is_some_and(|&b| is_white(b))
-            && data.get(position..).is_some_and(|s| s.starts_with(b"EI"))
-            && data
-                .get(position + 2)
-                .is_none_or(|&b| is_white(b) || is_delimiter(b))
-        {
-            lexer.pos = position + 2;
-            return;
-        }
-        position += 1;
-    }
-    lexer.pos = data.len();
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Rules {
     TagsAndLanguages,
@@ -471,12 +453,11 @@ impl MarkedContent {
         let mut properties: Option<Rc<Dict>> = None;
         let mut selected = HashMap::new();
         let mut text = TextState::new(font);
-        let mut parser = Parser::new(content, 0, doc.max_depth());
-        parser.lexer.max_tokens = MAX_CONTENT_TOKENS;
+        let mut parser = Counted::new(content, 0, doc.max_depth(), MAX_CONTENT_TOKENS);
         loop {
-            let token = match parser.lexer.next() {
+            let token = match parser.next_token() {
                 Ok(Some(Token::DictOpen)) if !in_inline_dict => {
-                    match parser.object_from(Token::DictOpen, 0) {
+                    match parser.value_as::<Object>(Token::DictOpen, 0) {
                         Ok(dict) => {
                             properties = dict.shared_dict().cloned();
                             continue;
@@ -491,7 +472,7 @@ impl MarkedContent {
                     if in_inline_dict {
                         if word == b"ID" {
                             in_inline_dict = false;
-                            skip_inline_image_data(&mut parser.lexer);
+                            parser.skip_inline_image_data();
                         }
                         continue;
                     }
@@ -579,16 +560,16 @@ impl MarkedContent {
                     properties = None;
                 }
                 Ok(Some(Token::Name(operand))) => {
-                    name = operand;
+                    name = operand.into_string_lossy();
                     properties = None;
                 }
-                Ok(Some(Token::Str(bytes))) if !in_inline_dict => {
-                    text.string(&self.fonts, &bytes);
+                Ok(Some(Token::String(string))) if !in_inline_dict => {
+                    text.string(&self.fonts, &string.bytes);
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(_) => {
-                    doc.limited |= parser.lexer.at_token_limit();
+                    doc.limited |= parser.at_token_limit();
                     self.issues.push(say!(
                         "{}: content stream tokenization exceeded limit",
                         place

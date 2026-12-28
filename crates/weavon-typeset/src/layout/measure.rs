@@ -1,5 +1,22 @@
 use super::*;
 
+/// The height of blocks under each other, without the space after the last.
+#[derive(Default)]
+struct Stack {
+    height: f64,
+    gap: f64,
+}
+
+impl Stack {
+    fn push(&mut self, (height, gap): (f64, f64)) {
+        if self.height > 0.0 {
+            self.height += self.gap;
+        }
+        self.height += height;
+        self.gap = gap;
+    }
+}
+
 impl<'d> Layout<'d, '_> {
     /// Pure, side-effect-free measurement of the full vertical height of a
     /// slice of blocks at width `w`.
@@ -9,18 +26,44 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<f64> {
-        let mut total = 0.0f64;
-        let mut pending = 0.0f64;
+        let mut stack = Stack::default();
         for block in blocks {
             self.ctx.check_deadline()?;
-            if total > 0.0 {
-                total += pending;
-            }
-            let (h, after_gap) = self.measure_block_height_with_gap(block, w, depth)?;
-            total += h;
-            pending = after_gap;
+            stack.push(self.measure_block_height_with_gap(block, w, depth)?);
         }
-        Ok(total)
+        Ok(stack.height)
+    }
+
+    /// The height of the children of a `.columns` div. Tracks side by side
+    /// take the height of the tallest one.
+    fn measure_tracks_height(
+        &mut self,
+        children: &'d [Block],
+        gap: f64,
+        w: f64,
+        depth: usize,
+    ) -> Result<f64> {
+        let mut stack = Stack::default();
+        let mut index = 0;
+        while index < children.len() {
+            self.ctx.check_deadline()?;
+            let cols = side_by_side(children, index);
+            if let Some((widths, _)) = track_widths(&cols, gap, w) {
+                let mut tallest = 0.0f64;
+                for (track, width) in children.iter().skip(index).zip(widths) {
+                    tallest = tallest.max(self.measure_block_height(track, width, depth)?);
+                }
+                stack.push((tallest, self.para_gap()));
+                index += cols.len();
+            } else {
+                let end = index + cols.len().max(1);
+                for block in children.get(index..end).unwrap_or(&[]) {
+                    stack.push(self.measure_block_height_with_gap(block, w, depth)?);
+                }
+                index = end;
+            }
+        }
+        Ok(stack.height)
     }
 
     /// Pure full-height measurement of one block (excluding trailing margin).
@@ -92,10 +135,9 @@ impl<'d> Layout<'d, '_> {
                 let (level, _, inlines) = &**b;
                 let (idx, heading_lh, line_count) =
                     self.measure_heading_lines(*level, inlines, w)?;
-                Ok((
-                    line_count as f64 * heading_lh,
-                    self.s.headings.get(idx).map_or(0.0, |h| h.after),
-                ))
+                let heading = &self.s.headings[idx];
+                let before = if self.at_top() { 0.0 } else { heading.before };
+                Ok((before + line_count as f64 * heading_lh, heading.after))
             }
             Block::CodeBlock(b) => {
                 let (attr, text) = &**b;
@@ -211,7 +253,7 @@ impl<'d> Layout<'d, '_> {
         let style = self.resolve_div_style(attr);
         let pushed = self.push_div_mods(attr, &style, false);
         let prev = self.push_ancestors(attr);
-        let measured = self.measure_div_box(&style, children, w, depth, para_gap);
+        let measured = self.measure_div_box(attr, &style, children, w, depth, para_gap);
         self.pop_ancestors(prev);
         self.mods.truncate(self.mods.len().saturating_sub(pushed));
         measured
@@ -219,6 +261,7 @@ impl<'d> Layout<'d, '_> {
 
     fn measure_div_box(
         &mut self,
+        attr: &Attr,
         style: &DivStyle,
         children: &'d [Block],
         w: f64,
@@ -226,7 +269,9 @@ impl<'d> Layout<'d, '_> {
         para_gap: f64,
     ) -> Result<(f64, f64)> {
         let (padding, cw) = style.content_padding(w);
-        let inner_h = if style.display == Some(Display::Flex) {
+        let inner_h = if attr.classes.iter().any(|class| class == "columns") {
+            self.measure_tracks_height(children, column_gap(attr), cw, depth + 1)?
+        } else if style.display == Some(Display::Flex) {
             let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
             let row_gap = style.row_gap.unwrap_or(0.0).clamp(0.0, 144.0);
             match style.flex_direction {

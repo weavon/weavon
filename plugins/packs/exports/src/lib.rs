@@ -16,7 +16,7 @@ mod enex;
 mod md5;
 mod slack;
 
-use weavon_ast::json::{JsonTape, JsonValue};
+use weavon_plugin_kit::json::{self, JsonValue};
 use weavon_plugin_kit::read;
 use weavon_plugin_kit::xml::{SNIFF_BYTES, root_name};
 use weavon_plugin_kit::zip::{self, Archive, LOCAL};
@@ -120,7 +120,7 @@ pub fn convert(input: &Input, output: &mut Output, format: Option<Format>) -> Re
         (found, Some(archive))
     } else {
         let head = read(input, 0, input.len().min(SNIFF_BYTES), SNIFF_BYTES)?;
-        let root = root_name(&head).ok_or(Failure::UnknownFormat)?;
+        let root = root_name(&head)?.ok_or(Failure::UnknownFormat)?;
         if root != "en-export" {
             return Err(Failure::UnknownFormat);
         }
@@ -142,14 +142,7 @@ fn with_json<T>(
     read: impl FnOnce(JsonValue<'_>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let bytes = archive.read(index, MAX_JSON_BYTES)?;
-    let tape = JsonTape::parse_with_max_values(&bytes, MAX_JSON_VALUES).map_err(|error| {
-        if error.is_too_deep() || error.is_too_many_values() {
-            Failure::Limit
-        } else {
-            Failure::Malformed
-        }
-    })?;
-    read(tape.root())
+    json::read(&bytes, MAX_JSON_VALUES, read)
 }
 
 #[cfg(test)]

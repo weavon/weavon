@@ -86,7 +86,7 @@ pub struct Settings {
     pub page_numbers: bool,
     /// The largest number of pages. A longer document gives an error.
     pub max_pages: usize,
-    /// The body columns: 1 or 2.
+    /// The number of body columns, from 1 to 6.
     pub columns: usize,
     /// The left and right header texts.
     pub header: [Option<String>; 2],

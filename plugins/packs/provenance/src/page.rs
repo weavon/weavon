@@ -1,10 +1,9 @@
 use std::borrow::Cow;
-use std::mem::ManuallyDrop;
 
-use weavon_ast::{Attr, Block, Inline};
-use weavon_plugin_kit::doc::{Cell, DocumentWriter, Item};
-use weavon_plugin_kit::work::{check_fuel, collect};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_ast::{Block, Inline};
+use weavon_plugin_kit::doc::{self, Cell, DocumentWriter, Item};
+use weavon_plugin_kit::work::{Kept, check_fuel, collect, sort_by};
+use weavon_plugin_sdk::{Failure, Output, fueled, proceed};
 
 use crate::MAX_ROWS;
 use crate::finding::{Findings, Level};
@@ -13,12 +12,18 @@ pub(crate) fn code(text: &str) -> Vec<Inline> {
     if text.is_empty() {
         Vec::new()
     } else {
-        vec![Inline::code(Attr::default(), text.into())]
+        vec![doc::code(text)]
     }
 }
 
 /// The measured fuel to check a path or a value and to write it.
 pub(crate) fn text_units(text: &str) -> u64 {
+    /// The measured fuel to count one byte.
+    const UNITS_PER_COUNTED_BYTE: u64 = 24;
+    const LONG_TEXT: usize = 1 << 10;
+    if text.len() > LONG_TEXT && !proceed(text.len() as u64 * UNITS_PER_COUNTED_BYTE) {
+        return 0;
+    }
     // Some characters divide the text or have an escape in the output.
     let units = text.bytes().map(|byte| match byte {
         0..=b' ' | b'"' | b'\\' => 1_000,
@@ -44,6 +49,20 @@ impl<'v> Value<'v> {
 
     pub(crate) fn code(text: impl Into<Cow<'v, str>>) -> Self {
         Value::Code(text.into())
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Value::Text(text) | Value::Code(text) => text,
+        }
+    }
+
+    /// Tells whether the cell of the value has no inline.
+    fn is_empty(&self) -> bool {
+        match self {
+            Value::Text(text) => text.trim_ascii_start().is_empty(),
+            Value::Code(text) => text.is_empty(),
+        }
     }
 
     fn cell(&self) -> Cell {
@@ -95,8 +114,7 @@ impl<'a> Page<'a> {
         &mut self,
         facts: impl IntoIterator<Item = (&'n str, Cell)>,
     ) -> Result<(), Failure> {
-        let mut facts = facts
-            .into_iter()
+        let mut facts = fueled(facts)
             .filter(|(_, value)| !value.is_empty())
             .peekable();
         if facts.peek().is_none() {
@@ -119,7 +137,7 @@ impl<'a> Page<'a> {
         /// The measured fuel to find the empty columns.
         const UNITS_PER_ROW: u64 = 300;
         // After a failure the run ends, so it uses no fuel to release the rows.
-        let rows = ManuallyDrop::new(collect(rows.into_iter().map(Ok))?);
+        let rows = Kept::new(collect(rows.into_iter().map(Ok))?);
         if rows.is_empty() {
             return Ok(());
         }
@@ -138,7 +156,7 @@ impl<'a> Page<'a> {
                 .collect()
         };
         let head = keep(head.iter().map(|name| Cell::text(name)).collect());
-        let rows = ManuallyDrop::into_inner(rows).into_iter();
+        let rows = Kept::into_inner(rows).into_iter();
         self.doc.table(&head, rows.map(keep))
     }
 
@@ -151,6 +169,8 @@ impl<'a> Page<'a> {
         items: &[T],
         values: impl Fn(&T) -> [Value<'_>; COLUMNS],
     ) -> Result<(), Failure> {
+        /// The measured fuel to find a text after white space.
+        const UNITS_PER_BYTE: u64 = 12;
         if items.is_empty() {
             return Ok(());
         }
@@ -160,9 +180,11 @@ impl<'a> Page<'a> {
             if is_used == [true; COLUMNS] {
                 break;
             }
-            check_fuel(0)?;
-            for (is_used, value) in is_used.iter_mut().zip(values(item)) {
-                *is_used = *is_used || !value.cell().is_empty();
+            let values = values(item);
+            let bytes: usize = values.iter().map(|value| value.as_str().len()).sum();
+            check_fuel(bytes as u64 * UNITS_PER_BYTE)?;
+            for (is_used, value) in is_used.iter_mut().zip(&values) {
+                *is_used = *is_used || !value.is_empty();
             }
         }
         let keep = |values: [Value<'_>; COLUMNS]| -> Vec<Cell> {
@@ -190,6 +212,7 @@ impl<'a> Page<'a> {
 
     /// Writes the counts and then the findings, the most serious first.
     pub(crate) fn findings(&mut self, findings: &Findings) -> Result<(), Failure> {
+        const UNITS_PER_COMPARISON: u64 = 15;
         let Some(worst) = findings.worst() else {
             return Ok(());
         };
@@ -211,7 +234,9 @@ impl<'a> Page<'a> {
             return Ok(());
         }
         let mut shown: Vec<_> = findings.list().iter().collect();
-        shown.sort_by_key(|finding| std::cmp::Reverse(finding.level));
+        sort_by(&mut shown, UNITS_PER_COMPARISON, |a, b| {
+            b.level.cmp(&a.level)
+        });
         let rows = shown.into_iter().map(|finding| {
             vec![
                 Cell::text(finding.level.name()),

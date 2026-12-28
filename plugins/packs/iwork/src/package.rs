@@ -1,9 +1,23 @@
 //! The parts are at the top of the archive, or in one folder such as
 //! `Report.pages/` when a program zipped the document bundle.
 
+use weavon_plugin_kit::work::{Kept, check_fuel, sort_by_name};
+use weavon_plugin_kit::zip::{Archive, Limits};
 use weavon_plugin_sdk::{Failure, Input};
 
-use crate::zip::Archive;
+use crate::{MAX_ENTRIES, MAX_ENTRY_BYTES};
+
+const ZIP: Limits = Limits {
+    entries: MAX_ENTRIES,
+    directory_bytes: 2 << 20,
+    entry_bytes: MAX_ENTRY_BYTES,
+    inflated_bytes: 32 << 20,
+    ratio: 100,
+};
+/// The measured fuel to find the folders and the part of a name, for each of its bytes.
+const UNITS_PER_NAME_BYTE: u64 = 200;
+/// The measured fuel to look for a part in each folder of a name that has short folders.
+const UNITS_PER_FOLDER_BYTE: u64 = 650;
 
 const MAC_METADATA: &str = "__MACOSX/";
 const MARKERS: [&str; 3] = ["Index/Document.iwa", "index.xml", "index.apxl"];
@@ -76,27 +90,28 @@ fn folder_prefixes(name: &str) -> impl Iterator<Item = &str> {
     std::iter::once("").chain(name.match_indices('/').map(|(at, _)| &name[..=at]))
 }
 
+/// The folder that is the start of each name with a part.
 fn document_root<'n>(
-    names: &[&'n str],
+    names: &[(&'n str, usize)],
     is_part: impl Fn(&str) -> bool,
 ) -> Result<Option<&'n str>, Failure> {
-    let mut roots: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|name| relative(name, "").is_some())
-        .flat_map(|name| folder_prefixes(name).filter(|folder| is_part(&name[folder.len()..])))
-        .collect();
-    roots.sort_unstable();
-    roots.dedup();
-    let mut outer = roots.iter().copied().filter(|root| {
-        !roots
-            .iter()
-            .any(|other| other.len() < root.len() && root.starts_with(*other))
-    });
-    match (outer.next(), outer.next()) {
-        (Some(_), Some(_)) => Err(Failure::Malformed),
-        (root, _) => Ok(root),
+    let mut roots = Vec::new();
+    for &(name, _) in names {
+        check_fuel(name.len() as u64 * UNITS_PER_FOLDER_BYTE)?;
+        let is_normal = relative(name, "").is_some();
+        let mut folders = folder_prefixes(name).filter(|_| is_normal);
+        roots.extend(folders.find(|folder| is_part(&name[folder.len()..])));
     }
+    let Some(root) = roots.iter().copied().min_by_key(|root| root.len()) else {
+        return Ok(None);
+    };
+    for other in roots {
+        check_fuel(other.len() as u64 * UNITS_PER_NAME_BYTE)?;
+        if !other.starts_with(root) {
+            return Err(Failure::Malformed);
+        }
+    }
+    Ok(Some(root))
 }
 
 #[derive(Debug)]
@@ -108,12 +123,12 @@ pub(crate) struct Entry {
 
 pub(crate) struct Package<'i> {
     archive: Archive<'i>,
-    entries: Vec<Entry>,
+    entries: Kept<Vec<Entry>>,
 }
 
 impl<'i> Package<'i> {
     pub(crate) fn open(input: &'i Input) -> Result<Self, Failure> {
-        let archive = Archive::open(input)?;
+        let archive = Archive::open(input, ZIP)?;
         let mut names: Vec<(&str, usize)> = archive
             .entries()
             .iter()
@@ -121,23 +136,21 @@ impl<'i> Package<'i> {
             .map(|(index, entry)| (entry.name.as_str(), index))
             .filter(|(name, _)| !name.ends_with('/') && !name.starts_with(MAC_METADATA))
             .collect();
-        names.sort_unstable();
-        let paths: Vec<&str> = names.iter().map(|(name, _)| *name).collect();
-        let root = match document_root(&paths, |rest| MARKERS.contains(&rest))? {
+        sort_by_name(&mut names, |(name, _)| name);
+        let root = match document_root(&names, |rest| MARKERS.contains(&rest))? {
             Some(root) => root,
-            None => document_root(&paths, |rest| Part::of(rest).is_some())?.unwrap_or_default(),
+            None => document_root(&names, |rest| Part::of(rest).is_some())?.unwrap_or_default(),
         };
-        let entries = names
-            .iter()
-            .filter_map(|(name, archive_index)| {
-                let path = relative(name, root)?;
-                Some(Entry {
-                    part: Part::of(path)?,
-                    package_path: path.to_owned(),
-                    archive_index: *archive_index,
-                })
-            })
-            .collect();
+        let mut entries = Kept::new(Vec::new());
+        for &(name, archive_index) in &names {
+            check_fuel(name.len() as u64 * UNITS_PER_NAME_BYTE)?;
+            let part = relative(name, root).and_then(|path| Some((path, Part::of(path)?)));
+            entries.extend(part.map(|(path, part)| Entry {
+                part,
+                package_path: path.to_owned(),
+                archive_index,
+            }));
+        }
         Ok(Package { archive, entries })
     }
 
@@ -151,6 +164,10 @@ impl<'i> Package<'i> {
 
     pub(crate) fn read(&mut self, index: usize, cap: u64) -> Result<Vec<u8>, Failure> {
         let entry = self.entries.get(index).ok_or(Failure::Malformed)?;
-        self.archive.read(entry.archive_index, cap)
+        let data = self.archive.read(entry.archive_index, cap);
+        data.map_err(|failure| match failure {
+            Failure::Encrypted => Failure::Malformed,
+            failure => failure,
+        })
     }
 }

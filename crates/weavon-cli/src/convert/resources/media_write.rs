@@ -87,7 +87,7 @@ fn is_input_media_target(dir: &str, rel_path: &str, context: &Context) -> bool {
             return false;
         }
         let path = input_path(raw, mode);
-        same_file(Path::new(&*path), &target)
+        same_file(&weavon::os_path::decode(&path), &target)
     })
 }
 

@@ -1018,7 +1018,7 @@ fn an_invalid_pdf_notes_value_warns_once_and_keeps_footnotes() {
 
 #[test]
 fn compatibility_mode_keeps_the_end_section() {
-    let (pdf, context) = writer(&[("pdf-notes", "sidenotes")], &[], CompatMode::Pandoc3_14);
+    let (pdf, context) = writer(&[("pdf-notes", "sidenotes")], &[], CompatMode::Pandoc);
     assert!(is_end_section(&pdf));
     assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
 }

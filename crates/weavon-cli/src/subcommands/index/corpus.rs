@@ -5,6 +5,7 @@ use crate::Result;
 use crate::lists::CollectVec as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use weavon::parts::SceneContext as _;
 
 use weavon::ast::Pandoc;
 use weavon::locator::Part;
@@ -125,6 +126,13 @@ impl Corpus for Folder {
 }
 
 fn indexed(name: &str) -> bool {
+    if name.strip_suffix(".json").is_some_and(|stem| {
+        Path::new(stem)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    }) {
+        return false;
+    }
     formats::native_extension_format(name).is_some()
         || is_ods_file(name)
         || Path::new(name)
@@ -217,11 +225,7 @@ impl Source {
                 ids: ids(&loaded.doc),
                 ..about(&loaded.format)
             },
-            body: Body::Pieces(Pieces::of_document(
-                &loaded.doc,
-                &parts,
-                context.scene.as_deref(),
-            )),
+            body: Body::Pieces(Pieces::of_document(&loaded.doc, &parts, context.scene())),
         })
     }
 

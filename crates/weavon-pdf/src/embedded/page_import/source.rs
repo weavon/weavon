@@ -1,5 +1,8 @@
 use flate2::read::DeflateDecoder;
 
+use weavon_cos::RawObject;
+use weavon_cos::read::{ImportFault, import_value_at, into_raw_entries};
+
 use super::*;
 
 /// The largest number of cross-reference sections that the importer reads
@@ -33,6 +36,44 @@ impl From<CosError> for StrErr {
             CosError::Encrypted => cold!("the file is encrypted").into(),
             CosError::Limit(Limit::DecodedLen | Limit::TotalDecodedLen) => TOO_MANY_BYTES.into(),
             error => error.to_string().into(),
+        }
+    }
+}
+
+impl From<ImportFault> for StrErr {
+    #[cold]
+    #[inline(never)]
+    fn from(error: ImportFault) -> Self {
+        match error {
+            ImportFault::EndObject => cold!("the file ends in an object").into(),
+            ImportFault::EndString => cold!("the file ends in a string").into(),
+            ImportFault::Depth => cold!("the objects nest too deeply").into(),
+            ImportFault::Key => cold!("a dictionary key is not a name").into(),
+            ImportFault::EndArray => cold!("the file ends in an array").into(),
+            ImportFault::BadNumber(None) => "a bad number".into(),
+            ImportFault::BadNumber(Some(at)) => say!("a bad number at byte {}", at).into(),
+            ImportFault::Unexpected(at) => say!("an unexpected token at byte {}", at).into(),
+            _ => "an invalid PDF object".into(),
+        }
+    }
+}
+
+impl From<RawObject> for Obj {
+    fn from(value: RawObject) -> Self {
+        match value {
+            RawObject::Null => Self::Null,
+            RawObject::Bool(value) => Self::Bool(value),
+            RawObject::Number(number) => Self::Num(number.as_str().to_owned()),
+            RawObject::Name(name) => Self::Name(name.into_bytes()),
+            RawObject::String(string) => Self::Str(string.bytes),
+            RawObject::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
+            RawObject::Dict(dict) => Self::Dict(
+                into_raw_entries(dict)
+                    .into_iter()
+                    .map(|(name, value)| (name.into_bytes(), Self::from(value)))
+                    .collect(),
+            ),
+            RawObject::Ref(reference) => Self::Ref(reference.num),
         }
     }
 }
@@ -93,7 +134,8 @@ impl<'a> Source<'a> {
         self.doc.limit_decoded_len(self.budget as u64);
         if let Some(bytes) = self.doc.compressed_bytes(number)? {
             self.charge_document()?;
-            return Ok((parse_object(&mut lexer(bytes.as_ref(), 0), 0)?, None));
+            let (value, _) = import_value_at(bytes.as_ref(), 0, MAX_DEPTH)?;
+            return Ok((value.into(), None));
         }
         let Some(XrefEntry::InUse { offset, .. }) = self.doc.xref_entry(number) else {
             return Err(say!("the object {} is missing", number).into());
@@ -106,7 +148,9 @@ impl<'a> Source<'a> {
         {
             return Err(say!("the cross-reference offset {} has no object header", offset).into());
         }
-        let value = parse_object(&mut lexer, 0)?;
+        let (value, end) = import_value_at(data, lexer.pos, MAX_DEPTH)?;
+        lexer.pos = end;
+        let value = Obj::from(value);
         if !eat_prefix(&mut lexer, b"stream") {
             return Ok((value, None));
         }

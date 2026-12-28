@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Inline, Target, Text};
+use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::text_from;
 
 use super::tape::{Event, Piece, offset};
@@ -484,7 +485,7 @@ pub(super) enum CharClass {
 /// Returns `true` for a letter, a number or a combining mark (the Unicode
 /// categories L, N and M), as the `commonmark` tokenizer groups word characters.
 pub(crate) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || crate::marks::is_mark(c)
+    is_haskell_alphanum(c) || crate::marks::is_mark(c)
 }
 
 /// The trailing punctuation of `Commonmark/Extensions/Autolink.hs`.

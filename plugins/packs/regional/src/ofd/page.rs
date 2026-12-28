@@ -1,9 +1,12 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Work, add, can_sort, check_fuel, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
+use super::add_warning;
 use super::elements::{Element, Elements, id};
 use crate::Budget;
 use crate::rules::Segment;
@@ -14,6 +17,8 @@ const MAX_NUMBERS: usize = 6;
 
 const UNITS_PER_PATH: u64 = 2_000;
 const UNITS_PER_NUMBER: u64 = 400;
+/// The measured fuel to count the numbers of a path and to read them, for each byte.
+const UNITS_PER_PATH_BYTE: u64 = 100;
 /// The measured fuel of one byte of a text that the output does not have, with
 /// its distance, and of a distance that no glyph uses.
 const UNITS_PER_HIDDEN_BYTE: u64 = 800;
@@ -57,15 +62,18 @@ impl<'t> Page<'t> {
         let ids = drawing.read(elements, budget)?;
         let mut warnings = Vec::new();
         let mut drawings = Vec::new();
-        for id in ids {
+        for id in fueled(ids) {
             match templates.get(&id) {
                 Some(drawing) => {
                     let chars = drawing.pieces.iter().map(|piece| piece.text.len());
                     let lines = drawing.horizontal.len() + drawing.vertical.len();
                     budget.spend_text(chars.sum::<usize>() + lines)?;
-                    drawings.push(Cow::Borrowed(drawing));
+                    push(&mut drawings, Cow::Borrowed(drawing))?;
                 }
-                None => warnings.push(format!("names the template {id} that is missing.")),
+                None => {
+                    let text = format!("names the template {id} that is missing.");
+                    add_warning(&mut warnings, text);
+                }
             }
         }
         if drawing.has_repeated_id() {
@@ -81,6 +89,12 @@ impl<'t> Page<'t> {
 }
 
 impl Drawing {
+    /// The memory of a copy, without its texts.
+    pub(super) fn bytes(&self) -> usize {
+        let lines = self.horizontal.len() + self.vertical.len();
+        self.pieces.len() * size_of::<Piece>() + lines * size_of::<Segment>()
+    }
+
     pub(crate) fn read(
         &mut self,
         elements: &mut Elements<'_>,
@@ -128,6 +142,10 @@ impl Drawing {
     }
 
     fn has_repeated_id(&mut self) -> bool {
+        const UNITS_PER_COMPARISON: u64 = 12;
+        if !can_sort(&self.ids, UNITS_PER_COMPARISON) {
+            return false;
+        }
         self.ids.sort_unstable();
         !self.ids.is_sorted_by(|id, next| id < next)
     }
@@ -190,6 +208,7 @@ impl Drawing {
         while let Some(child) = elements.child()? {
             if child.name() == "AbbreviatedData" && visible != Some("false") {
                 let path = elements.text()?;
+                check_fuel(path.len() as u64 * UNITS_PER_PATH_BYTE)?;
                 let words = path.split_ascii_whitespace().count();
                 work.spend(words, UNITS_PER_NUMBER)?;
                 self.lines(&path, &Space::new(boundary, matrix));
@@ -214,7 +233,7 @@ impl Drawing {
             };
             let mut values = [0.0; 7];
             for value in values.iter_mut().take(count) {
-                let Some(number) = words.next().and_then(|word| word.parse().ok()) else {
+                let Some(number) = words.next().and_then(parse_number::<f32>) else {
                     return;
                 };
                 *value = number;
@@ -243,17 +262,19 @@ impl Drawing {
         const MIN_LENGTH: f32 = 2.0;
         let (width, height) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
         if height <= TOLERANCE && width >= MIN_LENGTH {
-            self.horizontal.push(Segment {
+            let line = Segment {
                 at: a.1,
                 from: a.0.min(b.0),
                 to: a.0.max(b.0),
-            });
+            };
+            add(&mut self.horizontal, line);
         } else if width <= TOLERANCE && height >= MIN_LENGTH {
-            self.vertical.push(Segment {
+            let line = Segment {
                 at: a.0,
                 from: a.1.min(b.1),
                 to: a.1.max(b.1),
-            });
+            };
+            add(&mut self.vertical, line);
         }
     }
 }
@@ -261,14 +282,14 @@ impl Drawing {
 fn numbers(text: Option<&str>) -> Vec<f32> {
     let words = text.unwrap_or_default().split_ascii_whitespace();
     words
-        .map_while(|word| word.parse().ok())
+        .map_while(parse_number::<f32>)
         .take(MAX_NUMBERS + 1)
         .filter(|number: &f32| number.is_finite())
         .collect()
 }
 
 fn number(text: Option<&str>) -> Option<f32> {
-    let number: f32 = text?.trim().parse().ok()?;
+    let number: f32 = parse_number(text?.trim())?;
     number.is_finite().then_some(number)
 }
 
@@ -282,7 +303,7 @@ fn deltas(text: Option<&str>, chars: usize, work: &Work) -> Result<Vec<f32>, Fai
         && let Some(word) = words.next()
     {
         let count = if word == "g" {
-            words.next().and_then(|word| word.parse().ok())
+            words.next().and_then(parse_number)
         } else {
             Some(1)
         };
@@ -291,7 +312,7 @@ fn deltas(text: Option<&str>, chars: usize, work: &Work) -> Result<Vec<f32>, Fai
         } else {
             Some(word)
         };
-        let value: Option<f32> = value.and_then(|word| word.parse().ok());
+        let value = value.and_then(parse_number::<f32>);
         let (Some(count), Some(value)) = (count, value.filter(|value| value.is_finite())) else {
             break;
         };
@@ -362,11 +383,12 @@ impl Run<'_> {
     fn pieces(&self, space: &Space, pieces: &mut Vec<Piece>) {
         let (mut x, mut y) = (self.x, self.y);
         let mut start = (x, y);
-        let mut text = String::new();
+        let mut rest = self.text;
+        let mut len = 0;
         let mut chars = self.text.chars().peekable();
         let mut index = 0;
         while let Some(ch) = chars.next() {
-            text.push(ch);
+            len += ch.len_utf8();
             let end = (x + self.advance(ch), y);
             let step = match (self.x_steps.get(index), self.y_steps.get(index)) {
                 (Some(&right), below) => (right, below.copied().unwrap_or(0.0)),
@@ -382,7 +404,9 @@ impl Run<'_> {
             let gap = x - end.0;
             let is_far = gap > self.size * 1.5 || gap < -self.size;
             if chars.peek().is_none() || (!is_column && (changes_line || is_far)) {
-                self.push(space, start, end, &mut text, pieces);
+                let (text, after) = rest.split_at_checked(len).unwrap_or_default();
+                self.push(space, start, end, text.trim(), pieces);
+                (rest, len) = (after, 0);
                 start = (x, y);
             }
         }
@@ -393,18 +417,17 @@ impl Run<'_> {
         space: &Space,
         start: (f32, f32),
         end: (f32, f32),
-        text: &mut String,
+        text: &str,
         pieces: &mut Vec<Piece>,
     ) {
-        let text = std::mem::take(text);
-        if text.trim().is_empty() {
+        if text.is_empty() {
             return;
         }
         let size = self.size * space.scale();
         let (start, end) = (space.point(start), space.point(end));
         let piece = Piece {
             object: self.object,
-            text: text.trim().to_owned(),
+            text: copy(text),
             left: start.0.min(end.0),
             right: start.0.max(end.0),
             top: start.1.min(end.1) - size,
@@ -414,7 +437,7 @@ impl Run<'_> {
         };
         let edges = [piece.left, piece.right, piece.top, piece.bottom];
         if size > 0.0 && edges.iter().all(|edge| edge.is_finite()) {
-            pieces.push(piece);
+            add(pieces, piece);
         }
     }
 }

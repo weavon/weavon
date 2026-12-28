@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{is_citation_alphanum, is_haskell_alphanum};
 
 use weavon_ast::MathType;
 
@@ -28,7 +29,7 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub(super) fn new(text: &str, following: Option<char>) -> Self {
+    pub(super) fn new(text: &str, following: Option<char>, native: bool) -> Self {
         let mut result = Self {
             markup: Vec::new(),
             quotes: Vec::new(),
@@ -109,7 +110,7 @@ impl Index {
             }
             // Each citation part uses only its first at sign.
             if c == '@' {
-                citation_at = Some((pos, next.is_some_and(citation_key_char)));
+                citation_at = Some((pos, next.is_some_and(|c| citation_key_char(c, native))));
             }
             if c == ';' {
                 if let Some((at, false)) = citation_at.filter(|(at, _)| *at < separator) {
@@ -241,7 +242,7 @@ impl Index {
         }
         let end = start
             + weavon_core::shared::str_from(text, start)
-                .find(|c: char| !(c.is_alphanumeric() || "-_".contains(c)))
+                .find(|c: char| !(is_haskell_alphanum(c) || "-_".contains(c)))
                 .unwrap_or(text.len() - start);
         self.word.set((start, end));
         end
@@ -315,7 +316,7 @@ impl Index {
         let offset = usize::from(matches!(first, '+' | '-'));
         let signed = weavon_core::shared::str_from(tail, offset);
         let len = signed
-            .find(|c: char| !c.is_alphanumeric())
+            .find(|c: char| !is_haskell_alphanum(c))
             .unwrap_or(signed.len());
         (len > 0).then(|| {
             (
@@ -386,6 +387,6 @@ fn post_char(c: char) -> bool {
     c.is_whitespace() || "!\"'),-.:;?[}\u{200b}".contains(c)
 }
 
-pub(super) fn citation_key_char(c: char) -> bool {
-    c.is_alphanumeric() || "_-.:/#$%&+?<>~".contains(c)
+pub(super) fn citation_key_char(c: char, native: bool) -> bool {
+    is_citation_alphanum(c, native) || "_-.:/#$%&+?<>~".contains(c)
 }

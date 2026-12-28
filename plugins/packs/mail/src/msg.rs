@@ -8,15 +8,18 @@
 //! recipient and each attachment is a storage of the root with the same
 //! layout.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use weavon_archive::cfb::{CfbArchive, CfbEntry, CfbEntryKind, CfbError, CfbLimits};
+use weavon_archive::cfb::{CfbArchive, CfbEntry, CfbEntryKind, CfbLimits};
 use weavon_core::Limits;
-use weavon_core::byte_source::ByteSource;
+use weavon_plugin_kit::source::PluginSource;
+use weavon_plugin_kit::work::Kept;
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::mapi::{self, Properties, id, kind};
 use crate::model::{Attachment, Mail, Recipients, clean};
-use crate::{MAX_MSG_BYTES, MAX_VALUE_BYTES, MailError, strings};
+use crate::{MAX_MSG_BYTES, MAX_VALUE_BYTES, strings};
 
 pub(crate) const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
@@ -46,19 +49,6 @@ fn limits() -> CfbLimits {
     }
 }
 
-fn cfb_error(error: CfbError) -> MailError {
-    match error {
-        CfbError::Io { .. } => MailError::Input,
-        CfbError::InputTooLarge { .. }
-        | CfbError::TooManyEntries { .. }
-        | CfbError::TooDeep { .. }
-        | CfbError::TooManyFatSectors { .. }
-        | CfbError::StreamTooLarge { .. }
-        | CfbError::TotalTooLarge { .. } => MailError::Limit,
-        _ => MailError::Malformed,
-    }
-}
-
 fn value_name(id: u16, kind: u16) -> String {
     format!("{VALUE_PREFIX}{id:04X}{kind:04X}")
 }
@@ -78,10 +68,10 @@ struct Object<'e> {
 
 impl<'e> Object<'e> {
     fn stream(&self, name: &str) -> Option<&'e CfbEntry> {
-        self.streams
-            .iter()
-            .copied()
-            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+        const UNITS_PER_NAME: u64 = 350;
+        let has_fuel = proceed(self.streams.len() as u64 * UNITS_PER_NAME);
+        let mut streams = self.streams.iter().copied().filter(|_| has_fuel);
+        streams.find(|entry| entry.name.eq_ignore_ascii_case(name))
     }
 }
 
@@ -95,7 +85,7 @@ struct Objects<'e> {
 impl<'e> Objects<'e> {
     fn new(entries: &'e [CfbEntry]) -> Self {
         let mut objects = Objects::default();
-        for entry in entries {
+        for entry in fueled(entries) {
             let mut names = entry.path.split('/').filter(|name| !name.is_empty());
             match (names.next(), names.next(), names.next()) {
                 (Some(_), None, None) if entry.kind == CfbEntryKind::Stream => {
@@ -132,15 +122,23 @@ impl<'e> Objects<'e> {
 }
 
 struct View<'v> {
+    source: &'v PluginSource<'v>,
     archive: &'v CfbArchive<'v>,
     object: &'v Object<'v>,
-    fixed: Vec<(u32, [u8; 8])>,
+    /// The entries of the property stream.
+    fixed: Vec<u8>,
     codepage: Option<u32>,
 }
 
 impl<'v> View<'v> {
-    fn new(archive: &'v CfbArchive<'v>, object: &'v Object<'v>, codepage: Option<u32>) -> Self {
+    fn new(
+        source: &'v PluginSource<'v>,
+        archive: &'v CfbArchive<'v>,
+        object: &'v Object<'v>,
+        codepage: Option<u32>,
+    ) -> Self {
         View {
+            source,
             archive,
             object,
             fixed: Vec::new(),
@@ -148,25 +146,20 @@ impl<'v> View<'v> {
         }
     }
 
-    fn with_fixed(mut self, header: usize) -> Result<Self, MailError> {
+    fn with_fixed(mut self, header: usize) -> Result<Self, Failure> {
         if let Some(entry) = self.object.stream(PROPERTIES) {
-            let bytes = self.read(entry)?;
-            let entries = bytes.get(header..).ok_or(MailError::Malformed)?;
-            let (entries, []) = entries.as_chunks::<PROPERTY_ENTRY>() else {
-                return Err(MailError::Malformed);
-            };
-            self.fixed = entries
-                .iter()
-                .map(|&[a, b, c, d, _, _, _, _, value @ ..]| {
-                    (u32::from_le_bytes([a, b, c, d]), value)
-                })
-                .collect();
+            self.fixed = self.read(entry)?;
+            let is_whole = |len: usize| len.is_multiple_of(PROPERTY_ENTRY);
+            if !self.fixed.len().checked_sub(header).is_some_and(is_whole) {
+                return Err(Failure::Malformed);
+            }
+            self.fixed.drain(..header);
         }
         Ok(self)
     }
 
-    fn read(&self, entry: &CfbEntry) -> Result<Vec<u8>, MailError> {
-        self.archive.read_stream(&entry.path).map_err(cfb_error)
+    fn read(&self, entry: &CfbEntry) -> Result<Vec<u8>, Failure> {
+        self.source.read_stream(self.archive, &entry.path)
     }
 
     fn value(&self, id: u16, kind: u16) -> Option<&'v CfbEntry> {
@@ -174,16 +167,19 @@ impl<'v> View<'v> {
     }
 
     fn fixed(&self, id: u16, kind: u16) -> Option<[u8; 8]> {
-        let tag = u32::from(id) << 16 | u32::from(kind);
-        self.fixed
-            .iter()
-            .find(|(found, _)| *found == tag)
-            .map(|(_, value)| *value)
+        const UNITS_PER_ENTRY: u64 = 60;
+        let tag = (u32::from(id) << 16 | u32::from(kind)).to_le_bytes();
+        let entries = self.fixed.as_chunks::<PROPERTY_ENTRY>().0;
+        if !proceed(entries.len() as u64 * UNITS_PER_ENTRY) {
+            return None;
+        }
+        let entry = entries.iter().find(|entry| entry.starts_with(&tag))?;
+        entry.last_chunk().copied()
     }
 }
 
 impl Properties for View<'_> {
-    fn string(&self, id: u16) -> Result<Option<String>, MailError> {
+    fn string(&self, id: u16) -> Result<Option<String>, Failure> {
         if let Some(entry) = self.value(id, kind::UNICODE) {
             return Ok(clean(strings::utf16(&self.read(entry)?)));
         }
@@ -193,9 +189,10 @@ impl Properties for View<'_> {
         Ok(None)
     }
 
-    fn binary(&self, id: u16) -> Result<Option<Vec<u8>>, MailError> {
-        self.value(id, kind::BINARY)
-            .map(|entry| self.read(entry))
+    fn binary(&self, id: u16) -> Result<Option<Cow<'_, [u8]>>, Failure> {
+        let entry = self.value(id, kind::BINARY);
+        entry
+            .map(|entry| self.read(entry).map(Cow::Owned))
             .transpose()
     }
 
@@ -209,29 +206,30 @@ impl Properties for View<'_> {
     }
 }
 
-pub(crate) fn read(source: &dyn ByteSource) -> Result<Mail, MailError> {
-    let archive = CfbArchive::open(source, limits()).map_err(cfb_error)?;
-    let objects = Objects::new(archive.entries());
-    let is_message = objects.message.streams.iter().any(|entry| {
+pub(crate) fn read(source: &PluginSource<'_>) -> Result<Mail, Failure> {
+    let archive = Kept::new(source.open_cfb(limits())?);
+    let objects = Kept::new(Objects::new(archive.entries()));
+    let is_message = fueled(&objects.message.streams).any(|entry| {
         entry.name.eq_ignore_ascii_case(PROPERTIES)
             || strip_prefix(&entry.name, VALUE_PREFIX).is_some()
     });
     if !is_message {
-        return Err(MailError::Unknown);
+        return Err(Failure::UnknownFormat);
     }
-    let mut message = View::new(&archive, &objects.message, None).with_fixed(MESSAGE_HEADER)?;
+    let mut message =
+        View::new(source, &archive, &objects.message, None).with_fixed(MESSAGE_HEADER)?;
     let codepage = mapi::codepage(&message);
     message.codepage = codepage;
     let mut recipients = Recipients::default();
-    for object in objects.recipients.values() {
-        let view = View::new(&archive, object, codepage).with_fixed(CHILD_HEADER)?;
+    for object in fueled(objects.recipients.values()) {
+        let view = View::new(source, &archive, object, codepage).with_fixed(CHILD_HEADER)?;
         if let Some((kind, mailbox)) = mapi::recipient(&view)? {
             recipients.push(kind, mailbox)?;
         }
     }
     let mut mail = mapi::message(&message, &recipients)?;
-    for object in objects.attachments.values() {
-        let view = View::new(&archive, object, codepage);
+    for object in fueled(objects.attachments.values()) {
+        let view = View::new(source, &archive, object, codepage);
         let media_type = match view.string(id::ATTACH_MIME_TAG)? {
             Some(media_type) => Some(media_type),
             None => object.embedded.then(|| "message/rfc822".to_owned()),

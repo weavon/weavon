@@ -1,5 +1,7 @@
 use super::groups::ENVIRONMENTS;
 use super::text_commands::push_text_command_tokens;
+use super::tokens::Tokens;
+use crate::symbols;
 
 /// A parse failure: the character offset of the problem in the formula after
 /// macro expansion, and its description. Boxed to 8 bytes so `Parsed<T>` stays
@@ -32,23 +34,18 @@ impl ParseFailure {
 
 pub(super) type Parsed<T> = Result<T, ParseFailure>;
 
-/// The tokens that the oracle skips, as the whole list.
-const SKIP_ONLY: &str = r##""%", "\\label", "\\tag", "\\nonumber", whitespace or "\\allowbreak""##;
-
-/// The text of a part of [`expand`].
-fn part(name: u8) -> &'static str {
-    match name {
-        b'S' => r##""%", "\\label", "\\tag", "\\nonumber", whitespace, "\\allowbreak""##,
-        b'O' => {
-            r##""!", "'", "''", "'''", "''''", "*", "+", ",", "-", ".", "/", ":", ":=", ";", "<", "=", ">", "?", "@", "~""##
-        }
-        b'D' => r##"digit, ".", #O, "_", "^", "'", "\\left", "\\lVert""##,
-        b'A' => "letter, #D, #H, #T",
-        b'H' => r##""\\hyperref", "``", "''", "`", "~""##,
-        b'U' => r##""em", "pt", "in", "cm", "mm", "ex", "mu", "pc" or "bp""##,
-        b'N' => r##""+-", "+", "-", ",", "i", "x", " ""##,
-        _ => "",
-    }
+/// The part of a list of tokens that a letter after `#` stands for.
+fn part(name: u8) -> Option<Tokens> {
+    Some(match name {
+        b'S' => Tokens::Skipped,
+        b'O' => Tokens::Operator,
+        b'D' => Tokens::Digit,
+        b'A' => Tokens::Atom,
+        b'H' => Tokens::Reference,
+        b'U' => Tokens::Unit,
+        b'N' => Tokens::Number,
+        _ => return None,
+    })
 }
 
 /// Appends `template`. `#` and a letter stand for a [`part`]. `#T` stands for
@@ -65,7 +62,7 @@ fn expand(out: &mut String, template: &str) {
                 out.push_str(&ENVIRONMENTS.replace(' ', "\", \""));
                 out.push('"');
             }
-            _ => expand(out, part(name)),
+            _ => expand(out, part(name).map_or("", symbols::template)),
         }
         out.push_str(piece.get(1..).unwrap_or_default());
     }
@@ -282,156 +279,120 @@ pub(super) enum Expect {
 #[inline(never)]
 pub(super) fn expecting(kind: Expect) -> String {
     let mut s = String::from("expecting ");
-    let template = match kind {
+    let tokens = match kind {
         Expect::Space
         | Expect::Follow {
             letter: false,
             next: Follow::Nothing,
-        } => SKIP_ONLY,
-        Expect::Delimiter => {
-            r##"#S, "\\", ".", "<", ">", "/", "\\backslash", "\\uparrow", "\\downarrow", "\\updownarrow", "\\Uparrow", "\\Downarrow" or "\\Updownarrow""##
-        }
-        Expect::SizedDelimiter => r##"#S, "\\" or #O"##,
-        Expect::Columns => r##"#S, white space or "{""##,
+        } => Tokens::OnlySkipped,
+        Expect::Delimiter => Tokens::Delimiter,
+        Expect::SizedDelimiter => Tokens::SizedDelimiter,
+        Expect::Columns => Tokens::Columns,
         Expect::Braced { lead, braces } => {
             push_braced(&mut s, lead, braces);
-            ""
+            return s;
         }
-        Expect::OperatorNameArgument { spaced: false } => r##"letter, #S, "*", #O, "\\" or "{""##,
-        Expect::OperatorNameArgument { spaced: true } => r##"#S, "*", #O, "\\" or "{""##,
+        Expect::OperatorNameArgument { spaced: false } => Tokens::OperatorName,
+        Expect::OperatorNameArgument { spaced: true } => Tokens::SpacedOperatorName,
         Expect::BracedDelimiter { read, spaced } => match (read, spaced) {
-            (false, false) => r##"white space, "\\" or "}""##,
-            (false, true) => r##"space, "\\", white space or "}""##,
-            (true, false) => r##"white space or "}""##,
-            (true, true) => r##"space or "}""##,
+            (false, false) => Tokens::DelimiterStart,
+            (false, true) => Tokens::SpacedDelimiterStart,
+            (true, false) => Tokens::DelimiterEnd,
+            (true, true) => Tokens::SpacedDelimiterEnd,
         },
-        Expect::BracedDelimiterSkip => r##"#S, white space or "}""##,
+        Expect::BracedDelimiterSkip => Tokens::SkippedDelimiterEnd,
         Expect::TextCommandPrefix => {
             s.push_str("text, ");
-            SKIP_ONLY
+            Tokens::OnlySkipped
         }
-        Expect::EndAfter => r##""\\", "{", "\\operatorname", #A or end of input"##,
-        Expect::EndStart => r##"#S, "\\", "{", "\\operatorname", #A or end of input"##,
-        Expect::Modulo => r##"#S, "\\", "{", "\\operatorname", letter, #D, #H or #T"##,
-        Expect::Cell => {
-            r##""\\", "\\end", "\\\\", "\\cr", "{", "\\operatorname", #A, "&" or white space"##
-        }
+        Expect::EndAfter => Tokens::EndAfter,
+        Expect::EndStart => Tokens::EndStart,
+        Expect::Modulo => Tokens::Modulo,
+        Expect::Cell => Tokens::Cell,
         Expect::RowStart(start) => match start {
-            RowStart::Opening => {
-                r##"#S, white space, "\\hline", "\\", "\\end", "\\\\", "\\cr", "{", "\\operatorname", #A or "&""##
-            }
-            RowStart::Word => {
-                r##"letter, #S, "\\hline", "\\", "\\end", "\\\\", "\\cr", "{", "\\operatorname", #D, #H, #T, "&" or white space"##
-            }
-            RowStart::RowEnd => {
-                r##""%", "[", "\\label", "\\tag", "\\nonumber", whitespace, "\\allowbreak", "\\hline", "\\", "\\end", "\\\\", "\\cr", "{", "\\operatorname", #A, "&" or white space"##
-            }
-            RowStart::Skip => {
-                r##"#S, "\\hline", "\\", "\\end", "\\\\", "\\cr", "{", "\\operatorname", #A, "&" or white space"##
-            }
+            RowStart::Opening => Tokens::RowOpening,
+            RowStart::Word => Tokens::RowWord,
+            RowStart::RowEnd => Tokens::RowEnd,
+            RowStart::Skip => Tokens::RowSkip,
         },
-        Expect::LaterCell => r##""&", "\\\\", "\\cr", white space or "\\end""##,
-        Expect::EquationStart => {
-            r##"#S, white space, "\\end", "\\", "\\\\", "\\cr", "{", "\\operatorname", letter, #D, #H or #T"##
-        }
-        Expect::EquationAfter => {
-            r##""\\", "\\\\", "\\cr", "{", "\\operatorname", #A, white space or "\\end""##
-        }
-        Expect::Dollar => r##""\\", "{", "\\operatorname", #A or "$""##,
-        Expect::DoubleDollar => r##""\\", "{", "\\operatorname", #A or "$$""##,
-        Expect::BracketMathClose => r##""\\", "{", "\\operatorname", #A or "\\]""##,
+        Expect::LaterCell => Tokens::LaterCell,
+        Expect::EquationStart => Tokens::EquationStart,
+        Expect::EquationAfter => Tokens::EquationAfter,
+        Expect::Dollar => Tokens::Dollar,
+        Expect::DoubleDollar => Tokens::DoubleDollar,
+        Expect::BracketMathClose => Tokens::BracketMathClose,
         Expect::Bracket { lead } => match lead {
-            Lead::Start => {
-                r##"white space, "\\", "]", "{", "\\operatorname", letter, #D, #H or #T"##
-            }
-            Lead::SpacedStart => r##"space, "\\", "]", "{", "\\operatorname", #A or white space"##,
-            _ => r##""\\", "]", "{", "\\operatorname", #A or white space"##,
+            Lead::Start => Tokens::BracketStart,
+            Lead::SpacedStart => Tokens::SpacedBracketStart,
+            _ => Tokens::BracketAfter,
         },
         Expect::Argument { before, slot } => {
-            s.push_str(match before {
-                Before::Nothing | Before::Skip => "",
-                Before::WhiteSpace => "white space, ",
-                Before::Space => "space, ",
-            });
-            if before == Before::Skip {
-                expand(&mut s, "#S, ");
+            match before {
+                Before::Nothing => {}
+                Before::WhiteSpace => s.push_str("white space, "),
+                Before::Space => s.push_str("space, "),
+                Before::Skip => expand(&mut s, "#S, "),
             }
             match slot {
-                Slot::Delimiter => r##""{", "\\" or #O"##,
-                Slot::Option => r##""{", #O or "\\""##,
-                Slot::Math => r##"#O, "\\" or "{""##,
-                Slot::OptionOrMath => r##""[", #O, "\\" or "{""##,
-                Slot::Class => {
-                    r##""{", letter, digit, ".", #O, "_", "^", "'", "\\left", "\\lVert", "\\", #H or #T"##
-                }
+                Slot::Delimiter => Tokens::SlotDelimiter,
+                Slot::Option => Tokens::SlotOption,
+                Slot::Math => Tokens::SlotMath,
+                Slot::OptionOrMath => Tokens::SlotOptionOrMath,
+                Slot::Class => Tokens::SlotClass,
             }
         }
-        Expect::Script => {
-            r##"#S, "\\operatorname", "{", letter, digit, #O, "_", "^", "'", "\\left", "\\lVert", "\\", #H or #T"##
-        }
-        Expect::TextArgument => r##"#S, "{", #T or "\\""##,
-        Expect::Text => r##"text, "}", "\\", "{", "$$", "$", "\\(" or "\\[""##,
-        Expect::TextStart | Expect::EofAfterSpaceCommand => {
-            r##""}", text, "\\", "{", "$$", "$", "\\(" or "\\[""##
-        }
-        Expect::EofAfterTextWord => {
-            r##"letter, white space, "{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##
-        }
-        Expect::EofAfterTextSymbol => {
-            r##"white space, "{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##
-        }
-        Expect::EofAfterEmptyGroup => r##""{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##,
-        Expect::EofAfterTextSpace => r##"space, "{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##,
-        Expect::EofAfterTextBackslash => r##"text, " ", "!", ",", ":", ";" or ">""##,
+        Expect::Script => Tokens::Script,
+        Expect::TextArgument => Tokens::TextArgument,
+        Expect::Text => Tokens::Text,
+        Expect::TextStart | Expect::EofAfterSpaceCommand => Tokens::TextStart,
+        Expect::EofAfterTextWord => Tokens::AfterTextWord,
+        Expect::EofAfterTextSymbol => Tokens::AfterTextSymbol,
+        Expect::EofAfterEmptyGroup => Tokens::AfterEmptyGroup,
+        Expect::EofAfterTextSpace => Tokens::AfterTextSpace,
+        Expect::EofAfterTextBackslash => Tokens::AfterTextBackslash,
         Expect::Bare(name) => {
             s.push_str(name);
-            ""
+            return s;
         }
         Expect::Width(part) => match part {
-            WidthPart::Start { spaced: true } => {
-                "space, \"-\", digit or \".\"\n  expected a number"
-            }
-            WidthPart::Start { spaced: false } => {
-                "white space, \"-\", digit or \".\"\n  expected a number"
-            }
-            WidthPart::AfterMinus => "#S, digit or \".\"\n  expected a number",
-            WidthPart::Number => r##"digit, ".", white space, #U"##,
-            WidthPart::Dot => "digit",
-            WidthPart::Fraction => "digit, white space, #U",
-            WidthPart::SpacedUnit => "space, #U",
-            WidthPart::Close => r##"#S, white space or "}""##,
+            WidthPart::Start { spaced: true } => Tokens::SpacedWidth,
+            WidthPart::Start { spaced: false } => Tokens::WidthStart,
+            WidthPart::AfterMinus => Tokens::WidthAfterMinus,
+            WidthPart::Number => Tokens::WidthNumber,
+            WidthPart::Dot => Tokens::WidthDot,
+            WidthPart::Fraction => Tokens::WidthFraction,
+            WidthPart::SpacedUnit => Tokens::WidthUnit,
+            WidthPart::Close => Tokens::WidthClose,
         },
         Expect::Number(part) => match part {
-            NumberPart::Start => r##"white space, #N or "}""##,
-            NumberPart::SpacedStart => r##"space, #N, white space or "}""##,
-            NumberPart::After => r##"#N, white space or "}""##,
-            NumberPart::Spaced => r##"space or "}""##,
+            NumberPart::Start => Tokens::NumberStart,
+            NumberPart::SpacedStart => Tokens::SpacedNumberStart,
+            NumberPart::After => Tokens::NumberAfter,
+            NumberPart::Spaced => Tokens::SpacedNumberEnd,
         },
         Expect::Follow { letter, next } => {
             if letter {
                 s.push_str("letter, ");
             }
             match next {
-                Follow::Brace => r##"#S or "{""##,
-                Follow::StarOrBrace => r##"#S, "*" or "{""##,
-                Follow::OptionOrBrace => r##"#S, "[" or "{""##,
-                Follow::Option => r##"#S or "[""##,
-                Follow::Nothing => SKIP_ONLY,
+                Follow::Brace => Tokens::Brace,
+                Follow::StarOrBrace => Tokens::StarOrBrace,
+                Follow::OptionOrBrace => Tokens::OptionOrBrace,
+                Follow::Option => Tokens::OptionStart,
+                Follow::Nothing => Tokens::OnlySkipped,
             }
         }
-        Expect::Style => r##"letter, #S, "{", "\\operatorname", #D, "\\", #H or #T"##,
-        Expect::SpacedStyle => r##"#S, "{", "\\operatorname", letter, #D, "\\", #H or #T"##,
-        Expect::Environment { spaced: true } => "space or #E",
-        Expect::Environment { spaced: false } => "white space or #E",
+        Expect::Style => Tokens::Style,
+        Expect::SpacedStyle => Tokens::SpacedStyle,
+        Expect::Environment { spaced: true } => Tokens::SpacedEnvironment,
+        Expect::Environment { spaced: false } => Tokens::Environment,
         Expect::Column(part) => match part {
-            ColumnPart::Start => r##"white space, letter, "|", "@", "!", ">", "<", "*" or "}""##,
-            ColumnPart::SpacedStart => {
-                r##"space, letter, "|", "@", "!", ">", "<", "*", white space or "}""##
-            }
-            ColumnPart::After => r##"letter, "|", "@", "!", ">", "<", "*", white space or "}""##,
+            ColumnPart::Start => Tokens::ColumnStart,
+            ColumnPart::SpacedStart => Tokens::SpacedColumnStart,
+            ColumnPart::After => Tokens::ColumnAfter,
         },
     };
-    expand(&mut s, template);
+    expand(&mut s, symbols::template(tokens));
     s
 }
 

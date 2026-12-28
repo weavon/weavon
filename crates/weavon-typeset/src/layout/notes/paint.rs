@@ -11,8 +11,8 @@ impl<'d> Layout<'d, '_> {
         let resume = self.flow_pos();
         let scope = self.enter_note();
         let result = self.paint_pages();
-        self.leave_note(scope);
         self.switch_pos(resume);
+        self.leave_note(scope);
         result
     }
 

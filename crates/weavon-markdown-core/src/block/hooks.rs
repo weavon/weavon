@@ -101,14 +101,10 @@ pub struct ColdHooks {
     pub abbreviation: fn(&mut Parser, &[Ln]) -> Option<usize>,
     pub span_init: fn(&mut Parser, Arc<str>),
     pub span_blocks_done: fn(&mut Parser),
-    pub span_before_block: fn(
-        &Parser,
-        &[Block],
-        &Ln,
-    )
-        -> Option<(usize, weavon_core::spans::RecorderMark, Option<usize>)>,
+    pub span_before_block:
+        fn(&Parser, &[Block], &Ln) -> Option<(usize, weavon_core::RecorderMark, Option<usize>)>,
     pub span_record_block:
-        fn(&mut Parser, &[Ln], &[Block], usize, weavon_core::spans::RecorderMark, Option<usize>),
+        fn(&mut Parser, &[Ln], &[Block], usize, weavon_core::RecorderMark, Option<usize>),
     pub span_expect_slice: fn(&mut Parser, &str),
     pub span_expect_para: fn(&mut Parser, &[Ln]),
     pub span_take_text: fn(&mut Parser, &str) -> Option<Box<dyn std::any::Any>>,

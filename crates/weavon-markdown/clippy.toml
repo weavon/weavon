@@ -4,6 +4,8 @@ allow-panic-in-tests = true
 allow-dbg-in-tests = true
 too-many-lines-threshold = 200
 disallowed-methods = [
+    { path = "char::is_alphanumeric", reason = "use the pinned Unicode tables for reader text" },
+    { path = "char::is_alphabetic", reason = "use the pinned Unicode tables for reader text" },
     { path = "std::fs::read", reason = "use the `Host` trait for the file system" },
     { path = "std::fs::read_to_string", reason = "use the `Host` trait for the file system" },
     { path = "std::fs::read_dir", reason = "use the `Host` trait for the file system" },

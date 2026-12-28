@@ -1,0 +1,668 @@
+# docs/CONTRIBUTING.md has the rules of this file.
+baseline = "0.3.3"
+release = "0.4.0"
+
+[[break]]
+change = "weavon-ast-core: removed weavon_ast_core::API_VERSION"
+reason = "The old array describes an obsolete document format."
+migrate = "Use the PANDOC_API_VERSION slice."
+
+[[break]]
+change = "weavon-ast-core: removed weavon_ast_core::CompactString"
+reason = "The document model owns its string type."
+migrate = "Import weavon_ast_core::Text."
+
+[[break]]
+change = "weavon-ast: removed impl core::clone::Clone for weavon_ast::source::SourceMap [8e953cc7]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::cmp::Eq for weavon_ast::source::SourceMap [c04c0db1]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::cmp::PartialEq for weavon_ast::source::SourceMap [9563b939]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::default::Default for weavon_ast::source::SourceMap [80678e17]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::fmt::Debug for weavon_ast::source::SourceMap [7a135c9a]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::marker::Freeze for weavon_ast::source::SourceMap [c154b1c5]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::marker::Send for weavon_ast::source::SourceMap [2260d5f0]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::marker::StructuralPartialEq for weavon_ast::source::SourceMap [d3768fe4]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::marker::Sync for weavon_ast::source::SourceMap [b30a49e8]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::marker::Unpin for weavon_ast::source::SourceMap [22315fd3]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::marker::UnsafeUnpin for weavon_ast::source::SourceMap [6097e644]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::panic::unwind_safe::RefUnwindSafe for weavon_ast::source::SourceMap [87aec26f]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl core::panic::unwind_safe::UnwindSafe for weavon_ast::source::SourceMap [311b0258]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed impl inherent for weavon_ast::source::SourceMap [9a80db65]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: changed impl inherent for weavon_ast::source::SpanRecorder [5299a981] [49e8f7468b76]"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-ast: removed weavon_ast::source::SourceMap"
+reason = "The node table and the diagnostic file map need distinct names."
+migrate = "Use weavon_ast::source::SpanTable or its direct re-export weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-templates: removed impl core::convert::From for weavon_templates::Val [dd233ce0]"
+reason = "Template values use the document type owned by the template crate."
+migrate = "Use Val::text for text or Val::Simple with a weavon_templates::Doc."
+
+[[break]]
+change = "weavon-templates: changed impl inherent for weavon_templates::Context [2bd8a36c] [3a00bcc54c9b]"
+reason = "Metadata callbacks can build template values independently of the layout crate."
+migrate = "Return weavon_templates::Doc from block and inline callbacks."
+
+[[break]]
+change = "weavon-templates: changed impl inherent for weavon_templates::Template [60e0182a] [c4dc9911edfd]"
+reason = "Rendering now returns a document owned by the template crate."
+migrate = "Render the returned weavon_templates::Doc at the desired line width."
+
+[[break]]
+change = "weavon-templates: changed impl inherent for weavon_templates::Val [570b253e] [0e29a268d260]"
+reason = "Template values use the document type owned by the template crate."
+migrate = "Use Val::text for text or Val::Simple with a weavon_templates::Doc."
+
+[[break]]
+change = "weavon-templates: changed weavon_templates::Val [5e04880dc53a]"
+reason = "Template values use the document type owned by the template crate."
+migrate = "Use Val::text for text or Val::Simple with a weavon_templates::Doc."
+
+[[break]]
+change = "weavon-core: removed impl core::clone::Clone for weavon_core::options::Abbreviations [06008193]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::cmp::Eq for weavon_core::options::Abbreviations [98be88b4]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::cmp::PartialEq for weavon_core::options::Abbreviations [12980686]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::convert::From for weavon_core::options::Abbreviations [fdeeeffb]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::default::Default for weavon_core::options::Abbreviations [af6e09d0]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::fmt::Debug for weavon_core::options::Abbreviations [f76a450b]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::iter::traits::collect::FromIterator for weavon_core::options::Abbreviations [9620298c]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::marker::Freeze for weavon_core::options::Abbreviations [d4a1b00e]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::marker::Send for weavon_core::options::Abbreviations [6c2f9909]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::marker::Sync for weavon_core::options::Abbreviations [7baa09a7]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::marker::Unpin for weavon_core::options::Abbreviations [1ec72b7c]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::marker::UnsafeUnpin for weavon_core::options::Abbreviations [bfcc20f5]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::panic::unwind_safe::RefUnwindSafe for weavon_core::options::Abbreviations [c5e151fe]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl core::panic::unwind_safe::UnwindSafe for weavon_core::options::Abbreviations [ae4962db]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: changed impl inherent for weavon_core::CompatMode [0f6a4d1a] [0b9c488959c0]"
+reason = "A single variant covers all supported Pandoc spellings."
+migrate = "Match CompatMode::Pandoc and CompatMode::Native."
+
+[[break]]
+change = "weavon-core: changed impl inherent for weavon_core::Context [cb6caf3e] [a6ef766aab5c]"
+reason = "The template stream and the layout stop are hooks between Weavon crates, and node positions use SpanTable."
+migrate = "Put the body in the fields and call Context::render_template_owned. Read node positions from a SpanTable."
+
+[[break]]
+change = "weavon-core: changed impl inherent for weavon_core::Error [124c64d0] [61dbbd10fe10]"
+reason = "The deprecated conversion returned its input unchanged."
+migrate = "Remove uncaught_io and propagate the error directly."
+
+[[break]]
+change = "weavon-core: removed impl inherent for weavon_core::options::Abbreviations [dcb2c14f]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed impl weavon_layout::Parts for weavon_core::TemplateBody [29d5608c]"
+reason = "Template bodies accept template documents."
+migrate = "Import weavon_core::TemplateParts and push TemplateDoc values."
+
+[[break]]
+change = "weavon-core: changed weavon_core::BlockHash [c032121c11a5]"
+reason = "The hash bytes are private."
+migrate = "Use hash_block or OfficeShadow::hash_blocks and compare the returned values."
+
+[[break]]
+change = "weavon-core: changed weavon_core::CompatMode [5d26638a2636]"
+reason = "A single variant covers all supported Pandoc spellings."
+migrate = "Match CompatMode::Pandoc and CompatMode::Native."
+
+[[break]]
+change = "weavon-core: changed weavon_core::Context [5c6ab02f4126]"
+reason = "The source data of an Office file and the captured layout are private."
+migrate = "Use office_shadow, set_office_shadow and take_office_shadow. Read the captured layout with weavon::parts::SceneContext."
+
+[[break]]
+change = "weavon-core: changed weavon_core::FileId [c032121c11a5]"
+reason = "A diagnostic must refer to a registered input file."
+migrate = "Keep the ID from SourceMap::add_file or look up an index with SourceMap::file_id."
+
+[[break]]
+change = "weavon-core: changed weavon_core::OfficeShadow [b1b3f3ac2d2a]"
+reason = "Package changes must invalidate archived bytes and preserve duplicate block order."
+migrate = "Use OfficeShadow::new, borrowed queries, record_block and replace_package."
+
+[[break]]
+change = "weavon-core: changed weavon_core::ReaderOptions [9af535bae0fe]"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: changed weavon_core::SpanTable [6e85de7a16ff]"
+reason = "SpanTable is a type and no longer an alias."
+migrate = "Keep the import of weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-core: removed weavon_core::check_address"
+reason = "Address validation belongs to the host that performs the request."
+migrate = "Set the AddressPolicy with FetchRequest::with_addresses."
+
+[[break]]
+change = "weavon-core: removed weavon_core::compat::CompatMode"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::CompatMode."
+
+[[break]]
+change = "weavon-core: removed weavon_core::control::CancelToken"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::CancelToken."
+
+[[break]]
+change = "weavon-core: removed weavon_core::control::ProgressEvent"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::ProgressEvent."
+
+[[break]]
+change = "weavon-core: removed weavon_core::control::ProgressSink"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::ProgressSink."
+
+[[break]]
+change = "weavon-core: removed weavon_core::control::Stage"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::Stage."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::Diagnostic"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::Diagnostic."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::DiagnosticEntry"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::DiagnosticEntry."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::DiagnosticFix"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::DiagnosticFix."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::DiagnosticFormat"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::DiagnosticFormat."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::FixKind"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::FixKind."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::LabeledSpan"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::LabeledSpan."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::Paint"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::Paint."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::SARIF_SCHEMA"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SARIF_SCHEMA."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::Severity"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::Severity."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::TerminalText"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::TerminalText."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::did_you_mean"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::did_you_mean."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::render_diagnostics_envelope"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::render_diagnostics_envelope."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::render_human"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::render_human."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::render_json"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::render_json."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::render_sarif"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::render_sarif."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::render_terminal"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::render_terminal."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::terminal_bytes"
+reason = "Only the host handles arbitrary terminal bytes."
+migrate = "Use weavon_core::terminal_text for text or terminal_line for one line."
+
+[[break]]
+change = "weavon-core: removed weavon_core::diagnostics::terminal_text"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::terminal_text."
+
+[[break]]
+change = "weavon-core: removed weavon_core::office_shadow::BlockHash"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::BlockHash."
+
+[[break]]
+change = "weavon-core: removed weavon_core::office_shadow::OfficeFamily"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::OfficeFamily."
+
+[[break]]
+change = "weavon-core: removed weavon_core::office_shadow::OfficeShadow"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::OfficeShadow."
+
+[[break]]
+change = "weavon-core: removed weavon_core::office_shadow::SlideShadow"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SlideShadow."
+
+[[break]]
+change = "weavon-core: removed weavon_core::office_shadow::SourcePackage"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SourcePackage."
+
+[[break]]
+change = "weavon-core: removed weavon_core::office_shadow::hash_block"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::hash_block."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::Abbreviations"
+reason = "Reader options use the root export of Abbreviations."
+migrate = "Import weavon_core::Abbreviations and keep the same reader settings."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::CaptionPosition"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::CaptionPosition."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::CiteMethod"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::CiteMethod."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::HighlightMethod"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::HighlightMethod."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::HtmlMathMethod"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::HtmlMathMethod."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::IpynbOutput"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::IpynbOutput."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::LoadedFile"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::LoadedFile."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::ObfuscationMethod"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::ObfuscationMethod."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::Password"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::Password."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::ReaderOptions"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::ReaderOptions."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::ReferenceLocation"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::ReferenceLocation."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::TopLevelDivision"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::TopLevelDivision."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::TrackChanges"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::TrackChanges."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::WrapOption"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::WrapOption."
+
+[[break]]
+change = "weavon-core: removed weavon_core::options::WriterOptions"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::WriterOptions."
+
+[[break]]
+change = "weavon-core: changed weavon_core::shared::meta_context::meta_to_context [011e5a345746]"
+reason = "Metadata callbacks can build template values independently of the layout crate."
+migrate = "Return weavon_templates::Doc or weavon_layout::Doc from both callbacks."
+
+[[break]]
+change = "weavon-core: removed weavon_core::sniff::SniffConfidence"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SniffConfidence."
+
+[[break]]
+change = "weavon-core: removed weavon_core::sniff::SniffedFormat"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SniffedFormat."
+
+[[break]]
+change = "weavon-core: removed weavon_core::sniff::input_not_text_error"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::input_not_text_error."
+
+[[break]]
+change = "weavon-core: removed weavon_core::sniff::is_binary_input"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::is_binary_input."
+
+[[break]]
+change = "weavon-core: removed weavon_core::sniff::sniff_format"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::sniff_format."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::ByteSpan"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::ByteSpan."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::FileId"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::FileId."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::IncludeOrigin"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::IncludeOrigin."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::LineCol"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::LineCol."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::LineIndex"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::LineIndex."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::NodeKind"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::NodeKind."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::NodePath"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::NodePath."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::RecorderMark"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::RecorderMark."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::SourceMap"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SourceMap."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::SourceRange"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SourceRange."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::SourceSpan"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SourceSpan."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::SpanRecorder"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SpanRecorder."
+
+[[break]]
+change = "weavon-core: removed weavon_core::spans::SpanTable"
+reason = "The crate root provides a single import path."
+migrate = "Import weavon_core::SpanTable."
+
+[[break]]
+change = "weavon-core: removed weavon_core::terminal_bytes"
+reason = "Only the host handles arbitrary terminal bytes."
+migrate = "Use weavon_core::terminal_text for text or terminal_line for one line."
+
+[[break]]
+change = "weavon: changed impl inherent for weavon::cache::BatchCache [e7ef3c11] [57c05cd15876]"
+reason = "Bibliography formats and parser settings belong in the cache key."
+migrate = "Use get_or_parse_references or get_or_parse_keyed_with_context."
+
+[[break]]
+change = "weavon: changed impl inherent for weavon::shield::ShieldFinding [cd4e9b50] [5316f895c104]"
+reason = "Findings must point to the correct input in a multi-file conversion."
+migrate = "Pass the source file ID when creating diagnostic entries."
+
+[[break]]
+change = "weavon: changed impl inherent for weavon::shield::ShieldReport [ae2b52d4] [cd455be819b8]"
+reason = "Findings must point to the correct input in a multi-file conversion."
+migrate = "Pass the source file ID when creating diagnostic entries."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::CACHE_SCHEMA_TAG"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::CACHE_SCHEMA_TAG."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::CACHE_SCHEMA_VERSION"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::CACHE_SCHEMA_VERSION."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::CacheKeyBuilder"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::CacheKeyBuilder."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::CachedAst"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::CachedAst."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::DEFAULT_CACHE_DIR"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::DEFAULT_CACHE_DIR."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::DepDigest"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::DepDigest."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::MAX_CACHE_ENTRY_BYTES"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::MAX_CACHE_ENTRY_BYTES."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::MAX_DECOMPRESSED_BYTES"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::MAX_DECOMPRESSED_BYTES."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::MAX_DEP_FILE_BYTES"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::MAX_DEP_FILE_BYTES."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::PersistentCache"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::PersistentCache."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::PersistentCacheStats"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::PersistentCacheStats."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::hash_file_content"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::hash_file_content."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::is_safe_cache_dir"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::is_safe_cache_dir."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::is_valid_hex_key"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::is_valid_hex_key."
+
+[[break]]
+change = "weavon: removed weavon::cache::persistent::verify_deps"
+reason = "The cache module exports the persistent cache API directly."
+migrate = "Import weavon::cache::verify_deps."
+
+[[break]]
+change = "weavon: removed weavon::citeproc"
+reason = "The facade exposes the document filter and its hooks."
+migrate = "Use weavon::citeproc::filter or depend on weavon-citeproc for the CSL parser."

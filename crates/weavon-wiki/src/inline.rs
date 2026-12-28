@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod delimiters;
 mod links;
 mod urls;
@@ -801,7 +802,7 @@ fn starts_word(text: &str, start: usize, at: usize) -> bool {
     at == start
         || text
             .get(..at)
-            .is_none_or(|prefix| !prefix.ends_with(char::is_alphanumeric))
+            .is_none_or(|prefix| !prefix.ends_with(is_haskell_alphanum))
 }
 
 fn jira_emoticon(text: &str) -> Option<(usize, char)> {
@@ -819,7 +820,7 @@ fn jira_emoticon(text: &str) -> Option<(usize, char)> {
     .into_iter()
     .find_map(|(code, glyph)| {
         text.strip_prefix(code)
-            .filter(|tail| !tail.starts_with(char::is_alphanumeric))
+            .filter(|tail| !tail.starts_with(is_haskell_alphanum))
             .map(|_| (code.len(), glyph))
     })
 }

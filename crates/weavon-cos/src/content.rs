@@ -182,12 +182,22 @@ fn components(space: &Object) -> Option<usize> {
         Object::Array(items) => items.first()?.as_name()?.as_bytes(),
         _ => return None,
     };
-    match name {
-        b"G" | b"DeviceGray" | b"I" | b"Indexed" | b"CalGray" => Some(1),
-        b"RGB" | b"DeviceRGB" | b"CalRGB" | b"Lab" => Some(3),
-        b"CMYK" | b"DeviceCMYK" => Some(4),
-        _ => None,
-    }
+    crate::syntax::named(
+        name,
+        &[
+            (b"G", 1),
+            (b"DeviceGray", 1),
+            (b"I", 1),
+            (b"Indexed", 1),
+            (b"CalGray", 1),
+            (b"RGB", 3),
+            (b"DeviceRGB", 3),
+            (b"CalRGB", 3),
+            (b"Lab", 3),
+            (b"CMYK", 4),
+            (b"DeviceCMYK", 4),
+        ],
+    )
 }
 
 fn ends_at(bytes: &[u8], start: usize, len: usize) -> Option<(usize, usize)> {
@@ -199,7 +209,7 @@ fn ends_at(bytes: &[u8], start: usize, len: usize) -> Option<(usize, usize)> {
         .then_some((end, after))
 }
 
-fn find_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+pub(crate) fn find_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let mut at = start;
     while let Some(found) = bytes.get(at..)?.windows(2).position(|pair| pair == b"EI") {
         let ei = at + found;

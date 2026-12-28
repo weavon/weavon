@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 
 use super::characters::{is_word_char, simple_lower};
 use super::compile::mconcat;
-use super::search::{Cont, ordered_search_applies, probe_applies};
+use super::search::probe_applies;
 use super::{CharPred, DEADLINE_STEPS, Direction, Limit, Regex, RegexMatch, Search, ordered};
 
 /// Maximum recursion depth of the matcher, which recurses on the syntax tree
@@ -99,7 +99,7 @@ pub(crate) fn set_search(
 ) -> (Option<RegexMatch>, usize) {
     let search = Search {
         max_steps,
-        ordered: Some(false),
+        ordered: None,
         probe: Some(false),
         program: None,
         memory: &mut super::LineMemory::default(),
@@ -133,7 +133,6 @@ pub(super) fn run_match_stats(
 ) -> (Option<RegexMatch>, MatchStats) {
     let Search {
         max_steps,
-        ordered,
         probe,
         memory,
         base,
@@ -148,8 +147,6 @@ pub(super) fn run_match_stats(
         depth: 0,
         keeps_first: true,
         stack_base: stack_address(),
-        boundary_counts: HashMap::new(),
-        alt_seen: HashMap::new(),
         dead_ends: &mut memory.probe,
         base,
         probe_log: Vec::new(),
@@ -166,23 +163,10 @@ pub(super) fn run_match_stats(
     let best = if probe && matcher.probe(Direction::Forward, re, &start) {
         None
     } else {
-        let ordered = ordered.unwrap_or_else(|| ordered_search_applies(re));
-        let ordered_result = if ordered {
-            matcher.search(re, start.clone(), &Cont::Done).ok()
-        } else {
-            None
-        };
-        match ordered_result {
-            Some(found) => found,
-            None => {
-                matcher.depth = 0;
-                matcher.keeps_first = true;
-                matcher
-                    .exec(Direction::Forward, re, single(start))
-                    .ok()
-                    .and_then(|ms| ms.into_iter().next())
-            }
-        }
+        matcher
+            .exec(Direction::Forward, re, single(start))
+            .ok()
+            .and_then(|ms| ms.into_iter().next())
     };
     let stats = MatchStats {
         steps: matcher.steps,
@@ -445,7 +429,7 @@ pub(super) fn single(m: Match) -> MatchSet {
     MatchSet(vec![m])
 }
 
-pub(super) fn state_key(m: &Match) -> (usize, CaptureList) {
+fn state_key(m: &Match) -> (usize, CaptureList) {
     (m.offset, m.captures.clone())
 }
 
@@ -490,7 +474,7 @@ fn add_choice_owned(ms: MatchSet, bit: bool) -> MatchSet {
 }
 
 /// Drops each match whose state equals the state of a preferred match.
-pub(super) fn dedup(ms: MatchSet) -> MatchSet {
+fn dedup(ms: MatchSet) -> MatchSet {
     if ms.len() < 2 {
         return ms;
     }
@@ -574,12 +558,6 @@ pub(super) struct Matcher<'a> {
     keeps_first: bool,
     /// The stack address at the start of the match call.
     pub(super) stack_base: usize,
-    /// For the ordered search: the states that reached each item of a
-    /// sequence after the first one, by (item list address, index).
-    pub(super) boundary_counts: HashMap<(usize, usize), usize>,
-    /// For the ordered search: the states that left each alternation, by
-    /// the address of the node.
-    pub(super) alt_seen: HashMap<usize, HashSet<(usize, CaptureList)>>,
     /// The memory of the probe (see [`super::LineMemory`]).
     pub(super) dead_ends: &'a mut HashSet<(usize, usize)>,
     /// The offset of the input in its line, for the keys of `dead_ends`.
@@ -641,34 +619,6 @@ impl Matcher<'_> {
         };
         self.depth -= 1;
         out
-    }
-
-    /// [`Matcher::exec`] of `MatchChar` or `MatchAnyChar` forward on the
-    /// single state `m`, without the sets: the same budget, the same bounds
-    /// and the same result.
-    pub(super) fn exec_char_forward(
-        &mut self,
-        re: &Regex,
-        mut m: Match,
-    ) -> Result<Option<Match>, Abort> {
-        self.steps = self.steps.saturating_add(2);
-        let stack = self.stack_base.abs_diff(stack_address());
-        #[cfg(test)]
-        {
-            self.peak_stack = self.peak_stack.max(stack);
-        }
-        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
-        {
-            return Err(Abort);
-        }
-        let offset = match re {
-            Regex::MatchChar(p) => self.step_char(Direction::Forward, m.offset, |c| p.matches(c)),
-            _ => self.step_char(Direction::Forward, m.offset, |_| true),
-        };
-        Ok(offset.map(|offset| {
-            m.offset = offset;
-            m
-        }))
     }
 
     /// Keep the stack frame of the recursive `exec` small.

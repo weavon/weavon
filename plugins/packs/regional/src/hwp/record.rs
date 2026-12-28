@@ -1,5 +1,5 @@
 use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, proceed};
 
 use crate::bytes::{index, u32_at};
 
@@ -21,6 +21,7 @@ const MAX_RECORDS: usize = 1 << 20;
 const LONG_SIZE: u32 = 0xFFF;
 /// The measured fuel of a record with no data.
 const UNITS_PER_RECORD: u64 = 230;
+const RECORDS_PER_QUESTION: usize = 1 << 10;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Record<'a> {
@@ -57,14 +58,24 @@ pub(crate) fn records<'a>(mut bytes: &'a [u8], work: &Work) -> Result<Vec<Record
     Ok(records)
 }
 
+/// Gives the first record, the records below it, and the records after them. Without fuel,
+/// this gives nothing and ends the run as [`proceed`] does.
 pub(crate) fn split_tree<'r, 'a>(
     records: &'r [Record<'a>],
 ) -> Option<(Record<'a>, &'r [Record<'a>], &'r [Record<'a>])> {
     let (first, rest) = records.split_first()?;
-    let end = rest
-        .iter()
-        .position(|record| record.level <= first.level)
-        .unwrap_or(rest.len());
+    let mut end = 0;
+    for part in rest.chunks(RECORDS_PER_QUESTION) {
+        if !proceed(0) {
+            return None;
+        }
+        let is_next = |record: &Record<'_>| record.level <= first.level;
+        let below = part.iter().position(is_next);
+        end += below.unwrap_or(part.len());
+        if below.is_some() {
+            break;
+        }
+    }
     let (below, after) = rest.split_at_checked(end)?;
     Some((*first, below, after))
 }

@@ -117,6 +117,7 @@ fn write(
     let live = options.template.is_some()
         && context.layout_stop().is_none()
         && context.media.is_empty()
+        && context.source_date_epoch().is_none()
         && context
             .host()
             .environment_variable("SOURCE_DATE_EPOCH")
@@ -255,7 +256,12 @@ fn render_after_newline(
     });
     context.check_deadline()?;
     let Some((mut tape, after)) = around
-        .and_then(|(before, after)| Some((doc_to_tape(&before)?, doc_to_tape(&after)?)))
+        .and_then(|(before, after)| {
+            Some((
+                doc_to_tape(before.as_layout())?,
+                doc_to_tape(after.as_layout())?,
+            ))
+        })
         .filter(|_| !body.is_empty())
     else {
         return Ok(None);
@@ -767,7 +773,7 @@ mod tests {
 
         // Compat mode leaves MediaBag untouched and emits \includesvg as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
         let mut compat_ctx = Context::pure();
-        compat_ctx.set_compat_mode(CompatMode::Pandoc3_14);
+        compat_ctx.set_compat_mode(CompatMode::Pandoc);
         compat_ctx.media.insert(
             "media/diagram-1.svg",
             MediaItem {

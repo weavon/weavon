@@ -1,5 +1,6 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline};
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::inlines::wrapper_key;
 
@@ -120,7 +121,7 @@ pub(crate) fn parse(mut text: &str) -> Option<(Attr, &str)> {
         if key.is_empty()
             || !key
                 .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ':'))
+                .all(|c| is_haskell_alphanum(c) || matches!(c, '_' | '-' | ':'))
         {
             return None;
         }

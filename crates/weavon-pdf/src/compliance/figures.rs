@@ -54,8 +54,7 @@ pub(super) fn scan_stream_untagged_images(
         return;
     }
     let max_depth = doc.max_depth();
-    let mut parser = Parser::new(stream, 0, max_depth);
-    parser.lexer.max_tokens = MAX_CONTENT_TOKENS;
+    let mut parser = Counted::new(stream, 0, max_depth, MAX_CONTENT_TOKENS);
     let mut operands: Vec<Object> = Vec::new();
     let mut in_inline_dict = false;
     let mut mc_stack: Vec<McFrame> = Vec::new();
@@ -64,22 +63,22 @@ pub(super) fn scan_stream_untagged_images(
     let xobj_dict = doc.entry_dict(resources, "XObject");
 
     loop {
-        let token = match parser.lexer.next() {
+        let token = match parser.next_token() {
             Ok(Some(tok)) => tok,
             Ok(None) | Err(_) => {
-                doc.limited |= parser.lexer.at_token_limit();
+                doc.limited |= parser.at_token_limit();
                 break;
             }
         };
         if in_inline_dict {
             if matches!(token, Token::Keyword(b"ID")) {
                 in_inline_dict = false;
-                skip_inline_image_data(&mut parser.lexer);
+                parser.skip_inline_image_data();
             }
             continue;
         }
         let Token::Keyword(op) = token else {
-            if let Ok(obj) = parser.object_from(token, 0)
+            if let Ok(obj) = parser.value_as::<Object>(token, 0)
                 && operands.len() < 256
             {
                 operands.push(obj);
@@ -283,8 +282,8 @@ pub(super) fn check_figure_alt(doc: &mut Document<'_>, catalog: &Dict, pages: &[
                 }
             }
             Object::Dict(dict) => {
-                if dict.get("Type").and_then(Object::as_name) == Some("MCR") {
-                    if in_figure && let Some(mcid) = dict.get("MCID").and_then(Object::as_i64) {
+                if dict.get_name("Type") == Some("MCR") {
+                    if in_figure && let Some(mcid) = dict.get_i64("MCID") {
                         let pg = dict.get("Pg").and_then(Object::ref_id).or(inherited_pg);
                         let stm = dict.get("Stm").and_then(Object::ref_id);
                         figure_mcids.insert(FigureMcid { pg, stm, mcid });

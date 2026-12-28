@@ -184,29 +184,29 @@ An input that passes a cap ends with the failure `Limit`.
 | Depth of JUMBF boxes and of CBOR values | `MAX_DEPTH` in `src/c2pa/jumbf.rs` and in `src/c2pa/cbor.rs` |
 | JSON values of a C2PA assertion | `MAX_JSON_VALUES` in `src/c2pa/store.rs` |
 | Steps to read and to write Content Credentials | `Budget::credentials` in `src/digest.rs` |
-| JSON values of an audit trail | `MAX_VALUES` in `src/audit/mod.rs` |
+| JSON values of an audit trail, or of one line of a trail with an event on each line | `MAX_VALUES` in `src/audit/mod.rs` |
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel usually sets the largest file before the other caps.
+The plugin asks the host for its fuel before each step, and a file that needs more fuel than the limit of the host ends with `Limit`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel usually sets the largest file before the other caps.
 
 | Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| Concordance document with 8 fields | approximately 40,000 | 590 | 12,900 |
-| Concordance document with 20 fields | approximately 120,000 | 195 | 4,300 |
-| Opticon page image | approximately 21,000 | 1,100 | 25,000 |
-| EDRM document with 3 tags and 2 files | approximately 240,000 | 95 | 2,100 |
-| PREMIS event with an outcome and no detail | approximately 65,000 | 360 | 7,800 |
-| METS file with a page | approximately 77,000 | 300 | 6,600 |
-| Audit trail event | approximately 36,000 | 650 | 14,000 |
-| File of a bag with one manifest, without the digest | approximately 41,000 | 590 | 11,700 |
+| Concordance document with 8 fields | approximately 46,000 | 515 | 10,400 |
+| Concordance document with 20 fields | approximately 130,000 | 175 | 3,700 |
+| Opticon page image | approximately 19,600 | 1,170 | 24,300 |
+| EDRM document with 3 tags and 2 files | approximately 200,000 | 118 | 2,400 |
+| PREMIS event with an outcome and no detail | approximately 53,000 | 440 | 8,300 |
+| METS file with a page | approximately 64,000 | 370 | 7,400 |
+| Audit trail event | approximately 42,000 | 560 | 11,500 |
+| File of a bag with one manifest, without the digest | approximately 37,000 | 650 | 12,800 |
 | File of a bag with approximately 2,000 letters and a SHA-256 digest | approximately 305,000 | 65 | 1,300 |
-| C2PA manifest with its signature and no assertion | approximately 110,000 | 190 | 1,100 |
-| C2PA assertion that the claim does not name | approximately 19,000 | 650 | 11,000 |
-| One byte of a SHA-512 or SHA-384 digest | approximately 85 | 215,000 | 4,100,000 |
+| C2PA manifest with its signature and no assertion | approximately 110,000 to 120,000 | 190 | 1,100 |
+| C2PA assertion that the claim does not name | approximately 13,000 to 20,000 | 650 | 11,000 |
+| One byte of a SHA-512 or SHA-384 digest | approximately 85 | 218,000 | 4,100,000 |
 | One byte of a SHA-256 digest | approximately 130 | 150,000 | 3,000,000 |
 | One byte of text in a tar archive with gzip compression, before the compression | approximately 16 | 1,300,000 | 4,100,000 |
-| One byte of a PDF file, to find the manifest store | approximately 2 | 9,000,000 | 180,000,000 |
+| One byte of a PDF file, to find the manifest store | approximately 2 | 9,500,000 | 180,000,000 |
 
 Each number is the largest input that converts, and all its parts have the same simple content. The number for a digest is the length of one file of a bag whose digests have all their checks. A tar archive with gzip compression also has the cap `MAX_TAR_IN_MEMORY_BYTES`.
 

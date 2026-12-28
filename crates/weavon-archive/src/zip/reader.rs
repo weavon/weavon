@@ -171,6 +171,41 @@ impl<'a> Archive<'a> {
         })
     }
 
+    /// Checks for a local header outside the records listed in the directory.
+    /// The check reads no compressed data.
+    #[doc(hidden)]
+    pub fn has_unlisted_local_header(&self) -> Result<bool, ArchiveError> {
+        let has_header = |bytes: &[u8]| bytes.windows(4).any(|w| w == LOCAL_SIG.to_le_bytes());
+        let mut first = self.bytes.len();
+        let mut directory = 0;
+        let mut central_len = 0;
+        for (entry, raw) in self.entries.iter().zip(self.raw_entries()) {
+            let raw = raw?;
+            let start = raw.local_header_offset() as usize;
+            let end = entry.end as usize;
+            first = first.min(start);
+            directory = directory.max(end);
+            central_len += raw.central_header().len();
+            let used = raw
+                .local_record()
+                .iter()
+                .map(|part| part.len())
+                .sum::<usize>();
+            if self.bytes.get(start + used..end).is_some_and(has_header) {
+                return Ok(true);
+            }
+        }
+        Ok(self.bytes.get(..first).is_some_and(has_header)
+            || self
+                .bytes
+                .get(directory + central_len..self.eocd)
+                .is_some_and(has_header)
+            || self
+                .bytes
+                .get(self.eocd + super::EOCD_LEN..)
+                .is_some_and(has_header))
+    }
+
     /// Returns the final ZIP comment if it is present and nonempty.
     #[doc(hidden)]
     pub fn comment(&self) -> Option<&'a [u8]> {

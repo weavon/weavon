@@ -36,7 +36,7 @@ pub(crate) fn build_read_policy(
     for root in roots {
         policy
             .read_roots
-            .push(root.as_ref().to_string_lossy().into_owned());
+            .push(weavon::os_path::encode(root.as_ref().as_os_str()).into_owned());
     }
     let data_folders: Vec<&str> = if settings.sandbox {
         settings.data_dir.iter().map(String::as_str).collect_vec()

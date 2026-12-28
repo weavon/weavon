@@ -2,6 +2,7 @@ use super::cold_blocks::TexBlocks;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 mod closer_scan;
 
@@ -83,17 +84,18 @@ pub(crate) fn html_tag_len(s: &str) -> Option<usize> {
     }
     html_tag_name(s)?;
     let mut rest = s.trim_start_matches('<').trim_start_matches('/');
-    rest = rest.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '-' | ':' | '_'));
+    rest =
+        rest.trim_start_matches(|c: char| is_haskell_alphanum(c) || matches!(c, '-' | ':' | '_'));
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
         if rest.starts_with('>') {
             return Some(s.len() - rest.len() + 1);
         }
-        if !rest.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        if !rest.starts_with(|c: char| is_haskell_alpha(c) || c == '_') {
             return None;
         }
         rest = rest.trim_start_matches(|c: char| {
-            c.is_alphanumeric() || matches!(c, '-' | ':' | '_' | '.')
+            is_haskell_alphanum(c) || matches!(c, '-' | ':' | '_' | '.')
         });
         let after = rest.trim_start_matches(char::is_whitespace);
         if let Some(value) = after.strip_prefix('=') {
@@ -194,7 +196,7 @@ fn raw_tex_block_end(
     }
     let name_len = rest
         .get(1..)?
-        .find(|c: char| !c.is_alphabetic())
+        .find(|c: char| !is_haskell_alpha(c))
         .unwrap_or(rest.len().saturating_sub(1));
     if name_len == 0 {
         return None;

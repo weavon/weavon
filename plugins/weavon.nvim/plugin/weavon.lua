@@ -11,3 +11,4 @@ if vim.fn.has("nvim-0.10") == 0 then
 end
 
 require("weavon").create_commands()
+require("weavon").create_autocmds()

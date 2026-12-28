@@ -1,4 +1,5 @@
 use weavon_core::{DecodedText, TextEncoding};
+use weavon_plugin_kit::text::{find_char, skip_chars, split_once};
 use weavon_plugin_sdk::Failure;
 
 /// The encodings that Windows-1252 contains. The value `CHARSET` is in a new
@@ -19,14 +20,14 @@ pub(crate) fn check(decoded: &DecodedText, declared: &str) -> Result<(), Failure
 }
 
 pub(crate) fn of_xml(text: &str) -> &str {
+    let is_quote = |c| matches!(c, '"' | '\'');
     let declaration = text
         .strip_prefix("<?xml")
-        .and_then(|rest| rest.split_once("?>"))
+        .and_then(|rest| split_once(rest, "?>"))
         .map_or("", |(declaration, _)| declaration);
-    let value = declaration.split_once("encoding").map_or("", |(_, v)| v);
-    let value = value.trim_start_matches([' ', '=']);
-    value
-        .split(['"', '\''])
-        .find(|part| !part.is_empty())
-        .unwrap_or_default()
+    let value = split_once(declaration, "encoding").map_or("", |(_, value)| value);
+    let value = skip_chars(value, |c| matches!(c, ' ' | '='));
+    let value = skip_chars(value, is_quote);
+    let end = find_char(value, is_quote).unwrap_or(value.len());
+    value.get(..end).unwrap_or_default()
 }

@@ -16,6 +16,7 @@ publish = false
 [workspace.dependencies]
 weavon-plugin-sdk = { path = "weavon-plugin-sdk" }
 weavon-plugin-kit = { path = "weavon-plugin-kit" }
+weavon-alloc = { path = "../../crates/weavon-alloc" }
 weavon-archive = { path = "../../crates/weavon-archive" }
 weavon-ast = { path = "../../crates/weavon-ast" }
 weavon-commonmark = { path = "../../crates/weavon-commonmark" }
@@ -92,6 +93,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.weavon-plugin-kit]
+opt-level = 3
+
+[profile.release.package.weavon-plugin-sdk]
 opt-level = 3
 
 [profile.release.package.weavon-commonmark]

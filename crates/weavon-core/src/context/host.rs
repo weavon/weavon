@@ -408,7 +408,7 @@ pub trait Host: Send {
     fn write_standard_stream(&mut self, _stream: StandardStream, _bytes: &[u8]) {}
 
     /// Returns the names of the entries of a directory, without `.` and `..`,
-    /// in the order of the system.
+    /// sorted by the bytes of the names.
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         Err(files::unsupported(path))
     }

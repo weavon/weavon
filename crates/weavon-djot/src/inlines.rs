@@ -1,4 +1,5 @@
 use std::vec::Drain;
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
@@ -410,7 +411,7 @@ impl Scan<'_> {
         let prev = self.before(pos);
         let explicit_end = next == Some('}');
         let close = prev.is_some_and(|c| !c.is_whitespace())
-            && !(c == '\'' && next.is_some_and(char::is_alphanumeric));
+            && !(c == '\'' && next.is_some_and(is_haskell_alphanum));
         let quote = matches!(c, '\'' | '"');
         let opening = if quote {
             // Pandoc does not close a quotation that has an open mark in it.

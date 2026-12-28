@@ -204,7 +204,7 @@ pub(super) struct Reference {
 impl Reference {
     pub(super) fn load(options: &WriterOptions, context: &mut Context) -> Result<Self> {
         if let Some(shadow) = super::writer::source_shadow(options, context) {
-            let source = Arc::clone(&shadow.package);
+            let source = Arc::clone(shadow.package());
             let mut package = Package::from_shadow(&source, context);
             let mut reference = Self::import(&mut package, context, true)?;
             reference.reserved_notes = source

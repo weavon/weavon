@@ -150,6 +150,7 @@ pub struct Parser {
     pub has_spans: bool,
     pub inline_sink: Option<InlineSink>,
     pub exts: Extensions,
+    pub(crate) native_features: bool,
     /// Precomputed byte-class table for `try_parse_plain_inlines`, specialized
     /// for `exts`.
     pub plain_table: [u8; 256],
@@ -403,6 +404,7 @@ impl Parser {
             has_spans: false,
             inline_sink: None,
             exts: options.extensions,
+            native_features: options.native_features,
             plain_table,
             seq_table,
             abbreviation_ends,

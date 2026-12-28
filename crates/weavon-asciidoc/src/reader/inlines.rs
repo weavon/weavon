@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
@@ -214,7 +215,7 @@ impl Index {
                 continue;
             }
             let has_boundary = !weavon_core::shared::str_from(tail, delimiter.len())
-                .starts_with(char::is_alphanumeric);
+                .starts_with(is_haskell_alphanum);
             if match delimiter.as_bytes() {
                 b"+" => before != Some('+') && has_boundary,
                 b"*" | b"_" | b"#" | b"`" => {
@@ -539,14 +540,14 @@ impl State<'_> {
             let spaced =
                 value.starts_with(char::is_whitespace) || value.ends_with(char::is_whitespace);
             let constrained = weavon_ast::is_name!(delimiter, "*" | "_" | "#" | "`");
-            if constrained && style.is_none() && before.is_some_and(char::is_alphanumeric)
+            if constrained && style.is_none() && before.is_some_and(is_haskell_alphanum)
                 || spaced && constrained
                 || value.starts_with(char::is_whitespace) && matches!(delimiter, "`\"" | "`'")
             {
                 continue;
             }
             if delimiter == "+" {
-                if before.is_some_and(|ch| ch.is_alphanumeric() || ch == '+')
+                if before.is_some_and(|ch| is_haskell_alphanum(ch) || ch == '+')
                     || value.starts_with(char::is_whitespace)
                 {
                     continue;
@@ -839,7 +840,7 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         before,
     } = at;
     if ch.is_ascii_alphanumeric() {
-        if !before.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '@'))
+        if !before.is_some_and(|ch| is_haskell_alphanum(ch) || matches!(ch, '_' | '@'))
             && has_scheme(tail)
         {
             let end = tail
@@ -883,8 +884,8 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         2
     } else if tail.starts_with("--")
         && !tail.starts_with("---")
-        && before.is_some_and(char::is_alphanumeric)
-        && weavon_core::shared::str_from(tail, 2).starts_with(char::is_alphanumeric)
+        && before.is_some_and(is_haskell_alphanum)
+        && weavon_core::shared::str_from(tail, 2).starts_with(is_haskell_alphanum)
     {
         push_char(output, '—');
         push_char(output, '\u{200b}');

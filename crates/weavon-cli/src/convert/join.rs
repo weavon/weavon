@@ -252,7 +252,7 @@ impl JoinReader {
         // The spans and the source package belong to one input, not to the
         // joined document.
         *context.span_table_mut() = weavon::SpanTable::default();
-        context.office_shadow = None;
+        context.set_office_shadow(None);
         Ok(JoinedRead {
             parts,
             images,

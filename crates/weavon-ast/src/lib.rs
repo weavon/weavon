@@ -40,6 +40,9 @@
 //! do the work on a thread with a larger stack, or free it with
 //! [`drop_deep`]. The `weavon` program uses a thread with a 1 GiB stack and
 //! permits 16384 levels.
+//!
+//! The hidden modules `display` and `slicing` support Weavon's own crates.
+//! They can change in a patch release.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 

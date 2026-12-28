@@ -1,12 +1,14 @@
-use weavon_ast::{Block, Meta, MetaValue};
-use weavon_plugin_sdk::{Failure, Input, Output};
+use weavon_ast::{Meta, MetaValue};
+use weavon_plugin_kit::doc::{DocumentWriter, copy, meta_text};
+use weavon_plugin_kit::text::{find_byte, parse_number, position, trim};
+use weavon_plugin_kit::work::{Kept, push};
+use weavon_plugin_sdk::{Failure, Input, Output, fueled, has_room, proceed};
 
 use crate::charset::{Encoding, cp1252};
-use crate::html::{attr, find_byte};
 use crate::huff::Huffman;
 use crate::markup::{self, Anchors, Emit};
+use crate::meta::insert_values;
 use crate::palm::{Kind, PalmDb, be_u16, be_u32};
-use crate::render::{DocumentWriter, insert_values, meta_text};
 use crate::{MAX_TABLE_RECORDS, MAX_TEXT_BYTES, indx, lz77};
 
 const NO_RECORD: u32 = u32::MAX;
@@ -40,6 +42,9 @@ enum Decoder {
     Huffman(Box<Huffman>),
 }
 
+/// The type and the data of a record of metadata.
+type ExthRecord = (u32, Vec<u8>);
+
 struct Mobi {
     encoding: Encoding,
     version: u32,
@@ -50,7 +55,7 @@ struct Mobi {
     fdst: Option<u32>,
     fragments: Option<u32>,
     skeletons: Option<u32>,
-    exth: Vec<(u32, Vec<u8>)>,
+    exth: Kept<Vec<ExthRecord>>,
 }
 
 struct Part {
@@ -63,8 +68,12 @@ struct Part {
 
 impl Mobi {
     fn exth(&self, kind: u32) -> impl Iterator<Item = &[u8]> {
-        self.exth
-            .iter()
+        const UNITS_PER_RECORD: u64 = 20;
+        let has_fuel = proceed(self.exth.len() as u64 * UNITS_PER_RECORD);
+        let records = has_fuel.then(|| self.exth.iter());
+        records
+            .into_iter()
+            .flatten()
             .filter(move |(found, _)| *found == kind)
             .map(|(_, data)| data.as_slice())
     }
@@ -89,7 +98,7 @@ fn record_number(value: u32) -> Option<u32> {
     (value != NO_RECORD).then_some(value)
 }
 
-fn parse_exth(record: &[u8], at: usize) -> Result<Vec<(u32, Vec<u8>)>, Failure> {
+fn parse_exth(record: &[u8], at: usize) -> Result<Kept<Vec<ExthRecord>>, Failure> {
     if record.get(at..at + 4) != Some(b"EXTH") {
         return Err(Failure::Malformed);
     }
@@ -98,9 +107,9 @@ fn parse_exth(record: &[u8], at: usize) -> Result<Vec<(u32, Vec<u8>)>, Failure> 
         .filter(|end| *end <= record.len())
         .ok_or(Failure::Malformed)?;
     let count = number(record, at + 8)?;
-    let mut records = Vec::new();
+    let mut records = Kept::new(Vec::new());
     let mut next = at + 12;
-    for _ in 0..count {
+    for _ in fueled(0..count) {
         let kind = number(record, next)?;
         let len = number(record, next + 4)? as usize;
         let data = len
@@ -108,7 +117,7 @@ fn parse_exth(record: &[u8], at: usize) -> Result<Vec<(u32, Vec<u8>)>, Failure> 
             .and_then(|data_len| record.get(next + 8..next + 8 + data_len))
             .filter(|_| next + len <= end)
             .ok_or(Failure::Malformed)?;
-        records.push((kind, data.to_vec()));
+        push(&mut records, (kind, data.to_vec()))?;
         next += len;
     }
     Ok(records)
@@ -150,7 +159,7 @@ fn parse_mobi(record: &[u8]) -> Result<Mobi, Failure> {
         }
     };
     let exth = match number(record, EXTH_FLAGS)? & HAS_EXTH {
-        0 => Vec::new(),
+        0 => Kept::default(),
         _ => parse_exth(record, header_end)?,
     };
     Ok(Mobi {
@@ -292,8 +301,10 @@ fn text(db: &PalmDb<'_>, part: &Part) -> Result<Vec<u8>, Failure> {
         }
     };
     let mut text = Vec::new();
-    text.try_reserve_exact(text_length)
-        .map_err(|_| Failure::Limit)?;
+    if !has_room(text.try_reserve_exact(text_length)) {
+        return Err(Failure::Limit);
+    }
+    let mut decoded_bytes = 0;
     for index in part.base + 1..=last {
         let record = db.record(index)?;
         let body = strip_trailing(&record, flags)?;
@@ -302,46 +313,54 @@ fn text(db: &PalmDb<'_>, part: &Part) -> Result<Vec<u8>, Failure> {
             Decoder::PalmDoc => lz77::decompress(body, MAX_DECODED_RECORD)?,
             Decoder::Huffman(huffman) => huffman.unpack(body, MAX_DECODED_RECORD)?,
         };
-        if (text.len() + decoded.len()) as u64 > MAX_TEXT_BYTES {
+        decoded_bytes += decoded.len() as u64;
+        if decoded_bytes > MAX_TEXT_BYTES {
             return Err(Failure::Limit);
         }
-        text.extend_from_slice(&decoded);
+        let left = text_length - text.len();
+        text.extend_from_slice(decoded.get(..left).unwrap_or(&decoded));
     }
     if text.len() < text_length {
         return Err(Failure::Malformed);
     }
-    text.truncate(text_length);
     Ok(text)
 }
 
-fn filepos_targets(html: &[u8]) -> Vec<u32> {
+fn filepos_targets(html: &[u8]) -> Result<Vec<u32>, Failure> {
     const KEY: &[u8] = b"filepos";
+    /// The measured fuel of a byte before a `=`, and of a digit.
+    const UNITS_PER_BYTE: u64 = 30;
     let mut targets = Vec::new();
     let mut at = 0;
     while let Some(found) = html.get(at..).and_then(|rest| find_byte(rest, b'=')) {
-        let name_end = html[..at + found].trim_ascii_end().len();
+        if !proceed(found as u64 * UNITS_PER_BYTE) {
+            break;
+        }
+        let before = html[at..at + found].trim_ascii_end();
         at += found + 1;
-        let Some(start) = name_end.checked_sub(KEY.len()) else {
-            continue;
-        };
-        if !html[start..name_end].eq_ignore_ascii_case(KEY) {
+        let is_key = before.len().checked_sub(KEY.len());
+        if !is_key.is_some_and(|start| before[start..].eq_ignore_ascii_case(KEY)) {
             continue;
         }
-        let value = attr(&html[start..], "filepos").unwrap_or_default();
-        let digits = value
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        let offset = std::str::from_utf8(&value[..digits])
-            .ok()
-            .and_then(|digits| digits.parse::<u32>().ok());
-        targets.extend(offset);
+        let value = &html[at..];
+        let start = position(value, |byte| !byte.is_ascii_whitespace());
+        let value = &value[start.unwrap_or(value.len())..];
+        let quoted = value.strip_prefix(b"\"").or(value.strip_prefix(b"'"));
+        let value = quoted.unwrap_or(value);
+        let digits = position(value, |byte| !byte.is_ascii_digit()).unwrap_or(value.len());
+        if !proceed(digits as u64 * UNITS_PER_BYTE) {
+            break;
+        }
+        let digits = std::str::from_utf8(&value[..digits]).unwrap_or_default();
+        if let Some(offset) = parse_number(digits) {
+            push(&mut targets, offset)?;
+        }
     }
-    targets
+    Ok(targets)
 }
 
-fn meta(db: &PalmDb<'_>, part: &Part) -> Result<Meta, Failure> {
-    let mut meta = Meta::default();
+fn meta(db: &PalmDb<'_>, part: &Part) -> Result<Kept<Meta>, Failure> {
+    let mut meta = Kept::new(Meta::default());
     let Some(mobi) = &part.mobi else {
         if let Some(title) = meta_text(&cp1252(&db.name)) {
             meta.insert("title", title);
@@ -357,33 +376,29 @@ fn meta(db: &PalmDb<'_>, part: &Part) -> Result<Meta, Failure> {
     if let Some(title) = meta_text(&title) {
         meta.insert("title", title);
     }
-    let texts = |kind: u32| {
-        mobi.exth(kind)
-            .filter_map(|data| meta_text(&decode(data)))
-            .collect::<Vec<_>>()
-    };
-    insert_values(&mut meta, "author", texts(EXTH_AUTHOR));
-    insert_values(&mut meta, "subject", texts(EXTH_SUBJECT));
+    let texts = |kind: u32| fueled(mobi.exth(kind)).filter_map(|data| meta_text(&decode(data)));
+    insert_values(&mut meta, "author", texts(EXTH_AUTHOR).collect());
+    insert_values(&mut meta, "subject", texts(EXTH_SUBJECT).collect());
     for (kind, key) in [(EXTH_PUBLISHER, "publisher"), (EXTH_ISBN, "identifier")] {
-        if let Some(value) = texts(kind).into_iter().next() {
+        if let Some(value) = texts(kind).next() {
             meta.insert(key, value);
         }
     }
     for (kind, key) in [(EXTH_DATE, "date"), (EXTH_LANGUAGE, "lang")] {
         if let Some(data) = mobi.exth(kind).next() {
-            let value = decode(data).trim().to_owned();
+            let value = copy(trim(&decode(data)));
             if !value.is_empty() {
                 meta.insert(key, MetaValue::MetaString(value.into()));
             }
         }
     }
     if let Some(data) = mobi.exth(EXTH_DESCRIPTION).next() {
-        let mut blocks: Vec<Block> = Vec::new();
+        let mut blocks = Kept::new(Vec::new());
         markup::blocks(data, mobi.encoding, &Anchors::default(), &mut |block| {
-            blocks.push(block);
-            Ok(())
+            push(&mut blocks, block)
         })?;
         if !blocks.is_empty() {
+            let blocks = Kept::into_inner(blocks);
             meta.insert("description", MetaValue::MetaBlocks(blocks));
         }
     }
@@ -418,13 +433,13 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let part = book_part(&db)?;
     let text = text(&db, &part)?;
     let meta = meta(&db, &part)?;
-    let mut doc = DocumentWriter::start(output, &meta)?;
-    let emit: &mut Emit<'_> = &mut |block| doc.block(&block);
+    let mut doc = DocumentWriter::start(output, meta)?;
+    let emit: &mut Emit<'_> = &mut |block| doc.block(block);
     match &part.mobi {
         None => markup::plain_blocks(&cp1252(&text), emit)?,
         Some(mobi) if mobi.is_kf8() => kf8_blocks(&db, &part, mobi, &text, emit)?,
         Some(mobi) => {
-            let anchors = Anchors::new(filepos_targets(&text));
+            let anchors = Anchors::new(filepos_targets(&text)?);
             markup::blocks(&text, mobi.encoding, &anchors, emit)?;
         }
     }

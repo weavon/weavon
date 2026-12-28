@@ -3,7 +3,7 @@ use weavon::lint::lint_document;
 use weavon::parts::{is_ods_file, is_ods_format, is_spreadsheet};
 use weavon::shield::{ShieldInput, ShieldOptions, ShieldSeverity, scan};
 use weavon::{
-    CompatMode, Context, Diagnostic, FileId, Severity, SniffConfidence, formats, is_binary_input,
+    CompatMode, Context, Diagnostic, Severity, SniffConfidence, formats, is_binary_input,
 };
 use weavon_core::FormatId;
 use weavon_core::locator::Locator;
@@ -98,7 +98,8 @@ impl McpServer {
             (self.scan)(bytes, path, format, &mut sources, &mut diagnostics);
             cx.check_deadline()?;
             if let Some(decoded) = parsed.as_ref().ok().and_then(AddressedDocument::text) {
-                if let Some(raw) = sources.file_content(FileId(0))
+                if let Some(id) = sources.file_id(0)
+                    && let Some(raw) = sources.file_content(id)
                     && decoded != raw
                 {
                     super::edit::map_spans(raw, &mut diagnostics[start..]);
@@ -164,7 +165,7 @@ pub(crate) fn scan_injection(
     let mut input = ShieldInput::new(&bytes);
     input.source_name = source;
     input.format = format;
-    sources.add_file(source.unwrap_or("-"), String::from_utf8_lossy(&bytes));
+    let file = sources.add_file(source.unwrap_or("-"), String::from_utf8_lossy(&bytes));
     let report = scan(&input, &ShieldOptions::default());
     for finding in report.findings() {
         let mut diagnostic = finding.check_diagnostic(match finding.severity {
@@ -172,7 +173,7 @@ pub(crate) fn scan_injection(
             ShieldSeverity::Medium => Severity::Warning,
             ShieldSeverity::Low => Severity::Info,
         });
-        diagnostic.primary = finding.to_diagnostic_entry().diagnostic().primary;
+        diagnostic.primary = finding.span_in(file);
         diagnostics.push(diagnostic);
     }
 }

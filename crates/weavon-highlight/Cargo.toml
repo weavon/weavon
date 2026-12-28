@@ -12,6 +12,7 @@ exclude = ["data/replay.txt", "data/samples.txt", "tests/", "tools/"]
 
 [dependencies]
 weavon-ast.workspace = true
+weavon-base.workspace = true
 weavon-core.workspace = true
 weavon-highlight-core.workspace = true
 
@@ -21,6 +22,8 @@ serde_json.workspace = true
 weavon-highlight-core = { workspace = true, features = ["test-hooks"] }
 
 [build-dependencies]
+# `src/xml.rs` is also a module of the build script.
+weavon-base.workspace = true
 weavon-buildutil.workspace = true
 weavon-highlight-core.workspace = true
 

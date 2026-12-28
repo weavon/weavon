@@ -6,6 +6,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Caption, Pandoc, Target};
 use weavon_core::SourcePos;
 use weavon_core::shared::{IntoText, PushCold as _, text_from};
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 use weavon_markdown_core::labels::Labels;
 
 impl Cold<'_> {
@@ -643,11 +644,11 @@ fn title_of_cow(s: &str) -> Option<(Cow<'_, str>, &str)> {
 }
 
 fn mmd_key(s: &str) -> Option<usize> {
-    if !s.starts_with(|c: char| c.is_alphabetic()) {
+    if !s.starts_with(is_haskell_alpha) {
         return None;
     }
     let len = s
-        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')))
+        .find(|c: char| !(is_haskell_alphanum(c) || matches!(c, '-' | '_' | ':' | '.')))
         .unwrap_or(s.len());
     s.get(len..)?.starts_with('=').then_some(len)
 }

@@ -459,6 +459,28 @@ fn metadata_maps_are_left_out() {
 }
 
 #[test]
+fn jsonl_escapes_only_quotes_backslashes_and_c0_controls() {
+    let chunk = DocChunk {
+        index: 0,
+        heading_path: vec!["q\"b\\/".to_owned()],
+        markdown: "\0\u{8}\t\n\u{b}\u{c}\r\u{1f} \u{7f}\u{80}\u{9f}é😀\u{2028}".to_owned(),
+        token_estimate: 1,
+        char_count: 2,
+        block_start: 3,
+        block_end: 4,
+        metadata: BTreeMap::new(),
+    };
+    assert_eq!(
+        chunks_to_jsonl(&[chunk]),
+        r#"{"index":0,"heading_path":["q\"b\\/"],"markdown":"\u0000\b\t\n\u000b\f\r\u001f "#
+            .to_owned()
+            + "\u{7f}\u{80}\u{9f}é😀\u{2028}"
+            + r#"","token_estimate":1,"char_count":2,"block_start":3,"block_end":4,"metadata":{}}"#
+            + "\n"
+    );
+}
+
+#[test]
 fn chunking_stops_at_the_output_limit_with_large_metadata() {
     // Each chunk holds a copy of the 200 KB title. With no limit, 5,000
     // chunks need 1 GB.

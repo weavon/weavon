@@ -9,22 +9,21 @@ mod page;
 mod privilege;
 mod trail;
 
-use std::collections::HashSet;
-use std::mem::ManuallyDrop;
-
-use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::json::{self, JsonKind, JsonValue};
+use weavon_plugin_kit::text::lines;
+use weavon_plugin_kit::work::{Kept, check_fuel, push, push_text};
+use weavon_plugin_sdk::{Failure, fueled, proceed};
 
 use crate::MAX_ROWS;
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
+use crate::names::{can_compare, table};
 
 pub use self::privilege::Entry;
 pub use self::trail::Event;
 pub(crate) use page::write;
 
-/// The largest number of JSON values of one file.
+/// The largest number of values of one JSON text.
 pub const MAX_VALUES: usize = 1 << 20;
 
 /// The measured fuel to read and write one event.
@@ -57,24 +56,24 @@ impl<'t> Trail<'t> {
     /// that is not JSON, and [`Failure::Limit`] for data that is too
     /// deep or that passes [`MAX_VALUES`] or [`MAX_ROWS`].
     pub fn parse(text: &'t str) -> Result<Trail<'t>, Failure> {
-        /// The measured fuel to parse one byte of JSON.
-        const UNITS_PER_BYTE: u64 = 64;
+        /// The measured fuel to find the text of a line two times.
+        const UNITS_PER_BYTE: u64 = 80;
         // After a failure the run ends, so it uses no fuel to release the entries.
-        let mut trail = ManuallyDrop::new(Trail::default());
-        let lines = || text.lines().filter(|line| !line.trim().is_empty());
+        let mut trail = Kept::new(Trail::default());
+        let has_text =
+            |line: &&str| proceed(line.len() as u64 * UNITS_PER_BYTE) && !line.trim().is_empty();
+        let lines = || lines(text).filter(has_text);
         if lines().nth(1).is_none() || !lines().next().is_some_and(is_object) {
-            trail.read(&parse(text, MAX_VALUES)?.root())?;
-            return Ok(ManuallyDrop::into_inner(trail));
+            json::read(text.as_bytes(), MAX_VALUES, |root| trail.read(&root))?;
+            return Ok(Kept::into_inner(trail));
         }
-        let mut values_left = MAX_VALUES;
         for line in lines() {
-            check_fuel(line.len() as u64 * UNITS_PER_BYTE)?;
-            let tape = parse(line, values_left)?;
-            values_left = values_left.saturating_sub(tape.value_count());
-            trail.add(&tape.root())?;
-            trail.lines.push((line, field(&tape.root(), "prev")));
+            json::read(line.as_bytes(), MAX_VALUES, |root| {
+                trail.add(&root)?;
+                push(&mut trail.lines, (line, field(&root, "prev")))
+            })?;
         }
-        Ok(ManuallyDrop::into_inner(trail))
+        Ok(Kept::into_inner(trail))
     }
 
     fn read(&mut self, root: &JsonValue<'_>) -> Result<(), Failure> {
@@ -102,13 +101,12 @@ impl<'t> Trail<'t> {
         }
         check_fuel(0)?;
         if item.lookup("action").is_some() {
-            self.events.push(Event::read(item));
+            push(&mut self.events, Event::read(item))
         } else if item.lookup("basis").is_some() {
-            self.privileges.push(Entry::read(item));
+            push(&mut self.privileges, Entry::read(item))
         } else {
-            return Err(Failure::UnknownFormat);
+            Err(Failure::UnknownFormat)
         }
-        Ok(())
     }
 
     /// Checks the chain of the lines, the order and the states of the events,
@@ -118,10 +116,23 @@ impl<'t> Trail<'t> {
         budget.reserve((self.events.len() + self.privileges.len()) as u64 * FUEL_PER_ENTRY);
         self.check_chain(budget, &mut findings);
         trail::check(&self.events, &mut findings);
-        let mut numbers = HashSet::new();
+        let Some(mut numbers) = table(self.privileges.len()) else {
+            return findings;
+        };
         for entry in &self.privileges {
+            let Entry {
+                control_number,
+                date,
+                author,
+                basis,
+                description,
+                ..
+            } = entry;
+            if !can_compare(&[control_number, date, author, basis, description]) {
+                break;
+            }
             entry.check(&mut findings);
-            if !entry.control_number.is_empty() && !numbers.insert(&entry.control_number) {
+            if !control_number.is_empty() && numbers.insert(control_number, ()).is_some() {
                 let text = "Two entries of the privilege log have the same control number.";
                 findings.error(&entry.control_number, text);
             }
@@ -130,7 +141,7 @@ impl<'t> Trail<'t> {
     }
 
     fn check_chain(&self, budget: &mut Budget, findings: &mut Findings) {
-        if self.lines.iter().all(|(_, digest)| digest.is_empty()) {
+        if fueled(&self.lines).all(|(_, digest)| digest.is_empty()) {
             return;
         }
         if self
@@ -151,7 +162,8 @@ impl<'t> Trail<'t> {
                 findings.add(Level::NotChecked, item, text);
                 return;
             }
-            if CHAIN.digest(before.as_bytes()).to_string() == digest.to_ascii_lowercase() {
+            let expected = CHAIN.digest(before.as_bytes()).to_string();
+            if digest.eq_ignore_ascii_case(&expected) {
                 findings.add(Level::Passed, item, "The digest matches the line before.");
             } else {
                 findings.error(item, "The digest does not match the line before.");
@@ -200,44 +212,35 @@ fn is_object(line: &str) -> bool {
     line.starts_with('{') && line.ends_with('}')
 }
 
-fn parse(text: &str, max_values: usize) -> Result<JsonTape<'_>, Failure> {
-    JsonTape::parse_with_max_values(text.as_bytes(), max_values).map_err(|error| {
-        if error.is_too_deep() || error.is_too_many_values() {
-            Failure::Limit
-        } else {
-            Failure::Malformed
-        }
-    })
-}
-
 /// The text of the field `name`, or an empty text. A list gives its values
-/// with commas, and an object gives its names and values with commas.
+/// with commas, and an object gives its names and values with commas. Without the memory
+/// for the text, this ends the run as [`push_text`] does.
 fn field(item: &JsonValue<'_>, name: &str) -> String {
     let mut text = String::new();
-    if let Some(value) = item.lookup(name) {
-        flatten(&value, &mut text);
-    }
-    text
+    let value = item.lookup(name);
+    let result = value.map_or(Ok(()), |value| flatten(&value, &mut text));
+    result.map_or_else(|_| String::new(), |()| text)
 }
 
-fn flatten(value: &JsonValue<'_>, out: &mut String) {
+fn flatten(value: &JsonValue<'_>, out: &mut String) -> Result<(), Failure> {
     match value.kind() {
-        JsonKind::String(text) | JsonKind::Number(text) => out.push_str(text),
-        JsonKind::Bool(value) => out.push_str(if value { "true" } else { "false" }),
+        JsonKind::String(text) | JsonKind::Number(text) => push_text(out, text)?,
+        JsonKind::Bool(value) => push_text(out, if value { "true" } else { "false" })?,
         JsonKind::Null => {}
         JsonKind::Array => {
             for (index, item) in value.items().enumerate() {
-                out.push_str(if index == 0 { "" } else { ", " });
-                flatten(&item, out);
+                push_text(out, if index == 0 { "" } else { ", " })?;
+                flatten(&item, out)?;
             }
         }
         JsonKind::Object => {
             for (index, (name, item)) in value.entries().enumerate() {
-                out.push_str(if index == 0 { "" } else { ", " });
-                out.push_str(name);
-                out.push_str(" = ");
-                flatten(&item, out);
+                push_text(out, if index == 0 { "" } else { ", " })?;
+                push_text(out, name)?;
+                push_text(out, " = ")?;
+                flatten(&item, out)?;
             }
         }
     }
+    Ok(())
 }

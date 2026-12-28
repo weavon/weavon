@@ -140,7 +140,7 @@ fn compat_mode_finds_the_type_from_the_extension_as_pandoc_does() {
         ("media/image1.png", PNG.to_vec(), "png", "image/png"),
     ];
     for (name, bytes, suffix, mime) in cases {
-        let (parts, _) = media_parts(name, &bytes, CompatMode::Pandoc3_14);
+        let (parts, _) = media_parts(name, &bytes, CompatMode::Pandoc);
         assert_eq!(suffix_and_type(&parts), [(suffix, mime)], "{name}");
     }
 }

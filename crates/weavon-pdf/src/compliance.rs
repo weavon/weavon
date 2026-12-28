@@ -1,7 +1,7 @@
 //! Built-in structural compliance validation for PDF/A-2 (ISO 19005-2) and
 //! PDF/UA-1 (ISO 14289-1), plus PDF redaction audit extraction.
 //!
-//! All parsing reuses the bounded [`crate::reader`] parser and stream decoder
+//! All parsing uses the counted COS cursor and the reader stream decoder
 //! so hostile or malformed PDFs cannot cause unbounded memory or CPU use.
 
 use std::collections::HashSet;
@@ -10,12 +10,16 @@ use std::rc::Rc;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
+use weavon_cos::{
+    Token,
+    read::{Counted, ReadFault},
+};
 
 use crate::reader::budget::Budget;
 use crate::reader::cmap;
 use crate::reader::content::{self, ResourceCache, TextRun};
 use crate::reader::document::{Document, Page};
-use crate::reader::parser::{Dict, Lexer, Object, Parser, Stream, Token, is_delimiter, is_white};
+use crate::reader::parser::{Dict, Object, Stream, read_error};
 use crate::reader::text::text_string;
 
 mod audit;
@@ -43,7 +47,6 @@ use graphics::check_graphics;
 use structure::{
     RoleMap, check_archive_content, check_archive_structure, check_balanced_marked_content,
     check_contents_lists, check_heading_hierarchy, check_struct_tree_root, page_content_bytes,
-    skip_inline_image_data,
 };
 use tables::check_table_regularity;
 use xmp::{
@@ -703,6 +706,47 @@ mod tests {
             .as_bytes(),
         );
         pdf
+    }
+
+    #[test]
+    fn selective_read_rewinds_and_keeps_stream_parameters_after_a_large_array() {
+        let body = format!(
+            "<< /Unused [{}] \
+            /Filter [/Crypt 1 /Fl] /DP << /Predictor 99 >> \
+            /DecodeParms [null << /Predictor 12.5 >>] /Length 7 >>",
+            "null ".repeat(1 << 17)
+        );
+        let bytes = build_minimal_pdf(&["<< /Type /Catalog >>", &body], "", false);
+        let context = Context::pure();
+        let mut doc = Document::open_raw(&bytes, &context).unwrap();
+        let parts = doc.object_parts(2, 3).unwrap();
+        let dict = parts.last().unwrap().as_dict().unwrap();
+        assert!(!dict.contains_key("Unused"));
+        assert_eq!(dict["Length"], Object::Int(7));
+        let filters = doc.stream_filters(dict).unwrap();
+        assert_eq!(filters.crypt.as_deref(), Some("Identity"));
+        assert_eq!(filters.names, [Rc::<str>::from("Fl")]);
+        assert_eq!(
+            filters.parms[0].as_ref().unwrap()["Predictor"].as_i64(),
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn audit_skips_image_bytes_and_reports_the_first_broken_operand() {
+        let pdf = build_minimal_pdf(&["<< /Type /Catalog >>"], "", false);
+        let context = Context::pure();
+        let mut doc = Document::open_raw(&pdf, &context).unwrap();
+        let mut surface = PdfAuditSurface::default();
+        let text = audit::scan_audit_content_stream(
+            &mut doc,
+            b"(A) Tj BI /W 1 /H 1 ID (hidden) Tj EI [(B) -200 (C)] TJ << /Foo [",
+            "page",
+            &mut surface,
+        );
+        assert_eq!(text, "AB C");
+        assert_eq!(surface.incomplete_reasons.len(), 1);
+        assert!(surface.incomplete_reasons[0].contains("unterminated array"));
     }
 
     #[test]

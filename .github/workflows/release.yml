@@ -113,16 +113,9 @@ jobs:
             export MACOSX_DEPLOYMENT_TARGET=12.0
           elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
-          elif [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
-            export RUSTFLAGS="-C target-feature=+crt-static"
           fi
-          if [[ "$TARGET" == aarch64-* ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          fi
-          if [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python -B tools/measure/dist_build.py library-rustflags --target "$TARGET")"
+          export RUSTFLAGS
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
       # The gate checks the binary and the C ABI library of this target.
       - name: Run the unified release-build gate

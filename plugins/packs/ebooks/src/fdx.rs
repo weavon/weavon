@@ -1,16 +1,25 @@
-use weavon_archive::xml::XmlElement;
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue};
-use weavon_plugin_sdk::{Failure, Input, Output};
+use std::borrow::Cow;
 
-use crate::render::{
-    DocumentWriter, insert_values, is_space, meta_text, push_words, trim_end, words,
-};
-use crate::{MAX_INLINES, MAX_XML_BYTES, read, xml};
+use weavon_archive::xml::{XmlElement, XmlNode};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue};
+use weavon_plugin_kit::doc::{DocumentWriter, meta_text, push_word, push_words, trim_end, words};
+use weavon_plugin_kit::read_all;
+use weavon_plugin_kit::text::{can_look_up, split, upper_case};
+use weavon_plugin_kit::work::{Kept, abandon, can_hold, check_fuel, push, push_text};
+use weavon_plugin_sdk::{Failure, Input, Output, fueled, has_room, proceed};
+
+use crate::meta::insert_values;
+use crate::{MAX_INLINES, MAX_XML_BYTES, is_space, xml};
 
 pub(crate) const ROOT: &str = "FinalDraft";
 const IN_DIALOGUE: [&str; 3] = ["Parenthetical", "Dialogue", "Lyrics"];
 
 fn class(text: &str) -> Attr {
+    /// A text doubles its memory when it is full.
+    const MEMORY_PER_BYTE: usize = 3;
+    if !can_look_up(text) || !can_hold(text.len() * MEMORY_PER_BYTE) {
+        return Attr::default();
+    }
     let name: String = text
         .trim()
         .chars()
@@ -44,7 +53,11 @@ struct Style {
 
 impl Style {
     fn parse(text: &str) -> Style {
+        const UNITS_PER_BYTE: u64 = 150;
         let mut style = Style::default();
+        if !proceed(text.len() as u64 * UNITS_PER_BYTE) {
+            return style;
+        }
         for part in text.split('+').map(str::trim) {
             if part == "AllCaps" {
                 style.all_caps = true;
@@ -64,101 +77,110 @@ impl Style {
     }
 }
 
-fn push_space(inlines: &mut Vec<Inline>) {
-    if !matches!(
-        inlines.last(),
-        None | Some(Inline::Space | Inline::LineBreak)
-    ) {
-        inlines.push(Inline::Space);
+fn push_space(inlines: &mut Vec<Inline>) -> Result<(), Failure> {
+    match inlines.last() {
+        None | Some(Inline::Space | Inline::LineBreak) => Ok(()),
+        _ => push(inlines, Inline::Space),
     }
 }
 
-fn push_line_break(inlines: &mut Vec<Inline>) {
+fn push_line_break(inlines: &mut Vec<Inline>) -> Result<(), Failure> {
     if matches!(inlines.last(), Some(Inline::Space)) {
         inlines.pop();
     }
-    if !inlines.is_empty() {
-        inlines.push(Inline::LineBreak);
+    if inlines.is_empty() {
+        return Ok(());
     }
+    push(inlines, Inline::LineBreak)
 }
 
-fn push_line(inlines: &mut Vec<Inline>, style: Style, line: &str) {
+fn push_line(inlines: &mut Vec<Inline>, style: Style, line: &str) -> Result<(), Failure> {
     if line.starts_with(is_space) {
-        push_space(inlines);
+        push_space(inlines)?;
     }
     let mut words = Vec::new();
     push_words(&mut words, line.trim_matches(is_space));
     if words.is_empty() {
-        return;
+        return Ok(());
     }
     let mut words = style.apply(words).into_iter();
     if let (Some(Inline::Str(last)), Some(Inline::Str(_))) =
         (inlines.last_mut(), words.as_slice().first())
         && let Some(Inline::Str(first)) = words.next()
     {
-        last.push_str(&first);
+        push_word(last, &first);
+    }
+    if !has_room(inlines.try_reserve(words.len())) {
+        abandon(words);
+        return Err(Failure::Limit);
     }
     inlines.extend(words);
     if line.ends_with(is_space) {
-        push_space(inlines);
+        push_space(inlines)?;
     }
+    Ok(())
+}
+
+/// The text of `run` with no text of its child elements.
+fn text_of(run: &XmlElement) -> Result<Cow<'_, str>, Failure> {
+    if let [XmlNode::Text(text)] = run.children.as_slice() {
+        return Ok(Cow::Borrowed(text));
+    }
+    let mut all = String::new();
+    for node in fueled(&run.children) {
+        if let XmlNode::Text(text) = node {
+            push_text(&mut all, text)?;
+        }
+    }
+    Ok(Cow::Owned(all))
 }
 
 fn paragraph_inlines(paragraph: &XmlElement) -> Result<Vec<Inline>, Failure> {
-    let mut inlines = Vec::new();
-    for run in paragraph.children_local("Text") {
-        let text = run.text();
+    /// To find the lines of a text and the spaces at their ends.
+    const UNITS_PER_BYTE: u64 = 50;
+    let mut inlines = Kept::new(Vec::new());
+    for run in xml::children(paragraph, "Text") {
+        let mut text = text_of(run)?;
         let style = Style::parse(xml::attr(run, "Style").unwrap_or_default());
-        let text = if style.all_caps {
-            text.as_str().to_uppercase()
-        } else {
-            text.to_string()
-        };
-        for (number, line) in text.split('\n').enumerate() {
+        check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+        if style.all_caps {
+            text = Cow::Owned(upper_case(&text));
+        }
+        for (number, line) in split(&text, "\n").enumerate() {
             if number > 0 {
-                push_line_break(&mut inlines);
+                push_line_break(&mut inlines)?;
             }
-            push_line(&mut inlines, style, line.strip_suffix('\r').unwrap_or(line));
+            push_line(&mut inlines, style, line.strip_suffix('\r').unwrap_or(line))?;
         }
         if inlines.len() > MAX_INLINES {
             return Err(Failure::Limit);
         }
     }
     trim_end(&mut inlines);
-    Ok(inlines)
+    Ok(Kept::into_inner(inlines))
 }
 
 fn kind(paragraph: &XmlElement) -> &str {
     xml::attr(paragraph, "Type").unwrap_or("General")
 }
 
-fn end_dialogue(
-    dialogue: &mut Option<Vec<Block>>,
-    emit: &mut dyn FnMut(Block) -> Result<(), Failure>,
-) -> Result<(), Failure> {
+type Emit<'e> = dyn FnMut(Block) -> Result<(), Failure> + 'e;
+
+fn end_dialogue(dialogue: &mut Option<Vec<Block>>, emit: &mut Emit<'_>) -> Result<(), Failure> {
     match dialogue.take() {
         Some(blocks) => emit(Block::div(class("dialogue"), blocks)),
         None => Ok(()),
     }
 }
 
-fn script(
-    elements: &mut dyn Iterator<Item = &XmlElement>,
-    emit: &mut dyn FnMut(Block) -> Result<(), Failure>,
-) -> Result<(), Failure> {
-    let mut dialogue: Option<Vec<Block>> = None;
-    for element in elements {
-        if element.name.local != "Paragraph" {
-            continue;
-        }
-        if let Some(dual) = element.child_local("DualDialogue") {
+fn script(content: &XmlElement, emit: &mut Emit<'_>) -> Result<(), Failure> {
+    let mut dialogue: Kept<Option<Vec<Block>>> = Kept::default();
+    for element in xml::children(content, "Paragraph") {
+        if let Some(dual) = xml::child(element, "DualDialogue") {
             end_dialogue(&mut dialogue, emit)?;
-            let mut blocks = Vec::new();
-            script(&mut dual.elements(), &mut |block| {
-                blocks.push(block);
-                Ok(())
-            })?;
-            emit(Block::div(class("dual-dialogue"), blocks))?;
+            let mut blocks = Kept::new(Vec::new());
+            script(dual, &mut |block| push(&mut blocks, block))?;
+            emit(Block::div(class("dual-dialogue"), Kept::into_inner(blocks)))?;
             continue;
         }
         let inlines = paragraph_inlines(element)?;
@@ -167,16 +189,17 @@ fn script(
         }
         let kind = kind(element);
         if let (Some(blocks), true) = (dialogue.as_mut(), IN_DIALOGUE.contains(&kind)) {
-            blocks.push(match kind {
+            let block = match kind {
                 "Dialogue" => Block::Para(inlines),
                 other => Block::div(class(other), vec![Block::Plain(inlines)]),
-            });
+            };
+            push(blocks, block)?;
             continue;
         }
         end_dialogue(&mut dialogue, emit)?;
         match kind {
             "Character" => {
-                dialogue = Some(vec![Block::div(
+                *dialogue = Some(vec![Block::div(
                     class("character"),
                     vec![Block::Plain(inlines)],
                 )]);
@@ -200,92 +223,100 @@ fn script(
     end_dialogue(&mut dialogue, emit)
 }
 
-fn plain_text(inlines: &[Inline]) -> String {
-    let mut text = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Str(word) => text.push_str(word),
-            Inline::Space | Inline::LineBreak => text.push(' '),
+/// Adds the text of `inlines` to `text`, while the run has the fuel and the memory for it.
+fn push_plain(text: &mut String, inlines: &[Inline]) {
+    for inline in fueled(inlines) {
+        let more = match inline {
+            Inline::Str(word) => word.as_str(),
+            Inline::Space | Inline::LineBreak => " ",
             Inline::Strong(inner)
             | Inline::Emph(inner)
             | Inline::Underline(inner)
             | Inline::Strikeout(inner)
             | Inline::Superscript(inner)
-            | Inline::Subscript(inner) => text.push_str(&plain_text(inner)),
-            _ => {}
+            | Inline::Subscript(inner) => {
+                push_plain(text, inner);
+                continue;
+            }
+            _ => continue,
+        };
+        if push_text(text, more).is_err() {
+            break;
         }
     }
-    text
 }
 
-fn title_page(root: &XmlElement) -> Result<(Meta, Vec<Block>), Failure> {
-    let mut meta = Meta::default();
-    let mut lines = Vec::new();
-    for paragraph in root
-        .child_local("TitlePage")
-        .and_then(|page| page.child_local("Content"))
+/// Tells whether the line after `text` is the name of an author.
+fn is_marker(text: &str) -> bool {
+    let text = text.trim();
+    let end = text.len().checked_sub(3).and_then(|at| text.get(at..));
+    text.eq_ignore_ascii_case("by") || end.is_some_and(|end| end.eq_ignore_ascii_case(" by"))
+}
+
+fn title_page(root: &XmlElement) -> Result<(Kept<Meta>, Kept<Vec<Block>>), Failure> {
+    /// To look for the marker of an author some times.
+    const UNITS_PER_BYTE: u64 = 80;
+    let mut meta = Kept::new(Meta::default());
+    let mut lines = Kept::new(Vec::new());
+    let mut texts: Kept<Vec<String>> = Kept::default();
+    let content = xml::child(root, "TitlePage").and_then(|page| xml::child(page, "Content"));
+    for paragraph in content
         .into_iter()
-        .flat_map(|content| content.children_local("Paragraph"))
+        .flat_map(|content| xml::children(content, "Paragraph"))
     {
         let inlines = paragraph_inlines(paragraph)?;
         if !inlines.is_empty() {
-            lines.push(inlines);
+            let mut text = String::new();
+            push_plain(&mut text, &inlines);
+            push(&mut lines, Block::Para(inlines))?;
+            check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+            push(&mut texts, text)?;
         }
     }
-    let texts: Vec<String> = lines.iter().map(|line| plain_text(line)).collect();
-    let is_marker = |text: &str| {
-        let lower = text.trim().to_lowercase();
-        lower == "by" || lower.ends_with(" by")
-    };
-    if let Some(title) = texts.iter().find(|text| !is_marker(text)) {
+    if let Some(title) = fueled(texts.iter()).find(|text| !is_marker(text)) {
         meta.insert("title", MetaValue::MetaInlines(words(title)));
     }
-    let mut authors = Vec::new();
-    for (index, text) in texts.iter().enumerate() {
-        let lower = text.to_lowercase();
+    let mut authors = Kept::new(Vec::new());
+    for (index, text) in fueled(texts.iter()).enumerate() {
         let author = if is_marker(text) {
-            texts
-                .get(index + 1)
-                .filter(|next| !is_marker(next))
-                .cloned()
+            let next = texts.get(index + 1).map(String::as_str);
+            next.filter(|next| !is_marker(next))
         } else {
-            lower
-                .starts_with("by ")
-                .then(|| text.get(3..).unwrap_or_default().to_owned())
+            let start = text.get(..3);
+            start
+                .filter(|start| start.eq_ignore_ascii_case("by "))
+                .and_then(|_| text.get(3..))
         };
-        authors.extend(author.as_deref().and_then(meta_text));
+        if let Some(author) = author.and_then(meta_text) {
+            push(&mut authors, author)?;
+        }
     }
-    insert_values(&mut meta, "author", authors);
+    insert_values(&mut meta, "author", Kept::into_inner(authors));
     let blocks = if lines.is_empty() {
         Vec::new()
     } else {
-        let paragraphs = lines.into_iter().map(Block::Para).collect();
-        vec![Block::div(class("title-page"), paragraphs)]
+        vec![Block::div(class("title-page"), Kept::into_inner(lines))]
     };
-    Ok((meta, blocks))
+    Ok((meta, Kept::new(blocks)))
 }
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let bytes = read(input, 0, input.len(), MAX_XML_BYTES)?;
+    let bytes = read_all(input, MAX_XML_BYTES)?;
     let tree = match xml::parse(&bytes) {
         Ok(tree) => tree,
-        Err(_) if !xml::has_start_tag(&bytes, ROOT) => return Err(Failure::UnknownFormat),
+        Err(_) if !xml::has_start_tag(&bytes, ROOT)? => return Err(Failure::UnknownFormat),
         Err(failure) => return Err(failure),
     };
     drop(bytes);
-    let root = &tree.root;
+    let root = tree.root();
     if root.name.local != ROOT {
         return Err(Failure::UnknownFormat);
     }
     let (meta, title_blocks) = title_page(root)?;
-    let mut doc = DocumentWriter::start(output, &meta)?;
-    for block in &title_blocks {
-        doc.block(block)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
+    doc.blocks(Kept::into_inner(title_blocks))?;
+    if let Some(content) = xml::child(root, "Content") {
+        script(content, &mut |block| doc.block(block))?;
     }
-    let mut paragraphs = root
-        .child_local("Content")
-        .into_iter()
-        .flat_map(XmlElement::elements);
-    script(&mut paragraphs, &mut |block| doc.block(&block))?;
     doc.finish()
 }

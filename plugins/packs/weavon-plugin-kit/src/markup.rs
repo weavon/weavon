@@ -5,10 +5,12 @@ use std::cell::Cell;
 
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{Attr, Block, Inline, ListAttributes, Target};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, fueled, has_room};
 
-use crate::doc::{DocumentWriter, Sink, push_words, table, trim_end};
-use crate::xml::attr;
+use crate::doc::{DocumentWriter, Sink, copy, push_words, table, trim_end};
+use crate::text::trim;
+use crate::work::{Kept, append, push};
+use crate::xml::{all_text, attr, elements};
 
 /// The largest number of inlines and blocks of one top-level block.
 pub const MAX_NODES: usize = 1 << 17;
@@ -184,9 +186,9 @@ fn span_attr(element: &XmlElement, class: &str) -> Attr {
         .attrs
         .iter()
         .filter(|(name, _)| name.local != "id")
-        .map(|(name, value)| (name.local.as_str().into(), value.as_str().into()))
+        .map(|(name, value)| (copy(&name.local).into(), copy(value).into()))
         .collect();
-    Attr::new(id, vec![class.into()], attributes)
+    Attr::new(copy(id), vec![class.into()], attributes)
 }
 
 impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
@@ -226,9 +228,9 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     /// [`Failure::Limit`] when the blocks have more than [`MAX_NODES`]
     /// inlines and blocks.
     pub fn blocks(&self, nodes: &[XmlNode], level: i64) -> Result<Vec<Block>, Failure> {
-        let mut blocks = Vec::new();
-        self.body(nodes, level, &mut blocks)?;
-        Ok(blocks)
+        let mut blocks = Kept::new(Vec::new());
+        self.body(nodes, level, &mut *blocks)?;
+        Ok(Kept::into_inner(blocks))
     }
 
     /// Gives the inlines of `nodes`.
@@ -238,14 +240,14 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     /// [`Failure::Limit`] when the inlines have more than [`MAX_NODES`]
     /// inlines and blocks.
     pub fn inlines(&self, nodes: &[XmlNode]) -> Result<Vec<Inline>, Failure> {
-        let mut inlines = Vec::new();
+        let mut inlines = Kept::new(Vec::new());
         self.push_inlines(nodes, &mut inlines)?;
         trim_end(&mut inlines);
-        Ok(inlines)
+        Ok(Kept::into_inner(inlines))
     }
 
     fn push_inlines(&self, nodes: &[XmlNode], out: &mut Vec<Inline>) -> Result<(), Failure> {
-        for node in nodes {
+        for node in fueled(nodes) {
             match node {
                 XmlNode::Text(text) => self.words(out, text)?,
                 XmlNode::Element(element) => self.inline_element(element, out)?,
@@ -258,9 +260,7 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
         if matches!(out.last(), None | Some(Inline::Space)) {
             return Ok(());
         }
-        self.charge(1)?;
-        out.push(Inline::Space);
-        Ok(())
+        self.push(out, Inline::Space)
     }
 
     fn wrap(
@@ -273,15 +273,14 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
             nodes.first(),
             Some(XmlNode::Text(text)) if text.starts_with(|c: char| c.is_ascii_whitespace())
         );
-        let mut inner = Vec::new();
+        let mut inner = Kept::new(Vec::new());
         self.push_inlines(nodes, &mut inner)?;
         let trail = matches!(inner.last(), Some(Inline::Space));
         trim_end(&mut inner);
         if lead {
             self.space(out)?;
         }
-        self.charge(1)?;
-        out.push(make(inner));
+        self.push(out, make(Kept::into_inner(inner)))?;
         if trail {
             self.space(out)?;
         }
@@ -297,6 +296,15 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
         Ok(())
     }
 
+    fn push(&self, inlines: &mut Vec<Inline>, inline: Inline) -> Result<(), Failure> {
+        let inline = Kept::new(inline);
+        self.charge(1)?;
+        if has_room(inlines.try_reserve(1)) {
+            inlines.push(Kept::into_inner(inline));
+        }
+        Ok(())
+    }
+
     fn words(&self, inlines: &mut Vec<Inline>, text: &str) -> Result<(), Failure> {
         let before = inlines.len();
         push_words(inlines, text);
@@ -304,8 +312,9 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     }
 
     fn emit(&self, out: &mut dyn Sink, block: Block) -> Result<(), Failure> {
+        let block = Kept::new(block);
         self.charge(1)?;
-        out.push(block)
+        out.push(Kept::into_inner(block))
     }
 
     fn flush(&self, out: &mut dyn Sink, pending: &mut Vec<Inline>) -> Result<(), Failure> {
@@ -317,15 +326,15 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     }
 
     fn body(&self, nodes: &[XmlNode], level: i64, out: &mut dyn Sink) -> Result<(), Failure> {
-        let mut pending = Vec::new();
+        let mut pending = Kept::new(Vec::new());
         self.flow(nodes, level, out, &mut pending)?;
         self.flush(out, &mut pending)
     }
 
     fn body_blocks(&self, nodes: &[XmlNode], level: i64) -> Result<Vec<Block>, Failure> {
-        let mut blocks = Vec::new();
-        self.body(nodes, level, &mut blocks)?;
-        Ok(blocks)
+        let mut blocks = Kept::new(Vec::new());
+        self.body(nodes, level, &mut *blocks)?;
+        Ok(Kept::into_inner(blocks))
     }
 
     fn flow(
@@ -335,14 +344,14 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
         out: &mut dyn Sink,
         pending: &mut Vec<Inline>,
     ) -> Result<(), Failure> {
-        let mut steps = Vec::new();
-        for node in nodes {
+        let mut steps = Kept::new(Vec::new());
+        for node in fueled(nodes) {
             match node {
                 XmlNode::Element(element) if self.dialect.role(element) == Role::Step => {
                     self.flush(out, pending)?;
                     steps.push(tight(self.body_blocks(&element.children, level)?));
                 }
-                XmlNode::Text(text) if !steps.is_empty() && text.trim().is_empty() => {}
+                XmlNode::Text(text) if !steps.is_empty() && trim(text).is_empty() => {}
                 XmlNode::Text(text) => {
                     self.end_list(out, true, &mut steps)?;
                     self.words(pending, text)?;
@@ -385,7 +394,7 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
             | Role::TableHead => return self.body(children, level, out),
             Role::Heading(fixed) => Block::header(fixed, Attr::default(), self.inlines(children)?),
             Role::Quote => Block::BlockQuote(self.body_blocks(children, level)?),
-            Role::Code => Block::CodeBlock(Box::new((Attr::default(), element.all_text()))),
+            Role::Code => Block::CodeBlock(Box::new((Attr::default(), all_text(element)))),
             Role::Rule => Block::HorizontalRule,
             Role::List { ordered } => return self.list(element, ordered, level, out),
             Role::Definitions => self.definitions(element, level)?,
@@ -396,21 +405,25 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     }
 
     fn section(&self, element: &XmlElement, level: i64, out: &mut dyn Sink) -> Result<(), Failure> {
-        let mut title = Vec::new();
-        for child in element.elements() {
+        let mut title = Kept::new(Vec::new());
+        for child in elements(element) {
             if self.dialect.role(child) == Role::Title {
                 let part = self.inlines(&child.children)?;
                 if !title.is_empty() && !part.is_empty() {
-                    title.push(Inline::Space);
+                    push(&mut title, Inline::Space)?;
                 }
-                title.extend(part);
+                append(&mut title, part)?;
             }
         }
         let inner = if title.is_empty() {
             level
         } else {
             let id = self.dialect.id(element).unwrap_or_default();
-            let header = Block::header(level.min(MAX_LEVEL), Attr::new(id, vec![], vec![]), title);
+            let header = Block::header(
+                level.min(MAX_LEVEL),
+                Attr::new(copy(id), vec![], vec![]),
+                Kept::into_inner(title),
+            );
             self.emit(out, header)?;
             level + 1
         };
@@ -424,8 +437,8 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
         level: i64,
         out: &mut dyn Sink,
     ) -> Result<(), Failure> {
-        let mut items: Vec<Vec<Block>> = Vec::new();
-        for child in element.elements() {
+        let mut items = Kept::new(Vec::new());
+        for child in elements(element) {
             match self.dialect.role(child) {
                 Role::Item | Role::Step => {
                     items.push(tight(self.body_blocks(&child.children, level)?));
@@ -461,9 +474,9 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     }
 
     fn definitions(&self, element: &XmlElement, level: i64) -> Result<Block, Failure> {
-        let mut entries: Vec<(Vec<Inline>, Vec<Vec<Block>>)> = Vec::new();
+        let mut entries = Kept::new(Vec::new());
         self.entries(element, level, &mut entries)?;
-        Ok(Block::DefinitionList(entries))
+        Ok(Block::DefinitionList(Kept::into_inner(entries)))
     }
 
     fn entries(
@@ -472,7 +485,7 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
         level: i64,
         entries: &mut Vec<(Vec<Inline>, Vec<Vec<Block>>)>,
     ) -> Result<(), Failure> {
-        for child in element.elements() {
+        for child in elements(element) {
             match self.dialect.role(child) {
                 Role::Term => entries.push((self.inlines(&child.children)?, Vec::new())),
                 Role::Definition => {
@@ -490,16 +503,14 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     }
 
     fn table(&self, element: &XmlElement, level: i64) -> Result<Block, Failure> {
-        let mut head = Vec::new();
-        let mut rows = Vec::new();
+        let mut head = Kept::new(Vec::new());
+        let mut rows = Kept::new(Vec::new());
         self.rows(element, false, level, &mut head, &mut rows)?;
         if head.is_empty() && rows.len() > 1 && rows.first().is_some_and(|row| row.0) {
-            head = rows.remove(0).1;
+            *head = rows.remove(0).1;
         }
-        Ok(table(
-            head,
-            rows.into_iter().map(|(_, cells)| cells).collect(),
-        ))
+        let rows = Kept::into_inner(rows).into_iter().map(|(_, cells)| cells);
+        Ok(table(Kept::into_inner(head), rows.collect()))
     }
 
     fn rows(
@@ -510,7 +521,7 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
         head: &mut Vec<Vec<Block>>,
         rows: &mut Vec<(bool, Vec<Vec<Block>>)>,
     ) -> Result<(), Failure> {
-        for child in element.elements() {
+        for child in elements(element) {
             match self.dialect.role(child) {
                 Role::Row => {
                     let (all_header, cells) = self.cells(child, level)?;
@@ -530,15 +541,14 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
     }
 
     fn has_cells(&self, element: &XmlElement) -> bool {
-        element
-            .elements()
+        elements(element)
             .any(|child| matches!(self.dialect.role(child), Role::Cell | Role::HeaderCell))
     }
 
     fn cells(&self, row: &XmlElement, level: i64) -> Result<(bool, Vec<Vec<Block>>), Failure> {
         let mut all_header = true;
-        let mut cells = Vec::new();
-        for child in row.elements() {
+        let mut cells = Kept::new(Vec::new());
+        for child in elements(row) {
             let role = self.dialect.role(child);
             if matches!(role, Role::Cell | Role::HeaderCell) {
                 all_header &= role == Role::HeaderCell;
@@ -546,7 +556,7 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
                 cells.push(tight(self.body_blocks(&child.children, level)?));
             }
         }
-        Ok((all_header && !cells.is_empty(), cells))
+        Ok((all_header && !cells.is_empty(), Kept::into_inner(cells)))
     }
 
     fn inline_element(&self, element: &XmlElement, out: &mut Vec<Inline>) -> Result<(), Failure> {
@@ -576,21 +586,21 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
                 };
                 return self.wrap(children, out, |inner| {
                     let text = if inner.is_empty() {
-                        vec![Inline::Str(url.into())]
+                        vec![Inline::Str(copy(url).into())]
                     } else {
                         inner
                     };
-                    Inline::link(Attr::default(), text, Target::new(url, ""))
+                    Inline::link(Attr::default(), text, Target::new(copy(url), ""))
                 });
             }
-            Role::CodeSpan => Inline::code(Attr::default(), element.all_text()),
+            Role::CodeSpan => Inline::code(Attr::default(), all_text(element)),
             Role::Break => Inline::LineBreak,
             Role::Image(name) => {
                 let Some(source) = attr(element, name) else {
                     return Ok(());
                 };
                 let alt = self.inlines(children)?;
-                Inline::image(Attr::default(), alt, Target::new(source, ""))
+                Inline::image(Attr::default(), alt, Target::new(copy(source), ""))
             }
             Role::Note => Inline::Note(self.body_blocks(children, 1)?),
             Role::Transparent => return self.push_inlines(children, out),
@@ -600,9 +610,7 @@ impl<'d, D: Dialect + ?Sized> Walker<'d, D> {
                 return self.space(out);
             }
         };
-        self.charge(1)?;
-        out.push(inline);
-        Ok(())
+        self.push(out, inline)
     }
 }
 

@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::{MetaValue, Text};
 use weavon_core::Limits;
+use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::stringify;
 use weavon_latex_reader::FieldOptions;
 
@@ -178,7 +179,7 @@ fn lowercase(word: &str) -> bool {
         && (word.starts_with("{\\")
             || word
                 .chars()
-                .find(|c| c.is_alphabetic())
+                .find(|c| is_haskell_alpha(*c))
                 .is_some_and(char::is_lowercase))
 }
 

@@ -54,6 +54,7 @@ pub(crate) const LOCAL_INIT_REPORT: usize = 13;
 pub(crate) const LOCAL_USAGE_CHECK: usize = 14;
 pub(crate) const LOCAL_USAGE_TRUST: usize = 15;
 pub(crate) const LOCAL_CONVERT_HELP: usize = 16;
+pub(crate) const LOCAL_AGENT_HELP: usize = 17;
 
 static LOCAL_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli_cold.bwt"));
 

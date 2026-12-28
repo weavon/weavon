@@ -311,6 +311,24 @@ impl Section {
     }
 }
 
+pub(crate) fn skip_table(cur: &mut Cursor<'_>) -> Result<()> {
+    if cur.next_token()? != Some(Token::Keyword(b"xref")) {
+        return Err(CosError::malformed(cur.token_start(), "expected xref"));
+    }
+    let mut left = cur.limits().max_objects;
+    table_rows(
+        cur,
+        &mut |subsection| {
+            let Some(remaining) = left.checked_sub(subsection.count) else {
+                return false;
+            };
+            left = remaining;
+            true
+        },
+        &mut |_| Some(()),
+    )
+}
+
 pub(crate) fn read_table(
     cur: &mut Cursor<'_>,
     offset: u64,

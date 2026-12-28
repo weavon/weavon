@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
 use weavon_core::shared::civil_date;
+use weavon_plugin_kit::work::{Kept, check_fuel};
+use weavon_plugin_sdk::Failure;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 /// The serial number of 9999-12-31, the last date of Excel.
@@ -135,12 +137,15 @@ fn date_letters(code: &str) -> String {
 pub(super) struct NumberFormats {
     pub(super) date_1904: bool,
     pub(super) cell_formats: Vec<u16>,
-    defined: BTreeMap<u16, Format>,
+    defined: Kept<BTreeMap<u16, Format>>,
 }
 
 impl NumberFormats {
-    pub(super) fn define(&mut self, id: u16, code: &str) {
+    pub(super) fn define(&mut self, id: u16, code: &str) -> Result<(), Failure> {
+        const UNITS_PER_BYTE: u64 = 100;
+        check_fuel(code.len() as u64 * UNITS_PER_BYTE)?;
         self.defined.insert(id, Format::from_code(code));
+        Ok(())
     }
 
     pub(super) fn text(&self, xf: u16, number: f64) -> String {

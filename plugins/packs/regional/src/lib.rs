@@ -29,11 +29,12 @@ mod ofd;
 mod rules;
 mod summary;
 
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::source::PluginSource;
+use weavon_plugin_kit::work::{Kept, Work, check_fuel};
 use weavon_plugin_kit::zip;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
-use container::{Container, PluginSource};
+use container::Container;
 
 /// The size in bytes of the largest file that the plugin reads.
 pub const MAX_INPUT_BYTES: u64 = 1 << 30;
@@ -88,7 +89,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
         return ofd::write(input, output);
     }
     let source = PluginSource::new(input);
-    let container = Container::open(&source)?;
+    let container = Kept::new(Container::open(&source)?);
     if container.has(hwp::HEADER) {
         hwp::write(&container, output)
     } else if container.has(jtd::TEXT) {
@@ -97,11 +98,6 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
         Err(Failure::UnknownFormat)
     }
 }
-
-/// The parts of the document that a reader collects. A failure ends the run, so the
-/// reader then does not release them. The release of many parts uses more fuel than the
-/// run keeps.
-type Kept<T> = std::mem::ManuallyDrop<T>;
 
 struct Budget {
     work: Work,
@@ -142,9 +138,14 @@ impl Budget {
         spend(&mut self.chars, chars)
     }
 
+    /// Takes the fuel of the spaces that the output does not have, and asks the host for the
+    /// fuel of the other characters.
     fn spend_repeated_spaces(&self, run: &[u16]) -> Result<(), Failure> {
         const UNITS_PER_SPACE: u64 = 130;
         const UNITS_PER_OTHER_SPACE: u64 = 400;
+        /// The measured fuel to see whether a unit is a space.
+        const UNITS_PER_UNIT: u64 = 60;
+        check_fuel(run.len() as u64 * UNITS_PER_UNIT)?;
         let is_space = |unit: u16| char::from_u32(unit.into()).is_some_and(char::is_whitespace);
         for pair in run.windows(2) {
             if pair.iter().all(|&unit| is_space(unit)) {
@@ -157,7 +158,7 @@ impl Budget {
                 self.work.spend(1, units)?;
             }
         }
-        Ok(())
+        check_text(run.len())
     }
 
     fn spend_cells(&mut self, cells: usize) -> Result<(), Failure> {
@@ -167,7 +168,7 @@ impl Budget {
     }
 
     fn spend_formula(&mut self, bytes: usize) -> Result<(), Failure> {
-        const UNITS_PER_BYTE: u64 = 21;
+        const UNITS_PER_BYTE: u64 = 45;
         spend(&mut self.formula_bytes, bytes)?;
         self.work.spend(bytes, UNITS_PER_BYTE)
     }

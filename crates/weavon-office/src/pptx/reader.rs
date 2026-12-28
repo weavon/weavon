@@ -50,8 +50,8 @@ fn read_pptx_inner(
     let native = context.compat_mode().is_native();
     let mut package = Package::open(bytes, context, "PPTX")?;
     let preserve_shadow = context.preserve_office_shadow();
-    let shadow = if preserve_shadow {
-        context.office_shadow = None;
+    let source = if preserve_shadow {
+        context.set_office_shadow(None);
         let names: Vec<_> = package
             .entry_names()
             .into_iter()
@@ -63,16 +63,14 @@ fn read_pptx_inner(
             let bytes = package.read(&name)?;
             entries.insert(name, bytes);
         }
-        Some(OfficeShadow::new(
-            OfficeFamily::Pptx,
-            Arc::new(SourcePackage { entries }),
-        ))
+        Some(Arc::new(SourcePackage { entries }))
     } else {
         None
     };
-    if let Some(shadow) = &shadow {
-        package = Package::from_shadow(&shadow.package, context);
-    }
+    let mut shadow = source.as_ref().map(|source| {
+        package = Package::from_shadow(source, context);
+        OfficeShadow::new(OfficeFamily::Pptx, Arc::clone(source))
+    });
     let root = package.relationships("")?;
     let part = root
         .iter()
@@ -108,17 +106,15 @@ fn read_pptx_inner(
         designs: Vec::new(),
     };
     let mut blocks = Vec::new();
-    let mut slide_shadows = Vec::new();
     for (number, path) in paths.iter().enumerate() {
         let slide = reader.slide(path, number + 1, &mut blocks)?;
-        if let Some(slide) = slide {
-            slide_shadows.push(slide);
+        if let (Some(shadow), Some(slide)) = (&mut shadow, slide) {
+            shadow.push_slide(slide);
         }
     }
     if let Some(mut shadow) = shadow {
-        shadow.slides = slide_shadows;
         shadow.keep_archive(bytes);
-        context.office_shadow = Some(shadow);
+        context.set_office_shadow(Some(shadow));
     }
     Ok(Pandoc {
         blocks,

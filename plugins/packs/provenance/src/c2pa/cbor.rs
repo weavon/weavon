@@ -2,11 +2,11 @@
 //! values, and written with the shortest form of each integer and length.
 
 use std::borrow::Cow;
-use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::compare;
-use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::work::{Kept, Work, check_fuel, push, sort_by};
+use weavon_plugin_sdk::{Failure, has_room};
 
 use super::jumbf::is_padding;
 
@@ -17,7 +17,7 @@ pub const MAX_DEPTH: usize = 32;
 const UNITS_PER_VALUE: u64 = 430;
 const UNITS_PER_HALF_FLOAT: u64 = 110;
 const UNITS_PER_STRING: u64 = 560;
-const UNITS_PER_TEXT_BYTE: u64 = 24;
+const UNITS_PER_TEXT_BYTE: u64 = 36;
 const UNITS_PER_LIST: u64 = 600;
 const UNITS_PER_TAG: u64 = 400;
 /// The fuel to compare a key, and a byte of the key, with a different key.
@@ -164,7 +164,7 @@ impl Value {
 
 impl From<&str> for Value {
     fn from(text: &str) -> Value {
-        Value::Text(text.to_owned())
+        Value::Text(copy(text))
     }
 }
 
@@ -214,10 +214,22 @@ pub(super) fn parse_whole(bytes: &[u8], work: &Work) -> Result<Value, Failure> {
 
 /// Two programs can read different values from a map with two equal keys, so
 /// such a map is not valid (RFC 8949, section 5.6).
-fn has_equal_keys(entries: &[(Value, Value)], work: &Work) -> Result<bool, Failure> {
+///
+/// `encoded` is the number of bytes of the keys that are not strings.
+fn has_equal_keys(
+    entries: &[(Value, Value)],
+    encoded: usize,
+    work: &Work,
+) -> Result<bool, Failure> {
+    /// The measured fuel to get the start of a key.
+    const UNITS_PER_START: u64 = 450;
+    /// The measured fuel to compare the starts of two keys.
+    const UNITS_PER_COMPARISON: u64 = 110;
     let Some(rounds) = entries.len().checked_ilog2().filter(|rounds| *rounds > 0) else {
         return Ok(false);
     };
+    let units = entries.len() as u64 * UNITS_PER_START;
+    check_fuel(units + encoded as u64 * UNITS_PER_ENCODED_BYTE)?;
     let keys = entries.iter().map(|(key, _)| {
         let (kind, bytes) = match key {
             Value::Text(text) => (3, Cow::Borrowed(text.as_bytes())),
@@ -236,7 +248,12 @@ fn has_equal_keys(entries: &[(Value, Value)], work: &Work) -> Result<bool, Failu
     work.spend(bytes, rounds * UNITS_PER_KEY_BYTE)?;
     // The start and the length of a key are different from those of most keys,
     // and to compare them uses much less fuel.
-    keys.sort_unstable_by(|(a, first), (b, second)| a.cmp(b).then_with(|| compare(first, second)));
+    let mean = bytes.div_ceil(keys.len()) as u64;
+    let units = UNITS_PER_COMPARISON + mean * UNITS_PER_KEY_BYTE;
+    sort_by(&mut keys, units, |(a, first), (b, second)| {
+        a.cmp(b).then_with(|| compare(first, second))
+    });
+    check_fuel(keys.len() as u64 * units)?;
     Ok(keys.windows(2).any(|pair| pair.first() == pair.get(1)))
 }
 
@@ -288,21 +305,23 @@ impl Reader<'_> {
 
     fn string(&mut self, kind: u8, len: Len) -> Result<Vec<u8>, Failure> {
         self.work.spend(1, UNITS_PER_STRING)?;
+        let mut bytes = Vec::new();
+        let mut add = |part: &[u8]| {
+            let has_room = has_room(bytes.try_reserve(part.len()));
+            has_room.then(|| bytes.extend(part)).ok_or(Failure::Limit)
+        };
         match len {
-            Len::Known(len) => self.take(len).map(<[u8]>::to_vec),
+            Len::Known(len) => add(self.take(len)?)?,
             Len::UntilBreak => {
-                let mut bytes = Vec::new();
                 while !self.is_end() {
                     match self.head()? {
-                        (part, _, Len::Known(len)) if part == kind => {
-                            bytes.extend(self.take(len)?);
-                        }
+                        (part, _, Len::Known(len)) if part == kind => add(self.take(len)?)?,
                         _ => return Err(Failure::Malformed),
                     }
                 }
-                Ok(bytes)
             }
         }
+        Ok(bytes)
     }
 
     fn list(
@@ -339,30 +358,30 @@ impl Reader<'_> {
             (4, len) => {
                 self.work.spend(1, UNITS_PER_LIST)?;
                 // After a failure the run ends, so it uses no fuel to release the values.
-                let mut items = ManuallyDrop::new(Vec::new());
+                let mut items = Kept::new(Vec::new());
                 self.list(len, &mut |reader| {
-                    items.push(reader.value(depth + 1)?);
-                    Ok(())
+                    push(&mut items, reader.value(depth + 1)?)
                 })?;
-                Value::Array(ManuallyDrop::into_inner(items))
+                Value::Array(Kept::into_inner(items))
             }
             (5, len) => {
                 self.work.spend(1, UNITS_PER_LIST)?;
-                let mut entries = ManuallyDrop::new(Vec::new());
+                let mut entries = Kept::new(Vec::new());
+                let mut encoded = 0;
                 self.list(len, &mut |reader| {
                     let before = reader.rest.len();
                     let key = reader.value(depth + 1)?;
                     if !matches!(key, Value::Text(_) | Value::Bytes(_)) {
                         let bytes = before - reader.rest.len();
                         reader.work.spend(bytes, UNITS_PER_ENCODED_BYTE)?;
+                        encoded += bytes;
                     }
-                    entries.push((key, reader.value(depth + 1)?));
-                    Ok(())
+                    push(&mut entries, (key, reader.value(depth + 1)?))
                 })?;
-                if has_equal_keys(&entries, self.work)? {
+                if has_equal_keys(&entries, encoded, self.work)? {
                     return Err(Failure::Malformed);
                 }
-                Value::Map(ManuallyDrop::into_inner(entries))
+                Value::Map(Kept::into_inner(entries))
             }
             (6, Len::Known(tag)) => {
                 self.work.spend(1, UNITS_PER_TAG)?;

@@ -9,6 +9,7 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 use weavon_core::{Context, Extension, Extensions, ReaderOptions, Result, default_extensions};
 
 use crate::block::SPACE;
@@ -191,7 +192,7 @@ pub(crate) fn callout_header(line: &str, obsidian: bool) -> Option<Callout> {
     if name.is_empty()
         || !name
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            .all(|c| is_haskell_alphanum(c) || matches!(c, '-' | '_'))
     {
         return None;
     }
@@ -329,12 +330,12 @@ pub(crate) fn is_tag_name(name: &str) -> bool {
     let color = matches!(name.len(), 3 | 4 | 6 | 8)
         && name.bytes().all(|b| b.is_ascii_hexdigit())
         && name.bytes().any(|b| b.is_ascii_digit());
-    name.chars().any(char::is_alphabetic) && !color
+    name.chars().any(is_haskell_alpha) && !color
 }
 
 /// Tells whether `c` can be in a tag name.
 pub(crate) fn is_tag_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
+    is_haskell_alphanum(c) || matches!(c, '_' | '-' | '/')
 }
 
 /// Makes the span of the tag `#name`.

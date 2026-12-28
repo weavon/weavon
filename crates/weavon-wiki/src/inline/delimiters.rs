@@ -2,6 +2,7 @@ use super::{Extension, Inline, Parser, Result};
 use super::{letter_run, starts_word, url_end, wiki_url_start};
 use crate::Wiki;
 use crate::scan::{Scan, char_len};
+use weavon_core::shared::is_haskell_alphanum;
 
 #[derive(Default)]
 pub(crate) struct Delimiters {
@@ -110,9 +111,9 @@ impl Delimiters {
                     wiki == Wiki::Doku && weavon_ast::is_name!(mark, "**" | "//" | "__");
                 let (can_open, can_close) = if word_bounds {
                     (
-                        (wiki == Wiki::Doku || !before.ends_with(char::is_alphanumeric))
+                        (wiki == Wiki::Doku || !before.ends_with(is_haskell_alphanum))
                             && !after.starts_with(char::is_whitespace),
-                        (wiki == Wiki::Doku || !after.starts_with(char::is_alphanumeric))
+                        (wiki == Wiki::Doku || !after.starts_with(is_haskell_alphanum))
                             && !before.ends_with(char::is_whitespace),
                     )
                 } else {

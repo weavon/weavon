@@ -182,6 +182,44 @@ pub(super) fn resolve_column_widths(specs: &[Option<f64>], available: f64, min_w
     }
 }
 
+/// The `.column` divs that start at `index` and stand side by side, or an
+/// empty list for one div or another block.
+pub(super) fn side_by_side(children: &[Block], index: usize) -> Vec<(&Attr, &[Block])> {
+    let rest = children.get(index..).unwrap_or(&[]);
+    let tracks: Vec<_> = rest
+        .iter()
+        .take_while(|block| is_column_div(block))
+        .filter_map(|block| match block {
+            Block::Div(div) => Some((&div.0, div.1.as_slice())),
+            _ => None,
+        })
+        .collect();
+    if tracks.len() < 2 { Vec::new() } else { tracks }
+}
+
+/// The width of each of `cols` in a row of width `w`, and the gap between
+/// them. Returns `None` when the row is too narrow and its columns stack.
+pub(super) fn track_widths(
+    cols: &[(&Attr, &[Block])],
+    gap: f64,
+    w: f64,
+) -> Option<(Vec<f64>, f64)> {
+    let count = cols.len();
+    let least = count as f64 * MIN_COLUMN_WIDTH;
+    if count < 2 || w < least {
+        return None;
+    }
+    let gaps = (count - 1) as f64;
+    let gap = gap.min(((w - least) / gaps).max(0.0));
+    let available = w - gap * gaps;
+    let specs: Vec<Option<f64>> = cols
+        .iter()
+        .map(|(attr, _)| column_width_spec(attr, available))
+        .collect();
+    let widths = resolve_column_widths(&specs, available, MIN_COLUMN_WIDTH);
+    Some((widths, gap))
+}
+
 impl<'d> Layout<'d, '_> {
     /// Lays out a Pandoc `.columns` fenced div. Contiguous runs of two or
     /// more `.column` child divs lay out side by side with synchronized
@@ -233,25 +271,10 @@ impl<'d> Layout<'d, '_> {
             let mut index = 0;
             while index < children.len() {
                 layout.ctx.check_deadline()?;
-                let mut end = index;
-                while children.get(end).is_some_and(is_column_div) {
-                    if (end - index).is_multiple_of(256) {
-                        layout.ctx.check_deadline()?;
-                    }
-                    end += 1;
-                }
-                if end - index >= 2 {
-                    let cols: Vec<(&Attr, &'d [Block])> = children
-                        .get(index..end)
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter_map(|block| match block {
-                            Block::Div(b) => Some((&b.0, b.1.as_slice())),
-                            _ => None,
-                        })
-                        .collect();
+                let cols = side_by_side(children, index);
+                if !cols.is_empty() {
                     layout.columns_row(&cols, gap, cx, cw, depth + 1)?;
-                    index = end;
+                    index += cols.len();
                 } else {
                     if let Some(child) = children.get(index) {
                         layout.block(child, cx, cw, depth + 1)?;
@@ -277,8 +300,7 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<()> {
-        let count = cols.len();
-        if count < 2 || w < count as f64 * MIN_COLUMN_WIDTH {
+        let Some((widths, gap)) = track_widths(cols, gap, w) else {
             for &(col_attr, col_children) in cols {
                 self.ctx.check_deadline()?;
                 self.tagged("Div", |layout| {
@@ -286,15 +308,7 @@ impl<'d> Layout<'d, '_> {
                 })?;
             }
             return Ok(());
-        }
-        let max_gap = ((w - count as f64 * MIN_COLUMN_WIDTH) / (count - 1) as f64).max(0.0);
-        let gap = gap.min(max_gap);
-        let available = w - gap * (count - 1) as f64;
-        let specs: Vec<Option<f64>> = cols
-            .iter()
-            .map(|(col_attr, _)| column_width_spec(col_attr, available))
-            .collect();
-        let widths = resolve_column_widths(&specs, available, MIN_COLUMN_WIDTH);
+        };
 
         self.flush_gap();
         let lh = self.body_lh();

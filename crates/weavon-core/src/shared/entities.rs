@@ -6,69 +6,14 @@
 
 use std::sync::OnceLock;
 
-use super::packed;
-
-#[rustfmt::skip]
-#[path = "../../data/entity_tables.rs"]
-mod entity_tables;
+use super::packed::{self, NameFilter};
 
 type Span = (u32, u32);
 
-static NAMES: BloomFilter<2048> =
-    BloomFilter::new(entity_tables::ENTITIES_TEXT, &entity_tables::ENTITIES);
-
-pub(super) fn has_bit(bits: &[u8], position: usize) -> bool {
-    bits.get(position / 8)
-        .is_some_and(|byte| byte & (1 << (position % 8)) != 0)
-}
-
-pub(super) struct BloomFilter<const BYTES: usize>([u8; BYTES]);
-
-impl<const BYTES: usize> BloomFilter<BYTES> {
-    pub(super) const fn new(text: &str, rows: &[(packed::Span, packed::Span)]) -> Self {
-        let mut bits = [0; BYTES];
-        let mut row = 0;
-        while row < rows.len() {
-            let ((start, end), _) = rows[row];
-            let (head, _) = text.as_bytes().split_at(end as usize);
-            let (_, name) = head.split_at(start as usize);
-            let positions = Self::positions(name);
-            let mut i = 0;
-            while i < positions.len() {
-                bits[positions[i] / 8] |= 1 << (positions[i] % 8);
-                i += 1;
-            }
-            row += 1;
-        }
-        Self(bits)
-    }
-
-    pub(super) fn may_have(&self, name: &str) -> bool {
-        Self::positions(name.as_bytes())
-            .iter()
-            .all(|&position| has_bit(&self.0, position))
-    }
-
-    const fn positions(name: &[u8]) -> [usize; 4] {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut i = 0;
-        while i < name.len() {
-            hash = (hash ^ name[i] as u64).wrapping_mul(0x0100_0000_01b3);
-            i += 1;
-        }
-        // The high parts of the hash of a short name differ too little.
-        hash = (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        hash ^= hash >> 29;
-        let mut positions = [0; 4];
-        let mut part = 0;
-        while part < positions.len() {
-            let value = (hash >> (16 * part)) as u16 as usize;
-            positions[part] = (value * BYTES * 8) >> 16;
-            part += 1;
-        }
-        positions
-    }
-}
+static NAMES: NameFilter = NameFilter::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/entities.filter")),
+    5,
+);
 
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.lzma"));
 

@@ -10,6 +10,7 @@
 use super::*;
 use std::collections::BTreeMap;
 use weavon_core::shared::text_from;
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 mod tex_index;
 
@@ -112,7 +113,7 @@ pub(super) fn tag_end_in(lines: &[Ln], p: Pos) -> std::result::Result<Pos, (bool
     };
     let name_end = body
         .char_indices()
-        .take_while(|(_, c)| c.is_alphanumeric() || matches!(c, '-' | ':' | '_'))
+        .take_while(|(_, c)| is_haskell_alphanum(*c) || matches!(c, '-' | ':' | '_'))
         .last()
         .map_or(0, |(i, c)| i + c.len_utf8());
     let mut at = (p.0, p.1 + 1 + usize::from(closing) + name_end);
@@ -131,12 +132,12 @@ pub(super) fn tag_end_in(lines: &[Ln], p: Pos) -> std::result::Result<Pos, (bool
             crate::step(1);
             return Ok(after);
         }
-        if !(c.is_alphabetic() || c == '_') {
+        if !(is_haskell_alpha(c) || c == '_') {
             return Err((false, at));
         }
         at = next;
         while let Some((ch, n)) = next_char(lines, at) {
-            if !(ch.is_alphanumeric() || matches!(ch, '-' | ':' | '_' | '.')) {
+            if !(is_haskell_alphanum(ch) || matches!(ch, '-' | ':' | '_' | '.')) {
                 break;
             }
             crate::step(1);

@@ -92,5 +92,5 @@ formatted_errors! {
 #[cold]
 #[inline(never)]
 pub(crate) fn io_error(name: &str, operation: &str, error: &std::io::Error) -> BoxError {
-    weavon::error::io_error(name, operation, error).into()
+    weavon::error::io_error(&crate::display_path(name), operation, error).into()
 }

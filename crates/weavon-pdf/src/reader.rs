@@ -153,9 +153,7 @@ pub fn read_pdf_with_fallback(
             index,
             &mcid_dirs,
         )?;
-        if content.skipped_streams > 0 {
-            diagnostics.push(skipped_streams_warning(index, content.skipped_streams));
-        }
+        report_skipped_streams(index, &content, &mut diagnostics);
         if budget.exhausted {
             contents.push(content);
             diagnostics.push(document_truncated_warning(index, pages.len() - index - 1));
@@ -281,15 +279,18 @@ pub fn read_pdf_with_fallback(
     Ok(Pandoc { meta, blocks })
 }
 
-fn skipped_streams_warning(index: usize, count: usize) -> Diagnostic {
-    Diagnostic::warning(
-        STREAM_SKIPPED_DIAGNOSTIC_CODE,
-        say!(
-            "page {}: the reader skipped {} content stream(s) that did not decode",
-            index + 1,
-            count
-        ),
-    )
+fn report_skipped_streams(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
+    if content.skipped_streams > 0 {
+        diagnostics.push(Diagnostic::warning(
+            STREAM_SKIPPED_DIAGNOSTIC_CODE,
+            say!(
+                "page {}: the reader skipped {} content stream(s) that did not decode. Reason: {}",
+                index + 1,
+                content.skipped_streams,
+                content.skip_reasons.join("; ")
+            ),
+        ));
+    }
 }
 
 fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {

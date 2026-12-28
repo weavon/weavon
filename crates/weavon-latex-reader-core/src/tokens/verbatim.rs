@@ -1,6 +1,7 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 const LOWERCASE_LANGUAGES: &[&str] = &[
     "ABAP",
@@ -109,7 +110,7 @@ impl<'a> Tokenizer<'a, '_> {
         let Some(delimiter) = self.input.at(delim_pos..).chars().next() else {
             return;
         };
-        if delimiter.is_alphabetic() || delimiter == ' ' || delimiter == '\n' {
+        if is_haskell_alpha(delimiter) || delimiter == ' ' || delimiter == '\n' {
             return;
         }
         let delim_len = delimiter.len_utf8();
@@ -230,7 +231,7 @@ impl<'a> Tokenizer<'a, '_> {
             };
             (bs, be, be + 1)
         } else {
-            if delimiter.is_alphanumeric() || delimiter.is_whitespace() {
+            if is_haskell_alphanum(delimiter) || delimiter.is_whitespace() {
                 return;
             }
             let delim_len = delimiter.len_utf8();

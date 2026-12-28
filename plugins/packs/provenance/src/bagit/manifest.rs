@@ -1,7 +1,10 @@
 //! The text files of a bag, which are the manifests, `fetch.txt`,
 //! `bagit.txt`, and `bag-info.txt`.
 
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::text::{find, find_char, parse_number, split};
+use weavon_plugin_kit::work::{Kept, push_text};
+use weavon_plugin_sdk::{Failure, has_room, proceed};
 
 use crate::MAX_ROWS;
 use crate::digest::{Algorithm, Digest};
@@ -36,9 +39,14 @@ pub(super) fn entries(text: &str) -> impl Iterator<Item = Result<Entry, Failure>
     })
 }
 
+/// The lines of `text` that are not blank, while the run has the fuel to read each of them.
 pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let lines = text.split(['\n', '\r']);
-    lines.filter(|line| !line.trim().is_empty())
+    const UNITS_PER_BYTE: u64 = 85;
+    let lines = split(text, "\n").flat_map(|line| split(line, "\r"));
+    lines.filter(|line| {
+        let has_fuel = proceed(line.len() as u64 * UNITS_PER_BYTE);
+        has_fuel && !line.trim().is_empty()
+    })
 }
 
 /// The programs `sha256sum` and `md5sum` write `*` before the path of a file
@@ -47,8 +55,8 @@ fn entry(line: &str) -> Option<Entry> {
     let (digest, path) = line.split_once([' ', '\t'])?;
     let path = path.trim_start_matches([' ', '\t']);
     let path = path.strip_prefix('*').unwrap_or(path);
+    Algorithm::from_len(digest.len() / 2)?;
     let digest = Digest::from_hex(digest)?;
-    Algorithm::from_len(digest.0.len())?;
     (!path.is_empty()).then(|| Entry {
         digest,
         path: decode_path(path.strip_prefix("./").unwrap_or(path)),
@@ -58,7 +66,21 @@ fn entry(line: &str) -> Option<Entry> {
 /// The algorithm of the manifest `text`, from the length of the first digest,
 /// or `None` when the first line is not a line of a manifest.
 pub(crate) fn detect(text: &str) -> Option<Algorithm> {
-    let entry = entry(lines(text).next()?)?;
+    /// The measured fuel to read a line and the white space before it.
+    const UNITS_PER_BYTE: u64 = 75;
+    const UNITS_PER_SEARCHED_BYTE: u64 = 25;
+    let is_end = |c: char| matches!(c, '\n' | '\r');
+    let at = find_char(text, |c| !c.is_whitespace())?;
+    let (before, after) = text.split_at_checked(at)?;
+    let end = at + find_char(after, is_end).unwrap_or(after.len());
+    if !proceed(at as u64 * UNITS_PER_SEARCHED_BYTE) {
+        return None;
+    }
+    let start = before.rfind(is_end).map_or(0, |at| at + 1);
+    if !proceed((end - start) as u64 * UNITS_PER_BYTE) {
+        return None;
+    }
+    let entry = entry(text.get(start..end)?)?;
     Algorithm::from_len(entry.digest.0.len())
 }
 
@@ -67,9 +89,12 @@ const ESCAPES: [(char, &str); 3] = [('%', "%25"), ('\n', "%0A"), ('\r', "%0D")];
 /// Reads the three escapes of RFC 8493, section 2.1.3. A different `%` stays,
 /// because old bags do not escape it.
 fn decode_path(path: &str) -> String {
-    let mut decoded = String::with_capacity(path.len());
+    let mut decoded = String::new();
+    if !has_room(decoded.try_reserve_exact(path.len())) {
+        return decoded;
+    }
     let mut rest = path;
-    while let Some(at) = rest.find('%') {
+    while let Some(at) = find(rest, "%") {
         let (before, escape) = rest.split_at(at);
         decoded.push_str(before);
         let code = escape.get(..3).unwrap_or_default();
@@ -121,10 +146,10 @@ pub(super) fn fetches(text: &str) -> impl Iterator<Item = Result<Fetch, Failure>
         let rest = rest.trim_start_matches([' ', '\t']);
         let (len, path) = rest.split_once([' ', '\t']).ok_or(Failure::Malformed)?;
         Ok(Fetch {
-            url: url.to_owned(),
+            url: copy(url),
             len: match len {
                 "-" => None,
-                len => Some(len.parse().map_err(|_| Failure::Malformed)?),
+                len => Some(parse_number(len).ok_or(Failure::Malformed)?),
             },
             path: decode_path(path.trim_start_matches([' ', '\t'])),
         })
@@ -140,19 +165,19 @@ pub(super) fn fetches(text: &str) -> impl Iterator<Item = Result<Fetch, Failure>
 /// starts with white space, and [`Failure::Limit`] for more than [`MAX_ROWS`]
 /// lines.
 pub fn parse_tags(text: &str) -> Result<Vec<(String, String)>, Failure> {
-    let mut tags: Vec<(String, String)> = Vec::new();
+    let mut tags: Kept<Vec<(String, String)>> = Kept::default();
     for line in lines(text) {
         if tags.len() == MAX_ROWS {
             return Err(Failure::Limit);
         }
         if line.starts_with([' ', '\t']) {
             let (_, value) = tags.last_mut().ok_or(Failure::Malformed)?;
-            value.push(' ');
-            value.push_str(line.trim());
+            push_text(value, " ")?;
+            push_text(value, line.trim())?;
             continue;
         }
         let (label, value) = line.split_once(':').ok_or(Failure::Malformed)?;
-        tags.push((label.trim().to_owned(), value.trim().to_owned()));
+        tags.push((copy(label.trim()), copy(value.trim())));
     }
-    Ok(tags)
+    Ok(Kept::into_inner(tags))
 }

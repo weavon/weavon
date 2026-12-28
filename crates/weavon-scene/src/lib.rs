@@ -46,6 +46,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod builder;
+mod context;
 mod doc;
 mod ids;
 mod page;
@@ -63,6 +64,7 @@ pub mod tree;
 mod units;
 
 pub use builder::{Built, SceneBuilder, SceneError, SceneWarning};
+pub use context::SceneContext;
 pub use doc::{
     Attach, Content, Family, LeafSource, ParaPiece, ParaPlace, SceneDoc, SourceNode, Story,
     StoryKind,

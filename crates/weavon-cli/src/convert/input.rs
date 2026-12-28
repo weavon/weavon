@@ -65,9 +65,9 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
         return format.to_owned();
     }
     if native
-        && inputs
-            .iter()
-            .all(|input| input != "-" && !std::path::Path::new(&*input_path(input, mode)).exists())
+        && inputs.iter().all(|input| {
+            input != "-" && !weavon::os_path::decode(&input_path(input, mode)).exists()
+        })
     {
         return default.to_owned();
     }
@@ -483,7 +483,12 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
                 .host()
                 .read_file_limited(&file, max_file_bytes)
                 .map_err(|error| {
-                    crate::native::hints::io_error_for_mode(mode, &file, "withBinaryFile", &error)
+                    crate::native::hints::io_error_for_mode(
+                        mode,
+                        &crate::display_path(&file),
+                        "withBinaryFile",
+                        &error,
+                    )
                 })?;
             out.push(RawInput {
                 name: path,
@@ -693,7 +698,7 @@ pub(super) fn scope_file(part: &mut Pandoc, format: &str, prefix: &str, paths: &
 
 /// Returns the input files: the files of the defaults files first, then the
 /// files of the command line, as Pandoc reads them.
-pub(super) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
+pub(crate) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
     let mut inputs = settings.input_files.clone().unwrap_or_default();
     if !settings.ignore_args {
         inputs.extend(positional);

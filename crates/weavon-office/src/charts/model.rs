@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 use weavon_archive::xml::first_invalid_xml_char;
 use weavon_core::Limits;
-use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry};
+use weavon_core::{Diagnostic, DiagnosticEntry};
 
 use crate::texts;
 

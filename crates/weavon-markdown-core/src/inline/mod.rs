@@ -1,6 +1,7 @@
 //! The inline phase: Pandoc's inline grammar for Markdown.
 
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::is_haskell_alphanum;
 
 mod abbrev;
 mod delimiters;
@@ -206,7 +207,7 @@ struct MathEnd {
 }
 
 pub fn is_alnum(c: Option<char>) -> bool {
-    c.is_some_and(char::is_alphanumeric)
+    c.is_some_and(is_haskell_alphanum)
 }
 
 pub fn is_space(c: Option<char>) -> bool {

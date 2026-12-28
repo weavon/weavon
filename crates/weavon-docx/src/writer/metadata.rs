@@ -94,7 +94,7 @@ impl Renderer<'_> {
         let body_xml = body.into_string()?;
         fields.insert(
             "body",
-            Val::Simple(literal_with_deadline(&body_xml, self.context)?),
+            Val::from(literal_with_deadline(&body_xml, self.context)?),
         );
         fields.insert("sectpr", Val::text(section));
         self.context.check_deadline()?;

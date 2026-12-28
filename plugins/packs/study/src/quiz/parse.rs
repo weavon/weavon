@@ -1,5 +1,8 @@
 use std::borrow::Cow;
 
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{check_fuel, collect};
 use weavon_plugin_sdk::Failure;
 use weavon_yaml::{Kind, Limits, Node, parse};
 
@@ -9,7 +12,7 @@ use super::{
 
 type Result<T> = std::result::Result<T, Failure>;
 
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 /// The start of the message of [`parse`] for aliases above their budget.
 const TOO_MANY_ALIASES: &str = "the aliases add more than";
 const MAX_POINTS: u32 = 10_000 * 100;
@@ -110,7 +113,7 @@ pub(super) fn quiz(node: &Node) -> Result<Quiz> {
         title: optional_text(node, "title")?,
         instructions: optional_text(node, "instructions")?,
         student: match node.get("student") {
-            Some(node) => sequence(node)?.iter().map(text_of).collect::<Result<_>>()?,
+            Some(node) => collect(sequence(node)?.iter().map(text_of))?,
             None => vec!["Name".into(), "Date".into()],
         },
         sections,
@@ -142,8 +145,10 @@ fn sequence(node: &Node) -> Result<&[Node]> {
 }
 
 fn text_of(node: &Node) -> Result<String> {
+    const UNITS_PER_BYTE: u64 = 20;
     let text = node.scalar_text().ok_or(Failure::Malformed)?;
-    Ok(text.trim().to_owned())
+    check_fuel(text.len() as u64 * UNITS_PER_BYTE)?;
+    Ok(copy(text.trim()))
 }
 
 fn optional_text(node: &Node, key: &str) -> Result<Option<String>> {
@@ -153,11 +158,11 @@ fn optional_text(node: &Node, key: &str) -> Result<Option<String>> {
 
 fn choices(node: &Node) -> Result<Vec<String>> {
     let choices = match node.scalar_text() {
-        Some(count) => {
-            let count: usize = count.trim().parse().map_err(|_| Failure::Malformed)?;
+        Some(_) => {
+            let count: usize = parse_number(&text_of(node)?).ok_or(Failure::Malformed)?;
             vec![String::new(); count.min(MAX_CHOICES + 1)]
         }
-        None => sequence(node)?.iter().map(text_of).collect::<Result<_>>()?,
+        None => collect(sequence(node)?.iter().map(text_of))?,
     };
     match choices.len() {
         0 | 1 => Err(Failure::Malformed),
@@ -171,7 +176,7 @@ fn points(node: &Node) -> Result<Points> {
     let (whole, part) = text.split_once('.').unwrap_or((&text, "0"));
     let digits = |text: &str| -> Option<u32> {
         let is_number = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-        is_number.then(|| text.parse().ok())?
+        is_number.then(|| parse_number(text))?
     };
     let hundredths = digits(whole)
         .and_then(|whole| whole.checked_mul(100))
@@ -193,7 +198,7 @@ fn questions(node: &Node, defaults: &Defaults<'_>, budget: &mut Budget) -> Resul
         .checked_sub(nodes.len())
         .ok_or(Failure::Limit)?;
     let questions = nodes.iter().map(|node| question(node, defaults, budget));
-    questions.collect()
+    collect(questions)
 }
 
 fn question(node: &Node, defaults: &Defaults<'_>, budget: &mut Budget) -> Result<Question> {
@@ -232,7 +237,10 @@ fn answer(node: &Node, choices: &[String]) -> Result<Choices> {
         return Err(Failure::Limit);
     }
     let index = |node: &Node| {
+        const UNITS_PER_COMPARED_BYTE: u64 = 20;
         let text = text_of(node)?;
+        let bytes = text.len() as u64 * choices.len() as u64;
+        check_fuel(bytes * UNITS_PER_COMPARED_BYTE)?;
         let letter = match text.as_bytes() {
             [letter] => usize::from(letter.to_ascii_uppercase().wrapping_sub(b'A')),
             _ => usize::MAX,

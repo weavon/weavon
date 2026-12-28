@@ -94,6 +94,34 @@ class Checkout:
 
 
 class RepositoryFile(unittest.TestCase):
+    def test_apple_silicon_goal_applies_from_0_4_0(self):
+        raw = json.loads((ROOT / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        limits = size_ledger.parse_budgets(raw)
+        target = "aarch64-apple-darwin"
+        for features, budget in limits.targets[target].budget.items():
+            for version, size, expected in (
+                ((0, 3, 3), budget, True),
+                ((0, 3, 3), budget + 1, False),
+                ((0, 4, 0), 9_999_999, True),
+                ((0, 4, 0), 10_000_000, False),
+            ):
+                with self.subTest(features=features, version=version, size=size):
+                    verdicts = size_ledger.size_verdicts(limits, target, features, version, size)
+                    self.assertEqual(all(v.ok for v in verdicts), expected, verdicts)
+
+    def test_each_reference_becomes_a_strict_limit_in_0_5_0(self):
+        raw = json.loads((ROOT / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        limits = size_ledger.parse_budgets(raw)
+        for target, entry in limits.targets.items():
+            for version, size, expected in (
+                ((0, 4, 0), entry.reference, True),
+                ((0, 5, 0), entry.reference, False),
+                ((0, 5, 0), entry.reference - 1, True),
+            ):
+                with self.subTest(target=target, version=version, size=size):
+                    verdicts = size_ledger.size_verdicts(limits, target, "default", version, size)
+                    self.assertEqual(all(v.ok for v in verdicts), expected, verdicts)
+
     def test_the_file_parses_and_a_write_keeps_its_text(self):
         text = (ROOT / "spec/size-budgets.json").read_text(encoding="utf-8")
         raw = json.loads(text)
@@ -253,7 +281,8 @@ class Attribute(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             out = c.root / "out"
             self.assertEqual((c.root / "cargo-args").read_text().splitlines(), [
-                "rustc", "--locked", *dist_build.std_args(), *dist_build.lto_args("aarch64-apple-darwin"), "--profile", "dist",
+                "rustc", "--locked", *dist_build.std_args("aarch64-apple-darwin"),
+                *dist_build.lto_args("aarch64-apple-darwin"), "--profile", "dist",
                 "--target", "aarch64-apple-darwin", "-p", "weavon-cli", "--bin", "weavon", "--features", "next",
                 "--", "-C", f"link-arg=-Wl,-map,{out / 'weavon.map'}",
             ])

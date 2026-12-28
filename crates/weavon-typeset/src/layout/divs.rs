@@ -30,7 +30,12 @@ pub(super) fn parse_non_negative_points(value: &str) -> Option<f64> {
 /// Resolves box, flexbox, pagination, and text styling for a `Div` by
 /// starting from a stylesheet [`BoxRule`] and overlaying direct attributes
 /// and inline `style="..."` declarations.
-pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64) -> DivStyle {
+pub(super) fn div_style_with_base(
+    mut rule: BoxRule,
+    attr: &Attr,
+    body_size: f64,
+    parent_size: f64,
+) -> DivStyle {
     let mut decls: Vec<(String, String)> = Vec::new();
     for (key, value) in &attr.attributes {
         let lower = key.to_ascii_lowercase();
@@ -49,6 +54,10 @@ pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64
     if !decls.is_empty() {
         css::parse_box_declarations(&decls, &mut rule);
     }
+    let own_size = rule
+        .font_size
+        .map_or(parent_size, |size| size.resolve(parent_size));
+    let gap = |gap: Option<css::Gap>| gap.map(|gap| gap.resolve(own_size, body_size));
     DivStyle {
         fill: rule.fill.flatten(),
         borders: rule.resolved_borders(CODE_BORDER),
@@ -63,8 +72,13 @@ pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64
         display: rule.display,
         flex_direction: rule.flex_direction.unwrap_or_default(),
         flex_wrap: rule.flex_wrap.unwrap_or_default(),
-        column_gap: rule.column_gap,
-        row_gap: rule.row_gap,
+        columns: rule.columns.unwrap_or(1),
+        balance: rule.balance.unwrap_or(true),
+        column_rule: rule
+            .column_rule
+            .and_then(|edge| edge.resolved(rule.color.unwrap_or(TEXT))),
+        column_gap: gap(rule.column_gap),
+        row_gap: gap(rule.row_gap),
         justify_content: rule.justify_content.unwrap_or_default(),
         align_items: rule.align_items.unwrap_or_default(),
         flex_grow: rule.flex_grow.unwrap_or(0.0),
@@ -101,7 +115,8 @@ impl<'d> Layout<'d, '_> {
             .s
             .sheet
             .resolve_box("div", attr, &self.ancestor_classes);
-        div_style_with_base(base, attr, self.s.font_size)
+        let size = self.s.font_size;
+        div_style_with_base(base, attr, size, self.inherited_font_size(size))
     }
 
     /// Applies a CSS `page` property. A name other than the name of the
@@ -355,6 +370,7 @@ impl<'d> Layout<'d, '_> {
         idx: usize,
         w: f64,
         depth: usize,
+        after: f64,
     ) -> Result<f64> {
         let source = &self.s.source;
         let keeps = |block| source.block(block).filter(|f| f.keep_next).copied();
@@ -364,7 +380,7 @@ impl<'d> Layout<'d, '_> {
             && let Some(next) = blocks.get(index)
         {
             let format = blocks.get(at).and_then(keeps);
-            let gap = format.map_or(0.0, |f| f.after);
+            let gap = format.map_or(after, |f| f.after);
             let chained = format.is_some() && keeps(next).is_some() && index + 1 < blocks.len();
             if !chained || height > room {
                 let (first, _) = self.block_initial_fit_height(next, w, 0.0, depth)?;
@@ -376,12 +392,57 @@ impl<'d> Layout<'d, '_> {
         Ok(height)
     }
 
+    /// The height that the block at `idx` keeps on one page, with the start of
+    /// the block after it when the break rules join them.
+    pub(super) fn joined_height(
+        &mut self,
+        blocks: &'d [Block],
+        idx: usize,
+        w: f64,
+        depth: usize,
+        (inside, after): (Option<BreakInside>, Option<BreakAfter>),
+    ) -> Result<Option<f64>> {
+        let with_next = after == Some(BreakAfter::Avoid) && idx + 1 < blocks.len();
+        if inside != Some(BreakInside::Avoid) && !with_next {
+            return Ok(None);
+        }
+        let Some(block) = blocks.get(idx) else {
+            return Ok(None);
+        };
+        let (mut height, gap) = self.measure_block_height_with_gap(block, w, depth)?;
+        if with_next {
+            height += self.kept_height(blocks, idx, w, depth, gap)?;
+        }
+        Ok(Some(height))
+    }
+
+    /// The height that the first visible unit of `blocks` needs on one page.
+    pub(super) fn first_unit_height(
+        &mut self,
+        blocks: &'d [Block],
+        w: f64,
+        depth: usize,
+    ) -> Result<f64> {
+        let room = self.fresh_room();
+        for (idx, block) in blocks.iter().enumerate() {
+            let (first, _) = self.block_initial_fit_height(block, w, 0.0, depth)?;
+            if first > 0.0 {
+                let (_, inside, after) = self.block_breaks(block);
+                let joined = self.joined_height(blocks, idx, w, depth, (inside, after))?;
+                return Ok(joined
+                    .filter(|height| *height <= room)
+                    .map_or(first, |h| h.max(first)));
+            }
+        }
+        Ok(0.0)
+    }
+
     /// Moves to a fresh page when `full_height` does not fit in the remaining
     /// space on the current page AND DOES fit on a fresh page. Blocks taller
     /// than a full page render normally without causing infinite page breaks.
     pub(super) fn ensure_keep_together(&mut self, full_height: f64) -> Result<()> {
         self.flush_gap();
-        if self.at_top() || full_height <= 0.0 {
+        if self.at_fresh_top() || full_height <= 0.0 {
             return Ok(());
         }
         let avail = self.y - self.content_bottom();
@@ -418,7 +479,9 @@ impl<'d> Layout<'d, '_> {
             let res = self.callout(&callout, children, x, w, depth);
             self.pop_ancestors(prev);
             res
-        } else if attr.classes.iter().any(|class| class == "columns") {
+        } else if attr.classes.iter().any(|class| class == "columns")
+            && (style.columns <= 1 || children.iter().any(is_column_div))
+        {
             let prev = self.push_ancestors(attr);
             let res = self.columns_div(attr, children, x, w, depth);
             self.pop_ancestors(prev);
@@ -549,6 +612,7 @@ impl<'d> Layout<'d, '_> {
         start_pos: FlowPos,
         furthest: FlowPos,
     ) {
+        self.record_column();
         self.frame_z = prev_frame_z;
         self.outer_frame_pad = prev_outer_pad;
         let restored =
@@ -578,7 +642,19 @@ impl<'d> Layout<'d, '_> {
             self.gap(mt);
         }
         self.flush_gap();
+        let multicol = style.columns > 1
+            && !children.is_empty()
+            && !style.has_box()
+            && self.columns.is_none()
+            && self.frames.is_empty()
+            && self.frame_z == 0
+            && !self.foot.in_note()
+            && (w - self.w_ref).abs() < 0.01;
         let pushed = self.push_div_mods(attr, style, true);
+        if multicol && let Err(err) = self.ensure_section_start(style, children, w, depth + 1) {
+            self.mods.truncate(self.mods.len().saturating_sub(pushed));
+            return Err(err);
+        }
         let start_page = self.page;
         let start_col = self.col;
         let (cx, cw, framed) = self.open_div_box(attr, style, x, w, None, pushed)?;
@@ -591,7 +667,11 @@ impl<'d> Layout<'d, '_> {
                 self.record_string_set(&set.name, page, &text);
             }
         }
-        let result = self.blocks(children, cx, cw, depth + 1);
+        let result = if multicol {
+            self.flow_columns(style, children, cx, cw, depth + 1)
+        } else {
+            self.blocks(children, cx, cw, depth + 1)
+        };
         let mut deferred = None;
         if framed {
             self.pending_gap = 0.0;

@@ -163,7 +163,9 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
         });
     }
     let mut mime_path: Option<String> = None;
-    let (contents, mime) = if source.starts_with("data:") {
+    let (contents, mime) = if source.starts_with("data:")
+        || context.compat_mode().is_native() && weavon_core::shared::is_data_uri(source)
+    {
         let (mime, contents) = decode_data_uri(source, limit).ok_or_else(|| missing(source))?;
         (contents, Some(mime))
     } else if source.starts_with("http://")

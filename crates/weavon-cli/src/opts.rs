@@ -7,6 +7,9 @@
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
+mod os_args;
+pub(crate) use os_args::os_arguments;
+
 /// The argument of an option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arg {

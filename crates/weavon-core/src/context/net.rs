@@ -36,18 +36,6 @@ pub(crate) use curl::{curl_arguments_for_test, curl_fetch_once, curl_fetch_once_
 pub(crate) use curl::{native_fetch, native_fetch_stream};
 
 /// The network addresses that a fetch can reach.
-///
-/// ```
-/// use std::net::IpAddr;
-/// use weavon_core::{AddressPolicy, check_address};
-///
-/// let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-/// assert!(check_address(ip("93.184.216.34"), AddressPolicy::Public));
-/// assert!(!check_address(ip("169.254.169.254"), AddressPolicy::Public));
-/// assert!(!check_address(ip("::ffff:127.0.0.1"), AddressPolicy::Public));
-/// assert!(check_address(ip("127.0.0.1"), AddressPolicy::PublicOrLoopback));
-/// assert!(!check_address(ip("10.0.0.1"), AddressPolicy::PublicOrLoopback));
-/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AddressPolicy {
     /// Each address, through the proxy of the environment. This is the
@@ -411,7 +399,7 @@ fn without_root_before_drive(path: &str) -> &str {
 /// address `169.254.169.254`), documentation, benchmark, multicast and
 /// reserved ranges. An IPv6 address that holds an IPv4 address (mapped,
 /// compatible, NAT64 or 6to4) gets the check of that IPv4 address.
-pub fn check_address(ip: IpAddr, policy: AddressPolicy) -> bool {
+fn check_address(ip: IpAddr, policy: AddressPolicy) -> bool {
     let loopback = policy == AddressPolicy::PublicOrLoopback;
     match policy {
         AddressPolicy::Any => true,
@@ -918,6 +906,25 @@ mod tests {
     use super::*;
     use crate::context::Host;
 
+    #[test]
+    fn address_policy_distinguishes_public_loopback_and_private_addresses() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        assert!(check_address(ip("93.184.216.34"), AddressPolicy::Public));
+        assert!(!check_address(ip("169.254.169.254"), AddressPolicy::Public));
+        assert!(!check_address(
+            ip("::ffff:127.0.0.1"),
+            AddressPolicy::Public
+        ));
+        assert!(check_address(
+            ip("127.0.0.1"),
+            AddressPolicy::PublicOrLoopback
+        ));
+        assert!(!check_address(
+            ip("10.0.0.1"),
+            AddressPolicy::PublicOrLoopback
+        ));
+    }
+
     fn response(status: u16, location: Option<&str>) -> FetchResponse {
         FetchResponse {
             status,
@@ -1165,7 +1172,7 @@ mod tests {
 
     #[test]
     fn local_resource_classifies_plain_file_uri_and_invalid_schemes() {
-        let compat = CompatMode::Pandoc3_14;
+        let compat = CompatMode::Pandoc;
         let native = CompatMode::Native;
         for (source, expected_compat, expected_native) in [
             (

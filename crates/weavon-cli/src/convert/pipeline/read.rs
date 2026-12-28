@@ -550,8 +550,8 @@ fn read_document(
     // A native DOCX to DOCX or PPTX to PPTX run of one file keeps the source
     // package when the reader saved it. The state of the document after the
     // read tells later whether the writer can replay the package.
-    let read_state =
-        (loss.is_some() && inputs.len() <= 1 && context.office_shadow.is_some()).then(|| {
+    let read_state = (loss.is_some() && inputs.len() <= 1 && context.office_shadow().is_some())
+        .then(|| {
             (
                 weavon::OfficeShadow::hash_blocks(&doc.blocks),
                 doc.meta.clone(),

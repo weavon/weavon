@@ -1,3 +1,4 @@
+use weavon_core::shared::is_haskell_alphanum;
 mod tiki;
 
 use crate::CrateResult as Result;
@@ -114,7 +115,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
         let in_marker = markers.last().is_some_and(|marker| marker.end > at);
         let tail = weavon_core::shared::str_from(text, at);
         let left = weavon_core::shared::str_to(text, at).chars().next_back();
-        let within_word = left.is_some_and(char::is_alphanumeric);
+        let within_word = left.is_some_and(is_haskell_alphanum);
         for (rule, state) in &mut states {
             let Rule(open, close, mark) = *rule;
             let vim_style = dialect == Dialect::Vim && matches!(mark, Mark::Strong | Mark::Emph);
@@ -139,7 +140,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
                         )
                         && !after.starts_with(['*', '_']);
                     (allows_repeat || !repeated(text, at, close, open, ch, left))
-                        && (!needs_word_end || !after.starts_with(char::is_alphanumeric))
+                        && (!needs_word_end || !after.starts_with(is_haskell_alphanum))
                         && (open != close
                             || left.is_some_and(|c| !c.is_whitespace())
                             || matches!(mark, Mark::Math | Mark::Code))
@@ -718,7 +719,7 @@ struct AutoWords {
 impl AutoWords {
     fn get<'a>(&mut self, text: &'a str, at: usize, limit: usize) -> Option<(&'a str, bool)> {
         let word_char =
-            |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '@' | '.' | '+' | '-');
+            |ch: char| is_haskell_alphanum(ch) || matches!(ch, '_' | '@' | '.' | '+' | '-');
         if !weavon_core::shared::str_range(text, at, limit).starts_with(word_char) {
             return None;
         }
@@ -773,7 +774,7 @@ impl AutoWords {
         }
         let mut uppercase = false;
         for (offset, ch) in word.char_indices().skip(1) {
-            if !ch.is_alphanumeric() {
+            if !is_haskell_alphanum(ch) {
                 return (uppercase
                     && weavon_core::shared::str_from(word, offset)
                         .bytes()
@@ -804,7 +805,7 @@ fn tag_inlines(text: &str, tag_at_end: bool) -> Option<(usize, Vec<Inline>)> {
         if tag.is_empty()
             || !tag
                 .chars()
-                .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+                .all(|ch| is_haskell_alphanum(ch) || matches!(ch, '-' | '_'))
         {
             break;
         }

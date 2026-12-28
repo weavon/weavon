@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::Result;
+use crate::native::config::ProjectPaths;
+use weavon::LocalResource;
 use weavon::config::{is_inline_css, names_css_file};
-use weavon::shared::IntoText as _;
+use weavon::os_path::decode;
+use weavon::shared::{IntoText as _, is_data_uri};
 
 /// Resolves `path` to a real canonical path even when trailing directories or
 /// files do not exist yet, expanding symlinks (including dangling symlinks and
@@ -127,8 +130,85 @@ pub(in crate::subcommands) fn ensure_within_root(
 
 /// Returns `true` for a URL that is not also the path of a local file. The
 /// host opens each value that it cannot fetch as a local path.
-fn is_remote(value: &str) -> bool {
-    is_url_like(value) && !Path::new(value).exists()
+pub(super) fn is_remote(value: &str) -> bool {
+    (is_url_like(value) || is_data_uri(value)) && !Path::new(value).exists()
+}
+
+fn not_a_project_file(label: &str, value: &str) -> crate::BoxError {
+    opt_err!(
+        "weavon build: {} '{}' does not name a file in the project folder.",
+        label,
+        value
+    )
+}
+
+/// Checks a resource of a book, which can also be a `file:` URI.
+fn ensure_book_resource(canonical_root: &Path, label: &str, value: &str) -> Result<PathBuf> {
+    if let LocalResource::FileUri { path, .. } = weavon::local_resource(value, CompatMode::Native) {
+        return ensure_within_root(canonical_root, &decode(&path), label, value);
+    }
+    ensure_project_file(canonical_root, label, value)
+}
+
+fn check_project_file_name(label: &str, value: &str) -> Result<()> {
+    if value == "-"
+        || is_url_like(value)
+        || is_data_uri(value)
+        || !matches!(
+            weavon::local_resource(value, CompatMode::Native),
+            LocalResource::Path(_)
+        )
+    {
+        return Err(not_a_project_file(label, value));
+    }
+    Ok(())
+}
+
+/// Checks an input, a cover or a font of `weavon.yaml`, which cannot be a URI.
+pub(super) fn ensure_project_file(
+    canonical_root: &Path,
+    label: &str,
+    value: &str,
+) -> Result<PathBuf> {
+    check_project_file_name(label, value)?;
+    ensure_within_root(canonical_root, &decode(value), label, value)
+}
+
+/// Checks the EPUB cover and fonts of a project file. The EPUB writer also
+/// decodes `%XX` in a name, and it reads a `data:` URI without a file.
+fn ensure_epub_assets(
+    canonical_root: &Path,
+    cover: Option<&str>,
+    fonts: &[String],
+) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let covers = cover.into_iter().map(|cover| ("epub-cover-image", cover));
+    let fonts = fonts.iter().map(|font| ("epub-fonts", font.as_str()));
+    for (label, value) in covers.chain(fonts) {
+        if is_data_uri(value) {
+            continue;
+        }
+        files.push(ensure_project_file(canonical_root, label, value)?);
+        for path in crate::convert::local_candidates(value, &[]) {
+            if !path.as_os_str().is_empty() {
+                files.push(ensure_within_root(canonical_root, &path, label, value)?);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Checks the paths of `weavon.yaml` for a build without targets.
+pub(super) fn validate_project_paths(canonical_root: &Path, paths: &ProjectPaths) -> Result<()> {
+    for input in &paths.inputs {
+        check_project_file_name("input-files", input)?;
+        let folder = input.contains(['*', '?']).then(|| split_glob(input).0);
+        let path = folder.as_deref().unwrap_or(input);
+        ensure_within_root(canonical_root, &decode(path), "input-files", input)?;
+    }
+    let cover = paths.epub_cover_image.as_deref();
+    ensure_epub_assets(canonical_root, cover, &paths.epub_fonts)?;
+    Ok(())
 }
 
 /// Validates canonical project-root containment on all book inputs and resource
@@ -136,24 +216,30 @@ fn is_remote(value: &str) -> bool {
 /// inputs so `--clean` never removes source files.
 pub(super) fn validate_book_input_paths(
     canonical_project_root: &Path,
-    config: &ResolvedConfig,
+    extended: &ExtendedConfig,
     chapters: &[String],
     targets: &[TargetConfig],
 ) -> Result<Vec<PathBuf>> {
+    let config = &extended.base;
     let mut canonical_inputs = Vec::new();
     if let Some(cfg_path) = &config.config_path
         && let Ok(real) = resolve_real_path(Path::new(cfg_path))
     {
         canonical_inputs.push(real);
     }
-    let mut check = |label: &str, path: &str| -> Result<()> {
-        let path = ensure_within_root(canonical_project_root, Path::new(path), label, path)?;
+    for chapter in chapters {
+        let path = ensure_project_file(canonical_project_root, "chapter", chapter)?;
         canonical_inputs.push(path);
+    }
+    canonical_inputs.extend(ensure_epub_assets(
+        canonical_project_root,
+        extended.epub_cover_image.as_deref(),
+        &extended.epub_fonts,
+    )?);
+    let mut check = |label: &str, path: &str| -> Result<()> {
+        canonical_inputs.push(ensure_book_resource(canonical_project_root, label, path)?);
         Ok(())
     };
-    for ch in chapters {
-        check("chapter", ch)?;
-    }
     for bib in &config.bibliography {
         if !is_remote(bib) {
             check("bibliography", bib)?;
@@ -170,6 +256,7 @@ pub(super) fn validate_book_input_paths(
     ] {
         if let Some(css) = css
             && names_css_file(css)
+            && !is_remote(css.trim())
         {
             check(src_label, css.trim())?;
         }

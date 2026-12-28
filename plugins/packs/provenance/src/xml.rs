@@ -112,34 +112,6 @@ fn size(element: &XmlElement) -> Result<(u64, u64), Failure> {
     Ok((parts, bytes))
 }
 
-/// Asks the host for the fuel to compare, to hash, and to copy `texts`.
-///
-/// # Errors
-///
-/// [`Failure::Limit`] when the fuel is not sufficient.
-pub(crate) fn check_texts(texts: &[&str]) -> Result<(), Failure> {
-    const UNITS_PER_BYTE: u64 = 200;
-    let bytes: usize = texts.iter().map(|text| text.len()).sum();
-    check_fuel(bytes as u64 * UNITS_PER_BYTE)
-}
-
-/// Sorts `items` by the text that `text` gives, when the host has the fuel.
-///
-/// # Errors
-///
-/// [`Failure::Limit`] when the fuel is not sufficient.
-pub(crate) fn sort_by_text<T>(items: &mut [T], text: impl Fn(&T) -> &str) -> Result<(), Failure> {
-    const UNITS_PER_ITEM: u64 = 150;
-    const UNITS_PER_BYTE: u64 = 40;
-    let len = items.len() as u64;
-    check_fuel(len * UNITS_PER_ITEM)?;
-    let bytes: usize = items.iter().map(|item| text(item).len()).sum();
-    let units = len * UNITS_PER_ITEM + bytes as u64 * UNITS_PER_BYTE;
-    check_fuel(units * u64::from(len.max(1).ilog2() + 1))?;
-    items.sort_unstable_by(|a, b| text(a).cmp(text(b)));
-    Ok(())
-}
-
 /// The text of `element` when it has one piece of text and no element.
 pub(crate) fn plain_text(element: &XmlElement) -> &str {
     match element.children.as_slice() {

@@ -436,7 +436,7 @@ impl Attached<'_> {
                     NONCOMPLIANT,
                     say!("The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.", reasons),
                 )
-                .with_help(cold!("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1.")),
+                .with_help(embedded::UA_HELP.text()),
             ),
         }
         Ok(pdf)

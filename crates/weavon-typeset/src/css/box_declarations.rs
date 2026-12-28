@@ -23,34 +23,17 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
                 out.direction = parse_direction(value).or(out.direction);
             },
             "page" => out.page = parse_page_name(value).or_else(|| out.page.clone()),
+            "columns" | "column-count" => out.columns = column_count(value).or(out.columns),
+            "column-fill" => out.balance = column_fill(value).or(out.balance),
+            "column-rule" => out.column_rule = border_edge(value).or(out.column_rule),
             "gap" | "grid-gap" => {
-                let parts: Vec<f64> = value
-                    .split_whitespace()
-                    .take(2)
-                    .filter_map(parse_non_neg_pts)
-                    .collect();
-                match parts[..] {
-                    [both] => {
-                        out.row_gap = Some(both);
-                        out.column_gap = Some(both);
-                    }
-                    [row, col] => {
-                        out.row_gap = Some(row);
-                        out.column_gap = Some(col);
-                    }
-                    _ => {}
+                if let Some([row, column]) = Gap::parse_pair(value) {
+                    out.row_gap = Some(row);
+                    out.column_gap = Some(column);
                 }
             },
-            "column-gap" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.column_gap = Some(pts);
-                }
-            },
-            "row-gap" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.row_gap = Some(pts);
-                }
-            },
+            "column-gap" => out.column_gap = Gap::parse(value).or(out.column_gap),
+            "row-gap" => out.row_gap = Gap::parse(value).or(out.row_gap),
             "width" => {
                 if let Some(basis) = parse_flex_basis(value) {
                     out.width = Some(basis);
@@ -212,6 +195,16 @@ fn flex_factor(value: &str) -> Option<f64> {
     (factor.is_finite() && factor >= 0.0).then(|| factor.min(MAX_FLEX_FACTOR))
 }
 
+pub(super) fn border_edge(value: &str) -> Option<BorderEdge> {
+    let parsed = parse_border_value(value)?;
+    let (color, width) = parsed.unwrap_or((None, 0.75));
+    Some(BorderEdge {
+        style: Some(parsed.is_some()),
+        color: Some(color),
+        width: Some(width),
+    })
+}
+
 fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
     let name = name.strip_prefix("border").unwrap_or_default();
     let of_side = ["-top", "-right", "-bottom", "-left"]
@@ -225,19 +218,8 @@ fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule
     let mut change = BorderEdge::default();
     weavon_ast::match_name! { part,
         "" => {
-            change = match parse_border_value(value) {
-                Some(Some((color, width))) => BorderEdge {
-                    style: Some(true),
-                    color: Some(color),
-                    width: Some(width),
-                },
-                Some(None) => BorderEdge {
-                    style: Some(false),
-                    color: Some(None),
-                    width: Some(0.75),
-                },
-                None => return,
-            };
+            let Some(border) = border_edge(value) else { return };
+            change = border;
         },
         "-color" => change.color = parse_color(value).map(Some),
         "-width" => {

@@ -181,17 +181,7 @@ impl std::error::Error for YamlError {}
 /// Returns `true` for a character that Pandoc shows in an error text. It shows
 /// the code of each other character.
 pub(crate) fn is_printable(c: char) -> bool {
-    if c.is_whitespace() {
-        return !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
-    }
-    if c.is_ascii() {
-        return !c.is_ascii_control();
-    }
-    // After a letter, the standard library escapes a combining mark only when
-    // it is not printable.
-    let mut text = [b'a'; 5];
-    let end = 1 + c.encode_utf8(&mut text[1..]).len();
-    std::str::from_utf8(&text[..end]).is_ok_and(|text| text.escape_debug().count() == 2)
+    weavon_ast::ucd::general_category_15_1(c).is_printable()
 }
 
 pub(crate) fn first_line(text: &str) -> &str {
@@ -274,12 +264,21 @@ impl<'a> LineIndex<'a> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_printable_character_after_a_letter_has_no_escape() {
-        for c in (0..=0x10_ffff).filter_map(char::from_u32) {
-            let shown = matches!(c, ' ' | '"' | '\'' | '\\')
-                || c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')
-                || format!("a{c}").escape_debug().count() == 2;
-            assert_eq!(super::is_printable(c), shown, "{c:?}");
+    fn unexpected_characters_use_the_pinned_printable_categories() {
+        for (character, shown) in [
+            ('\u{301}', "'\u{301}'"),
+            ('\u{93f}', "'\u{93f}'"),
+            ('\u{11f04}', "'\u{11f04}'"),
+            ('\u{1c89}', "U+1C89"),
+            ('\u{200b}', "U+200B"),
+            ('\u{16ea0}', "U+16EA0"),
+        ] {
+            let text = format!("a: [a]{character}\n");
+            let error = crate::parse(&text, crate::Limits::default()).unwrap_err();
+            assert_eq!(
+                error.error.message,
+                format!("unexpected {shown} after the end of a flow collection")
+            );
         }
     }
 }

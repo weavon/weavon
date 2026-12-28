@@ -76,16 +76,18 @@ impl W<'_> {
             fields.push(("table-of-contents", toc));
         }
         for (name, value) in fields {
-            context
-                .0
-                .entry(name.to_owned())
-                .or_insert(Val::Simple(value));
+            context.0.entry(name.to_owned()).or_insert(Val::from(value));
         }
         let width = crate::line_width_for(self.opts, self.variant);
         let stop = || conversion.check_deadline().is_err();
         let around = template
             .render_around_until(&mut context, "body", self.out.work_limit(), stop)
-            .and_then(|(before, after)| Some((doc_to_tape(&before)?, doc_to_tape(&after)?)));
+            .and_then(|(before, after)| {
+                Some((
+                    doc_to_tape(before.as_layout())?,
+                    doc_to_tape(after.as_layout())?,
+                ))
+            });
         let body = match around {
             Some((before, after)) => {
                 self.out.append_layout(&before);
@@ -103,7 +105,7 @@ impl W<'_> {
         context
             .0
             .entry("body".to_owned())
-            .or_insert(Val::Simple(body));
+            .or_insert(Val::from(body));
         conversion
             .render_template_owned(template, context, width)
             .map(Text::from)
@@ -136,7 +138,8 @@ impl W<'_> {
                 Val::Simple(doc) if !doc.is_empty() => {
                     // A blank line would end the title block.
                     let dot = cr() + literal(".") + cr();
-                    let body = weavon_layout::replace_top_blanklines(chomp(doc.clone()), &dot);
+                    let body =
+                        weavon_layout::replace_top_blanklines(chomp(doc.as_layout().clone()), &dot);
                     literal(weavon_ast::join_text!(key, ":")) + space() + nest(2, body)
                 }
                 _ => continue,
@@ -466,11 +469,11 @@ impl W<'_> {
 /// simple values (otherwise empty, matching Pandoc's `getFieldList`).
 fn texts(value: Option<&Val>) -> Vec<&Doc> {
     match value {
-        Some(Val::Simple(doc)) => vec![doc],
+        Some(Val::Simple(doc)) => vec![doc.as_layout()],
         Some(Val::List(items)) => items
             .iter()
             .map(|item| match item {
-                Val::Simple(doc) => Some(doc),
+                Val::Simple(doc) => Some(doc.as_layout()),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()
@@ -483,7 +486,7 @@ fn texts(value: Option<&Val>) -> Vec<&Doc> {
 fn joined(items: &[Val], separator: &str) -> Doc {
     let mut out = empty();
     let docs = items.iter().filter_map(|item| match item {
-        Val::Simple(doc) => Some(doc),
+        Val::Simple(doc) => Some(doc.as_layout()),
         _ => None,
     });
     for (index, doc) in docs.enumerate() {
@@ -498,7 +501,7 @@ fn joined(items: &[Val], separator: &str) -> Doc {
 /// The text of a single value; lists and maps give empty text.
 fn simple(value: Option<&Val>) -> Doc {
     match value {
-        Some(Val::Simple(doc)) => doc.clone(),
+        Some(Val::Simple(doc)) => doc.as_layout().clone(),
         _ => empty(),
     }
 }
@@ -546,8 +549,8 @@ fn yaml_map(map: &TemplateContext) -> Doc {
             }
             Val::Simple(doc) if doc.is_empty() => continue,
             Val::Null => continue,
-            Val::Simple(doc) if is_yaml_block_scalar(doc) => {
-                yaml_block_scalar(&weavon_ast::join_text!(key, ": |"), doc)
+            Val::Simple(doc) if is_yaml_block_scalar(doc.as_layout()) => {
+                yaml_block_scalar(&weavon_ast::join_text!(key, ": |"), doc.as_layout())
             }
             scalar => hang(
                 2,
@@ -567,7 +570,9 @@ fn yaml_list(items: &[Val]) -> Doc {
         Val::Map(inner) => hang(2, literal("- "), yaml_map(inner)),
         Val::Simple(doc) if doc.is_empty() => hang(2, literal("- "), empty()),
         Val::Null => hang(2, literal("- "), empty()),
-        Val::Simple(doc) if is_yaml_block_scalar(doc) => yaml_block_scalar("- |", doc),
+        Val::Simple(doc) if is_yaml_block_scalar(doc.as_layout()) => {
+            yaml_block_scalar("- |", doc.as_layout())
+        }
         scalar => hang(2, literal("- "), yaml_scalar(scalar)),
     });
     vcat(lines)
@@ -602,6 +607,7 @@ fn yaml_scalar(value: &Val) -> Doc {
     match value {
         Val::Bool(b) => literal(b.to_string()),
         Val::Simple(doc) => {
+            let doc = doc.as_layout();
             let text = doc.render(None);
             if needs_quotes_doc(doc, &text) {
                 double_quotes(doc.map_text(&|part| part.replace('\\', "\\\\").replace('"', "\\\"")))

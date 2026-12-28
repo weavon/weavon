@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::EditExt as _;
+use weavon_cos::{Token, read::Counted};
 
 use weavon_core::byte_source::ByteSource;
 use weavon_core::{Context, Password};
@@ -22,7 +23,14 @@ use crate::PdfResult as Result;
 use super::budget::{MAX_CMAP_TEXT, MAX_FONT_WORK, Steps};
 use super::decrypt::Decryptor;
 use super::filters::{self, FilterError};
-use super::parser::{Dict, Lexer, Object, Parser, Stream, Token, find, parse_error, rfind};
+use super::parser::{Dict, Object, Stream, find, parse_error, rfind};
+
+fn next_integer(parser: &mut Counted<'_>) -> Option<i64> {
+    match parser.next_token() {
+        Ok(Some(Token::Int(value))) => Some(value),
+        _ => None,
+    }
+}
 
 mod entries;
 mod input;
@@ -431,16 +439,12 @@ impl<'a> Document<'a> {
             let window = self.input.window(offset, size)?;
             let mut parser = self.object_parser(&window, offset - window.base);
             let header = (
-                parser.lexer.next(),
-                parser.lexer.next(),
-                parser.lexer.next(),
+                next_integer(&mut parser),
+                next_integer(&mut parser),
+                parser.next_token(),
             );
             let (object, generation) = match header {
-                (
-                    Ok(Some(Token::Int(id))),
-                    Ok(Some(Token::Int(generation))),
-                    Ok(Some(Token::Keyword(b"obj"))),
-                ) => {
+                (Some(id), Some(generation), Ok(Some(Token::Keyword(b"obj")))) => {
                     let generation = u16::try_from(generation).unwrap_or_default();
                     if expect.is_some_and(|expect| i64::from(expect) != id) {
                         (
@@ -454,7 +458,7 @@ impl<'a> Document<'a> {
                 }
                 _ => (Err(parse_error(note!("an object header is not valid"))), 0),
             };
-            let end = parser.lexer.pos;
+            let end = parser.pos();
             let mut read = end;
             let mut data = None;
             if let Ok(Object::Dict(_)) = object {
@@ -477,8 +481,8 @@ impl<'a> Document<'a> {
                 read += b"stream\r\n".len();
             }
             if window.reaches_end || read + WINDOW_MARGIN <= window.len() {
-                let Lexer { tokens, .. } = parser.lexer;
-                let full = parser.lexer.at_token_limit();
+                let tokens = parser.tokens();
+                let full = parser.at_token_limit();
                 break (object, generation, window.base + end, data, tokens, full);
             }
             size = size.saturating_mul(4);
@@ -559,12 +563,8 @@ impl<'a> Document<'a> {
         let Object::Stream(stream) = self.get(id)? else {
             return Err(parse_error(note!("an object stream is not a stream")));
         };
-        let count = stream.dict.get("N").and_then(Object::as_i64).unwrap_or(0);
-        let first = stream
-            .dict
-            .get("First")
-            .and_then(Object::as_i64)
-            .unwrap_or(0);
+        let count = stream.dict.get_i64("N").unwrap_or(0);
+        let first = stream.dict.get_i64("First").unwrap_or(0);
         let mut data = self.decode_strict(&stream)?;
         data.shrink_to_fit();
         let (Ok(count), Ok(first)) = (usize::try_from(count), usize::try_from(first)) else {
@@ -576,14 +576,14 @@ impl<'a> Document<'a> {
         let Some(head) = data.get(..first) else {
             return Err(parse_error(note!("an object stream header is not valid")));
         };
-        let mut parser = Parser::new(head, 0, 1);
+        let mut parser = Counted::new(head, 0, 1, usize::MAX);
         let mut objects = Vec::new();
         for _ in 0..count {
             if objects.len() >= MAX_OBJECTS {
                 return Err(self.object_limit());
             }
-            let (Ok(Some(Token::Int(packed))), Ok(Some(Token::Int(offset)))) =
-                (parser.lexer.next(), parser.lexer.next())
+            let (Some(packed), Some(offset)) =
+                (next_integer(&mut parser), next_integer(&mut parser))
             else {
                 break;
             };
@@ -635,8 +635,8 @@ impl<'a> Document<'a> {
         self.check_lexed()?;
         let mut parser = self.object_parser(&stream.data, start);
         let object = self.read_object(&mut parser, parts.as_deref_mut());
-        let full = parser.lexer.at_token_limit();
-        let Lexer { pos, tokens, .. } = parser.lexer;
+        let full = parser.at_token_limit();
+        let (pos, tokens) = (parser.pos(), parser.tokens());
         self.charge_read(start..pos, tokens, full, parts.as_deref())?;
         object
     }
@@ -846,7 +846,7 @@ impl<'a> Document<'a> {
                 }
                 continue;
             };
-            let kind = dict.get("Type").and_then(Object::as_name);
+            let kind = dict.get_name("Type");
             let kids = dict.get("Kids").cloned();
             if depth == 0 {
                 if kind != Some("Pages") && kind != Some("Page") && kids.is_none() {
@@ -855,7 +855,7 @@ impl<'a> Document<'a> {
                     )));
                 }
                 saw_valid_root = true;
-                declared_count = dict.get("Count").and_then(Object::as_i64).unwrap_or(0);
+                declared_count = dict.get_i64("Count").unwrap_or(0);
             }
             if kind == Some("Pages") || (kind != Some("Page") && kids.is_some()) {
                 let kids = match kids {

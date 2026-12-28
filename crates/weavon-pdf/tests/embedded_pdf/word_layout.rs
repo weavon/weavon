@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use weavon_scene::SceneContext as _;
 
 use weavon_scene::tree::{PandocCell, Slot, TreePath};
 use weavon_scene::{
@@ -70,7 +71,7 @@ fn centred_a4_scene(reader_doc: &Pandoc, page_field: bool) -> SceneDoc {
 fn render_word(document: &Pandoc, scene: Option<SceneDoc>) -> Vec<u8> {
     let mut context = Context::pure();
     context.set_compat_mode(CompatMode::Native);
-    context.scene = scene.map(Arc::new);
+    context.set_scene(scene.map(Arc::new));
     write_embedded_pdf(document, &EmbeddedPdfOptions::default(), &mut context).unwrap()
 }
 

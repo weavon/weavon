@@ -1,3 +1,4 @@
+use super::columns::{column_width_spec, resolve_column_widths};
 use super::*;
 
 mod structure;
