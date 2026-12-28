@@ -40,6 +40,19 @@ fn note() -> Inline {
 }
 
 #[test]
+fn a_fallback_warning_points_at_its_code_block() {
+    let text = "Intro.\n\n```dot\ndigraph { a [shape=egg] }\n```\n";
+    let mut context = Context::pure();
+    let mut doc = markdown(text, &mut context, true);
+    expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
+    let spans = warning_spans(&context);
+    let fence = text.find("```dot").unwrap();
+    assert_eq!(spans.len(), 1, "{:?}", context.diagnostics());
+    assert_eq!(spans[0].start as usize, fence);
+    assert_eq!(context.diagnostics()[0].code, "W_DIAGRAM_FALLBACK");
+}
+
+#[test]
 fn a_warning_points_at_its_own_duplicate_code_block() {
     let mut context = Context::pure();
     let mut doc = markdown(UNDRAWABLE_DUPLICATES, &mut context, true);

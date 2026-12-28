@@ -94,6 +94,106 @@ fn dot_root_label_has_the_label_limit_and_one_line() {
 }
 
 #[test]
+fn dot_unknown_values_warn_and_keep_the_fallback() {
+    assert_eq!(
+        render("dot", "digraph { a [shape=egg] }"),
+        render("dot", "digraph { a [shape=ellipse] }")
+    );
+    assert_eq!(
+        fallback_messages("dot", "digraph { a [shape=egg] }"),
+        ["the dot diagram draws the shape 'egg' as an ellipse"]
+    );
+    assert_eq!(
+        fallback_messages("dot", "digraph { node [shape=egg]; a }"),
+        ["the dot diagram draws the shape 'egg' as an ellipse"]
+    );
+
+    assert_eq!(
+        drawing("dot", "digraph { a -> b [style=invis] }"),
+        drawing("dot", "digraph { a -> b [style=solid] }")
+    );
+    assert_eq!(
+        fallback_messages("dot", "digraph { a -> b [style=invis] }"),
+        ["the dot diagram draws the edge style 'invis' as solid"]
+    );
+    assert_eq!(
+        fallback_messages("dot", "digraph { edge [style=invis]; a -> b }"),
+        ["the dot diagram draws the edge style 'invis' as solid"]
+    );
+
+    assert_eq!(
+        fallback_messages("dot", "digraph { a -> b [dir=sideways] }"),
+        ["the dot diagram draws the edge dir 'sideways' as forward"]
+    );
+    assert_eq!(
+        drawing("dot", "digraph { a -> b [dir=sideways] }"),
+        drawing("dot", "digraph { a -> b [dir=forward] }")
+    );
+
+    assert_eq!(
+        drawing("dot", "digraph { rankdir=XY; a -> b }"),
+        drawing("dot", "digraph { rankdir=TB; a -> b }")
+    );
+    assert_eq!(
+        fallback_messages("dot", "digraph { rankdir=XY; a -> b }"),
+        ["the dot diagram draws the rankdir 'XY' top-down"]
+    );
+}
+
+#[test]
+fn dot_supported_values_do_not_warn() {
+    let source = "digraph G { rankdir=LR; node [shape=box]; a [shape=circle, label=\"x\"]; a -> b [style=bold, dir=forward]; c -> d [style=dotted, dir=both]; e -> f [style=dashed, dir=back]; g -> h [style=solid, dir=none] }";
+    assert!(
+        fallback_messages("dot", source).is_empty(),
+        "{:?}",
+        fallback_messages("dot", source)
+    );
+    assert!(fallback_messages("dot", "graph { a -- b [style=solid, dir=none] }").is_empty());
+}
+
+#[test]
+fn dot_unknown_values_warn_once_for_each_setting_and_value() {
+    assert_eq!(
+        fallback_messages(
+            "dot",
+            "digraph { a [shape=egg]; b [shape=egg]; c [shape=star]; d -> e [style=invis]; f -> g [style=invis] }"
+        ),
+        [
+            "the dot diagram draws the shape 'egg' as an ellipse",
+            "the dot diagram draws the shape 'star' as an ellipse",
+            "the dot diagram draws the edge style 'invis' as solid",
+        ]
+    );
+}
+
+#[test]
+fn dot_labels_replace_the_graph_escapes() {
+    let node = render("dot", "digraph G { a [label=\"\\N in \\G\"] }");
+    assert!(node.contains("a in G"), "{node}");
+
+    let edge = render("dot", "digraph G { a -> b [label=\"\\T \\E \\H \\G\"] }");
+    assert!(edge.contains("a a-&gt;b b G"), "{edge}");
+    let undirected = render("dot", "graph G { a -- b [label=\"\\E\"] }");
+    assert!(undirected.contains("a--b"), "{undirected}");
+
+    let root = render("dot", "digraph G { label=\"\\G\"; a }");
+    assert!(root.contains("aria-label=\"G\""), "{root}");
+    let cluster = render(
+        "dot",
+        "digraph G { subgraph cluster_0 { label=\"\\G\"; a } }",
+    );
+    assert!(cluster.contains("cluster_0"), "{cluster}");
+
+    // An unnamed graph has an empty name.
+    let unnamed = render("dot", "digraph { a [label=\"x\\Gy\"] }");
+    assert!(unnamed.contains("xy"), "{unnamed}");
+
+    // An escape that has no value in the label context stays as written.
+    let literal = render("dot", "digraph G { a [label=\"\\T\"] }");
+    assert!(literal.contains("\\T"), "{literal}");
+}
+
+#[test]
 fn dot_html_br_breaks_a_line_and_other_tags_do_not() {
     for tag in ["<brown>", "<bravo/>", "</brown>", "<b>"] {
         let svg = render("dot", &format!("digraph {{ a [label=<one{tag}two>] }}"));

@@ -14,7 +14,9 @@
 //!
 //! Another diagram type (for example a Mermaid `journey` chart) and text
 //! that the parser cannot read give the warning `W_DIAGRAM_UNSUPPORTED`. The
-//! code block then stays as it is.
+//! code block then stays as it is. A DOT or D2 setting with a value that the
+//! parser does not support gives the warning `W_DIAGRAM_FALLBACK`, and the
+//! drawing uses the fallback that the warning names.
 //!
 //! The same input gives the same bytes on each run: no random value goes
 //! into the output. A cache keys each drawing by the SHA-256 of the
@@ -55,11 +57,13 @@ mod tests;
 mod tests_group;
 mod theme;
 mod timeline;
+mod warning;
 mod xychart;
 
 use std::collections::HashMap;
 
 use budget::{Budget, Stop};
+use warning::Warning;
 use weavon_ast::source::{NodeRef, for_each_node};
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
@@ -68,7 +72,7 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-43";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-44";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -180,10 +184,12 @@ pub fn render_diagram_svg(
     source: &str,
     options: &DiagramOptions,
 ) -> std::result::Result<String, String> {
-    render_diagram_svg_until(kind, source, options, &Budget::none()).map_err(|error| match error {
-        RenderError::Unsupported(message) => message,
-        RenderError::Stopped(stop) => weavon_core::Error::from(stop).to_string(),
-    })
+    render_diagram_svg_until(kind, source, options, &Budget::none())
+        .map(|drawn| drawn.svg)
+        .map_err(|error| match error {
+            RenderError::Unsupported(message) => message,
+            RenderError::Stopped(stop) => weavon_core::Error::from(stop).to_string(),
+        })
 }
 
 #[derive(Debug)]
@@ -192,12 +198,19 @@ enum RenderError {
     Unsupported(String),
 }
 
+/// The drawing of one diagram and the fallbacks that its parser took.
+#[derive(Debug)]
+struct Drawn {
+    svg: String,
+    warnings: Vec<Warning>,
+}
+
 fn render_diagram_svg_until(
     kind: &str,
     source: &str,
     options: &DiagramOptions,
     budget: &Budget,
-) -> std::result::Result<String, RenderError> {
+) -> std::result::Result<Drawn, RenderError> {
     budget.status().map_err(RenderError::Stopped)?;
     if source.len() > MAX_SOURCE {
         return Err(RenderError::Unsupported(weavon_ast::join_text!(
@@ -213,42 +226,74 @@ fn render_diagram_svg_until(
         "mermaid" => theme::Theme::mermaid_default(),
         _ => theme::Theme::weavon_default(),
     };
-    let drawn = match kind {
-        "mermaid" => render_mermaid(source, limits, ids, &theme, budget),
-        "dot" | "graphviz" => dot::parse_dot(source, limits, budget).and_then(|graph| {
-            graph::render(
-                &graph,
+    let drawn: crate::StrResult<(String, Vec<Warning>)> = match kind {
+        "mermaid" => {
+            render_mermaid(source, limits, ids, &theme, budget).map(|svg| (svg, Vec::new()))
+        }
+        "dot" | "graphviz" => dot::parse_dot(source, limits, budget).and_then(|parsed| {
+            let svg = graph::render(
+                &parsed.graph,
                 "Graphviz diagram",
                 ids,
                 &theme,
                 &metrics::Metrics::weavon(),
                 budget,
-            )
+            )?;
+            Ok((svg, parsed.warnings))
         }),
-        "d2" => d2::parse_d2(source, limits, budget).and_then(|graph| {
-            graph::render(
-                &graph,
+        "d2" => d2::parse_d2(source, limits, budget).and_then(|parsed| {
+            let svg = graph::render(
+                &parsed.graph,
                 "D2 diagram",
                 ids,
                 &theme,
                 &metrics::Metrics::weavon(),
                 budget,
-            )
+            )?;
+            Ok((svg, parsed.warnings))
         }),
-        "pikchr" => pikchr::render_pikchr(source, limits, ids, &theme, budget),
+        "pikchr" => {
+            pikchr::render_pikchr(source, limits, ids, &theme, budget).map(|svg| (svg, Vec::new()))
+        }
         other => Err(
             weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
         ),
     };
     match drawn {
-        Ok(svg) => {
+        Ok((svg, warnings)) => {
             budget.status().map_err(RenderError::Stopped)?;
-            Ok(svg)
+            Ok(Drawn { svg, warnings })
         }
         Err(error) => Err(match budget.status() {
             Err(stop) => RenderError::Stopped(stop),
             Ok(()) => RenderError::Unsupported(error.to_string()),
         }),
+    }
+}
+
+/// Returns the fallback warnings of a diagram source without drawing it.
+/// Only the DOT and D2 parsers report warnings.
+fn fallback_warnings(
+    kind: &str,
+    source: &str,
+    options: &DiagramOptions,
+    budget: &Budget,
+) -> std::result::Result<Vec<Warning>, RenderError> {
+    if source.len() > MAX_SOURCE {
+        return Ok(Vec::new());
+    }
+    let limits = graph::Limits::new(options.max_nodes, options.max_edges);
+    let parsed = match kind {
+        "dot" | "graphviz" => dot::parse_dot(source, limits, budget),
+        "d2" => d2::parse_d2(source, limits, budget),
+        _ => return Ok(Vec::new()),
+    };
+    match parsed {
+        Ok(parsed) => Ok(parsed.warnings),
+        Err(_) => match budget.status() {
+            Err(stop) => Err(RenderError::Stopped(stop)),
+            Ok(()) => Ok(Vec::new()),
+        },
     }
 }
 
@@ -578,7 +623,9 @@ fn is_safe_tag(tag: &str, id_prefix: &str) -> bool {
 ///
 /// Only the cancel token and the conversion deadline stop the step. A
 /// diagram that cannot be drawn gives the warning `W_DIAGRAM_UNSUPPORTED`
-/// and stays a code block.
+/// and stays a code block. A DOT or D2 value that the parser does not
+/// support gives the warning `W_DIAGRAM_FALLBACK`, and the drawing uses the
+/// fallback that the warning names.
 pub fn expand_diagrams(
     doc: &mut Pandoc,
     options: &DiagramOptions,
@@ -658,23 +705,31 @@ pub fn expand_diagrams_with_cache(
             cache.memory.insert(key.clone(), svg.clone());
             Some(svg)
         });
-        let svg = match cached_svg {
+        let (svg, warnings) = match cached_svg {
             Some(svg) => {
                 if let Err(error) = context.check_deadline() {
                     *failure = Some(error);
                     return;
                 }
+                let warnings = match fallback_warnings(&kind, text, options, &budget) {
+                    Ok(warnings) => warnings,
+                    Err(RenderError::Stopped(stop)) => {
+                        *failure = Some(stop.into());
+                        return;
+                    }
+                    Err(RenderError::Unsupported(_)) => Vec::new(),
+                };
                 stats.cache_hits += 1;
-                svg
+                (svg, warnings)
             }
             None => match render_diagram_svg_until(&kind, text, options, &budget) {
-                Ok(svg) => {
+                Ok(drawn) => {
                     stats.rendered += 1;
-                    cache.put(&key, &svg, context);
+                    cache.put(&key, &drawn.svg, context);
                     if let (Some(pc), Some(pk)) = (persistent, pkey.as_deref()) {
-                        let _ = pc.put_diagram(pk, ids, &svg);
+                        let _ = pc.put_diagram(pk, ids, &drawn.svg);
                     }
-                    svg
+                    (drawn.svg, drawn.warnings)
                 }
                 Err(RenderError::Stopped(stop)) => {
                     *failure = Some(stop.into());
@@ -697,6 +752,7 @@ pub fn expand_diagrams_with_cache(
                 }
             },
         };
+        emit_fallbacks(&kind, warnings, own_span, text, search_from, context);
         *block = diagram_block(attr, &kind, &key, svg, options.output, context);
     }
     walk_blocks_mut(&mut doc.blocks, |block| {
@@ -715,6 +771,35 @@ pub fn expand_diagrams_with_cache(
     match failure {
         Some(error) => Err(error),
         None => Ok(stats),
+    }
+}
+
+/// Emits the fallback warnings of one diagram, each with the span of its
+/// code block.
+fn emit_fallbacks(
+    kind: &str,
+    warnings: Vec<Warning>,
+    own_span: Option<ByteSpan>,
+    text: &str,
+    search_from: &mut usize,
+    context: &mut Context,
+) {
+    if warnings.is_empty() {
+        return;
+    }
+    let span = own_span.or_else(|| find_span(context.source_map(), text, search_from));
+    for warning in warnings {
+        let mut diagnostic = Diagnostic::warning(
+            "W_DIAGRAM_FALLBACK",
+            format!(
+                "the {kind} diagram draws the {} '{}' {}",
+                warning.setting, warning.value, warning.fallback
+            ),
+        );
+        if let Some(span) = span {
+            diagnostic = diagnostic.with_span(span);
+        }
+        context.emit_diagnostic(diagnostic);
     }
 }
 

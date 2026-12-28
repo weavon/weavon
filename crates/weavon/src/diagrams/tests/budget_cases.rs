@@ -20,7 +20,9 @@ fn a_deadline_that_has_not_passed_keeps_the_output() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3600);
     let budget = budget::ending_at(deadline);
     assert_eq!(
-        render_diagram_svg_until("mermaid", source, &options, &budget).unwrap(),
+        render_diagram_svg_until("mermaid", source, &options, &budget)
+            .unwrap()
+            .svg,
         render("mermaid", source)
     );
     let budget = budget::ending_at(deadline);

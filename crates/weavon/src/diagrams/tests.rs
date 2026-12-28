@@ -7,6 +7,7 @@ use super::*;
 mod accessibility_cases;
 mod budget_cases;
 mod config_cases;
+mod d2_cases;
 mod dot_cases;
 mod flowchart_cases;
 mod gantt_cases;
@@ -49,6 +50,32 @@ fn code_block(class: &str, text: &str) -> Block {
         },
         text.into(),
     )
+}
+
+/// Renders a diagram with its marker identifier prefix set to zeros, so
+/// two sources can be compared.
+fn drawing(kind: &str, source: &str) -> String {
+    let ids = diagram_ids(kind, source, &DiagramOptions::default());
+    render(kind, source).replace(&ids, "00000000")
+}
+
+/// Expands one diagram code block and returns the messages of its
+/// `W_DIAGRAM_FALLBACK` warnings.
+fn fallback_messages(kind: &str, source: &str) -> Vec<String> {
+    let mut doc = Pandoc {
+        meta: Default::default(),
+        blocks: vec![code_block(kind, source)],
+    };
+    let mut context = Context::pure();
+    expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
+    context
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.code, "W_DIAGRAM_FALLBACK", "{diagnostic:?}");
+            diagnostic.message.clone()
+        })
+        .collect()
 }
 
 pub(super) type Rect = (f64, f64, f64, f64);
@@ -455,15 +482,6 @@ fn d2_reads_connections_labels_and_direction() {
 }
 
 #[test]
-fn d2_container_direction_is_not_a_node() {
-    let svg = render("d2", "outer: {\n  direction: right\n  a -> b\n}\n");
-    assert_svg(&svg);
-    assert!(svg.contains(">outer<"), "{svg}");
-    assert!(!svg.contains(">direction<"), "{svg}");
-    assert!(!svg.contains(">right<"), "{svg}");
-}
-
-#[test]
 fn class_note_is_drawn_next_to_its_class() {
     let svg = render(
         "mermaid",
@@ -641,6 +659,39 @@ fn unsupported_diagrams_warn_and_keep_the_code_block() {
         .collect();
     assert_eq!(codes, ["W_DIAGRAM_UNSUPPORTED", "W_DIAGRAM_UNSUPPORTED"]);
     assert!(context.diagnostics()[0].message.contains("'journey'"));
+}
+
+#[test]
+fn fallback_warnings_repeat_on_a_cache_hit() {
+    let source = "a.shape: star\na\n";
+    let options = DiagramOptions {
+        cache_dir: Some("cache".into()),
+        ..DiagramOptions::default()
+    };
+    let mut context = Context::new(Box::new(PureHost::default()));
+    let fallbacks = |context: &Context| {
+        context
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code == "W_DIAGRAM_FALLBACK")
+            .count()
+    };
+    let mut first = Pandoc {
+        meta: Default::default(),
+        blocks: vec![code_block("d2", source)],
+    };
+    let stats = expand_diagrams(&mut first, &options, &mut context).unwrap();
+    assert_eq!((stats.rendered, stats.cache_hits), (1, 0));
+    assert_eq!(fallbacks(&context), 1);
+
+    let mut second = Pandoc {
+        meta: Default::default(),
+        blocks: vec![code_block("d2", source)],
+    };
+    let stats = expand_diagrams(&mut second, &options, &mut context).unwrap();
+    assert_eq!((stats.rendered, stats.cache_hits), (0, 1));
+    assert_eq!(fallbacks(&context), 2);
+    assert_eq!(first.blocks, second.blocks);
 }
 
 #[test]

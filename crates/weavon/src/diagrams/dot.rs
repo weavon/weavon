@@ -11,6 +11,7 @@ use weavon_ast::slicing::SliceExt as _;
 use super::budget::Budget;
 use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
+use super::warning::{Parsed, Warnings};
 
 /// The largest nesting depth of subgraphs.
 const MAX_DEPTH: usize = 32;
@@ -184,6 +185,12 @@ struct Parser<'a> {
     directed: bool,
     strict_edges: Option<HashMap<(usize, usize), usize>>,
     graph: Graph,
+    /// The name after `graph` or `digraph`, for the `\G` escape.
+    name: Option<String>,
+    /// The names of cluster subgraphs by group, for the `\G` escape.
+    group_names: HashMap<usize, String>,
+    /// The unknown shapes, styles and directions in source order.
+    warnings: Warnings,
 }
 
 /// The default attributes in a scope.
@@ -193,7 +200,7 @@ struct Defaults {
     edge_style: Option<Stroke>,
 }
 
-pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate::StrResult<Graph> {
+pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate::StrResult<Parsed> {
     let tokens = tokenize(source)?;
     let mut parser = Parser {
         budget,
@@ -202,6 +209,9 @@ pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate:
         directed: false,
         strict_edges: None,
         graph: Graph::new(limits),
+        name: None,
+        group_names: HashMap::new(),
+        warnings: Warnings::default(),
     };
     parser.graph.default_shape = Shape::Ellipse;
     if parser.peek_word("strict") {
@@ -217,12 +227,15 @@ pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate:
     }
     parser.at += 1;
     if matches!(parser.peek(), Some(Token::Id(_))) {
-        parser.at += 1;
+        parser.name = Some(parser.id()?);
     }
     parser.expect('{')?;
     let mut defaults = Defaults::default();
     parser.statements(&mut defaults, &[], 0)?;
-    Ok(parser.graph)
+    Ok(Parsed {
+        graph: parser.graph,
+        warnings: parser.warnings.into_vec(),
+    })
 }
 
 impl Parser<'_> {
@@ -321,8 +334,12 @@ impl Parser<'_> {
                     match (kind.as_str(), key.as_str()) {
                         ("graph", "rankdir") => self.set_rankdir(&value),
                         ("graph", "label") => self.set_label(groups, value),
-                        ("node", "shape") => defaults.shape = Some(shape(&value)),
-                        ("edge", "style") => defaults.edge_style = Some(edge_style(&value)),
+                        ("node", "shape") => {
+                            defaults.shape = Some(shape(&value, &mut self.warnings));
+                        }
+                        ("edge", "style") => {
+                            defaults.edge_style = Some(edge_style(&value, &mut self.warnings));
+                        }
                         _ => {}
                     }
                 }
@@ -366,6 +383,7 @@ impl Parser<'_> {
             for &from in pair[0].nodes() {
                 for &to in pair[1].nodes() {
                     self.budget.step()?;
+                    let escapes = self.edge_escapes(from, to);
                     if let Some(strict_edges) = &mut self.strict_edges {
                         let key = if self.directed || from <= to {
                             (from, to)
@@ -374,7 +392,13 @@ impl Parser<'_> {
                         };
                         if let Some(&first) = strict_edges.get(&key) {
                             if let Some(edge) = self.graph.edges.get_mut(first) {
-                                apply_edge(edge, &attributes, self.budget)?;
+                                apply_edge(
+                                    edge,
+                                    &attributes,
+                                    self.budget,
+                                    &escapes,
+                                    &mut self.warnings,
+                                )?;
                             }
                             continue;
                         }
@@ -388,7 +412,13 @@ impl Parser<'_> {
                         head,
                         tail: None,
                     };
-                    apply_edge(&mut edge, &attributes, self.budget)?;
+                    apply_edge(
+                        &mut edge,
+                        &attributes,
+                        self.budget,
+                        &escapes,
+                        &mut self.warnings,
+                    )?;
                     self.graph.edge(edge)?;
                 }
             }
@@ -396,31 +426,69 @@ impl Parser<'_> {
         Ok(())
     }
 
+    /// Returns the escapes of an edge label between two nodes.
+    fn edge_escapes(&self, from: usize, to: usize) -> Escapes {
+        let tail = self.graph.id_of(from).map(str::to_owned);
+        let head = self.graph.id_of(to).map(str::to_owned);
+        let edge = match (&tail, &head) {
+            (Some(tail), Some(head)) if self.directed => {
+                Some(weavon_ast::join_text!(tail, "->", head))
+            }
+            (Some(tail), Some(head)) => Some(weavon_ast::join_text!(tail, "--", head)),
+            _ => None,
+        };
+        Escapes {
+            edge,
+            tail,
+            head,
+            ..Escapes::new(self.name.as_deref())
+        }
+    }
+
     fn set_label(&mut self, groups: &[usize], value: String) {
         match groups.last() {
             Some(&group) => {
+                let name = self.group_names.get(&group).map(String::as_str);
+                let title = unescape(&value, &Escapes::new(name));
                 if let Some(group) = self.graph.groups.get_mut(group) {
-                    group.title = value;
+                    group.title = title;
                 }
             }
-            None => self.graph.accessible_name = Some(value),
+            None => {
+                let escapes = Escapes::new(self.name.as_deref());
+                self.graph.accessible_name = Some(unescape(&value, &escapes));
+            }
         }
     }
 
     fn set_rankdir(&mut self, value: &str) {
         if let Some(direction) = Direction::parse(value) {
             self.graph.direction = direction;
+        } else {
+            self.warnings.unknown("rankdir", value, "top-down");
         }
     }
 
     fn apply_node(&mut self, node: usize, attributes: &[(String, String)]) {
-        if let Some(target) = self.graph.nodes.get_mut(node) {
-            for (key, value) in attributes {
-                match key.as_str() {
-                    "label" => target.label = value.clone(),
-                    "shape" => target.shape = shape(value),
-                    _ => {}
+        let name = self.graph.id_of(node).map(str::to_owned);
+        for (key, value) in attributes {
+            match key.as_str() {
+                "label" => {
+                    let escapes = Escapes {
+                        node: name.clone(),
+                        ..Escapes::new(self.name.as_deref())
+                    };
+                    if let Some(target) = self.graph.nodes.get_mut(node) {
+                        target.label = unescape(value, &escapes);
+                    }
                 }
+                "shape" => {
+                    let shape = shape(value, &mut self.warnings);
+                    if let Some(target) = self.graph.nodes.get_mut(node) {
+                        target.shape = shape;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -455,6 +523,9 @@ impl Parser<'_> {
                 .map(|_| self.graph.group(None, String::new(), groups.len()))
                 .transpose()?;
             if let Some(group) = named_group {
+                if let Some(name) = &name {
+                    self.group_names.insert(group, name.clone());
+                }
                 inner_groups.push(group);
             }
             let mut inner = defaults.clone();
@@ -506,41 +577,111 @@ impl Operand {
     }
 }
 
-fn shape(name: &str) -> Shape {
-    weavon_ast::match_name! { name.to_ascii_lowercase().as_str(),
+/// Returns the outline of a DOT shape name, falls back to an ellipse and
+/// records a warning when the name is not one of the supported shapes.
+fn shape(name: &str, warnings: &mut Warnings) -> Shape {
+    let supported = weavon_ast::match_name! { name.to_ascii_lowercase().as_str(),
         "box" | "rect" | "rectangle" | "square" | "record" | "component" | "note" | "tab"
-        | "folder" => Shape::Box,
-        "mrecord" => Shape::Rounded,
-        "circle" | "doublecircle" | "point" => Shape::Circle,
-        "diamond" | "mdiamond" => Shape::Diamond,
-        "cylinder" => Shape::Database,
-        "plaintext" | "plain" | "none" | "underline" => Shape::Plain,
-        _ => Shape::Ellipse,
-    }
+        | "folder" => Some(Shape::Box),
+        "mrecord" => Some(Shape::Rounded),
+        "circle" | "doublecircle" | "point" => Some(Shape::Circle),
+        "diamond" | "mdiamond" => Some(Shape::Diamond),
+        "cylinder" => Some(Shape::Database),
+        "plaintext" | "plain" | "none" | "underline" => Some(Shape::Plain),
+        _ => None,
+    };
+    supported.unwrap_or_else(|| {
+        warnings.unknown("shape", name, "as an ellipse");
+        Shape::Ellipse
+    })
 }
 
 fn apply_edge(
     edge: &mut Edge,
     attributes: &[(String, String)],
     budget: &Budget,
+    escapes: &Escapes,
+    warnings: &mut Warnings,
 ) -> crate::StrResult<()> {
     for (key, value) in attributes {
         budget.step()?;
         weavon_ast::match_name! { key.as_str(),
-            "label" | "xlabel" => edge.label = Some(value.clone()).filter(|text| !text.is_empty()),
-            "style" => edge.stroke = edge_style(value),
+            "label" | "xlabel" => {
+                edge.label = Some(unescape(value, escapes)).filter(|text| !text.is_empty());
+            },
+            "style" => edge.stroke = edge_style(value, warnings),
             "dir" => {
                 (edge.head, edge.tail) = weavon_ast::match_name! { value.as_str(),
                     "back" => (None, Some(Marker::Arrow)),
                     "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
                     "none" => (None, None),
-                    _ => (Some(Marker::Arrow), None),
+                    "forward" => (Some(Marker::Arrow), None),
+                    _ => {
+                        warnings.unknown("edge dir", value, "as forward");
+                        (Some(Marker::Arrow), None)
+                    }
                 }
             },
             _ => {}
         }
     }
     Ok(())
+}
+
+/// The names that replace the Graphviz escapes of one label.
+#[derive(Default)]
+struct Escapes {
+    /// The graph name, the cluster name or the empty string.
+    graph: String,
+    node: Option<String>,
+    edge: Option<String>,
+    tail: Option<String>,
+    head: Option<String>,
+}
+
+impl Escapes {
+    /// Returns the escapes of a graph or cluster label. An unnamed graph
+    /// has an empty name.
+    fn new(graph: Option<&str>) -> Escapes {
+        Escapes {
+            graph: graph.unwrap_or("").to_owned(),
+            ..Escapes::default()
+        }
+    }
+}
+
+/// Replaces `\N` (node name), `\G` (graph name), `\E` (edge name), `\H`
+/// (head node name) and `\T` (tail node name) with the names of the label
+/// context. An escape that has no value in the context stays as written.
+fn unescape(text: &str, escapes: &Escapes) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(code) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        let name = match code {
+            'N' => escapes.node.as_deref(),
+            'G' => Some(escapes.graph.as_str()),
+            'E' => escapes.edge.as_deref(),
+            'T' => escapes.tail.as_deref(),
+            'H' => escapes.head.as_deref(),
+            _ => None,
+        };
+        match name {
+            Some(name) => out.push_str(name),
+            None => {
+                out.push('\\');
+                out.push(code);
+            }
+        }
+    }
+    out
 }
 
 fn is_line_break(tag: &[char]) -> bool {
@@ -553,10 +694,17 @@ fn is_line_break(tag: &[char]) -> bool {
     }
 }
 
-fn edge_style(value: &str) -> Stroke {
-    weavon_ast::match_name! { value,
-        "dashed" | "dotted" => Stroke::Dashed,
-        "bold" => Stroke::Thick,
-        _ => Stroke::Solid,
-    }
+/// Returns the stroke of a DOT edge style, falls back to a solid line and
+/// records a warning when the value is not one of the supported styles.
+fn edge_style(value: &str, warnings: &mut Warnings) -> Stroke {
+    let supported = weavon_ast::match_name! { value,
+        "solid" => Some(Stroke::Solid),
+        "dashed" | "dotted" => Some(Stroke::Dashed),
+        "bold" => Some(Stroke::Thick),
+        _ => None,
+    };
+    supported.unwrap_or_else(|| {
+        warnings.unknown("edge style", value, "as solid");
+        Stroke::Solid
+    })
 }

@@ -13,6 +13,7 @@ use weavon_ast::SortCold as _;
 use super::budget::Budget;
 use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
+use super::warning::{Parsed, Warnings};
 
 /// The largest nesting depth of blocks.
 const MAX_DEPTH: usize = 32;
@@ -50,14 +51,17 @@ struct Parser {
     /// Shapes, labels and sizes of nodes that are not made yet: a block
     /// owner becomes a node only when it has no children.
     pending: Vec<(String, Pending)>,
+    /// The unknown shapes and directions in source order.
+    warnings: Warnings,
 }
 
-pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::StrResult<Graph> {
+pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::StrResult<Parsed> {
     let mut parser = Parser {
         graph: Graph::new(limits),
         groups: HashMap::new(),
         labels: HashMap::new(),
         pending: Vec::new(),
+        warnings: Warnings::default(),
     };
     let mut stack: Vec<Block> = Vec::new();
     // The owner paths of the blocks with children.
@@ -116,11 +120,18 @@ pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::
         }
         let key = unquote(keys.trim());
         if key == "direction" {
-            let direction = match value.map(unquote).as_deref() {
+            let value = value.map(unquote);
+            let direction = match value.as_deref() {
                 Some("right") => Direction::LeftRight,
                 Some("left") => Direction::RightLeft,
                 Some("up") => Direction::BottomTop,
-                _ => Direction::TopBottom,
+                Some("down") => Direction::TopBottom,
+                other => {
+                    parser
+                        .warnings
+                        .unknown("direction", other.unwrap_or(""), "top-down");
+                    Direction::TopBottom
+                }
             };
             // D2 sets the direction of each container. The engine has one
             // direction for the whole drawing, so a direction inside a
@@ -233,7 +244,10 @@ pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::
             group.title = title;
         }
     }
-    Ok(parser.graph)
+    Ok(Parsed {
+        graph: parser.graph,
+        warnings: parser.warnings.into_vec(),
+    })
 }
 
 impl Parser {
@@ -262,7 +276,10 @@ impl Parser {
     }
 
     fn set_shape(&mut self, path: &str, name: &str) {
-        let shape = shape(name);
+        let shape = shape(name).unwrap_or_else(|| {
+            self.warnings.unknown("shape", name, "as a box");
+            Shape::Box
+        });
         match self.graph.find(path) {
             Some(node) => {
                 if let Some(node) = self.graph.nodes.get_mut(node) {
@@ -512,13 +529,15 @@ fn is_property(key: &str) -> bool {
     ) || key.starts_with("style.")
 }
 
-fn shape(name: &str) -> Shape {
-    weavon_ast::match_name! { name,
+/// Returns the outline of a D2 shape name, or `None` when the name is not
+/// one of the shapes that the renderer draws.
+fn shape(name: &str) -> Option<Shape> {
+    Some(weavon_ast::match_name! { name,
         "circle" => Shape::Circle,
         "oval" => Shape::Ellipse,
         "diamond" => Shape::Diamond,
         "cylinder" | "stored_data" => Shape::Database,
         "text" => Shape::Plain,
-        _ => Shape::Box,
-    }
+        _ => return None,
+    })
 }
