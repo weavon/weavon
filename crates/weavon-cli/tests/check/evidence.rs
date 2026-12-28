@@ -18,7 +18,7 @@ fn check_evidence_has_the_source_and_the_report_even_on_exit_one() {
     with.extend(["--evidence", "proof.zip"]);
     let written = work.run(&with);
     assert_same(&plain, &written, "the bundle does not change the check");
-    let verified = work.run(&["check", "--evidence", "proof.zip"]);
+    let verified = work.run(&["verify", "evidence", "proof.zip"]);
     assert_eq!(
         verified.status.code(),
         Some(0),
@@ -57,7 +57,7 @@ fn check_evidence_has_the_source_and_the_report_even_on_exit_one() {
     let mut appended = bytes;
     appended.push(0);
     std::fs::write(work.0.join("changed.zip"), appended).expect("write changed bundle");
-    assert_eq!(work.code(&["check", "--evidence", "changed.zip"]), 1);
+    assert_eq!(work.code(&["verify", "evidence", "changed.zip"]), 1);
 }
 
 #[test]
@@ -90,11 +90,11 @@ fn check_evidence_pins_the_signer_and_repeats_with_a_fixed_epoch() {
         assert_same(&expected, &actual, "the signed report");
         assert_eq!(actual.status.code(), Some(0));
         assert_eq!(
-            work.code(&["check", "--evidence", name, "--verify-key=public"]),
+            work.code(&["verify", "evidence", name, "--verify-key=public"]),
             0
         );
         assert_eq!(
-            work.code(&["check", "--verify-key", "wrong", "--evidence", name]),
+            work.code(&["verify", "evidence", "--verify-key", "wrong", name]),
             1
         );
     }
@@ -190,7 +190,7 @@ fn check_evidence_refuses_unsafe_destinations_and_invalid_arguments() {
             ]),
             0
         );
-        assert_eq!(work.code(&["check", "--evidence", "dir/via-parent.zip"]), 0);
+        assert_eq!(work.code(&["verify", "evidence", "dir/via-parent.zip"]), 0);
     }
     assert_eq!(
         std::fs::read(work.0.join("target")).expect("target"),
@@ -209,12 +209,12 @@ fn check_evidence_rejects_duplicate_members_and_oversized_archives() {
             ("record.json", "{}"),
         ],
     );
-    assert_eq!(work.code(&["check", "--evidence=dup.zip"]), 1);
+    assert_eq!(work.code(&["verify", "evidence", "dup.zip"]), 1);
     std::fs::File::create(work.0.join("huge.zip"))
         .expect("file")
         .set_len(80 << 20)
         .expect("sparse file");
-    let rejected = work.run(&["check", "--evidence=huge.zip"]);
+    let rejected = work.run(&["verify", "evidence", "huge.zip"]);
     assert_ne!(rejected.status.code().expect("exit code"), 0);
     assert!(!rejected.stderr.is_empty());
 }
@@ -229,7 +229,7 @@ fn check_evidence_uses_a_safe_name_and_a_new_key_for_each_bundle() {
             work.code(&["check", "--checks=injection", "--evidence", name, "a..md"]),
             0
         );
-        let result = work.run(&["check", "--evidence", name]);
+        let result = work.run(&["verify", "evidence", name]);
         assert!(result.status.success());
         signers.push(result.stderr);
         let data = std::fs::read(work.0.join(name)).expect("bundle");
@@ -256,7 +256,7 @@ fn check_evidence_keeps_the_bytes_read_from_standard_input() {
     args.extend(["--evidence", "proof.zip"]);
     let signed = work.command(&args, input, |_| {});
     assert_same(&plain, &signed, "audit with standard input");
-    assert_eq!(work.code(&["check", "--evidence", "proof.zip"]), 0);
+    assert_eq!(work.code(&["verify", "evidence", "proof.zip"]), 0);
     let bytes = std::fs::read(work.0.join("proof.zip")).expect("bundle");
     let mut zip = weavon_archive::zip::Archive::open(&bytes, Default::default()).expect("ZIP");
     let source = zip.read("source/input").expect("ZIP");
@@ -305,6 +305,7 @@ fn check_evidence_with_checks_and_stdin_does_not_verify_existing_bundle() {
             "--checks=injection",
             "--format=json",
             "--evidence=b2.zip",
+            "-",
         ],
         evil,
         |_| {},
@@ -317,7 +318,7 @@ fn check_evidence_with_checks_and_stdin_does_not_verify_existing_bundle() {
         text(&fresh.stderr)
     );
     assert!(text(&fresh.stdout).contains("W_SHIELD_INJECTION"));
-    assert_eq!(work.code(&["check", "--evidence=b2.zip"]), 0);
+    assert_eq!(work.code(&["verify", "evidence", "b2.zip"]), 0);
 }
 
 #[test]
@@ -430,7 +431,7 @@ fn check_evidence_publishes_through_macos_tmp_parent_symlink() {
         &tmp_bundle,
         "clean.md",
     ]);
-    let verify_code = work.code(&["check", "--evidence", &tmp_bundle]);
+    let verify_code = work.code(&["verify", "evidence", &tmp_bundle]);
     let _ = std::fs::remove_file(&tmp_bundle);
     assert_eq!(code, 0);
     assert_eq!(verify_code, 0);
@@ -451,7 +452,7 @@ fn check_evidence_with_only_a_format_verifies_the_bundle_as_json() {
     );
     let bundle = std::fs::read(work.0.join("r.zip")).expect("the bundle");
     let verified = work.command(
-        &["check", "--evidence", "r.zip", "--format", "json"],
+        &["verify", "evidence", "r.zip", "--format", "json"],
         "",
         |_| {},
     );
@@ -478,13 +479,13 @@ fn check_evidence_with_only_a_format_verifies_the_bundle_as_json() {
     let mut changed = bundle;
     changed.push(0);
     std::fs::write(work.0.join("changed.zip"), changed).expect("write changed bundle");
-    let refused = work.run(&["check", "--format=json", "--evidence=changed.zip"]);
+    let refused = work.run(&["verify", "evidence", "--format=json", "changed.zip"]);
     assert_eq!(refused.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&refused.stdout).expect("a JSON report");
     assert_eq!(report[0]["severity"], "error", "{report}");
 
     let missing = work.command(
-        &["check", "--evidence", "new.zip", "--format", "json"],
+        &["verify", "evidence", "new.zip", "--format", "json"],
         "",
         |_| {},
     );
@@ -509,12 +510,12 @@ fn check_evidence_accepts_an_uppercase_verify_key() {
         "both.md",
     ];
     assert_eq!(work.code(&signed), 0);
-    let upper = work.run(&["check", "--evidence", "a.zip", "--verify-key=upper"]);
+    let upper = work.run(&["verify", "evidence", "a.zip", "--verify-key=upper"]);
     assert_eq!(upper.status.code(), Some(0), "{}", text(&upper.stderr));
     for key in ["short", "not-hex"] {
         let refused = work.run(&[
-            "check",
-            "--evidence",
+            "verify",
+            "evidence",
             "a.zip",
             &format!("--verify-key={key}"),
         ]);
@@ -572,7 +573,7 @@ fn check_evidence_names_a_symlink_bundle() {
         0
     );
     std::os::unix::fs::symlink("a.zip", work.0.join("link.zip")).expect("link");
-    let refused = work.run(&["check", "--evidence", "link.zip"]);
+    let refused = work.run(&["verify", "evidence", "link.zip"]);
     assert_eq!(refused.status.code(), Some(1));
     let stderr = text(&refused.stderr);
     assert!(stderr.contains("symbolic link"), "{stderr}");

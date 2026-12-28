@@ -32,6 +32,7 @@ pub(super) struct Request<'a> {
     pub(super) standalone: bool,
     pub(super) output: Option<&'a str>,
     pub(super) sandbox: bool,
+    pub(super) exit_code: bool,
 }
 
 /// Writes the matrix, and returns whether a clause or a page differs.
@@ -47,6 +48,9 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     let mut changes = Vec::new();
     for &input in request.inputs {
         let bytes = read_input(input, request.sandbox)?;
+        if request.exit_code && bytes.is_empty() {
+            return Err(io_err!("The input is empty."));
+        }
         refuse_output_over_input(input, request.output)?;
         let mut context = run_context(request.sandbox);
         let name = if input == "-" { "" } else { input };

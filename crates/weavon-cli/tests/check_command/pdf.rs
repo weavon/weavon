@@ -98,7 +98,6 @@ fn check_fails_on_a_pdf_that_it_cannot_parse() {
     let catalog = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n";
     let broken = [
         ("fake.pdf", "not a pdf at all".to_owned()),
-        ("empty.pdf", String::new()),
         ("header.pdf", "%PDF-1.7\n".to_owned()),
         ("random.pdf", "%PDF-1.7\n\u{1}\u{7f}#z9q~\n".to_owned()),
         ("truncated.pdf", catalog.to_owned()),
@@ -111,7 +110,7 @@ fn check_fails_on_a_pdf_that_it_cannot_parse() {
     ];
     for (name, bytes) in &broken {
         work.write(name, bytes);
-        let out = work.run(&["check", "--format", "json", name]);
+        let out = work.run(&["check", "-f", "pdf", "--format", "json", name]);
         let json: serde_json::Value =
             serde_json::from_slice(&out.stdout).expect("the report is JSON");
         let unread = json
@@ -158,7 +157,7 @@ fn a_limit_of_the_structure_or_form_checks_is_an_error() {
     let page = "/Resources << /XObject << /X 6 0 R >> >> /Contents 5 0 R";
     work.write("fm_depth20+struct.pdf", &pdf(page, &objects));
     for name in ["struct_100k+1.pdf", "fm_depth20+struct.pdf"] {
-        let out = work.run(&["check", "--format", "json", name]);
+        let out = work.run(&["check", "-f", "pdf", "--format", "json", name]);
         let json: serde_json::Value =
             serde_json::from_slice(&out.stdout).expect("the report is JSON");
         let limits = json

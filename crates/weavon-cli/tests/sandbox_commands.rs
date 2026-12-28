@@ -89,7 +89,11 @@ fn the_sandbox_includes_no_file() {
     ];
     for command in commands {
         let (code, text) = work.run(&[command, &from, &["--sandbox"]].concat());
-        assert_eq!(code, 4, "{command:?}: {text}");
+        assert_eq!(
+            code,
+            if command[0] == "check" { 2 } else { 4 },
+            "{command:?}: {text}"
+        );
         assert!(text.contains("E_INCLUDE_READ"), "{command:?}: {text}");
         assert!(!text.contains("KESTREL"), "{command:?}: {text}");
     }
@@ -150,7 +154,7 @@ fn check_reads_no_input_outside_the_current_folder() {
         for &options in &options {
             let check = ["check", path, "--sandbox", "--json"];
             let (code, text) = work.run(&[&check, options].concat());
-            assert_eq!(code, 1, "{options:?} {path}: {text}");
+            assert_eq!(code, 2, "{options:?} {path}: {text}");
             for part in ["E_PERMISSION", "outside the current folder"] {
                 assert!(text.contains(part), "{options:?} {path}: {text}");
             }
@@ -181,7 +185,7 @@ fn check_gives_the_same_result_for_an_input_in_the_current_folder() {
     }
     let evidence = ["check", "note.md", "--sandbox", "--evidence", "bundle.zip"];
     assert_eq!(work.run(&evidence).0, 0);
-    let verify = work.run(&["check", "--evidence", "bundle.zip"]);
+    let verify = work.run(&["verify", "evidence", "bundle.zip"]);
     assert_eq!(verify.0, 0, "{}", verify.1);
 }
 
@@ -228,7 +232,7 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
         let check = ["check", "--sandbox", "--evidence", "out.zip", "note.md"];
         let (code, text) = work.run(&[&check[..], &["--signing-key", key]].concat());
         let refusal = format!("error: cannot read {key}: {OUTSIDE}\n");
-        assert_eq!((code, text), (1, refusal));
+        assert_eq!((code, text), (2, refusal));
         let (_, text) = work.run(&[&check[..], &["--signing-key", key, "--json"]].concat());
         assert!(text.contains("E_PERMISSION"), "{key}: {text}");
         assert!(!work.0.join("project/out.zip").exists(), "{key}");
@@ -239,7 +243,7 @@ fn check_reads_no_signing_key_outside_the_current_folder() {
         let check = ["check", "--sandbox", "--evidence", "out.zip"];
         let (code, text) =
             work.run(&[&check[..], &["--signing-key", key, "../secret.md"]].concat());
-        assert_eq!(code, 1, "{text}");
+        assert_eq!(code, 2, "{text}");
         assert!(text.contains(OUTSIDE), "{key}: {text}");
     }
 }
@@ -314,7 +318,11 @@ fn a_link_outside_the_current_folder_is_no_name_of_a_file_in_it() {
             let args: Vec<_> = args.chain(["--sandbox".to_owned()]).collect();
             let args: Vec<_> = args.iter().map(String::as_str).collect();
             let refusal = format!("error: cannot read {name}: {OUTSIDE}\n");
-            assert_eq!(work.run(&args), (1, refusal), "{args:?}");
+            assert_eq!(
+                work.run(&args),
+                (if args[0] == "check" { 2 } else { 1 }, refusal),
+                "{args:?}"
+            );
             assert!(!work.0.join("project/out.zip").exists(), "{args:?}");
         }
     }
@@ -337,7 +345,7 @@ fn a_name_with_more_than_40_links_is_outside_the_current_folder() {
     assert_eq!(lint("inside40").0, 0);
     for name in ["inside41", "outside40", "outside41"] {
         let refusal = format!("error: cannot read {name}: {OUTSIDE}\n");
-        assert_eq!(lint(name), (1, refusal));
+        assert_eq!(lint(name), (2, refusal));
     }
 }
 
@@ -353,7 +361,11 @@ fn a_file_name_with_a_slash_at_its_end_is_an_error() {
             &["diff", name, "other.md"],
         ] {
             let (code, text) = work.run(&[command, &["--sandbox"]].concat());
-            assert_eq!(code, 1, "{command:?}: {text}");
+            assert_eq!(
+                code,
+                if command[0] == "check" { 2 } else { 1 },
+                "{command:?}: {text}"
+            );
             assert!(text.contains("not a directory"), "{command:?}: {text}");
         }
     }
@@ -372,10 +384,10 @@ fn the_name_of_the_current_folder_in_the_shell_is_a_name_of_that_folder() {
     let refusal = format!("error: cannot read {name}: {OUTSIDE}\n");
     for (folder, expected) in [
         ("way", (0, "No findings (checked: lint).\n".to_owned())),
-        ("project", (1, refusal.clone())),
-        ("private", (1, refusal.clone())),
-        (".", (1, refusal.clone())),
-        ("private/../way", (1, refusal)),
+        ("project", (2, refusal.clone())),
+        ("private", (2, refusal.clone())),
+        (".", (2, refusal.clone())),
+        ("private/../way", (2, refusal)),
     ] {
         let check = ["check", name, "--checks", "lint", "--sandbox"];
         let variables = [("PWD", work.0.join(folder))];
@@ -447,7 +459,7 @@ fn check_signs_with_a_key_in_the_current_folder() {
         let check = ["check", "--evidence", "out.zip", "--signing-key", key];
         let (code, text) = work.run(&[&check[..], &["note.md"], sandbox].concat());
         assert_eq!(code, 0, "{key}: {text}");
-        let (code, text) = work.run(&["check", "--evidence", "out.zip"]);
+        let (code, text) = work.run(&["verify", "evidence", "out.zip"]);
         assert_eq!(code, 0, "{key}: {text}");
         fs::remove_file(work.0.join("project/out.zip")).unwrap();
         text
@@ -471,19 +483,23 @@ fn a_missing_file_outside_the_current_folder_gives_the_same_error_as_a_file() {
     }
     for path in paths {
         for (command, code, text) in work.run_each_command(path) {
-            assert_eq!(code, 1, "{command} {path}: {text}");
+            assert_eq!(
+                code,
+                if command == "check" { 2 } else { 1 },
+                "{command} {path}: {text}"
+            );
             assert!(text.contains(OUTSIDE), "{command} {path}: {text}");
         }
         let (code, text) = work.run(&["check", path, "--sandbox"]);
         assert_eq!(
             (code, text),
-            (1, format!("error: cannot read {path}: {OUTSIDE}\n"))
+            (2, format!("error: cannot read {path}: {OUTSIDE}\n"))
         );
     }
     for folder in ["notes/", "notes//"] {
         let path = format!("{folder}sorce.md");
         let (code, text) = work.run(&["check", &path, "--sandbox"]);
-        assert_eq!(code, 1, "{text}");
+        assert_eq!(code, 2, "{text}");
         let hint = format!("did you mean '{folder}source.md'");
         assert!(text.contains(&hint), "{text}");
     }
@@ -509,7 +525,7 @@ fn check_reads_no_data_folder_and_no_font_outside_the_current_folder() {
             let path = option[1].trim_start_matches("mainfont=");
             let path = path.trim_start_matches("pdf-font=").trim_end_matches("#1");
             let refusal = format!("error: cannot read {path}: {OUTSIDE}\n");
-            assert_eq!((code, text), (1, refusal), "{option:?}");
+            assert_eq!((code, text), (2, refusal), "{option:?}");
         }
     }
 }
@@ -523,7 +539,7 @@ fn check_reads_no_default_data_folder_in_the_sandbox() {
     for (name, folder) in [("XDG_DATA_HOME", ""), ("PANDOC_DATA_DIRS", "pandoc")] {
         let variables = [(name, work.0.join(folder))];
         let (code, text) = work.run_with(&check, &variables);
-        assert_eq!(code, 5, "{name}: {text}");
+        assert_eq!(code, 2, "{name}: {text}");
         let sandbox = [&check[..], &["--sandbox"]].concat();
         let (code, text) = work.run_with(&sandbox, &variables);
         assert_eq!(code, 0, "{name}: {text}");
@@ -535,7 +551,7 @@ fn check_reads_no_default_data_folder_in_the_sandbox() {
         std::os::unix::fs::symlink("../../project/bad.latex", template).unwrap();
         for (name, folder) in [("XDG_DATA_HOME", ""), ("PANDOC_DATA_DIRS", "pandoc")] {
             let variables = [(name, work.0.join(folder))];
-            assert_eq!(work.run_with(&check, &variables).0, 5, "{name}");
+            assert_eq!(work.run_with(&check, &variables).0, 2, "{name}");
             let sandbox = [&check[..], &["--sandbox"]].concat();
             let (code, text) = work.run_with(&sandbox, &variables);
             assert_eq!(code, 0, "{name} with a link: {text}");
@@ -557,7 +573,7 @@ fn check_follows_no_link_out_of_a_data_folder() {
 
     work.write("data/templates/default.latex", "KESTREL$bad");
     let (code, text) = work.run(&[&audit[..], &["pdf"], &data].concat());
-    assert_eq!(code, 5, "{text}");
+    assert_eq!(code, 2, "{text}");
     fs::remove_file(work.0.join("project/data/templates/default.latex")).unwrap();
 
     work.write("../bad.latex", "KESTREL$bad");
@@ -586,13 +602,13 @@ fn check_runs_no_script_outside_the_current_folder() {
         paths.push("../link.lua");
         let (code, text) = work.run(&["check", "../link.md", "--sandbox"]);
         let refusal = format!("error: cannot read ../link.md: {OUTSIDE}\n");
-        assert_eq!((code, text), (1, refusal));
+        assert_eq!((code, text), (2, refusal));
     }
     for path in paths {
         for option in [&["-t", path][..], &["-t", "plain", "-f", path]] {
             let (code, text) = work.run(&[&audit[..], option].concat());
             let refusal = format!("error: cannot read {path}: {OUTSIDE}\n");
-            assert_eq!((code, text), (1, refusal), "{option:?}");
+            assert_eq!((code, text), (2, refusal), "{option:?}");
         }
     }
     let (code, text) = work.run(&[&audit[..], &["-t", "script.lua"]].concat());
@@ -631,7 +647,7 @@ fn check_finds_no_script_in_a_default_data_folder() {
                 for option in [&["-t", name][..], &["-t", "plain", "-f", name]] {
                     let (code, text) = run(&[option, data, &["--sandbox"]].concat());
                     let refusal = format!("error: cannot read {name}: no such file\n");
-                    assert_eq!((code, text), (1, refusal), "{variable} {option:?} {data:?}");
+                    assert_eq!((code, text), (2, refusal), "{variable} {option:?} {data:?}");
                 }
             }
         }

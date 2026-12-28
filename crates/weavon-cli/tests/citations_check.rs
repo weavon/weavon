@@ -235,6 +235,6 @@ fn a_source_needs_the_citation_check_and_a_file() {
     assert_eq!(stderr, "--source needs --citations.\n");
     let args = ["check", "memo.md", "--citations", "--source", "none.md"];
     let (code, _, stderr) = work.run(&args);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("none.md"), "{stderr}");
 }

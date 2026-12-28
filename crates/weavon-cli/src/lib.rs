@@ -562,6 +562,16 @@ fn run_checked(
         if let Some((name, arguments)) = rest.split_first() {
             let is_word = || !std::path::Path::new(name).is_file();
             match name.as_str() {
+                "verify" if arguments.first().is_some_and(|arg| arg == "evidence") => {
+                    return subcommands::check::verify_evidence(&arguments[1..], json);
+                }
+                "find" => {
+                    return subcommands::run_with_mode(
+                        subcommands::Subcommand::Grep,
+                        arguments,
+                        json,
+                    );
+                }
                 "help" => return help::run(arguments),
                 "version" if arguments.is_empty() && is_word() => {
                     let text = info::version_text("weavon", &user_data_dir_text());

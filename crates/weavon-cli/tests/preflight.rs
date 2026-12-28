@@ -171,7 +171,7 @@ fn preflight_rejects_other_check_modes() -> Result {
             &["--evidence", "b.zip", "doc.pdf"][..],
             "without --checks or --evidence",
         ),
-        (&["--evidence", "b.zip"], "without --checks or --evidence"),
+        (&["--evidence", "b.zip"], "Give FILE with --evidence"),
         (
             &["--checks", "pdf", "doc.pdf"],
             "without --checks or --evidence",
@@ -181,7 +181,7 @@ fn preflight_rejects_other_check_modes() -> Result {
         (&["--contact-sheet", "doc.pdf"], "need --preflight"),
     ] {
         let mut full = vec!["check"];
-        if message.starts_with("without") {
+        if message.starts_with("without") || args.first() == Some(&"--evidence") {
             full.push("--preflight");
         }
         full.extend(args);
@@ -667,7 +667,7 @@ fn preflight_names_a_pdf_with_no_pages_or_no_page_area() -> Result {
             .args(&full)
             .output()?;
         let stderr = String::from_utf8(output.stderr)?;
-        assert_eq!(output.status.code(), Some(43), "{full:?} {stderr}");
+        assert_eq!(output.status.code(), Some(2), "{full:?} {stderr}");
         assert!(stderr.contains(message), "{full:?} {stderr}");
         assert!(!stderr.contains("size limit"), "{full:?} {stderr}");
     }
@@ -697,7 +697,11 @@ fn preflight_writes_no_page_when_a_later_page_has_no_area() -> Result {
             .args(args)
             .output()?;
         let stderr = String::from_utf8(output.stderr)?;
-        assert_eq!(output.status.code(), Some(43), "{args:?} {stderr}");
+        assert_eq!(
+            output.status.code(),
+            Some(if args[0] == "check" { 2 } else { 43 }),
+            "{args:?} {stderr}"
+        );
         assert!(stderr.contains("Page 2 has no area"), "{args:?} {stderr}");
         assert!(!work.0.join("new").exists(), "{args:?}");
         let kept: Vec<_> = fs::read_dir(work.0.join("kept"))?
