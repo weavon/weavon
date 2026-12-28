@@ -785,6 +785,7 @@ version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
  "weavon-opc-kernel",
