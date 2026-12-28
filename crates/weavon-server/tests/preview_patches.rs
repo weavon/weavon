@@ -17,6 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use weavon_ast::json::{JsonKind, JsonValue, parse_value};
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
 use weavon_server::ws;
 
@@ -34,14 +35,42 @@ fn get(addr: SocketAddr, path: &str) -> String {
     let mut stream = TcpStream::connect(addr).unwrap();
     write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
     let mut raw = String::new();
-    stream.read_to_string(&mut raw).unwrap();
+    stream
+        .take(MAX_PREVIEW_BYTES + 1)
+        .read_to_string(&mut raw)
+        .unwrap();
+    assert!(
+        raw.len() as u64 <= MAX_PREVIEW_BYTES,
+        "oversized preview response"
+    );
     let (head, body) = raw.split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     body.to_owned()
 }
 
-const MAX_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 const MASK: [u8; 4] = [0x37, 0xFA, 0x21, 0x3D];
+
+fn preview_json(text: &str) -> Value {
+    fn convert(value: JsonValue<'_>) -> Value {
+        match value.kind() {
+            JsonKind::Null => Value::Null,
+            JsonKind::Bool(flag) => Value::Bool(flag),
+            JsonKind::Number(number) => Value::Number(number.parse().unwrap()),
+            JsonKind::String(text) => Value::from(text),
+            JsonKind::Array => Value::Array(value.items().map(convert).collect()),
+            JsonKind::Object => Value::Object(
+                value
+                    .entries()
+                    .map(|(key, item)| (key.to_owned(), convert(item)))
+                    .collect(),
+            ),
+        }
+    }
+
+    let tape = parse_value(text, 16).expect("invalid preview JSON");
+    convert(tape.root())
+}
 
 struct Socket(TcpStream);
 
@@ -78,7 +107,7 @@ impl Socket {
         loop {
             let (opcode, payload) = self.frame();
             match opcode {
-                ws::TEXT => return serde_json::from_slice(&payload).unwrap(),
+                ws::TEXT => return preview_json(std::str::from_utf8(&payload).unwrap()),
                 ws::PING => self.pong(&payload),
                 _ => assert_eq!(opcode, ws::PONG, "an opcode the preview does not send"),
             }
@@ -111,7 +140,7 @@ impl Socket {
         } else {
             u64::from_be_bytes(bytes)
         };
-        assert!(len <= MAX_FRAME_BYTES, "oversized preview frame: {len}");
+        assert!(len <= MAX_PREVIEW_BYTES, "oversized preview frame: {len}");
         let mut payload = vec![0; usize::try_from(len).unwrap()];
         self.0.read_exact(&mut payload).unwrap();
         (head[0] & 0x0F, payload)
@@ -218,10 +247,7 @@ impl Client {
         let new = preview();
         new.update(&format!("doc.{}", self.extension), text);
         let full = new.local_addr();
-        let blocks = |addr| -> Value {
-            let map: Value = serde_json::from_str(&get(addr, "/sourcemap")).unwrap();
-            map["blocks"].clone()
-        };
+        let blocks = |addr| preview_json(&get(addr, "/sourcemap"))["blocks"].clone();
         let page = get(full, "/content");
         self.steps
             .push(json!({"before": before, "message": message, "after": page}));
