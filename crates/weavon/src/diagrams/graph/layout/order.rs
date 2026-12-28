@@ -28,22 +28,22 @@ pub(super) fn order_layers(
     paths: &[Vec<usize>],
     budget: &Budget,
 ) -> Places {
-    let borders = borders(layers, paths);
+    let mut links = neighbours(layers, chains);
+    link_borders(layers, paths, &mut links);
     let search = Search {
         layers,
         parts: layers
             .iter()
-            .map(|layer| parts(layer, paths, (0..layer.len()).collect(), 0))
+            .map(|layer| parts(layer, paths, &(0..layer.len()).collect::<Vec<_>>(), 0))
             .collect(),
-        links: neighbours(layers, chains.iter().chain(&borders)),
+        links,
         paths,
         budget,
     };
-    let natural: Places = layers
+    let natural = layers
         .iter()
         .map(|layer| layer.iter().map(|item| item.order as f64).collect())
         .collect();
-    let natural = search.arranged(&natural, None);
     let (mut best, mut fewest) = search.improve(natural, None);
     let items: usize = layers.iter().map(Vec::len).sum();
     let starts = if items > MANY_ITEMS { 2 } else { STARTS };
@@ -51,7 +51,7 @@ pub(super) fn order_layers(
         if fewest == 0 || budget.spent() {
             break;
         }
-        let start = search.arranged(&search.depth_first(seed - 1), None);
+        let start = search.depth_first(seed - 1);
         let (other, crossings) = search.improve(start, None);
         if crossings < fewest && !budget.spent() {
             (best, fewest) = (other, crossings);
@@ -61,30 +61,34 @@ pub(super) fn order_layers(
         return best;
     }
     let rank = search.group_rank(&best);
-    let start = search.arranged(&best, Some(&rank));
-    search.improve(start, Some(&rank)).0
+    search.improve(best, Some(&rank)).0
 }
 
 /// Links the items of each group across its ranks where one of the two items
 /// is empty, so an edge that changes its side of the group counts as a
 /// crossing.
-fn borders(layers: &[Vec<Item>], paths: &[Vec<usize>]) -> Vec<Vec<(usize, usize)>> {
-    let mut links = Vec::new();
+fn link_borders(
+    layers: &[Vec<Item>],
+    paths: &[Vec<usize>],
+    (up, down): &mut (Neighbours, Neighbours),
+) {
     for group in 0..paths.len() {
-        let first = |layer: &Vec<Item>| {
-            layer
+        let mut previous: Option<(usize, bool)> = None;
+        for (index, layer) in layers.iter().enumerate() {
+            let current = layer
                 .iter()
-                .position(|item| item.group.is_some_and(|own| paths[own].contains(&group)))
-        };
-        for (index, pair) in layers.windows(2).enumerate() {
-            if let (Some(a), Some(b)) = (first(&pair[0]), first(&pair[1]))
-                && (pair[0][a].is_empty() || pair[1][b].is_empty())
+                .enumerate()
+                .find(|(_, item)| item.group.is_some_and(|own| paths[own].contains(&group)))
+                .map(|(slot, item)| (slot, item.is_empty()));
+            if let (Some((a, empty_a)), Some((b, empty_b))) = (previous, current)
+                && (empty_a || empty_b)
             {
-                links.push(vec![(index, a), (index + 1, b)]);
+                down[index - 1][a].push(b);
+                up[index][b].push(a);
             }
+            previous = current;
         }
     }
-    links
 }
 
 /// A part of a layer that stays together: one item, or all items of a group.
@@ -98,9 +102,9 @@ enum Part {
 }
 
 /// The parts of `slots`, which share their `level` outermost groups.
-fn parts(layer: &[Item], paths: &[Vec<usize>], slots: Vec<usize>, level: usize) -> Vec<Part> {
+fn parts(layer: &[Item], paths: &[Vec<usize>], slots: &[usize], level: usize) -> Vec<Part> {
     let mut found: Vec<Part> = Vec::new();
-    for slot in slots {
+    for &slot in slots {
         let outer = layer[slot]
             .group
             .and_then(|group| paths[group].get(level).copied());
@@ -128,15 +132,13 @@ fn parts(layer: &[Item], paths: &[Vec<usize>], slots: Vec<usize>, level: usize) 
             ..
         } = part
         {
-            *inner = parts(layer, paths, slots.clone(), level + 1);
+            *inner = parts(layer, paths, slots, level + 1);
         }
     }
     found
 }
 
-/// Puts the slots of `parts` in the order of their keys into `out`. With a
-/// `rank`, the groups among the parts have the order of the rank.
-fn arrange_parts(parts: &[Part], keys: &[f64], rank: Option<&[f64]>, out: &mut Vec<usize>) {
+fn arrange_parts(parts: &[Part], keys: &mut [f64], rank: Option<&[f64]>, next: &mut usize) {
     let mut order: Vec<(f64, &Part)> = parts
         .iter()
         .map(|part| {
@@ -154,24 +156,27 @@ fn arrange_parts(parts: &[Part], keys: &[f64], rank: Option<&[f64]>, out: &mut V
         order.sort_cold_by(by_key);
     }
     if let Some(rank) = rank {
-        let (at, mut groups): (Vec<usize>, Vec<(f64, &Part)>) = order
-            .iter()
-            .enumerate()
-            .filter_map(|(at, &(_, part))| match part {
-                Part::Group { group, .. } => Some((at, (rank[*group], part))),
-                Part::Item(_) => None,
-            })
-            .unzip();
+        let mut groups = Vec::new();
+        for &(_, part) in &order {
+            if let Part::Group { group, .. } = part {
+                groups.push((rank[*group], part));
+            }
+        }
         groups.sort_cold_by(by_key);
-        for (at, group) in at.into_iter().zip(groups) {
-            order[at] = group;
+        let slots = order
+            .iter_mut()
+            .filter(|(_, part)| matches!(part, Part::Group { .. }));
+        for (slot, group) in slots.zip(groups) {
+            *slot = group;
         }
     }
     for (_, part) in order {
         match part {
-            Part::Item(slot) => out.push(*slot),
-            Part::Group { slots, .. } if slots.len() == 1 => out.extend(slots),
-            Part::Group { parts, .. } => arrange_parts(parts, keys, rank, out),
+            Part::Item(slot) => {
+                keys[*slot] = *next as f64;
+                *next += 1;
+            }
+            Part::Group { parts, .. } => arrange_parts(parts, keys, rank, next),
         }
     }
 }
@@ -187,8 +192,14 @@ struct Search<'a> {
 
 impl Search<'_> {
     /// Sweeps from `start` and returns the best order with its crossings.
-    fn improve(&self, start: Places, rank: Option<&[f64]>) -> (Places, usize) {
+    fn improve(&self, mut start: Places, rank: Option<&[f64]>) -> (Places, usize) {
+        for (layer, keys) in start.iter_mut().enumerate() {
+            arrange_parts(&self.parts[layer], keys, rank, &mut 0);
+        }
         let mut fewest = crossings(&start, &self.links.1, self.budget);
+        if fewest == 0 {
+            return (start, 0);
+        }
         let mut best = start.clone();
         let mut place = start;
         let count = self.layers.len();
@@ -206,8 +217,11 @@ impl Search<'_> {
                 } else {
                     (count - 1 - step, count - step, &self.links.1)
                 };
-                let keys = wanted(&links[layer], &place[other], &place[layer], sweep % 4 > 1);
-                place[layer] = self.arrange(layer, &keys, rank);
+                let Ok([own, adjacent]) = place.get_disjoint_mut([layer, other]) else {
+                    continue;
+                };
+                wanted(&links[layer], adjacent, own, sweep % 4 > 1);
+                arrange_parts(&self.parts[layer], own, rank, &mut 0);
             }
             for pass in 0..TRANSPOSE_PASSES {
                 if self.budget.spent()
@@ -226,30 +240,12 @@ impl Search<'_> {
             let count = crossings(&place, &self.links.1, self.budget);
             if count < fewest && !self.budget.spent() {
                 fewest = count;
-                best.clone_from(&place);
+                for (dest, src) in best.iter_mut().zip(&place) {
+                    dest.copy_from_slice(src);
+                }
             }
         }
         (best, fewest)
-    }
-
-    /// The places of a layer when its items go in the order of `keys` and
-    /// each group stays together.
-    fn arrange(&self, layer: usize, keys: &[f64], rank: Option<&[f64]>) -> Vec<f64> {
-        let mut order = Vec::with_capacity(keys.len());
-        arrange_parts(&self.parts[layer], keys, rank, &mut order);
-        let mut place = vec![0.0; keys.len()];
-        for (at, slot) in order.into_iter().enumerate() {
-            place[slot] = at as f64;
-        }
-        place
-    }
-
-    fn arranged(&self, place: &Places, rank: Option<&[f64]>) -> Places {
-        place
-            .iter()
-            .enumerate()
-            .map(|(layer, keys)| self.arrange(layer, keys, rank))
-            .collect()
     }
 
     /// The mean place of each group, from 0 at the start to 1 at the end.
@@ -263,10 +259,9 @@ impl Search<'_> {
                 }
             }
         }
-        sums.iter()
+        sums.into_iter()
             .enumerate()
-            // The index keeps the ranks of two groups apart.
-            .map(|(index, (sum, count))| sum / f64::max(*count, 1.0) + index as f64 * 1e-9)
+            .map(|(index, (sum, count))| sum / f64::max(count, 1.0) + index as f64 * 1e-9)
             .collect()
     }
 
@@ -286,9 +281,10 @@ impl Search<'_> {
             .map(|layer| vec![f64::NAN; layer.len()])
             .collect();
         let mut next = vec![0.0; self.layers.len()];
+        let mut stack = Vec::new();
         for start in 0..self.layers.len() {
             for slot in mixed(start, (0..self.layers[start].len()).collect()) {
-                let mut stack = vec![(start, slot)];
+                stack.push((start, slot));
                 while let Some((layer, slot)) = stack.pop() {
                     if !place[layer][slot].is_nan() {
                         continue;
@@ -296,7 +292,9 @@ impl Search<'_> {
                     place[layer][slot] = next[layer];
                     next[layer] += 1.0;
                     let below = mixed(layer + 1, self.links.1[layer][slot].clone());
-                    stack.extend(below.iter().rev().map(|&slot| (layer + 1, slot)));
+                    for &next in below.iter().rev() {
+                        stack.push((layer + 1, next));
+                    }
                 }
             }
         }
@@ -314,38 +312,35 @@ fn mix(value: u64) -> u64 {
 
 /// The place that each slot wants: the mean or the median place of its
 /// neighbours, or its own place when it has none.
-fn wanted(links: &[Vec<usize>], adjacent: &[f64], own: &[f64], median: bool) -> Vec<f64> {
-    let mut at: Vec<f64> = Vec::new();
-    links
-        .iter()
-        .zip(own)
-        .map(|(list, &own)| {
-            at.clear();
-            at.extend(list.iter().map(|&slot| adjacent[slot]));
-            if at.is_empty() {
-                return own;
-            }
-            let mean_is_median = at.len() <= 2;
-            if median && !mean_is_median {
-                at.sort_cold_by(f64::total_cmp);
-                (at[(at.len() - 1) / 2] + at[at.len() / 2]) / 2.0
-            } else {
-                at.iter().sum::<f64>() / at.len() as f64
-            }
-        })
-        .collect()
+fn wanted(links: &[Vec<usize>], adjacent: &[f64], own: &mut [f64], median: bool) {
+    let mut at = Vec::new();
+    for (list, value) in links.iter().zip(own) {
+        if list.is_empty() {
+            continue;
+        }
+        at.clear();
+        for &slot in list {
+            at.push(adjacent[slot]);
+        }
+        *value = if median && at.len() > 2 {
+            at.sort_cold_by(f64::total_cmp);
+            (at[(at.len() - 1) / 2] + at[at.len() / 2]) / 2.0
+        } else {
+            at.iter().sum::<f64>() / at.len() as f64
+        };
+    }
 }
 
 /// The neighbours of each slot in the layer above and below.
-fn neighbours<'a>(
-    layers: &[Vec<Item>],
-    chains: impl IntoIterator<Item = &'a Vec<(usize, usize)>>,
-) -> (Neighbours, Neighbours) {
-    let mut up: Neighbours = layers
-        .iter()
-        .map(|layer| vec![Vec::new(); layer.len()])
-        .collect();
-    let mut down = up.clone();
+fn neighbours(layers: &[Vec<Item>], chains: &[Vec<(usize, usize)>]) -> (Neighbours, Neighbours) {
+    let empty = || -> Neighbours {
+        layers
+            .iter()
+            .map(|layer| vec![Vec::new(); layer.len()])
+            .collect()
+    };
+    let mut up = empty();
+    let mut down = empty();
     for chain in chains {
         for pair in chain.windows(2) {
             let &[(upper_layer, upper), (lower_layer, lower)] = pair else {
@@ -354,18 +349,8 @@ fn neighbours<'a>(
             if upper_layer + 1 != lower_layer {
                 continue;
             }
-            if let Some(list) = down
-                .get_mut(upper_layer)
-                .and_then(|layer| layer.get_mut(upper))
-            {
-                list.push(lower);
-            }
-            if let Some(list) = up
-                .get_mut(lower_layer)
-                .and_then(|layer| layer.get_mut(lower))
-            {
-                list.push(upper);
-            }
+            down[upper_layer][upper].push(lower);
+            up[lower_layer][lower].push(upper);
         }
     }
     (up, down)
@@ -391,18 +376,14 @@ fn transpose_pass(
         if budget.spent() {
             break;
         }
-        let Some(layer) = layers.get(layer_index) else {
-            continue;
-        };
-        let Some((above, rest)) = place.split_at_mut_checked(layer_index) else {
-            continue;
-        };
+        let layer = &layers[layer_index];
+        let (above, rest) = place.split_at_mut(layer_index);
         let Some((layer_place, below)) = rest.split_first_mut() else {
             continue;
         };
         let sides = [
-            (up.get(layer_index), above.last()),
-            (down.get(layer_index), below.first()),
+            (&up[layer_index], above.last()),
+            (&down[layer_index], below.first()),
         ];
         let mut order = slots_by_place(layer_place);
         let mut index = 0;
@@ -410,20 +391,17 @@ fn transpose_pass(
             if budget.spent() {
                 break;
             }
-            let same_group =
-                layer.get(a).map(|item| item.group) == layer.get(b).map(|item| item.group);
-            if !same_group {
+            if layer[a].group != layer[b].group {
                 index += 1;
                 continue;
             }
             let mut before = 0;
             let mut after = 0;
             for (neighbours, adjacent) in sides {
-                let (Some(neighbours), Some(adjacent)) = (neighbours, adjacent) else {
+                let Some(adjacent) = adjacent else {
                     continue;
                 };
-                let first = neighbours.get(a).map_or(&[][..], Vec::as_slice);
-                let second = neighbours.get(b).map_or(&[][..], Vec::as_slice);
+                let (first, second) = (&neighbours[a], &neighbours[b]);
                 before += inversions(first, second, adjacent, budget);
                 after += inversions(second, first, adjacent, budget);
             }
@@ -441,7 +419,7 @@ fn transpose_pass(
 }
 
 /// `place` has each number from 0 to `place.len() - 1` one time.
-fn slots_by_place(place: &[f64]) -> Vec<usize> {
+pub(super) fn slots_by_place(place: &[f64]) -> Vec<usize> {
     let mut order = vec![0; place.len()];
     for (slot, &at) in place.iter().enumerate() {
         order[at as usize] = slot;
@@ -489,14 +467,13 @@ fn crossings(place: &[Vec<f64>], down: &Neighbours, budget: &Budget) -> usize {
 /// The number of pairs where a neighbour `x` in `first` lies after a
 /// neighbour `y` in `second`, by their places in the `adjacent` layer.
 fn inversions(first: &[usize], second: &[usize], adjacent: &[f64], budget: &Budget) -> usize {
-    let at = |slot: usize| adjacent.get(slot).copied().unwrap_or(0.0);
     let mut count = 0;
     for &x in first {
         for &y in second {
             if budget.spent() {
                 return count;
             }
-            count += usize::from(at(y).total_cmp(&at(x)).is_lt());
+            count += usize::from(adjacent[y] < adjacent[x]);
         }
     }
     count

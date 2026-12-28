@@ -1,68 +1,71 @@
 //! Geometry for Mermaid crossing bridges and column placement.
 use super::super::budget::Budget;
-use super::Direction;
 
-/// Finds the points where a horizontal segment of one edge crosses a
-/// vertical segment of another edge.
-pub(super) fn edge_bridges(
-    routes: &[Vec<(f64, f64)>],
+type Point = (f64, f64);
+pub(super) type Cost = (usize, usize, usize, f64);
+
+pub(super) struct Geometry {
+    pub(super) bridges: Vec<Vec<Point>>,
+    pub(super) cost: Cost,
+}
+
+pub(super) fn analyze(
+    routes: &[Vec<Point>],
+    score: bool,
     budget: &Budget,
-) -> crate::StrResult<Vec<Vec<(f64, f64)>>> {
-    let mut bridges: Vec<Vec<(f64, f64)>> = vec![Vec::new(); routes.len()];
+) -> crate::StrResult<Geometry> {
+    let mut bridges: Vec<Vec<Point>> = vec![Vec::new(); routes.len()];
+    let (mut crossings, mut overlaps, mut bends, mut length) = (0, 0, 0, 0.0);
     for (index, points) in routes.iter().enumerate() {
+        bends += points.len().saturating_sub(2);
         for pair in points.windows(2) {
             budget.step()?;
             let (a, b) = (pair[0], pair[1]);
-            if (a.1 - b.1).abs() >= 0.05 || (a.0 - b.0).abs() < 0.05 {
+            let dx = (a.0 - b.0).abs();
+            let dy = (a.1 - b.1).abs();
+            length += dx + dy;
+            let horizontal = dy < 0.05;
+            if horizontal == (dx < 0.05) || (!score && !horizontal) {
                 continue;
             }
-            let (low, high) = if a.0 < b.0 { (a.0, b.0) } else { (b.0, a.0) };
+            let axes = |(x, y)| if horizontal { (x, y) } else { (y, x) };
+            let (start, fixed) = axes(a);
+            let end = axes(b).0;
+            let (low, high) = (start.min(end), start.max(end));
             for (other_index, other) in routes.iter().enumerate() {
                 if index == other_index {
                     continue;
                 }
-                for other_pair in other.windows(2) {
+                for segment in other.windows(2) {
                     budget.step()?;
-                    let (c, d) = (other_pair[0], other_pair[1]);
-                    if (c.0 - d.0).abs() >= 0.05 || (c.1 - d.1).abs() < 0.05 {
-                        continue;
-                    }
-                    let x = c.0;
-                    let y = a.1;
-                    let (bottom, top) = if c.1 < d.1 { (c.1, d.1) } else { (d.1, c.1) };
-                    if x > low + 0.5
+                    let (x, y) = axes(segment[0]);
+                    let (u, v) = axes(segment[1]);
+                    if (y - v).abs() < 0.05 {
+                        if score
+                            && (fixed - y).abs() < 0.5
+                            && high.min(x.max(u)) - low.max(x.min(u)) > 0.5
+                        {
+                            overlaps += 1;
+                        }
+                    } else if horizontal
+                        && (x - u).abs() < 0.05
+                        && x > low + 0.5
                         && x < high - 0.5
-                        && y > bottom + 0.5
-                        && y < top - 0.5
+                        && fixed > y.min(v) + 0.5
+                        && fixed < y.max(v) - 0.5
                         && !bridges[index]
                             .iter()
-                            .any(|&(px, py)| (px - x).abs() < 0.05 && (py - y).abs() < 0.05)
+                            .any(|&(px, py)| (px - x).abs() < 0.05 && (py - fixed).abs() < 0.05)
                     {
-                        bridges[index].push((x, y));
+                        bridges[index].push((x, fixed));
+                        crossings += 1;
                     }
                 }
             }
         }
     }
-    Ok(bridges)
-}
-
-/// Returns the point where a rectangular box meets a straight line along
-/// `direction` at the lateral coordinate of `toward`.
-pub(crate) fn orthogonal_rect_boundary(
-    (width, height): (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-    direction: Direction,
-) -> (f64, f64) {
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
-    if direction.horizontal() {
-        let lateral = (toward.1 - center.1).clamp(-half_h, half_h);
-        let sign = if toward.0 >= center.0 { 1.0 } else { -1.0 };
-        (center.0 + sign * half_w, center.1 + lateral)
-    } else {
-        let lateral = (toward.0 - center.0).clamp(-half_w, half_w);
-        let sign = if toward.1 >= center.1 { 1.0 } else { -1.0 };
-        (center.0 + lateral, center.1 + sign * half_h)
-    }
+    Ok(Geometry {
+        bridges,
+        cost: (crossings + 2 * overlaps, crossings, bends, length),
+    })
 }

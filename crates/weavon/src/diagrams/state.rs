@@ -87,15 +87,17 @@ impl StateScope {
         }
     }
 
-    fn regions(&self) -> Vec<Range<usize>> {
+    fn regions(&self) -> impl Iterator<Item = Range<usize>> {
         let mut start = 0;
-        let ends = self.region_starts.iter().copied().chain([self.nodes.len()]);
-        ends.filter_map(|end| {
-            let region = start..end;
-            start = end;
-            (!region.is_empty()).then_some(region)
-        })
-        .collect()
+        self.region_starts
+            .iter()
+            .copied()
+            .chain([self.nodes.len()])
+            .filter_map(move |end| {
+                let region = start..end;
+                start = end;
+                (!region.is_empty()).then_some(region)
+            })
     }
 }
 
@@ -467,7 +469,7 @@ pub(crate) fn render_state(
         }
     }
 
-    let mut svg = Svg::new(ids, *theme).with_metrics(&super::metrics::Metrics::mermaid());
+    let mut svg = Svg::with_metrics(ids, *theme, &super::metrics::Metrics::MERMAID);
     let mut edge_labels = Vec::new();
     let mut node_boxes = Vec::new();
     draw_scope(

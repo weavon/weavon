@@ -21,37 +21,46 @@ pub(super) struct Tree {
 }
 
 impl Tree {
-    pub(super) fn new(groups: &[Group], count: usize, budget: &Budget) -> crate::StrResult<Tree> {
+    pub(super) fn new(
+        groups: &[Group],
+        members: &[Vec<usize>],
+        count: usize,
+        budget: &Budget,
+    ) -> crate::StrResult<Tree> {
         let mut parent: Vec<Option<usize>> = vec![None; groups.len()];
         let mut node_group: Vec<Option<usize>> = vec![None; count];
+        let mut has = vec![false; count];
         for (index, group) in groups.iter().enumerate() {
             let record = |slot: &mut Option<usize>| {
                 if slot.is_none_or(|old| groups[old].depth <= group.depth) {
                     *slot = Some(index);
                 }
             };
-            let mut has = vec![false; count];
-            for &member in &group.members {
+            has.fill(false);
+            for &member in &members[index] {
                 budget.step()?;
                 has[member] = true;
                 record(&mut node_group[member]);
             }
             for (child, other) in groups.iter().enumerate() {
                 budget.step()?;
-                if other.depth > group.depth && other.members.iter().all(|&member| has[member]) {
+                if other.depth > group.depth && members[child].iter().all(|&member| has[member]) {
                     record(&mut parent[child]);
                 }
             }
         }
         // The depth falls with each step to a parent, so each walk ends.
-        let paths = (0..groups.len())
-            .map(|group| {
-                let mut path: Vec<usize> =
-                    std::iter::successors(Some(group), |&at| parent[at]).collect();
-                path.reverse();
-                path
-            })
-            .collect();
+        let mut paths = Vec::with_capacity(groups.len());
+        for group in 0..groups.len() {
+            let mut path = vec![group];
+            let mut at = group;
+            while let Some(next) = parent[at] {
+                path.push(next);
+                at = next;
+            }
+            path.reverse();
+            paths.push(path);
+        }
         Ok(Tree { paths, node_group })
     }
 
@@ -178,25 +187,24 @@ struct NeighbourItem {
     side: Side,
 }
 
+struct Title {
+    along: f64,
+    across: f64,
+    at: f64,
+}
+
 /// The places of the group boxes, and the limits that they give the items.
 pub(super) struct Bounds<'a> {
     pub(super) metrics: &'a super::Metrics,
     layers: &'a [Vec<Item>],
     paths: &'a [Vec<usize>],
     orders: Vec<Vec<usize>>,
-    /// The distance of each item of a layer from the item before it.
     gaps: Vec<Vec<f64>>,
-    /// The first and the last place of each group in each layer.
-    runs: Vec<Vec<Option<(usize, usize)>>>,
     spans: Vec<Option<(usize, usize)>>,
     /// The space from the border of a group to its content.
     along_pad: [f64; 2],
     across_pad: [f64; 2],
-    /// The width of each title, where the titles go along the ranks.
-    title: Vec<f64>,
-    title_at: Vec<f64>,
-    /// The width of each title, where the titles go across the ranks.
-    across_title: Vec<f64>,
+    titles: Vec<Title>,
     direction: Direction,
     /// How far the items of each group reach to its end and, with the
     /// opposite sign, to its start.
@@ -215,26 +223,29 @@ impl<'a> Bounds<'a> {
         paths: &'a [Vec<usize>],
     ) -> Bounds<'a> {
         let Layout { direction, metrics } = layout;
-        let extents: Vec<f64> = groups
-            .iter()
-            .map(|group| group_title_extent(&group.title))
-            .collect();
-        let band = if extents.iter().any(|&extent| extent > 0.0) {
-            metrics.line_height + 6.0
-        } else {
-            0.0
-        };
+        let mut band = 0.0;
+        let mut titles = Vec::with_capacity(groups.len());
+        for group in groups {
+            let width = group_title_extent(&group.title);
+            if width > 0.0 {
+                band = metrics.drawing.line_height + 6.0;
+            }
+            let (along, across) = if direction.horizontal() {
+                (0.0, width)
+            } else {
+                (width, 0.0)
+            };
+            titles.push(Title {
+                along,
+                across,
+                at: 0.0,
+            });
+        }
         let plain = [metrics.group_pad; 2];
-        let none = vec![0.0; groups.len()];
         let (along_pad, across_pad) = match direction {
             Direction::TopBottom => (plain, [metrics.group_pad + band, metrics.group_pad]),
             Direction::BottomTop => (plain, [metrics.group_pad, metrics.group_pad + band]),
             _ => ([metrics.group_pad + band, metrics.group_pad], plain),
-        };
-        let (title, across_title) = if direction.horizontal() {
-            (none, extents)
-        } else {
-            (extents, none)
         };
         Bounds {
             metrics,
@@ -242,38 +253,27 @@ impl<'a> Bounds<'a> {
             paths,
             orders: Vec::new(),
             gaps: Vec::new(),
-            runs: Vec::new(),
             spans: spans(layers, paths),
             along_pad,
             across_pad,
-            title_at: vec![0.0; title.len()],
-            title,
-            across_title,
+            titles,
             direction,
             reach: Peaks::new(groups.len(), layers.len()),
             title_reach: vec![NOWHERE; groups.len()],
-            neighbour_groups: vec![[Vec::new(), Vec::new()]; groups.len()],
-            neighbour_items: vec![Vec::new(); layers.len()],
+            neighbour_groups: Vec::new(),
+            neighbour_items: Vec::new(),
             neighbour_reach: Peaks::new(groups.len(), layers.len()),
         }
     }
 
     /// Packs the items at the start of their ranks.
-    pub(super) fn start(&mut self, orders: &[Vec<usize>], along: &mut [Vec<f64>], budget: &Budget) {
-        self.orders = orders.to_vec();
-        self.runs = orders
-            .iter()
-            .zip(self.layers)
-            .map(|(order, layer)| {
-                let mut runs: Vec<Option<(usize, usize)>> = vec![None; self.paths.len()];
-                for (at, &slot) in order.iter().enumerate() {
-                    for &group in path_of(self.paths, layer[slot].group) {
-                        runs[group] = Some((runs[group].map_or(at, |(first, _)| first), at));
-                    }
-                }
-                runs
-            })
-            .collect();
+    pub(super) fn start(
+        &mut self,
+        orders: Vec<Vec<usize>>,
+        along: &mut [Vec<f64>],
+        budget: &Budget,
+    ) {
+        self.orders = orders;
         self.gaps = (0..self.layers.len())
             .map(|layer| self.gaps(layer))
             .collect();
@@ -289,7 +289,7 @@ impl<'a> Bounds<'a> {
                 }
                 self.lift(layer);
                 let mut cursor = 0.0_f64;
-                for (at, &slot) in orders[layer].iter().enumerate() {
+                for (at, &slot) in self.orders[layer].iter().enumerate() {
                     cursor = (cursor + self.gaps[layer][at])
                         .max(along[layer][slot])
                         .max(self.limit(layer, at, Side::Start));
@@ -298,23 +298,55 @@ impl<'a> Bounds<'a> {
                 }
                 self.measure(layer, along);
             }
-            for group in 0..self.title.len() {
+            for group in 0..self.titles.len() {
                 let limit = self.border(group, Side::Start);
-                let at = self.title_at[group].max(limit + self.title[group] / 2.0);
-                moved |= at > self.title_at[group] + 1e-6;
-                self.title_at[group] = at;
+                let at = self.titles[group]
+                    .at
+                    .max(limit + self.titles[group].along / 2.0);
+                moved |= at > self.titles[group].at + 1e-6;
+                self.titles[group].at = at;
             }
             self.measure_titles();
             if !moved {
                 break;
             }
         }
+        for gaps in &mut self.gaps {
+            let mut offset = 0.0;
+            for gap in gaps {
+                offset += *gap;
+                *gap = offset;
+            }
+        }
+    }
+
+    pub(super) fn wishes(
+        &self,
+        layer: usize,
+        wish: impl Fn(usize) -> (f64, f64),
+    ) -> Vec<(f64, f64)> {
+        self.orders[layer]
+            .iter()
+            .zip(&self.gaps[layer])
+            .map(|(&slot, &offset)| {
+                let (target, weight) = wish(slot);
+                (target - offset, weight)
+            })
+            .collect()
     }
 
     fn find_neighbours(&mut self) {
-        let mut groups = vec![[Vec::new(), Vec::new()]; self.paths.len()];
+        let mut groups = Vec::with_capacity(self.paths.len());
+        groups.resize_with(self.paths.len(), || [Vec::new(), Vec::new()]);
         let mut items = vec![Vec::new(); self.layers.len()];
-        for (layer, runs) in self.runs.iter().enumerate() {
+        let mut runs = vec![None; self.paths.len()];
+        for (layer, order) in self.orders.iter().enumerate() {
+            runs.fill(None);
+            for (at, &slot) in order.iter().enumerate() {
+                for &group in path_of(self.paths, self.layers[layer][slot].group) {
+                    runs[group] = Some((runs[group].map_or(at, |(first, _)| first), at));
+                }
+            }
             for (group, run) in runs.iter().enumerate() {
                 let Some((first, last)) = *run else {
                     continue;
@@ -345,29 +377,13 @@ impl<'a> Bounds<'a> {
 
     /// Moves the items of a layer as near to their wishes as the gaps and
     /// the other layers permit.
-    pub(super) fn settle(
-        &mut self,
-        layer: usize,
-        order: &[usize],
-        wishes: &[(f64, f64)],
-        along: &mut [Vec<f64>],
-    ) {
-        let mut offset = 0.0;
-        let offsets: Vec<f64> = self.gaps[layer]
-            .iter()
-            .map(|gap| {
-                offset += gap;
-                offset
-            })
-            .collect();
-        let shifted: Vec<(f64, f64)> = order
-            .iter()
-            .zip(&offsets)
-            .map(|(&slot, offset)| (wishes[slot].0 - offset, wishes[slot].1))
-            .collect();
-        let mut values = isotonic(&shifted);
+    pub(super) fn settle(&mut self, layer: usize, wishes: &[(f64, f64)], along: &mut [Vec<f64>]) {
         if !self.paths.is_empty() {
             self.lift(layer);
+        }
+        let offsets = &self.gaps[layer];
+        let mut values = isotonic(wishes);
+        if !self.paths.is_empty() {
             let mut low = f64::NEG_INFINITY;
             for (at, value) in values.iter_mut().enumerate() {
                 low = low.max(self.limit(layer, at, Side::Start) - offsets[at]);
@@ -379,22 +395,24 @@ impl<'a> Bounds<'a> {
                 *value = value.min(high);
             }
         }
-        for ((&slot, value), offset) in order.iter().zip(values).zip(&offsets) {
+        for ((&slot, value), offset) in self.orders[layer].iter().zip(values).zip(offsets) {
             along[layer][slot] = value + offset;
         }
         if self.paths.is_empty() {
             return;
         }
         self.measure(layer, along);
-        for group in 0..self.title.len() {
-            if self.runs[layer][group].is_none() || self.title[group] == 0.0 {
+        for group in 0..self.titles.len() {
+            if self.titles[group].along == 0.0
+                || !self.spans[group].is_some_and(|(first, last)| (first..=last).contains(&layer))
+            {
                 continue;
             }
-            let half = self.title[group] / 2.0;
+            let half = self.titles[group].along / 2.0;
             let start = -self.reach.top(group, Side::End);
             let low = self.border(group, Side::Start) + half;
             let high = -self.border(group, Side::End) - half;
-            self.title_at[group] = (start + half).max(low).min(high);
+            self.titles[group].at = (start + half).max(low).min(high);
         }
         self.measure_titles();
     }
@@ -455,10 +473,10 @@ impl<'a> Bounds<'a> {
 
     fn measure_titles(&mut self) {
         let mut reach = vec![NOWHERE; self.paths.len()];
-        for (group, &title) in self.title.iter().enumerate() {
-            if title > 0.0 && self.spans[group].is_some() {
+        for (group, title) in self.titles.iter().enumerate() {
+            if title.along > 0.0 && self.spans[group].is_some() {
                 // The title width includes the space at its own border.
-                self.widen(&mut reach, Some(group), self.title_at[group], title, 1);
+                self.widen(&mut reach, Some(group), title.at, title.along, 1);
             }
         }
         self.title_reach = reach;
@@ -530,14 +548,24 @@ impl<'a> Bounds<'a> {
 
     /// The start of the drawing along the ranks.
     pub(super) fn min_along(&self, along: &[Vec<f64>]) -> f64 {
-        let items = self
-            .layers
-            .iter()
-            .zip(along)
-            .flat_map(|(layer, along)| layer.iter().zip(along))
-            .map(|(item, at)| at - item.along / 2.0);
-        let groups = (0..self.paths.len()).map(|group| -self.far(group, Side::End));
-        items.chain(groups).fold(f64::INFINITY, f64::min)
+        let mut min = f64::INFINITY;
+        let centers = self.metrics.drawing.orthogonal_edges
+            && self
+                .layers
+                .iter()
+                .flatten()
+                .all(|item| item.group.is_none());
+        for (layer, coords) in self.layers.iter().zip(along) {
+            for (item, &at) in layer.iter().zip(coords) {
+                min = min.min(if centers { at } else { at - item.along / 2.0 });
+            }
+        }
+        if !centers {
+            for group in 0..self.paths.len() {
+                min = min.min(-self.far(group, Side::End));
+            }
+        }
+        min
     }
 
     pub(super) fn shift(&mut self, by: f64) {
@@ -550,17 +578,19 @@ impl<'a> Bounds<'a> {
     /// The space after a layer that the borders of the groups need.
     pub(super) fn rank_gap(&self, layer: usize, label_room: f64) -> f64 {
         let borders = |layer: usize, side: usize| {
-            self.paths
-                .iter()
-                .map(|path| {
-                    let ending = path.iter().filter(|&&group| {
-                        self.spans[group].is_some_and(|(first, last)| [first, last][side] == layer)
-                    });
-                    ending
-                        .map(|&group| self.across_pad[side] + self.overflow(group, side))
-                        .sum::<f64>()
-                })
-                .fold(0.0, f64::max)
+            let mut widest = 0.0_f64;
+            for path in self.paths {
+                let mut width = 0.0;
+                for &group in path {
+                    if let Some((first, last)) = self.spans[group]
+                        && [first, last][side] == layer
+                    {
+                        width += self.across_pad[side] + self.overflow(group, side);
+                    }
+                }
+                widest = widest.max(width);
+            }
+            widest
         };
         let total = borders(layer, 1) + borders(layer + 1, 0);
         if total > 0.0 {
@@ -578,18 +608,19 @@ impl<'a> Bounds<'a> {
         };
         let size: f64 = self.layers[first..=last]
             .iter()
-            .map(|layer| layer.iter().map(|item| item.across).fold(0.0, f64::max))
+            .map(|layer| super::coordinate::thickness(layer))
             .sum();
         let size =
             size + (last - first) as f64 * self.metrics.rank_gap + 2.0 * self.metrics.group_pad;
-        (self.across_title[group] - size).max(0.0)
+        (self.titles[group].across - size).max(0.0)
     }
 
     /// The box of each group with a member.
     pub(super) fn boxes(&self, grid: &Grid) -> Vec<Option<Rect>> {
         let mut across = vec![[f64::NEG_INFINITY; 2]; self.paths.len()];
-        for (layer, centers) in self.layers.iter().zip(&grid.centers) {
-            for (item, &(_, at)) in layer.iter().zip(centers) {
+        for (layer, band) in self.layers.iter().zip(&grid.bands) {
+            let at = band.center;
+            for item in layer {
                 if item.node.is_none() {
                     continue;
                 }
@@ -611,7 +642,7 @@ impl<'a> Bounds<'a> {
                 let a = grid.to_xy((-self.far(group, Side::End), -start));
                 let b = grid.to_xy((self.far(group, Side::Start), end));
                 let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-                let x1 = x1.max(x0 + self.across_title[group]);
+                let x1 = x1.max(x0 + self.titles[group].across);
                 Some((x0, a.1.min(b.1), x1, a.1.max(b.1)))
             })
             .collect()

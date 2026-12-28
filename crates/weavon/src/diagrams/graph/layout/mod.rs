@@ -146,19 +146,19 @@ pub(crate) fn compute_layout(
     let rank = rank_nodes(count, &oriented);
     let rank = tighten_ranks(count, &oriented, &rank, budget);
     budget.check()?;
-    let outer_groups = collapsed.outer_groups(groups, budget)?;
-    let tree = Tree::new(&outer_groups, count, budget)?;
+    let members = collapsed.outer_members(groups, budget)?;
+    let tree = Tree::new(groups, &members, count, budget)?;
     let ranks =
         insert_virtual_points(layout, outer_sizes, &oriented, &tree, &rank, limits, budget)?;
     budget.check()?;
     let place = order_layers(&ranks.layers, &ranks.chains, &tree.paths, budget);
     budget.check()?;
-    let mut bounds = Bounds::new(layout, &ranks.layers, &outer_groups, &tree.paths);
+    let mut bounds = Bounds::new(layout, &ranks.layers, groups, &tree.paths);
     let mut grid = assign_coordinates(
         direction,
         label_room,
         &ranks.layers,
-        &place,
+        place,
         &ranks.chains,
         &mut bounds,
         budget,
@@ -166,30 +166,25 @@ pub(crate) fn compute_layout(
     budget.check()?;
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
     group_order.sort_cold_by_key(|&index| groups[index].depth);
-    if metrics.orthogonal_edges && groups.is_empty() {
-        coordinate::align_chains(&ranks, &mut grid, budget);
-        column::optimize_columns(&ranks, &reversed, edges, sizes, metrics, &mut grid, budget);
+    let router = route::Router {
+        ranks: &ranks,
+        reversed: &reversed,
+        edges,
+        sizes,
+        metrics,
+        budget,
+    };
+    if metrics.drawing.orthogonal_edges && groups.is_empty() {
+        coordinate::align_chains(&ranks, &oriented, &mut grid, budget);
+        router.optimize_columns(&mut grid);
         budget.check()?;
     }
     let item_centers = node_centers(&grid, &ranks.position);
-    let node_center = collapsed.place_members(&item_centers, budget)?;
     let mut group_boxes = bounds.boxes(&grid);
-    collapsed.place_groups(&item_centers, &mut group_boxes);
+    let node_center = collapsed.place_members(groups, &mut group_boxes, &item_centers, budget)?;
 
-    let mut edge_middle = if metrics.orthogonal_edges {
-        let input = route::OrthogonalInput {
-            chains: &ranks.chains,
-            reversed: &reversed,
-            edges,
-            node_center: &node_center,
-            sizes,
-            group_boxes: &group_boxes,
-            layers: &ranks.layers,
-            grid: &grid,
-            metrics,
-            budget,
-        };
-        route::orthogonal_edge_middle(&input)?
+    let mut edge_middle = if metrics.drawing.orthogonal_edges {
+        router.route(&grid, &node_center, &group_boxes)?
     } else {
         route::edge_middle(&ranks.chains, &reversed, &grid)
     };
@@ -232,7 +227,7 @@ fn insert_virtual_points(
     budget: &Budget,
 ) -> crate::StrResult<Ranks> {
     let count = sizes.len();
-    let rank_of = |node: usize| rank.get(node).copied().unwrap_or(0);
+    let rank_of = |node: usize| rank[node];
     let virtual_points: usize = oriented
         .iter()
         .map(|&(from, to)| rank_of(to).saturating_sub(rank_of(from) + 1))
@@ -259,31 +254,30 @@ fn insert_virtual_points(
         } else {
             (width, height)
         };
-        if let Some(layer) = layers.get_mut(rank) {
-            position[node] = (rank, layer.len());
-            layer.push(Item {
-                node: Some(node),
-                along,
-                across,
-                group,
-                order: if layout.metrics.orthogonal_edges {
-                    node
-                } else {
-                    layer.len()
-                },
-            });
-        }
+        let layer = &mut layers[rank];
+        position[node] = (rank, layer.len());
+        layer.push(Item {
+            node: Some(node),
+            along,
+            across,
+            group,
+            order: if layout.metrics.drawing.orthogonal_edges {
+                node
+            } else {
+                layer.len()
+            },
+        });
     }
     let mut chains: Vec<Vec<(usize, usize)>> = Vec::with_capacity(oriented.len());
     for &(from, to) in oriented {
         budget.step()?;
-        let mut chain = vec![position.get(from).copied().unwrap_or((0, 0))];
+        let mut chain = Vec::with_capacity(rank_of(to).saturating_sub(rank_of(from)).max(1) + 1);
+        chain.push(position[from]);
         let (a, b) = (tree.node_group[from], tree.node_group[to]);
-        let shared = if layout.metrics.orthogonal_edges {
-            tree.shared(a, b).or(b).or(a)
-        } else {
-            tree.shared(a, b)
-        };
+        let mut shared = tree.shared(a, b);
+        if layout.metrics.drawing.orthogonal_edges {
+            shared = shared.or(b).or(a);
+        }
         for (layer_index, layer) in layers
             .iter_mut()
             .enumerate()
@@ -296,7 +290,7 @@ fn insert_virtual_points(
                 along: VIRTUAL_WIDTH,
                 across: 0.0,
                 group: shared,
-                order: if layout.metrics.orthogonal_edges {
+                order: if layout.metrics.drawing.orthogonal_edges {
                     to
                 } else {
                     layer.len()
@@ -304,7 +298,7 @@ fn insert_virtual_points(
             });
             chain.push((layer_index, layer.len() - 1));
         }
-        chain.push(position.get(to).copied().unwrap_or((0, 0)));
+        chain.push(position[to]);
         chains.push(chain);
     }
     fill_spans(&mut layers, &tree.paths);

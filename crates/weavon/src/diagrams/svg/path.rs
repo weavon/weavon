@@ -1,7 +1,6 @@
 //! Path data of SVG polylines, with rounded corners and crossing bridges.
 
 use super::push_num;
-use weavon_ast::SortCold as _;
 
 /// Appends a path command with its points, for example `M1 2` or `Q1 2 3 4`.
 pub(crate) fn push_command(out: &mut String, command: char, points: &[(f64, f64)]) {
@@ -56,10 +55,8 @@ pub(super) fn push_path_data(
     };
     push_command(out, 'M', &[first]);
     let mut drawn = first;
-    for index in 1..points.len().saturating_sub(1) {
-        let previous = points[index - 1];
-        let corner = points[index];
-        let next = points[index + 1];
+    for triple in points.windows(3) {
+        let (previous, corner, next) = (triple[0], triple[1], triple[2]);
         let (in_x, in_y) = (corner.0 - previous.0, corner.1 - previous.1);
         let (out_x, out_y) = (next.0 - corner.0, next.1 - corner.1);
         let in_len = in_x.hypot(in_y);
@@ -95,31 +92,29 @@ fn push_bridged_line(
     to: (f64, f64),
     bridges: &[(f64, f64)],
     bridge_radius: f64,
-) -> (f64, f64) {
+) {
     let dx = to.0 - from.0;
     let dy = to.1 - from.1;
     if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
-        return from;
+        return;
     }
     if dy.abs() >= 0.05 || dx.abs() < 0.05 || bridge_radius <= 0.0 {
         push_command(out, 'L', &[to]);
-        return to;
+        return;
     }
     let direction = if dx > 0.0 { 1.0 } else { -1.0 };
     let length = dx.abs();
-    let mut crossings: Vec<f64> = bridges
-        .iter()
-        .filter(|&&(_, y)| (y - from.1).abs() < 0.05)
-        .filter_map(|&(x, _)| {
-            let along = (x - from.0) * direction;
-            (along > 0.01 && along < length - 0.01).then_some(x)
-        })
-        .collect();
-    crossings
-        .sort_cold_by(|a, b| ((a - from.0) * direction).total_cmp(&((b - from.0) * direction)));
     let mut cursor = from.0;
-    let mut bridged = false;
-    for x in crossings {
+    for index in 0..bridges.len() {
+        let (x, y) = bridges[if dx > 0.0 {
+            index
+        } else {
+            bridges.len() - 1 - index
+        }];
+        let along = (x - from.0) * direction;
+        if (y - from.1).abs() >= 0.05 || along <= 0.01 || along >= length - 0.01 {
+            continue;
+        }
         let start = x - direction * bridge_radius;
         let end = x + direction * bridge_radius;
         let start_along = (start - from.0) * direction;
@@ -140,10 +135,6 @@ fn push_bridged_line(
         out.push(' ');
         push_num(out, from.1);
         cursor = end;
-        bridged = true;
     }
-    if (cursor - to.0).abs() > 1e-9 || !bridged {
-        push_command(out, 'L', &[to]);
-    }
-    to
+    push_command(out, 'L', &[to]);
 }

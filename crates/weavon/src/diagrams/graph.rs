@@ -22,10 +22,10 @@ mod geometry;
 mod layout;
 use super::metrics::Metrics;
 pub(crate) use edge::{EdgeLabel, End, draw_edge_labels, label_room, node_boxes, route};
-use geometry::orthogonal_rect_boundary;
 pub(crate) use layout::{BoxLayout, Layout, compute_layout};
 
 use std::collections::HashMap;
+use weavon_ast::SortCold as _;
 
 use super::budget::Budget;
 use super::style::{Property, Style, StyleMap};
@@ -381,6 +381,73 @@ pub(crate) struct NodeBox {
     pub(crate) size: (f64, f64),
 }
 
+pub(super) struct Drawing {
+    pub(super) layout: BoxLayout,
+    pub(super) boxes: Vec<layout::Rect>,
+    pub(super) routes: Vec<Vec<(f64, f64)>>,
+}
+
+pub(super) struct Connections<'a> {
+    pub(super) pairs: Vec<(Endpoint, Endpoint)>,
+    pub(super) labels: Vec<Option<&'a str>>,
+    pub(super) end_room: f64,
+}
+
+impl<'a> Connections<'a> {
+    pub(super) fn new(count: usize) -> Self {
+        Self {
+            pairs: Vec::with_capacity(count),
+            labels: Vec::with_capacity(count),
+            end_room: 0.0,
+        }
+    }
+
+    pub(super) fn push(&mut self, from: Endpoint, to: Endpoint, label: Option<&'a str>) {
+        self.pairs.push((from, to));
+        self.labels.push(label);
+    }
+}
+
+impl Layout<'_> {
+    pub(super) fn connect(
+        self,
+        sizes: &[(f64, f64)],
+        edges: Connections<'_>,
+        groups: &[Group],
+        nodes: Option<&[Node]>,
+        limits: Limits,
+        budget: &Budget,
+    ) -> crate::StrResult<Drawing> {
+        let room = label_room(&edges.labels).max(edges.end_room);
+        let layout = compute_layout(self, sizes, &edges.pairs, groups, room, limits, budget)?;
+        let boxes = node_boxes(&layout.node_center, sizes);
+        let end = |endpoint| match endpoint {
+            Endpoint::Node(i) => {
+                let shape = match nodes {
+                    Some(nodes) => nodes.get(i)?.shape,
+                    None => Shape::Box,
+                };
+                layout.node_end(i, sizes, shape)
+            }
+            Endpoint::Group(i) => layout.group_end(i),
+        };
+        let routes = route(
+            self,
+            &edges.pairs,
+            &layout.edge_middle,
+            &end,
+            &edges.labels,
+            &boxes,
+            budget,
+        )?;
+        Ok(Drawing {
+            layout,
+            boxes,
+            routes,
+        })
+    }
+}
+
 /// Lays out the graph with nodes of `sizes` and draws it. `draw` draws one
 /// node.
 ///
@@ -395,39 +462,44 @@ pub(crate) fn render_with(
     budget: &Budget,
     draw: &mut dyn FnMut(&mut Svg, NodeBox),
 ) -> crate::StrResult<Svg> {
-    for label in graph
-        .nodes
-        .iter()
-        .map(|node| node.label.as_str())
-        .chain(graph.edges.iter().filter_map(|edge| edge.label.as_deref()))
-        .chain(graph.groups.iter().map(|group| group.title.as_str()))
-        .chain(graph.accessible_name.as_deref())
-    {
+    let validate = |label: &str| {
         budget.step()?;
-        check_label(label)?;
+        check_label(label)
+    };
+    for node in &graph.nodes {
+        validate(&node.label)?;
     }
-    let edge_pairs: Vec<(Endpoint, Endpoint)> =
-        graph.edges.iter().map(|e| (e.from, e.to)).collect();
-    let edge_labels: Vec<Option<&str>> = graph
-        .edges
-        .iter()
-        .map(|edge| edge.label.as_deref())
-        .collect();
+    let mut edges = Connections::new(graph.edges.len());
+    for edge in &graph.edges {
+        if let Some(label) = &edge.label {
+            validate(label)?;
+        }
+        edges.push(edge.from, edge.to, edge.label.as_deref());
+    }
+    for group in &graph.groups {
+        validate(&group.title)?;
+    }
+    if let Some(name) = &graph.accessible_name {
+        validate(name)?;
+    }
     let options = Layout {
         direction: graph.direction,
         metrics,
     };
-    let layout = compute_layout(
-        options,
+    let Drawing {
+        layout,
+        boxes,
+        routes,
+    } = options.connect(
         sizes,
-        &edge_pairs,
+        edges,
         &graph.groups,
-        label_room(&edge_labels),
+        Some(&graph.nodes),
         graph.limits,
         budget,
     )?;
-
-    let mut svg = Svg::new(ids, *theme).with_metrics(metrics);
+    let mut svg = Svg::with_metrics(ids, *theme, metrics);
+    let mut titles = Vec::new();
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
             let (group_fill, group_stroke) = match theme.neo_color(index) {
@@ -444,28 +516,32 @@ pub(crate) fn render_with(
                 group_stroke,
                 true,
             );
+            let text = one_line(&graph.groups[index].title);
+            if !text.is_empty() {
+                let (x, y) = (x0 + GROUP_TITLE_PAD, y0 + 4.0);
+                titles.push(GroupTitle {
+                    area: (
+                        x,
+                        y,
+                        x + bold_text_width(&text),
+                        y + metrics.drawing.line_height,
+                    ),
+                    text,
+                    fill: group_fill,
+                    crossed: false,
+                });
+            }
         }
     }
-    let boxes = node_boxes(&layout.node_center, sizes);
-    let end = |end: Endpoint| match end {
-        Endpoint::Node(index) => layout.node_end(index, sizes, graph.nodes.get(index)?.shape),
-        Endpoint::Group(group) => layout.group_end(group),
-    };
-    let routes = route(
-        options,
-        &edge_pairs,
-        &layout.edge_middle,
-        &end,
-        &edge_labels,
-        &boxes,
-        budget,
-    )?;
-    let bridges = if metrics.orthogonal_edges {
-        geometry::edge_bridges(&routes, budget)?
+    let bridges = if metrics.drawing.orthogonal_edges {
+        let mut bridges = geometry::analyze(&routes, false, budget)?.bridges;
+        for crossings in &mut bridges {
+            crossings.sort_cold_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        bridges
     } else {
         Vec::new()
     };
-    let mut titles = group_titles(graph, &layout, theme, metrics.line_height);
     let mut labels = Vec::new();
     for (index, (edge, points)) in graph.edges.iter().zip(routes).enumerate() {
         budget.step()?;
@@ -492,7 +568,7 @@ pub(crate) fn render_with(
             (edge.tail, edge.head),
         );
         if let Some(label) = &edge.label {
-            labels.push((points, label.clone()));
+            labels.push((points, label.as_str()));
         }
     }
     let mut obstacles = boxes;
@@ -538,31 +614,6 @@ struct GroupTitle {
     fill: &'static str,
     /// Whether an edge goes through the title.
     crossed: bool,
-}
-
-fn group_titles(
-    graph: &Graph,
-    layout: &BoxLayout,
-    theme: &Theme,
-    line_height: f64,
-) -> Vec<GroupTitle> {
-    layout
-        .group_order
-        .iter()
-        .filter_map(|&index| {
-            let (x, y, ..) = layout.group_boxes.get(index).copied().flatten()?;
-            let text = one_line(&graph.groups.get(index)?.title);
-            let (x, y) = (x + GROUP_TITLE_PAD, y + 4.0);
-            (!text.is_empty()).then(|| GroupTitle {
-                area: (x, y, x + bold_text_width(&text), y + line_height),
-                text,
-                fill: theme
-                    .neo_color(index)
-                    .map_or(theme.group_fill, |(fill, _)| fill),
-                crossed: false,
-            })
-        })
-        .collect()
 }
 
 fn draw_node(svg: &mut Svg, node: &Node, style: &Style, place: NodeBox) {

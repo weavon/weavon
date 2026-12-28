@@ -11,10 +11,18 @@
 
 /// The sizes and spacing of one diagram language.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Metrics {
+pub(crate) struct DrawingMetrics {
     /// The space between the drawing and the edge of the canvas.
     pub(crate) canvas_margin: f64,
     pub(crate) line_height: f64,
+    pub(crate) bend_radius: f64,
+    pub(crate) bridge_radius: f64,
+    pub(crate) orthogonal_edges: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Metrics {
+    pub(crate) drawing: &'static DrawingMetrics,
     /// The space between two ranks.
     pub(crate) rank_gap: f64,
     /// The space between two nodes of one rank.
@@ -31,35 +39,33 @@ pub(crate) struct Metrics {
     pub(crate) node_pad_y: f64,
     /// The narrowest label of a plain box node.
     pub(crate) node_min_width: f64,
-    /// The radius of an edge corner.
-    pub(crate) bend_radius: f64,
     /// The base spacing between the ports of edges on one node side.
     pub(crate) port_spacing: f64,
-    /// The radius of the bend of a horizontal edge over a vertical edge
-    /// at a crossing.
-    pub(crate) bridge_radius: f64,
     /// The smallest distance between the lanes of one channel when many
     /// edges cross the same rank boundary.
     pub(crate) lane_spacing: f64,
-    /// Whether an edge turns with a rounded corner and runs along the ranks.
-    pub(crate) orthogonal_edges: bool,
 }
 
 pub(crate) const MERMAID_LINE_HEIGHT: f64 = 21.0;
 
 impl Metrics {
+    pub(crate) const MERMAID: Self = Self::mermaid();
+    pub(crate) const WEAVON: Self = Self::weavon();
+
     pub(crate) fn label_size(&self, lines: &[String]) -> (f64, f64) {
-        (
-            super::svg::label_size(lines).0,
-            lines.len().max(1) as f64 * self.line_height,
-        )
+        self.drawing.label_size(lines)
     }
 
     /// The values of the default Mermaid 12.4.1 look.
     pub(crate) const fn mermaid() -> Metrics {
         Metrics {
-            canvas_margin: 8.0,
-            line_height: MERMAID_LINE_HEIGHT,
+            drawing: &DrawingMetrics {
+                canvas_margin: 8.0,
+                line_height: MERMAID_LINE_HEIGHT,
+                bend_radius: 7.0,
+                bridge_radius: 6.0,
+                orthogonal_edges: true,
+            },
             rank_gap: 40.0,
             node_gap: 40.0,
             group_pad: 24.0,
@@ -68,19 +74,21 @@ impl Metrics {
             node_pad_x: 16.0,
             node_pad_y: 12.0,
             node_min_width: 120.0,
-            bend_radius: 7.0,
             port_spacing: 22.0,
-            bridge_radius: 6.0,
             lane_spacing: 16.0,
-            orthogonal_edges: true,
         }
     }
 
     /// The values that DOT and D2 used before the Mermaid alignment.
     pub(crate) const fn weavon() -> Metrics {
         Metrics {
-            canvas_margin: 16.0,
-            line_height: super::svg::LINE_HEIGHT,
+            drawing: &DrawingMetrics {
+                canvas_margin: 16.0,
+                line_height: super::svg::LINE_HEIGHT,
+                bend_radius: 10.0,
+                bridge_radius: 0.0,
+                orthogonal_edges: false,
+            },
             rank_gap: 60.0,
             node_gap: 36.0,
             group_pad: 14.0,
@@ -89,11 +97,17 @@ impl Metrics {
             node_pad_x: 14.0,
             node_pad_y: 9.0,
             node_min_width: 24.0,
-            bend_radius: 10.0,
             port_spacing: 0.0,
-            bridge_radius: 0.0,
             lane_spacing: 0.0,
-            orthogonal_edges: false,
         }
+    }
+}
+
+impl DrawingMetrics {
+    pub(crate) fn label_size(&self, lines: &[String]) -> (f64, f64) {
+        (
+            super::svg::label_size(lines).0,
+            lines.len().max(1) as f64 * self.line_height,
+        )
     }
 }

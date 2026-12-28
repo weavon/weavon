@@ -136,7 +136,7 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
         &graph,
         &sizes,
         (chart.ids, &chart.theme),
-        &super::metrics::Metrics::weavon(),
+        &super::metrics::Metrics::WEAVON,
         chart.budget,
         &mut |svg, node| {
             if let Some(element) = elements.get(node.index) {

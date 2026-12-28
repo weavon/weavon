@@ -8,11 +8,8 @@
 use std::collections::HashMap;
 
 use super::budget::Budget;
-use super::graph::Layout;
-use super::graph::{
-    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_labels, label_room,
-    node_boxes, route,
-};
+use super::graph::{Connections, Drawing, Layout};
+use super::graph::{Direction, Endpoint, Limits, check_label, draw_edge_labels};
 use super::metrics::Metrics;
 use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
@@ -487,47 +484,27 @@ fn layout_and_draw(
 ) -> crate::StrResult<String> {
     let metrics: Vec<EntityMetrics> = diagram.entities.iter().map(measure_entity).collect();
     let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
-    let edge_pairs: Vec<(Endpoint, Endpoint)> = diagram
-        .relations
-        .iter()
-        .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
-        .collect();
-    let edge_labels: Vec<Option<&str>> = diagram
-        .relations
-        .iter()
-        .map(|relation| relation.label.as_deref())
-        .collect();
-
-    let layout = compute_layout(
-        Layout {
-            direction: diagram.direction,
-            metrics: &Metrics::mermaid(),
-        },
-        &sizes,
-        &edge_pairs,
-        &[],
-        label_room(&edge_labels),
-        diagram.limits,
-        budget,
-    )?;
-
-    let mut svg = Svg::new(ids, *theme).with_metrics(&Metrics::mermaid());
+    let mut edges = Connections::new(diagram.relations.len());
+    for r in &diagram.relations {
+        edges.push(
+            Endpoint::Node(r.from),
+            Endpoint::Node(r.to),
+            r.label.as_deref(),
+        );
+    }
+    let Drawing {
+        layout,
+        boxes,
+        routes,
+    } = Layout {
+        direction: diagram.direction,
+        metrics: &Metrics::MERMAID,
+    }
+    .connect(&sizes, edges, &[], None, diagram.limits, budget)?;
+    let mut svg = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
     let mut labels = Vec::new();
 
     // Draw relationship lines first (behind entity boxes).
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    let routes = route(
-        Layout {
-            direction: diagram.direction,
-            metrics: &Metrics::mermaid(),
-        },
-        &edge_pairs,
-        &layout.edge_middle,
-        &|end| layout.node_end(end.node()?, &sizes, Shape::Box),
-        &edge_labels,
-        &boxes,
-        budget,
-    )?;
     for (rel, points) in diagram.relations.iter().zip(routes) {
         budget.step()?;
         svg.polyline_rounded(
@@ -538,7 +515,7 @@ fn layout_and_draw(
             Some(rel.right.marker()),
         );
         if let Some(label) = &rel.label {
-            labels.push((points, label.clone()));
+            labels.push((points, label.as_str()));
         }
     }
 

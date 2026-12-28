@@ -8,7 +8,7 @@ mod area;
 mod path;
 mod text;
 
-use super::metrics::Metrics;
+use super::metrics::{DrawingMetrics, Metrics};
 pub(crate) use path::{push_command, push_polyline};
 
 use crate::util::{cat3, push_parts, push_u64};
@@ -251,26 +251,26 @@ pub(crate) struct Svg {
     ids: String,
     /// The colors of the drawing.
     theme: Theme,
-    pub(super) metrics: Metrics,
+    pub(super) metrics: &'static DrawingMetrics,
 }
 
 impl Svg {
     /// Starts a drawing. `ids` is the identifier prefix of its markers and
     /// `theme` gives its colors.
     pub(crate) fn new(ids: &str, theme: Theme) -> Svg {
+        Self::with_metrics(ids, theme, &Metrics::WEAVON)
+    }
+
+    #[inline(never)]
+    pub(crate) fn with_metrics(ids: &str, theme: Theme, metrics: &Metrics) -> Self {
         Svg {
             body: String::new(),
             area: Area::Empty,
             markers: [false; Marker::COUNT],
             ids: ids.to_owned(),
             theme,
-            metrics: Metrics::weavon(),
+            metrics: metrics.drawing,
         }
-    }
-
-    pub(crate) fn with_metrics(mut self, metrics: &Metrics) -> Self {
-        self.metrics = *metrics;
-        self
     }
 
     /// Returns the colors of the drawing.

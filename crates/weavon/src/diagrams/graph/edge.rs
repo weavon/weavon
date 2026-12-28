@@ -1,8 +1,8 @@
 //! Edge lines and edge labels of the graph diagrams.
 
-use std::collections::HashMap;
+use weavon_ast::SortCold as _;
 
-use super::{Endpoint, Layout, Metrics, Shape};
+use super::{Endpoint, Layout, Shape};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::layout::{BoxLayout, Rect};
 use crate::diagrams::svg::{Anchor, LINE_HEIGHT, Svg, label_lines, label_size};
@@ -19,8 +19,7 @@ const MAX_BOW: f64 = 160.0;
 #[derive(Clone, Copy, Default)]
 struct Parallel {
     total: usize,
-    /// The number of edges that have their points.
-    done: usize,
+    number: usize,
     /// The largest size of a label across the edges.
     label: f64,
 }
@@ -48,10 +47,8 @@ pub(crate) fn label_room(labels: &[Option<&str>]) -> f64 {
 }
 
 /// Draws an edge label centered at `(x, y)`.
-fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
+fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, lines: &[String], (width, height): Point) {
     let theme = svg.theme();
-    let lines = label_lines(label);
-    let (width, height) = svg.metrics.label_size(&lines);
     svg.rect(
         x - width / 2.0 - 6.0,
         y - height / 2.0 - 2.0,
@@ -61,7 +58,7 @@ fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
         theme.background,
         false,
     );
-    svg.text(x, y, &lines, Anchor::Middle, false);
+    svg.text(x, y, lines, Anchor::Middle, false);
 }
 
 /// The place and the outline of the end of an edge.
@@ -151,17 +148,21 @@ fn turn((x, y): Point, horizontal: bool) -> Point {
 /// The point where an edge toward `toward` leaves the side of `end` that
 /// faces the next rank. The point moves a little toward the target, so the
 /// edges of one node spread over its side.
-fn port(end: &End, toward: Point, shift: f64, horizontal: bool) -> Point {
+fn port(end: &End, toward: Point, shift: Option<f64>, horizontal: bool) -> Point {
     let center = turn(end.center, horizontal);
     let size = turn(end.size, horizontal);
     let half = (size.0 / 2.0, size.1 / 2.0);
     let target = turn(toward, horizontal);
     let away = target.1 - center.1;
-    if away.abs() <= half.1 {
-        return boundary(end.shape, end.size, end.center, toward);
-    }
-    let (pull, limit) = if end.wide { (1.0, 0.9) } else { (0.2, 0.6) };
-    let offset = ((target.0 - center.0) * pull).clamp(-half.0 * limit, half.0 * limit) + shift;
+    let offset = if let Some(shift) = shift {
+        if away.abs() <= half.1 {
+            return boundary(end.shape, end.size, end.center, toward);
+        }
+        let (pull, limit) = if end.wide { (1.0, 0.9) } else { (0.2, 0.6) };
+        ((target.0 - center.0) * pull).clamp(-half.0 * limit, half.0 * limit) + shift
+    } else {
+        (target.0 - center.0).clamp(-half.0, half.0)
+    };
     let reach = reach_at(end.shape, horizontal, half, offset);
     turn(
         (center.0 + offset, center.1 + reach * away.signum()),
@@ -190,7 +191,14 @@ pub(super) fn enters(a: Point, b: Point, rect: &Rect) -> bool {
 /// The bends that keep the segment from `port` to `next` out of the nodes.
 /// A node beside the node of the port needs one bend after it. A node in the
 /// way needs one bend before it and one bend after it.
-fn detour(port: Point, next: Point, own: &End, nodes: &[Rect], horizontal: bool) -> Vec<Point> {
+fn detour(
+    points: &mut Vec<Point>,
+    port: Point,
+    next: Point,
+    own: &End,
+    nodes: &[Rect],
+    horizontal: bool,
+) {
     let (start, target) = (turn(port, horizontal), turn(next, horizontal));
     let away = (target.1 - start.1).signum();
     let hit = nodes
@@ -216,15 +224,16 @@ fn detour(port: Point, next: Point, own: &End, nodes: &[Rect], horizontal: bool)
         })
         .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
     let Some((left, near, right, far)) = hit else {
-        return Vec::new();
+        return;
     };
     let (near, far) = (near - 4.0, far + 4.0);
     if far >= target.1 * away {
-        return Vec::new();
+        return;
     }
     let bend = |across: f64, along: f64| turn((across, along * away), horizontal);
     if near < start.1 * away {
-        return vec![bend(start.0, far)];
+        points.push(bend(start.0, far));
+        return;
     }
     let middle = f64::midpoint(start.0, target.0);
     let side = if middle - left < right - middle {
@@ -232,7 +241,8 @@ fn detour(port: Point, next: Point, own: &End, nodes: &[Rect], horizontal: bool)
     } else {
         right + 12.0
     };
-    vec![bend(side, near), bend(side, far)]
+    points.push(bend(side, near));
+    points.push(bend(side, far));
 }
 
 /// The points of each edge, or an empty list for an edge with no place.
@@ -246,59 +256,43 @@ pub(crate) fn route(
     budget: &Budget,
 ) -> crate::StrResult<Vec<Vec<Point>>> {
     let horizontal = layout.direction.horizontal();
-    let mut parallel: HashMap<(Endpoint, Endpoint), Parallel> = HashMap::new();
-    let key = |a: Endpoint, b: Endpoint| if a <= b { (a, b) } else { (b, a) };
-    for (index, (&(from, to), middle)) in pairs.iter().zip(middles).enumerate() {
+    let key = |index: usize| {
+        let (a, b) = pairs[index];
+        if a <= b { (a, b) } else { (b, a) }
+    };
+    let mut direct = Vec::new();
+    for (index, middle) in middles.iter().take(pairs.len()).enumerate() {
         if middle.is_empty() {
-            let group = parallel.entry(key(from, to)).or_default();
-            group.total += 1;
-            if let Some(&Some(label)) = labels.get(index) {
-                let across = turn(label_size(&label_lines(label)), horizontal).0;
-                group.label = group.label.max(across + 16.0);
+            direct.push(index);
+        }
+    }
+    direct.sort_cold_by_key(|&i| key(i));
+    let mut parallel = vec![Parallel::default(); pairs.len()];
+    for group in direct.chunk_by(|&a, &b| key(a) == key(b)) {
+        let mut width = 0.0_f64;
+        for &i in group {
+            if let Some(&Some(label)) = labels.get(i) {
+                width = width.max(turn(label_size(&label_lines(label)), horizontal).0 + 16.0);
             }
+        }
+        for (number, &i) in group.iter().enumerate() {
+            parallel[i] = Parallel {
+                total: group.len(),
+                number,
+                label: width,
+            };
         }
     }
     let mut routes = Vec::with_capacity(pairs.len());
-    for (&(source, target), middle) in pairs.iter().zip(middles) {
+    for ((&(source, target), middle), group) in pairs.iter().zip(middles).zip(parallel) {
         budget.step()?;
         let (Some(from), Some(to)) = (end(source), end(target)) else {
             routes.push(Vec::new());
             continue;
         };
-        let mut group = Parallel::default();
-        if middle.is_empty()
-            && let Some(slot) = parallel.get_mut(&key(source, target))
-        {
-            group = *slot;
-            slot.done += 1;
-        }
-        let (number, total) = (group.done, group.total.max(1));
+        let (number, total) = (group.number, group.total.max(1));
         if source == target {
             routes.push(self_loop(from.center, from.size, from.shape, number));
-            continue;
-        }
-        if layout.metrics.orthogonal_edges && !middle.is_empty() {
-            let endpoint = |end: &End, toward: Point| {
-                let center = turn(end.center, horizontal);
-                let size = turn(end.size, horizontal);
-                let half = (size.0 / 2.0, size.1 / 2.0);
-                let target = turn(toward, horizontal);
-                let offset = (target.0 - center.0).clamp(-half.0, half.0);
-                let reach = reach_at(end.shape, horizontal, half, offset);
-                turn(
-                    (
-                        center.0 + offset,
-                        center.1 + reach * (target.1 - center.1).signum(),
-                    ),
-                    horizontal,
-                )
-            };
-            let mut points = Vec::with_capacity(middle.len() + 2);
-            points.push(endpoint(&from, middle[0]));
-            points.extend_from_slice(middle);
-            points.push(endpoint(&to, middle[middle.len() - 1]));
-            points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-            routes.push(simplify(points));
             continue;
         }
         let side = turn(from.size, horizontal)
@@ -306,19 +300,28 @@ pub(crate) fn route(
             .min(turn(to.size, horizontal).0);
         let gap = PARALLEL_GAP.min(side * 0.7 / total as f64);
         let place = number as f64 - (total - 1) as f64 / 2.0;
-        let shift = place * gap;
+        let shift =
+            (!layout.metrics.drawing.orthogonal_edges || middle.is_empty()).then_some(place * gap);
         let first = middle.first().copied().unwrap_or(to.center);
         let start = port(&from, first, shift, horizontal);
         let last = middle.last().copied().unwrap_or(from.center);
         let finish = port(&to, last, shift, horizontal);
-        let mut points = vec![start];
+        let mut points = Vec::with_capacity(middle.len() + 6);
+        points.push(start);
+        if shift.is_none() {
+            points.extend_from_slice(middle);
+            points.push(finish);
+            dedup(&mut points);
+            routes.push(simplify(points));
+            continue;
+        }
         let next = middle.first().copied().unwrap_or(finish);
-        points.extend(detour(start, next, &from, nodes, horizontal));
+        detour(&mut points, start, next, &from, nodes, horizontal);
         points.extend_from_slice(middle);
         let last = points[points.len() - 1];
-        let mut bends = detour(finish, last, &to, nodes, horizontal);
-        bends.reverse();
-        points.append(&mut bends);
+        let from_end = points.len();
+        detour(&mut points, finish, last, &to, nodes, horizontal);
+        points[from_end..].reverse();
         // Parallel edges with labels bow out, so each label is on its edge.
         if total > 1 && group.label > gap && points.len() == 1 {
             let middle = turn(
@@ -337,12 +340,19 @@ pub(crate) fn route(
     Ok(routes)
 }
 
+pub(super) fn dedup(points: &mut Vec<Point>) {
+    points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
+}
+
 /// Removes each point that is on the line between its neighbours, so a line
 /// has a bend only where its direction changes.
-fn simplify(points: Vec<Point>) -> Vec<Point> {
-    let mut out: Vec<Point> = Vec::with_capacity(points.len());
-    for (index, &point) in points.iter().enumerate() {
-        if let (Some(&before), Some(&after)) = (out.last(), points.get(index + 1)) {
+fn simplify(mut points: Vec<Point>) -> Vec<Point> {
+    let mut kept = 0;
+    for index in 0..points.len() {
+        let point = points[index];
+        if kept > 0 && index + 1 < points.len() {
+            let before: Point = points[kept - 1];
+            let after = points[index + 1];
             let (dx, dy) = (after.0 - before.0, after.1 - before.1);
             let length = dx.hypot(dy);
             let off = (dx * (point.1 - before.1) - dy * (point.0 - before.0)).abs();
@@ -350,13 +360,15 @@ fn simplify(points: Vec<Point>) -> Vec<Point> {
                 continue;
             }
         }
-        out.push(point);
+        points[kept] = point;
+        kept += 1;
     }
-    out
+    points.truncate(kept);
+    points
 }
 
 /// A label of an edge and the points of that edge.
-pub(crate) type EdgeLabel = (Vec<(f64, f64)>, String);
+pub(crate) type EdgeLabel<'a> = (Vec<Point>, &'a str);
 
 /// The fractions of an edge that a label tries, nearest to the middle first.
 const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
@@ -369,40 +381,21 @@ pub(crate) fn draw_edge_labels(
     obstacles: &[Rect],
     budget: &Budget,
 ) -> crate::StrResult<()> {
-    let placed = place_edge_labels(labels, obstacles, &svg.metrics, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(svg, x, y, &label);
-    }
-    Ok(())
-}
-
-/// Places each edge label near the middle of its edge so that no two label
-/// boxes overlap and no label box covers a box in `obstacles` (the nodes).
-///
-/// A label first slides along its edge, then moves across it, so it stays as
-/// close to the middle of the edge as the other boxes allow.
-fn place_edge_labels(
-    labels: Vec<EdgeLabel>,
-    obstacles: &[Rect],
-    metrics: &Metrics,
-    budget: &Budget,
-) -> Vec<((f64, f64), String)> {
     let mut taken: Vec<Rect> = Vec::new();
-    let mut placed = Vec::with_capacity(labels.len());
+
     for (points, label) in labels {
         if budget.spent() {
             break;
         }
-        let lines = label_lines(&label);
-        let (width, height) = metrics.label_size(&lines);
+        let lines = label_lines(label);
+        let (width, height) = svg.metrics.label_size(&lines);
         let size = (width + 12.0, height + 4.0);
         let anchor = free_anchor(
             &points,
             size,
             &taken,
             obstacles,
-            metrics.orthogonal_edges,
+            svg.metrics.orthogonal_edges,
             budget,
         );
         taken.push((
@@ -411,9 +404,9 @@ fn place_edge_labels(
             anchor.0 + size.0 / 2.0,
             anchor.1 + size.1 / 2.0,
         ));
-        placed.push((anchor, label));
+        draw_edge_label(svg, anchor.0, anchor.1, &lines, (width, height));
     }
-    placed
+    budget.check()
 }
 
 fn boxes_overlap(a: &Rect, b: &Rect) -> bool {
@@ -496,7 +489,7 @@ fn free_anchor(
         .chain(obstacles)
         .map(|other| other.3)
         .fold(f64::NEG_INFINITY, f64::max);
-    let ((x, _), _) = EdgePath::new(points).at(0.5);
+    let ((x, _), _) = path.at(0.5);
     let y = if bottom.is_finite() {
         bottom + size.1 / 2.0 + 8.0
     } else {

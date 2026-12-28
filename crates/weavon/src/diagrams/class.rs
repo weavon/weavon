@@ -11,10 +11,10 @@ use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::budget::Budget;
-use super::graph::Layout;
+use super::graph::{Connections, Drawing, Layout};
 use super::graph::{
-    Direction, Endpoint, Group, Limits, MAX_GROUPS, Shape, check_label, compute_layout,
-    draw_edge_labels, label_room, node_boxes, one_line, route,
+    Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, draw_edge_labels, label_room,
+    one_line,
 };
 use super::metrics::Metrics;
 use super::source::strip_comment;
@@ -667,7 +667,7 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
 
 fn measure_note(text: &str) -> ClassMetrics {
     let lines = label_lines(text);
-    let (width, height) = Metrics::mermaid().label_size(&lines);
+    let (width, height) = Metrics::MERMAID.label_size(&lines);
     ClassMetrics {
         width: (width + NOTE_PAD * 2.0).max(90.0),
         height: height + NOTE_PAD,
@@ -727,54 +727,37 @@ fn layout_and_draw(
     budget: &Budget,
 ) -> crate::StrResult<String> {
     let class_count = diagram.classes.len();
-    let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
-    let note_metrics: Vec<ClassMetrics> = diagram
-        .notes
-        .iter()
-        .map(|note| measure_note(&note.text))
-        .collect();
-    let sizes: Vec<(f64, f64)> = metrics
-        .iter()
-        .chain(&note_metrics)
-        .map(|m| (m.width, m.height))
-        .collect();
-    let note_places = diagram
-        .notes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, note)| Some((class_count + index, note.class?)));
-    let layout_pairs: Vec<(Endpoint, Endpoint)> = diagram
-        .edges
-        .iter()
-        .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
-        .chain(note_places.map(|(from, to)| (Endpoint::Node(from), Endpoint::Node(to))))
-        .collect();
-    let edge_labels: Vec<Option<&str>> = diagram
-        .edges
-        .iter()
-        .map(|edge| edge.label.as_deref())
-        .collect();
-    let end_labels: Vec<Option<&str>> = diagram
-        .edges
-        .iter()
-        .flat_map(|edge| [edge.start_label.as_deref(), edge.end_label.as_deref()])
-        .collect();
-    let label_room = label_room(&edge_labels).max(label_room(&end_labels));
-
-    let layout = compute_layout(
-        Layout {
-            direction: diagram.direction,
-            metrics: &Metrics::mermaid(),
-        },
-        &sizes,
-        &layout_pairs,
-        &diagram.groups,
-        label_room,
-        diagram.limits,
-        budget,
-    )?;
-
-    let mut svg = Svg::new(ids, *theme).with_metrics(&Metrics::mermaid());
+    let mut metrics: Vec<_> = diagram.classes.iter().map(measure_class).collect();
+    let mut edges = Connections::new(diagram.edges.len() + diagram.notes.len());
+    for edge in &diagram.edges {
+        edges.push(
+            Endpoint::Node(edge.from),
+            Endpoint::Node(edge.to),
+            edge.label.as_deref(),
+        );
+        edges.end_room = edges.end_room.max(label_room(&[
+            edge.start_label.as_deref(),
+            edge.end_label.as_deref(),
+        ]));
+    }
+    for note in &diagram.notes {
+        if let Some(class) = note.class {
+            edges.push(Endpoint::Node(metrics.len()), Endpoint::Node(class), None);
+        }
+        metrics.push(measure_note(&note.text));
+    }
+    let sizes: Vec<_> = metrics.iter().map(|m| (m.width, m.height)).collect();
+    let (metrics, note_metrics) = metrics.split_at(class_count);
+    let Drawing {
+        layout,
+        boxes,
+        routes,
+    } = Layout {
+        direction: diagram.direction,
+        metrics: &Metrics::MERMAID,
+    }
+    .connect(&sizes, edges, &diagram.groups, None, diagram.limits, budget)?;
+    let mut svg = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
 
     // Namespace boxes behind classes.
     for &idx in &layout.group_order {
@@ -806,19 +789,6 @@ fn layout_and_draw(
 
     // Relationships.
     let mut labels = Vec::new();
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    let routes = route(
-        Layout {
-            direction: diagram.direction,
-            metrics: &Metrics::mermaid(),
-        },
-        &layout_pairs,
-        &layout.edge_middle,
-        &|end| layout.node_end(end.node()?, &sizes, Shape::Box),
-        &edge_labels,
-        &boxes,
-        budget,
-    )?;
     for (edge, points) in diagram.edges.iter().zip(routes) {
         budget.step()?;
         svg.polyline_rounded(
@@ -835,7 +805,7 @@ fn layout_and_draw(
             draw_endpoint_label(&mut svg, &points, label, false);
         }
         if let Some(label) = &edge.label {
-            labels.push((points, label.clone()));
+            labels.push((points, label.as_str()));
         }
     }
 
@@ -845,7 +815,7 @@ fn layout_and_draw(
         &mut svg,
         &diagram.classes,
         &layout.node_center,
-        &metrics,
+        metrics,
         &styles,
         theme,
         budget,
@@ -854,7 +824,7 @@ fn layout_and_draw(
     draw_notes(
         &mut svg,
         &diagram.notes,
-        &note_metrics,
+        note_metrics,
         layout.node_center.get(class_count..).unwrap_or_default(),
         theme,
         budget,
