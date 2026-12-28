@@ -334,10 +334,6 @@ class WorkflowAuditTests(GateTestCase):
         all_tools = "tool: cargo-deny@0.22.1,cargo-audit@0.23.0,cargo-semver-checks@0.52.0\n"
         check_tools = "tool: cargo-deny@0.22.1,cargo-audit@0.23.0\n"
         semver_tools = "tool: cargo-semver-checks@0.52.0\n"
-        semver_install = (
-            "      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2\n"
-            "        with:\n          " + semver_tools
-        )
         cases = [
             (".github/workflows/ci.yml", check_tools, "tool: cargo-deny,cargo-audit\n", "tool must be exactly"),
             (".github/workflows/ci.yml", check_tools, "tool: cargo-deny@latest,cargo-audit@0.23.0\n", "tool must be exactly"),
@@ -346,7 +342,6 @@ class WorkflowAuditTests(GateTestCase):
             (".github/workflows/ci.yml", check_tools, all_tools, "tool must be exactly"),
             (".github/workflows/ci.yml", semver_tools, "tool: cargo-semver-checks@0.51.0\n", "tool must be exactly"),
             (".github/workflows/ci.yml", semver_tools, all_tools, "tool must be exactly"),
-            (".github/workflows/ci.yml", semver_install, "", "job 'semver': the gate calls need a taiki-e/install-action@ step"),
             (".github/workflows/release.yml", all_tools, check_tools, "tool must be exactly"),
             (".github/workflows/publish.yml", all_tools, check_tools, "tool must be exactly"),
         ]
@@ -354,6 +349,10 @@ class WorkflowAuditTests(GateTestCase):
             with self.subTest(workflow=rel, tool=new):
                 reason = self._audit_with(rel, lambda text: text.replace(old, new))
                 self.assertIn(message, reason)
+
+        semver_install = r"      - uses: taiki-e/install-action@[0-9a-f]{40}.*\n        with:\n          " + re.escape(semver_tools)
+        reason = self._audit_with(gate.workflow_audit.CI, lambda t: re.sub(semver_install, "", t, count=1))
+        self.assertIn("job 'semver': the gate calls need a taiki-e/install-action@ step", reason)
 
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
         reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 75\n", "", 1))
@@ -428,8 +427,10 @@ class WorkflowAuditTests(GateTestCase):
                 self.assertRegex(reason, r"^(setup|build|package|publish|retry|moderate): \S")
 
     def test_planted_fault_unpinned_action_fails(self) -> None:
-        pin = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
-        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace(pin, "actions/checkout@v4", 1))
+        reason = self._audit_with(
+            gate.workflow_audit.PAGES,
+            lambda t: re.sub(r"actions/checkout@[0-9a-f]{40}", "actions/checkout@v4", t, count=1),
+        )
         self.assertIn("pin 'actions/checkout@v4' to a full commit SHA", reason)
 
     def test_planted_fault_checkout_that_keeps_the_token_fails(self) -> None:
@@ -509,16 +510,16 @@ class WorkflowAuditTests(GateTestCase):
         self.assertEqual(publish["steps"][1]["with"]["node-version"], "24.24.0", "Node 24.24.0 comes with npm 11.21.3 for Trusted Publishing")
 
     def test_planted_fault_token_job_that_builds_or_gets_write_access_fails(self) -> None:
-        checkout = (
-            "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n"
-            "        with:\n          persist-credentials: false\n"
-        )
-        for job, first in (
-            ("publish-npm", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: npm-package\n"),
-            ("publish-pypi", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: python-dist\n"),
-        ):
+        def add_checkout(text: str, artifact: str) -> str:
+            pin = re.search(r"actions/checkout@[0-9a-f]{40}", text)
+            self.assertIsNotNone(pin)
+            checkout = f"      - uses: {pin[0]}\n        with:\n          persist-credentials: false\n"
+            download = r"      - uses: actions/download-artifact@[0-9a-f]{40}.*\n        with:\n          name: "
+            return re.sub(download + artifact + "\n", checkout + r"\g<0>", text, count=1)
+
+        for job, artifact in (("publish-npm", "npm-package"), ("publish-pypi", "python-dist")):
             with self.subTest(job=job):
-                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(first, checkout + first, 1))
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: add_checkout(t, artifact))
                 self.assertIn(f"job {job!r} step", reason)
                 self.assertIn("a job with `id-token: write` must not check out or build the repository", reason)
         token = "    environment: npm\n    permissions:\n      id-token: write\n"

@@ -175,7 +175,7 @@ Each crate keeps its fuzz targets in `crates/CRATE/fuzz/`. Follow the layout of 
 
 Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows. `release.yml` builds the archives and the GitHub Release, `publish.yml` publishes the crates and the Python, Node.js, and VS Code packages, and `docker.yml` builds the container image.
 
-When a fault in the gate stops the publish run of a released tag, correct the gate on `main`. Then run `publish.yml` from `main` with the `tag` input. The run builds the packages from the tag. It takes the gate and the build flags from the files of `main` that `GATE_FILES` in `publish.yml` lists. A dry run with the `pypi` input puts the checked wheels and the source distribution in the artifact `python-dist`. The registry environments accept only `v*` tags, so a run from `main` cannot upload a package.
+To run `publish.yml` manually, select the release tag and the registries to publish. The workflow rejects branches and uses the code and gate from the selected tag. For a PyPI dry run, use `gh workflow run publish.yml --ref vX.Y.Z -f pypi=true -f dry-run=true`. The `python-dist` artifact contains the checked wheels and the source distribution. Set `dry-run` to `false` to upload the packages.
 
 1. Set the new version in these files. The `verify-version` job of `release.yml` and `publish.yml` runs the gate check `release-manifests`, which stops when one of them is different from the tag.
    - `Cargo.toml` (`[workspace.package]` and each `weavon-*` line in `[workspace.dependencies]`)
