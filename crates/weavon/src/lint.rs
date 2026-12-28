@@ -33,7 +33,7 @@ use weavon_core::{
     ByteSpan, Context, Diagnostic, FileId, ProgressEvent, SourceMap, SpanTable, Stage,
 };
 
-use crate::util::stringify;
+use crate::util::{push_json_str, stringify};
 
 use rules::Linter;
 
@@ -285,10 +285,6 @@ fn sarif_file_uri(name: &str) -> String {
         return "stdin".to_owned();
     }
     crate::util::file_uri_ref(name)
-}
-
-fn push_json_str(out: &mut String, text: &str) {
-    crate::util::push_json_str(out, text);
 }
 
 /// The settings of [`lint_document`].

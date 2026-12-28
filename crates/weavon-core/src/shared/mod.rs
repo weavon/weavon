@@ -103,7 +103,7 @@ pub use text::{
 };
 pub use weavon_ast::json::{show_char, show_string};
 #[doc(hidden)]
-pub use weavon_base::png_dpi_from_ppm;
+pub use weavon_base::{json, png_dpi_from_ppm};
 
 /// Converts a string slice to document text through one shared function.
 #[inline(always)]
