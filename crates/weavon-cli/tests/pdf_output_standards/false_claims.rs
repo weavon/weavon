@@ -496,7 +496,7 @@ fn no_command_keeps_the_claim_of_a_file_with_a_wrong_language_in_an_appearance_o
         &["pdf", "merge", "in.pdf", "a.pdf"],
         &["pdf", "set-info", "in.pdf", "Author", "Ann"],
         &["pdf", "optimize", "in.pdf"],
-        &["pdf", "redact", "in.pdf", "--term=Desk"],
+        &["pdf", "redact", "in.pdf", "--rect=1:0,0,1,1"],
         &["doc.md", "--pdf-prepend=in.pdf"],
         &["doc.md", "--pdf-append=in.pdf"],
     ];

@@ -371,7 +371,25 @@ fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {
 fn page_operations_keep_tags_and_follow_the_requested_order() {
     let work = Work::new("pages");
     work.ok(&["pdf", "rotate", "input.pdf", "180", "-o", "other.pdf"]);
-    work.ok(&["pdf", "merge", "input.pdf", "other.pdf", "-o", "pair.pdf"]);
+    let merge = ["pdf", "merge", "input.pdf", "other.pdf", "-o", "pair.pdf"];
+    work.ok(&merge);
+    let pair = work.read("pair.pdf");
+    work.ok(&merge);
+    assert_eq!(work.read("pair.pdf"), pair);
+    let changed = [
+        "pdf",
+        "merge",
+        "other.pdf",
+        "input.pdf",
+        "-o",
+        "pair.pdf",
+        "--json",
+    ];
+    let out = work.run(&changed);
+    assert_eq!(out.status.code(), Some(4));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "E_EXISTS");
+    assert_eq!(work.read("pair.pdf"), pair);
     work.fails(&["pdf", "reorder", "pair.pdf", "2", "-o", "bad.pdf"]);
     work.fails(&["pdf", "extract", "pair.pdf", "3", "-o", "bad.pdf"]);
     assert!(!work.0.join("bad.pdf").exists());
@@ -612,7 +630,7 @@ fn info_refuses_a_symbolic_link() {
         let taken = error(
             &work,
             &["pdf", "rotate", "input.pdf", "90", "-o", "link.pdf"],
-            1,
+            4,
         );
         assert!(taken.contains("link.pdf exists."), "{taken}");
     }
@@ -676,26 +694,13 @@ fn a_missing_file_gives_an_input_error_with_its_path() {
             "error: cannot write no/a.pdf: no such folder"
         );
         work.ok(&["pdf", "rotate", "input.pdf", "90"]);
-        let found = record(&["pdf", "rotate", "input.pdf", "90", "--json"]);
-        assert_eq!(found["code"], "E_OUTPUT");
-        assert_eq!(found["address"], "input.edited.pdf");
-        assert_eq!(
-            found["message"],
-            "input.edited.pdf exists. Use -o with a new file name."
-        );
-        let found = record(&[
-            "pdf",
-            "rotate",
-            "input.pdf",
-            "90",
-            "-o",
-            "input.edited.pdf",
-            "--json",
-        ]);
-        assert_eq!(
-            found["message"],
-            "input.edited.pdf exists. Use -o with a new file name."
-        );
+        let saved = work.read("input.edited.pdf");
+        work.ok(&["pdf", "rotate", "input.pdf", "90", "--json"]);
+        let conflict = work.run(&["pdf", "rotate", "input.pdf", "180", "--json"]);
+        assert_eq!(conflict.status.code(), Some(4));
+        let error: serde_json::Value = serde_json::from_slice(&conflict.stderr).unwrap();
+        assert_eq!(error["code"], "E_EXISTS");
+        assert_eq!(saved, work.read("input.edited.pdf"));
     }
 }
 
@@ -770,12 +775,20 @@ fn verify_redaction_reads_the_page_text_of_an_earlier_revision() {
 fn redact_keeps_the_text_of_a_font_when_the_term_is_a_word_of_its_map() {
     let work = Work::new("map");
     for (term, output) in [("range", "range.pdf"), ("char", "char.pdf")] {
-        work.ok(&["pdf", "redact", "input.pdf", "--term", term, "-o", output]);
-        let found = work.fails(&["pdf", "verify-redaction", output, "--term", "the link"]);
-        assert!(
-            found.contains("Term 1 remains in the text of page 1."),
-            "{term}: {found}"
-        );
+        let out = work.run(&[
+            "pdf",
+            "redact",
+            "input.pdf",
+            "--term",
+            term,
+            "-o",
+            output,
+            "--json",
+        ]);
+        assert_eq!(out.status.code(), Some(4));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "E_NO_MATCH");
+        assert!(!work.0.join(output).exists());
     }
 }
 
@@ -915,4 +928,54 @@ fn an_in_place_edit_names_the_path_that_blocks_it() {
     assert_eq!(taken, "taken.pdf exists. Use -o with a new file name.\n");
     assert_eq!(unreadable, "error: cannot write .: permission denied\n");
     assert_eq!(work.read("input.pdf"), bytes);
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn private_pdf_jobs_require_each_term_and_a_fresh_output() {
+    let work = Work::new("private-terms");
+    let term = "LARCHVAULT30928";
+    work.write("secret.md", format!("Remove {term} here.\n").as_bytes());
+    work.ok(&["secret.md", "-o", "secret.pdf"]);
+    let bytes = work.read("secret.pdf");
+    let digest = weavon::shared::sha256_hex(&bytes);
+    let args = ["pdf", "redact", "secret.pdf", "--json", "--term", term];
+    let run = |more: &[&str]| {
+        let out = work.run(&[&args[..], more].concat());
+        for stream in [&out.stdout, &out.stderr] {
+            let s = String::from_utf8_lossy(stream);
+            for private in [term, "absentcanary", "requestcanary", &digest] {
+                assert!(!s.contains(private), "{s}");
+            }
+        }
+        out
+    };
+    let missing = run(&["--term", "absentcanary", "-o", "safe.pdf"]);
+    assert_eq!(missing.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("E_NO_MATCH"));
+    for more in [
+        &["--in-place", "--expect-sha256", &digest][..],
+        &["-o", "secret.pdf"],
+        &["-o", "secret.undo"],
+        &["--request-id", "requestcanary", "-o", "safe.pdf"],
+    ] {
+        assert!(!run(more).status.success());
+    }
+    assert!(!work.0.join("safe.pdf").exists());
+    let reply = run(&["-o", "safe.pdf"]);
+    assert!(
+        reply.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reply.stderr)
+    );
+    let public: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+    assert_eq!(public.as_object().unwrap().len(), 4);
+    assert!(public["job_id"].as_str().unwrap().starts_with("job_"));
+    assert!(!run(&["-o", "safe.pdf"]).status.success());
+    assert_eq!(bytes, work.read("secret.pdf"));
+    for file in fs::read_dir(&work.0).unwrap() {
+        let name = file.unwrap().file_name();
+        let name = name.to_string_lossy();
+        assert!(!name.starts_with('.') && !name.ends_with(".undo"), "{name}");
+    }
 }

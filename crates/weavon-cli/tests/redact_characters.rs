@@ -56,6 +56,7 @@ impl Work {
             let out = self.weavon(&args);
             assert!(out.status.success(), "{args:?}: {out:?}");
             texts.push(self.plain(output));
+            fs::remove_file(self.0.join(output)).unwrap();
         }
         texts
     }
@@ -263,6 +264,7 @@ fn a_deleted_word_must_have_three_visible_characters_to_fail_verification() {
         assert_eq!(out.status.code(), Some(code), "{token:?}: {out:?}");
         if code == 0 {
             assert_eq!(work.plain("out.docx").trim(), "hello banana 猫犬 Secret");
+            fs::remove_file(work.0.join("out.docx")).unwrap();
         } else {
             assert!(String::from_utf8_lossy(&out.stderr).contains("REDACTED_TOKEN"));
         }

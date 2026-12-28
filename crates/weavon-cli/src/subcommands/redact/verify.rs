@@ -26,19 +26,9 @@ impl VerificationReport {
     pub fn format_human(&self) -> String {
         let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
-        out.push_str(&say!(
-            "Verification: {} (format: {}, {} leak(s), {} check(s))\n",
-            display: status,
-            self.format,
-            self.leaks.len(),
-            self.checks.len()
-        ));
+        let _ = writeln!(out, "Verification: {status} (format: {})", self.format);
         for leak in &self.leaks {
-            let _ = writeln!(
-                out,
-                "  - [{}] {}: {}",
-                leak.category, leak.location, leak.detail
-            );
+            let _ = writeln!(out, "  - [{}]", leak.category);
         }
         out
     }

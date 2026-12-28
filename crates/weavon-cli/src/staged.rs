@@ -54,6 +54,11 @@ impl StagedFile {
         Ok(staged)
     }
 
+    pub(crate) fn publish_new(&self) -> Result<()> {
+        std::fs::hard_link(&self.temporary, &self.target)
+            .map_err(|_| crate::app_err("Redaction requires a new output file."))
+    }
+
     pub(crate) fn publish(&mut self) -> Result<()> {
         std::fs::rename(&self.temporary, &self.target)
             .map_err(|error| crate::io_error(&self.target.to_string_lossy(), "withFile", &error))?;

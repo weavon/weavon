@@ -14,10 +14,10 @@ use weavon::parts::Pieces;
 use weavon::{CompatMode, FormatId, Host as _, NativeHost, SniffConfidence, shared::stringify};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, Loaded, load, native_context};
+use super::document::{LoadOptions, Loaded, native_context};
 use weavon::shared::block_kind_name as block_kind;
 
-const KNOWN: MessageId = text_id!("from extensions meta ast json help password-env");
+const KNOWN: MessageId = text_id!("from extensions meta ast json help password-env at");
 
 /// The counts of the elements of a document.
 #[derive(Debug, Default)]
@@ -66,12 +66,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut load_options = LoadOptions::default();
     let (mut extensions, mut meta, mut ast, mut json) = (false, false, false, false);
     let mut input = None;
+    let mut at = None;
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => {
                 let target = weavon::ast::match_name! { name,
                     "-f" | "--from" => {
                         load_options.from = Some(args.text(name, value)?);
+                        continue;
+                    },
+                    "--at" => { if at.is_some() {return Err(args.unknown(name));}
+                        at=Some(args.text(name,value)?);
                         continue;
                     },
                     "--password-env" => {
@@ -94,34 +99,60 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let mut context = native_context();
-    let requested = input.filter(|s| s.contains('#') && !std::path::Path::new(s).is_file());
-    let locator = requested
-        .map(|s| {
-            s.parse::<Locator>()
-                .map_err(|_| weavon::Error::address(s, None))
-        })
-        .transpose()?;
-    let source = locator.as_ref().map(Locator::path).or(input);
+    let raw = input.unwrap_or("-");
+    let (path, part) = weavon::locator::parse_locator(raw, at)
+        .map_err(|e| weavon::error::unresolved(raw, &e.to_string()))?;
+    let path = path.as_str();
     load_options.quiet = json;
-    let mut loaded = load(source, &load_options, &mut context)?;
-    let path = source.unwrap_or("-");
+    let bytes = super::document::read_bytes(Some(path), &mut context)?;
+    let mut loaded = super::document::load_bytes(
+        &bytes,
+        if path == "-" { "" } else { path },
+        &load_options,
+        &mut context,
+    )?;
+    if !json {
+        super::document::note_diagnostics(&context);
+    }
     let addressable = !matches!(
         FormatId::from_name(&loaded.format),
         Some(FormatId::Pdf | FormatId::Pptx | FormatId::Xlsx)
     ) && !weavon::parts::is_ods_format(&loaded.format);
     let mut first = 1;
-    if let Some(locator) = &locator {
-        let count = loaded.doc.blocks.len();
-        match locator.part() {
-            Part::DocBlock { block } if addressable && block.get() as usize <= count => {
-                first = block.get() as usize;
-                loaded.doc.blocks = vec![loaded.doc.blocks.swap_remove(first - 1)];
+    if let Some(part) = part {
+        use weavon::document_tools::{AddressedDocument, ExtractError, Selected};
+        let doc = AddressedDocument::read(
+            &bytes,
+            Some(path),
+            load_options.from,
+            false,
+            false,
+            &mut context,
+        )?;
+        let locator = Locator::new(path, part.clone())
+            .map_err(|_| weavon::Error::address(raw, None))?
+            .to_string();
+        let failed = |e| match e {
+            ExtractError::Address(_) if matches!(part, Part::DocBlock { .. }) && addressable => {
+                weavon::Error::address(&locator, doc.last_address(&context).as_deref())
+            }
+            ExtractError::Address(reason) => weavon::error::unresolved(&locator, &reason),
+            ExtractError::Write(error) => error,
+        };
+        match doc.selection(&part, &context).map_err(failed)? {
+            Selected::Blocks(range) => {
+                first = range.start + 1;
+                loaded.doc.blocks = loaded.doc.blocks.drain(range).collect();
             }
             _ => {
-                let nearest = addressable.then(|| block_address(path, count)).flatten();
-                return Err(
-                    weavon::Error::address(&locator.to_string(), nearest.as_deref()).into(),
-                );
+                let text = if json {
+                    doc.inspect_part(context.source_map(), Some(&locator), &context)
+                        .map_err(failed)?
+                } else {
+                    doc.editable_text(Some(&part), &context).map_err(failed)?
+                };
+                crate::write_stdout(text.as_bytes())?;
+                return Ok(0);
             }
         }
     }
@@ -220,15 +251,6 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
         block_tree(&blocks, 1, &mut out);
     }
     weavon::terminal_text(&out).into_owned()
-}
-
-fn block_address(path: &str, number: usize) -> Option<String> {
-    let block = BlockNo::new(u32::try_from(number).ok()?)?;
-    Some(
-        Locator::new(path, Part::DocBlock { block })
-            .ok()?
-            .to_string(),
-    )
 }
 
 fn report_json(

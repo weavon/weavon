@@ -373,7 +373,7 @@ fn the_sandbox_reads_a_trust_file_only_in_the_current_folder() {
     }
     for path in paths {
         let (code, stdout, stderr) = check(path);
-        assert_eq!((code, stdout.as_str()), (1, ""), "{path}: {stderr}");
+        assert_eq!((code, stdout.as_str()), (2, ""), "{path}: {stderr}");
         assert!(stderr.contains("E_PERMISSION"), "{path}: {stderr}");
     }
 }

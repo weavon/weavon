@@ -5,10 +5,10 @@ use std::path::Path;
 
 use weavon::{byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
+    CosDoc, CosError, CosLimits, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
     RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StampFont, TextStamp, Turn,
-    crop_pages, drawn_text, extract_pages, fill_form, merge_documents, optimize_pdf, redact_pdf,
-    reorder_pages, repair_document, rotate_pages, set_info, stamp_pages,
+    crop_pages, extract_pages, merge_documents, optimize_pdf, redact_pdf, reorder_pages,
+    repair_document, rotate_pages, set_info, stamp_pages,
 };
 
 use super::MAX_BYTES;
@@ -131,6 +131,7 @@ fn allowed(command: &str) -> &'static [&'static str] {
     }
 }
 
+#[inline(never)]
 fn parse(args: &[String]) -> Result<Job<'_>> {
     let (command, rest) = args.split_first().ok_or_else(usage)?;
     let flags = Flags::parse(rest, allowed(command))?;
@@ -146,6 +147,15 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(Path::new(file).with_extension("edited.pdf")),
+    };
+    let dest = if command == "redact" {
+        let Destination::Copy(path) = dest else {
+            return Err(opt_err!("Redaction requires a new output file."));
+        };
+        super::super::redact::private_output(&path)?;
+        Destination::Private(path)
+    } else {
+        dest
     };
     let pages = match flags.one("--pages") {
         Some(list) => page_list(list)?,
@@ -292,7 +302,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let broken_claims = claims::settle(&mut bytes)?;
     let added_revisions = 1 + usize::from(broken_claims.is_some());
     let input = Path::new(job.files[0]);
-    let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
+    WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
         let result = SliceSource(saved);
         let output = CosDoc::open(&result, limits(false)).map_err(|e| explain(failed(e)))?;
         super::verify::verify(
@@ -312,17 +322,21 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         Ok(())
     })?;
     if let Some(messages) = broken_claims {
-        note(&messages);
-    }
-    if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
-        note(&say!(
-            "The undo copy {} keeps the removed text.",
-            display: undo.display()
-        ));
+        if matches!(job.dest, Destination::Private(_)) {
+            for standard in ["PDF/UA-1", "PDF/A-2"] {
+                let warning = format!("The new PDF does not claim {standard}.");
+                if messages.contains(&warning) {
+                    note(&warning);
+                }
+            }
+        } else {
+            note(&messages);
+        }
     }
     Ok(0)
 }
 
+#[inline(never)]
 fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
     let doc = &docs[0];
     match op {
@@ -334,23 +348,9 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Merge => merge_documents(&docs.iter().collect_vec(), &limits(false), out),
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
-            let values = forms::resolve(doc, values)?;
-            let mut options = if *flatten {
-                FillOptions::flatten()
-            } else {
-                FillOptions::default()
-            };
-            let text = drawn_text(doc, &values).map_err(failed)?;
-            let font = super::font::covering(&text)?;
-            let no_font = font.is_none();
-            if let Some(font) = font {
-                options = options.with_font(font);
-            }
-            let filled = fill_form(doc, &values, &options, out);
-            if no_font && let Err(error @ CosError::Field { .. }) = &filled {
-                return Err(font_advice(error));
-            }
-            filled
+            return weavon::pdf_tools::forms::fill(
+                doc, values, *flatten, super::font::covering, |e| font_advice(e), out,
+            );
         }
         Edit::Stamp(range, stamp) => stamp_pages(doc, range, stamp, out),
         Edit::Optimize => optimize_pdf(doc, &OptimizeOptions::default(), out).map(|_| ()),
@@ -361,8 +361,12 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                     1 => "1 stream".to_owned(),
                     n => weavon::ast::join_text!(n, " streams"),
                 };
-                return Err(failed(say!("The redaction could not read or change {}, so a term can remain in the file. Nothing was written.", streams)));
+                return Err(failed(say!(
+                    "The redaction could not read or change {}, so a term can remain in the file. Nothing was written.",
+                    streams
+                )));
             }
+            weavon::pdf_tools::require_terms(doc, targets)?;
             Ok(())
         }
     }

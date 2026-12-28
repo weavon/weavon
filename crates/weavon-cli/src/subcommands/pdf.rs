@@ -71,7 +71,8 @@ Options of each edit:
   -o, --output OUT        Write to the new file OUT. The default is
                           input.edited.pdf for input.pdf. The default of sign
                           is input.signed.pdf.
-      --in-place          Replace the first input, and keep the undo copy
+      --in-place          Except for redact, replace the first input and keep
+                          the undo copy
                           input.HASH.undo. --expect-sha256 is necessary.
       --expect-sha256 HASH
                           Stop when HASH is not the SHA-256 of the first input.
@@ -87,6 +88,15 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         Some("forms") => return forms::list(&args[1..], json),
         Some("verify-redaction") => return redact::check(&args[1..]),
         Some("sign") => return sign::run(&args[1..]),
+        Some("redact") => {
+            let job = super::redact::job_id()?;
+            edit::run(args).map_err(|e| super::redact::private_error(e, json))?;
+            return if json {
+                super::redact::receipt(&job, "written")
+            } else {
+                Ok(0)
+            };
+        }
         Some(_) => return edit::run(args),
     }
     let [op, file, rest @ ..] = args else {

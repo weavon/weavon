@@ -285,21 +285,6 @@ pub(super) fn open_beneath(
     opened.map(std::fs::File::from).ok_or(Errno::EISDIR)
 }
 
-/// Reads a document from a file or from standard input.
-pub(super) fn load(
-    path: Option<&str>,
-    options: &LoadOptions<'_>,
-    context: &mut Context,
-) -> Result<Loaded> {
-    let bytes = read_bytes(path, context)?;
-    let name = path.filter(|_| !is_stdin(path)).unwrap_or_default();
-    let loaded = load_bytes(&bytes, name, options, context)?;
-    if !options.quiet {
-        note_diagnostics(context);
-    }
-    Ok(loaded)
-}
-
 /// Reads a document from bytes. `name` is the file name, or empty for
 /// standard input.
 pub(super) fn load_bytes(
@@ -430,6 +415,12 @@ pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str
     let mut outputs = StagedOutputs::default();
     outputs.stage(path, bytes, needs)?;
     outputs.commit()
+}
+
+pub(super) fn write_new_output(path: &str, bytes: &[u8]) -> Result<()> {
+    let mut outputs = StagedOutputs::default();
+    outputs.stage(path, bytes, "-o takes")?;
+    outputs.files[0].publish_new()
 }
 
 #[derive(Default)]

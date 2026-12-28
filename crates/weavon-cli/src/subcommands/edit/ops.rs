@@ -7,20 +7,12 @@ use std::path::Path;
 
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonValue, parse_value};
 use weavon::formats::format_from_extension;
-use weavon::locator::{BlockNo, Locator, PageNo, Part, RowNo};
+use weavon::locator::{BlockNo, PageNo, Part, RowNo, parse_locator};
 use weavon::shared::archive_timestamp;
 use weavon::{Context, FormatId, Limits};
-use weavon_archive::zip::ArchiveLimits;
-use weavon_docx::edit::{
-    Attribution, CommentAnchor, DocxComment, DocxEditError, DocxEditOutput, DocxInsert, EditScope,
-    EditTarget, FillOptions, MissingKeyPolicy, ParaIdMatch, ParagraphAnchor, TemplateValue,
-    TextEdit, comment_docx, edit_docx_text, fill_docx_template, index_docx, insert_docx,
-};
-use weavon_office::charts::{ChartKind, ChartSpec, embed_pptx_chart, embed_xlsx_range_chart};
-use weavon_office::edit::{
-    CellTarget, CellValue, EditError, EditOptions, EditOutcome, PptxEdit, TextTarget, XlsxEdit,
-    edit_pptx, edit_xlsx,
-};
+use weavon_docx::edit::{Attribution, DocxInsert, MissingKeyPolicy, TemplateValue};
+use weavon_office::charts::{ChartKind, ChartSpec};
+use weavon_office::edit::{CellTarget, CellValue, PptxEdit, TextTarget, XlsxEdit};
 
 const MAX_DATA_BYTES: usize = 16 << 20;
 
@@ -54,57 +46,10 @@ impl fmt::Display for Format {
     }
 }
 
-pub(super) enum Paragraph {
-    Block(NonZeroU32),
-    ParaId(u32),
-}
+pub(super) use weavon::edit::{CommentOn, DocxTarget, Op, Paragraph};
 
-pub(super) enum DocxTarget {
-    Body,
-    Part(String),
-    Paragraph(Paragraph),
-}
-
-pub(super) enum CommentOn {
-    Paragraph(Paragraph),
-    Text { target: DocxTarget, find: String },
-}
-
-pub(super) enum Op {
-    DocxReplace {
-        target: DocxTarget,
-        find: String,
-        replace: String,
-        all: bool,
-        track: Option<Attribution>,
-    },
-    DocxComment {
-        on: CommentOn,
-        text: String,
-        by: Attribution,
-    },
-    DocxParagraph {
-        after: Paragraph,
-        text: String,
-    },
-    DocxRow(DocxInsert),
-    DocxFill {
-        data: BTreeMap<String, TemplateValue>,
-        missing: MissingKeyPolicy,
-    },
-    Xlsx(XlsxEdit),
-    XlsxChart {
-        range: CellTarget,
-        spec: ChartSpec,
-    },
-    Pptx(PptxEdit),
-    PptxChart {
-        slide: PageNo,
-        spec: ChartSpec,
-    },
-}
-
-pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
+#[inline(never)]
+pub(super) fn parse(spec: &str, format: Format) -> Found<(Vec<Op>, String)> {
     let tape = parse_value(spec, DEFAULT_MAX_DEPTH)
         .map_err(|error| say!("The SPEC is not valid JSON: {}", display: error))?;
     let root = tape.root();
@@ -116,11 +61,20 @@ pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
         return Err(cold!("The SPEC has no operation.").into());
     }
     let numbered = items.len() > 1;
-    items
+    let mut identity = weavon::ast::json::JsonWriter::new();
+    identity.array(|w| {
+        for item in &items {
+            w.item(|w| {
+                w.aeson_value(*item);
+            });
+        }
+    });
+    let mut identity = identity.into_string();
+    let ops: Vec<Op> = items
         .into_iter()
         .enumerate()
         .map(|(at, item)| {
-            op(format, &Fields(item)).map_err(|error| {
+            op(format, &Fields(item), &mut identity).map_err(|error| {
                 if numbered {
                     say!("Operation {}: {}", display: at + 1, error)
                 } else {
@@ -128,10 +82,12 @@ pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
                 }
             })
         })
-        .try_collect_vec()
+        .try_collect_vec()?;
+    Ok((ops, identity))
 }
 
-fn op(format: Format, f: &Fields<'_>) -> Found<Op> {
+#[inline(never)]
+fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
     if !matches!(f.0.kind(), JsonKind::Object) {
         return Err(cold!("Each operation is a JSON object.").into());
     }
@@ -206,7 +162,7 @@ fn op(format: Format, f: &Fields<'_>) -> Found<Op> {
                 }
             };
             Op::DocxFill {
-                data: f.fill_data()?,
+                data: f.fill_data(identity)?,
                 missing,
             }
         }
@@ -304,9 +260,8 @@ fn chart_kind(name: &str) -> Found<ChartKind> {
 }
 
 fn locator_part(text: &str) -> Found<Part> {
-    format!("edit#{text}")
-        .parse::<Locator>()
-        .map(|locator| locator.part().clone())
+    parse_locator("-", Some(text))
+        .and_then(|(_, part)| part.ok_or(weavon::locator::LocatorError::EmptyPart))
         .map_err(|error| format!("{text}: {error}"))
 }
 
@@ -417,11 +372,10 @@ impl<'t> Fields<'t> {
         match (self.text("at")?, self.text("para-id")?) {
             (Some(_), Some(_)) => Err(cold!("Give at or para-id, not both.").into()),
             (Some(at), None) => match locator_part(at)? {
-                Part::DocBlock { block } => NonZeroU32::new(block.get()),
-                _ => None,
-            }
-            .map(|block| Some(Paragraph::Block(block)))
-            .ok_or_else(|| say!("{} is not a paragraph block such as b12.", at)),
+                Part::DocBlock { block } => Ok(NonZeroU32::new(block.get()).map(Paragraph::Block)),
+                part @ Part::Heading { .. } => Ok(Some(Paragraph::Section(part))),
+                _ => Err(say!("{} is not a paragraph block such as b12.", at)),
+            },
             (None, Some(id)) => u32::from_str_radix(id, 16)
                 .map(|id| Some(Paragraph::ParaId(id)))
                 .map_err(|_| say!("{} is not a w14:paraId of hex digits.", id)),
@@ -498,7 +452,7 @@ impl<'t> Fields<'t> {
         })
     }
 
-    fn fill_data(&self) -> Found<BTreeMap<String, TemplateValue>> {
+    fn fill_data(&self, identity: &mut String) -> Found<BTreeMap<String, TemplateValue>> {
         let value = self.one("data")?.ok_or("Give data.")?;
         let JsonKind::String(path) = value.kind() else {
             return template_map(value, "");
@@ -508,6 +462,9 @@ impl<'t> Fields<'t> {
         let text = std::str::from_utf8(&bytes).map_err(|_| say!("{} is not UTF-8 text.", path))?;
         let tape = parse_value(text, DEFAULT_MAX_DEPTH)
             .map_err(|error| say!("{} is not valid JSON: {}", display: path, error))?;
+        let mut json = weavon::ast::json::JsonWriter::new();
+        json.aeson_value(tape.root());
+        identity.push_str(&weavon::shared::sha256_hex(json.into_string().as_bytes()));
         template_map(tape.root(), "")
     }
 }
@@ -545,110 +502,4 @@ fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
         }
         JsonKind::Object => TemplateValue::Map(template_map(value, at)?),
     })
-}
-
-impl DocxTarget {
-    fn target(&self, bytes: &[u8], source: &str) -> Found<EditTarget> {
-        Ok(match self {
-            DocxTarget::Body => EditTarget::WholeDocument(EditScope::Body),
-            DocxTarget::Part(part) => EditTarget::Part(part.clone()),
-            DocxTarget::Paragraph(paragraph) => paragraph.target(bytes, source)?,
-        })
-    }
-}
-
-impl Paragraph {
-    fn text_sha256(id: u32, bytes: &[u8], source: &str) -> Found<weavon::revision::Sha256Digest> {
-        let index = index_docx(bytes, source, ArchiveLimits::default())
-            .map_err(|error| error.to_string())?;
-        match index.para_id(id) {
-            ParaIdMatch::Unique(paragraph) => Ok(paragraph.text_sha256),
-            _ => Err(say!(
-                "No one paragraph has the w14:paraId {}.",
-                display: format_args!("{id:08X}")
-            )),
-        }
-    }
-
-    fn target(&self, bytes: &[u8], source: &str) -> Found<EditTarget> {
-        Ok(match *self {
-            Paragraph::Block(block) => EditTarget::Block(block),
-            Paragraph::ParaId(para_id) => EditTarget::ParaId {
-                para_id,
-                expect_text_sha256: Self::text_sha256(para_id, bytes, source)?,
-            },
-        })
-    }
-
-    fn anchor(&self, bytes: &[u8], source: &str) -> Found<ParagraphAnchor> {
-        Ok(match *self {
-            Paragraph::Block(block) => ParagraphAnchor::Block(block),
-            Paragraph::ParaId(para_id) => ParagraphAnchor::ParaId {
-                para_id,
-                expect_text_sha256: Self::text_sha256(para_id, bytes, source)?,
-            },
-        })
-    }
-}
-
-pub(super) fn apply(op: &Op, bytes: &[u8], source: &str) -> Found<Vec<u8>> {
-    let limits = ArchiveLimits::default();
-    let options = EditOptions::new(source);
-    let docx = |result: std::result::Result<DocxEditOutput, DocxEditError>| {
-        result
-            .map(|output| output.bytes)
-            .map_err(|error| error.to_string())
-    };
-    let office = |result: std::result::Result<EditOutcome, EditError>| {
-        result
-            .map(EditOutcome::into_bytes)
-            .map_err(|error| error.to_string())
-    };
-    match op {
-        Op::DocxReplace {
-            target,
-            find,
-            replace,
-            all,
-            track,
-        } => {
-            let target = target.target(bytes, source)?;
-            let mut edit = TextEdit::new(target, find, replace).with_replace_all(*all);
-            edit.track.clone_from(track);
-            docx(edit_docx_text(bytes, source, &edit, limits))
-        }
-        Op::DocxComment { on, text, by } => {
-            let anchor = match on {
-                CommentOn::Paragraph(paragraph) => {
-                    CommentAnchor::Paragraph(paragraph.anchor(bytes, source)?)
-                }
-                CommentOn::Text { target, find } => CommentAnchor::Text {
-                    target: target.target(bytes, source)?,
-                    find: find.clone(),
-                },
-            };
-            let comment = DocxComment::new(anchor, text.as_str(), by.clone());
-            docx(comment_docx(bytes, source, &comment, limits))
-        }
-        Op::DocxParagraph { after, text } => {
-            let insert = DocxInsert::Paragraph {
-                after: after.anchor(bytes, source)?,
-                text: text.clone(),
-            };
-            docx(insert_docx(bytes, source, &insert, limits))
-        }
-        Op::DocxRow(insert) => docx(insert_docx(bytes, source, insert, limits)),
-        Op::DocxFill { data, missing } => {
-            let fill = FillOptions::default().with_missing(*missing);
-            docx(fill_docx_template(bytes, source, data, &fill, limits))
-        }
-        Op::Xlsx(edit) => office(edit_xlsx(bytes, edit, &options)),
-        Op::XlsxChart { range, spec } => {
-            office(embed_xlsx_range_chart(bytes, range, spec, &options))
-        }
-        Op::Pptx(edit) => office(edit_pptx(bytes, edit, &options)),
-        Op::PptxChart { slide, spec } => {
-            office(embed_pptx_chart(bytes, *slide, None, spec, &options))
-        }
-    }
 }

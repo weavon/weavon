@@ -25,7 +25,7 @@ mod edit {
         )
     }
 
-    pub(super) fn run(_: &[String]) -> crate::Result<i32> {
+    pub(super) fn run(_: &[String], _: crate::JsonMode) -> crate::Result<i32> {
         Err(crate::opt_err(usage_text()))
     }
 }
@@ -356,7 +356,9 @@ pub(crate) fn run_with_mode(
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
         Subcommand::Extract => extract::run(arguments, json),
-        Subcommand::Redact => redact::run(arguments, json),
+        Subcommand::Redact => {
+            redact::run(arguments, json).map_err(|e| redact::private_error(e, json.enabled()))
+        }
         Subcommand::GitSetup => git_setup::run(arguments),
         Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),
@@ -366,7 +368,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Index => index::run(index::Job::Index, arguments),
         Subcommand::Grep => index::run(index::Job::Grep, arguments),
         Subcommand::Read => index::run(index::Job::Read, arguments),
-        Subcommand::Edit => edit::run(arguments),
+        Subcommand::Edit => edit::run(arguments, json),
     };
     let predicate = matches!(command, Subcommand::Check | Subcommand::Grep)
         || command == Subcommand::Diff

@@ -1,8 +1,10 @@
 use crate::Result;
 use std::path::Path;
 
+#[cfg(feature = "office-edit")]
+use weavon::FormatId;
 use weavon::ast::json::JsonWriter;
-use weavon::locator::{Locator, Part};
+use weavon::locator::parse_locator;
 use weavon_index::{
     BlockKind, BudgetedRead, IndexConfig, IndexError, Interrupt, OmissionKind, Query, QueryMode,
     SearchHit, UpdateStats, address, read_within,
@@ -70,8 +72,10 @@ is left out gives the address that reads it, for example
 [3 blocks omitted -> read notes.md#b7].
 
 Options:
+      --at PART         Select one part instead of appending #PART.
+      --destination FILE Bind the Office analysis to this edit destination.
       --max-tokens N    The largest token estimate of the text.
-      --json            Print a JSON object with each part left out.
+      --json            Include omitted parts and exact text for complete reads.
   -h, --help            Show this text.
 "
     )
@@ -177,6 +181,7 @@ fn json_line(write: impl FnOnce(&mut JsonWriter)) -> String {
     text
 }
 
+#[inline(never)]
 pub(super) fn index(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("index", const { text_id!("rebuild json help") }, arguments);
     let (mut dir, mut rebuild, mut json) = (None, false, false);
@@ -359,14 +364,21 @@ fn kind_name(kind: BlockKind) -> &'static str {
     }
 }
 
+#[inline(never)]
 pub(super) fn grep(arguments: &[String]) -> Result<i32> {
     let options = grep_options(arguments)?;
-    let dir = existing_folder("grep", options.dir)?;
+    let dir = options.dir.unwrap_or(".");
     let root = Path::new(dir);
     let (config, none) = (IndexConfig::default(), Interrupt::none());
+    if !root
+        .try_exists()
+        .map_err(|e| crate::io_error(dir, "readFile", &e))?
+    {
+        return Err(io_err!("The search input does not exist."));
+    }
+    let mut incomplete = false;
     let index = if options.stored {
-        store(root)
-            .load(&config, &none)
+        super::corpus::open_index(root, &config)
             .map_err(index_error)?
             .ok_or_else(|| {
                 opt_err!(
@@ -377,8 +389,20 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
             })?
     } else {
         let (index, folder) = current_index(root, &config)?;
+        incomplete = !folder.failed.is_empty();
         note_failed("grep", dir, &folder.failed);
         index
+    };
+    incomplete |= index
+        .documents()
+        .any(|d| d.stamp().size == 0 || d.format().is_empty());
+    let dir = if root.is_file() {
+        root.parent()
+            .and_then(Path::to_str)
+            .filter(|p| !p.is_empty())
+            .unwrap_or(".")
+    } else {
+        dir
     };
     let query = Query {
         mode: options.mode,
@@ -393,7 +417,13 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
         grep_text(dir, &hits)
     };
     crate::write_stdout(report.as_bytes())?;
-    Ok(i32::from(hits.is_empty()))
+    use super::super::Predicate;
+    Ok(if incomplete {
+        Predicate::Incomplete
+    } else {
+        Predicate::completed(hits.is_empty())
+    }
+    .status())
 }
 
 fn hit_address(dir: &str, hit: &SearchHit<'_>) -> String {
@@ -426,6 +456,7 @@ fn score(hit: &SearchHit<'_>) -> f64 {
     (f64::from(hit.score) * 1e4).round() / 1e4
 }
 
+#[inline(never)]
 fn grep_json(dir: &str, query: &str, hits: &[SearchHit<'_>]) -> String {
     json_line(|w| {
         w.field_str("schema", "weavon.grep")
@@ -453,18 +484,24 @@ fn grep_json(dir: &str, query: &str, hits: &[SearchHit<'_>]) -> String {
     })
 }
 
+#[inline(never)]
 pub(super) fn read(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new(
         "read",
-        const { text_id!("max-tokens json help") },
+        const { text_id!("max-tokens at destination json help") },
         arguments,
     );
-    let (mut input, mut max_tokens, mut json) = (None, None, false);
+    let mut destination = None;
+    let (mut input, mut max_tokens, mut json, mut at) = (None, None, false, None);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => match name {
+                "--destination" if destination.is_none() => {
+                    destination = Some(args.text(name, value)?)
+                }
+                "--at" if at.is_none() => at = Some(args.text(name, value)?),
                 "--max-tokens" => max_tokens = Some(args.number(name, value)?),
                 "--json" => {
                     args.flag(name, value)?;
@@ -478,7 +515,8 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     if max_tokens == Some(0) {
         return Err(opt_err!("weavon read: --max-tokens must be 1 or more."));
     }
-    let (path, part) = read_target(input)?;
+    let (path, part) = parse_locator(input, at)
+        .map_err(|error| weavon::error::unresolved(input, &error.to_string()))?;
     let bytes = read_bytes(Some(&path), &mut native_context())?;
     let source = Source::read(&path, &bytes)?;
     let text = match &part {
@@ -511,7 +549,56 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         ));
     }
     let report = if json {
-        read_json(input, max_tokens, &read)
+        let mut cx = native_context();
+        let doc = weavon::document_tools::AddressedDocument::read(
+            &bytes,
+            Some(&path),
+            None,
+            false,
+            false,
+            &mut cx,
+        )?;
+        let editable = if read.is_complete() {
+            Some(
+                doc.editable_text(part.as_ref(), &cx)
+                    .map_err(|error| match error {
+                        weavon::document_tools::ExtractError::Address(reason) => {
+                            weavon::error::unresolved(input, &reason)
+                        }
+                        weavon::document_tools::ExtractError::Write(error) => error,
+                    })?,
+            )
+        } else {
+            None
+        };
+        let address = part
+            .as_ref()
+            .and_then(|p| weavon::locator::Locator::new(&path, p.clone()).ok())
+            .map(|loc| loc.to_string());
+        let revision = doc.revision().clone();
+        #[cfg(feature = "office-edit")]
+        let revision = if matches!(
+            Path::new(&path)
+                .extension()
+                .and_then(|s| s.to_str())
+                .and_then(|s| FormatId::from_name(&s.to_ascii_lowercase())),
+            Some(FormatId::Docx | FormatId::Pptx | FormatId::Xlsx)
+        ) {
+            let target = destination.map_or_else(
+                || super::super::edit::default_output(Path::new(&path)),
+                std::path::PathBuf::from,
+            );
+            super::super::edit::analysis(&target).bind(revision)
+        } else {
+            revision
+        };
+        read_json(
+            address.as_deref().unwrap_or(input),
+            max_tokens,
+            &read,
+            editable.as_deref(),
+            &revision,
+        )
     } else if read.text.is_empty() || read.text.ends_with('\n') {
         read.text
     } else {
@@ -519,30 +606,6 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     };
     crate::write_stdout(report.as_bytes())?;
     Ok(0)
-}
-
-/// Gives the file and the part that `input` names. A file whose name has
-/// a `#` is read whole when the text after the `#` is not a part. A path
-/// that is not a file is read with `%23` as `#` and `%25` as `%`.
-fn read_target(input: &str) -> Result<(String, Option<Part>)> {
-    let is_file = |path: &str| std::fs::metadata(path).is_ok_and(|meta| meta.is_file());
-    if !input.contains('#') {
-        let decoded = format!("{input}#b1")
-            .parse::<Locator>()
-            .ok()
-            .map(|locator| locator.path().to_owned())
-            .filter(|decoded| decoded != input && !is_file(input) && is_file(decoded));
-        return Ok((decoded.unwrap_or_else(|| input.to_owned()), None));
-    }
-    match input.parse::<Locator>() {
-        Ok(locator) => Ok((locator.path().to_owned(), Some(locator.part().clone()))),
-        Err(_) if is_file(input) => Ok((input.to_owned(), None)),
-        Err(error) => Err(opt_err!(
-            "weavon read: {} is not a valid address. {}",
-            display: input,
-            error
-        )),
-    }
 }
 
 fn omission_name(kind: OmissionKind) -> &'static str {
@@ -554,12 +617,21 @@ fn omission_name(kind: OmissionKind) -> &'static str {
     }
 }
 
-fn read_json(input: &str, max_tokens: Option<usize>, read: &BudgetedRead) -> String {
+#[inline(never)]
+fn read_json(
+    input: &str,
+    max_tokens: Option<usize>,
+    read: &BudgetedRead,
+    editable: Option<&str>,
+    revision: &weavon::revision::Revision,
+) -> String {
     json_line(|w| {
         w.field_str("schema", "weavon.read")
             .field_str("schema_version", "1.0")
             .field_str("address", input)
             .field_str("text", &read.text)
+            .field_opt_str("editable_text", editable)
+            .field_raw("revision", &weavon::document_tools::revision_json(revision))
             .field_usize("tokens", read.tokens);
         if let Some(max_tokens) = max_tokens {
             w.field_usize("max_tokens", max_tokens);

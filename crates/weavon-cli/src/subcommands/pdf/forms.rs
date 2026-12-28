@@ -2,28 +2,19 @@ use crate::Result;
 use crate::lists::CollectVec as _;
 use std::path::Path;
 
+use weavon::DiagnosticFormat;
 use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
-use weavon::{DiagnosticFormat, byte_source::SliceSource};
-use weavon_cos::{CosDoc, FieldKind, FieldValue, FillValue, FormField, list_form_fields};
+use weavon_cos::{FieldKind, FieldValue, FormField};
 
 use super::MAX_BYTES;
-use super::edit::{failed, invalid, limits, unopened};
+use super::edit::{failed, limits, unopened};
 use super::flags::{Flags, usage};
 use crate::subcommands::publish::read;
 
 const MAX_DATA: usize = 16 << 20;
 
-pub(super) struct Setting {
-    pub(super) name: String,
-    pub(super) value: UntypedValue,
-}
-
-pub(super) enum UntypedValue {
-    Text(String),
-    Bool(bool),
-    List(Vec<String>),
-}
-
+pub(super) use weavon::pdf_tools::forms::{Setting, UntypedValue, confirm, kind_name};
+#[inline(never)]
 pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
     let flags = Flags::parse(args, &["--format"])?;
     let [file] = flags.files[..] else {
@@ -35,9 +26,12 @@ pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
         Some(Some(DiagnosticFormat::Json)) => true,
         Some(_) => return Err(usage()),
     };
-    let source = SliceSource(read(Path::new(file), MAX_BYTES)?);
-    let doc = CosDoc::open(&source, limits(false)).map_err(|e| unopened(file, e))?;
-    let fields = list_form_fields(&doc).map_err(failed)?;
+    let bytes = read(Path::new(file), MAX_BYTES)?;
+    use weavon::pdf_tools::forms::ListError;
+    let fields = weavon::pdf_tools::forms::list(&bytes, limits(false)).map_err(|e| match e {
+        ListError::Open(e) => unopened(file, e),
+        ListError::Fields(e) => failed(e),
+    })?;
     let text = if json {
         fields_json(&fields)
     } else {
@@ -45,18 +39,6 @@ pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
     };
     crate::write_stdout(text.as_bytes())?;
     Ok(0)
-}
-
-fn kind_name(kind: FieldKind) -> &'static str {
-    match kind {
-        FieldKind::Text => "text",
-        FieldKind::Checkbox => "checkbox",
-        FieldKind::Radio => "radio",
-        FieldKind::Button => "button",
-        FieldKind::Choice => "choice",
-        FieldKind::Signature => "signature",
-        _ => "other",
-    }
 }
 
 fn fields_text(fields: &[FormField]) -> String {
@@ -240,98 +222,4 @@ fn data(file: &str) -> Result<Vec<Setting>> {
         });
     }
     Ok(settings)
-}
-
-pub(super) fn resolve<'s>(
-    doc: &CosDoc<'_>,
-    settings: &'s [Setting],
-) -> Result<Vec<(&'s str, FillValue)>> {
-    let fields = list_form_fields(doc).map_err(failed)?;
-    settings
-        .iter()
-        .map(|setting| {
-            let name = &setting.name;
-            let field = fields
-                .iter()
-                .find(|field| field.name == *name)
-                .ok_or_else(|| failed(say!("The form has no field {}.", name)))?;
-            let value = match (field.kind, &setting.value) {
-                (FieldKind::Text, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
-                (FieldKind::Checkbox | FieldKind::Radio, UntypedValue::Bool(on)) => {
-                    FillValue::Checked(*on)
-                }
-                (
-                    FieldKind::Checkbox | FieldKind::Radio | FieldKind::Choice,
-                    UntypedValue::Text(text),
-                ) => FillValue::Select(text.clone()),
-                (FieldKind::Choice, UntypedValue::List(list)) => {
-                    FillValue::SelectMany(list.clone())
-                }
-                (
-                    FieldKind::Text | FieldKind::Checkbox | FieldKind::Radio | FieldKind::Choice,
-                    _,
-                ) => {
-                    return Err(failed(say!(
-                        "Field {} is a {} field and cannot take this value.",
-                        name,
-                        kind_name(field.kind)
-                    )));
-                }
-                (_, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
-                (_, _) => {
-                    return Err(failed(say!(
-                        "Field {} is a {} field and takes no value.",
-                        name,
-                        kind_name(field.kind)
-                    )));
-                }
-            };
-            Ok((name.as_str(), value))
-        })
-        .collect()
-}
-
-pub(super) fn confirm(
-    source: &CosDoc<'_>,
-    output: &CosDoc<'_>,
-    settings: &[Setting],
-    flatten: bool,
-) -> Result<()> {
-    let wanted = resolve(source, settings)?;
-    let fields = list_form_fields(output).map_err(failed)?;
-    for (name, value) in &wanted {
-        let field = fields.iter().find(|field| field.name == *name);
-        let kept = match field {
-            None => flatten,
-            Some(field) => !flatten && holds(field, value),
-        };
-        if !kept {
-            return Err(invalid(cold!("a form field does not have the new value")));
-        }
-    }
-    Ok(())
-}
-
-fn holds(field: &FormField, value: &FillValue) -> bool {
-    let chosen = |found: &str, given: &str| {
-        found == given
-            || field
-                .options
-                .iter()
-                .any(|option| option.value == found && option.label.as_deref() == Some(given))
-    };
-    match (value, &field.value) {
-        (FillValue::Text(text), Some(FieldValue::Text(found))) => found == text,
-        (FillValue::Checked(on), Some(FieldValue::State(state))) => (state != "Off") == *on,
-        (FillValue::Select(given), Some(FieldValue::State(state))) => state == given,
-        (FillValue::Select(given), Some(FieldValue::Text(found))) => chosen(found, given),
-        (FillValue::SelectMany(list), Some(FieldValue::Choices(found))) => {
-            list.len() == found.len() && list.iter().zip(found).all(|(g, f)| chosen(f, g))
-        }
-        (FillValue::SelectMany(list), Some(FieldValue::Text(found))) => {
-            matches!(&list[..], [given] if chosen(found, given))
-        }
-        (FillValue::SelectMany(list), None) => list.is_empty(),
-        _ => false,
-    }
 }

@@ -275,6 +275,26 @@ pub(crate) fn installed_plugin_versions(dir: &Path) -> (Vec<(String, String)>, V
     (versions, refused)
 }
 
+#[cfg(feature = "office-edit")]
+pub(crate) fn generations() -> Vec<String> {
+    let dir = packs_dir();
+    let Ok(Some(installed)) = Installed::open(&dir, |_| true) else {
+        return Vec::new();
+    };
+    let mut result = vec![installed.index.sequence.to_string()];
+    for name in &installed.names {
+        if let Some(entry) = installed
+            .index
+            .packs
+            .iter()
+            .find(|entry| entry.name == *name)
+        {
+            result.push(format!("{}={}@{}", name, entry.version, entry.sha256));
+        }
+    }
+    result
+}
+
 pub(crate) enum Wanted<'a> {
     FormatSpec(&'a str),
     ExtensionsWithoutDot(&'a [String]),

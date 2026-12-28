@@ -135,6 +135,7 @@ fn a_redacted_pdf_uses_only_style_sheets_from_the_folder_of_the_document() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(out.status.success(), "{value}: {stderr}");
             let pdf = fs::read(work.0.join("out.pdf")).unwrap();
+            fs::remove_file(work.0.join("out.pdf")).unwrap();
             let styled = String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419.53 595.28]");
             assert_eq!(styled, inside, "{value}: {stderr}");
             assert_eq!(
@@ -239,9 +240,16 @@ fn a_docx_with_an_encrypted_part_that_no_command_reads_is_refused() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(
                 out.status.code(),
-                Some(code),
+                Some(if code != 0 && args[0] == "check" {
+                    2
+                } else {
+                    code
+                }),
                 "{flags:?} {args:?}: {stderr}"
             );
+            if args[0] == "redact" && code == 0 {
+                fs::remove_file(work.0.join("out.md")).unwrap();
+            }
             assert_eq!(stderr.contains("encrypted"), code != 0, "{stderr}");
         }
         let out = run(&["--compat=pandoc"], &["in.docx", "-t", "plain"]);
@@ -306,7 +314,10 @@ fn a_docx_names_the_embedded_files_and_svg_images_that_it_omits() {
     assert_eq!(report["omitted_parts"]["svg_images"], 1, "{report}");
 
     work.docx("plain.docx", &[]);
-    let stderr = work.stderr(&["plain.docx", "--term", "FALCON", "-o", "out.docx"], 0);
+    let stderr = work.stderr(
+        &["plain.docx", "--profile", "pii", "-o", "plain-out.docx"],
+        0,
+    );
     assert!(!stderr.contains("omits"), "{stderr}");
 }
 
@@ -388,7 +399,9 @@ fn an_image_that_redaction_cannot_check_is_named_and_does_not_pass_verify() {
     let image = |file: &str, bytes: &[u8]| {
         let mut zip = ArchiveWriter::new();
         for (part, text) in &DOCX_PARTS[..3] {
-            let text = text.replace("media/used.svg", &format!("media/{file}"));
+            let text = text
+                .replace("Body text.", "FALCON.")
+                .replace("media/used.svg", &format!("media/{file}"));
             zip.write_deflated(part, text.as_bytes()).unwrap();
         }
         zip.write_deflated(&format!("word/media/{file}"), bytes)
@@ -410,6 +423,7 @@ fn an_image_that_redaction_cannot_check_is_named_and_does_not_pass_verify() {
 
     for file in ["a.emf", "a.wmf", "a.tiff", "a.webp", "a.bmp"] {
         image(file, b"FALCON");
+        let _ = fs::remove_file(work.0.join("out.docx"));
         let stderr = work.stderr(&["in.docx", "--profile", "metadata", "-o", "out.docx"], 0);
         assert!(stderr.contains("cannot check 1 image(s)"), "{stderr}");
         assert_eq!(unchecked(), 1, "{file}");
@@ -447,7 +461,7 @@ fn svg_base64(content: &str) -> String {
 
 impl Work {
     fn verify_markup(&self, markup: &str, code: i32) -> String {
-        fs::write(self.0.join("page.md"), format!("Text.\n\n{markup}\n")).unwrap();
+        fs::write(self.0.join("page.md"), format!("FALCON.\n\n{markup}\n")).unwrap();
         let mut report = String::new();
         for output in ["page.out.html", "page.out.md"] {
             let _ = fs::remove_file(self.0.join(output));
@@ -635,11 +649,13 @@ fn verify_reads_the_images_inside_an_svg_image_of_a_docx() {
         let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9">{content}</svg>"#);
         let mut zip = ArchiveWriter::new();
         for (part, text) in &DOCX_PARTS[..3] {
-            zip.write_deflated(part, text.as_bytes()).unwrap();
+            zip.write_deflated(part, text.replace("Body text.", "FALCON.").as_bytes())
+                .unwrap();
         }
         zip.write_deflated("word/media/used.svg", svg.as_bytes())
             .unwrap();
         fs::write(work.0.join("in.docx"), zip.finish().unwrap()).unwrap();
+        let _ = fs::remove_file(work.0.join("out.docx"));
         let stderr = work.stderr(&["in.docx", "--profile", "metadata", "-o", "out.docx"], 0);
         let warns = stderr.contains("cannot check 1 image(s)");
         assert_eq!(warns, code != 0, "{stderr}");
@@ -720,7 +736,9 @@ fn a_docx_names_the_parts_that_it_omits_in_each_letter_case() {
     let mut zip = ArchiveWriter::new();
     for (part, text) in DOCX_PARTS {
         let part = part.replace("media/used.svg", "Media/used.SVG");
-        let text = text.replace("media/used.svg", "Media/used.SVG");
+        let text = text
+            .replace("Body text.", "FALCON.")
+            .replace("media/used.svg", "Media/used.SVG");
         zip.write_deflated(&part, text.as_bytes()).unwrap();
     }
     fs::write(work.0.join("used.docx"), zip.finish().unwrap()).unwrap();
@@ -736,7 +754,9 @@ fn the_json_report_warns_about_images_that_redaction_cannot_check() {
     let report = |image: &[u8]| -> serde_json::Value {
         let mut zip = ArchiveWriter::new();
         for (part, text) in &DOCX_PARTS[..3] {
-            let text = text.replace("media/used.svg", "media/a.tiff");
+            let text = text
+                .replace("Body text.", "FALCON.")
+                .replace("media/used.svg", "media/a.tiff");
             zip.write_deflated(part, text.as_bytes()).unwrap();
         }
         zip.write_deflated("word/media/a.tiff", image).unwrap();
