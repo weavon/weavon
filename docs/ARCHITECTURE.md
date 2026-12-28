@@ -21,7 +21,7 @@ The <!-- fact:crates -->71<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-data`](../crates/weavon-data/Cargo.toml) | Embedded templates, document labels, language aliases, and citation data. |
 | [`weavon-layout`](../crates/weavon-layout/Cargo.toml) | Text layout, indentation, and line wrapping. |
 | [`weavon`](../crates/weavon/Cargo.toml) | Public library, registry of document formats, Cargo format features, and batch cache. |
-| [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document and its link to the document tree. |
+| [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document, its link to the document tree, and the access to it through the conversion context. |
 | [`weavon-pages`](../crates/weavon-pages/Cargo.toml) | Positioned pages, page boxes, the binary page form, and a page list with a memory budget. |
 | [`weavon-understand`](../crates/weavon-understand/Cargo.toml) | Reading order, headings, lists, tables, and figures of positioned pages, as a document tree with the page and the box of each block. |
 | [`weavon-align`](../crates/weavon-align/Cargo.toml) | Link of a filtered document tree to the layout model of its source document. |

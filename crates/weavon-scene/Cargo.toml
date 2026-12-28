@@ -11,6 +11,7 @@ authors.workspace = true
 
 [dependencies]
 weavon-ast = { workspace = true }
+weavon-core = { workspace = true }
 
 [lints]
 workspace = true

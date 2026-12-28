@@ -400,7 +400,6 @@ dependencies = [
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
- "weavon-scene",
  "weavon-templates",
 ]
 
@@ -572,13 +571,6 @@ dependencies = [
  "weavon-ast",
  "weavon-plugin-kit",
  "weavon-plugin-sdk",
-]
-
-[[package]]
-name = "weavon-scene"
-version = "0.3.3"
-dependencies = [
- "weavon-ast",
 ]
 
 [[package]]

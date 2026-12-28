@@ -16,12 +16,14 @@ mod open_folder;
 mod pack_store;
 mod policy;
 mod recording;
+mod scene_slot;
 mod scoped;
 mod start;
 mod template;
 #[cfg(test)]
 mod tests;
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
@@ -66,6 +68,7 @@ pub use open_folder::OpenFolder;
 pub use pack_store::FsPackStore;
 pub use policy::{CapabilityPolicy, PinnedRoot, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};
+pub use scene_slot::{ScenePayload, ScenePayloadMismatch};
 pub use scoped::ScopedNativeHost;
 pub use start::{StartGuard, StartRefusal, find_on_absolute_path};
 pub use template::TemplateBody;
@@ -302,10 +305,6 @@ pub struct Context {
     /// native mode for lossless round-trip writes (ADR 43). Always `None` in
     /// compat mode.
     office_shadow: Option<crate::OfficeShadow>,
-    /// The layout model of the source document, which a native DOCX reader
-    /// fills when [`Context::capture_scene`] is `true`. A page writer links
-    /// the filtered tree to it with `weavon_align::link`.
-    scene: Option<Arc<weavon_scene::SceneDoc>>,
     inner: Box<ContextPrivate>,
 }
 
@@ -340,6 +339,10 @@ struct ContextPrivate {
     /// conversion target is the matching Office format.
     preserve_office_shadow: bool,
     capture_scene: bool,
+    /// The layout model of the source document, which a native DOCX or XLSX
+    /// reader fills when [`Context::capture_scene`] is `true`. A page writer
+    /// links the filtered tree to it with `weavon_align::link`.
+    scene: Option<Arc<dyn Any + Send + Sync>>,
     xml_memory: XmlMemory,
     max_xml_memory: Option<u64>,
     /// Trusted PDF fallback mode set explicitly by the CLI, a trusted project
@@ -539,7 +542,6 @@ impl Context {
             media: MediaBag::default(),
             limits: Limits::default(),
             office_shadow: None,
-            scene: None,
             inner: Box::new(ContextPrivate {
                 host: start::GuardedHost { host, guard: None },
                 deadline: None,
@@ -560,6 +562,7 @@ impl Context {
                 source_date_epoch: None,
                 preserve_office_shadow: false,
                 capture_scene: false,
+                scene: None,
                 xml_memory: XmlMemory::default(),
                 max_xml_memory: None,
                 trusted_pdf_fallback: None,

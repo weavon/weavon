@@ -8,8 +8,8 @@
 //! not change the types here. See `docs/ARCHITECTURE.md`.
 //!
 //! Weavon reserves the hidden `host` module, `inflate_text`,
-//! `lzma_decompress_prefix` and the layout hooks on `Context` for use
-//! between its crates. They can change in a patch release.
+//! `lzma_decompress_prefix`, the layout hooks and the scene slot of
+//! `Context` for use between its crates. They can change in a patch release.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
@@ -67,6 +67,8 @@ pub use context::{
     read_regular_nofollow_file, resolve_redirect, resolve_resource_url, set_stream_writer,
     write_real_media_file,
 };
+#[doc(hidden)]
+pub use context::{ScenePayload, ScenePayloadMismatch};
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};
 pub use diagnostics::{
     Diagnostic, DiagnosticEntry, DiagnosticFix, DiagnosticFormat, FixKind, LabeledSpan, Paint,
