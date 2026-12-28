@@ -142,7 +142,7 @@ impl SlideReader<'_, '_> {
     fn rich<'r>(
         &self,
         path: &'r str,
-        rels: &'r RelIndex,
+        rels: Option<&'r RelIndex>,
         slides: &'r [(String, usize)],
     ) -> RichText<'r> {
         RichText {
@@ -193,7 +193,7 @@ impl SlideReader<'_, '_> {
             .and_then(|tree| tree.children_ns(P, "sp").find(|shape| is_title(shape)))
             .and_then(|shape| shape.child(P, "txBody"));
         let title = title_body
-            .map(|body| self.rich(path, &rels, &slides).line(body))
+            .map(|body| self.rich(path, Some(&rels), &slides).line(body))
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| {
                 if self.native {
@@ -239,6 +239,12 @@ impl SlideReader<'_, '_> {
         let notes_path = related("notesSlide");
         if let Some(path) = &notes_path {
             let parsed = self.package.xml(path)?;
+            let notes_rels = if self.native {
+                Some(rel_index(self.package.relationships(path)?))
+            } else {
+                None
+            };
+            let rich = self.rich(path, notes_rels.as_ref(), &slides);
             let mut content = Vec::new();
             if let Some(tree) = parsed
                 .root
@@ -249,11 +255,7 @@ impl SlideReader<'_, '_> {
                     placeholder(shape).and_then(|ph| ph.attr_unqualified("type")) == Some("body")
                 }) {
                     if let Some(body) = shape.child(P, "txBody") {
-                        self.rich(path, &rels, &slides).body(
-                            body,
-                            &Bullets::default(),
-                            &mut content,
-                        );
+                        rich.body(body, &Bullets::default(), &mut content);
                     }
                 }
             }
@@ -388,7 +390,8 @@ impl SlideReader<'_, '_> {
                         } else {
                             Bullets::inherited(shape, body, design)
                         };
-                        self.rich(path, rels, &slides).body(body, &bullets, target);
+                        self.rich(path, Some(rels), &slides)
+                            .body(body, &bullets, target);
                     }
                 }
                 "pic" => {
@@ -407,7 +410,7 @@ impl SlideReader<'_, '_> {
                     if let Some(table) = data.child(A, "tbl")
                         && (native || uri == Some(TABLE))
                     {
-                        let rich = self.rich(path, rels, &slides);
+                        let rich = self.rich(path, Some(rels), &slides);
                         let block = self.read_table(table, &rich)?;
                         target.push(block);
                         continue;

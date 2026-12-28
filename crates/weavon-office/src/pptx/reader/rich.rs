@@ -14,11 +14,16 @@ const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 /// other requirements gives the `mc:Fallback` content.
 const KNOWN_REQUIREMENTS: [&str; 2] = ["a14", "m"];
 
-/// Reads the formatted text of the shapes of one slide part.
+/// The relationship id and the URL of a link. Pandoc does not resolve the
+/// links of speaker notes, so in compat mode such a link has no URL.
+type Link = (Text, Option<Text>);
+
+/// Reads the formatted text of the shapes of one slide or notes part.
 pub(super) struct RichText<'a> {
-    /// The slide part, for internal relationship targets.
+    /// The part of the text, for internal relationship targets.
     pub path: &'a str,
-    pub rels: &'a RelIndex,
+    /// The relationships of the part, or `None` to leave links unresolved.
+    pub rels: Option<&'a RelIndex>,
     /// The slide number for each slide part, for slide-jump links.
     pub slides: &'a [(String, usize)],
     pub max_depth: usize,
@@ -171,7 +176,7 @@ impl RichText<'_> {
 
     /// Returns the inlines of the paragraph `para`.
     fn paragraph(&self, para: &XmlElement) -> Vec<Inline> {
-        let mut pieces: Vec<(Option<(Text, Text)>, Piece)> = Vec::new();
+        let mut pieces: Vec<(Option<Link>, Piece)> = Vec::new();
         let mut stack = vec![para.elements()];
         while let Some(children) = stack.last_mut() {
             let Some(child) = children.next() else {
@@ -211,7 +216,7 @@ impl RichText<'_> {
         build_inlines(pieces, self.native)
     }
 
-    fn math(&self, element: &XmlElement, pieces: &mut Vec<(Option<(Text, Text)>, Piece<'_>)>) {
+    fn math(&self, element: &XmlElement, pieces: &mut Vec<(Option<Link>, Piece<'_>)>) {
         if element.name.ns.as_deref() != Some(MATH) {
             return;
         }
@@ -232,13 +237,17 @@ impl RichText<'_> {
         }
     }
 
-    /// Returns the relationship id and target of the `a:hlinkClick` of a run.
-    fn link(&self, props: &XmlElement) -> Option<(Text, Text)> {
+    /// Returns the link of the `a:hlinkClick` of a run.
+    fn link(&self, props: &XmlElement) -> Option<Link> {
         let click = props.child(A, "hlinkClick")?;
         let id = rel_attr(click, "id")?;
-        let rel = self.rels.get(id)?;
+        let Some(rels) = self.rels else {
+            let has_action = click.attr_unqualified("action").is_some();
+            return (!has_action).then(|| (weavon_core::shared::text_from(id), None));
+        };
+        let rel = rels.get(id)?;
         if rel.external || rel.target.starts_with('#') {
-            return Some((weavon_core::shared::text_from(id), rel.target.clone()));
+            return Some((weavon_core::shared::text_from(id), Some(rel.target.clone())));
         }
         if !self.native {
             return None;
@@ -255,7 +264,10 @@ impl RichText<'_> {
             .map(|(_, n)| n)?;
         Some((
             weavon_core::shared::text_from(id),
-            weavon_core::shared::text_owned(weavon_data::prefix_u64("#slide-", (*number) as u64)),
+            Some(weavon_core::shared::text_owned(weavon_data::prefix_u64(
+                "#slide-",
+                (*number) as u64,
+            ))),
         ))
     }
 }
@@ -410,7 +422,7 @@ fn is_monospace(typeface: &str) -> bool {
 
 /// Groups the pieces of a paragraph into inlines: runs with one link become
 /// one `Link`, and adjacent runs with one style become one formatted span.
-fn build_inlines(mut pieces: Vec<(Option<(Text, Text)>, Piece<'_>)>, native: bool) -> Vec<Inline> {
+fn build_inlines(mut pieces: Vec<(Option<Link>, Piece<'_>)>, native: bool) -> Vec<Inline> {
     if native {
         // Keep explicit changes, but do not wrap every default language run.
         let mut languages = pieces.iter().filter_map(|(_, piece)| match piece {
@@ -443,7 +455,7 @@ fn build_inlines(mut pieces: Vec<(Option<(Text, Text)>, Piece<'_>)>, native: boo
         }
         let content = styled_inlines(group);
         match link {
-            Some((_, url)) => {
+            Some((_, Some(url))) => {
                 let (before, inner, after) = split_spaces(content);
                 output.extend(before);
                 output.push(Inline::link(
@@ -453,6 +465,11 @@ fn build_inlines(mut pieces: Vec<(Option<(Text, Text)>, Piece<'_>)>, native: boo
                 ));
                 output.extend(after);
             }
+            Some((id, None)) => output.push(Inline::link(
+                Attr::new("", vec![], vec![("pptx-relationship".into(), id)]),
+                content,
+                Target::new("", ""),
+            )),
             None => output.extend(content),
         }
     }
