@@ -1326,3 +1326,133 @@ fn each_command_refuses_a_docx_entry_name_that_leaves_the_package() {
         }
     }
 }
+
+#[cfg(all(feature = "index", feature = "office-edit"))]
+#[test]
+fn a_section_edit_uses_native_run_text_and_returns_one_receipt() {
+    let work = Work::new("section");
+    work.write("clause.md", "# 4.1 Before\n\nDue $50,000\n\n# 4.2 Price\n\nDue **$50**,000\n\n# 4.3 After\n\nDue $50,000\n".as_bytes());
+    work.ok(&["clause.md", "-o", "rate%23.docx"]);
+    let read = work.ok(&["read", "rate%2523.docx#h4.2", "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&read).unwrap();
+    assert_eq!(value["editable_text"], "4.2 Price\n\nDue $50,000");
+    for (input, at, output) in [
+        ("rate%2523.docx#h4.2", &[][..], "one.docx"),
+        ("rate%23.docx", &["--at", "h4.2"][..], "two.docx"),
+    ] {
+        let mut args = vec![
+            "edit",
+            "replace-text",
+            input,
+            "--json",
+            "--find",
+            "$50,000",
+            "--replace",
+            "€42",
+            "-o",
+            output,
+        ];
+        args.extend_from_slice(at);
+        let receipt: serde_json::Value = serde_json::from_str(&work.ok(&args)).unwrap();
+        assert_eq!(receipt["schema"], "weavon.edit");
+        assert_eq!(receipt["destination"], output);
+        assert_eq!(receipt["status"], "changed");
+        let result = work.plain(output);
+        assert_eq!(result.matches("€42").count(), 1);
+        assert_eq!(result.matches("$50,000").count(), 2);
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn retries_and_undo_are_bound_to_the_input_and_result() {
+    let work = Work::new("replay");
+    let before = work.read("doc.docx");
+    let hash = sha256_hex(&before);
+    let args = [
+        "edit",
+        "insert-paragraph",
+        "doc.docx",
+        "--at",
+        "b1",
+        "--text",
+        "once",
+        "--request-id",
+        "abc",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+        "--json",
+    ];
+    work.ok(&args);
+    let result = work.read("doc.docx");
+    work.ok(&args);
+    assert_eq!(work.read("doc.docx"), result);
+    let mut conflict = args;
+    conflict[6] = "twice";
+    assert!(work.fails(&conflict).contains("E_CONFLICT"));
+    assert!(
+        work.ok(&["edit", "undo", "doc.docx", "--list"])
+            .contains(&hash)
+    );
+    work.ok(&["edit", "undo", "doc.docx"]);
+    assert_eq!(work.read("doc.docx"), before);
+    assert!(work.fails(&args).contains("E_CONFLICT"));
+}
+
+#[cfg(feature = "index")]
+#[test]
+fn predicates_distinguish_incomplete_input_from_a_negative_result() {
+    let work = Work::new("predicates");
+    work.write("empty.md", b"");
+    for args in [
+        &["check", "empty.md"][..],
+        &["check", "-"],
+        &["check", "missing.md"],
+        &["diff", "--exit-code", "missing.md", "doc.md"],
+        &["diff", "--exit-code", "empty.md", "doc.md"],
+        &["grep", "revenue", "."],
+        &["find", "revenue", "."],
+    ] {
+        let out = work.run_with(args, b"");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(
+        work.run_with(&["diff", "missing.md", "doc.md"], b"")
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(
+        work.run_with(&["check", "--evidence", "out.zip"], b"Hello")
+            .status
+            .code(),
+        Some(6)
+    );
+    assert!(!work.exists("out.zip"));
+}
+
+#[test]
+#[cfg(feature = "office-edit")]
+fn each_explicit_redaction_term_must_match() {
+    let work = Work::new("private");
+    let out = work.run_with(
+        &[
+            "redact",
+            "doc.md",
+            "--term",
+            "revenue",
+            "--term",
+            "absent-canary",
+            "-o",
+            "out.md",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(out.stdout.is_empty());
+    assert!(!work.exists("out.md"));
+    assert!(contains(&out.stderr, b"E_NO_MATCH"));
+    assert!(!contains(&out.stderr, b"absent-canary"));
+}
