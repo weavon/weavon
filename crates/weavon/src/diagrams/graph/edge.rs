@@ -5,7 +5,7 @@ use weavon_ast::SortCold as _;
 use super::{Endpoint, Layout, Shape};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::layout::{BoxLayout, Rect};
-use crate::diagrams::svg::{Anchor, LINE_HEIGHT, Svg, label_lines, label_size};
+use crate::diagrams::svg::{Anchor, LINE_HEIGHT, Paint, Svg, label_lines, label_size};
 
 type Point = (f64, f64);
 
@@ -48,14 +48,19 @@ pub(crate) fn label_room(labels: &[Option<&str>]) -> f64 {
 
 /// Draws an edge label centered at `(x, y)`.
 fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, lines: &[String], (width, height): Point) {
-    let theme = svg.theme();
-    svg.rect(
+    // Mermaid draws the label background in light gray at half opacity.
+    svg.rect_painted(
         x - width / 2.0 - 6.0,
         y - height / 2.0 - 2.0,
         width + 12.0,
         height + 4.0,
         (height + 4.0) / 2.0,
-        theme.background,
+        "#cccccc",
+        Paint {
+            stroke: Some("none"),
+            opacity: Some("0.5"),
+            ..Paint::default()
+        },
         false,
     );
     svg.text(x, y, lines, Anchor::Middle, false);
@@ -367,8 +372,12 @@ fn simplify(mut points: Vec<Point>) -> Vec<Point> {
     points
 }
 
-/// A label of an edge and the points of that edge.
-pub(crate) type EdgeLabel<'a> = (Vec<Point>, &'a str);
+/// A label of an edge, the edge index among the routes, and the label text.
+pub(crate) struct EdgeLabel<'a> {
+    pub(crate) route: usize,
+    pub(crate) points: Vec<Point>,
+    pub(crate) label: &'a str,
+}
 
 /// The fractions of an edge that a label tries, nearest to the middle first.
 const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
@@ -379,11 +388,17 @@ pub(crate) fn draw_edge_labels(
     svg: &mut Svg,
     labels: Vec<EdgeLabel>,
     obstacles: &[Rect],
+    routes: &[Vec<Point>],
     budget: &Budget,
 ) -> crate::StrResult<()> {
     let mut taken: Vec<Rect> = Vec::new();
 
-    for (points, label) in labels {
+    for EdgeLabel {
+        route,
+        points,
+        label,
+    } in labels
+    {
         if budget.spent() {
             break;
         }
@@ -392,6 +407,10 @@ pub(crate) fn draw_edge_labels(
         let size = (width + 12.0, height + 4.0);
         let anchor = free_anchor(
             &points,
+            LabelRoutes {
+                own: route,
+                all: routes,
+            },
             size,
             &taken,
             obstacles,
@@ -431,8 +450,14 @@ pub(crate) fn node_boxes(centers: &[(f64, f64)], sizes: &[(f64, f64)]) -> Vec<Re
 
 /// Returns a place for the center of a label box of `size` near the edge
 /// `points` that overlaps no box in `taken` and no box in `obstacles`.
+struct LabelRoutes<'a> {
+    own: usize,
+    all: &'a [Vec<Point>],
+}
+
 fn free_anchor(
     points: &[(f64, f64)],
+    routes: LabelRoutes<'_>,
     size: (f64, f64),
     taken: &[Rect],
     obstacles: &[Rect],
@@ -451,8 +476,14 @@ fn free_anchor(
             && !obstacles
                 .iter()
                 .any(|other| boxes_overlap(&candidate, other))
+            && !routes.all.iter().enumerate().any(|(index, other)| {
+                index != routes.own
+                    && other
+                        .windows(2)
+                        .any(|pair| enters(pair[0], pair[1], &candidate))
+            })
     };
-    let margin = ((size.1 + 8.0) / path.total).min(0.25);
+    let margin = ((size.1 + 8.0) / path.total).min(0.12);
     for (ring, factor) in LABEL_ACROSS_FACTORS.into_iter().enumerate() {
         let factor = if orthogonal {
             factor

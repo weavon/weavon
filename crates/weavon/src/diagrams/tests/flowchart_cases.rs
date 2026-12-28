@@ -353,3 +353,79 @@ fn flowchart_chains_lists_and_subgraphs() {
     .unwrap_err();
     assert!(error.contains("no 'end'"), "{error}");
 }
+
+fn segment_enters_rect(a: (f64, f64), b: (f64, f64), rect: Rect) -> bool {
+    let (mut low, mut high) = (0.0_f64, 1.0_f64);
+    for (from, to, min, max) in [(a.0, b.0, rect.0, rect.2), (a.1, b.1, rect.1, rect.3)] {
+        let delta = to - from;
+        if delta.abs() < 1e-9 {
+            if from <= min || from >= max {
+                return false;
+            }
+            continue;
+        }
+        let (enter, leave) = ((min - from) / delta, (max - from) / delta);
+        low = low.max(enter.min(leave));
+        high = high.min(enter.max(leave));
+    }
+    low < high
+}
+
+#[test]
+fn worktree_groups_keep_labels_off_other_edges_and_titles_clear() {
+    let svg = render(
+        "mermaid",
+        "flowchart TD\n    \
+         Remote[远程仓库<br>Remote Repository] <-->|git push / fetch| Local(.git 本地仓库核心<br>Local Repository<br>Shared Object Database)\n    \
+         subgraph MainWT [主工作树 Main Worktree - 文件夹 A]\n        \
+           A_Work[工作区<br>Working Directory] -->|git add| A_Stage(暂存区<br>Staging Area/Index)\n    \
+         end\n    \
+         subgraph LinkedWT1 [链接工作树 Linked Worktree - 文件夹 B]\n        \
+           B_Work[工作区<br>Working Directory] -->|git add| B_Stage(暂存区<br>Staging Area/Index)\n    \
+         end\n    \
+         subgraph LinkedWT2 [链接工作树 Linked Worktree - 文件夹 C]\n        \
+           C_Work[工作区<br>Working Directory] -->|git add| C_Stage(暂存区<br>Staging Area/Index)\n    \
+         end\n    \
+         Local ===|git worktree add| MainWT\n    \
+         Local ===|git worktree add| LinkedWT1\n    \
+         Local ===|git worktree add| LinkedWT2\n    \
+         A_Stage -->|git commit| Local\n    \
+         B_Stage -->|git commit| Local\n    \
+         C_Stage -->|git commit| Local\n",
+    );
+    assert_svg(&svg);
+    assert_edges_axis_aligned_and_apart(&svg);
+    for part in svg.split("<rect").skip(1) {
+        let Some(end) = part.find("/>") else {
+            continue;
+        };
+        let tag = &part[..end];
+        assert!(
+            !(tag.contains("stroke=\"none\"") && !tag.contains("rx=")),
+            "a return edge crosses a group title: {tag}\n{svg}"
+        );
+    }
+    let labels = filled_boxes(&svg, "#cccccc", Some(true));
+    assert!(labels.len() >= 8, "too few edge labels: {svg}");
+    let paths = arrow_paths(&svg);
+    for (index, &label) in labels.iter().enumerate() {
+        let touching: Vec<usize> = paths
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| path.iter().any(|&(a, b)| segment_enters_rect(a, b, label)))
+            .map(|(path, _)| path)
+            .collect();
+        assert!(
+            touching.len() <= 1,
+            "label {index} at {label:?} covers edges {touching:?}\n{svg}"
+        );
+        assert!(
+            !touching.is_empty(),
+            "label {index} at {label:?} touches no edge\n{svg}"
+        );
+    }
+    assert!(
+        svg.contains("fill=\"#cccccc\" stroke=\"none\" opacity=\"0.5\""),
+        "edge labels use the light translucent background without a border: {svg}"
+    );
+}

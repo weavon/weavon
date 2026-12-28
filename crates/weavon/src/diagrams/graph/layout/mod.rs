@@ -172,6 +172,7 @@ pub(crate) fn compute_layout(
         edges,
         sizes,
         metrics,
+        groups,
         budget,
     };
     if metrics.drawing.orthogonal_edges && groups.is_empty() {

@@ -385,7 +385,11 @@ pub(super) fn draw_scope<'a>(
             Some(Marker::Arrow),
         );
         if let Some(label) = &edge.label {
-            edge_labels.push((points, label.as_str()));
+            edge_labels.push(EdgeLabel {
+                route: 0,
+                points,
+                label: label.as_str(),
+            });
         }
     }
 

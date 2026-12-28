@@ -543,7 +543,7 @@ pub(crate) fn render_with(
         Vec::new()
     };
     let mut labels = Vec::new();
-    for (index, (edge, points)) in graph.edges.iter().zip(routes).enumerate() {
+    for (index, (edge, points)) in graph.edges.iter().zip(&routes).enumerate() {
         budget.step()?;
         if points.is_empty() {
             continue;
@@ -561,14 +561,18 @@ pub(crate) fn render_with(
             }
         }
         svg.graph_edge(
-            &points,
+            points,
             bridges.get(index).map_or(&[], Vec::as_slice),
             paint,
             edge.stroke,
             (edge.tail, edge.head),
         );
         if let Some(label) = &edge.label {
-            labels.push((points, label.as_str()));
+            labels.push(EdgeLabel {
+                route: index,
+                points: points.clone(),
+                label: label.as_str(),
+            });
         }
     }
     let mut obstacles = boxes;
@@ -604,7 +608,7 @@ pub(crate) fn render_with(
             },
         );
     }
-    draw_edge_labels(&mut svg, labels, &obstacles, budget)?;
+    draw_edge_labels(&mut svg, labels, &obstacles, &routes, budget)?;
     Ok(svg)
 }
 

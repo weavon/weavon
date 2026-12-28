@@ -1,11 +1,13 @@
 //! Edge waypoints for the layered layout.
 
+use super::GROUP_TITLE_PAD;
 use super::coordinate::Grid;
 use super::{Ranks, Rect};
 use crate::StrResult;
 use crate::diagrams::budget::Budget;
-use crate::diagrams::graph::Endpoint;
+use crate::diagrams::graph::{Endpoint, Group, one_line};
 use crate::diagrams::metrics::Metrics;
+use crate::diagrams::svg::{LINE_HEIGHT, bold_text_width};
 use weavon_ast::SortCold as _;
 
 /// The bend points of each edge, in edge direction. An edge goes straight
@@ -39,6 +41,7 @@ pub(super) struct Router<'a> {
     pub(super) edges: &'a [(Endpoint, Endpoint)],
     pub(super) sizes: &'a [Point],
     pub(super) metrics: &'a Metrics,
+    pub(super) groups: &'a [Group],
     pub(super) budget: &'a Budget,
 }
 
@@ -158,7 +161,6 @@ impl OrthogonalInput<'_> {
         const GAP: f64 = 14.0;
         let [low, high] = span.ports;
         let mut obstacles = Vec::new();
-        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
         for layer in span.first + 1..span.last {
             for (item, center) in self.router.ranks.layers[layer]
                 .iter()
@@ -168,9 +170,47 @@ impl OrthogonalInput<'_> {
                     let a = center - item.along / 2.0 - CLEARANCE;
                     let b = center + item.along / 2.0 + CLEARANCE;
                     obstacles.push((a, b));
-                    left = left.min(a);
-                    right = right.max(b);
                 }
+            }
+        }
+        let horizontal = self.grid.direction.horizontal();
+        let across_span = (|| {
+            let first = self.grid.bands.get(span.first)?;
+            let last = self.grid.bands.get(span.last)?;
+            Some((first.center.min(last.center), first.center.max(last.center)))
+        })();
+        if let Some((across_low, across_high)) = across_span {
+            for (index, box_rect) in self.group_boxes.iter().enumerate() {
+                let Some(&(x0, y0, _, _)) = box_rect.as_ref() else {
+                    continue;
+                };
+                let Some(group) = self.router.groups.get(index) else {
+                    continue;
+                };
+                let title = one_line(&group.title);
+                if title.is_empty() {
+                    continue;
+                }
+                let width = bold_text_width(&title);
+                let (along, across) = if horizontal {
+                    (
+                        (y0 + 4.0, y0 + 4.0 + LINE_HEIGHT),
+                        (x0 + GROUP_TITLE_PAD, x0 + GROUP_TITLE_PAD + width),
+                    )
+                } else {
+                    (
+                        (x0 + GROUP_TITLE_PAD, x0 + GROUP_TITLE_PAD + width),
+                        (y0 + 4.0, y0 + 4.0 + LINE_HEIGHT),
+                    )
+                };
+                let across_a = self.grid.rank_of(across.0);
+                let across_b = self.grid.rank_of(across.1);
+                let across_low_title = across_a.min(across_b);
+                let across_high_title = across_a.max(across_b);
+                if across_high_title <= across_low || across_low_title >= across_high {
+                    continue;
+                }
+                obstacles.push((along.0 - CLEARANCE, along.1 + CLEARANCE));
             }
         }
         let free = |x: f64| {
@@ -182,27 +222,73 @@ impl OrthogonalInput<'_> {
                 return Ok(Some(x));
             }
         }
-        let (left, right) = if left.is_finite() {
-            (left + CLEARANCE, right - CLEARANCE)
-        } else {
-            interval_of(low, high)
-        };
-        let prefer_left = (low + high) / 2.0 < (left + right) / 2.0;
-        for go_left in [prefer_left, !prefer_left] {
-            for attempt in 0..=self.router.ranks.chains.len() {
-                self.router.budget.step()?;
-                let step = GAP * attempt as f64;
-                let x = if go_left {
-                    left - GAP - step
-                } else {
-                    right + GAP + step
-                };
-                if free(x) {
-                    return Ok(Some(x));
+        if self.router.groups.is_empty() {
+            let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(a, b) in &obstacles {
+                left = left.min(a);
+                right = right.max(b);
+            }
+            let (left, right) = if left.is_finite() {
+                (left + CLEARANCE, right - CLEARANCE)
+            } else {
+                interval_of(low, high)
+            };
+            let prefer_left = (low + high) / 2.0 < (left + right) / 2.0;
+            for go_left in [prefer_left, !prefer_left] {
+                for attempt in 0..=self.router.ranks.chains.len() {
+                    self.router.budget.step()?;
+                    let step = GAP * attempt as f64;
+                    let x = if go_left {
+                        left - GAP - step
+                    } else {
+                        right + GAP + step
+                    };
+                    if free(x) {
+                        return Ok(Some(x));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        self.router.budget.step()?;
+        let extra = GAP - CLEARANCE;
+        let mut blocked: Vec<Point> = obstacles
+            .iter()
+            .map(|&(a, b)| (a - extra, b + extra))
+            .collect();
+        for &lane in used {
+            blocked.push((lane - GAP, lane + GAP));
+        }
+        blocked.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let mut merged: Vec<Point> = Vec::with_capacity(blocked.len());
+        for interval in blocked {
+            if let Some(last) = merged.last_mut()
+                && interval.0 < last.1
+            {
+                last.1 = last.1.max(interval.1);
+            } else {
+                merged.push(interval);
+            }
+        }
+        let target = (low + high) / 2.0;
+        let inside = |x: f64| merged.iter().any(|&(a, b)| x > a && x < b);
+        if !inside(target) {
+            return Ok(Some(target));
+        }
+        let mut best: Option<(f64, f64)> = None;
+        for &(a, b) in &merged {
+            if target > a && target < b {
+                for x in [a, b] {
+                    if !inside(x) {
+                        let distance = (x - target).abs();
+                        if best.is_none_or(|(closest, _)| distance < closest) {
+                            best = Some((distance, x));
+                        }
+                    }
                 }
             }
         }
-        Ok(None)
+        Ok(best.map(|(_, x)| x))
     }
 }
 

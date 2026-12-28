@@ -208,7 +208,9 @@ fn boxes(svg: &str) -> Vec<Rect> {
             width: number(tag, "width"),
             height: number(tag, "height"),
         };
-        let pill = fill == "#ffffff" && number(tag, "rx") >= rect.height / 2.0 - EPSILON;
+        let pill = (fill == "#ffffff"
+            || (fill == "#cccccc" && attribute(tag, "opacity") == Some("0.5")))
+            && number(tag, "rx") >= rect.height / 2.0 - EPSILON;
         if rect.width > 0.0 && rect.height > 0.0 && !pill {
             out.push(rect);
         }
