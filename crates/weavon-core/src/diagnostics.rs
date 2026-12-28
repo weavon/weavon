@@ -1103,10 +1103,13 @@ warning[c]: m
     #[test]
     fn escapes_json_strings_as_rfc_8259_requires() {
         let mut out = String::new();
-        write_json_string(&mut out, "q\"b\\n\n\r\t\u{8}\u{c}\u{1f}é\u{2028}");
+        write_json_string(
+            &mut out,
+            "q\"b\\n/\n\r\t\u{8}\u{c}\u{1f}\u{7f}\u{80}\u{9f}\u{a0}é😀\u{2028}",
+        );
         assert_eq!(
             out,
-            r#""q\"b\\n\n\r\t\b\f\u001fé"#.to_owned() + "\u{2028}\""
+            r#""q\"b\\n/\n\r\t\b\f\u001f\u007f\u0080\u009f"#.to_owned() + "\u{a0}é😀\u{2028}\""
         );
     }
 

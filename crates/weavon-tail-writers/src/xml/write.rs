@@ -769,6 +769,23 @@ mod tests {
     }
 
     #[test]
+    fn attribute_names_escape_each_character_that_cannot_stay_at_its_position() {
+        for (key, expected) in [
+            ("a:b", "a_x003A_b"),
+            ("a\u{b7}\u{300}\u{203f}9", "a\u{b7}\u{300}\u{203f}9"),
+            ("\u{b7}a", "_x00B7_a"),
+            ("\u{300}a", "_x0300_a"),
+            ("\u{203f}a", "_x203F_a"),
+            ("a\u{d7}\u{f7}", "a_x00D7__x00F7_"),
+            ("\u{37d}\u{37e}\u{37f}", "\u{37d}_x037E_\u{37f}"),
+            ("\u{fffd}\u{fffe}", "\u{fffd}_xFFFE_"),
+            ("\u{effff}\u{f0000}", "\u{effff}_xF0000_"),
+        ] {
+            assert_eq!(escape_attr_name(key), expected, "{key:?}");
+        }
+    }
+
+    #[test]
     fn xml_escapes_invalid_attribute_names_and_round_trips() {
         let attrs = vec![
             ("@click".into(), "f".into()),

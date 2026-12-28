@@ -889,6 +889,14 @@ mod tests {
                 "<a>&#xD800;</a>",
                 "1:12: character reference to illegal character #55296",
             ),
+            (
+                "<a>&#xFFFE;</a>",
+                "1:12: character reference to illegal character #65534",
+            ),
+            (
+                "<a>&#x110000;</a>",
+                "1:14: character reference to illegal character #1114112",
+            ),
             ("<a></a", "1:7: expected '>' at end of end tag"),
             ("<a></a x>", "1:8: expected '>' at end of end tag"),
             ("<a!>", "1:3: expected whitespace, '>' or '/>' in start tag"),
