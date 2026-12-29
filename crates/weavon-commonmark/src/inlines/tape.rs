@@ -117,6 +117,9 @@ impl Tape {
             return Vec::new();
         };
         crate::steps::add(self.events.len() as u64);
+        if words.is_empty() {
+            return vec![word(start, end)];
+        }
         let mut pairs: Vec<[Inline; 2]> = Vec::with_capacity(self.events.len());
         pairs.extend(words.iter().map(|event| match *event {
             Event::Word { gap, start, end } => [

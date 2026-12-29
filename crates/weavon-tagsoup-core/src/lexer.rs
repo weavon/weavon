@@ -24,8 +24,8 @@ struct CompactLexer<'a> {
 /// Splits `input` into a token stream. The flag is true only when each tag name
 /// and attribute name is canonical.
 pub fn tokenize_compact(input: &str) -> (CompactTokens, bool) {
-    let token_cap = (input.len() / 8).clamp(16, 1 << 20);
-    let attr_cap = (input.len() / 24).clamp(8, 1 << 19);
+    let token_cap = (input.len() / 10).clamp(16, 1 << 20);
+    let attr_cap = (input.len() / 40).clamp(8, 1 << 19);
     let mut lexer = CompactLexer {
         input,
         byte: 0,
@@ -142,6 +142,17 @@ impl<'a> CompactLexer<'a> {
         let bytes = self.input.as_bytes();
         let mut or_flags = 0;
         let mut i = self.byte;
+        while let Some(&[a, b, c, d]) = bytes.get(i..).and_then(|s| s.first_chunk()) {
+            let flags = BYTE_FLAGS[usize::from(a)]
+                | BYTE_FLAGS[usize::from(b)]
+                | BYTE_FLAGS[usize::from(c)]
+                | BYTE_FLAGS[usize::from(d)];
+            if flags & mask != 0 {
+                break;
+            }
+            or_flags |= flags;
+            i += 4;
+        }
         while i < bytes.len() {
             let flags = BYTE_FLAGS[usize::from(bytes[i])];
             if (flags & mask) != 0 {

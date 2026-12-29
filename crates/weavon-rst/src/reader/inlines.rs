@@ -490,8 +490,9 @@ impl Parser<'_> {
             non_name_end: 0,
             invalid_name_end: 0,
         };
-        while let Some(c) = first(str_range(text, s.cursor, s.end)) {
-            let rest = str_range(text, s.cursor, s.end);
+        while let Some(rest) = text.get(s.cursor..s.end)
+            && let Some(c) = first(rest)
+        {
             if c.is_ascii_alphanumeric() {
                 s.letters(rest);
                 continue;
