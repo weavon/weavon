@@ -282,10 +282,7 @@ fn find_gives_the_docx_block_addresses_that_read_and_inspect_give() {
         assert_eq!(none["matches"], json!([]));
 
         let read = agent.ok("read", json!({"address": "deal.docx#b7"}));
-        assert_eq!(
-            read["text"],
-            "4.2 Payment terms. The Buyer pays each invoice within **30 days** of receipt.\n"
-        );
+        assert_eq!(read["text"], clause);
         assert_eq!(read["address"], "deal.docx#b7");
         assert_eq!(read["revision"], one["revision"]);
         let inspect = agent.ok("inspect", json!({"path": "deal.docx"}));
@@ -341,10 +338,7 @@ fn an_agent_finds_clause_4_2_among_300_contracts_in_few_calls() {
 
         let read = agent.ok("read", json!({"address": address}));
         assert_eq!(read["revision"], clause["revision"]);
-        assert_eq!(
-            read["text"],
-            "4.2 Payment terms. The Buyer pays each invoice within **30 days** of receipt.\n"
-        );
+        assert_eq!(read["text"], clause["matches"][0]["text"]);
         std::mem::take(&mut agent.exchanges)
     });
     report(&exchanges);
@@ -392,7 +386,7 @@ fn an_agent_changes_clause_4_2_of_one_docx_contract_of_300_in_place() {
         let read = agent.ok("read", json!({"address": address}));
         assert_eq!(
             read["text"],
-            "4.2 Payment terms. The Buyer pays each invoice within 45 days of receipt.\n"
+            "4.2 Payment terms. The Buyer pays each invoice within 45 days of receipt."
         );
         assert_eq!(read["revision"]["source_sha256"], receipt["new_sha256"]);
         let (failed, stale) = agent.call("edit", change);
