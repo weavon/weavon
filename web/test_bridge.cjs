@@ -92,3 +92,55 @@ function verifyFrames() {
 }
 
 verifyFrames();
+
+async function verifyOfflineServiceWorker() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "offline.js"), "utf8").replace("BUILD", '"test-build"');
+  const cached = new Map();
+  const cache = {
+    async addAll(requests) {
+      for (const req of requests) {
+        const href = new URL(req.url, "https://editor.test/offline.js").href;
+        cached.set(href, { ok: true, redirected: false, url: href });
+      }
+    },
+    async match(key) {
+      const href = typeof key === "string" ? key : key.url;
+      return cached.get(href);
+    },
+  };
+  const self = {
+    location: new URL("https://editor.test/offline.js"),
+    registration: { scope: "https://editor.test/" },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  const sandbox = {
+    self,
+    URL,
+    Set,
+    Request: class { constructor(url, init) { this.url = url; this.init = init; } },
+    caches: {
+      open: async () => cache,
+      keys: async () => [],
+      delete: async () => true,
+    },
+  };
+  vm.runInNewContext(source, sandbox);
+  let pending;
+  self.oninstall({ waitUntil(p) { pending = p; } });
+  await pending;
+  assert.equal(cached.has("https://editor.test/"), true);
+  assert.equal(cached.has("https://editor.test/index.html"), false);
+  let responsePromise;
+  self.onfetch({
+    request: { method: "GET", url: "https://editor.test/index.html" },
+    respondWith(p) { responsePromise = p; },
+  });
+  const reply = await responsePromise;
+  assert.deepEqual(reply, { ok: true, redirected: false, url: "https://editor.test/" });
+}
+
+verifyOfflineServiceWorker().catch(error => { console.error(error); process.exitCode = 1; });
