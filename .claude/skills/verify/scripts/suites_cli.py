@@ -18,6 +18,7 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         rec.check("binary-exists", False, f"Weavon binary missing at {bin_path}")
         return rec.finalize()
 
+    rec.reset_work_dir()
     sample = rec.work_dir / "sample.md"
     sample.write_text(SAMPLE_MD, encoding="utf-8")
 
@@ -161,21 +162,27 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
 
     redacted_path = rec.work_dir / "redacted.md"
     rdry = run_cmd([str(bin_path), "redact", str(sample), "--dry-run", "--report", "json"])
-    rred = run_cmd([str(bin_path), "redact", str(sample), "-o", str(redacted_path), "--verify"])
-    redacted_text = redacted_path.read_text(encoding="utf-8") if redacted_path.is_file() else ""
+    redact = [str(bin_path), "redact", str(sample), "-o", str(redacted_path), "--verify"]
+    rred = run_cmd(redact)
+    redacted = redacted_path.read_bytes() if redacted_path.is_file() else b""
+    redacted_text = redacted.decode("utf-8")
+    retry = run_cmd(redact)
+    preserved = redacted_path.is_file() and redacted_path.read_bytes() == redacted
     ev_red = rec.save_text("redacted.md", rdry.stdout + "\n---\n" + rred.stdout + rred.stderr + "\n---\n" + redacted_text)
     dry_counts = json.loads(rdry.stdout).get("counts", {}) if rdry.returncode == 0 and rdry.stdout.strip() else {}
     ok = (
         rdry.returncode == 0
         and dry_counts.get("email") == 1
         and rred.returncode == 0
+        and retry.returncode == 4
+        and preserved
         and "alice@example.com" not in redacted_text
         and "REDACTED" in redacted_text
     )
     rec.check(
         "redact-dry-run-and-verify",
         ok,
-        f"dry_counts={dry_counts}, verify_exit={rred.returncode}, email_removed={'alice@example.com' not in redacted_text}",
+        f"dry_counts={dry_counts}, verify_exit={rred.returncode}, retry_exit={retry.returncode}, preserved={preserved}, email_removed={'alice@example.com' not in redacted_text}",
         command="weavon redact sample.md -o redacted.md --verify",
         evidence=[ev_red],
     )

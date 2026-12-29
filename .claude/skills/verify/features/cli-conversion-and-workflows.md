@@ -35,7 +35,7 @@ Preconditions:
 - **Lint positive and negative paths.** Clean input exits 0 with `[]`. Input with an H1-to-H3 jump and empty image alt text exits 1 and emits JSON findings containing `W001` and `W002`.
 - **Check positive and negative paths.** `weavon check sample.md --checks lint,injection --fail-on any` exits 0. `weavon check skipped.md --checks lint --fail-on any --format json` exits 1 on an H1-to-H3 jump and reports `W001`.
 - **Format, audit, chunk, and extract.** `weavon fmt` normalizes spacing and list markers, `weavon audit sample.md -t plain` reports `math-degraded`, `weavon chunk --max-tokens 64` emits 2 JSONL chunks with nested `heading_path`, and `weavon extract sample.html --clean` recovers title and table content.
-- **Redact dry-run and verify.** `weavon redact sample.md --dry-run --report json` counts `"email": 1` without writing a file. `weavon redact sample.md -o redacted.md --verify` exits 0, removes `alice@example.com`, and writes `REDACTED`.
+- **Redact dry-run and verify.** `weavon redact sample.md --dry-run --report json` counts `"email": 1` without writing a file. `weavon redact sample.md -o redacted.md --verify` exits 0, removes `alice@example.com`, and writes `REDACTED`. Running it again exits 4 and preserves the file.
 - **Project scaffold and merge.** `weavon init --template book` followed by `weavon build --target html,pdf,docx` writes `index.html`, `book.pdf`, and `book.docx`. `weavon merge` with a 2-row CSV writes `Ada.html` and `Grace.html`.
 
 ## Gotchas
