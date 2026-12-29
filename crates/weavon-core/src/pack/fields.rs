@@ -52,12 +52,15 @@ impl<'t> Object<'t> {
         Ok(Object { what, entries })
     }
 
-    fn required(&self, key: &str) -> Result<JsonValue<'t>, String> {
+    pub(super) fn optional(&self, key: &str) -> Option<JsonValue<'t>> {
         self.entries
             .iter()
             .find(|(name, _)| *name == key)
             .map(|(_, value)| *value)
-            .ok_or_else(|| self.missing(key))
+    }
+
+    fn required(&self, key: &str) -> Result<JsonValue<'t>, String> {
+        self.optional(key).ok_or_else(|| self.missing(key))
     }
 
     pub(super) fn only(&self, keys: &[&str]) -> Result<(), String> {

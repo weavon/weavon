@@ -30,6 +30,7 @@ mod index;
 mod install;
 mod manifest;
 mod plugin_descriptor;
+mod product;
 mod scan;
 mod sha512;
 mod wvpk;
@@ -55,6 +56,7 @@ pub use index::{IndexPackEntry, PackIndex, RootKeyRing, SigningKeyInfo};
 pub use install::{InstallOutcome, PackStore, StageOutcome, StagedPack, install_pack, stage_pack};
 pub use manifest::{PERMITTED_LICENCES, PackFileEntry, PackManifest};
 pub use plugin_descriptor::{PluginDescriptor, PluginFormat};
+pub use product::{PackProduct, PackRuntime, ProductPolicy};
 pub use sha512::{Sha512Hasher, sha384, sha512};
 pub use wvpk::{
     PackBuilder, UnverifiedPack, VerifiedPack, unverified_plugin_descriptor, verify_pack,

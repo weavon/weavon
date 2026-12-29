@@ -20,6 +20,7 @@ use crate::pack::{
 
 const KEPT_INDEX: &str = "index.signed";
 const KEPT_INDEX_TMP: &str = "index.signed.tmp";
+const PENDING: &str = "index.pending";
 const LOCK_FILE: &str = "index.lock";
 
 /// A pack folder on the native file system, by rules 12 and 13 of
@@ -79,24 +80,104 @@ impl FsPackStore {
         signature: &[u8],
         limits: &PackLimits,
     ) -> Result<PackIndex, PackError> {
+        self.commit_generation(roots, index, signature, limits, &mut Vec::new())
+    }
+
+    /// Publish the files returned by [`crate::pack::stage_pack`] together
+    /// with the index used to verify them. On error the caller removes
+    /// any files still in `staged`.
+    ///
+    /// The rename of `index.signed.tmp` commits the generation. While the
+    /// marker exists, readers take the same lock and finish an interrupted
+    /// install. Before the commit they discard the pending files instead.
+    pub fn commit_generation(
+        &self,
+        roots: &RootKeyRing,
+        index: &[u8],
+        signature: &[u8],
+        limits: &PackLimits,
+        staged: &mut Vec<(PackName, StagedPack)>,
+    ) -> Result<PackIndex, PackError> {
         fs::create_dir_all(&self.dir)?;
         let folder = Folder::open(&self.dir)?;
         let _lock = folder.lock()?;
+        self.recover_locked(&folder)?;
         let kept = read_kept_index(&folder, limits)?;
         let accepted = self.check_against_kept(kept.as_deref(), roots, index, signature, limits)?;
         let signed = [signature, index].concat();
-        if kept.as_deref() != Some(signed.as_slice()) {
-            folder.remove(KEPT_INDEX_TMP)?;
-            let mut file = folder.create(KEPT_INDEX_TMP)?;
-            let written = file.write_all(&signed).and_then(|()| file.sync_all());
-            drop(file);
-            written
-                .and_then(|()| folder.rename(KEPT_INDEX_TMP, KEPT_INDEX))
-                .inspect_err(|_| {
-                    let _ = folder.remove(KEPT_INDEX_TMP);
+        if staged.is_empty() && kept.as_deref() == Some(&signed) {
+            return Ok(accepted);
+        }
+        for (name, _) in staged.iter() {
+            if accepted.pack(name).is_none() {
+                return Err(PackError::UnknownPack(name.to_string()));
+            }
+            folder.exists(&installed_name(name))?;
+        }
+        folder.remove(KEPT_INDEX_TMP)?;
+        let mut file = folder.create(KEPT_INDEX_TMP)?;
+        let written = file.write_all(&signed).and_then(|()| file.sync_all());
+        drop(file);
+        let publish = || -> io::Result<()> {
+            written?;
+            if !staged.is_empty() {
+                folder.create(PENDING)?.sync_all()?;
+            }
+            while let Some((name, pack)) = staged.pop() {
+                let tmp = pack.into_tmp_name();
+                if !tmp.starts_with(&concat2(name.as_str(), ".wvpk."))
+                    || !tmp.ends_with(".tmp")
+                    || tmp.contains(['/', '\\', ':'])
+                {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                let ready = concat2(name.as_str(), ".wvpk.ready");
+                folder.rename(&tmp, &ready).inspect_err(|_| {
+                    let _ = folder.remove(&tmp);
                 })?;
+            }
+            folder.rename(KEPT_INDEX_TMP, KEPT_INDEX)
+        };
+        let published = publish();
+        self.recover_locked(&folder)?;
+        if let Err(error) = published {
+            folder.remove(KEPT_INDEX_TMP)?;
+            return Err(error.into());
         }
         Ok(accepted)
+    }
+
+    fn recover(&self, folder: &Folder) -> io::Result<()> {
+        if folder.exists(PENDING)? {
+            let _lock = folder.lock()?;
+            self.recover_locked(folder)?;
+        }
+        Ok(())
+    }
+
+    fn recover_locked(&self, folder: &Folder) -> io::Result<()> {
+        if !folder.exists(PENDING)? {
+            return Ok(());
+        }
+        let uncommitted = folder.exists(KEPT_INDEX_TMP)?;
+        for entry in fs::read_dir(&self.dir)? {
+            let file = entry?.file_name();
+            if let Some(ready) = file.to_str()
+                && let Some(stem) = ready.strip_suffix(".wvpk.ready")
+                && let Ok(name) = PackName::new(stem)
+            {
+                if uncommitted {
+                    folder.remove(ready)?;
+                } else {
+                    folder.rename(ready, &installed_name(&name))?;
+                }
+            }
+        }
+        folder.remove(PENDING)?;
+        if uncommitted {
+            folder.remove(KEPT_INDEX_TMP)?;
+        }
+        Ok(())
     }
 
     /// Checks `index` and `signature` as [`FsPackStore::accept_index`] does,
@@ -136,6 +217,7 @@ impl FsPackStore {
         let Some(folder) = self.folder()? else {
             return Ok(None);
         };
+        self.recover(&folder)?;
         read_kept_index(&folder, limits)?
             .map(|kept| {
                 self.check_kept(&kept, roots, limits)
@@ -153,9 +235,10 @@ impl FsPackStore {
     /// file system.
     pub fn installed_names(&self) -> io::Result<Vec<PackName>> {
         let mut names = Vec::new();
-        if self.folder()?.is_none() {
+        let Some(folder) = self.folder()? else {
             return Ok(names);
-        }
+        };
+        self.recover(&folder)?;
         for entry in fs::read_dir(&self.dir)? {
             if let Some(stem) = entry?
                 .file_name()
@@ -180,6 +263,8 @@ impl FsPackStore {
         let Some(folder) = self.folder()? else {
             return Ok(false);
         };
+        let _lock = folder.lock()?;
+        self.recover_locked(&folder)?;
         self.remove_stale_tmp(name)?;
         let present = fs::symlink_metadata(self.pack_path(name)).is_ok();
         folder.remove(&installed_name(name))?;
@@ -248,6 +333,16 @@ impl FsPackStore {
     }
 }
 
+impl Folder {
+    fn exists(&self, path: &str) -> io::Result<bool> {
+        match self.open_regular(path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 fn read_kept_index(folder: &Folder, limits: &PackLimits) -> io::Result<Option<Vec<u8>>> {
     let file = match folder.open_regular(KEPT_INDEX) {
         Ok(file) => file,
@@ -290,6 +385,7 @@ impl PackStore for FsPackStore {
         let Some(folder) = self.folder()? else {
             return Ok(None);
         };
+        self.recover(&folder)?;
         match folder.open_regular(&installed_name(name)) {
             Ok(file) => Ok(Some(Box::new(FileByteSource::from_file(file)?))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -554,10 +650,9 @@ mod tests {
     use std::sync::{Arc, Barrier};
     use std::time::Duration;
 
-    use super::FsPackStore;
+    use super::{FsPackStore, KEPT_INDEX, PENDING};
     use crate::byte_source::SliceSource;
     use crate::context::FileByteSource;
-    #[cfg(unix)]
     use crate::pack::PackStore;
     use crate::pack::test_support::{
         data_pack, index_json, name, root_key, roots, signer, verified_index,
@@ -565,6 +660,7 @@ mod tests {
     use crate::pack::{
         InstallOutcome, PackError, PackIndex, PackLimits, RootKeyRing, install_pack, verify_pack,
     };
+    use std::fs;
 
     const WAIT: Duration = Duration::from_secs(20);
     #[cfg(unix)]
@@ -615,6 +711,50 @@ mod tests {
                 )
                 .map(|index| index.sequence)
         }
+    }
+
+    #[test]
+    fn a_generation_has_only_one_commit_point() {
+        let dir = temp_dir("generation");
+        let store = FsPackStore::new(&dir);
+        let old = SignedIndex::new(1, &[("first", b"old")]);
+        let new = SignedIndex::new(2, &[("first", b"one"), ("second", b"two")]);
+        old.accept(&store).unwrap();
+        fs::write(dir.join("first.wvpk"), b"old").unwrap();
+        let stage = |key: &str, mut bytes: &[u8]| {
+            let name = name(key);
+            let pending = store.write_tmp(&name, &mut bytes).unwrap();
+            (name, pending)
+        };
+        let mut files = vec![stage("second", b"two"), stage("first", b"one")];
+        store.remove_stale_tmp(&name("second")).unwrap();
+        let commit = |files: &mut Vec<_>| {
+            store.commit_generation(
+                &roots(),
+                &new.index,
+                &new.signature,
+                &PackLimits::default(),
+                files,
+            )
+        };
+        assert!(commit(&mut files).is_err());
+        assert_eq!(fs::read(dir.join(KEPT_INDEX)).unwrap(), old.kept_bytes());
+        assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"old");
+        assert!(!dir.join("second.wvpk").exists());
+
+        commit(&mut vec![stage("first", b"one"), stage("second", b"two")]).unwrap();
+        assert!(old.accept(&store).is_err());
+        assert_eq!(fs::read(dir.join(KEPT_INDEX)).unwrap(), new.kept_bytes());
+        assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"one");
+        assert_eq!(fs::read(dir.join("second.wvpk")).unwrap(), b"two");
+        fs::write(dir.join(PENDING), []).unwrap();
+        fs::rename(dir.join("second.wvpk"), dir.join("second.wvpk.ready")).unwrap();
+        assert_eq!(
+            store.installed_names().unwrap(),
+            [name("first"), name("second")]
+        );
+        assert!(!dir.join(PENDING).exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

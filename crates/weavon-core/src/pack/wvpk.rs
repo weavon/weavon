@@ -329,6 +329,9 @@ pub fn verify_pack(
         if hash_range(source, file.offset, file.size, &mut buffer, None)? != file.sha256 {
             return Err(PackError::FileHashMismatch(file.path.clone()));
         }
+        if let Some(policy) = &manifest.policy {
+            policy.product.check_bytes(source, file, &mut buffer)?;
+        }
     }
     Ok(VerifiedPack {
         manifest,
@@ -466,6 +469,7 @@ pub struct PackBuilder<'a> {
     kind: PackKind,
     key_id: String,
     target: Option<String>,
+    policy: Option<super::ProductPolicy>,
     files: Vec<BuilderFile<'a>>,
 }
 
@@ -491,6 +495,7 @@ impl<'a> PackBuilder<'a> {
             kind,
             key_id: key_id.into(),
             target: None,
+            policy: None,
             files: Vec::new(),
         }
     }
@@ -499,6 +504,13 @@ impl<'a> PackBuilder<'a> {
     #[must_use]
     pub fn target(mut self, target: impl Into<String>) -> PackBuilder<'a> {
         self.target = Some(target.into());
+        self
+    }
+
+    /// Sign the product and host release range with the manifest.
+    #[must_use]
+    pub fn product(mut self, policy: super::ProductPolicy) -> Self {
+        self.policy = Some(policy);
         self
     }
 
@@ -539,6 +551,7 @@ impl<'a> PackBuilder<'a> {
             kind: self.kind,
             key_id: self.key_id.clone(),
             target: self.target.clone(),
+            policy: self.policy.clone(),
             files: self
                 .files
                 .iter()

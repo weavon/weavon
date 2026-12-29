@@ -51,10 +51,8 @@ pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     Ok(RootKeyRing::new(keys))
 }
 
-/// Returns `true` when the environment or this build names a root key. The
-/// key of the environment can still be invalid.
 pub(crate) fn has_root_key() -> bool {
-    std::env::var_os(ROOT_KEY_VARIABLE).is_some() || !OFFICIAL_ROOT_KEYS.is_empty()
+    trusted_roots().is_ok()
 }
 
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
@@ -124,14 +122,11 @@ impl Installed {
             .store
             .open_installed(name)?
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        let pack = verify_pack(&*source, &self.index, None, &self.limits)?;
-        if pack.manifest().name != *name {
-            return Err(PackError::InvalidManifest(say!(
-                "The file {}.wvpk is the pack {}.",
-                display: name,
-                pack.manifest().name
-            )));
-        }
+        let entry = self
+            .index
+            .pack(name)
+            .ok_or_else(|| PackError::UnknownPack(name.to_string()))?;
+        let pack = verify_pack(&*source, &self.index, Some(entry), &self.limits)?;
         Ok(LoadedPack { source, pack })
     }
 
@@ -211,6 +206,8 @@ pub(crate) fn plugin_descriptor(
     pack: &VerifiedPack,
     source: &dyn ByteSource,
 ) -> Result<PluginDescriptor, PackError> {
+    pack.manifest()
+        .check_host(weavon::WEAVON_VERSION, None, false)?;
     let bytes = pack.read_file(source, PluginDescriptor::PATH, PluginDescriptor::MAX_BYTES)?;
     let descriptor = PluginDescriptor::parse(&bytes)?;
     descriptor.validate_against(pack.manifest())?;

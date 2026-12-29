@@ -2,7 +2,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonValue;
 
 use super::fields::{Object, first_repeat};
-use super::{PackError, PackKind, PackName};
+use super::{PackError, PackKind, PackName, ProductPolicy};
 use crate::context::is_safe_media_segment;
 use crate::json::Json;
 use crate::revision::Sha256Digest;
@@ -48,6 +48,8 @@ pub struct PackManifest {
     pub key_id: String,
     /// The Rust target triple of an executable pack. Other kinds have none.
     pub target: Option<String>,
+    /// The signed product and host versions, absent on legacy packs.
+    pub policy: Option<ProductPolicy>,
     /// The files, in the order of the manifest.
     pub files: Vec<PackFileEntry>,
 }
@@ -93,6 +95,7 @@ impl PackManifest {
                     display: crate::cold_text::Quoted(kind)
                 ))
             })?,
+            policy: ProductPolicy::parse(&object)?,
             key_id: object.str("key_id").map_err(invalid)?.to_owned(),
             target: object
                 .optional_str("target")
@@ -114,6 +117,9 @@ impl PackManifest {
         if let Some(target) = &self.target {
             fields.push(("target", Json::string(target)));
         }
+        if let Some(policy) = &self.policy {
+            policy.fields(&mut fields);
+        }
         let files = self.files.iter().map(PackFileEntry::to_json).collect();
         fields.push(("files", Json::Array(files)));
         let mut out = String::new();
@@ -132,6 +138,9 @@ impl PackManifest {
             (PackKind::Executable, Some(target)) if is_target_triple(target) => {}
             (PackKind::Data | PackKind::Wasm, None) => {}
             _ => return Err(PackError::InvalidTarget(self.kind)),
+        }
+        if let Some(policy) = &self.policy {
+            policy.check(self)?;
         }
         for file in &self.files {
             if !is_safe_path(&file.path) {

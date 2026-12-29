@@ -27,7 +27,7 @@ const SYSTEMS: [&str; 4] = [
     "unknown-linux-musl",
 ];
 
-fn target_of_this_computer() -> Option<String> {
+pub(crate) fn target_of_this_computer() -> Option<String> {
     let system = match std::env::consts::OS {
         "macos" => "apple-darwin",
         "windows" => "pc-windows-msvc",
@@ -133,13 +133,21 @@ fn unpacked_prefix(name: &PackName) -> String {
     format!("{name}.files-")
 }
 
-fn unpacked_dir(packs_dir: &Path, pack: &VerifiedPack) -> PathBuf {
+pub(crate) fn unpacked_dir(packs_dir: &Path, pack: &VerifiedPack) -> PathBuf {
     let digest = pack.pack_sha256().to_string();
     let prefix = unpacked_prefix(&pack.manifest().name);
-    packs_dir.join(prefix + digest.get(..16).unwrap_or(&digest))
+    let suffix = if pack.manifest().companion_program().is_some() {
+        &digest
+    } else {
+        digest.get(..16).unwrap_or(&digest)
+    };
+    packs_dir.join(prefix + suffix)
 }
 
-fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackError> {
+pub(crate) fn check_unpacked(
+    folder: &Path,
+    manifest: &PackManifest,
+) -> Result<Option<[u8; 32]>, PackError> {
     let refuse = |path: &Path, problem: &str| {
         let text = format!("{} {problem}", path.display());
         PackError::Io(io::Error::new(io::ErrorKind::InvalidData, text))
@@ -158,6 +166,7 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
         json.len() as u64,
         Sha256Digest::of(json.as_bytes()),
     ));
+    let mut program = None;
     let mut parents = vec![String::new()];
     while let Some(parent) = parents.pop() {
         let mut entries = fs::read_dir(folder.join(&parent))?.collect::<io::Result<Vec<_>>>()?;
@@ -175,7 +184,10 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
                 && let Some(at) = expected.iter().position(|(file, ..)| *file == path)
             {
                 let (_, size, sha256) = expected.swap_remove(at);
-                check_file(&entry.path(), &path, size, sha256)?;
+                let digest = check_file(&entry.path(), &path, size, sha256)?;
+                if manifest.companion_program() == Some(&path) {
+                    program = Some(digest);
+                }
                 continue;
             }
             return Err(refuse(&entry.path(), cold!("is not a file of the pack")));
@@ -183,11 +195,16 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
     }
     match expected.iter().map(|(path, ..)| *path).min() {
         Some(path) => Err(refuse(&folder.join(path), "is missing")),
-        None => Ok(()),
+        None => Ok(program),
     }
 }
 
-fn check_file(file: &Path, path: &str, size: u64, sha256: Sha256Digest) -> Result<(), PackError> {
+fn check_file(
+    file: &Path,
+    path: &str,
+    size: u64,
+    sha256: Sha256Digest,
+) -> Result<[u8; 32], PackError> {
     let open = weavon::open_regular_nofollow(file)?;
     #[cfg(unix)]
     if path.starts_with("bin/") {
@@ -199,8 +216,9 @@ fn check_file(file: &Path, path: &str, size: u64, sha256: Sha256Digest) -> Resul
     }
     let mut hasher = HashWriter(Sha256Hasher::new());
     let copied = io::copy(&mut io::Read::take(open, size + 1), &mut hasher)?;
-    if copied == size && hasher.0.finish() == *sha256.as_bytes() {
-        Ok(())
+    let digest = hasher.0.finish();
+    if copied == size && digest == *sha256.as_bytes() {
+        Ok(digest)
     } else {
         Err(PackError::FileHashMismatch(path.to_owned()))
     }

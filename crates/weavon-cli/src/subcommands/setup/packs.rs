@@ -215,16 +215,6 @@ struct StagedInstall<'s> {
     folders: Vec<ocr::NewFolder>,
 }
 
-impl StagedInstall<'_> {
-    fn commit(mut self) -> io::Result<()> {
-        while let Some((name, staged)) = self.packs.pop() {
-            self.store.commit_tmp(&name, staged)?;
-        }
-        self.folders.clear();
-        Ok(())
-    }
-}
-
 impl Drop for StagedInstall<'_> {
     fn drop(&mut self) {
         for (_, staged) in self.packs.drain(..) {
@@ -308,10 +298,10 @@ fn install(
         return Ok(out);
     }
     store
-        .accept_index(roots, &index_bytes, &signature, &limits)
+        .commit_generation(roots, &index_bytes, &signature, &limits, &mut staged.packs)
         .map_err(|error| index_failed(&error))?;
     let folder_failed = |error: io::Error| failed(&packs_dir.display(), &error);
-    staged.commit().map_err(folder_failed)?;
+    staged.folders.clear();
     if *packs == Packs::Ocr {
         for pack in &verified {
             ocr::remove_unpacked(packs_dir, &pack.manifest().name, Some(pack))
