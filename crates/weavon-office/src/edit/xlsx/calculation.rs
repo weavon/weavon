@@ -1,6 +1,5 @@
 //! The host owns the calculator. An edit owns the input, overlay and output.
 mod groups;
-use std::collections::HashSet;
 use weavon_archive::xml::Splice;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::Sha256Hasher;
@@ -130,7 +129,7 @@ fn value(shown: Shown) -> EditResult<Option<Value>> {
     Ok(Some(match shown {
         Shown::Empty => return Ok(None),
         Shown::Bool(v) => Value::Bool(v),
-        Shown::Text(v) => Value::Text(v),
+        Shown::Text(v) => Value::Text(decode_xstring(&v)),
         Shown::Number(v) => Value::Number(
             v.parse()
                 .ok()
@@ -142,6 +141,56 @@ fn value(shown: Shown) -> EditResult<Option<Value>> {
         ),
         Shown::Formula(_) => return Err(invalid()),
     }))
+}
+
+fn is_xstring_escape(text: &str) -> bool {
+    text.strip_prefix("_x").is_some_and(|rest| {
+        rest.as_bytes().get(4) == Some(&b'_')
+            && rest.bytes().take(4).all(|digit| digit.is_ascii_hexdigit())
+    })
+}
+
+fn encode_xstring(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (at, c) in text.char_indices() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '_' if is_xstring_escape(text.get(at..).unwrap_or_default()) => {
+                out.push_str("_x005F_");
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn decode_xstring(text: &str) -> String {
+    if !text.contains("_x") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("_x") {
+        out.push_str(rest.get(..at).unwrap_or_default());
+        let tail = rest.get(at..).unwrap_or_default();
+        if is_xstring_escape(tail)
+            && let Some(hex) = tail.get(2..6)
+            && let Ok(code) = u32::from_str_radix(hex, 16)
+            && let Some(ch) = char::from_u32(code)
+        {
+            out.push(ch);
+            rest = tail.get(7..).unwrap_or_default();
+            continue;
+        }
+        out.push_str("_x");
+        rest = tail.get(2..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
 }
 fn content(shown: Shown) -> EditResult<Option<CellContent>> {
     if let Shown::Formula(expr) = shown {
@@ -159,6 +208,7 @@ pub(super) struct Plan {
 }
 
 impl Calculation<'_> {
+    #[inline(never)]
     pub(super) fn prepare(
         &mut self,
         session: &mut Session<'_>,
@@ -243,8 +293,20 @@ impl Calculation<'_> {
                     let text = shown.text();
                     hash.update(&(text.len() as u64).to_le_bytes());
                     hash.update(text.as_bytes());
-                    let cell = model.cells.entry(at).or_default();
-                    let before = std::mem::replace(&mut cell.content, content(shown)?);
+                    let new_content = content(shown)?;
+                    let before = match model.cells.get_mut(&at) {
+                        Some(cell) => std::mem::replace(&mut cell.content, new_content),
+                        None => {
+                            model.cells.insert(
+                                at,
+                                model::Cell {
+                                    content: new_content,
+                                    style: None,
+                                },
+                            );
+                            None
+                        }
+                    };
                     changes.push(Change {
                         address: CellAddress::new(&target.name, at),
                         before,
@@ -323,13 +385,14 @@ impl Calculation<'_> {
     }
 }
 
+#[inline(never)]
 fn validate(
     evaluation: &Evaluation,
     workbook: &Workbook,
     max_cells: usize,
     max_bytes: u64,
 ) -> EditResult<()> {
-    let mut seen = HashSet::new();
+    let mut seen: Vec<&CellAddress> = Vec::new();
     let mut bytes = 0_u64;
     let addresses = evaluation
         .values
@@ -342,16 +405,20 @@ fn validate(
                 .flat_map(|b| b.cells.iter()),
         );
     for address in addresses {
-        if seen.len() >= max_cells
-            || !seen.insert(address)
-            || !workbook.sheets().iter().any(|s| {
-                s.name() == address.sheet
-                    && matches!(
-                        s.cells.get(&address.pos).and_then(|c| c.content.as_ref()),
-                        Some(CellContent::Formula { .. })
-                    )
-            })
-        {
+        if seen.len() >= max_cells {
+            return Err(invalid());
+        }
+        match seen.binary_search(&address) {
+            Ok(_) => return Err(invalid()),
+            Err(pos) => seen.insert(pos, address),
+        }
+        if !workbook.sheets().iter().any(|s| {
+            s.name() == address.sheet
+                && matches!(
+                    s.cells.get(&address.pos).and_then(|c| c.content.as_ref()),
+                    Some(CellContent::Formula { .. })
+                )
+        }) {
             return Err(invalid());
         }
         if let Some(Value::Text(text)) = evaluation.values.get(address) {
@@ -366,6 +433,7 @@ fn validate(
 }
 
 impl Plan {
+    #[inline(never)]
     pub(super) fn apply(&self, parts: &mut Parts<'_>, book: &Book, verify: bool) -> EditResult<()> {
         for (sheet, model) in book
             .sheets
@@ -407,14 +475,22 @@ impl Plan {
                     }
                     continue;
                 };
-                let (kind, text) = match value {
-                    Value::Bool(v) => ("b", u8::from(*v).to_string()),
-                    Value::Number(v) => ("n", sheet::number_text(v.get())?),
-                    Value::Text(s) => ("str", markup::text(s)),
-                    Value::Error(v) => ("e", markup::text(v.as_str())),
+                let (kind, space, text) = match value {
+                    Value::Bool(v) => ("b", "", u8::from(*v).to_string()),
+                    Value::Number(v) => ("n", "", sheet::number_text(v.get())?),
+                    Value::Text(s) => (
+                        "str",
+                        if sheet::needs_preserve(s) {
+                            r#" xml:space="preserve""#
+                        } else {
+                            ""
+                        },
+                        encode_xstring(s),
+                    ),
+                    Value::Error(v) => ("e", "", markup::text(v.as_str())),
                 };
                 let name = tree.sibling_name(formula.unwrap_or(node), "v");
-                let bytes = format!("<{name}>{text}</{name}>").into_bytes();
+                let bytes = format!("<{name}{space}>{text}</{name}>").into_bytes();
                 let set_type = tree.attr(node, "t").unwrap_or("n") != kind;
                 if formula.is_none() && old.is_none() {
                     let attrs = set_type.then(|| ("t", kind.to_owned()));

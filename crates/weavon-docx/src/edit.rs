@@ -31,7 +31,7 @@ pub use fill::{
     TemplateValue, fill_docx_template, lint_docx_template,
 };
 pub use index::{DocxIndex, DocxParagraph, ParaIdMatch, index_docx};
-pub use insert::{DocxInsert, ParagraphAnchor, insert_docx};
+pub use insert::{DocxInsert, ParagraphAnchor, insert_docx, set_docx_paragraph_text};
 pub use publish::DocxEditOutput;
 pub use replace::{EditScope, EditTarget, TextEdit, edit_docx_text};
 

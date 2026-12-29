@@ -4,8 +4,6 @@ pub(crate) mod paint;
 pub(crate) mod stage;
 pub(crate) mod text;
 
-use std::collections::HashSet;
-
 use weavon_ast::Pandoc;
 use weavon_core::Context;
 use weavon_scene::tree::NodeKind;
@@ -115,14 +113,18 @@ impl ShownText {
     /// Reads the shown text of `scene`.
     pub fn of(scene: &SceneDoc) -> Self {
         let mut out = Self::default();
-        let mut fonts = HashSet::new();
-        let mut formats = HashSet::new();
+        let mut fonts = Vec::new();
+        let mut formats = Vec::new();
         let mut add = |out: &mut Self, text: &str, format: Option<RunFormatId>| {
             out.text.push_str(text);
             out.text.push(' ');
-            let Some(format) = format.filter(|format| formats.insert(*format)) else {
+            let Some(format) = format else {
                 return;
             };
+            match formats.binary_search(&format) {
+                Ok(_) => return,
+                Err(pos) => formats.insert(pos, format),
+            }
             let FontSet {
                 ascii,
                 h_ansi,
@@ -130,7 +132,8 @@ impl ShownText {
                 ..
             } = scene.run_format(format).fonts;
             for font in [ascii, h_ansi, east_asia].into_iter().flatten() {
-                if fonts.insert(font) {
+                if let Err(pos) = fonts.binary_search(&font) {
+                    fonts.insert(pos, font);
                     out.fonts.push(scene.font(font).clone());
                 }
             }
@@ -218,9 +221,8 @@ fn draw_slide(stage: &mut Stage, slide: &SlideSection) -> Result<()> {
     });
     stage.outline(&title.unwrap_or_else(|| crate::text::cat_u("Slide ", number, "")));
     stage.tags.begin("Sect");
-    let own: HashSet<DrawingId> = slide.shapes.iter().copied().collect();
     for id in scene.slide_shapes(slide) {
-        let of_base = !own.contains(&id);
+        let of_base = !slide.shapes.contains(&id);
         // A placeholder of a master or a layout has only a sample text.
         if of_base && scene.drawing(id).placeholder.is_some() {
             continue;

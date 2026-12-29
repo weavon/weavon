@@ -618,3 +618,104 @@ fn requested_reconstruction_preserves_sections_links_and_refuses_changed_text() 
         .unwrap();
     assert_eq!(with, without);
 }
+
+#[test]
+fn docx_reconstruct_false_never_triggers_scene_reconstruction() {
+    use crate::writer::DocxWriter;
+    use weavon_core::{BinaryReader, BinaryWriter, WriterOptions};
+    let body = r#"<w:p><w:r><w:rPr><w:u w:val="single"/><w:strike/><w:highlight w:val="yellow"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Styled</w:t></w:r></w:p>"#;
+    let source_bytes = word_docx(body, "", "");
+    let mut read_ctx = Context::pure().with_compat(CompatMode::Native);
+    read_ctx.set_preserve_office_shadow(true);
+    read_ctx.set_capture_scene(true);
+    let doc = crate::DocxReader
+        .read(
+            &source_bytes,
+            &weavon_core::ReaderOptions::default(),
+            &mut read_ctx,
+        )
+        .unwrap();
+    let shadow = read_ctx.office_shadow().cloned();
+    let scene = read_ctx.scene().cloned().map(std::sync::Arc::new);
+    for val in [
+        weavon_templates::Val::Bool(false),
+        weavon_templates::Val::Null,
+        weavon_templates::Val::text("false"),
+        weavon_templates::Val::text("0"),
+        weavon_templates::Val::text(""),
+    ] {
+        let mut ctx = Context::pure().with_compat(CompatMode::Native);
+        ctx.set_office_shadow(shadow.clone());
+        ctx.set_scene(scene.clone());
+        let mut options = WriterOptions::default();
+        options.variables.0.insert("docx-reconstruct".into(), val);
+        let written = DocxWriter.write(&doc, &options, &mut ctx).unwrap();
+        let mut zip = weavon_archive::zip::Archive::open(&written, Default::default()).unwrap();
+        let xml = String::from_utf8(zip.read("word/document.xml").unwrap().unwrap()).unwrap();
+        assert!(xml.contains(r#"w:u w:val="single""#), "{xml}");
+        assert!(xml.contains("<w:strike"), "{xml}");
+        assert!(xml.contains(r#"w:highlight w:val="yellow""#), "{xml}");
+        assert!(xml.contains(r#"w:vertAlign w:val="superscript""#), "{xml}");
+        assert!(ctx.diagnostics().is_empty(), "{:?}", ctx.diagnostics());
+    }
+}
+
+#[test]
+fn reconstruction_preserves_formatting_and_emits_style_loss_for_dropped_props() {
+    use crate::writer::DocxWriter;
+    use weavon_core::{BinaryWriter, WriterOptions};
+    let body = concat!(
+        r#"<w:p><w:pPr><w:bidi/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="7200"/></w:tabs><w:outlineLvl w:val="1"/></w:pPr>"#,
+        r#"<w:r><w:rPr><w:sz w:val="24"/><w:szCs w:val="28"/><w:u w:val="single"/><w:strike/><w:highlight w:val="yellow"/>"#,
+        r#"<w:vertAlign w:val="superscript"/><w:rtl/><w:kern w:val="24"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr>"#,
+        r#"<w:t>Keep</w:t></w:r></w:p>"#,
+    );
+    let source_bytes = word_docx(body, "", "");
+    let (doc, scene) = read_word(&source_bytes);
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    ctx.set_scene(Some(scene));
+    let mut options = WriterOptions::default();
+    options
+        .variables
+        .0
+        .insert("docx-reconstruct".into(), weavon_templates::Val::Bool(true));
+    let written = DocxWriter.write(&doc, &options, &mut ctx).unwrap();
+    let mut zip = weavon_archive::zip::Archive::open(&written, Default::default()).unwrap();
+    let xml = String::from_utf8(zip.read("word/document.xml").unwrap().unwrap()).unwrap();
+    for needle in [
+        "<w:bidi/>",
+        r#"<w:tab w:val="right" w:leader="dot" w:pos="7200"/>"#,
+        r#"<w:outlineLvl w:val="1"/>"#,
+        r#"<w:szCs w:val="28"/>"#,
+        r#"<w:u w:val="single""#,
+        "<w:strike/>",
+        r#"<w:highlight w:val="yellow"/>"#,
+        r#"<w:vertAlign w:val="superscript"/>"#,
+        "<w:rtl/>",
+        r#"<w:kern w:val="24"/>"#,
+        r#"w:val="en-US""#,
+        r#"w:bidi="ar-SA""#,
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    assert!(ctx.diagnostics().is_empty(), "{:?}", ctx.diagnostics());
+
+    for lossy_body in [
+        r#"<w:p><w:r><w:rPr><w:position w:val="6"/></w:rPr><w:t>Raised</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:color w:themeColor="accent1"/></w:rPr><w:t>Themed</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:snapToGrid w:val="0"/></w:pPr><w:r><w:t>NoGrid</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:ind w:leftChars="100"/></w:pPr><w:r><w:t>Chars</w:t></w:r></w:p>"#,
+    ] {
+        let (doc, scene) = read_word(&word_docx(lossy_body, "", ""));
+        let mut ctx = Context::pure().with_compat(CompatMode::Native);
+        ctx.set_scene(Some(scene));
+        let _ = DocxWriter.write(&doc, &options, &mut ctx).unwrap();
+        assert!(
+            ctx.diagnostics()
+                .iter()
+                .any(|d| d.code == "docx-reconstructed-style"),
+            "expected docx-reconstructed-style for {lossy_body}, got {:?}",
+            ctx.diagnostics()
+        );
+    }
+}

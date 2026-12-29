@@ -10,15 +10,19 @@ pub struct NumberStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Digits {
-    /// Ten digits in the order of their value, from the given zero.
     Decimal(char),
-    /// Letters. After the last letter, each letter occurs two times.
-    Letters(&'static str),
+    Lower,
+    Upper,
+    Arabic,
+    Abjad,
+    Hebrew,
+    Thai,
+    HindiVowels,
+    HindiConsonants,
     RomanLower,
     RomanUpper,
     Circled,
     CircledBlack,
-    /// Chinese numbers, with the character for ten thousand.
     Chinese(char),
     JapaneseKorean,
 }
@@ -39,60 +43,64 @@ const THAI: &str = "กขคงจฉชซฌญฎฏฐฑฒณดตถท
 const HINDI_VOWELS: &str = "अआइईउऊऋएऐओऔ";
 const HINDI_CONSONANTS: &str = "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह";
 
-const STYLES: [(&str, Digits, Marks); 41] = [
-    ("arabicPeriod", Digits::Decimal('0'), Marks::After('.')),
-    ("arabicParenR", Digits::Decimal('0'), Marks::After(')')),
-    ("arabicParenBoth", Digits::Decimal('0'), Marks::Both),
-    ("arabicPlain", Digits::Decimal('0'), Marks::None),
-    ("alphaLcPeriod", Digits::Letters(LOWER), Marks::After('.')),
-    ("alphaLcParenR", Digits::Letters(LOWER), Marks::After(')')),
-    ("alphaLcParenBoth", Digits::Letters(LOWER), Marks::Both),
-    ("alphaUcPeriod", Digits::Letters(UPPER), Marks::After('.')),
-    ("alphaUcParenR", Digits::Letters(UPPER), Marks::After(')')),
-    ("alphaUcParenBoth", Digits::Letters(UPPER), Marks::Both),
-    ("romanLcPeriod", Digits::RomanLower, Marks::After('.')),
-    ("romanLcParenR", Digits::RomanLower, Marks::After(')')),
-    ("romanLcParenBoth", Digits::RomanLower, Marks::Both),
-    ("romanUcPeriod", Digits::RomanUpper, Marks::After('.')),
-    ("romanUcParenR", Digits::RomanUpper, Marks::After(')')),
-    ("romanUcParenBoth", Digits::RomanUpper, Marks::Both),
-    ("circleNumDbPlain", Digits::Circled, Marks::None),
-    ("circleNumWdWhitePlain", Digits::Circled, Marks::None),
-    ("circleNumWdBlackPlain", Digits::CircledBlack, Marks::None),
-    ("arabicDbPeriod", Digits::Decimal('０'), Marks::After('．')),
-    ("arabicDbPlain", Digits::Decimal('０'), Marks::None),
-    ("ea1ChsPeriod", Digits::Chinese('万'), Marks::After('.')),
-    ("ea1ChsPlain", Digits::Chinese('万'), Marks::None),
-    ("ea1ChtPeriod", Digits::Chinese('萬'), Marks::After('.')),
-    ("ea1ChtPlain", Digits::Chinese('萬'), Marks::None),
-    (
-        "ea1JpnChsDbPeriod",
-        Digits::JapaneseKorean,
-        Marks::After('．'),
-    ),
-    ("ea1JpnKorPlain", Digits::JapaneseKorean, Marks::None),
-    ("ea1JpnKorPeriod", Digits::JapaneseKorean, Marks::After('.')),
-    ("arabic1Minus", Digits::Letters(ARABIC), Marks::After('-')),
-    ("arabic2Minus", Digits::Letters(ABJAD), Marks::After('-')),
-    ("hebrew2Minus", Digits::Letters(HEBREW), Marks::After('-')),
-    ("thaiAlphaPeriod", Digits::Letters(THAI), Marks::After('.')),
-    ("thaiAlphaParenR", Digits::Letters(THAI), Marks::After(')')),
-    ("thaiAlphaParenBoth", Digits::Letters(THAI), Marks::Both),
-    ("thaiNumPeriod", Digits::Decimal('๐'), Marks::After('.')),
-    ("thaiNumParenR", Digits::Decimal('๐'), Marks::After(')')),
-    ("thaiNumParenBoth", Digits::Decimal('๐'), Marks::Both),
-    (
-        "hindiAlphaPeriod",
-        Digits::Letters(HINDI_VOWELS),
-        Marks::After('.'),
-    ),
-    (
-        "hindiAlpha1Period",
-        Digits::Letters(HINDI_CONSONANTS),
-        Marks::After('.'),
-    ),
-    ("hindiNumPeriod", Digits::Decimal('०'), Marks::After('.')),
-    ("hindiNumParenR", Digits::Decimal('०'), Marks::After(')')),
+const STYLE_NAMES: &str = concat!(
+    "arabicPeriod\narabicParenR\narabicParenBoth\narabicPlain\n",
+    "alphaLcPeriod\nalphaLcParenR\nalphaLcParenBoth\n",
+    "alphaUcPeriod\nalphaUcParenR\nalphaUcParenBoth\n",
+    "romanLcPeriod\nromanLcParenR\nromanLcParenBoth\n",
+    "romanUcPeriod\nromanUcParenR\nromanUcParenBoth\n",
+    "circleNumDbPlain\ncircleNumWdWhitePlain\ncircleNumWdBlackPlain\n",
+    "arabicDbPeriod\narabicDbPlain\n",
+    "ea1ChsPeriod\nea1ChsPlain\nea1ChtPeriod\nea1ChtPlain\n",
+    "ea1JpnChsDbPeriod\nea1JpnKorPlain\nea1JpnKorPeriod\n",
+    "arabic1Minus\narabic2Minus\nhebrew2Minus\n",
+    "thaiAlphaPeriod\nthaiAlphaParenR\nthaiAlphaParenBoth\n",
+    "thaiNumPeriod\nthaiNumParenR\nthaiNumParenBoth\n",
+    "hindiAlphaPeriod\nhindiAlpha1Period\nhindiNumPeriod\nhindiNumParenR",
+);
+
+const STYLE_SPECS: [(Digits, Marks); 41] = [
+    (Digits::Decimal('0'), Marks::After('.')),
+    (Digits::Decimal('0'), Marks::After(')')),
+    (Digits::Decimal('0'), Marks::Both),
+    (Digits::Decimal('0'), Marks::None),
+    (Digits::Lower, Marks::After('.')),
+    (Digits::Lower, Marks::After(')')),
+    (Digits::Lower, Marks::Both),
+    (Digits::Upper, Marks::After('.')),
+    (Digits::Upper, Marks::After(')')),
+    (Digits::Upper, Marks::Both),
+    (Digits::RomanLower, Marks::After('.')),
+    (Digits::RomanLower, Marks::After(')')),
+    (Digits::RomanLower, Marks::Both),
+    (Digits::RomanUpper, Marks::After('.')),
+    (Digits::RomanUpper, Marks::After(')')),
+    (Digits::RomanUpper, Marks::Both),
+    (Digits::Circled, Marks::None),
+    (Digits::Circled, Marks::None),
+    (Digits::CircledBlack, Marks::None),
+    (Digits::Decimal('０'), Marks::After('．')),
+    (Digits::Decimal('０'), Marks::None),
+    (Digits::Chinese('万'), Marks::After('.')),
+    (Digits::Chinese('万'), Marks::None),
+    (Digits::Chinese('萬'), Marks::After('.')),
+    (Digits::Chinese('萬'), Marks::None),
+    (Digits::JapaneseKorean, Marks::After('．')),
+    (Digits::JapaneseKorean, Marks::None),
+    (Digits::JapaneseKorean, Marks::After('.')),
+    (Digits::Arabic, Marks::After('-')),
+    (Digits::Abjad, Marks::After('-')),
+    (Digits::Hebrew, Marks::After('-')),
+    (Digits::Thai, Marks::After('.')),
+    (Digits::Thai, Marks::After(')')),
+    (Digits::Thai, Marks::Both),
+    (Digits::Decimal('๐'), Marks::After('.')),
+    (Digits::Decimal('๐'), Marks::After(')')),
+    (Digits::Decimal('๐'), Marks::Both),
+    (Digits::HindiVowels, Marks::After('.')),
+    (Digits::HindiConsonants, Marks::After('.')),
+    (Digits::Decimal('०'), Marks::After('.')),
+    (Digits::Decimal('०'), Marks::After(')')),
 ];
 
 impl NumberStyle {
@@ -101,13 +109,19 @@ impl NumberStyle {
     pub const MAX: u32 = 32_767;
 
     /// The style with an `ST_TextAutonumberScheme` name.
+    #[inline(never)]
     pub fn from_name(name: &str) -> Option<Self> {
-        let found = STYLES.into_iter().find(|(known, ..)| *known == name);
-        found.map(|(name, digits, marks)| Self {
-            name,
-            digits,
-            marks,
-        })
+        for (index, known) in STYLE_NAMES.split('\n').enumerate() {
+            if known == name {
+                let &(digits, marks) = STYLE_SPECS.get(index)?;
+                return Some(Self {
+                    name: known,
+                    digits,
+                    marks,
+                });
+            }
+        }
+        None
     }
 
     /// The `ST_TextAutonumberScheme` name.
@@ -116,17 +130,28 @@ impl NumberStyle {
     }
 
     /// The label of a number, for example `(iv)`.
+    #[inline(never)]
     pub fn label(self, number: u32) -> String {
-        let digits = self.digits.write(number);
+        let mut digits = self.digits.write(number);
         match self.marks {
             Marks::None => digits,
-            Marks::After(mark) => format!("{digits}{mark}"),
-            Marks::Both => format!("({digits})"),
+            Marks::After(mark) => {
+                digits.push(mark);
+                digits
+            }
+            Marks::Both => {
+                let mut out = String::with_capacity(digits.len() + 2);
+                out.push('(');
+                out.push_str(&digits);
+                out.push(')');
+                out
+            }
         }
     }
 }
 
 impl Digits {
+    #[inline(never)]
     fn write(self, number: u32) -> String {
         if !(1..=NumberStyle::MAX).contains(&number) {
             return number.to_string();
@@ -137,7 +162,14 @@ impl Digits {
                 .bytes()
                 .filter_map(|digit| char::from_u32(zero as u32 + u32::from(digit - b'0')))
                 .collect(),
-            Self::Letters(letters) => repeated(letters, number),
+            Self::Lower => repeated(LOWER, number),
+            Self::Upper => repeated(UPPER, number),
+            Self::Arabic => repeated(ARABIC, number),
+            Self::Abjad => repeated(ABJAD, number),
+            Self::Hebrew => repeated(HEBREW, number),
+            Self::Thai => repeated(THAI, number),
+            Self::HindiVowels => repeated(HINDI_VOWELS, number),
+            Self::HindiConsonants => repeated(HINDI_CONSONANTS, number),
             Self::RomanLower => roman(number).to_lowercase(),
             Self::RomanUpper => roman(number),
             Self::Circled => match number {
@@ -163,6 +195,7 @@ fn shifted(first: u32, number: u32, first_number: u32) -> String {
         .collect()
 }
 
+#[inline(never)]
 fn repeated(letters: &str, number: u32) -> String {
     let count = letters.chars().count() as u32;
     let index = number - 1;
@@ -171,26 +204,17 @@ fn repeated(letters: &str, number: u32) -> String {
     letter.into_iter().cycle().take(times).collect()
 }
 
+#[inline(never)]
 fn roman(number: u32) -> String {
-    const PARTS: [(u32, &str); 13] = [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ];
+    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    const LETTERS: &str = "M,CM,D,CD,C,XC,L,XL,X,IX,V,IV,I";
     let mut rest = number;
     let mut out = String::new();
-    for (value, letters) in PARTS {
-        out.push_str(&letters.repeat((rest / value) as usize));
+    for (value, letters) in VALUES.into_iter().zip(LETTERS.split(',')) {
+        let value = u32::from(value);
+        for _ in 0..(rest / value) {
+            out.push_str(letters);
+        }
         rest %= value;
     }
     out
@@ -198,6 +222,7 @@ fn roman(number: u32) -> String {
 
 /// East Asian counting numbers. `is_full` writes a zero between two parts and
 /// a one before a hundred and a thousand, as in Chinese.
+#[inline(never)]
 fn counted(number: u32, ten_thousand: char, is_full: bool) -> String {
     const ONES: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
     let mut out = String::new();

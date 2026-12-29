@@ -73,7 +73,7 @@ impl BinaryWriter for DocxWriter {
     ) -> weavon_core::Result<Vec<u8>> {
         limits::validate_depth(doc, context.limits.max_nesting_depth)?;
         let native = context.compat_mode().is_native();
-        if native && options.variables.0.contains_key("docx-reconstruct") {
+        if native && reconstruct::is_enabled(&options.variables) {
             return reconstruct::write(doc, context).map_err(Into::into);
         }
         let replay = if native {

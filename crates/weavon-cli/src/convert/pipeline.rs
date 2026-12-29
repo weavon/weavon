@@ -775,7 +775,8 @@ fn configure_run(
         && settings
             .variables
             .iter()
-            .any(|(key, _)| key == "docx-reconstruct");
+            .rfind(|(key, _)| key == "docx-reconstruct")
+            .is_some_and(|(_, value)| value.is_truthy());
     context.set_capture_scene(needs_source_layout || reconstruct);
     if mode.is_native()
         && let Some(fallback) = &settings.native.pdf_fallback

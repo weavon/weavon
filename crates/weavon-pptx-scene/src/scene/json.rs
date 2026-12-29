@@ -49,12 +49,14 @@ enum Json {
 }
 
 fn object<const N: usize>(fields: [(&'static str, Json); N]) -> Json {
-    let mut fields: Vec<_> = fields
-        .into_iter()
-        .filter(|(_, value)| !matches!(value, Json::Absent))
-        .collect();
-    fields.sort_by_key(|(name, _)| *name);
-    Json::Object(fields)
+    let mut ordered: Vec<(&'static str, Json)> = Vec::with_capacity(N);
+    for (name, value) in fields {
+        if !matches!(value, Json::Absent) {
+            let pos = ordered.partition_point(|(other, _)| *other <= name);
+            ordered.insert(pos, (name, value));
+        }
+    }
+    Json::Object(ordered)
 }
 
 impl Json {

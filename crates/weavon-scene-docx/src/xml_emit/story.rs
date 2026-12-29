@@ -1,7 +1,5 @@
 //! Writes the body, the headers, the footers, the notes and the comments.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use super::format::{self, ListMark};
 use super::package::{Package, Part, PartKind, PartWriter, Relationships, word_type};
 use super::{EmitError, EmitOptions, MAX_DEPTH, fonts, ids, numbering, settings, styles};
@@ -11,7 +9,7 @@ use crate::model::{
     StyleKind,
 };
 use crate::units::{HalfPoints, Twips};
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 pub(super) const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -57,10 +55,10 @@ pub(super) struct Emitter<'a> {
     paragraph_ids: Option<ids::ParaIds>,
     /// The number of pictures so far, for `wp:docPr/@id`.
     pub(super) pictures: u32,
-    pub(super) media: BTreeMap<usize, &'a crate::Media>,
-    anchors: BTreeMap<&'a str, String>,
-    bookmarks: BTreeSet<&'a str>,
-    commented: BTreeSet<u32>,
+    pub(super) media: Vec<(usize, &'a crate::Media)>,
+    anchors: Vec<(&'a str, String)>,
+    bookmarks: Vec<&'a str>,
+    commented: Vec<u32>,
     /// The index of the note of each footnote mark and each endnote mark.
     footnotes: Vec<usize>,
     endnotes: Vec<usize>,
@@ -104,10 +102,10 @@ impl<'a> Emitter<'a> {
             package: Package::default(),
             paragraph_ids: options.paragraph_ids.then(|| ids::ParaIds::new(scene)),
             pictures: 0,
-            media: BTreeMap::new(),
+            media: Vec::new(),
             anchors: ids::bookmarks(scene),
-            bookmarks: BTreeSet::new(),
-            commented: BTreeSet::new(),
+            bookmarks: Vec::new(),
+            commented: Vec::new(),
             footnotes: Vec::new(),
             endnotes: Vec::new(),
             headers: Vec::new(),
@@ -156,7 +154,7 @@ impl<'a> Emitter<'a> {
         self.notes(&mut document, NoteKind::Footnote)?;
         self.notes(&mut document, NoteKind::Endnote)?;
         self.comments(&mut document)?;
-        for (&at, media) in &self.media {
+        for &(at, media) in &self.media {
             self.package.push(Part {
                 name: format!("word/{}", media_name(at, media.format.extension())),
                 content_type: media.format.content_type().to_owned(),
@@ -171,11 +169,13 @@ impl<'a> Emitter<'a> {
 
     fn part(&self, kind: PartKind) -> PartWriter {
         let mut xml = XmlWriter::new(self.options.max_part_bytes);
-        let names = NAMESPACES.iter().map(|(name, uri)| (*name, uri as _));
-        let mut attributes: Vec<(&'static str, &dyn std::fmt::Display)> = names.collect();
-        attributes.push(("mc:Ignorable", &"w14"));
         let [root, _] = kind.names();
-        xml.start(root, &attributes);
+        xml.open_tag(root);
+        for &(name, uri) in &NAMESPACES {
+            xml.attr(name, Attr::Str(uri));
+        }
+        xml.attr("mc:Ignorable", Attr::Str("w14"));
+        xml.close_start(root);
         PartWriter {
             xml,
             relationships: Relationships::default(),
@@ -290,10 +290,13 @@ impl<'a> Emitter<'a> {
         }
         let mut part = self.part(part_kind);
         for (id, kind, line) in [
-            (-1, "separator", "w:separator"),
-            (0, "continuationSeparator", "w:continuationSeparator"),
+            (-1_i64, "separator", "w:separator"),
+            (0_i64, "continuationSeparator", "w:continuationSeparator"),
         ] {
-            part.xml.start(element, &[("w:type", &kind), ("w:id", &id)]);
+            part.xml.start(
+                element,
+                &[("w:type", Attr::Str(kind)), ("w:id", Attr::Int(id))],
+            );
             self.paragraph_start(&mut part, None);
             part.xml.start("w:pPr", &[]);
             format::paragraph(&mut part.xml, None, None, &flat(LineSpacing::SINGLE));
@@ -312,7 +315,8 @@ impl<'a> Emitter<'a> {
             .map_or(&props, |last| &last.props);
         for (at, note) in marks.iter().enumerate() {
             if let Some(note) = self.scene.notes.get(*note) {
-                part.xml.start(element, &[("w:id", &(at + 1))]);
+                part.xml
+                    .start(element, &[("w:id", Attr::Uint((at + 1) as u64))]);
                 self.marked(&mut part, &note.blocks, place(props), mark)?;
                 part.xml.end();
             }
@@ -341,13 +345,14 @@ impl<'a> Emitter<'a> {
                 .date
                 .as_deref()
                 .filter(|date| ids::is_date_time(date));
-            let mut attributes: Vec<(&'static str, &dyn std::fmt::Display)> =
-                vec![("w:id", &id), ("w:author", &comment.author)];
-            if let Some(date) = &date {
-                attributes.push(("w:date", date));
+            part.xml.open_tag("w:comment");
+            part.xml.attr("w:id", Attr::Uint(id as u64));
+            part.xml.attr("w:author", Attr::Str(&comment.author));
+            if let Some(date) = date {
+                part.xml.attr("w:date", Attr::Str(date));
             }
-            attributes.push(("w:initials", &initials));
-            part.xml.start("w:comment", &attributes);
+            part.xml.attr("w:initials", Attr::Str(initials));
+            part.xml.close_start("w:comment");
             self.marked(&mut part, &comment.blocks, place(&props), mark)?;
             part.xml.end();
         }
@@ -449,7 +454,7 @@ impl<'a> Emitter<'a> {
         match &mut self.paragraph_ids {
             Some(ids) => {
                 let id = ids.take(own);
-                part.xml.start("w:p", &[("w14:paraId", &id)]);
+                part.xml.start("w:p", &[("w14:paraId", Attr::para_id(id))]);
             }
             None => part.xml.start("w:p", &[]),
         }
@@ -464,11 +469,14 @@ impl<'a> Emitter<'a> {
         mark: Option<Mark>,
     ) -> Result<(), EmitError> {
         self.paragraph_start(part, paragraph.id);
-        let sheet = &self.scene.styles;
-        let style = sheet.paragraph_style(paragraph.style.as_ref(), paragraph.role);
+        let style = self
+            .scene
+            .styles
+            .paragraph_style(paragraph.style.as_ref(), paragraph.role)
+            .filter(|style| !style.default)
+            .map(|style| &style.id);
         let list = paragraph.list.and_then(|list| list_mark(self.scene, list));
         part.xml.group("w:pPr", |xml| {
-            let style = style.filter(|style| !style.default).map(|style| &style.id);
             format::paragraph(xml, style, list, &paragraph.props);
             if let Some((props, references)) = section_end {
                 super::section::properties(xml, props, references);
@@ -499,8 +507,8 @@ impl<'a> Emitter<'a> {
                     &RunProps::default(),
                     |xml| match kind {
                         BreakKind::Line => xml.empty("w:br", &[]),
-                        BreakKind::Page => xml.empty("w:br", &[("w:type", &"page")]),
-                        BreakKind::Column => xml.empty("w:br", &[("w:type", &"column")]),
+                        BreakKind::Page => xml.empty("w:br", &[("w:type", Attr::Str("page"))]),
+                        BreakKind::Column => xml.empty("w:br", &[("w:type", Attr::Str("column"))]),
                     },
                 ),
                 Inline::Field(field) => write_field(&mut part.xml, field, link_style),
@@ -508,19 +516,27 @@ impl<'a> Emitter<'a> {
                     self.link(part, target, content, place.deeper()?, in_link)?;
                 }
                 Inline::Bookmark { name, content } => {
-                    let id = self.bookmarks.len();
-                    let anchor = self
-                        .anchors
-                        .get(name.as_str())
-                        .filter(|_| self.bookmarks.insert(name));
-                    let is_new = anchor.is_some();
-                    if let Some(name) = anchor {
-                        part.xml
-                            .empty("w:bookmarkStart", &[("w:id", &id), ("w:name", name)]);
+                    let id = self.bookmarks.len() as u64;
+                    let is_new = !self.bookmarks.contains(&name.as_str());
+                    let anchor = if is_new {
+                        self.anchors
+                            .iter()
+                            .find(|(key, _)| *key == name.as_str())
+                            .map(|(_, val)| val.as_str())
+                    } else {
+                        None
+                    };
+                    if let Some(anchor) = anchor {
+                        self.bookmarks.push(name.as_str());
+                        part.xml.empty(
+                            "w:bookmarkStart",
+                            &[("w:id", Attr::Uint(id)), ("w:name", Attr::Str(anchor))],
+                        );
                     }
+                    let emitted = anchor.is_some();
                     self.inlines(part, content, place.deeper()?, in_link)?;
-                    if is_new {
-                        part.xml.empty("w:bookmarkEnd", &[("w:id", &id)]);
+                    if emitted {
+                        part.xml.empty("w:bookmarkEnd", &[("w:id", Attr::Uint(id))]);
                     }
                 }
                 Inline::Picture(picture) => self.picture(part, picture),
@@ -533,16 +549,26 @@ impl<'a> Emitter<'a> {
                     );
                     let known = in_text
                         && self.scene.comments.get(*comment as usize).is_some()
-                        && self.commented.insert(*comment);
+                        && !self.commented.contains(comment);
                     if known {
-                        part.xml.empty("w:commentRangeStart", &[("w:id", comment)]);
+                        self.commented.push(*comment);
+                        part.xml.empty(
+                            "w:commentRangeStart",
+                            &[("w:id", Attr::Uint(u64::from(*comment)))],
+                        );
                     }
                     self.inlines(part, content, place, in_link)?;
                     if known {
-                        part.xml.empty("w:commentRangeEnd", &[("w:id", comment)]);
+                        part.xml.empty(
+                            "w:commentRangeEnd",
+                            &[("w:id", Attr::Uint(u64::from(*comment)))],
+                        );
                         let style = character_style(self.scene, "annotation reference");
                         run_element(&mut part.xml, style, &RunProps::default(), |xml| {
-                            xml.empty("w:commentReference", &[("w:id", comment)]);
+                            xml.empty(
+                                "w:commentReference",
+                                &[("w:id", Attr::Uint(u64::from(*comment)))],
+                            );
                         });
                     }
                 }
@@ -566,15 +592,23 @@ impl<'a> Emitter<'a> {
                 let id = part
                     .relationships
                     .add("hyperlink", &ids::uri(address), true);
-                part.xml
-                    .start("w:hyperlink", &[("r:id", &id), ("w:history", &1)]);
+                part.xml.start(
+                    "w:hyperlink",
+                    &[("r:id", Attr::Str(&id)), ("w:history", Attr::Uint(1))],
+                );
             }
             Some(LinkTarget::Bookmark(name)) => {
-                let Some(name) = self.anchors.get(name.as_str()) else {
+                let Some((_, anchor)) = self.anchors.iter().find(|(k, _)| *k == name.as_str())
+                else {
                     return self.inlines(part, content, place, in_link);
                 };
-                part.xml
-                    .start("w:hyperlink", &[("w:anchor", &name), ("w:history", &1)]);
+                part.xml.start(
+                    "w:hyperlink",
+                    &[
+                        ("w:anchor", Attr::Str(anchor)),
+                        ("w:history", Attr::Uint(1)),
+                    ],
+                );
             }
             _ => return self.inlines(part, content, place, in_link),
         }
@@ -606,10 +640,10 @@ impl<'a> Emitter<'a> {
             ),
         };
         marks.push(index);
-        let id = marks.len();
+        let id = marks.len() as u64;
         let style = character_style(self.scene, style);
         run_element(&mut part.xml, style, &mark_props(style), |xml| {
-            xml.empty(element, &[("w:id", &id)]);
+            xml.empty(element, &[("w:id", Attr::Uint(id))]);
         });
     }
 }
@@ -685,6 +719,7 @@ fn run_element(
     xml.end();
 }
 
+#[inline(never)]
 pub(super) fn write_run(xml: &mut XmlWriter, run: &Run, style: Option<&StyleId>) {
     if run.text.is_empty() {
         return;
@@ -712,18 +747,19 @@ pub(super) fn write_run(xml: &mut XmlWriter, run: &Run, style: Option<&StyleId>)
 
 fn text_element(xml: &mut XmlWriter, text: &str) {
     if !text.is_empty() {
-        xml.start("w:t", &[("xml:space", &"preserve")]);
+        xml.start("w:t", &[("xml:space", Attr::Str("preserve"))]);
         xml.text(text);
         xml.end();
     }
 }
 
+#[inline(never)]
 fn write_field(xml: &mut XmlWriter, field: &Field, style: Option<&StyleId>) {
     let props = field.result.first().map(|run| run.props.clone());
     let props = props.unwrap_or_default();
     field_step(xml, &props, "begin");
     run_element(xml, None, &props, |xml| {
-        xml.start("w:instrText", &[("xml:space", &"preserve")]);
+        xml.start("w:instrText", &[("xml:space", Attr::Str("preserve"))]);
         xml.text(&format!(" {} ", field.instruction.trim()));
         xml.end();
     });
@@ -736,6 +772,6 @@ fn write_field(xml: &mut XmlWriter, field: &Field, style: Option<&StyleId>) {
 
 fn field_step(xml: &mut XmlWriter, props: &RunProps, step: &str) {
     run_element(xml, None, props, |xml| {
-        xml.empty("w:fldChar", &[("w:fldCharType", &step)]);
+        xml.empty("w:fldChar", &[("w:fldCharType", Attr::Str(step))]);
     });
 }

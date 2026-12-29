@@ -36,8 +36,6 @@ impl Sheet {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Workbook {
     sheets: Vec<Sheet>,
-    /// Excel ignores the case of a sheet name.
-    by_name: HashMap<String, usize>,
     calculation: Calculation,
 }
 
@@ -48,7 +46,24 @@ enum Calculation {
     #[default]
     Loaded,
     Dirty,
-    Settled(HashMap<CellKey, RefusalReason>),
+    Settled(Vec<(CellKey, RefusalReason)>),
+}
+
+fn map_get<V>(entries: &[(CellKey, V)], key: CellKey) -> Option<&V> {
+    let idx = entries.binary_search_by_key(&key, |(k, _)| *k).ok()?;
+    entries.get(idx).map(|(_, value)| value)
+}
+
+fn map_insert<V>(entries: &mut Vec<(CellKey, V)>, key: CellKey, value: V) {
+    match entries.binary_search_by_key(&key, |(k, _)| *k) {
+        Ok(idx) => entries[idx].1 = value,
+        Err(idx) => entries.insert(idx, (key, value)),
+    }
+}
+
+fn map_remove<V>(entries: &mut Vec<(CellKey, V)>, key: CellKey) -> Option<V> {
+    let idx = entries.binary_search_by_key(&key, |(k, _)| *k).ok()?;
+    Some(entries.remove(idx).1)
 }
 
 /// An editor for the cells of a sheet. The workbook owns the sheet name.
@@ -136,15 +151,13 @@ pub struct BudgetExhausted {
 impl Workbook {
     /// Adds a sheet. After an edit or calculation, all sheets need a new calculation.
     pub fn push(&mut self, mut sheet: Sheet) -> Result<(), DuplicateSheet> {
-        let key = sheet.name.to_lowercase();
-        if self.by_name.contains_key(&key) {
+        if self.index(&sheet.name).is_some() {
             return Err(DuplicateSheet(sheet.name));
         }
         if !matches!(self.calculation, Calculation::Loaded) {
             self.invalidate();
             sheet.cells.values_mut().for_each(invalidate_cell);
         }
-        self.by_name.insert(key, self.sheets.len());
         self.sheets.push(sheet);
         Ok(())
     }
@@ -208,7 +221,7 @@ impl Workbook {
             ) => Ok(Some(value)),
             Some(CellContent::Formula { expr, .. }) => {
                 let reason = match &self.calculation {
-                    Calculation::Settled(reasons) => reasons.get(&(sheet, at.pos)).cloned(),
+                    Calculation::Settled(reasons) => map_get(reasons, (sheet, at.pos)).cloned(),
                     _ => None,
                 };
                 let address = CellAddress::new(self.sheets[sheet].name(), at.pos);
@@ -225,7 +238,7 @@ impl Workbook {
     /// and for each formula that can read one of them. The order is by sheet,
     /// then by row.
     pub fn preflight(&self) -> Vec<Refusal> {
-        self.refusals(&HashMap::new(), &HashMap::new(), None)
+        self.refusals(&[], &[], None)
     }
 
     /// Applies the report of an engine to each formula, and returns the
@@ -235,6 +248,7 @@ impl Workbook {
     /// [`FormulaState::StaleUncomputed`] and gets a refusal. No formula stays
     /// [`FormulaState::Cached`]. A value that the engine gives for a formula
     /// that [`classify`] refuses is not used.
+    #[inline(never)]
     pub fn settle(&mut self, evaluation: Evaluation) -> Vec<Refusal> {
         let Evaluation {
             values,
@@ -248,14 +262,18 @@ impl Workbook {
             None => RefusalReason::Unevaluated(UnevaluatedCause::NoResult),
         };
         let key = |at: &CellAddress| Some((self.index(&at.sheet)?, at.pos));
-        let mut computed = HashMap::new();
-        let mut causes = HashMap::new();
+        let mut computed: Vec<(CellKey, CellValue)> = Vec::new();
+        let mut causes: Vec<(CellKey, RefusalReason)> = Vec::new();
         for (address, value) in values {
             let Some(at) = key(&address) else { continue };
-            if computed.get(&at).is_some_and(|previous| previous != &value) {
-                causes.insert(at, RefusalReason::Unevaluated(UnevaluatedCause::NoResult));
+            if map_get(&computed, at).is_some_and(|previous| previous != &value) {
+                map_insert(
+                    &mut causes,
+                    at,
+                    RefusalReason::Unevaluated(UnevaluatedCause::NoResult),
+                );
             } else {
-                computed.insert(at, value);
+                map_insert(&mut computed, at, value);
             }
         }
         for at in budget_exhausted
@@ -263,29 +281,28 @@ impl Workbook {
             .flat_map(|budget| &budget.cells)
             .filter_map(key)
         {
-            causes.insert(at, no_value.clone());
+            map_insert(&mut causes, at, no_value.clone());
         }
         for (address, cause) in unevaluated {
             if let Some(at) = key(&address) {
-                causes.insert(at, RefusalReason::Unevaluated(cause));
+                map_insert(&mut causes, at, RefusalReason::Unevaluated(cause));
             }
         }
-        for at in causes.keys() {
-            computed.remove(at);
+        for (at, _) in &causes {
+            map_remove(&mut computed, *at);
         }
         let refusals = self.refusals(&computed, &causes, Some(no_value));
         causes.clear();
         for refusal in &refusals {
             if let Some(at) = key(&refusal.at) {
-                computed.remove(&at);
-                causes.insert(at, refusal.reason.clone());
+                map_remove(&mut computed, at);
+                map_insert(&mut causes, at, refusal.reason.clone());
             }
         }
         for (index, sheet) in self.sheets.iter_mut().enumerate() {
             for (&pos, cell) in &mut sheet.cells {
                 if let Some(CellContent::Formula { state, .. }) = &mut cell.content {
-                    *state = computed
-                        .remove(&(index, pos))
+                    *state = map_remove(&mut computed, (index, pos))
                         .map_or(FormulaState::StaleUncomputed, FormulaState::Evaluated);
                 }
             }
@@ -294,10 +311,11 @@ impl Workbook {
         refusals
     }
 
+    #[inline(never)]
     fn refusals(
         &self,
-        computed: &HashMap<CellKey, CellValue>,
-        reported: &HashMap<CellKey, RefusalReason>,
+        computed: &[(CellKey, CellValue)],
+        reported: &[(CellKey, RefusalReason)],
         missing: Option<RefusalReason>,
     ) -> Vec<Refusal> {
         let mut nodes = Vec::new();
@@ -310,8 +328,7 @@ impl Workbook {
                 let at = CellAddress::new(sheet.name.as_str(), pos);
                 let found = classify(expr);
                 let key = (index, pos);
-                let reason = reported
-                    .get(&key)
+                let reason = map_get(reported, key)
                     .cloned()
                     .or_else(|| {
                         found
@@ -321,7 +338,7 @@ impl Workbook {
                     .or_else(|| {
                         missing
                             .as_ref()
-                            .filter(|_| !computed.contains_key(&key))
+                            .filter(|_| map_get(computed, key).is_none())
                             .cloned()
                     });
                 nodes.push(self.node(index, pos, &found.precedents));
@@ -351,6 +368,7 @@ impl Workbook {
             .collect()
     }
 
+    #[inline(never)]
     fn node(&self, sheet: usize, pos: CellPos, precedents: &Precedents) -> Node {
         let area = |reference: &Reference| {
             Some(Area {
@@ -367,11 +385,12 @@ impl Workbook {
         }
     }
 
+    #[inline(never)]
     fn can_hold_text(
         &self,
         own_sheet: usize,
         reference: &Reference,
-        computed: &HashMap<CellKey, CellValue>,
+        computed: &[(CellKey, CellValue)],
     ) -> bool {
         let Some(sheet) = self.resolve(own_sheet, reference) else {
             return false;
@@ -380,9 +399,8 @@ impl Workbook {
             None => false,
             Some(CellContent::Literal(value)) => matches!(value, CellValue::Text(_)),
             Some(content) => {
-                let value = computed
-                    .get(&(sheet, reference.first))
-                    .or_else(|| content.shown_value());
+                let value =
+                    map_get(computed, (sheet, reference.first)).or_else(|| content.shown_value());
                 matches!(value, None | Some(CellValue::Text(_)))
             }
         }
@@ -395,8 +413,18 @@ impl Workbook {
         }
     }
 
+    #[inline(never)]
     fn index(&self, name: &str) -> Option<usize> {
-        self.by_name.get(&name.to_lowercase()).copied()
+        if name.is_ascii() {
+            return self
+                .sheets
+                .iter()
+                .position(|sheet| sheet.name.eq_ignore_ascii_case(name));
+        }
+        let lower = name.to_lowercase();
+        self.sheets
+            .iter()
+            .position(|sheet| sheet.name.to_lowercase() == lower)
     }
 
     fn content_at(&self, sheet: usize, pos: CellPos) -> Option<&CellContent> {

@@ -1,9 +1,7 @@
 //! The parts of the file, their relationships and their content types.
 
-use std::collections::BTreeMap;
-
 use super::EmitError;
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
@@ -85,7 +83,12 @@ impl Package {
 
     /// Moves the main document to the start, and makes it the main part.
     pub(super) fn document_first(&mut self, name: &str, limit: usize) -> Result<(), EmitError> {
-        self.parts.sort_by_key(|part| part.name != name);
+        if let Some(pos) = self.parts.iter().position(|part| part.name == name)
+            && pos > 0
+        {
+            let doc = self.parts.remove(pos);
+            self.parts.insert(0, doc);
+        }
         self.roots.add("officeDocument", name, false);
         super::finish(self.content_types(limit), "[Content_Types].xml")?;
         super::finish(self.roots.xml(limit), "_rels/.rels")?;
@@ -122,18 +125,21 @@ impl Package {
 
     fn content_types(&self, limit: usize) -> XmlWriter {
         let mut xml = XmlWriter::new(limit);
-        xml.start("Types", &[("xmlns", &CONTENT_TYPES)]);
-        let mut defaults = BTreeMap::from([("rels", RELS_TYPE), ("xml", "application/xml")]);
+        xml.start("Types", &[("xmlns", Attr::Str(CONTENT_TYPES))]);
+        let mut defaults: Vec<(&str, &str)> = vec![("rels", RELS_TYPE), ("xml", "application/xml")];
         let mut overrides = Vec::new();
         for part in &self.parts {
             match part.name.rsplit_once('.') {
                 Some((_, extension))
                     if part.content_type.starts_with("image/")
                         && defaults
-                            .get(extension)
-                            .is_none_or(|&kind| kind == part.content_type) =>
+                            .iter()
+                            .find(|(ext, _)| *ext == extension)
+                            .is_none_or(|(_, kind)| *kind == part.content_type) =>
                 {
-                    defaults.insert(extension, &part.content_type);
+                    if let Err(pos) = defaults.binary_search_by(|(ext, _)| ext.cmp(&extension)) {
+                        defaults.insert(pos, (extension, &part.content_type));
+                    }
                 }
                 Some((_, "rels")) => {}
                 _ => overrides.push(part),
@@ -142,14 +148,20 @@ impl Package {
         for (extension, kind) in defaults {
             xml.empty(
                 "Default",
-                &[("Extension", &extension), ("ContentType", &kind)],
+                &[
+                    ("Extension", Attr::Str(extension)),
+                    ("ContentType", Attr::Str(kind)),
+                ],
             );
         }
         for part in overrides {
             let name = format!("/{}", part.name);
             xml.empty(
                 "Override",
-                &[("PartName", &name), ("ContentType", &part.content_type)],
+                &[
+                    ("PartName", Attr::Str(&name)),
+                    ("ContentType", Attr::Str(&part.content_type)),
+                ],
             );
         }
         xml
@@ -193,7 +205,7 @@ impl Relationships {
 
     fn xml(&self, limit: usize) -> XmlWriter {
         let mut xml = XmlWriter::new(limit);
-        xml.start("Relationships", &[("xmlns", &RELATIONSHIPS)]);
+        xml.start("Relationships", &[("xmlns", Attr::Str(RELATIONSHIPS))]);
         for (at, relationship) in self.0.iter().enumerate() {
             let id = format!("rId{}", at + 1);
             let Relationship {
@@ -201,22 +213,14 @@ impl Relationships {
                 target,
                 external,
             } = relationship;
+            xml.open_tag("Relationship");
+            xml.attr("Id", Attr::Str(&id));
+            xml.attr("Type", Attr::Str(kind));
+            xml.attr("Target", Attr::Str(target));
             if *external {
-                xml.empty(
-                    "Relationship",
-                    &[
-                        ("Id", &id),
-                        ("Type", kind),
-                        ("Target", target),
-                        ("TargetMode", &"External"),
-                    ],
-                );
-            } else {
-                xml.empty(
-                    "Relationship",
-                    &[("Id", &id), ("Type", kind), ("Target", target)],
-                );
+                xml.attr("TargetMode", Attr::Str("External"));
             }
+            xml.close_empty();
         }
         xml
     }

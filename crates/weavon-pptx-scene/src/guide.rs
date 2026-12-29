@@ -1,7 +1,5 @@
 //! The guides and the paths of a custom shape (`a:custGeom`).
 
-use std::collections::HashMap;
-
 use crate::geometry::{Angle, Emu, Point, Size};
 use crate::scene::{Geometry, PathStep, ShapePath};
 use crate::source::{CustomGeometry, CustomPath, CustomStep, Guide, PathFill, Sides};
@@ -18,16 +16,17 @@ const HALF_TURN: i64 = 10_800_000;
 
 /// The outline of a custom shape with a size. The second value is `false` when
 /// a formula or a coordinate has a name that the shape does not define.
+#[inline(never)]
 pub(crate) fn outline(source: &CustomGeometry, size: Size) -> (Geometry, bool) {
     let mut guides = Guides {
         width: i128::from(size.width().get()) * ONE,
         height: i128::from(size.height().get()) * ONE,
-        values: HashMap::new(),
+        values: Vec::new(),
         is_complete: true,
     };
     for Guide { name, formula } in &source.guides {
         let value = guides.formula(formula);
-        guides.values.insert(name, value);
+        guides.values.push((name, value));
     }
     let mut paths: Vec<ShapePath> = source
         .paths
@@ -70,15 +69,20 @@ pub(crate) fn outline(source: &CustomGeometry, size: Size) -> (Geometry, bool) {
 struct Guides<'a> {
     width: i128,
     height: i128,
-    values: HashMap<&'a str, i128>,
+    values: Vec<(&'a str, i128)>,
     is_complete: bool,
 }
 
 impl Guides<'_> {
     /// The value of a number or a name.
+    #[inline(never)]
     fn value(&mut self, text: &str) -> i128 {
         let text = text.trim();
-        let known = self.values.get(text).copied();
+        let known = self
+            .values
+            .iter()
+            .rev()
+            .find_map(|&(name, value)| (name == text).then_some(value));
         known
             .or_else(|| {
                 text.parse()
@@ -93,6 +97,7 @@ impl Guides<'_> {
     }
 
     /// The names that each shape has (ECMA-376 20.1.10.56).
+    #[inline(never)]
     fn preset(&self, name: &str) -> Option<i128> {
         let (width, height) = (self.width, self.height);
         let short = width.min(height);
@@ -122,6 +127,7 @@ impl Guides<'_> {
     }
 
     /// The value of a formula, for example `*/ w 1 3` (ECMA-376 20.1.9.11).
+    #[inline(never)]
     fn formula(&mut self, text: &str) -> i128 {
         let mut words = text.split_ascii_whitespace();
         let name = words.next().unwrap_or_default();
@@ -211,6 +217,7 @@ impl Guides<'_> {
     }
 
     /// A path starts at the corner of its box when it has no first move.
+    #[inline(never)]
     fn path(&mut self, source: &CustomPath) -> Option<ShapePath> {
         let mut steps: Vec<PathStep> = source.steps.iter().map(|step| self.step(step)).collect();
         if !matches!(steps.first()?, PathStep::Move { .. }) {
@@ -249,6 +256,7 @@ fn hypot(x: i128, y: i128) -> i128 {
 
 /// The direction of a point in 60,000ths of a degree, from -180 to 180
 /// degrees.
+#[inline(never)]
 fn arc_tangent(x: i128, y: i128) -> i128 {
     let error = |angle: i64| {
         let (sin, cos) = Angle::new(angle).sin_cos();

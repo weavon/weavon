@@ -3,13 +3,13 @@
 use super::story::WORD;
 use super::{EmitError, EmitOptions, finish};
 use crate::model::{HeaderSet, LayoutRules, NoteKind, SceneDoc};
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 pub(super) fn part(scene: &SceneDoc, options: &EmitOptions) -> Result<Vec<u8>, EmitError> {
     let settings = &scene.settings;
     let mut xml = XmlWriter::new(options.max_part_bytes);
-    xml.start("w:settings", &[("xmlns:w", &WORD)]);
-    xml.empty("w:zoom", &[("w:percent", &100)]);
+    xml.start("w:settings", &[("xmlns:w", Attr::Str(WORD))]);
+    xml.empty("w:zoom", &[("w:percent", Attr::Uint(100))]);
     if settings.mirror_margins {
         xml.empty("w:mirrorMargins", &[]);
     }
@@ -17,7 +17,10 @@ pub(super) fn part(scene: &SceneDoc, options: &EmitOptions) -> Result<Vec<u8>, E
     if sections.any(|section| section.props.margins.gutter_at_top) {
         xml.empty("w:gutterAtTop", &[]);
     }
-    xml.value("w:defaultTabStop", &settings.default_tab);
+    xml.value(
+        "w:defaultTabStop",
+        Attr::Uint(u64::from(settings.default_tab.get())),
+    );
     if settings.hyphenate {
         xml.empty("w:autoHyphenation", &[]);
     }
@@ -28,21 +31,21 @@ pub(super) fn part(scene: &SceneDoc, options: &EmitOptions) -> Result<Vec<u8>, E
     {
         xml.empty("w:evenAndOddHeaders", &[]);
     }
-    xml.value("w:characterSpacingControl", &"doNotCompress");
+    xml.value("w:characterSpacingControl", Attr::Str("doNotCompress"));
     for (kind, group, element) in [
         (NoteKind::Footnote, "w:footnotePr", "w:footnote"),
         (NoteKind::Endnote, "w:endnotePr", "w:endnote"),
     ] {
         if scene.has_mark_of(kind) {
             xml.start(group, &[]);
-            xml.empty(element, &[("w:id", &-1)]);
-            xml.empty(element, &[("w:id", &0)]);
+            xml.empty(element, &[("w:id", Attr::Int(-1))]);
+            xml.empty(element, &[("w:id", Attr::Int(0))]);
             xml.end();
         }
     }
     compatibility(&mut xml, settings.layout_rules);
-    xml.value("w:decimalSymbol", &".");
-    xml.value("w:listSeparator", &",");
+    xml.value("w:decimalSymbol", Attr::Str("."));
+    xml.value("w:listSeparator", Attr::Str(","));
     xml.end();
     finish(xml, "word/settings.xml")
 }
@@ -53,9 +56,12 @@ fn compatibility(xml: &mut XmlWriter, rules: LayoutRules) {
         xml.empty(
             "w:compatSetting",
             &[
-                ("w:name", &name),
-                ("w:uri", &"http://schemas.microsoft.com/office/word"),
-                ("w:val", &value),
+                ("w:name", Attr::Str(name)),
+                (
+                    "w:uri",
+                    Attr::Str("http://schemas.microsoft.com/office/word"),
+                ),
+                ("w:val", Attr::Uint(u64::from(value))),
             ],
         );
     };

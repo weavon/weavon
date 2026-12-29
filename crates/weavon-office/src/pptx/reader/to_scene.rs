@@ -21,6 +21,7 @@ struct Adder<'a> {
 }
 
 impl Adder<'_> {
+    #[inline(never)]
     fn deck(mut self, deck: &p::SlideScene) -> Result<()> {
         let mut themes = Vec::new();
         for theme in &deck.themes {
@@ -80,6 +81,7 @@ impl Adder<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn shapes(&mut self, shapes: &[p::Drawing]) -> Result<Vec<DrawingId>> {
         let mut ids = Vec::new();
         for shape in shapes {
@@ -99,6 +101,7 @@ impl Adder<'_> {
         Ok(ids)
     }
 
+    #[inline(never)]
     fn drawing(&mut self, source: &p::Drawing, placement: DrawingPlacement) -> Result<DrawingId> {
         let extent = Extent::new(length(source.size.width()), length(source.size.height()));
         let mut drawing = Drawing::new(placement, extent, content(&source.content));
@@ -130,6 +133,7 @@ impl Adder<'_> {
         Ok(id)
     }
 
+    #[inline(never)]
     fn table(&mut self, story: StoryId, table: &p::Table) -> Result<()> {
         let grid = table.columns.iter().map(|width| length(*width)).collect();
         let rows = table.rows.iter().enumerate().map(|(index, height)| {
@@ -160,6 +164,7 @@ impl Adder<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn paragraphs(&mut self, story: StoryId, paragraphs: &[p::Paragraph]) -> Result<()> {
         for paragraph in paragraphs {
             let new = self.paragraph(paragraph)?;
@@ -168,6 +173,7 @@ impl Adder<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn paragraph(&mut self, source: &p::Paragraph) -> Result<Paragraph> {
         let format = self.b.para_format(para_format(source))?;
         let mark = self.run_format(&source.mark, source.rtl)?;
@@ -213,6 +219,7 @@ impl Adder<'_> {
 
     /// The text of a label is complete. Its list definition has one format
     /// for all levels, and it holds the look of the label.
+    #[inline(never)]
     fn label(
         &mut self,
         source: &p::Paragraph,
@@ -249,6 +256,7 @@ impl Adder<'_> {
         Ok(ListMark::new(ListRef::new(list, level), text(&label.text)))
     }
 
+    #[inline(never)]
     fn run_format(&mut self, source: &p::RunFormat, rtl: bool) -> Result<RunFormatId> {
         let mut new = RunFormat::default();
         new.fonts = self.fonts(&source.fonts)?;
@@ -278,6 +286,7 @@ impl Adder<'_> {
         self.b.run_format(new)
     }
 
+    #[inline(never)]
     fn fonts(&mut self, source: &p::Fonts) -> Result<FontSet> {
         let mut font = |name: &Option<String>| {
             let face = name.as_deref().map(|name| FontFace::new(text(name)));

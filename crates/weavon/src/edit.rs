@@ -13,6 +13,7 @@ use weavon_docx::edit::{
     Attribution, CommentAnchor, DocxComment, DocxEditError, DocxEditOutput, DocxInsert, EditScope,
     EditTarget, FillOptions, MissingKeyPolicy, ParaIdMatch, ParagraphAnchor, TemplateValue,
     TextEdit, comment_docx, edit_docx_text, fill_docx_template, index_docx, insert_docx,
+    set_docx_paragraph_text,
 };
 use weavon_office::charts::{ChartSpec, embed_pptx_chart, embed_xlsx_range_chart};
 use weavon_office::edit::{
@@ -116,6 +117,13 @@ pub enum Op {
         text: String,
         /// Author and creation time.
         by: Attribution,
+    },
+    /// Replace the full text of one addressed Word paragraph, including an empty paragraph.
+    DocxSetText {
+        /// The addressed paragraph.
+        target: Paragraph,
+        /// The replacement text.
+        text: String,
     },
     /// Insert a paragraph.
     DocxParagraph {
@@ -266,6 +274,7 @@ fn candidates(op: &Op, bytes: &[u8], source: &str) -> Result<Option<(Vec<TextSpa
             on: CommentOn::Paragraph(p),
             ..
         }
+        | Op::DocxSetText { target: p, .. }
         | Op::DocxParagraph { after: p, .. } => (Some(p), None, false),
         _ => return Ok(None),
     };
@@ -347,6 +356,13 @@ fn apply(
                 limits,
             ))
         }
+        Op::DocxSetText { target: p, text } => docx(set_docx_paragraph_text(
+            bytes,
+            source,
+            &after(p)?,
+            text,
+            limits,
+        )),
         Op::DocxParagraph { after: p, text } => {
             let insert = DocxInsert::Paragraph {
                 after: after(p)?,

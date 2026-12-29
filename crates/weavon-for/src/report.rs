@@ -314,11 +314,14 @@ impl<'a> ForReport<'a> {
                 UpstreamVerdict::Accepted => "accepted",
                 UpstreamVerdict::Rejected => "rejected",
             };
-            let report = vec![
+            let mut report = vec![
                 ("tool", Json::text(&upstream.tool)),
                 ("edition", Json::text(&upstream.edition)),
                 ("verdict", Json::text(verdict)),
             ];
+            if let Some(binding) = &upstream.binding {
+                report.push(("binding", binding_json(binding)));
+            }
             fields.push(("upstream", Json::Object(report)));
         }
         let diagnostics = self.diagnostics.iter().map(diagnostic_json).collect();
@@ -423,6 +426,51 @@ fn push_text(fields: &mut Vec<(&'static str, Json)>, name: &'static str, text: O
     if let Some(text) = text {
         fields.push((name, Json::text(text)));
     }
+}
+
+fn binding_json(binding: &crate::invoice::InvoiceBinding) -> Json {
+    let stages = binding
+        .stages
+        .iter()
+        .map(|stage| match stage {
+            crate::invoice::Stage::Xsd(schema) => Json::Object(vec![
+                ("kind", Json::text("xsd")),
+                ("schema", Json::text(schema)),
+            ]),
+            crate::invoice::Stage::Schematron { member, phase } => Json::Object(vec![
+                ("kind", Json::text("schematron")),
+                ("member", Json::text(member)),
+                ("phase", Json::text(phase)),
+            ]),
+        })
+        .collect();
+    let mut fields = vec![
+        (
+            "outer_sha256",
+            Json::text(&binding.outer_sha256.to_string()),
+        ),
+        ("xml_sha256", Json::text(&binding.xml_sha256.to_string())),
+    ];
+    if let Some(xmp) = binding.xmp_sha256 {
+        fields.push(("xmp_sha256", Json::text(&xmp.to_string())));
+    }
+    fields.extend([
+        ("declared_profile", Json::text(&binding.declared_profile)),
+        ("policy_date", Json::text(&binding.policy_date)),
+        ("edition_id", Json::text(&binding.edition_id)),
+        (
+            "closure_sha256",
+            Json::text(&binding.closure_sha256.to_string()),
+        ),
+        (
+            "engine_build",
+            Json::text(&binding.engine_build.to_string()),
+        ),
+        ("scenario", Json::text(&binding.scenario)),
+        ("syntax", Json::text(&binding.syntax)),
+        ("stages", Json::List(stages)),
+    ]);
+    Json::Object(fields)
 }
 
 fn backing_json(backing: PackBacking<'_>) -> Json {

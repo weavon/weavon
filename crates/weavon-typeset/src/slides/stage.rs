@@ -4,8 +4,6 @@
 //! display list has its origin at the bottom left corner, and [`Stage`]
 //! converts each position one time.
 
-use std::collections::HashMap;
-
 use weavon_core::Context;
 use weavon_font::Direction;
 use weavon_scene::{
@@ -126,8 +124,10 @@ pub(crate) struct Stage<'a> {
     annots: Vec<Annot>,
     outlines: Vec<Outline>,
     out: DisplayList,
-    substitutes: HashMap<(Option<FontId>, bool, bool), Substitute>,
+    substitutes: Vec<(SubstituteKey, Substitute)>,
 }
+
+type SubstituteKey = (Option<FontId>, bool, bool);
 
 impl<'a> Stage<'a> {
     pub(crate) fn new(
@@ -159,7 +159,7 @@ impl<'a> Stage<'a> {
             annots: Vec::new(),
             outlines: Vec::new(),
             out: DisplayList::new(canvas),
-            substitutes: HashMap::new(),
+            substitutes: Vec::new(),
         }
     }
 
@@ -454,7 +454,7 @@ impl<'a> Stage<'a> {
 
     fn substitute(&mut self, face: Option<FontId>, bold: bool, italic: bool) -> Result<Substitute> {
         let key = (face, bold, italic);
-        if let Some(found) = self.substitutes.get(&key) {
+        if let Some((_, found)) = self.substitutes.iter().find(|(known, _)| *known == key) {
             return Ok(*found);
         }
         let mut found = Substitute {
@@ -471,7 +471,7 @@ impl<'a> Stage<'a> {
             found.line = Metrics::of(name).line();
             self.fonts.prepare_stack(found.font)?;
         }
-        self.substitutes.insert(key, found);
+        self.substitutes.push((key, found));
         Ok(found)
     }
 

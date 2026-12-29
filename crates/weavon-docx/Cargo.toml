@@ -10,7 +10,6 @@ homepage.workspace = true
 authors.workspace = true
 
 [dependencies]
-weavon-scene-docx = { workspace = true }
 weavon-office-layout-rules = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }

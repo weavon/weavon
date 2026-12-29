@@ -1,7 +1,5 @@
 //! The preset shapes of ECMA-376.
 
-use weavon_ast::slicing::SliceExt as _;
-
 macro_rules! presets {
     ($($name:literal $(#[$attr:meta])? $variant:ident,)+) => {
         /// A preset shape (`ST_ShapeType`, ECMA-376 20.1.10.56).
@@ -18,6 +16,9 @@ macro_rules! presets {
         impl PrstGeom {
             /// Each preset with its name, in the order of the standard.
             pub const ALL: &'static [(&'static str, Self)] = &[$(($name, Self::$variant),)+];
+            const COUNT: usize = 0 $(+ { let _ = Self::$variant; 1 })+;
+            const NAMES: &'static str = concat!($($name, "\n"),+);
+            const VARIANTS: [Self; Self::COUNT] = [$(Self::$variant,)+];
         }
     };
 }
@@ -215,13 +216,18 @@ presets! {
 impl PrstGeom {
     /// The preset with a `prst` value. `None` for a name that is not in the
     /// standard.
+    #[inline(never)]
     pub fn from_name(name: &str) -> Option<Self> {
-        let (_, preset) = Self::ALL.iter().find(|(known, _)| *known == name)?;
-        Some(*preset)
+        let index = Self::NAMES.split('\n').position(|known| known == name)?;
+        Self::VARIANTS.get(index).copied()
     }
 
     /// The `prst` value.
+    #[inline(never)]
     pub fn name(self) -> &'static str {
-        Self::ALL.at(self as usize).0
+        Self::NAMES
+            .split('\n')
+            .nth(self as usize)
+            .unwrap_or_default()
     }
 }

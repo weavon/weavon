@@ -323,6 +323,46 @@ fn replace_if_unchanged(
     sync_folder(folder).map_err(|_| not_synced(shown))
 }
 
+#[cfg(feature = "office-edit")]
+fn parse_json_number(raw: &str) -> Option<f64> {
+    let bytes = raw.as_bytes();
+    let mut i = usize::from(bytes.first() == Some(&b'-'));
+    match bytes.get(i)? {
+        b'0' => i += 1,
+        b'1'..=b'9' => {
+            i += 1;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+        }
+        _ => return None,
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    (i == bytes.len())
+        .then(|| raw.parse::<f64>().ok().filter(|n| n.is_finite()))
+        .flatten()
+}
+
 #[inline(never)]
 #[cfg(feature = "office-edit")]
 fn write_office(
@@ -333,26 +373,35 @@ fn write_office(
     calculator: Option<&super::CalculatorService>,
 ) -> Result<(Edited, Option<&'static str>), ToolError> {
     use weavon::edit::{self, CellValue, Decision, calculation::Calculation};
-    let raw = a.need("value")?;
     let ops = if a.str("operation") == Some("commit") {
+        let raw = a.need("value")?;
         edit::commit_ops(path, bytes, a.str("address"), raw, 16 << 20)?
     } else {
         let value = match a.str("type") {
-            Some("text") => CellValue::Text(raw.into()),
-            Some("formula") => CellValue::Formula(raw.into()),
-            Some("number") => CellValue::Number(
-                raw.parse()
-                    .map_err(|_| ToolError::option("Invalid number."))?,
-            ),
-            Some("bool") => CellValue::Bool(
-                raw.parse()
-                    .map_err(|_| ToolError::option("Invalid boolean."))?,
-            ),
-            Some("empty") if raw.is_empty() => CellValue::Empty,
-            None => raw
-                .parse()
-                .map_or_else(|_| CellValue::Text(raw.into()), CellValue::Number),
-            _ => return Err(ToolError::option("Invalid cell type.")),
+            Some("empty") => match a.str("value") {
+                None | Some("") => CellValue::Empty,
+                Some(_) => return Err(ToolError::option("Invalid cell type.")),
+            },
+            kind => {
+                let raw = a.need("value")?;
+                match kind {
+                    Some("text") => CellValue::Text(raw.into()),
+                    Some("formula") => CellValue::Formula(raw.into()),
+                    Some("number") => CellValue::Number(
+                        raw.parse::<f64>()
+                            .ok()
+                            .filter(|n| n.is_finite())
+                            .ok_or_else(|| ToolError::option("Invalid number."))?,
+                    ),
+                    Some("bool") => CellValue::Bool(
+                        raw.parse()
+                            .map_err(|_| ToolError::option("Invalid boolean."))?,
+                    ),
+                    None => parse_json_number(raw)
+                        .map_or_else(|| CellValue::Text(raw.into()), CellValue::Number),
+                    _ => return Err(ToolError::option("Invalid cell type.")),
+                }
+            }
         };
         vec![edit::cell_op(a.need("address")?, value)?]
     };

@@ -67,6 +67,7 @@ struct Spanning {
     widest: Twips,
 }
 
+#[inline(never)]
 pub(super) fn column_widths(table: &TableSpec<'_>, available: Twips) -> Vec<Twips> {
     let count = table.column_count();
     if count == 0 {
@@ -91,6 +92,7 @@ pub(super) fn column_widths(table: &TableSpec<'_>, available: Twips) -> Vec<Twip
 }
 
 /// The least width and the wanted width of all columns together, without a text column to fit.
+#[inline(never)]
 pub(super) fn content_width(table: &TableSpec<'_>) -> ContentWidth {
     let (mut columns, spanning) = collect(table, table.column_count());
     spread_preferred(&mut columns, &spanning);
@@ -103,6 +105,7 @@ pub(super) fn content_width(table: &TableSpec<'_>) -> ContentWidth {
 
 /// The columns after the cells of one column, and the cells over several columns with the
 /// narrowest span first.
+#[inline(never)]
 fn collect(table: &TableSpec<'_>, count: usize) -> (Vec<Column>, Vec<Spanning>) {
     let mut columns = vec![Column::default(); count];
     let mut spanning = Vec::new();
@@ -128,20 +131,23 @@ fn collect(table: &TableSpec<'_>, count: usize) -> (Vec<Column>, Vec<Spanning>) 
             other => other,
         };
         if part.span > 1 {
-            spanning.push(Spanning {
+            let item = Spanning {
                 first: part.first,
                 span: part.span,
                 width,
                 least,
                 widest,
+            };
+            let pos = spanning.partition_point(|cell: &Spanning| {
+                (cell.span, cell.first) <= (item.span, item.first)
             });
+            spanning.insert(pos, item);
         } else if let Some(column) = columns.get_mut(part.first) {
             column.least = column.least.max(least);
             column.widest = column.widest.max(widest);
             merge_preferred(column, width, widest);
         }
     }
-    spanning.sort_by_key(|cell| (cell.span, cell.first));
     (columns, spanning)
 }
 
@@ -171,6 +177,7 @@ fn merge_preferred(column: &mut Column, width: PreferredWidth, widest: Twips) {
 
 /// Gives the preferred width of each spanning cell to the columns that ask for nothing. When
 /// all its columns ask for a width, the last one takes what is missing.
+#[inline(never)]
 fn spread_preferred(columns: &mut [Column], spanning: &[Spanning]) {
     for cell in spanning {
         let Some(slice) = columns.get_mut(cell.first..cell.first + cell.span) else {
@@ -237,6 +244,7 @@ fn open(slice: &mut [Column]) -> impl Iterator<Item = &mut Column> {
 
 /// Widens the least widths and the widest lines of the columns under each spanning cell until
 /// they hold its content.
+#[inline(never)]
 fn spread_content(columns: &mut [Column], spanning: &[Spanning], grid: &[Twips]) {
     for cell in spanning {
         let Some(slice) = columns.get_mut(cell.first..cell.first + cell.span) else {
@@ -313,6 +321,7 @@ fn resolve_shares(columns: &mut [Column], whole: Twips) {
 }
 
 /// Fits the columns to `target`.
+#[inline(never)]
 fn fit(columns: &[Column], target: Twips) -> Vec<Twips> {
     let wanted: Vec<Twips> = columns.iter().map(Column::wanted).collect();
     let least: Vec<Twips> = columns.iter().map(|column| column.least).collect();
@@ -339,6 +348,7 @@ fn fit(columns: &[Column], target: Twips) -> Vec<Twips> {
 }
 
 /// Fits the columns that `moves` names to `target` together. The others keep their width.
+#[inline(never)]
 fn fit_part(
     columns: &[Column],
     wanted: &[Twips],

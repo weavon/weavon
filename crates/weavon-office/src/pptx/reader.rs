@@ -112,14 +112,12 @@ fn read_pptx_inner(
         designs: Vec::new(),
     };
     let mut blocks = Vec::new();
-    let indices;
     let mut capture = if reader.context.capture_scene() {
-        indices = paths.iter().cloned().zip(0..).collect();
         Some(from_xml::begin(
             &mut reader,
             &part,
             &presentation.root,
-            &indices,
+            &paths,
         )?)
     } else {
         None

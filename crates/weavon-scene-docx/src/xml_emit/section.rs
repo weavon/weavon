@@ -4,7 +4,7 @@ use super::format::vertical;
 use super::package::PartKind;
 use super::story::Reference;
 use crate::model::{ColumnLayout, GridKind, SectionProps, SectionStart, VerticalAlign};
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 /// Writes `w:sectPr`. The page size and each margin are always in it. Word fills
 /// in the ones that a file leaves out, but filing systems refuse such a file.
@@ -17,7 +17,10 @@ pub(super) fn properties(xml: &mut XmlWriter, props: &SectionProps, references: 
         };
         xml.empty(
             element,
-            &[("w:type", &reference.page), ("r:id", &reference.id)],
+            &[
+                ("w:type", Attr::Str(reference.page)),
+                ("r:id", Attr::Str(&reference.id)),
+            ],
         );
     }
     let start = match props.start {
@@ -27,7 +30,7 @@ pub(super) fn properties(xml: &mut XmlWriter, props: &SectionProps, references: 
         SectionStart::OddPage => "oddPage",
         SectionStart::NextColumn => "nextColumn",
     };
-    xml.value("w:type", &start);
+    xml.value("w:type", Attr::Str(start));
     let page = props.page;
     let orientation = if page.is_landscape() {
         "landscape"
@@ -37,37 +40,39 @@ pub(super) fn properties(xml: &mut XmlWriter, props: &SectionProps, references: 
     xml.empty(
         "w:pgSz",
         &[
-            ("w:w", &page.width()),
-            ("w:h", &page.height()),
-            ("w:orient", &orientation),
+            ("w:w", Attr::Uint(u64::from(page.width().get()))),
+            ("w:h", Attr::Uint(u64::from(page.height().get()))),
+            ("w:orient", Attr::Str(orientation)),
         ],
     );
     let margins = props.margins.on(page);
     xml.empty(
         "w:pgMar",
         &[
-            ("w:top", &margins.top),
-            ("w:right", &margins.right),
-            ("w:bottom", &margins.bottom),
-            ("w:left", &margins.left),
-            ("w:header", &margins.header),
-            ("w:footer", &margins.footer),
-            ("w:gutter", &margins.gutter),
+            ("w:top", Attr::Int(i64::from(margins.top.get()))),
+            ("w:right", Attr::Uint(u64::from(margins.right.get()))),
+            ("w:bottom", Attr::Int(i64::from(margins.bottom.get()))),
+            ("w:left", Attr::Uint(u64::from(margins.left.get()))),
+            ("w:header", Attr::Uint(u64::from(margins.header.get()))),
+            ("w:footer", Attr::Uint(u64::from(margins.footer.get()))),
+            ("w:gutter", Attr::Uint(u64::from(margins.gutter.get()))),
         ],
     );
     let numbers = props.page_numbers;
     let format = numbers.format.map(|format| format.name());
-    match (&format, &numbers.start) {
-        (Some(format), Some(start)) => {
-            xml.empty("w:pgNumType", &[("w:fmt", format), ("w:start", start)]);
+    if format.is_some() || numbers.start.is_some() {
+        xml.open_tag("w:pgNumType");
+        if let Some(format) = format {
+            xml.attr("w:fmt", Attr::Str(format));
         }
-        (Some(format), None) => xml.empty("w:pgNumType", &[("w:fmt", format)]),
-        (None, Some(start)) => xml.empty("w:pgNumType", &[("w:start", start)]),
-        (None, None) => {}
+        if let Some(start) = numbers.start {
+            xml.attr("w:start", Attr::Uint(u64::from(start)));
+        }
+        xml.close_empty();
     }
     columns(xml, props);
     if props.vertical_align != VerticalAlign::Top {
-        xml.value("w:vAlign", &vertical(props.vertical_align));
+        xml.value("w:vAlign", Attr::Str(vertical(props.vertical_align)));
     }
     let own_first = props.headers.first.is_some() || props.footers.first.is_some();
     if props.title_page || own_first {
@@ -83,9 +88,9 @@ pub(super) fn properties(xml: &mut XmlWriter, props: &SectionProps, references: 
         xml.empty(
             "w:docGrid",
             &[
-                ("w:type", &kind),
-                ("w:linePitch", &grid.line_pitch),
-                ("w:charSpace", &grid.char_space),
+                ("w:type", Attr::Str(kind)),
+                ("w:linePitch", Attr::Uint(u64::from(grid.line_pitch.get()))),
+                ("w:charSpace", Attr::Int(i64::from(grid.char_space))),
             ],
         );
     }
@@ -96,35 +101,39 @@ pub(super) fn properties(xml: &mut XmlWriter, props: &SectionProps, references: 
 const MAX_COLUMNS: usize = crate::model::MAX_TEXT_COLUMNS as usize;
 
 fn columns(xml: &mut XmlWriter, props: &SectionProps) {
-    let separator = u8::from(props.columns.separator);
+    let separator = u64::from(props.columns.separator);
     match &props.columns.layout {
         ColumnLayout::Widths(columns) if !columns.is_empty() => {
-            let count = columns.len().min(MAX_COLUMNS);
+            let count = columns.len().min(MAX_COLUMNS) as u64;
             xml.start(
                 "w:cols",
                 &[
-                    ("w:num", &count),
-                    ("w:sep", &separator),
-                    ("w:equalWidth", &0),
+                    ("w:num", Attr::Uint(count)),
+                    ("w:sep", Attr::Uint(separator)),
+                    ("w:equalWidth", Attr::Uint(0)),
                 ],
             );
             for column in columns.iter().take(MAX_COLUMNS) {
                 xml.empty(
                     "w:col",
                     &[
-                        ("w:w", &column.width.get().max(1)),
-                        ("w:space", &column.gap),
+                        ("w:w", Attr::Uint(u64::from(column.width.get().max(1)))),
+                        ("w:space", Attr::Uint(u64::from(column.gap.get()))),
                     ],
                 );
             }
             xml.end();
         }
-        ColumnLayout::Widths(_) => xml.empty("w:cols", &[("w:space", &720)]),
+        ColumnLayout::Widths(_) => xml.empty("w:cols", &[("w:space", Attr::Uint(720))]),
         ColumnLayout::Equal { count, gap } => {
-            let count = usize::from((*count).max(1)).min(MAX_COLUMNS);
+            let count = usize::from((*count).max(1)).min(MAX_COLUMNS) as u64;
             xml.empty(
                 "w:cols",
-                &[("w:num", &count), ("w:sep", &separator), ("w:space", gap)],
+                &[
+                    ("w:num", Attr::Uint(count)),
+                    ("w:sep", Attr::Uint(separator)),
+                    ("w:space", Attr::Uint(u64::from(gap.get()))),
+                ],
             );
         }
     }

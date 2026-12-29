@@ -1,8 +1,5 @@
 //! The grid of a table, and the formats of its cells.
 
-use std::borrow::Cow;
-use std::collections::HashMap;
-
 use super::paint::{LineParts, Painter};
 use super::text::{Writer, insets};
 use super::{Cell, Table, table_style};
@@ -27,36 +24,39 @@ pub(super) fn column_count(table: &source::Table) -> usize {
     table.columns.len().max(longest.unwrap_or_default())
 }
 
-/// The table styles of a deck by their identifier in lower case.
-pub(super) type Styles<'a> = HashMap<String, &'a TableStyle>;
+/// The table styles of a deck.
+pub(super) type Styles<'a> = &'a [TableStyle];
 
-pub(super) fn styles(source: &[TableStyle]) -> Styles<'_> {
-    let mut styles = HashMap::new();
-    for style in source {
-        styles.entry(style.id.to_ascii_lowercase()).or_insert(style);
-    }
-    styles
+pub(super) const fn styles(source: &[TableStyle]) -> Styles<'_> {
+    source
 }
 
+#[inline(never)]
 pub(super) fn lower(
     source: &source::Table,
     frame_width: Emu,
     bases: &Bases<'_>,
     writer: &Writer<'_>,
-    styles: &Styles<'_>,
+    styles: Styles<'_>,
 ) -> (Table, Faults) {
     let mut faults = Faults::default();
     let columns = column_count(source);
-    let known = source.style.as_ref().map(|id| {
-        let own = styles.get(&id.to_ascii_lowercase());
-        own.map(|style| Cow::Borrowed(*style))
-            .or_else(|| table_style::built_in(id).map(Cow::Owned))
-    });
-    if known.as_ref().is_some_and(Option::is_none) {
-        faults.unknown_style.clone_from(&source.style);
-    }
+    let style = match &source.style {
+        None => None,
+        Some(id) => {
+            let found = styles
+                .iter()
+                .find(|style| style.id.eq_ignore_ascii_case(id))
+                .map(StyleSlot::Borrowed)
+                .or_else(|| table_style::built_in(id).map(StyleSlot::Owned));
+            if found.is_none() {
+                faults.unknown_style = Some(id.clone());
+            }
+            found
+        }
+    };
     let look = Look {
-        style: known.flatten().unwrap_or_default(),
+        style,
         parts: source.parts,
         rows: source.rows.len(),
         columns,
@@ -108,6 +108,7 @@ pub(super) fn lower(
 
 /// The columns with no width share the part of the frame that the other
 /// columns leave.
+#[inline(never)]
 fn widths(source: &source::Table, columns: usize, frame: Emu) -> Vec<Emu> {
     let mut widths: Vec<Emu> = source.columns.iter().map(|w| (*w).max(Emu::ZERO)).collect();
     widths.resize(columns, Emu::ZERO);
@@ -152,6 +153,7 @@ struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
+    #[inline(never)]
     fn new(source: &'a source::Table, columns: usize) -> Self {
         let is_full =
             |row: &source::TableRow| row.cells.len() >= columns || row.cells.iter().any(is_covered);
@@ -191,6 +193,7 @@ impl<'a> Grid<'a> {
             && (!self.is_full(row) || cell.is_none_or(is_covered))
     }
 
+    #[inline(never)]
     fn place(&mut self, row: usize, column: usize, cell: &TableCell) -> Place {
         let span = |span: Option<u32>| span.unwrap_or(1).max(1) as usize;
         let (rows, columns) = if is_covered(cell) {
@@ -238,9 +241,28 @@ impl<'a> Grid<'a> {
     }
 }
 
+enum StyleSlot<'a> {
+    Borrowed(&'a TableStyle),
+    Owned(Box<TableStyle>),
+}
+
+impl StyleSlot<'_> {
+    fn get(&self) -> &TableStyle {
+        match self {
+            Self::Borrowed(style) => style,
+            Self::Owned(style) => style,
+        }
+    }
+}
+
+impl Drop for StyleSlot<'_> {
+    #[inline(never)]
+    fn drop(&mut self) {}
+}
+
 /// The style of a table, and the parts of it that apply.
 struct Look<'a> {
-    style: Cow<'a, TableStyle>,
+    style: Option<StyleSlot<'a>>,
     parts: source::TableParts,
     rows: usize,
     columns: usize,
@@ -255,8 +277,12 @@ struct Touch<'a> {
 impl Look<'_> {
     /// The parts of the style for a cell. A later part counts before an
     /// earlier part (ECMA-376 17.7.6).
+    #[inline(never)]
     fn touches(&self, place: &Place) -> Vec<Touch<'_>> {
-        let (style, parts) = (&self.style, self.parts);
+        let Some(slot) = &self.style else {
+            return Vec::new();
+        };
+        let (style, parts) = (slot.get(), self.parts);
         let table = Sides {
             left: place.column == 0,
             top: place.row == 0,
@@ -305,6 +331,7 @@ impl Look<'_> {
         found
     }
 
+    #[inline(never)]
     fn cell(
         &self,
         source: &TableCell,
@@ -366,6 +393,7 @@ impl Look<'_> {
 
 impl Sides<LineParts> {
     /// `over` has the left, the top, the right and the bottom line.
+    #[inline(never)]
     fn apply(&mut self, painter: &Painter<'_>, over: [&Option<LineSource>; 4]) {
         let sides = [
             &mut self.left,

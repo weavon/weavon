@@ -41,24 +41,42 @@ const ARIAL: Metrics = shape([10_000, 10_000], [9381, 2119], 5560);
 const TIMES: Metrics = shape([9100, 9100], [9337, 2163], 5000);
 
 /// The widths are from the text of PDF files of Word.
-#[rustfmt::skip]
-const SHAPES: [(&str, Metrics); 16] = [
-    ("aptosdisplay", shape([8920, 8860], [9390, 2820], 5230)),
-    ("aptosnarrow calibri carlito candara corbel", shape([9150, 8640], [9521, 2686], 5070)),
-    ("aptos", shape([9660, 9450], [9390, 2820], 5340)),
-    ("cambria caladea", shape([9770, 9700], [9502, 2222], 5540)),
-    ("consolas inconsolata", mono(9160, [9060, 2640], 5500)),
-    ("verdana", shape([11_500, 11_800], [10_054, 2100], 6360)),
-    ("tahoma", shape([10_100, 10_700], [10_005, 2065], 5460)),
-    ("segoeui selawik", shape([9960, 9950], [10_791, 2510], 5390)),
-    ("centurygothic", shape([10_950, 10_040], [10_054, 2207], 5540)),
-    ("bookantiqua palatino", shape([9980, 9630], [9233, 2832], 5000)),
-    ("georgia gelasio", shape([9950, 10_740], [9170, 2192], 6140)),
-    ("trebuchet", shape([10_270, 10_300], [9390, 2222], 5240)),
-    ("comicsans", shape([10_700, 10_740], [11_025, 2915], 6100)),
-    ("gillsans", shape([9190, 9970], [9180, 2305], 5010)),
-    ("narrow condensed", shape([8200, 8200], [9381, 2119], 4560)),
-    ("courier mono menlo lucidaconsole", mono(10_000, [8325, 3003], 6000)),
+const SHAPE_WORDS: &str = concat!(
+    "aptosdisplay\n",
+    "aptosnarrow calibri carlito candara corbel\n",
+    "aptos\n",
+    "cambria caladea\n",
+    "consolas inconsolata\n",
+    "verdana\n",
+    "tahoma\n",
+    "segoeui selawik\n",
+    "centurygothic\n",
+    "bookantiqua palatino\n",
+    "georgia gelasio\n",
+    "trebuchet\n",
+    "comicsans\n",
+    "gillsans\n",
+    "narrow condensed\n",
+    "courier mono menlo lucidaconsole",
+);
+
+const SHAPE_METRICS: [Metrics; 16] = [
+    shape([8920, 8860], [9390, 2820], 5230),
+    shape([9150, 8640], [9521, 2686], 5070),
+    shape([9660, 9450], [9390, 2820], 5340),
+    shape([9770, 9700], [9502, 2222], 5540),
+    mono(9160, [9060, 2640], 5500),
+    shape([11_500, 11_800], [10_054, 2100], 6360),
+    shape([10_100, 10_700], [10_005, 2065], 5460),
+    shape([9960, 9950], [10_791, 2510], 5390),
+    shape([10_950, 10_040], [10_054, 2207], 5540),
+    shape([9980, 9630], [9233, 2832], 5000),
+    shape([9950, 10_740], [9170, 2192], 6140),
+    shape([10_270, 10_300], [9390, 2222], 5240),
+    shape([10_700, 10_740], [11_025, 2915], 6100),
+    shape([9190, 9970], [9180, 2305], 5010),
+    shape([8200, 8200], [9381, 2119], 4560),
+    mono(10_000, [8325, 3003], 6000),
 ];
 
 fn share(part: u16) -> f64 {
@@ -66,13 +84,14 @@ fn share(part: u16) -> f64 {
 }
 
 impl Metrics {
+    #[inline(never)]
     pub(crate) fn of(name: &str) -> Self {
         let key = normalize_font_key(name);
-        let row = SHAPES
-            .iter()
-            .find(|(words, _)| words.split(' ').any(|word| key.contains(word)));
-        match row {
-            Some((_, metrics)) => *metrics,
+        let idx = SHAPE_WORDS
+            .split('\n')
+            .position(|words| words.split(' ').any(|word| key.contains(word)));
+        match idx.and_then(|i| SHAPE_METRICS.get(i).copied()) {
+            Some(metrics) => metrics,
             None if classify_font_name(name) == Some(FontClass::Serif) => TIMES,
             None => ARIAL,
         }
@@ -98,12 +117,8 @@ pub(crate) fn is_symbol_font(name: &str) -> bool {
     key == "symbol" || pictures.iter().any(|prefix| key.starts_with(prefix))
 }
 
-const ALIASES: [(&str, &str); 4] = [
-    ("Calibri Light", "Calibri"),
-    ("Courier", "Courier New"),
-    ("Helvetica", "Arial"),
-    ("Times", "Times New Roman"),
-];
+const ALIASES: &str =
+    "Calibri Light=Calibri\nCourier=Courier New\nHelvetica=Arial\nTimes=Times New Roman";
 
 /// A file from a web page can have a list of CSS families as the name, and
 /// Word then uses the first family.
@@ -115,17 +130,19 @@ pub(crate) fn first_name(name: &str) -> &str {
 pub(crate) fn is_expected_face(drawn: &str, name: &str) -> bool {
     let open = office_font(name).map(|font| font.open);
     let same = |other: &str| drawn.eq_ignore_ascii_case(other);
-    same(name)
-        || open.is_some_and(same)
-        || tinos(name).is_some_and(same)
-        || weavon_office_metrics::office_family(name).is_some_and(|family| {
-            same(family.name)
-                || family.substitutes.iter().any(|s| {
-                    s.source == weavon_office_metrics::Source::Compatifont
-                        && s.fit == weavon_office_metrics::Fit::Widths
-                        && same(s.family)
-                })
-        })
+    if same(name) || open.is_some_and(same) || tinos(name).is_some_and(same) {
+        return true;
+    }
+    let mut matched = false;
+    let canonical = weavon_office_metrics::visit_office_substitutes(name, |sub, source, fit| {
+        if source == weavon_office_metrics::Source::Compatifont
+            && fit == weavon_office_metrics::Fit::Widths
+            && same(sub)
+        {
+            matched = true;
+        }
+    });
+    canonical.is_some_and(same) || matched
 }
 
 fn tinos(name: &str) -> Option<&'static str> {
@@ -133,31 +150,35 @@ fn tinos(name: &str) -> Option<&'static str> {
         .then_some("Tinos")
 }
 
-fn families(font: &FontFace) -> impl Iterator<Item = &str> {
+fn families(font: &FontFace) -> Vec<&str> {
     let name = first_name(&font.name);
-    let alias = ALIASES
-        .iter()
-        .find(|(from, _)| name.eq_ignore_ascii_case(from));
-    let office = alias.map(|(_, office)| *office);
+    let office = ALIASES.split('\n').find_map(|entry| {
+        let (from, to) = entry.split_once('=')?;
+        name.eq_ignore_ascii_case(from).then_some(to)
+    });
     let known = office.unwrap_or(name);
-    let open = office_font(known).map(|font| font.open);
-    let family = weavon_office_metrics::office_family(known);
-    let names = [
-        Some(name),
-        font.alt_name.as_deref(),
-        office,
-        family.map(|f| f.name),
-    ];
-    names
-        .into_iter()
-        .flatten()
-        .chain(
-            family
-                .into_iter()
-                .flat_map(|f| f.substitutes.iter().map(|s| s.family)),
-        )
-        .chain(open)
-        .chain(tinos(known))
+    let mut out = Vec::with_capacity(8);
+    out.push(name);
+    if let Some(alt) = font.alt_name.as_deref() {
+        out.push(alt);
+    }
+    if let Some(office) = office {
+        out.push(office);
+    }
+    let mut subs = Vec::new();
+    if let Some(canonical) = weavon_office_metrics::visit_office_substitutes(known, |sub, _, _| {
+        subs.push(sub);
+    }) {
+        out.push(canonical);
+        out.extend(subs);
+    }
+    if let Some(open) = office_font(known).map(|font| font.open) {
+        out.push(open);
+    }
+    if let Some(tinos) = tinos(known) {
+        out.push(tinos);
+    }
+    out
 }
 
 #[derive(Clone)]

@@ -5,6 +5,7 @@ use crate::units::Twips;
 
 /// The widths that the rows ask for, from the first column to the last, scaled to the preferred
 /// width of the table. Word keeps the saved grid when the shares of a row are above the whole.
+#[inline(never)]
 pub(super) fn column_widths(table: &TableSpec<'_>, available: Option<Twips>) -> Vec<Twips> {
     let count = table.column_count();
     let whole = match (available, table.width) {

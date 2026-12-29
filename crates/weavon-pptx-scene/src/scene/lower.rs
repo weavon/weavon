@@ -170,44 +170,46 @@ pub fn lower(deck: &Deck, limits: &Limits) -> Result<Lowered, LowerError> {
         meter.add(meter::fonts(&theme.minor));
     }
     lowering.check(Part::Deck)?;
-    let masters = (0..)
-        .zip(&deck.masters)
-        .map(|(at, master)| {
-            let part = Part::Master(at);
-            meter.add(size_of::<SlideMaster>() + master.name.len());
-            lowering.check(part)?;
-            if master.theme.is_some_and(|theme| theme >= deck.themes.len()) {
-                lowering.warn(Some(part), WarningKind::MissingPart, "theme");
-            }
-            let view = lowering.view(index.of_master(at), part, None);
-            let view = view.without_placeholders();
-            let new = SlideMaster {
-                name: master.name.clone(),
-                theme: master.theme.filter(|theme| *theme < deck.themes.len()),
-                background: view.background(master.background.as_ref()),
-                shapes: lowering.elements(&view, &master.elements, None)?,
-            };
-            lowering.check(part).map(|()| new)
-        })
-        .collect::<Result<_, _>>()?;
-    let layouts = (0..)
-        .zip(&deck.layouts)
-        .map(|(index, layout)| lowering.layout(index, layout))
-        .collect::<Result<_, _>>()?;
-    let slides = (0..)
-        .zip(&deck.slides)
-        .map(|(index, slide)| lowering.slide(index, slide))
-        .collect::<Result<_, _>>()?;
-    let themes = deck.themes.iter().map(|theme| SceneTheme {
-        name: theme.name.clone(),
-        colors: theme.colors,
-        major: theme.major.clone(),
-        minor: theme.minor.clone(),
-    });
+    let mut masters = Vec::with_capacity(deck.masters.len());
+    for (at, master) in deck.masters.iter().enumerate() {
+        let part = Part::Master(at);
+        meter.add(size_of::<SlideMaster>() + master.name.len());
+        lowering.check(part)?;
+        if master.theme.is_some_and(|theme| theme >= deck.themes.len()) {
+            lowering.warn(Some(part), WarningKind::MissingPart, "theme");
+        }
+        let view = lowering.view(index.of_master(at), part, None);
+        let view = view.without_placeholders();
+        let new = SlideMaster {
+            name: master.name.clone(),
+            theme: master.theme.filter(|theme| *theme < deck.themes.len()),
+            background: view.background(master.background.as_ref()),
+            shapes: lowering.elements(&view, &master.elements, None)?,
+        };
+        lowering.check(part)?;
+        masters.push(new);
+    }
+    let mut layouts = Vec::with_capacity(deck.layouts.len());
+    for (index, layout) in deck.layouts.iter().enumerate() {
+        layouts.push(lowering.layout(index, layout)?);
+    }
+    let mut slides = Vec::with_capacity(deck.slides.len());
+    for (index, slide) in deck.slides.iter().enumerate() {
+        slides.push(lowering.slide(index, slide)?);
+    }
+    let mut themes = Vec::with_capacity(deck.themes.len());
+    for theme in &deck.themes {
+        themes.push(SceneTheme {
+            name: theme.name.clone(),
+            colors: theme.colors,
+            major: theme.major.clone(),
+            minor: theme.minor.clone(),
+        });
+    }
     Ok(Lowered {
         scene: SlideScene {
             size: lowering.slide,
-            themes: themes.collect(),
+            themes,
             masters,
             layouts,
             slides,
@@ -301,6 +303,7 @@ impl<'a> Lowering<'a> {
         });
     }
 
+    #[inline(never)]
     fn layout(&mut self, index: usize, layout: &'a Layout) -> Result<SlideLayout, LowerError> {
         let part = Part::Layout(index);
         self.meter.add(size_of::<SlideLayout>() + layout.name.len());
@@ -328,6 +331,7 @@ impl<'a> Lowering<'a> {
         self.check(part).map(|()| new)
     }
 
+    #[inline(never)]
     fn slide(&mut self, index: usize, slide: &'a Slide) -> Result<SlideSection, LowerError> {
         let part = Part::Slide(index);
         self.meter.add(size_of::<SlideSection>());
@@ -381,21 +385,24 @@ impl<'a> Lowering<'a> {
         self.check(part).map(|()| new)
     }
 
+    #[inline(never)]
     fn elements(
         &mut self,
         view: &View<'a>,
         elements: &'a [Element],
         holder: Option<&Holder<'_>>,
     ) -> Result<Vec<Drawing>, LowerError> {
-        let is_skipped =
-            |element: &Element| view.skips_placeholders && element.placeholder.is_some();
-        elements
-            .iter()
-            .filter(|element| !element.hidden && !is_skipped(element))
-            .map(|element| self.element(view, element, holder))
-            .collect()
+        let mut out = Vec::new();
+        for element in elements {
+            if element.hidden || (view.skips_placeholders && element.placeholder.is_some()) {
+                continue;
+            }
+            out.push(self.element(view, element, holder)?);
+        }
+        Ok(out)
     }
 
+    #[inline(never)]
     fn element(
         &mut self,
         view: &View<'a>,
@@ -441,30 +448,7 @@ impl<'a> Lowering<'a> {
                 picture_content(view, &lineage, picture, geometry)
             }
             ElementKind::Table(source) => {
-                let (rows, columns) = (source.rows.len(), table::column_count(source));
-                let slots = rows
-                    .checked_mul(columns)
-                    .filter(|n| *n <= isize::MAX as usize)
-                    .ok_or(LowerError::TooLarge { part: view.part })?;
-                self.meter.add(slots);
-                self.meter
-                    .add(rows.saturating_mul(size_of::<Option<usize>>() + size_of::<Emu>()));
-                self.meter.add(columns.saturating_mul(size_of::<Emu>()));
-                self.check(view.part)?;
-                let (table, faults) = table::lower(
-                    source,
-                    xfrm.rect.size.width(),
-                    &view.bases,
-                    &view.writer,
-                    &self.table_styles,
-                );
-                if faults.has_bad_merge {
-                    self.warn(Some(view.part), WarningKind::TableMerge, &element.name);
-                }
-                if let Some(style) = faults.unknown_style {
-                    self.warn(Some(view.part), WarningKind::TableStyle, &style);
-                }
-                Content::Table { table }
+                self.lower_table(view, element, source, xfrm.rect.size.width())?
             }
             ElementKind::Group(group) => {
                 self.group(view, element, group, &xfrm, placement, holder)?
@@ -486,6 +470,36 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    #[inline(never)]
+    fn lower_table(
+        &mut self,
+        view: &View<'_>,
+        element: &Element,
+        source: &source::Table,
+        width: Emu,
+    ) -> Result<Content, LowerError> {
+        let (rows, columns) = (source.rows.len(), table::column_count(source));
+        let slots = rows
+            .checked_mul(columns)
+            .filter(|n| *n <= isize::MAX as usize)
+            .ok_or(LowerError::TooLarge { part: view.part })?;
+        self.meter.add(slots);
+        self.meter
+            .add(rows.saturating_mul(size_of::<Option<usize>>() + size_of::<Emu>()));
+        self.meter.add(columns.saturating_mul(size_of::<Emu>()));
+        self.check(view.part)?;
+        let (table, faults) =
+            table::lower(source, width, &view.bases, &view.writer, self.table_styles);
+        if faults.has_bad_merge {
+            self.warn(Some(view.part), WarningKind::TableMerge, &element.name);
+        }
+        if let Some(style) = faults.unknown_style {
+            self.warn(Some(view.part), WarningKind::TableStyle, &style);
+        }
+        Ok(Content::Table { table })
+    }
+
+    #[inline(never)]
     fn geometry(
         &mut self,
         view: &View<'_>,
@@ -508,6 +522,7 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    #[inline(never)]
     fn group(
         &mut self,
         view: &View<'a>,
@@ -553,6 +568,7 @@ impl<'a> Lowering<'a> {
     }
 }
 
+#[inline(never)]
 fn shape_content(
     view: &View<'_>,
     lineage: &Lineage<'_>,
@@ -576,6 +592,7 @@ fn shape_content(
     }
 }
 
+#[inline(never)]
 fn picture_content(
     view: &View<'_>,
     lineage: &Lineage<'_>,
@@ -593,6 +610,7 @@ fn picture_content(
     }
 }
 
+#[inline(never)]
 fn shape_format(
     view: &View<'_>,
     lineage: &Lineage<'_>,
@@ -618,6 +636,7 @@ fn shape_format(
     }
 }
 
+#[inline(never)]
 fn inherited_line(painter: &Painter<'_>, lineage: &Lineage<'_>) -> LineParts {
     let mut line = LineParts::default();
     for shape in lineage.shapes().into_iter().flatten() {

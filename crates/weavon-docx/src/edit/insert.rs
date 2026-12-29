@@ -10,7 +10,7 @@ use super::error::{DocxEditError, EditResult};
 use super::index::{DocxParagraph, FreshParaIds, Package, PackagePart};
 use super::output::{Budget, Sink, concat_parts, push_hex8, push_parts, push_u64};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
-use super::replace::{EditTarget, check_new_text, resolve};
+use super::replace::{EditTarget, TextEdit, check_new_text, edit_docx_text, resolve};
 use super::scan::{Node, NodeKind};
 
 const PARAGRAPH_DROPS: [&str; 8] = [
@@ -109,6 +109,105 @@ pub fn insert_docx(
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
     insert_docx_inner(bytes, source_id, insert, limits).map_err(|err| *err)
+}
+
+/// Replaces the full text of one addressed paragraph, including an originally
+/// empty paragraph, while keeping its paragraph properties and `w14:paraId`.
+///
+/// # Errors
+///
+/// The package or part is invalid, the anchor is stale, the text contains an
+/// invalid XML character, the edited part exceeds `limits`, or verification
+/// fails.
+pub fn set_docx_paragraph_text(
+    bytes: &[u8],
+    source_id: &str,
+    target: &ParagraphAnchor,
+    text: &str,
+    limits: ArchiveLimits,
+) -> Result<DocxEditOutput, DocxEditError> {
+    set_docx_paragraph_text_inner(bytes, source_id, target, text, limits).map_err(|err| *err)
+}
+
+fn set_docx_paragraph_text_inner(
+    bytes: &[u8],
+    source_id: &str,
+    anchor: &ParagraphAnchor,
+    text: &str,
+    limits: ArchiveLimits,
+) -> EditResult<DocxEditOutput> {
+    check_new_text(text)?;
+    let target = match anchor {
+        ParagraphAnchor::Block(block) => EditTarget::Block(*block),
+        ParagraphAnchor::ParaId {
+            para_id,
+            expect_text_sha256,
+        } => EditTarget::ParaId {
+            para_id: *para_id,
+            expect_text_sha256: *expect_text_sha256,
+        },
+    };
+    let package = Package::open(bytes, source_id, limits)?;
+    let resolved = resolve(&package, &target)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
+    let part = resolved.part;
+    let at = resolved.paragraphs.start;
+    let base = package.paragraphs(part);
+    let current = base
+        .get(at)
+        .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
+    if current.text == text {
+        return publish(package.source, &package.index.revision, Vec::new(), limits);
+    }
+    if !current.text.is_empty() {
+        let edit = TextEdit::new(target, current.text.as_str(), text);
+        return edit_docx_text(bytes, source_id, &edit, limits).map_err(Box::new);
+    }
+    let node = part
+        .tree
+        .paragraphs()
+        .nth(at)
+        .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
+    let source = Source::of(part)?;
+    let mut xml = String::new();
+    let run_xml = source.empty_para_run(node, text)?;
+    let mut budget = Budget::new(limits);
+    let mut out = budget.part(&part.path, &part.bytes);
+    if node.content.start == node.range.end {
+        out.copy(0..node.range.start)?;
+        xml.push_str(source.get(source.unclosed_start_tag(node)));
+        xml.push('>');
+        xml.push_str(&run_xml);
+        push_end_tag(&source, node, &mut xml);
+        out.push(xml.as_bytes())?;
+        out.copy(node.range.end..part.bytes.len())?;
+    } else {
+        out.copy(0..node.content.end)?;
+        out.push(run_xml.as_bytes())?;
+        out.copy(node.content.end..part.bytes.len())?;
+    }
+    let mut origins: Vec<Origin> = base
+        .iter()
+        .enumerate()
+        .map(|(index, paragraph)| Origin {
+            source_paragraph: Some(index),
+            text_sha256: paragraph.text_sha256,
+        })
+        .collect();
+    if let Some(origin) = origins.get_mut(at) {
+        origin.text_sha256 = Sha256Digest::of(text.as_bytes());
+    }
+    let edit = PartEdit {
+        path: part.path.clone(),
+        kind: part.kind,
+        source_bytes: Some(&part.bytes),
+        base,
+        bytes: out.into_bytes(),
+        origins,
+    };
+    publish(package.source, &package.index.revision, vec![edit], limits)
 }
 
 fn insert_docx_inner(
@@ -533,6 +632,46 @@ impl<'p> Source<'p> {
         }
         push_end_tag(self, like, out);
         Ok(())
+    }
+
+    fn empty_para_run(&self, node: &Node, text: &str) -> EditResult<String> {
+        let mut out = String::new();
+        if text.is_empty() {
+            return Ok(out);
+        }
+        let elements = self.elements(node.content.clone())?;
+        let (run, r_pr, p_pr) = (
+            self.qname(node, "r"),
+            self.qname(node, "rPr"),
+            self.qname(node, "pPr"),
+        );
+        let props = elements
+            .iter()
+            .find(|element| element.name == run)
+            .and_then(|first| {
+                elements.iter().find(|element| {
+                    first.contains(element)
+                        && element.depth == first.depth + 1
+                        && element.name == r_pr
+                })
+            })
+            .or_else(|| {
+                elements
+                    .iter()
+                    .find(|element| element.depth == 0 && element.name == p_pr)
+                    .and_then(|ppr| {
+                        elements.iter().find(|element| {
+                            ppr.contains(element) && element.depth == 1 && element.name == r_pr
+                        })
+                    })
+            });
+        push_parts(&mut out, &["<", &run, ">"]);
+        if let Some(props) = props {
+            self.copy_without(props, &elements, &RUN_DROPS, &mut out);
+        }
+        push_text(&self.qname(node, ""), text, &mut out);
+        push_parts(&mut out, &["</", &run, ">"]);
+        Ok(out)
     }
 }
 

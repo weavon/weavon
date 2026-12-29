@@ -229,6 +229,55 @@ fn the_json_carries_the_verdict_and_the_words_of_the_validator() -> TestResult {
         diagnostic.at(&["loc"])?.text(),
         Some("invoice.xml#/Invoice")
     );
+    let expected = binding("xrechnung").ok_or("missing xrechnung binding")?;
+    assert_eq!(
+        json.at(&["upstream", "binding", "outer_sha256"])?.text(),
+        Some(expected.outer_sha256.to_string().as_str())
+    );
+    assert_eq!(
+        json.at(&["upstream", "binding", "xml_sha256"])?.text(),
+        Some(expected.xml_sha256.to_string().as_str())
+    );
+    assert_eq!(
+        json.at(&["upstream", "binding", "edition_id"])?.text(),
+        Some("XRechnung-3.0.2/KoSIT-2026-08-31")
+    );
+    assert_eq!(json.at(&["upstream", "binding", "stages"])?.list().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn peppol_bis3_enforces_effective_date_and_edition() -> TestResult {
+    let (pack, accepted) = validators()
+        .into_iter()
+        .find(|(p, _)| p.id == "peppol-bis3")
+        .ok_or("missing peppol-bis3")?;
+    let mut b = binding("peppol-bis3").ok_or("missing peppol-bis3 binding")?;
+    b.policy_date = "2026-12-01".into();
+    let early = with(UpstreamReport {
+        binding: Some(b.clone()),
+        ..accepted.clone()
+    });
+    let early_report = evaluate(pack, &early)?;
+    assert_eq!(early_report.status, Status::Incomplete);
+    assert_eq!(codes(&early_report), ["E_FOR_UPSTREAM_MISMATCH"]);
+
+    b.policy_date = "2026-12-02".into();
+    let exact = with(UpstreamReport {
+        binding: Some(b.clone()),
+        ..accepted.clone()
+    });
+    let exact_report = evaluate(pack, &exact)?;
+    assert_eq!(exact_report.status, Status::Pass);
+
+    b.edition_id = "3.0.9".into();
+    let wrong_edition = with(UpstreamReport {
+        binding: Some(b),
+        ..accepted
+    });
+    let wrong_report = evaluate(pack, &wrong_edition)?;
+    assert_eq!(wrong_report.status, Status::Incomplete);
+    assert_eq!(codes(&wrong_report), ["E_FOR_UPSTREAM_MISMATCH"]);
     Ok(())
 }
 

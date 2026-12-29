@@ -19,6 +19,7 @@ impl view::Resolver for Source<'_> {
         app(reason)
     }
     type Target = Target;
+    #[inline(never)]
     fn resolve(&self, selection: &str) -> Result<Vec<view::Span<Target>>, Error> {
         let options = EditOptions::new(self.source);
         let at = (!selection.is_empty()).then_some(selection);
@@ -168,6 +169,10 @@ pub fn commit_ops(
     let mut ops = Vec::with_capacity(spans.len());
     for span in spans {
         let op = match span.target {
+            Target::Word(n) if span.before.is_empty() => Op::DocxSetText {
+                target: Paragraph::Block(n),
+                text: span.after,
+            },
             Target::Word(n) => Op::DocxReplace {
                 target: DocxTarget::Paragraph(Paragraph::Block(n)),
                 find: span.before,

@@ -109,6 +109,7 @@ impl Exclusion<'_> {
             .reduce(Interval::bounds)
     }
 
+    #[inline(never)]
     fn exclusions(&self, top: Emu, bottom: Emu, column: Interval, out: &mut Vec<Interval>) {
         if top >= bottom
             || column.left >= column.right
@@ -177,6 +178,7 @@ impl Exclusion<'_> {
     }
 
     /// Project the clipped edges and the filled intervals at the top of the line.
+    #[inline(never)]
     fn outline_between(&self, top: Emu, bottom: Emu, out: &mut Vec<Interval>) {
         let point = |&(x, y): &(i64, i64)| {
             (
@@ -203,7 +205,8 @@ impl Exclusion<'_> {
                 (at(y1.max(top)), at(y2.min(bottom)))
             };
             if y1 <= top {
-                crossings.push(first);
+                let pos = crossings.partition_point(|&x| x <= first);
+                crossings.insert(pos, first);
             }
             if first != last {
                 out.push(Interval {
@@ -212,7 +215,6 @@ impl Exclusion<'_> {
                 });
             }
         }
-        crossings.sort_unstable();
         for &[left, right] in crossings.as_chunks::<2>().0 {
             out.push(Interval { left, right });
         }
@@ -222,6 +224,7 @@ impl Exclusion<'_> {
 /// Puts the free parts of a line between `top` and `bottom` in `column` into `free`, from left
 /// to right. A part beside a drawing that is narrower than `least` takes no text; Word uses
 /// [`LEAST_WIDTH`]. A line that meets no drawing keeps the whole column.
+#[inline(never)]
 pub fn free_parts(
     top: Emu,
     bottom: Emu,
@@ -243,9 +246,13 @@ pub fn free_parts(
         free.push(column);
         return;
     }
-    blocked.sort_unstable_by_key(|part| part.left);
-    let mut left = column.left;
+    let mut ordered: Vec<Interval> = Vec::with_capacity(blocked.len());
     for part in blocked {
+        let pos = ordered.partition_point(|other| other.left <= part.left);
+        ordered.insert(pos, part);
+    }
+    let mut left = column.left;
+    for part in ordered {
         if part.left > left && part.left - left >= least {
             free.push(Interval {
                 left,
@@ -264,6 +271,7 @@ pub fn free_parts(
 
 /// The first place at or below `top` where a line of `height` has a free part. The free parts
 /// of that line are in `free`. The line stays below the last drawing that leaves no room.
+#[inline(never)]
 pub fn next_free_line(
     top: Emu,
     height: Emu,

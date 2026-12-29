@@ -5,7 +5,7 @@ use super::story::{Emitter, Place};
 use super::{EmitError, format};
 use crate::model::{Cell, CellProps, Fill, Grid, RowHeight, Table};
 use crate::units::Twips;
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 /// The space between the edges of a cell and its text in the default table style.
 const CELL_SIDES: u32 = 216;
@@ -13,6 +13,7 @@ const CELL_SIDES: u32 = 216;
 impl<'a> Emitter<'a> {
     /// Writes a table. Returns `false` for a table with no rows or columns, which
     /// Word does not open and which has no text.
+    #[inline(never)]
     pub(super) fn table(
         &mut self,
         part: &mut PartWriter,
@@ -32,7 +33,8 @@ impl<'a> Emitter<'a> {
         properties(&mut part.xml, table, &widths, self);
         part.xml.start("w:tblGrid", &[]);
         for width in &widths {
-            part.xml.empty("w:gridCol", &[("w:w", width)]);
+            part.xml
+                .empty("w:gridCol", &[("w:w", Attr::Uint(u64::from(width.get())))]);
         }
         part.xml.end();
         for (row, slots) in table.rows.iter().zip(rows) {
@@ -44,10 +46,22 @@ impl<'a> Emitter<'a> {
                 match row.height {
                     RowHeight::Auto => {}
                     RowHeight::AtLeast(height) => {
-                        xml.empty("w:trHeight", &[("w:val", &height), ("w:hRule", &"atLeast")]);
+                        xml.empty(
+                            "w:trHeight",
+                            &[
+                                ("w:val", Attr::Uint(u64::from(height.get()))),
+                                ("w:hRule", Attr::Str("atLeast")),
+                            ],
+                        );
                     }
                     RowHeight::Exact(height) => {
-                        xml.empty("w:trHeight", &[("w:val", &height), ("w:hRule", &"exact")]);
+                        xml.empty(
+                            "w:trHeight",
+                            &[
+                                ("w:val", Attr::Uint(u64::from(height.get()))),
+                                ("w:hRule", Attr::Str("exact")),
+                            ],
+                        );
                     }
                 }
                 if row.header {
@@ -81,13 +95,18 @@ impl<'a> Emitter<'a> {
         };
         part.xml.start("w:tc", &[]);
         part.xml.start("w:tcPr", &[]);
-        part.xml
-            .empty("w:tcW", &[("w:w", &width), ("w:type", &"dxa")]);
+        part.xml.empty(
+            "w:tcW",
+            &[
+                ("w:w", Attr::Uint(u64::from(width.get()))),
+                ("w:type", Attr::Str("dxa")),
+            ],
+        );
         if columns > 1 {
-            part.xml.value("w:gridSpan", &columns);
+            part.xml.value("w:gridSpan", Attr::Uint(columns as u64));
         }
         if let Some(merge) = merge {
-            part.xml.value("w:vMerge", &merge);
+            part.xml.value("w:vMerge", Attr::Str(merge));
         }
         format::cell(&mut part.xml, props);
         part.xml.end();
@@ -143,20 +162,26 @@ fn widths(grid: &Grid, columns: usize, available: Twips) -> Vec<Twips> {
 
 fn properties(xml: &mut XmlWriter, table: &Table, widths: &[Twips], emitter: &Emitter<'_>) {
     let sheet = &emitter.scene.styles;
+    xml.start("w:tblPr", &[]);
     let is_table = |id: &&_| {
         sheet
             .get(id)
             .is_some_and(|style| matches!(style.kind, crate::model::StyleKind::Table(_)))
     };
     let own = table.style.as_ref().filter(is_table);
-    xml.start("w:tblPr", &[]);
     if let Some(style) = own.or(sheet.table.as_ref().filter(is_table)) {
-        xml.value("w:tblStyle", style);
+        xml.value("w:tblStyle", Attr::Str(style.as_str()));
     }
     let sum = widths
         .iter()
         .fold(0_u32, |sum, width| sum.saturating_add(width.get()));
-    xml.empty("w:tblW", &[("w:w", &sum), ("w:type", &"dxa")]);
+    xml.empty(
+        "w:tblW",
+        &[
+            ("w:w", Attr::Uint(u64::from(sum))),
+            ("w:type", Attr::Str("dxa")),
+        ],
+    );
     let fixed = matches!(table.grid, Grid::Widths(_)).then_some("fixed");
     format::table(xml, &table.props, fixed);
     let first_row = table.rows.first().is_some_and(|row| row.header);
@@ -164,17 +189,17 @@ fn properties(xml: &mut XmlWriter, table: &Table, widths: &[Twips], emitter: &Em
     xml.empty(
         "w:tblLook",
         &[
-            ("w:val", &format_args!("{bits:04X}")),
-            ("w:firstRow", &u8::from(first_row)),
-            ("w:lastRow", &0),
-            ("w:firstColumn", &u8::from(table.header_column)),
-            ("w:lastColumn", &0),
-            ("w:noHBand", &0),
-            ("w:noVBand", &1),
+            ("w:val", Attr::Hex4(bits)),
+            ("w:firstRow", Attr::Uint(u64::from(first_row))),
+            ("w:lastRow", Attr::Uint(0)),
+            ("w:firstColumn", Attr::Uint(u64::from(table.header_column))),
+            ("w:lastColumn", Attr::Uint(0)),
+            ("w:noHBand", Attr::Uint(0)),
+            ("w:noVBand", Attr::Uint(1)),
         ],
     );
     if let Some(description) = &table.description {
-        xml.value("w:tblDescription", description);
+        xml.value("w:tblDescription", Attr::Str(description));
     }
     xml.end();
 }

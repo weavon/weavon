@@ -1,7 +1,5 @@
 //! Shapes, fills and lines.
 
-use std::str::FromStr;
-
 use weavon_archive::xml::XmlElement;
 use weavon_pptx_scene::Limits;
 use weavon_pptx_scene::color::{ColorSource, ColorTransform, Rgb, SchemeColor};
@@ -11,55 +9,53 @@ use weavon_pptx_scene::units::Percent;
 
 use super::{Scope, flag, relation, table, text};
 
-/// A number type of the source model.
-pub(super) trait Number: Sized {
-    fn read(text: &str) -> Option<Self>;
+#[inline(never)]
+pub(super) fn attr_i64(element: &XmlElement, name: &str) -> Option<i64> {
+    element.attr_unqualified(name)?.trim().parse().ok()
 }
 
-impl Number for Emu {
-    fn read(text: &str) -> Option<Self> {
-        Self::parse(text).ok()
-    }
+#[inline(never)]
+pub(super) fn attr_emu(element: &XmlElement, name: &str) -> Option<Emu> {
+    Emu::parse(element.attr_unqualified(name)?).ok()
 }
 
-impl Number for Angle {
-    fn read(text: &str) -> Option<Self> {
-        Self::parse(text).ok()
-    }
+#[inline(never)]
+pub(super) fn attr_angle(element: &XmlElement, name: &str) -> Option<Angle> {
+    Angle::parse(element.attr_unqualified(name)?).ok()
 }
 
-impl Number for Percent {
-    fn read(text: &str) -> Option<Self> {
-        Self::parse(text).ok()
-    }
+#[inline(never)]
+pub(super) fn attr_percent(element: &XmlElement, name: &str) -> Option<Percent> {
+    Percent::parse(element.attr_unqualified(name)?).ok()
 }
 
-macro_rules! plain_numbers {
-    ($($type:ty),+) => {
-        $(impl Number for $type {
-            fn read(text: &str) -> Option<Self> {
-                Self::from_str(text.trim()).ok()
-            }
-        })+
-    };
+#[inline(never)]
+pub(super) fn attr_u32(element: &XmlElement, name: &str) -> Option<u32> {
+    u32::try_from(attr_i64(element, name)?).ok()
 }
 
-plain_numbers!(u8, u32, i32, i64);
-
-pub(super) fn number<T: Number>(element: &XmlElement, name: &str) -> Option<T> {
-    T::read(element.attr_unqualified(name)?)
+#[inline(never)]
+pub(super) fn attr_i32(element: &XmlElement, name: &str) -> Option<i32> {
+    i32::try_from(attr_i64(element, name)?).ok()
 }
 
-fn or_zero<T: Number + Default>(element: &XmlElement, name: &str) -> T {
-    number(element, name).unwrap_or_default()
+#[inline(never)]
+pub(super) fn attr_u8(element: &XmlElement, name: &str) -> Option<u8> {
+    u8::try_from(attr_i64(element, name)?).ok()
 }
 
 pub(super) fn size(source: &XmlElement) -> Size {
-    Size::new(or_zero(source, "cx"), or_zero(source, "cy"))
+    Size::new(
+        attr_emu(source, "cx").unwrap_or_default(),
+        attr_emu(source, "cy").unwrap_or_default(),
+    )
 }
 
 fn point(source: &XmlElement) -> Point {
-    Point::new(or_zero(source, "x"), or_zero(source, "y"))
+    Point::new(
+        attr_emu(source, "x").unwrap_or_default(),
+        attr_emu(source, "y").unwrap_or_default(),
+    )
 }
 
 /// The content of `mc:AlternateContent` to read. It is the fallback, because the
@@ -85,6 +81,7 @@ pub(super) fn elements(tree: &XmlElement, scope: &Scope<'_>, next: &mut u32) -> 
     children(tree, scope, next, 0, false)
 }
 
+#[inline(never)]
 fn children(
     tree: &XmlElement,
     scope: &Scope<'_>,
@@ -106,6 +103,7 @@ fn children(
     found
 }
 
+#[inline(never)]
 fn element(
     source: &XmlElement,
     scope: &Scope<'_>,
@@ -138,14 +136,20 @@ fn element(
         "graphicFrame" => graphic(source, place, scope, next, depth, in_diagram)?,
         _ => return None,
     };
-    let info = source.elements().find_map(|part| part.child_local("cNvPr"));
+    let mut info = None;
+    let mut place_holder = None;
+    for part in source.elements() {
+        if info.is_none() {
+            info = part.child_local("cNvPr");
+        }
+        if place_holder.is_none() {
+            place_holder = part.child_local("nvPr").and_then(|nv| nv.child_local("ph"));
+        }
+    }
     let text = |name| {
         info.and_then(|info| info.attr_unqualified(name))
             .unwrap_or_default()
     };
-    let place_holder = source
-        .elements()
-        .find_map(|part| part.child_local("nvPr")?.child_local("ph"));
     let (xfrm, inherited_bounds) = match place {
         Some(place) => {
             let (transform, inherited) = xfrm(place);
@@ -165,7 +169,7 @@ fn element(
                 .attr_unqualified("type")
                 .and_then(PlaceholderKind::from_name)
                 .unwrap_or_default(),
-            index: or_zero(place, "idx"),
+            index: attr_u32(place, "idx").unwrap_or_default(),
         }),
         xfrm,
         inherited_bounds,
@@ -175,6 +179,7 @@ fn element(
 
 /// A table, the picture of an embedded object, or the drawing that PowerPoint
 /// saved for a diagram.
+#[inline(never)]
 fn graphic(
     source: &XmlElement,
     place: Option<&XmlElement>,
@@ -187,11 +192,10 @@ fn graphic(
     if let Some(source) = data.child_local("tbl") {
         return Some(ElementKind::Table(table(source, scope)));
     }
-    let object = data
-        .elements()
-        .find_map(|part| shown(part).child_local("pic"));
-    if let Some(picture) = object {
-        return element(picture, scope, next, depth, in_diagram).map(|picture| picture.kind);
+    for part in data.elements() {
+        if let Some(picture) = shown(part).child_local("pic") {
+            return element(picture, scope, next, depth, in_diagram).map(|picture| picture.kind);
+        }
     }
     if in_diagram {
         return None;
@@ -206,6 +210,7 @@ fn graphic(
     }))
 }
 
+#[inline(never)]
 fn xfrm(source: &XmlElement) -> (Xfrm, InheritedBounds) {
     let offset = source.child_local("off").map(point);
     let extent = source.child_local("ext").map(size);
@@ -216,7 +221,7 @@ fn xfrm(source: &XmlElement) -> (Xfrm, InheritedBounds) {
         (None, None) => InheritedBounds::Both,
     };
     let transform = Xfrm {
-        rotation: or_zero(source, "rot"),
+        rotation: attr_angle(source, "rot").unwrap_or_default(),
         flip: Flip {
             horizontal: flag(source, "flipH").unwrap_or_default(),
             vertical: flag(source, "flipV").unwrap_or_default(),
@@ -239,6 +244,7 @@ fn child_box(source: &XmlElement) -> Rect {
     )
 }
 
+#[inline(never)]
 fn shape(source: &XmlElement, scope: &Scope<'_>) -> Shape {
     let look = source.child_local("spPr");
     let style = source.child_local("style");
@@ -267,122 +273,175 @@ fn shape(source: &XmlElement, scope: &Scope<'_>) -> Shape {
     }
 }
 
+#[inline(never)]
 fn geometry(look: &XmlElement) -> Option<Geometry> {
     if let Some(source) = look.child_local("custGeom") {
         return Some(Geometry::Custom(custom(source)));
     }
     let source = look.child_local("prstGeom")?;
-    let adjust = guides(source, "avLst").into_iter().filter_map(|guide| {
-        let value = guide.formula.strip_prefix("val")?.trim().parse().ok()?;
-        Some((guide.name, value))
-    });
+    let mut adjust = Vec::new();
+    for guide in guides(source, "avLst") {
+        if let Some(value) = guide
+            .formula
+            .strip_prefix("val")
+            .and_then(|v| v.trim().parse().ok())
+        {
+            adjust.push((guide.name, value));
+        }
+    }
     Some(Geometry::Preset(Preset {
         name: source.attr_unqualified("prst")?.to_owned(),
-        adjust: adjust.collect(),
+        adjust,
     }))
 }
 
+#[inline(never)]
 fn guides(source: &XmlElement, list: &str) -> Vec<Guide> {
-    let list = source.child_local(list).into_iter();
-    list.flat_map(|list| list.children_local("gd"))
-        .filter_map(|guide| {
-            Some(Guide {
-                name: guide.attr_unqualified("name")?.to_owned(),
-                formula: guide.attr_unqualified("fmla")?.to_owned(),
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    if let Some(holder) = source.child_local(list) {
+        for guide in holder.children_local("gd") {
+            if let (Some(name), Some(formula)) = (
+                guide.attr_unqualified("name"),
+                guide.attr_unqualified("fmla"),
+            ) {
+                out.push(Guide {
+                    name: name.to_owned(),
+                    formula: formula.to_owned(),
+                });
+            }
+        }
+    }
+    out
 }
 
+#[inline(never)]
+fn attr_zero(element: &XmlElement, name: &str) -> String {
+    element.attr_unqualified(name).unwrap_or("0").to_owned()
+}
+
+#[inline(never)]
 fn custom(source: &XmlElement) -> CustomGeometry {
-    let text =
-        |element: &XmlElement, name: &str| element.attr_unqualified(name).unwrap_or("0").to_owned();
-    let points = |step: &XmlElement| -> Vec<[String; 2]> {
-        let points = step.children_local("pt");
-        points
-            .map(|point| [text(point, "x"), text(point, "y")])
-            .collect()
-    };
-    let step = |step: &XmlElement| {
-        let mut points = points(step).into_iter();
-        Some(match &*step.name.local {
-            "moveTo" => CustomStep::Move(points.next()?),
-            "lnTo" => CustomStep::Line(points.next()?),
-            "quadBezTo" => CustomStep::Quad([points.next()?, points.next()?]),
-            "cubicBezTo" => CustomStep::Cubic([points.next()?, points.next()?, points.next()?]),
-            "arcTo" => CustomStep::Arc {
-                rx: text(step, "wR"),
-                ry: text(step, "hR"),
-                start: text(step, "stAng"),
-                sweep: text(step, "swAng"),
-            },
-            "close" => CustomStep::Close,
-            _ => return None,
-        })
-    };
-    let paths = source.child_local("pathLst").into_iter();
-    CustomGeometry {
-        guides: [guides(source, "avLst"), guides(source, "gdLst")].concat(),
-        paths: paths
-            .flat_map(|list| list.children_local("path"))
-            .map(|path| CustomPath {
-                space: Size::new(or_zero(path, "w"), or_zero(path, "h")),
-                steps: path.elements().filter_map(step).collect(),
+    let mut paths = Vec::new();
+    if let Some(list) = source.child_local("pathLst") {
+        for path in list.children_local("path") {
+            let mut steps = Vec::new();
+            for step in path.elements() {
+                let mut pts = Vec::new();
+                for pt in step.children_local("pt") {
+                    pts.push([attr_zero(pt, "x"), attr_zero(pt, "y")]);
+                }
+                let mut points = pts.into_iter();
+                let parsed = match &*step.name.local {
+                    "moveTo" => points.next().map(CustomStep::Move),
+                    "lnTo" => points.next().map(CustomStep::Line),
+                    "quadBezTo" => points
+                        .next()
+                        .zip(points.next())
+                        .map(|(a, b)| CustomStep::Quad([a, b])),
+                    "cubicBezTo" => points
+                        .next()
+                        .zip(points.next())
+                        .zip(points.next())
+                        .map(|((a, b), c)| CustomStep::Cubic([a, b, c])),
+                    "arcTo" => Some(CustomStep::Arc {
+                        rx: attr_zero(step, "wR"),
+                        ry: attr_zero(step, "hR"),
+                        start: attr_zero(step, "stAng"),
+                        sweep: attr_zero(step, "swAng"),
+                    }),
+                    "close" => Some(CustomStep::Close),
+                    _ => None,
+                };
+                if let Some(step) = parsed {
+                    steps.push(step);
+                }
+            }
+            paths.push(CustomPath {
+                space: Size::new(
+                    attr_emu(path, "w").unwrap_or_default(),
+                    attr_emu(path, "h").unwrap_or_default(),
+                ),
+                steps,
                 fill: path
                     .attr_unqualified("fill")
                     .and_then(PathFill::from_name)
                     .unwrap_or_default(),
                 no_line: flag(path, "stroke") == Some(false),
-            })
-            .collect(),
+            });
+        }
+    }
+    let mut all_guides = guides(source, "avLst");
+    all_guides.extend(guides(source, "gdLst"));
+    CustomGeometry {
+        guides: all_guides,
+        paths,
         text_area: source.child_local("rect").map(|area| Sides {
-            left: text(area, "l"),
-            top: text(area, "t"),
-            right: text(area, "r"),
-            bottom: text(area, "b"),
+            left: attr_zero(area, "l"),
+            top: attr_zero(area, "t"),
+            right: attr_zero(area, "r"),
+            bottom: attr_zero(area, "b"),
         }),
     }
 }
 
+#[inline(never)]
 pub(super) fn style_ref(source: &XmlElement) -> StyleRef {
     StyleRef {
-        index: or_zero(source, "idx"),
+        index: attr_u32(source, "idx").unwrap_or_default(),
         color: color(source),
     }
 }
 
 /// The colour in an element, for example in `a:solidFill`.
+#[inline(never)]
 pub(super) fn color(holder: &XmlElement) -> Option<ColorSource> {
-    holder.elements().find_map(one_color)
+    for child in holder.elements() {
+        if let Some(c) = one_color(child) {
+            return Some(c);
+        }
+    }
+    None
 }
 
+#[inline(never)]
 fn one_color(source: &XmlElement) -> Option<ColorSource> {
     let value = || source.attr_unqualified("val");
-    let part = |name| or_zero(source, name);
-    let base = match &*source.name.local {
+    let part = |name| attr_percent(source, name).unwrap_or_default();
+    let mut base = match &*source.name.local {
         "srgbClr" => ColorSource::rgb(Rgb::parse(value()?).ok()?),
         "sysClr" => ColorSource::rgb(Rgb::parse(source.attr_unqualified("lastClr")?).ok()?),
         "schemeClr" => ColorSource::scheme(SchemeColor::from_name(value()?)?),
         "prstClr" => ColorSource::rgb(Rgb::from_name(value()?)?),
         "scrgbClr" => ColorSource::rgb(Rgb::from_linear([part("r"), part("g"), part("b")])),
         "hslClr" => ColorSource::rgb(Rgb::from_hsl(
-            or_zero(source, "hue"),
+            attr_angle(source, "hue").unwrap_or_default(),
             part("sat"),
             part("lum"),
         )),
         _ => return None,
     };
-    let changes = source.elements().filter_map(|change| {
-        ColorTransform::parse(&change.name.local, change.attr_unqualified("val")?)?.ok()
-    });
-    Some(changes.fold(base, ColorSource::with))
+    for change in source.elements() {
+        if let Some(val) = change.attr_unqualified("val")
+            && let Some(Ok(tf)) = ColorTransform::parse(&change.name.local, val)
+        {
+            base = base.with(tf);
+        }
+    }
+    Some(base)
 }
 
 /// The fill in an element, for example in `p:spPr`.
+#[inline(never)]
 pub(super) fn fill(holder: &XmlElement, scope: &Scope<'_>) -> Option<FillSource> {
-    holder.elements().find_map(|source| one_fill(source, scope))
+    for source in holder.elements() {
+        if let Some(f) = one_fill(source, scope) {
+            return Some(f);
+        }
+    }
+    None
 }
 
+#[inline(never)]
 pub(super) fn one_fill(source: &XmlElement, scope: &Scope<'_>) -> Option<FillSource> {
     Some(match &*source.name.local {
         "noFill" => FillSource::None,
@@ -399,10 +458,11 @@ pub(super) fn one_fill(source: &XmlElement, scope: &Scope<'_>) -> Option<FillSou
     })
 }
 
+#[inline(never)]
 fn sides(source: Option<&XmlElement>) -> Sides<Percent> {
     let side = |name| {
         source
-            .map(|source| or_zero(source, name))
+            .and_then(|source| attr_percent(source, name))
             .unwrap_or_default()
     };
     Sides {
@@ -413,9 +473,8 @@ fn sides(source: Option<&XmlElement>) -> Sides<Percent> {
     }
 }
 
+#[inline(never)]
 fn gradient(source: &XmlElement) -> GradientSource {
-    let list = source.child_local("gsLst").into_iter();
-    let stops = list.flat_map(|list| list.children_local("gs"));
     let path = match source.child_local("path") {
         Some(path) => GradientPath::Radial {
             form: match path.attr_unqualified("path") {
@@ -428,32 +487,44 @@ fn gradient(source: &XmlElement) -> GradientSource {
         None => {
             let line = source.child_local("lin");
             GradientPath::Linear {
-                angle: line.map(|line| or_zero(line, "ang")).unwrap_or_default(),
+                angle: line
+                    .and_then(|line| attr_angle(line, "ang"))
+                    .unwrap_or_default(),
                 scaled: line
                     .and_then(|line| flag(line, "scaled"))
                     .unwrap_or_default(),
             }
         }
     };
+    let mut stops = Vec::new();
+    if let Some(list) = source.child_local("gsLst") {
+        for stop in list.children_local("gs") {
+            if let Some(c) = color(stop) {
+                stops.push((attr_percent(stop, "pos").unwrap_or_default(), c));
+            }
+        }
+    }
     GradientSource {
-        stops: stops
-            .filter_map(|stop| Some((or_zero(stop, "pos"), color(stop)?)))
-            .collect(),
+        stops,
         path,
         upright: flag(source, "rotWithShape") == Some(false),
     }
 }
 
+#[inline(never)]
 fn image(source: &XmlElement, scope: &Scope<'_>) -> Option<Image> {
     let blip = source.child_local("blip")?;
     let id = relation(blip, "embed").or_else(|| relation(blip, "link"))?;
     let (_, target) = scope.links.find(id)?;
     let fit = match source.child_local("tile") {
         Some(tile) => {
-            let scale = |name| number(tile, name).unwrap_or(Percent::FULL);
+            let scale = |name| attr_percent(tile, name).unwrap_or(Percent::FULL);
             let flip = tile.attr_unqualified("flip").unwrap_or_default();
             ImageFit::Tile {
-                offset: Point::new(or_zero(tile, "tx"), or_zero(tile, "ty")),
+                offset: Point::new(
+                    attr_emu(tile, "tx").unwrap_or_default(),
+                    attr_emu(tile, "ty").unwrap_or_default(),
+                ),
                 scale: (scale("sx"), scale("sy")),
                 mirror: Flip {
                     horizontal: flip.contains('x'),
@@ -477,13 +548,14 @@ fn image(source: &XmlElement, scope: &Scope<'_>) -> Option<Image> {
         crop: sides(source.child_local("srcRect")),
         opacity: blip
             .child_local("alphaModFix")
-            .and_then(|part| number(part, "amt"))
+            .and_then(|part| attr_percent(part, "amt"))
             .unwrap_or(Percent::FULL),
         fit,
         ..Image::new(target)
     })
 }
 
+#[inline(never)]
 pub(super) fn line(source: &XmlElement, scope: &Scope<'_>) -> LineSource {
     let end = |name| {
         let source = source.child_local(name)?;
@@ -506,11 +578,11 @@ pub(super) fn line(source: &XmlElement, scope: &Scope<'_>) -> LineSource {
         })
     };
     let miter = source.child_local("miter").map(|miter| Join::Miter {
-        limit: number(miter, "lim").unwrap_or(Percent::new(800_000)),
+        limit: attr_percent(miter, "lim").unwrap_or(Percent::new(800_000)),
     });
     LineSource {
         style: None,
-        width: number(source, "w"),
+        width: attr_emu(source, "w"),
         fill: fill(source, scope),
         dash: source
             .child_local("prstDash")
@@ -530,6 +602,7 @@ pub(super) fn line(source: &XmlElement, scope: &Scope<'_>) -> LineSource {
 }
 
 /// The lines of a table cell (`a:tcPr`).
+#[inline(never)]
 pub(super) fn lines(look: &XmlElement, scope: &Scope<'_>) -> Sides<Option<LineSource>> {
     let side = |name| look.child_local(name).map(|own| line(own, scope));
     Sides {
