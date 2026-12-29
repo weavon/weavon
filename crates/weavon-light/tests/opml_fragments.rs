@@ -158,3 +158,26 @@ fn outlines_outside_a_body_obey_the_limits() {
         Err(Error::Timeout)
     );
 }
+
+// Each case has a label and the inlines of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+#[test]
+fn labels_are_read_as_html() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(Reader::Text(reader)) = weavon_light::reader("opml") else {
+        return Err("Missing OPML reader.".into());
+    };
+    let mut options = ReaderOptions::default();
+    options.extensions = weavon_core::default_extensions("opml");
+    let cases: Vec<(String, serde_json::Value)> =
+        serde_json::from_str(include_str!("fixtures/opml-labels.json"))?;
+    for (label, expected) in cases {
+        let mut text = String::new();
+        for ch in label.chars() {
+            text.push_str(&format!("&#{};", u32::from(ch)));
+        }
+        let input = Sources::from_text(format!("<outline text=\"{text}\"/>"));
+        let doc = reader.read(&input, &options, &mut Context::pure())?;
+        let doc: serde_json::Value = serde_json::from_str(&weavon_ast::json::to_json(&doc))?;
+        assert_eq!(doc["blocks"][0]["c"][2], expected, "{label:?}");
+    }
+    Ok(())
+}

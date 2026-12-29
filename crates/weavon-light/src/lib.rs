@@ -28,7 +28,6 @@ enum Format {
     Muse,
     T2t,
     Haddock,
-    Opml,
     Vimdoc,
 }
 
@@ -39,7 +38,6 @@ impl Format {
             Some(FormatId::Muse) => Self::Muse,
             Some(FormatId::T2t) => Self::T2t,
             Some(FormatId::Haddock) => Self::Haddock,
-            Some(FormatId::Opml) => Self::Opml,
             Some(FormatId::Vimdoc) => Self::Vimdoc,
             _ => return None,
         })
@@ -145,6 +143,14 @@ impl ByteSets {
 /// The readers for iCalendar (`ics`, `icalendar`), vCard (`vcf`, `vcard`),
 /// WebVTT (`vtt`, `webvtt`) and SubRip (`srt`) read in native mode only.
 pub fn reader(name: &str) -> Option<Reader> {
+    if name == FormatId::Opml {
+        return Some(Reader::Text(Arc::new(
+            |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
+                check_input_size(sources, context)?;
+                opml::read(&sources.concat(), options, context).map_err(Into::into)
+            },
+        )));
+    }
     let Some(format) = Format::get(name) else {
         return native_reader(name);
     };
@@ -154,57 +160,42 @@ pub fn reader(name: &str) -> Option<Reader> {
     Some(Reader::Text(Arc::new(
         move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
             check_input_size(sources, context)?;
-            let input = sources.concat();
-            if format == Format::Opml {
-                (opml::read(&input, options, context)).map_err(Into::into)
-            } else {
-                let macros = (format == Format::T2t).then(|| {
-                    let input = context
-                        .state
-                        .input_files
-                        .first()
-                        .map_or("-", weavon_ast::Text::as_str)
-                        .to_owned();
-                    let output = context
-                        .state
-                        .output_file
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_owned();
-                    let seconds = weavon_core::shared::archive_timestamp(context);
-                    let clock = context.host();
-                    let mtime = if input == "-" {
-                        String::new()
-                    } else {
-                        clock
-                            .path_times(&input)
-                            .ok()
-                            .map_or_else(String::new, |times| {
-                                let seconds = times.modified.unix_seconds.rem_euclid(86_400) as u64;
-                                weavon_data::iso_hms(seconds, true)
-                            })
-                    };
-                    inline::T2tMacros {
-                        input,
-                        output,
-                        date: iso_date(seconds),
-                        mtime,
-                    }
-                });
-                let names = source_starts(sources);
-                (read::read(
-                    format,
-                    &input,
-                    &names,
-                    options,
-                    &context.limits,
-                    macros.as_ref(),
-                    context.compat_mode().is_native(),
-                ))
-                .map_err(Into::into)
-            }
+            let macros = (format == Format::T2t).then(|| t2t_macros(context));
+            read::read(
+                format,
+                &sources.concat(),
+                &source_starts(sources),
+                options,
+                &context.limits,
+                macros.as_ref(),
+                context.compat_mode().is_native(),
+            )
+            .map_err(Into::into)
         },
     )))
+}
+
+fn t2t_macros(context: &mut Context) -> inline::T2tMacros {
+    let date = iso_date(weavon_core::shared::archive_timestamp(context));
+    let state = &context.state;
+    let output = state.output_file.as_deref().unwrap_or_default().to_owned();
+    let input = state.input_files.first();
+    let input = input.map_or("-", weavon_ast::Text::as_str).to_owned();
+    let mtime = if input == "-" {
+        String::new()
+    } else {
+        let times = context.host().path_times(&input).ok();
+        times.map_or_else(String::new, |times| {
+            let seconds = times.modified.unix_seconds.rem_euclid(86_400) as u64;
+            weavon_data::iso_hms(seconds, true)
+        })
+    };
+    inline::T2tMacros {
+        input,
+        output,
+        date,
+        mtime,
+    }
 }
 
 /// Returns the writer for a supported output format.
@@ -212,16 +203,19 @@ pub fn reader(name: &str) -> Option<Reader> {
 /// The writers for WebVTT (`vtt`, `webvtt`) and SubRip (`srt`) write in
 /// native mode only.
 pub fn writer(name: &str) -> Option<Writer> {
+    if name == FormatId::Opml {
+        return Some(Writer::Text(Arc::new(TemplateWriter(
+            |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
+                opml::write(doc, options, context).map_err(Into::into)
+            },
+        ))));
+    }
     let Some(format) = Format::get(name) else {
         return native_writer(name);
     };
     Some(Writer::Text(Arc::new(TemplateWriter(
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            if format == Format::Opml {
-                opml::write(doc, options, context).map_err(Into::into)
-            } else {
-                write::write(format, doc, options, context).map_err(Into::into)
-            }
+            write::write(format, doc, options, context).map_err(Into::into)
         },
     ))))
 }

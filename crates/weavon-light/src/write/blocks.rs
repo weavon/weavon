@@ -201,7 +201,6 @@ impl<'a, 'd> State<'a, 'd> {
                     out.text(&"_".repeat(self.columns));
                 }
                 Vimdoc => out.text(&self.vim_rule()),
-                Opml => {}
             },
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
@@ -493,7 +492,6 @@ impl<'a, 'd> State<'a, 'd> {
                     _ => body,
                 }
             }
-            Format::Opml => title,
         };
         // A Vimdoc header always has an empty line above it, even after a
         // plain block.
@@ -547,7 +545,6 @@ impl<'a, 'd> State<'a, 'd> {
                 out.text("<");
                 out.close();
             }
-            Format::Opml => out.text(code),
         }
     }
 

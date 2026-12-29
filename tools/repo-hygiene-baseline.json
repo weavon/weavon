@@ -544,24 +544,6 @@
         "reason": "the unit symbol ms, not a format name"
       },
       {
-        "path": "crates/weavon-light/src/opml.rs",
-        "fn": "label_nodes",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-light/src/opml.rs",
-        "fn": "read_label",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-light/src/opml.rs",
-        "fn": "recover_label",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
         "path": "crates/weavon-lua/src/layout.rs",
         "fn": "render",
         "name": "ansi",

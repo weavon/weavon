@@ -30,7 +30,6 @@ impl<'a, 'd> State<'a, 'd> {
             Format::Muse => TableMode::Muse,
             Format::T2t => TableMode::T2t,
             Format::Vimdoc => TableMode::Vimdoc,
-            Format::Opml => return Ok(()),
         };
         let rows = table
             .head

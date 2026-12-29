@@ -994,6 +994,7 @@ dependencies = [
  "weavon-core",
  "weavon-data",
  "weavon-html",
+ "weavon-html-reader",
  "weavon-layout",
  "weavon-markdown",
  "weavon-markdown-writer",

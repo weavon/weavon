@@ -1,9 +1,8 @@
 use crate::CrateResult as Result;
 use std::ops::ControlFlow::{self, Break, Continue};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Format as RawFormat, Inline, QuoteType, Target};
+use weavon_ast::{Attr, Block, Format as RawFormat, Inline, Target};
 use weavon_core::shared;
-use weavon_core::shared::is_haskell_alphanum;
 
 use super::{Atom, Cursor, Matches, Parser};
 use crate::Format;
@@ -81,44 +80,14 @@ impl Parser<'_> {
                 self.haddock_markup(&at, look),
                 self.angle(&at, look)?,
             ),
-            Format::Opml => first!(self.opml_quotes(&at), self.entity(&at, look)),
             Format::Vimdoc => {}
         }
         Ok(None)
     }
 
-    fn opml_quotes(&self, at: &Cursor<'_>) -> ControlFlow<Atom> {
-        let Cursor {
-            pos,
-            rest,
-            ch,
-            after_char,
-            prev,
-            ..
-        } = *at;
-        if self.smart() && rest.starts_with("\"\"") {
-            return Break(Some((
-                pos + 2,
-                Inline::Quoted(QuoteType::DoubleQuote, Vec::new()),
-            )));
-        }
-        if self.smart()
-            && ch == '\''
-            && prev.is_some_and(is_haskell_alphanum)
-            && after_char.starts_with(is_haskell_alphanum)
-        {
-            return Break(Some((
-                pos + 1,
-                Inline::Str(weavon_core::shared::text_from("’")),
-            )));
-        }
-        Continue(())
-    }
-
     fn entity(&self, at: &Cursor<'_>, look: &mut Matches<'_>) -> ControlFlow<Atom> {
         let Cursor { text, pos, ch, .. } = *at;
-        if self.decode_entities
-            && ch == '&'
+        if ch == '&'
             && let Some(end) = look.next(';', pos + 1)
             && end - pos <= 40
         {

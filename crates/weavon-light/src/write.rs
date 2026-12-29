@@ -149,7 +149,7 @@ pub(crate) fn write(
     body.extend(std::iter::repeat_n('\n', trailing_lines));
 
     let (Some(template), Some(mut vars)) = (&options.template, vars) else {
-        if !matches!(format, Format::Opml) && !body.is_empty() && !body.ends_with('\n') {
+        if !body.is_empty() && !body.ends_with('\n') {
             if body.len().saturating_add(1) > budget {
                 return Err(crate::BoxError::from(output_limit()));
             }

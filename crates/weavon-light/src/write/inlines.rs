@@ -509,7 +509,6 @@ impl<'a, 'd> State<'a, 'd> {
                     None => out.text(mail.unwrap_or(url)),
                 }
             }
-            Format::Opml => self.label(xs, out)?,
         }
         Ok(())
     }
@@ -612,7 +611,6 @@ fn code_markup(f: Format, attr: &Attr, s: &str, out: &mut Sink) {
             Some(topic) => out.text_parts(&["|", topic, "|"]),
             None => out.text_parts(&["`", s, "`"]),
         },
-        Opml => out.text(s),
     }
 }
 
@@ -629,7 +627,7 @@ fn math_markup(f: Format, kind: MathType, s: &str, out: &mut Sink) {
         (Vimdoc, _) => ("`$", "$`"),
         (T2t, MathType::DisplayMath) => ("$$", "$$"),
         (T2t, MathType::InlineMath) => ("$", "$"),
-        (Muse | Opml, _) => ("", ""),
+        (Muse, _) => ("", ""),
     };
     out.text_parts(&[open, s, close]);
 }

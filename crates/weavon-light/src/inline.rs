@@ -55,6 +55,24 @@ impl Mark {
     }
 }
 
+/// The inlines in `x`, for an inline that holds a list of inlines.
+pub(crate) fn children(x: &mut Inline) -> Option<&mut Vec<Inline>> {
+    Some(match x {
+        Inline::Emph(xs)
+        | Inline::Strong(xs)
+        | Inline::Underline(xs)
+        | Inline::Strikeout(xs)
+        | Inline::Superscript(xs)
+        | Inline::Subscript(xs)
+        | Inline::SmallCaps(xs)
+        | Inline::Quoted(_, xs) => xs,
+        Inline::Cite(b) => &mut b.1,
+        Inline::Span(b) => &mut b.1,
+        Inline::Link(b) | Inline::Image(b) => &mut b.1,
+        _ => return None,
+    })
+}
+
 const KIND_COUNT: usize = 32;
 
 enum Token<'a> {
@@ -218,7 +236,6 @@ pub(crate) struct Parser<'a> {
     pub(crate) links: StrMap<'a>,
     pub(crate) active: Vec<&'a str>,
     pub(crate) budget: usize,
-    pub(crate) decode_entities: bool,
     pub(crate) t2t_macros: Option<&'a T2tMacros>,
     /// The depth of the Muse text whose line starts are the first column of
     /// a source line. Only there can a line start with an anchor.
@@ -282,7 +299,6 @@ impl<'a> Parser<'a> {
             links: Default::default(),
             active: Default::default(),
             budget: crate::expansion_budget(size, limits.max_input_size),
-            decode_entities: true,
             t2t_macros: None,
             anchor_depth: None,
             closed: None,

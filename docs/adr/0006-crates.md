@@ -115,7 +115,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-bibtex` | 2b | `weavon-latex`, `weavon-latex-reader` |
 | `weavon-epub` | 2b | `weavon-html`, `weavon-html-reader` |
 | `weavon-ipynb` | 2b | `weavon-markdown`, `weavon-markdown-writer` |
-| `weavon-light` | 2b | `weavon-html`, `weavon-markdown`, `weavon-markdown-writer` |
+| `weavon-light` | 2b | `weavon-html`, `weavon-html-reader`, `weavon-markdown`, `weavon-markdown-writer` |
 | `weavon-markdown` | 2b | `weavon-latex-reader` |
 | `weavon-markdown-core` | 2b | none |
 | `weavon-markdown-writer` | 2b | `weavon-html` |

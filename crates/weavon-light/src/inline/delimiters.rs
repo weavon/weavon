@@ -32,7 +32,6 @@ const MARKUP: ByteSets = ByteSets::new(&[
         Format::Haddock,
         b" \t\n\x0b\x0c\r\xc2\xe1\xe2\xe3\\&@\"'`#_/<",
     ),
-    (Format::Opml, b" \t\n\x0b\x0c\r\xc2\xe1\xe2\xe3&'\""),
     (Format::Muse, b" \t\n\r#~<&=[{*"),
 ]);
 
@@ -399,7 +398,6 @@ impl Parser<'_> {
             let allowed = !html_close
                 && !muse_word
                 && (self.format != Format::T2t || bottom.at(kind).is_none())
-                && (self.format != Format::Opml || prev.is_none_or(markup_space))
                 && (bracket
                     || self.format != Format::Textile
                     || !prev.is_some_and(is_haskell_alphanum))
@@ -433,18 +431,7 @@ impl Parser<'_> {
             }
             if self.smart() && matches!(mark, Mark::Single | Mark::Double) && !allowed {
                 tokens.push(Token::Node(Inline::Str(
-                    if ch == '\'' {
-                        "’"
-                    } else if self.format == Format::Opml {
-                        if matches!(prev, Some('.' | '-' | '/')) {
-                            "“"
-                        } else {
-                            "”"
-                        }
-                    } else {
-                        "\""
-                    }
-                    .into_text(),
+                    if ch == '\'' { "’" } else { "\"" }.into_text(),
                 )));
             } else {
                 tokens.push(Token::Marker(weavon_core::shared::str_range(
@@ -466,8 +453,6 @@ impl Parser<'_> {
                     xs,
                     Inline::Str(if self.smart() && s == "'" {
                         weavon_core::shared::text_from("’")
-                    } else if self.smart() && self.format == Format::Opml && s == "\"" {
-                        weavon_core::shared::text_from("“")
                     } else {
                         weavon_core::shared::text_from(s)
                     }),
@@ -563,36 +548,21 @@ impl Parser<'_> {
                 *x = Inline::Note(paragraphs);
                 continue;
             }
-            let children = match x {
-                Inline::Note(blocks) => {
-                    for block in blocks {
-                        if let Block::Para(xs) = block {
-                            self.resolve_notes(xs, depth + 1)?;
-                        }
+            if let Inline::Note(blocks) = x {
+                for block in blocks {
+                    if let Block::Para(xs) = block {
+                        self.resolve_notes(xs, depth + 1)?;
                     }
-                    continue;
                 }
-                Inline::Emph(xs)
-                | Inline::Strong(xs)
-                | Inline::Underline(xs)
-                | Inline::Strikeout(xs)
-                | Inline::Superscript(xs)
-                | Inline::Subscript(xs)
-                | Inline::SmallCaps(xs)
-                | Inline::Quoted(_, xs) => xs,
-                Inline::Cite(b) => &mut b.1,
-                Inline::Span(b) => &mut b.1,
-                Inline::Link(b) | Inline::Image(b) => &mut b.1,
-                _ => continue,
-            };
-            self.resolve_notes(children, depth + 1)?;
+            } else if let Some(children) = super::children(x) {
+                self.resolve_notes(children, depth + 1)?;
+            }
         }
         Ok(())
     }
 
     pub(super) fn smart(&self) -> bool {
-        matches!(self.format, Format::Textile | Format::Opml)
-            && self.options.extensions.contains(Extension::Smart)
+        self.format == Format::Textile && self.options.extensions.contains(Extension::Smart)
     }
 
     fn marker(&self, rest: &str) -> Option<(Mark, usize, usize)> {
@@ -637,7 +607,6 @@ impl Parser<'_> {
                 ("--", Strike),
             ],
             Format::Haddock => &[("__", Strong), ("/", Emph)],
-            Format::Opml => &[("'", Single), ("\"", Double)],
             _ => &[],
         };
         let first = rest.as_bytes().first()?;

@@ -41,7 +41,6 @@ pub(crate) fn read(
             links: Default::default(),
             active: Default::default(),
             budget: expansion_budget(input.len(), limits.max_input_size),
-            decode_entities: true,
             t2t_macros,
             anchor_depth: None,
             closed: None,

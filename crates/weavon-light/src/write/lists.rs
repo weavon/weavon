@@ -110,7 +110,6 @@ impl<'a, 'd> State<'a, 'd> {
                 let marker = if ordered.is_some() { "+ " } else { "- " };
                 weavon_data::concat2(&" ".repeat(indent), marker)
             }
-            Opml => "- ".into(),
         })
     }
 
@@ -166,7 +165,7 @@ impl<'a, 'd> State<'a, 'd> {
                     out.text(text.trim_end_matches([' ', '\n']));
                     continue;
                 }
-                if nested && matches!(self.format, Textile | Opml) {
+                if nested && self.format == Textile {
                     out.text(prefix.trim_end());
                     if !empty {
                         out.cr();
@@ -316,7 +315,6 @@ impl<'a, 'd> State<'a, 'd> {
                 out.recycle(lead);
             }
             Format::Vimdoc => self.vimdoc_term(term, out)?,
-            Format::Opml => self.inlines(term, out)?,
         }
         for (index, blocks) in definitions.iter().enumerate() {
             match self.format {
