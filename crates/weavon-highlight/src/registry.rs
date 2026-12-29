@@ -1,6 +1,6 @@
 //! The set of known syntax definitions and the language lookup.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -47,7 +47,7 @@ static EMBEDDED_REGISTRY: Registry = Registry {
         lazy: &EMBEDDED_LAZY_SLOTS,
         full: &EMBEDDED_FULL_SLOTS,
     }),
-    overlays: BTreeMap::new(),
+    overlays: Vec::new(),
 };
 
 /// The result of [`Registry::highlight_classes`].
@@ -67,7 +67,7 @@ pub struct Registry {
     builtin: Option<BuiltinSlots>,
     /// User-added syntax definitions keyed by full syntax name. Empty for
     /// [`Registry::embedded`] and [`Registry::new`].
-    overlays: BTreeMap<String, OverlayEntry>,
+    overlays: Vec<OverlayEntry>,
 }
 
 #[derive(Debug)]
@@ -160,28 +160,28 @@ pub(crate) fn clean_definitions() -> impl Iterator<Item = Syntax> {
 
 enum MergedRef<'a> {
     Builtin(usize, &'static BuiltinMeta),
-    Overlay(&'a str, &'a OverlayEntry),
+    Overlay(&'a OverlayEntry),
 }
 
 impl<'a> MergedRef<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Builtin(_, meta) => meta.name(),
-            Self::Overlay(name, _) => name,
+            Self::Overlay(entry) => &entry.definition.name,
         }
     }
 
     fn short_name(&self) -> &'a str {
         match self {
             Self::Builtin(_, meta) => meta.short_name(),
-            Self::Overlay(_, entry) => &entry.definition.short_name,
+            Self::Overlay(entry) => &entry.definition.short_name,
         }
     }
 
     fn matches_extension(&self, file: &str) -> bool {
         match self {
             Self::Builtin(_, meta) => meta.extensions().any(|glob| match_glob(glob, file)),
-            Self::Overlay(_, entry) => entry
+            Self::Overlay(entry) => entry
                 .definition
                 .extensions
                 .iter()
@@ -198,7 +198,7 @@ impl<'a> MergedRef<'a> {
                     registry.resolve_builtin_full(*idx)
                 }
             }
-            Self::Overlay(_, entry) => entry.resolved(),
+            Self::Overlay(entry) => entry.resolved(),
         }
     }
 }
@@ -206,49 +206,37 @@ impl<'a> MergedRef<'a> {
 struct MergedEntries<'a> {
     builtin_idx: usize,
     builtin_len: usize,
-    overlays: std::iter::Peekable<std::collections::btree_map::Iter<'a, String, OverlayEntry>>,
+    overlays: &'a [OverlayEntry],
 }
 
 impl<'a> Iterator for MergedEntries<'a> {
     type Item = MergedRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let builtin = (self.builtin_idx < self.builtin_len)
-            .then(|| builtins().get(self.builtin_idx))
+        let index = self.builtin_idx;
+        let builtin = (index < self.builtin_len)
+            .then(|| builtins().get(index))
             .flatten();
-        match (builtin, self.overlays.peek()) {
-            (Some(b), Some(&(o_name, _))) => match b.name().cmp(o_name.as_str()) {
-                std::cmp::Ordering::Less => {
-                    let idx = self.builtin_idx;
-                    self.builtin_idx += 1;
-                    Some(MergedRef::Builtin(idx, b))
-                }
-                std::cmp::Ordering::Equal => {
-                    self.builtin_idx += 1;
-                    let (name, entry) = self.overlays.next()?;
-                    Some(MergedRef::Overlay(name.as_str(), entry))
-                }
-                std::cmp::Ordering::Greater => {
-                    let (name, entry) = self.overlays.next()?;
-                    Some(MergedRef::Overlay(name.as_str(), entry))
-                }
-            },
-            (Some(b), None) => {
-                let idx = self.builtin_idx;
-                self.builtin_idx += 1;
-                Some(MergedRef::Builtin(idx, b))
-            }
-            (None, Some(_)) => {
-                let (name, entry) = self.overlays.next()?;
-                Some(MergedRef::Overlay(name.as_str(), entry))
-            }
-            (None, None) => None,
+        let overlay = self.overlays.split_first();
+        let order = match (builtin, overlay) {
+            (Some(builtin), Some((entry, _))) => builtin.name().cmp(&entry.definition.name),
+            (Some(_), None) => Ordering::Less,
+            (None, _) => Ordering::Greater,
+        };
+        if order.is_le() {
+            self.builtin_idx += 1;
         }
+        if order.is_lt() {
+            return builtin.map(|meta| MergedRef::Builtin(index, meta));
+        }
+        let (entry, rest) = overlay?;
+        self.overlays = rest;
+        Some(MergedRef::Overlay(entry))
     }
 }
 
 /// Compares the lower case of `text` with `lower`.
-fn cmp_lower(text: &str, lower: &str) -> std::cmp::Ordering {
+fn cmp_lower(text: &str, lower: &str) -> Ordering {
     if text.is_ascii() {
         text.bytes()
             .map(|b| b.to_ascii_lowercase())
@@ -321,7 +309,7 @@ impl weavon_highlight_core::SyntaxLookup for Registry {
     }
 
     fn is_own(&self, syntax: &Syntax) -> bool {
-        if let Some(entry) = self.overlays.get(&syntax.name) {
+        if let Some(entry) = self.overlay(&syntax.name) {
             return entry
                 .resolved()
                 .is_some_and(|own| std::ptr::eq(own, syntax));
@@ -386,8 +374,17 @@ impl Registry {
     fn index_embedded() -> Self {
         Registry {
             builtin: Some(BuiltinSlots::new_owned()),
-            overlays: BTreeMap::new(),
+            overlays: Vec::new(),
         }
+    }
+
+    fn overlay_position(&self, name: &str) -> Result<usize, usize> {
+        self.overlays
+            .binary_search_by(|entry| entry.definition.name.as_str().cmp(name))
+    }
+
+    fn overlay(&self, name: &str) -> Option<&OverlayEntry> {
+        self.overlays.get(self.overlay_position(name).ok()?)
     }
 
     fn merged_entries(&self) -> MergedEntries<'_> {
@@ -398,7 +395,7 @@ impl Registry {
             } else {
                 0
             },
-            overlays: self.overlays.iter().peekable(),
+            overlays: &self.overlays,
         }
     }
 
@@ -499,6 +496,10 @@ impl Registry {
         &mut self,
         files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<(), String> {
+        self.add_files(&mut files.into_iter())
+    }
+
+    fn add_files(&mut self, files: &mut dyn Iterator<Item = (&str, &[u8])>) -> Result<(), String> {
         let mut parsed = Vec::new();
         let mut total_bytes: usize = 0;
         for (path, bytes) in files {
@@ -528,18 +529,22 @@ impl Registry {
     /// definitions resolve again on demand, because an added definition can
     /// change the lists that their `include` items reach.
     fn insert_all(&mut self, parsed: Vec<Syntax>) {
-        for syntax in parsed {
-            let name = syntax.name.clone();
-            self.overlays.insert(name, OverlayEntry::new(syntax));
-        }
-        for entry in self.overlays.values_mut() {
+        for entry in &mut self.overlays {
             entry.resolved = Arc::default();
+        }
+        for syntax in parsed {
+            let found = self.overlay_position(&syntax.name);
+            let entry = OverlayEntry::new(syntax);
+            match found {
+                Ok(at) => *self.overlays.at_mut(at) = entry,
+                Err(at) => self.overlays.insert(at, entry),
+            }
         }
         if self.builtin.is_some() {
             self.builtin = Some(BuiltinSlots::new_owned());
         }
         let mut budget = KeywordBudget::new();
-        for entry in self.overlays.values() {
+        for entry in &self.overlays {
             let syntax = entry.resolve(self, &mut budget);
             let _ = entry.resolved.set(syntax);
         }
@@ -660,7 +665,7 @@ impl Registry {
         let order = |i: &usize| {
             metas
                 .get(*i)
-                .map_or(std::cmp::Ordering::Less, |meta| cmp_lower(key(meta), lower))
+                .map_or(Ordering::Less, |meta| cmp_lower(key(meta), lower))
         };
         let start = table.partition_point(|i| order(i).is_lt());
         table
@@ -730,8 +735,7 @@ impl Registry {
         code: &str,
         max_depth: usize,
     ) -> Option<Result<HighlightedCode, String>> {
-        self.highlight_classes_with_deadline(classes, code, max_depth, None)
-            .map(|result| result.map_err(|error| error.to_string()))
+        with_error_text(self.highlight_classes_with_deadline(classes, code, max_depth, None))
     }
 
     /// Highlights code as [`highlight_classes`](Self::highlight_classes)
@@ -758,29 +762,29 @@ impl Registry {
         max_depth: usize,
         deadline: Option<Instant>,
     ) -> Option<Result<HighlightedCode, HighlightError>> {
-        match self.lookup_classes_lazy(classes) {
-            Some(syntax) => Some(
-                crate::highlight_with_deadline(self, syntax, code, max_depth, deadline).map(
-                    |lines| HighlightedCode {
-                        language: syntax.short_name.to_lowercase(),
-                        lines,
-                    },
-                ),
-            ),
-            None if classes
+        let syntax = self.lookup_classes_lazy(classes);
+        let is_numbered = syntax.is_none()
+            && classes
                 .iter()
-                .any(|class| matches!(class.as_ref(), "numberLines" | "number-lines")) =>
-            {
-                Some(Ok(HighlightedCode {
-                    language: String::new(),
-                    lines: code
-                        .split_terminator('\n')
-                        .map(|line| vec![(TokenType::Normal, line.to_string())])
-                        .collect(),
-                }))
-            }
-            None => None,
+                .any(|class| matches!(class.as_ref(), "numberLines" | "number-lines"));
+        if is_numbered {
+            return Some(Ok(plain_code(code)));
         }
+        self.highlight_as(syntax?, code, max_depth, deadline)
+    }
+
+    fn highlight_as(
+        &self,
+        syntax: &Syntax,
+        code: &str,
+        max_depth: usize,
+        deadline: Option<Instant>,
+    ) -> Option<Result<HighlightedCode, HighlightError>> {
+        let lines = crate::highlight_with_deadline(self, syntax, code, max_depth, deadline);
+        Some(lines.map(|lines| HighlightedCode {
+            language: syntax.short_name.to_lowercase(),
+            lines,
+        }))
     }
 
     /// The names that `--list-highlight-languages` prints: the lower-case
@@ -808,7 +812,7 @@ impl Registry {
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&Syntax> {
-        if let Some(entry) = self.overlays.get(name) {
+        if let Some(entry) = self.overlay(name) {
             return entry.resolved();
         }
         if self.builtin.is_some()
@@ -820,7 +824,7 @@ impl Registry {
     }
 
     pub(crate) fn get_full(&self, name: &str) -> Option<&Syntax> {
-        if let Some(entry) = self.overlays.get(name) {
+        if let Some(entry) = self.overlay(name) {
             return entry.resolved();
         }
         if self.builtin.is_some()
@@ -830,6 +834,23 @@ impl Registry {
         }
         None
     }
+}
+
+fn plain_code(code: &str) -> HighlightedCode {
+    let mut lines = Vec::new();
+    for line in code.split_terminator('\n') {
+        lines.push(vec![(TokenType::Normal, line.to_string())]);
+    }
+    HighlightedCode {
+        language: String::new(),
+        lines,
+    }
+}
+
+fn with_error_text(
+    result: Option<Result<HighlightedCode, HighlightError>>,
+) -> Option<Result<HighlightedCode, String>> {
+    Some(result?.map_err(|error| error.to_string()))
 }
 
 fn parse_bytes(path: &str, bytes: &[u8]) -> Result<Syntax, String> {

@@ -25,6 +25,38 @@ const ASCII_WIDE_FOLD_MASK: u128 = (1u128 << b'i')
     | (1u128 << b's')
     | (1u128 << b'S');
 
+const POSIX_NAMES: &str =
+    "alnum alpha ascii blank cntrl digit graph lower upper print punct space word xdigit";
+
+const POSIX_CLASSES: [CharClass; 14] = [
+    CharClass::Categories(CategorySet(LETTER | NUMBER)),
+    CharClass::Categories(CategorySet(LETTER)),
+    CharClass::Ascii,
+    CharClass::Blank,
+    CharClass::Categories(CategorySet(bit(CC))),
+    CharClass::Digit,
+    CharClass::Graph,
+    CharClass::Categories(CategorySet(bit(LL))),
+    CharClass::Categories(CategorySet(bit(LU) | bit(LT))),
+    CharClass::Categories(CategorySet(!NOT_PRINT & 0x3fff_ffff)),
+    CharClass::Categories(CategorySet(PUNCTUATION)),
+    CharClass::Space,
+    CharClass::Categories(CategorySet(WORD)),
+    CharClass::HexDigit,
+];
+
+/// The class of a name such as `alnum:]` at `pos`, which moves behind it.
+pub(crate) fn posix_class(pattern: &[u8], pos: &mut usize) -> Option<CharClass> {
+    let text = pattern.get(*pos..)?;
+    let is_name = |name: &&str| {
+        text.strip_prefix(name.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b":]"))
+    };
+    let index = POSIX_NAMES.split(' ').position(|name| is_name(&name))?;
+    *pos += POSIX_NAMES.split(' ').nth(index)?.len() + 2;
+    POSIX_CLASSES.get(index).copied()
+}
+
 /// The ASCII characters of `\d`, `\w`, `\s` and `\h`. A capital letter gives the others.
 fn shorthand(letter: u8) -> Option<u128> {
     let mask = match letter.to_ascii_lowercase() {
@@ -496,36 +528,11 @@ impl<'a> StaticRegexParser<'a> {
         if negated {
             self.pos += 1;
         }
-        let cats = |mask| CharClass::Categories(CategorySet(mask));
-        let table: &[(&[u8], CharClass, bool)] = &[
-            (b"alnum", cats(LETTER | NUMBER), true),
-            (b"alpha", cats(LETTER), true),
-            (b"ascii", CharClass::Ascii, false),
-            (b"blank", CharClass::Blank, true),
-            (b"cntrl", cats(bit(CC)), true),
-            (b"digit", CharClass::Digit, false),
-            (b"graph", CharClass::Graph, true),
-            (b"lower", cats(bit(LL)), true),
-            (b"upper", cats(bit(LU) | bit(LT)), true),
-            (b"print", cats(!NOT_PRINT & 0x3fff_ffff), true),
-            (b"punct", cats(PUNCTUATION), true),
-            (b"space", CharClass::Space, true),
-            (b"word", cats(WORD), true),
-            (b"xdigit", CharClass::HexDigit, false),
-        ];
-        let (cls, base_wide) = table.iter().find_map(|&(name, cls, w)| {
-            let end = self.pos + name.len();
-            if self.bytes.get(self.pos..end) == Some(name) {
-                self.pos = end;
-                Some((cls, w))
-            } else {
-                None
-            }
-        })?;
-        if self.bytes.get(self.pos..self.pos + 2) != Some(b":]") {
-            return None;
-        }
-        self.pos += 2;
+        let cls = posix_class(self.bytes, &mut self.pos)?;
+        let base_wide = !matches!(
+            cls,
+            CharClass::Ascii | CharClass::Digit | CharClass::HexDigit
+        );
         let bits = cls.ascii_bits();
         Some(if negated {
             (!bits, true)

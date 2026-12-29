@@ -1,8 +1,9 @@
 use super::characters::{
-    CC, CategorySet, CharClass, CharPred, LETTER, LL, LT, LU, NOT_PRINT, NUMBER, PUNCTUATION,
-    SYMBOL, WORD, bit, category_mask, in_categories, is_space,
+    CategorySet, CharClass, CharPred, LETTER, PUNCTUATION, SYMBOL, WORD, category_mask,
+    in_categories, is_space,
 };
 use super::{Direction, Regex};
+use crate::tokenizer::static_prefix::posix_class;
 
 const MAX_NESTING: usize = 64;
 
@@ -902,30 +903,7 @@ impl<'a> Parser<'a> {
             return None;
         }
         let negated = self.eat('^');
-        let cats = |mask| CharClass::Categories(CategorySet(mask));
-        let table = [
-            ("alnum", cats(LETTER | NUMBER)),
-            ("alpha", cats(LETTER)),
-            ("ascii", CharClass::Ascii),
-            ("blank", CharClass::Blank),
-            ("cntrl", cats(bit(CC))),
-            ("digit", CharClass::Digit),
-            ("graph", CharClass::Graph),
-            ("lower", cats(bit(LL))),
-            ("upper", cats(bit(LU) | bit(LT))),
-            ("print", cats(!NOT_PRINT & 0x3fff_ffff)),
-            ("punct", cats(PUNCTUATION)),
-            ("space", CharClass::Space),
-            ("word", cats(WORD)),
-            ("xdigit", CharClass::HexDigit),
-        ];
-        let cls = table
-            .iter()
-            .find(|(name, _)| self.eat_str(name))
-            .map(|(_, cls)| *cls)?;
-        if !self.eat_str(":]") {
-            return None;
-        }
+        let cls = posix_class(self.src.as_bytes(), &mut self.pos)?;
         let p = CharPred::Class(cls);
         Some(if negated {
             CharPred::Not(Box::new(p))

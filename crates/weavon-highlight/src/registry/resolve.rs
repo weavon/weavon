@@ -343,7 +343,7 @@ impl Registry {
     }
 
     pub(super) fn list_source<'a>(&'a self, name: &str, list: &str) -> Option<ListSource<'a>> {
-        if let Some(entry) = self.overlays.get(name) {
+        if let Some(entry) = self.overlay(name) {
             return entry
                 .definition
                 .lists

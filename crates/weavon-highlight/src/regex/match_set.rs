@@ -391,24 +391,19 @@ impl MatchSet {
             self.0.insert(i, m);
         }
     }
-}
 
-impl Extend<Match> for MatchSet {
-    fn extend<I: IntoIterator<Item = Match>>(&mut self, iter: I) {
-        let mut items = std::mem::take(&mut self.0);
-        let before = items.len();
-        items.extend(iter);
-        if items.len() > before {
+    fn append(&mut self, mut other: MatchSet) {
+        if !other.is_empty() {
+            let mut items = std::mem::take(&mut self.0);
+            items.append(&mut other.0);
             *self = MatchSet::from_vec(items);
-        } else {
-            self.0 = items;
         }
     }
-}
 
-impl FromIterator<Match> for MatchSet {
-    fn from_iter<I: IntoIterator<Item = Match>>(iter: I) -> MatchSet {
-        MatchSet::from_vec(iter.into_iter().collect())
+    /// Changes each match in place and drops the matches for which `keep` is false.
+    fn update(mut self, keep: &mut dyn FnMut(&mut Match) -> bool) -> MatchSet {
+        self.0.retain_mut(keep);
+        MatchSet::from_vec(self.0)
     }
 }
 
@@ -454,23 +449,11 @@ fn get_capture(captures: &CaptureList, group: usize) -> Option<(usize, isize)> {
 
 /// Appends a choice to the path of every match. The new set must be built
 /// again, because appending a bit does not keep the order.
-fn add_choice(ms: &MatchSet, bit: bool) -> MatchSet {
-    ms.iter()
-        .map(|m| {
-            let mut m = m.clone();
-            m.path.push(bit);
-            m
-        })
-        .collect()
-}
-
-fn add_choice_owned(ms: MatchSet, bit: bool) -> MatchSet {
-    ms.into_iter()
-        .map(|mut m| {
-            m.path.push(bit);
-            m
-        })
-        .collect()
+fn add_choice(ms: MatchSet, bit: bool) -> MatchSet {
+    ms.update(&mut |m| {
+        m.path.push(bit);
+        true
+    })
 }
 
 /// Drops each match whose state equals the state of a preferred match.
@@ -479,9 +462,7 @@ fn dedup(ms: MatchSet) -> MatchSet {
         return ms;
     }
     let mut seen = HashSet::new();
-    ms.into_iter()
-        .filter(|m| seen.insert(state_key(m)))
-        .collect()
+    ms.update(&mut |m| seen.insert(state_key(m)))
 }
 
 /// Keeps the first [`SIZE_LIMIT`] of the states of a loop. The states of a loop
@@ -495,21 +476,14 @@ fn keep_first(states: &mut Vec<Match>) {
     states.truncate(SIZE_LIMIT);
 }
 
-fn prune(ms: MatchSet) -> MatchSet {
-    if ms.len() > SIZE_LIMIT {
-        ms.into_iter().take(SIZE_LIMIT).collect()
-    } else {
-        ms
-    }
+fn prune(mut ms: MatchSet) -> MatchSet {
+    ms.0.truncate(SIZE_LIMIT);
+    ms
 }
 
-fn map_offsets(ms: MatchSet, mut f: impl FnMut(&Match) -> Option<usize>) -> MatchSet {
-    ms.into_iter()
-        .filter_map(|mut m| {
-            m.offset = f(&m)?;
-            Some(m)
-        })
-        .collect()
+fn move_to(m: &mut Match, offset: Option<usize>) -> bool {
+    m.offset = offset.unwrap_or(m.offset);
+    offset.is_some()
 }
 
 fn ci_prefix_len(capture: &str, rest: &str) -> Option<usize> {
@@ -627,18 +601,19 @@ impl Matcher<'_> {
         match re {
             Regex::AssertEnd => {
                 let len = self.input.len();
-                ms.into_iter().filter(|m| m.offset == len).collect()
+                ms.update(&mut |m| m.offset == len)
             }
-            Regex::AssertBeginning => ms.into_iter().filter(|m| m.offset == 0).collect(),
-            Regex::AssertWordBoundary => ms
-                .into_iter()
-                .filter(|m| self.at_word_boundary(m.offset))
-                .collect(),
-            Regex::MatchAnyChar => map_offsets(ms, |m| self.step_char(dir, m.offset, |_| true)),
+            Regex::AssertBeginning => ms.update(&mut |m| m.offset == 0),
+            Regex::AssertWordBoundary => ms.update(&mut |m| self.at_word_boundary(m.offset)),
+            Regex::MatchAnyChar => {
+                ms.update(&mut |m| move_to(m, self.step_char(dir, m.offset, |_| true)))
+            }
             Regex::MatchChar(p) => {
-                map_offsets(ms, |m| self.step_char(dir, m.offset, |c| p.matches(c)))
+                ms.update(&mut |m| move_to(m, self.step_char(dir, m.offset, |c| p.matches(c))))
             }
-            Regex::MatchCaptured(n, cs) => map_offsets(ms, |m| self.captured(dir, *n, *cs, m)),
+            Regex::MatchCaptured(n, cs) => {
+                ms.update(&mut |m| move_to(m, self.captured(dir, *n, *cs, m)))
+            }
             _ => ms,
         }
     }
@@ -765,12 +740,12 @@ impl Matcher<'_> {
         loop {
             match node {
                 Regex::MatchAlt(left, right) => {
-                    acc.extend(self.exec(dir, left, add_choice(&ms, false))?);
-                    ms = add_choice_owned(ms, true);
+                    acc.append(self.exec(dir, left, add_choice(ms.clone(), false))?);
+                    ms = add_choice(ms, true);
                     node = right;
                 }
                 last => {
-                    acc.extend(self.exec(dir, last, ms)?);
+                    acc.append(self.exec(dir, last, ms)?);
                     return Ok(dedup(acc));
                 }
             }
@@ -781,26 +756,23 @@ impl Matcher<'_> {
     /// stop; a lazy loop the reverse.
     fn some_loop(&mut self, dir: Direction, r: &Regex, lazy: bool, ms: MatchSet) -> Exec {
         let (cont, stop) = (lazy, !lazy);
-        let mut ms = dedup(self.exec_for(false, dir, r, ms)?);
-        let mut seen: HashSet<(usize, CaptureList)> = ms.iter().map(state_key).collect();
+        let mut seen = HashSet::new();
+        let mut ms = self
+            .exec_for(false, dir, r, ms)?
+            .update(&mut |m| seen.insert(state_key(m)));
         // The paths of different iterations have different lengths, so the
         // results are distinct: collect them first and sort them once.
         let mut out: Vec<Match> = Vec::new();
         let mut next_sweep = 2 * SIZE_LIMIT;
         while !ms.is_empty() {
-            let next = dedup(prune(self.exec_for(true, dir, r, add_choice(&ms, cont))?));
-            // A state seen before has no new futures; this also ends a loop
-            // whose body matches the empty string. The states of `next` are
-            // unique, so one insert both tests and records each state.
-            let new: MatchSet = next
-                .into_iter()
-                .filter(|m| seen.insert(state_key(m)))
-                .collect();
-            out.extend(ms.into_iter().map(|mut m| {
+            let next = prune(self.exec_for(true, dir, r, add_choice(ms.clone(), cont))?);
+            for mut m in ms {
                 m.path.push(stop);
-                m
-            }));
-            ms = new;
+                out.push(m);
+            }
+            // A state seen before has no new futures; this also ends a loop
+            // whose body matches the empty string.
+            ms = next.update(&mut |m| seen.insert(state_key(m)));
             if self.keeps_first && out.len() >= 2 * SIZE_LIMIT {
                 keep_first(&mut out);
             }
@@ -813,7 +785,7 @@ impl Matcher<'_> {
                 return Err(Abort);
             }
         }
-        Ok(out.into_iter().collect())
+        Ok(MatchSet::from_vec(out))
     }
 
     /// A later pass never goes back, so it reaches no state behind all states
@@ -892,7 +864,7 @@ impl Matcher<'_> {
             }
             let result = self.exec(dir, body, single(m));
             self.active.remove(&key);
-            acc.extend(result?);
+            acc.append(result?);
         }
         Ok(dedup(acc))
     }
