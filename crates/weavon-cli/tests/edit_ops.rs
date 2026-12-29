@@ -2024,3 +2024,80 @@ fn checkout_commit_binds_text_to_file_revision_selection_and_order() {
         assert!(edited.contains(new), "{edited}");
     }
 }
+
+#[cfg(all(feature = "office-edit", feature = "server"))]
+#[test]
+fn cli_and_mcp_publish_the_same_host_calculated_workbook() {
+    use weavon::edit::calculation::{
+        Calculator, CellAddress, CellContent, Evaluation, Request, Response,
+    };
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+    use weavon_server::{McpConfig, McpServer};
+
+    struct Reference;
+    impl Calculator for Reference {
+        fn calculate(&self, request: Request<'_>) -> Option<Response> {
+            let address = |s: &str| CellAddress::new("Sales", s.parse().unwrap());
+            assert_eq!(request.max_steps, 3);
+            assert_eq!(request.changes.len(), 1);
+            assert_eq!(request.changes[0].address, address("B2"));
+            assert!(
+                matches!(request.workbook.content(&address("B4")), Some(CellContent::Formula {expr, ..}) if expr == "B2")
+            );
+            let CellContent::Literal(value) = request.workbook.content(&address("B2"))? else {
+                return None;
+            };
+            let mut evaluation = Evaluation::default();
+            evaluation.values.insert(address("B4"), value.clone());
+            Some(Response {
+                id: request.id,
+                evaluation,
+                steps: 3,
+            })
+        }
+    }
+    let work = Work::with_rows(
+        "host",
+        "Sales",
+        Some(r#"<row r="4"><c r="B4" s="2"><f>B2</f><v>12</v></c></row>"#),
+    );
+    let source = work.read("book.xlsx");
+    let input = work.0.join("book.xlsx");
+    let output = work.0.join("cli.xlsx");
+    let args = [
+        "cell",
+        input.to_str().unwrap(),
+        "Sales/B2",
+        "17",
+        "--recalculate",
+        "-o",
+        output.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        weavon_cli::subcommands::edit_with_calculator(&args, &Reference, 3).unwrap(),
+        0
+    );
+    let server = McpServer::new(McpConfig {
+        root: Some(work.0.clone()),
+        allow_write: true,
+        ..Default::default()
+    })
+    .unwrap()
+    .with_calculator(Reference, 3);
+    let message = serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"edit","arguments":{"operation":"set-cell","path":"book.xlsx","address":"Sales/B2","value":"17","type":"number","recalculate":true,"output":"mcp.xlsx"}}
+    });
+    let reply = server.handle(message.to_string().as_bytes()).unwrap();
+    assert!(reply.contains("Evaluated"), "{reply}");
+    let bytes = work.read("cli.xlsx");
+    assert_eq!(bytes, work.read("mcp.xlsx"));
+    assert_eq!(source, work.read("book.xlsx"));
+    let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+    let xml = String::from_utf8(zip.read("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap();
+    assert!(
+        xml.contains(r#"<c r="B4" s="2"><f>B2</f><v>17</v></c>"#),
+        "{xml}"
+    );
+}

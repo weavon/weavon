@@ -798,3 +798,45 @@ fn preflight_counts_translucent_ink_and_oblique_glyphs() -> Result {
     assert!(missed.is_empty(), "{missed:?}");
     Ok(())
 }
+
+#[test]
+fn slide_pages_and_preflight_overlays_share_the_deck_size_and_order() -> Result {
+    let work = Work::new("landscape-slides")?;
+    fs::write(
+        work.0.join("slides.md"),
+        "## One\n\nFinance\n\n## Two\n\nOperations\n\n## Three\n\nReview\n",
+    )?;
+    work.run(&["slides.md", "-o", "slides.pptx"])?;
+    work.run(&["slides.pptx", "--pdf-engine=embedded", "-o", "slides.pdf"])?;
+    let pdf = fs::read(work.0.join("slides.pdf"))?;
+    assert_eq!(weavon_pdf::pdf_page_count(&pdf)?, 3);
+    let report: Value = serde_json::from_slice(&work.run(&[
+        "check",
+        "--preflight",
+        "slides.pptx",
+        "--json",
+        "--overlay",
+        "pages",
+    ])?)?;
+    let text = String::from_utf8(work.run(&["slides.pdf", "-t", "plain"])?)?;
+    assert_eq!(
+        text.split_whitespace().collect::<Vec<_>>(),
+        ["One", "Finance", "Two", "Operations", "Three", "Review"]
+    );
+    for page in 1..=3 {
+        let name = format!("pages/page-{page}.png");
+        let image = work.png(&name)?;
+        assert_eq!((image.width, image.height), (1440, 1080));
+        assert!(
+            image
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|rgba| rgba[0] < 128)
+        );
+        assert!(work.sidecar(&name)?.is_array(), "{report}");
+    }
+    assert!(!work.0.join("pages/page-4.png").exists());
+    Ok(())
+}
