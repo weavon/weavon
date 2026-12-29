@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use weavon_ast::{Pandoc, Text};
 
+use crate::byte_source::{ByteSource, collect_source};
 use crate::context::Context;
 use crate::error::Result;
 use crate::options::{ReaderOptions, WriterOptions};
@@ -89,6 +90,18 @@ pub trait TextReader: Send + Sync {
 pub trait BinaryReader: Send + Sync {
     /// Parses the bytes into a document.
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc>;
+
+    /// Parses a source at byte offsets. Readers that need contiguous input
+    /// inherit a bounded copy and continue to implement only [`Self::read`].
+    fn read_source(
+        &self,
+        source: &dyn ByteSource,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        let bytes = collect_source(source, context)?;
+        self.read(&bytes, options, context)
+    }
 }
 
 /// A writer for a text format.
@@ -266,6 +279,38 @@ where
 mod tests {
     use super::*;
     use weavon_ast::{Block, Inline};
+
+    #[test]
+    fn a_legacy_binary_reader_checks_limits_before_reading() {
+        use crate::byte_source::{BoundedByteSource, SliceSource};
+        struct Legacy;
+        impl BinaryReader for Legacy {
+            fn read(&self, bytes: &[u8], _: &ReaderOptions, _: &mut Context) -> Result<Pandoc> {
+                assert_eq!(bytes, b"book");
+                Ok(Pandoc::default())
+            }
+        }
+        let reader: &dyn BinaryReader = &Legacy;
+        let options = ReaderOptions::default();
+        let mut context = Context::pure();
+        let source = BoundedByteSource::new(SliceSource(b"book"), 4);
+        context.limits.max_input_size = 3;
+        assert!(reader.read_source(&source, &options, &mut context).is_err());
+        assert_eq!(source.remaining(), 4);
+        context.limits.max_input_size = 4;
+        let token = crate::CancelToken::new();
+        token.cancel();
+        context.set_cancel_token(Some(token));
+        assert_eq!(
+            reader.read_source(&source, &options, &mut context),
+            Err(crate::Error::Cancelled)
+        );
+        assert_eq!(source.remaining(), 4);
+        context.set_cancel_token(None);
+        assert!(reader.read_source(&source, &options, &mut context).is_ok());
+        assert_eq!(source.remaining(), 0);
+        assert!(reader.read(b"book", &options, &mut context).is_ok());
+    }
 
     fn sources(texts: &[&str]) -> Sources {
         Sources(

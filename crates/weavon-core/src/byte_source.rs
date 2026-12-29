@@ -58,6 +58,32 @@ pub trait ByteSource: Send + Sync {
     }
 }
 
+/// Collects a source for a reader or a replay hook that needs contiguous bytes.
+/// Checks the conversion limit before reserving space and the stop between reads.
+pub fn collect_source(source: &dyn ByteSource, context: &crate::Context) -> crate::Result<Vec<u8>> {
+    context.check_deadline()?;
+    let length = source.len();
+    if length > context.limits.max_input_size {
+        return Err(crate::Error::Parse(
+            cold!("input exceeds the configured byte limit").into(),
+        ));
+    }
+    let no_space = || crate::Error::App(cold!("not enough memory for the input").into());
+    let len = usize::try_from(length).map_err(|_| no_space())?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| no_space())?;
+    while bytes.len() < len {
+        context.check_deadline()?;
+        let start = bytes.len();
+        bytes.resize((start + 64 * 1024).min(len), 0);
+        source
+            .read_exact_at(start as u64, &mut bytes[start..])
+            .map_err(|error| crate::error::io_error("input", "read", &error))?;
+    }
+    context.check_deadline()?;
+    Ok(bytes)
+}
+
 /// Bytes in memory, for example a `&[u8]`, a `Vec<u8>` or an `Arc<[u8]>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SliceSource<B>(pub B);
