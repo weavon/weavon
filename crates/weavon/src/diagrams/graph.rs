@@ -418,7 +418,8 @@ impl Layout<'_> {
         limits: Limits,
         budget: &Budget,
     ) -> crate::StrResult<Drawing> {
-        let room = label_room(&edges.labels).max(edges.end_room);
+        let room =
+            label_room(&edges.labels, self.metrics.drawing.orthogonal_edges).max(edges.end_room);
         let layout = compute_layout(self, sizes, &edges.pairs, groups, room, limits, budget)?;
         let boxes = node_boxes(&layout.node_center, sizes);
         let end = |endpoint| match endpoint {
@@ -543,7 +544,7 @@ pub(crate) fn render_with(
         Vec::new()
     };
     let mut labels = Vec::new();
-    for (index, (edge, points)) in graph.edges.iter().zip(routes).enumerate() {
+    for (index, (edge, points)) in graph.edges.iter().zip(&routes).enumerate() {
         budget.step()?;
         if points.is_empty() {
             continue;
@@ -561,14 +562,17 @@ pub(crate) fn render_with(
             }
         }
         svg.graph_edge(
-            &points,
+            points,
             bridges.get(index).map_or(&[], Vec::as_slice),
             paint,
             edge.stroke,
             (edge.tail, edge.head),
         );
         if let Some(label) = &edge.label {
-            labels.push((points, label.as_str()));
+            labels.push(EdgeLabel {
+                route: index,
+                label: label.as_str(),
+            });
         }
     }
     let mut obstacles = boxes;
@@ -604,7 +608,15 @@ pub(crate) fn render_with(
             },
         );
     }
-    draw_edge_labels(&mut svg, labels, &obstacles, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        labels,
+        &obstacles,
+        &layout.group_boxes,
+        &routes,
+        graph.direction,
+        budget,
+    )?;
     Ok(svg)
 }
 

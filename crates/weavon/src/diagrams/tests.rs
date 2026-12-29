@@ -1648,68 +1648,76 @@ fn dividers(svg: &str) -> Vec<Segment> {
         .collect()
 }
 
-pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
-    let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
-    let mut segments = Vec::new();
-    for part in body.split("<path d=\"").skip(1) {
-        let data = &part[..part.find('"').unwrap_or(0)];
-        let mut spaced = String::with_capacity(data.len() + 8);
-        for c in data.chars() {
-            if c.is_ascii_alphabetic() {
-                spaced.push(' ');
-                spaced.push(c);
-                spaced.push(' ');
-            } else {
-                spaced.push(c);
-            }
+fn path_segments(data: &str) -> Vec<Segment> {
+    let mut spaced = String::with_capacity(data.len() + 8);
+    for c in data.chars() {
+        if c.is_ascii_alphabetic() {
+            spaced.push(' ');
+            spaced.push(c);
+            spaced.push(' ');
+        } else {
+            spaced.push(c);
         }
-        let mut tokens = spaced.split_whitespace();
-        let mut last: Option<(f64, f64)> = None;
-        let mut command = "M";
-        while let Some(token) = tokens.next() {
-            if matches!(token, "M" | "L" | "Q" | "A") {
-                command = token;
-                continue;
+    }
+    let mut tokens = spaced.split_whitespace();
+    let mut segments = Vec::new();
+    let mut last: Option<(f64, f64)> = None;
+    let mut command = "M";
+    while let Some(token) = tokens.next() {
+        if matches!(token, "M" | "L" | "Q" | "A") {
+            command = token;
+            continue;
+        }
+        let (Ok(x), Some(Ok(y))) = (token.parse::<f64>(), tokens.next().map(str::parse::<f64>))
+        else {
+            continue;
+        };
+        if command == "A" {
+            // Skip rotation and the two flags; an arc has no straight segment.
+            if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                tokens.nth(3).map(str::parse::<f64>),
+                tokens.next().map(str::parse::<f64>),
+            ) {
+                last = Some((end_x, end_y));
             }
-            let (Ok(x), Some(Ok(y))) = (token.parse::<f64>(), tokens.next().map(str::parse::<f64>))
-            else {
-                continue;
-            };
-            if command == "A" {
-                // Skip rotation and the two flags; an arc has no straight segment.
-                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
-                    tokens.nth(3).map(str::parse::<f64>),
-                    tokens.next().map(str::parse::<f64>),
-                ) {
-                    last = Some((end_x, end_y));
-                }
-                continue;
-            }
-            if command == "Q" {
-                if let Some(previous) = last {
-                    segments.push((previous, (x, y)));
-                }
-                last = Some((x, y));
-                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
-                    tokens.next().map(str::parse::<f64>),
-                    tokens.next().map(str::parse::<f64>),
-                ) {
-                    if let Some(previous) = last {
-                        segments.push((previous, (end_x, end_y)));
-                    }
-                    last = Some((end_x, end_y));
-                }
-                continue;
-            }
-            if command == "L"
-                && let Some(previous) = last
-            {
+            continue;
+        }
+        if command == "Q" {
+            if let Some(previous) = last {
                 segments.push((previous, (x, y)));
             }
             last = Some((x, y));
+            if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                tokens.next().map(str::parse::<f64>),
+                tokens.next().map(str::parse::<f64>),
+            ) {
+                if let Some(previous) = last {
+                    segments.push((previous, (end_x, end_y)));
+                }
+                last = Some((end_x, end_y));
+            }
+            continue;
         }
+        if command == "L"
+            && let Some(previous) = last
+        {
+            segments.push((previous, (x, y)));
+        }
+        last = Some((x, y));
     }
     segments
+}
+
+pub(super) fn arrow_paths(svg: &str) -> Vec<Vec<Segment>> {
+    let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
+    body.split("<path d=\"")
+        .skip(1)
+        .map(|part| path_segments(&part[..part.find('"').unwrap_or(0)]))
+        .collect()
+}
+
+pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
+    arrow_paths(svg).into_iter().flatten().collect()
 }
 
 fn text_point(svg: &str, content: &str) -> (f64, f64) {
@@ -1929,9 +1937,8 @@ fn filled_boxes(svg: &str, fill: &str, rounded: Option<bool>) -> Vec<Rect> {
 
 /// Checks that the edge label boxes of a drawing overlap neither each
 /// other nor a node box.
-fn assert_labels_apart(svg: &str) {
-    let theme = super::theme::Theme::mermaid_default();
-    let labels = filled_boxes(svg, theme.background, Some(true));
+fn assert_labels_apart(svg: &str, fill: &str, theme: super::theme::Theme) {
+    let labels = filled_boxes(svg, fill, Some(true));
     assert!(labels.len() >= 3, "too few labels: {svg}");
     for (index, a) in labels.iter().enumerate() {
         for b in &labels[index + 1..] {
@@ -1972,14 +1979,19 @@ fn edge_labels_do_not_overlap() {
     // Parallel edges have exactly the same line.
     let parallel = "A -->|one| B\nA -->|two| B\nA -->|three| B\n";
     for direction in ["TD", "BT", "LR", "RL"] {
-        assert_labels_apart(&render("mermaid", &format!("flowchart {direction}\n{fan}")));
-        assert_labels_apart(&render(
-            "mermaid",
-            &format!("flowchart {direction}\n{parallel}"),
-        ));
+        let theme = super::theme::Theme::mermaid_default();
+        for edges in [fan, parallel] {
+            let svg = render("mermaid", &format!("flowchart {direction}\n{edges}"));
+            assert_labels_apart(&svg, "#cccccc", theme);
+        }
     }
-    assert_labels_apart(&render(
-        "dot",
-        "digraph { a -> b [label=\"one\"]; a -> b [label=\"two\"]; a -> b [label=\"three\"] }",
-    ));
+    let theme = super::theme::Theme::weavon_default();
+    assert_labels_apart(
+        &render(
+            "dot",
+            "digraph { a -> b [label=\"one\"]; a -> b [label=\"two\"]; a -> b [label=\"three\"] }",
+        ),
+        theme.background,
+        theme,
+    );
 }

@@ -31,7 +31,8 @@ pub(crate) struct Metrics {
     pub(crate) group_pad: f64,
     /// The space between two sibling group borders.
     pub(crate) group_gap: f64,
-    /// The extra rank gap where a group border has a title line.
+    /// The extra rank gap where a group border has a title line, with
+    /// room for edge labels and lanes above the title.
     pub(crate) group_rank_extra: f64,
     /// The horizontal padding of a node label.
     pub(crate) node_pad_x: f64,
@@ -70,7 +71,7 @@ impl Metrics {
             node_gap: 40.0,
             group_pad: 24.0,
             group_gap: 24.0,
-            group_rank_extra: 45.0,
+            group_rank_extra: 133.0,
             node_pad_x: 16.0,
             node_pad_y: 12.0,
             node_min_width: 120.0,

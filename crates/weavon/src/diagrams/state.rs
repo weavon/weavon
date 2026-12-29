@@ -470,7 +470,7 @@ pub(crate) fn render_state(
     }
 
     let mut svg = Svg::with_metrics(ids, *theme, &super::metrics::Metrics::MERMAID);
-    let mut edge_labels = Vec::new();
+    let mut transitions = layout::Transitions::default();
     let mut node_boxes = Vec::new();
     draw_scope(
         &diagram,
@@ -478,11 +478,22 @@ pub(crate) fn render_state(
         &scope_layouts,
         (0.0, 0.0),
         &mut svg,
-        &mut edge_labels,
+        &mut transitions,
         &mut node_boxes,
         budget,
     )?;
-    draw_edge_labels(&mut svg, edge_labels, &node_boxes, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        transitions.labels,
+        &node_boxes,
+        &[],
+        &transitions.routes,
+        diagram
+            .scopes
+            .first()
+            .map_or(Direction::default(), |scope| scope.direction),
+        budget,
+    )?;
     svg.finish_titled("State diagram", diagram.title.as_deref())
 }
 

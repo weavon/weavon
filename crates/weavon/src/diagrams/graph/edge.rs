@@ -2,10 +2,13 @@
 
 use weavon_ast::SortCold as _;
 
-use super::{Endpoint, Layout, Shape};
+use super::{Direction, Endpoint, Layout, Shape};
 use crate::diagrams::budget::Budget;
+use crate::diagrams::chart::wrap;
 use crate::diagrams::graph::layout::{BoxLayout, Rect};
-use crate::diagrams::svg::{Anchor, LINE_HEIGHT, Svg, label_lines, label_size};
+use crate::diagrams::svg::{
+    Anchor, FONT_SIZE, LINE_HEIGHT, Paint, Svg, label_lines, label_size, text_width,
+};
 
 type Point = (f64, f64);
 
@@ -33,13 +36,37 @@ fn self_loop(center: Point, (width, height): Point, shape: Shape, number: usize)
     vec![(start, top), (right, top), (right, bottom), (start, bottom)]
 }
 
+/// The widest line of an edge label before the label wraps.
+const EDGE_LABEL_WIDTH: f64 = 160.0;
+
+/// The lines of an edge label, with long lines wrapped to fit a lane.
+fn edge_label_lines(label: &str, mermaid: bool) -> Vec<String> {
+    let source = label_lines(label);
+    if !mermaid
+        || source
+            .iter()
+            .all(|line| text_width(line) <= EDGE_LABEL_WIDTH)
+    {
+        return source;
+    }
+    let mut lines = Vec::new();
+    for line in source {
+        if text_width(&line) > EDGE_LABEL_WIDTH {
+            lines.extend(wrap(&line, EDGE_LABEL_WIDTH, FONT_SIZE));
+        } else {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// The distance that the largest of `labels` adds between two ranks.
-pub(crate) fn label_room(labels: &[Option<&str>]) -> f64 {
+pub(crate) fn label_room(labels: &[Option<&str>], mermaid: bool) -> f64 {
     const MAX_LINES: usize = 5;
     let lines = labels
         .iter()
         .flatten()
-        .map(|label| label_lines(label).len());
+        .map(|label| edge_label_lines(label, mermaid).len());
     match lines.max() {
         Some(lines) => lines.min(MAX_LINES) as f64 * LINE_HEIGHT + 6.0,
         None => 0.0,
@@ -48,14 +75,23 @@ pub(crate) fn label_room(labels: &[Option<&str>]) -> f64 {
 
 /// Draws an edge label centered at `(x, y)`.
 fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, lines: &[String], (width, height): Point) {
-    let theme = svg.theme();
-    svg.rect(
+    let mermaid = svg.metrics.orthogonal_edges;
+    svg.rect_painted(
         x - width / 2.0 - 6.0,
         y - height / 2.0 - 2.0,
         width + 12.0,
         height + 4.0,
         (height + 4.0) / 2.0,
-        theme.background,
+        if mermaid {
+            "#cccccc"
+        } else {
+            svg.theme().background
+        },
+        Paint {
+            stroke: mermaid.then_some("none"),
+            opacity: mermaid.then_some("0.5"),
+            ..Paint::default()
+        },
         false,
     );
     svg.text(x, y, lines, Anchor::Middle, false);
@@ -272,7 +308,16 @@ pub(crate) fn route(
         let mut width = 0.0_f64;
         for &i in group {
             if let Some(&Some(label)) = labels.get(i) {
-                width = width.max(turn(label_size(&label_lines(label)), horizontal).0 + 16.0);
+                width = width.max(
+                    turn(
+                        label_size(&edge_label_lines(
+                            label,
+                            layout.metrics.drawing.orthogonal_edges,
+                        )),
+                        horizontal,
+                    )
+                    .0 + 16.0,
+                );
             }
         }
         for (number, &i) in group.iter().enumerate() {
@@ -367,8 +412,10 @@ fn simplify(mut points: Vec<Point>) -> Vec<Point> {
     points
 }
 
-/// A label of an edge and the points of that edge.
-pub(crate) type EdgeLabel<'a> = (Vec<Point>, &'a str);
+pub(crate) struct EdgeLabel<'a> {
+    pub(crate) route: usize,
+    pub(crate) label: &'a str,
+}
 
 /// The fractions of an edge that a label tries, nearest to the middle first.
 const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
@@ -379,34 +426,393 @@ pub(crate) fn draw_edge_labels(
     svg: &mut Svg,
     labels: Vec<EdgeLabel>,
     obstacles: &[Rect],
+    group_boxes: &[Option<Rect>],
+    routes: &[Vec<Point>],
+    direction: Direction,
     budget: &Budget,
 ) -> crate::StrResult<()> {
-    let mut taken: Vec<Rect> = Vec::new();
+    let areas = LabelAreas {
+        obstacles,
+        group_boxes,
+        routes,
+    };
+    let aligned = if svg.metrics.orthogonal_edges {
+        aligned_anchors(&labels, svg, direction, areas, budget)?
+    } else {
+        Vec::new()
+    };
+    let mut taken = Vec::with_capacity(labels.len());
 
-    for (points, label) in labels {
+    for (index, EdgeLabel { route, label }) in labels.into_iter().enumerate() {
         if budget.spent() {
             break;
         }
-        let lines = label_lines(label);
+        let lines = edge_label_lines(label, svg.metrics.orthogonal_edges);
         let (width, height) = svg.metrics.label_size(&lines);
         let size = (width + 12.0, height + 4.0);
-        let anchor = free_anchor(
-            &points,
-            size,
-            &taken,
-            obstacles,
-            svg.metrics.orthogonal_edges,
-            budget,
-        );
-        taken.push((
-            anchor.0 - size.0 / 2.0,
-            anchor.1 - size.1 / 2.0,
-            anchor.0 + size.0 / 2.0,
-            anchor.1 + size.1 / 2.0,
-        ));
+        let own = LabelRoutes {
+            own: route,
+            all: if svg.metrics.orthogonal_edges {
+                routes
+            } else {
+                &[]
+            },
+        };
+        let anchor = aligned
+            .get(index)
+            .copied()
+            .flatten()
+            .filter(|&anchor| anchor_free(anchor, size, own, &taken, obstacles))
+            .unwrap_or_else(|| {
+                free_anchor(
+                    &routes[route],
+                    own,
+                    size,
+                    &taken,
+                    obstacles,
+                    svg.metrics.orthogonal_edges,
+                    budget,
+                )
+            });
+        taken.push(label_box(anchor, size));
         draw_edge_label(svg, anchor.0, anchor.1, &lines, (width, height));
     }
     budget.check()
+}
+
+fn label_box(anchor: Point, size: Point) -> Rect {
+    (
+        anchor.0 - size.0 / 2.0,
+        anchor.1 - size.1 / 2.0,
+        anchor.0 + size.0 / 2.0,
+        anchor.1 + size.1 / 2.0,
+    )
+}
+
+fn anchor_free(
+    anchor: Point,
+    size: Point,
+    routes: LabelRoutes<'_>,
+    taken: &[Rect],
+    obstacles: &[Rect],
+) -> bool {
+    let candidate = label_box(anchor, size);
+    !taken.iter().any(|other| boxes_overlap(&candidate, other))
+        && !obstacles
+            .iter()
+            .any(|other| boxes_overlap(&candidate, other))
+        && !routes.all.iter().enumerate().any(|(index, other)| {
+            index != routes.own
+                && other
+                    .windows(2)
+                    .any(|pair| enters(pair[0], pair[1], &candidate))
+        })
+}
+
+#[derive(Clone, Copy)]
+struct LabelAreas<'a> {
+    obstacles: &'a [Rect],
+    group_boxes: &'a [Option<Rect>],
+    routes: &'a [Vec<Point>],
+}
+
+/// A segment of an edge along the rank direction where a label can sit.
+struct LabelSlot {
+    across: f64,
+    intervals: Vec<(f64, f64)>,
+    inside_group: bool,
+}
+
+fn subtract_interval(intervals: &mut Vec<(f64, f64)>, (low, high): (f64, f64)) {
+    if high <= low {
+        return;
+    }
+    let mut split = None;
+    intervals.retain_mut(|(from, to)| {
+        if high <= *from || low >= *to {
+            return true;
+        }
+        if low > *from {
+            if high < *to {
+                split = Some((high, *to));
+            }
+            *to = low;
+            true
+        } else {
+            *from = high;
+            high < *to
+        }
+    });
+    if let Some(part) = split {
+        intervals.push(part);
+    }
+}
+
+/// The segments of each edge along the rank direction where its label fits.
+fn label_slots(
+    points: &[Point],
+    size: Point,
+    own: usize,
+    horizontal: bool,
+    areas: LabelAreas<'_>,
+    budget: &Budget,
+) -> crate::StrResult<Vec<LabelSlot>> {
+    let (flow_size, across_size) = if horizontal {
+        (size.0, size.1)
+    } else {
+        (size.1, size.0)
+    };
+    let along = |point: Point| {
+        if horizontal {
+            (point.0, point.1)
+        } else {
+            (point.1, point.0)
+        }
+    };
+    let rect_bounds = |rect: &Rect| {
+        if horizontal {
+            (rect.0, rect.1, rect.2, rect.3)
+        } else {
+            (rect.1, rect.0, rect.3, rect.2)
+        }
+    };
+    let mut slots = Vec::new();
+    for pair in points.windows(2) {
+        budget.step()?;
+        let (start, end) = (along(pair[0]), along(pair[1]));
+        if (end.1 - start.1).abs() > 0.1 {
+            continue;
+        }
+        let across = start.1;
+        let low = start.0.min(end.0) + flow_size / 2.0;
+        let high = start.0.max(end.0) - flow_size / 2.0;
+        if high - low <= 0.5 {
+            continue;
+        }
+        let middle = f64::midpoint(start.0, end.0);
+        let (x, y) = if horizontal {
+            (middle, across)
+        } else {
+            (across, middle)
+        };
+        let inside_group = areas
+            .group_boxes
+            .iter()
+            .flatten()
+            .any(|group| group.0 < x && x < group.2 && group.1 < y && y < group.3);
+        let across_low = across - across_size / 2.0;
+        let across_high = across + across_size / 2.0;
+        let mut intervals = vec![(low, high)];
+        for rect in areas.obstacles {
+            let (flow0, across0, flow1, across1) = rect_bounds(rect);
+            if across_high > across0 && across_low < across1 {
+                subtract_interval(
+                    &mut intervals,
+                    (flow0 - flow_size / 2.0, flow1 + flow_size / 2.0),
+                );
+            }
+        }
+        for (index, route) in areas.routes.iter().enumerate() {
+            if intervals.is_empty() {
+                break;
+            }
+            budget.step()?;
+            if index == own {
+                continue;
+            }
+            for segment in route.windows(2) {
+                let (a, b) = (along(segment[0]), along(segment[1]));
+                let (flow_low, flow_high) = (a.0.min(b.0), a.0.max(b.0));
+                let (segment_low, segment_high) = (a.1.min(b.1), a.1.max(b.1));
+                if (b.1 - a.1).abs() < 0.1 {
+                    if a.1 > across_low && a.1 < across_high {
+                        subtract_interval(
+                            &mut intervals,
+                            (flow_low - flow_size / 2.0, flow_high + flow_size / 2.0),
+                        );
+                    }
+                } else if (b.0 - a.0).abs() < 0.1
+                    && (segment_high > across_low && segment_low < across_high)
+                {
+                    subtract_interval(
+                        &mut intervals,
+                        (a.0 - flow_size / 2.0, a.0 + flow_size / 2.0),
+                    );
+                }
+            }
+        }
+        intervals.retain(|&(from, to)| to - from > 1e-6);
+        if !intervals.is_empty() {
+            slots.push(LabelSlot {
+                across,
+                intervals,
+                inside_group,
+            });
+        }
+    }
+    if slots.iter().any(|slot| slot.inside_group) {
+        slots.retain(|slot| slot.inside_group);
+    }
+    Ok(slots)
+}
+
+/// The labels that can share `row` without their boxes overlapping.
+fn select_on_row(
+    row: f64,
+    horizontal: bool,
+    remaining: &[usize],
+    slots: &[Vec<LabelSlot>],
+    sizes: &[Point],
+    middles: &[Point],
+) -> Vec<(usize, Point)> {
+    const LABEL_GAP: f64 = 4.0;
+    let mut candidates: Vec<(usize, Point, f64, f64)> = Vec::new();
+    for &index in remaining {
+        let half = if horizontal {
+            sizes[index].1 / 2.0
+        } else {
+            sizes[index].0 / 2.0
+        };
+        let mut chosen: Option<(f64, Point, f64, f64)> = None;
+        for slot in &slots[index] {
+            if !slot
+                .intervals
+                .iter()
+                .any(|&(from, to)| row >= from && row <= to)
+            {
+                continue;
+            }
+            let anchor = if horizontal {
+                (row, slot.across)
+            } else {
+                (slot.across, row)
+            };
+            let dx = anchor.0 - middles[index].0;
+            let dy = anchor.1 - middles[index].1;
+            let distance = dx * dx + dy * dy;
+            let low = slot.across - half;
+            let high = slot.across + half;
+            if chosen.is_none_or(|(best, _, _, _)| distance < best) {
+                chosen = Some((distance, anchor, low, high));
+            }
+        }
+        if let Some((_, anchor, low, high)) = chosen {
+            candidates.push((index, anchor, low, high));
+        }
+    }
+    candidates.sort_cold_by(|a, b| {
+        a.3.total_cmp(&b.3)
+            .then(a.2.total_cmp(&b.2))
+            .then(a.0.cmp(&b.0))
+    });
+    let mut selected = Vec::new();
+    let mut last_high = f64::NEG_INFINITY;
+    for (index, anchor, low, high) in candidates {
+        if low >= last_high + LABEL_GAP {
+            selected.push((index, anchor));
+            last_high = high;
+        }
+    }
+    selected
+}
+
+/// The places where several labels share a row (`TB`, `BT`) or a column
+/// (`LR`, `RL`) on their edges.
+fn aligned_anchors(
+    labels: &[EdgeLabel],
+    svg: &Svg,
+    direction: Direction,
+    areas: LabelAreas<'_>,
+    budget: &Budget,
+) -> crate::StrResult<Vec<Option<Point>>> {
+    let mut aligned = vec![None; labels.len()];
+    if labels.len() < 2 {
+        return Ok(aligned);
+    }
+    let horizontal = direction.horizontal();
+    let mut sizes = Vec::with_capacity(labels.len());
+    let mut middles = Vec::with_capacity(labels.len());
+    let mut slots = Vec::with_capacity(labels.len());
+    for edge in labels {
+        let lines = edge_label_lines(edge.label, true);
+        let (width, height) = svg.metrics.label_size(&lines);
+        let size = (width + 12.0, height + 4.0);
+        sizes.push(size);
+        middles.push(EdgePath::new(&areas.routes[edge.route]).at(0.5).0);
+        slots.push(label_slots(
+            &areas.routes[edge.route],
+            size,
+            edge.route,
+            horizontal,
+            areas,
+            budget,
+        )?);
+    }
+    let mut remaining: Vec<usize> = (0..labels.len())
+        .filter(|&index| !slots[index].is_empty())
+        .collect();
+    while remaining.len() >= 2 && !budget.spent() {
+        let mut events: Vec<(f64, i32, usize)> = Vec::new();
+        for &index in &remaining {
+            budget.step()?;
+            for slot in &slots[index] {
+                for &(from, to) in &slot.intervals {
+                    events.push((from, 1, index));
+                    events.push((to, -1, index));
+                }
+            }
+        }
+        events.sort_cold_by(|a, b| a.0.total_cmp(&b.0));
+        let mut counts = vec![0_u32; labels.len()];
+        let mut active = 0_usize;
+        let mut best = Vec::new();
+        let mut position = 0;
+        while position < events.len() {
+            let coordinate = events[position].0;
+            while position < events.len() && events[position].0 == coordinate {
+                let (_, change, index) = events[position];
+                let before = counts[index];
+                if change > 0 {
+                    counts[index] += 1;
+                } else {
+                    counts[index] = counts[index].saturating_sub(1);
+                }
+                if before == 0 && counts[index] > 0 {
+                    active += 1;
+                } else if before > 0 && counts[index] == 0 {
+                    active -= 1;
+                }
+                position += 1;
+            }
+            if position >= events.len() {
+                break;
+            }
+            let next = events[position].0;
+            if next - coordinate <= 1e-6 || active < 2 || active <= best.len() {
+                continue;
+            }
+            if budget.spent() {
+                break;
+            }
+            budget.step()?;
+            let row = f64::midpoint(coordinate, next);
+            let selected = select_on_row(row, horizontal, &remaining, &slots, &sizes, &middles);
+            if selected.len() < 2 {
+                continue;
+            }
+            if selected.len() > best.len() {
+                best = selected;
+            }
+        }
+        if best.is_empty() {
+            break;
+        }
+        for (index, anchor) in best {
+            aligned[index] = Some(anchor);
+        }
+        remaining.retain(|&index| aligned[index].is_none());
+    }
+    Ok(aligned)
 }
 
 fn boxes_overlap(a: &Rect, b: &Rect) -> bool {
@@ -429,10 +835,15 @@ pub(crate) fn node_boxes(centers: &[(f64, f64)], sizes: &[(f64, f64)]) -> Vec<Re
         .collect()
 }
 
-/// Returns a place for the center of a label box of `size` near the edge
-/// `points` that overlaps no box in `taken` and no box in `obstacles`.
+#[derive(Clone, Copy)]
+struct LabelRoutes<'a> {
+    own: usize,
+    all: &'a [Vec<Point>],
+}
+
 fn free_anchor(
     points: &[(f64, f64)],
+    routes: LabelRoutes<'_>,
     size: (f64, f64),
     taken: &[Rect],
     obstacles: &[Rect],
@@ -440,19 +851,8 @@ fn free_anchor(
     budget: &Budget,
 ) -> (f64, f64) {
     let path = EdgePath::new(points);
-    let free = |anchor: (f64, f64)| {
-        let candidate = (
-            anchor.0 - size.0 / 2.0,
-            anchor.1 - size.1 / 2.0,
-            anchor.0 + size.0 / 2.0,
-            anchor.1 + size.1 / 2.0,
-        );
-        !taken.iter().any(|other| boxes_overlap(&candidate, other))
-            && !obstacles
-                .iter()
-                .any(|other| boxes_overlap(&candidate, other))
-    };
-    let margin = ((size.1 + 8.0) / path.total).min(0.25);
+    let free = |anchor: (f64, f64)| anchor_free(anchor, size, routes, taken, obstacles);
+    let margin = ((size.1 + 8.0) / path.total).min(if orthogonal { 0.12 } else { 0.25 });
     for (ring, factor) in LABEL_ACROSS_FACTORS.into_iter().enumerate() {
         let factor = if orthogonal {
             factor
@@ -488,6 +888,7 @@ fn free_anchor(
         .iter()
         .chain(obstacles)
         .map(|other| other.3)
+        .chain(routes.all.iter().flatten().map(|p| p.1))
         .fold(f64::NEG_INFINITY, f64::max);
     let ((x, _), _) = path.at(0.5);
     let y = if bottom.is_finite() {

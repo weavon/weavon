@@ -49,6 +49,7 @@ pub(super) fn compute_scope_layout(
             .iter()
             .map(|edge| edge.label.as_deref())
             .collect::<Vec<_>>(),
+        true,
     );
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
@@ -195,6 +196,12 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
     }
 }
 
+#[derive(Default)]
+pub(super) struct Transitions<'a> {
+    pub(super) labels: Vec<EdgeLabel<'a>>,
+    pub(super) routes: Vec<Vec<(f64, f64)>>,
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the recursion passes one drawing state as separate parts"
@@ -205,7 +212,7 @@ pub(super) fn draw_scope<'a>(
     layouts: &[Option<ScopeLayout>],
     offset: (f64, f64),
     svg: &mut Svg,
-    edge_labels: &mut Vec<EdgeLabel<'a>>,
+    transitions: &mut Transitions<'a>,
     node_boxes: &mut Vec<(f64, f64, f64, f64)>,
     budget: &Budget,
 ) -> crate::StrResult<()> {
@@ -341,7 +348,7 @@ pub(super) fn draw_scope<'a>(
                         layouts,
                         (inner_x, inner_y),
                         svg,
-                        edge_labels,
+                        transitions,
                         node_boxes,
                         budget,
                     )?;
@@ -385,8 +392,12 @@ pub(super) fn draw_scope<'a>(
             Some(Marker::Arrow),
         );
         if let Some(label) = &edge.label {
-            edge_labels.push((points, label.as_str()));
+            transitions.labels.push(EdgeLabel {
+                route: transitions.routes.len(),
+                label: label.as_str(),
+            });
         }
+        transitions.routes.push(points);
     }
 
     draw_notes(scope, sl, offset, svg);

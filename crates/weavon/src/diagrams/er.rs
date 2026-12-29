@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::budget::Budget;
 use super::graph::{Connections, Drawing, Layout};
-use super::graph::{Direction, Endpoint, Limits, check_label, draw_edge_labels};
+use super::graph::{Direction, EdgeLabel, Endpoint, Limits, check_label, draw_edge_labels};
 use super::metrics::Metrics;
 use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
@@ -505,17 +505,20 @@ fn layout_and_draw(
     let mut labels = Vec::new();
 
     // Draw relationship lines first (behind entity boxes).
-    for (rel, points) in diagram.relations.iter().zip(routes) {
+    for (index, (rel, points)) in diagram.relations.iter().zip(&routes).enumerate() {
         budget.step()?;
         svg.polyline_rounded(
-            &points,
+            points,
             Paint::default(),
             rel.stroke,
             Some(rel.left.marker()),
             Some(rel.right.marker()),
         );
         if let Some(label) = &rel.label {
-            labels.push((points, label.as_str()));
+            labels.push(EdgeLabel {
+                route: index,
+                label: label.as_str(),
+            });
         }
     }
 
@@ -646,7 +649,15 @@ fn layout_and_draw(
     }
 
     // Draw relationship labels on top.
-    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        labels,
+        &boxes,
+        &layout.group_boxes,
+        &routes,
+        diagram.direction,
+        budget,
+    )?;
 
     svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }

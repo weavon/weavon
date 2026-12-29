@@ -60,6 +60,7 @@ struct Span {
 struct Port {
     edge: usize,
     side: usize,
+    base: f64,
     other: f64,
     opposite: usize,
     extent: f64,
@@ -91,9 +92,7 @@ impl OrthogonalInput<'_> {
         }
     }
 
-    fn spans(&self) -> Vec<Span> {
-        let nodes = self.node_center.len();
-        let mut counts = vec![0usize; 2 * (nodes + self.group_boxes.len())];
+    fn spans(&self) -> (Vec<Span>, Vec<Port>) {
         let mut ports = Vec::with_capacity(2 * self.router.ranks.chains.len());
         let mut spans = vec![Span::default(); self.router.ranks.chains.len()];
         for (edge, chain) in self.router.ranks.chains.iter().enumerate() {
@@ -116,41 +115,62 @@ impl OrthogonalInput<'_> {
                 last,
                 ports: [ends[0].1, ends[1].1],
             };
-            for (side, &(id, _, extent)) in ends.iter().enumerate() {
+            for (side, &(id, base, extent)) in ends.iter().enumerate() {
                 let (other_id, other, _) = ends[1 - side];
-                counts[2 * id + side] += 1;
                 ports.push(Port {
                     side: 2 * id + side,
                     edge,
+                    base,
                     other,
                     opposite: 2 * other_id + (1 - side),
                     extent,
                 });
             }
         }
-        let spacing = self.router.metrics.port_spacing;
-        let single = |side: usize| side >= 2 * nodes && counts[side] == 1;
-        for port in &mut ports {
-            if single(port.opposite) {
-                port.other += spacing / 2.0;
+        self.assign_ports(&mut spans, &ports);
+        (spans, ports)
+    }
+
+    fn assign_ports(&self, spans: &mut [Span], ports: &[Port]) {
+        let nodes = self.node_center.len();
+        let mut counts = vec![0usize; 2 * (nodes + self.group_boxes.len())];
+        for port in ports {
+            if let Some(count) = counts.get_mut(port.side) {
+                *count += 1;
             }
         }
-        ports.sort_cold_by(|a, b| a.side.cmp(&b.side).then(a.other.total_cmp(&b.other)));
-        for entries in ports.chunk_by(|a, b| a.side == b.side) {
-            let side = entries[0].side;
-            let count = entries.len() as f64;
-            let step =
-                (spacing * count).min((entries[0].extent - 16.0).max(0.0)) / (count - 1.0).max(1.0);
-            for (rank, entry) in entries.iter().enumerate() {
+        let spacing = self.router.metrics.port_spacing;
+        let single = |side: usize| side >= 2 * nodes && counts.get(side) == Some(&1);
+        let key = |p: &Port| {
+            p.other
+                + if single(p.opposite) {
+                    spacing / 2.0
+                } else {
+                    0.0
+                }
+        };
+        let mut order: Vec<usize> = (0..ports.len()).collect();
+        order.sort_cold_by(|&a, &b| {
+            ports[a]
+                .side
+                .cmp(&ports[b].side)
+                .then(key(&ports[a]).total_cmp(&key(&ports[b])))
+        });
+        for group in order.chunk_by(|&a, &b| ports[a].side == ports[b].side) {
+            let side = ports[group[0]].side;
+            let count = group.len() as f64;
+            let extent = ports[group[0]].extent;
+            let step = (spacing * count).min((extent - 16.0).max(0.0)) / (count - 1.0).max(1.0);
+            for (rank, &index) in group.iter().enumerate() {
+                let port = ports[index];
                 let offset = if single(side) {
                     spacing / 2.0
                 } else {
                     (rank as f64 - (count - 1.0) / 2.0) * step
                 };
-                spans[entry.edge].ports[side % 2] += offset;
+                spans[port.edge].ports[port.side % 2] = port.base + offset;
             }
         }
-        spans
     }
 
     fn long_lane(&self, span: &Span, used: &[f64]) -> StrResult<Option<f64>> {
@@ -158,7 +178,6 @@ impl OrthogonalInput<'_> {
         const GAP: f64 = 14.0;
         let [low, high] = span.ports;
         let mut obstacles = Vec::new();
-        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
         for layer in span.first + 1..span.last {
             for (item, center) in self.router.ranks.layers[layer]
                 .iter()
@@ -168,9 +187,33 @@ impl OrthogonalInput<'_> {
                     let a = center - item.along / 2.0 - CLEARANCE;
                     let b = center + item.along / 2.0 + CLEARANCE;
                     obstacles.push((a, b));
-                    left = left.min(a);
-                    right = right.max(b);
                 }
+            }
+        }
+        let horizontal = self.grid.direction.horizontal();
+        let across_span = (|| {
+            let first = self.grid.bands.get(span.first)?;
+            let last = self.grid.bands.get(span.last)?;
+            Some((first.center.min(last.center), first.center.max(last.center)))
+        })();
+        if let Some((across_low, across_high)) = across_span {
+            for box_rect in self.group_boxes.iter() {
+                let Some(&(x0, y0, x1, y1)) = box_rect.as_ref() else {
+                    continue;
+                };
+                let (along, across) = if horizontal {
+                    ((y0, y1), (x0, x1))
+                } else {
+                    ((x0, x1), (y0, y1))
+                };
+                let across_a = self.grid.rank_of(across.0);
+                let across_b = self.grid.rank_of(across.1);
+                let across_low_group = across_a.min(across_b);
+                let across_high_group = across_a.max(across_b);
+                if across_high_group <= across_low || across_low_group >= across_high {
+                    continue;
+                }
+                obstacles.push((along.0 - CLEARANCE, along.1 + CLEARANCE));
             }
         }
         let free = |x: f64| {
@@ -182,27 +225,61 @@ impl OrthogonalInput<'_> {
                 return Ok(Some(x));
             }
         }
-        let (left, right) = if left.is_finite() {
-            (left + CLEARANCE, right - CLEARANCE)
-        } else {
-            interval_of(low, high)
-        };
-        let prefer_left = (low + high) / 2.0 < (left + right) / 2.0;
-        for go_left in [prefer_left, !prefer_left] {
-            for attempt in 0..=self.router.ranks.chains.len() {
-                self.router.budget.step()?;
-                let step = GAP * attempt as f64;
-                let x = if go_left {
-                    left - GAP - step
-                } else {
-                    right + GAP + step
-                };
-                if free(x) {
-                    return Ok(Some(x));
+        if self.group_boxes.is_empty() {
+            let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(a, b) in &obstacles {
+                left = left.min(a);
+                right = right.max(b);
+            }
+            let (left, right) = if left.is_finite() {
+                (left + CLEARANCE, right - CLEARANCE)
+            } else {
+                interval_of(low, high)
+            };
+            let prefer_left = (low + high) / 2.0 < (left + right) / 2.0;
+            for go_left in [prefer_left, !prefer_left] {
+                for attempt in 0..=self.router.ranks.chains.len() {
+                    self.router.budget.step()?;
+                    let step = GAP * attempt as f64;
+                    let x = if go_left {
+                        left - GAP - step
+                    } else {
+                        right + GAP + step
+                    };
+                    if free(x) {
+                        return Ok(Some(x));
+                    }
                 }
             }
+            return Ok(None);
         }
-        Ok(None)
+        self.router.budget.step()?;
+        let mut blocked: Vec<Point> = obstacles;
+        for &lane in used {
+            blocked.push((lane - GAP, lane + GAP));
+        }
+        blocked.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let target = f64::midpoint(low, high);
+        let mut ranges = blocked.into_iter();
+        let Some((mut left, mut right)) = ranges.next() else {
+            return Ok(Some(target));
+        };
+        for (a, b) in ranges {
+            if a < right {
+                right = right.max(b);
+            } else if right >= target {
+                break;
+            } else {
+                (left, right) = (a, b);
+            }
+        }
+        Ok(Some(if target <= left || target >= right {
+            target
+        } else if target - left <= right - target {
+            left
+        } else {
+            right
+        }))
     }
 }
 
@@ -232,17 +309,31 @@ impl Router<'_> {
         };
         let mut middle = vec![Vec::new(); self.ranks.chains.len()];
         let mut runs: Vec<BoundaryRun> = Vec::new();
+        let (mut spans, mut ports) = input.spans();
+        let mut lanes = vec![None; spans.len()];
         let mut used = Vec::new();
-        let spans = input.spans();
+        for (edge, span) in spans.iter().enumerate() {
+            self.budget.step()?;
+            if span.last > span.first + 1 {
+                lanes[edge] = input.long_lane(span, &used)?;
+                if let Some(lane) = lanes[edge] {
+                    used.push(lane);
+                }
+            }
+        }
+        if !group_boxes.is_empty() && !used.is_empty() {
+            for port in &mut ports {
+                if let Some(lane) = lanes[port.edge] {
+                    port.other = lane;
+                }
+            }
+            input.assign_ports(&mut spans, &ports);
+        }
         for (edge, span) in spans.iter().enumerate() {
             self.budget.step()?;
             let [low, high] = span.ports;
-            let lane = if span.last > span.first + 1 {
-                let Some(x) = input.long_lane(span, &used)? else {
-                    continue;
-                };
-                used.push(x);
-                x
+            let lane = if let Some(lane) = lanes[edge] {
+                lane
             } else if span.last == span.first + 1 {
                 high
             } else {

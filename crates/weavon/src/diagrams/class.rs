@@ -13,8 +13,8 @@ use weavon_ast::slicing::SliceExt as _;
 use super::budget::Budget;
 use super::graph::{Connections, Drawing, Layout};
 use super::graph::{
-    Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, draw_edge_labels, label_room,
-    one_line,
+    Direction, EdgeLabel, Endpoint, Group, Limits, MAX_GROUPS, check_label, draw_edge_labels,
+    label_room, one_line,
 };
 use super::metrics::Metrics;
 use super::source::strip_comment;
@@ -735,10 +735,10 @@ fn layout_and_draw(
             Endpoint::Node(edge.to),
             edge.label.as_deref(),
         );
-        edges.end_room = edges.end_room.max(label_room(&[
-            edge.start_label.as_deref(),
-            edge.end_label.as_deref(),
-        ]));
+        edges.end_room = edges.end_room.max(label_room(
+            &[edge.start_label.as_deref(), edge.end_label.as_deref()],
+            true,
+        ));
     }
     for note in &diagram.notes {
         if let Some(class) = note.class {
@@ -789,23 +789,26 @@ fn layout_and_draw(
 
     // Relationships.
     let mut labels = Vec::new();
-    for (edge, points) in diagram.edges.iter().zip(routes) {
+    for (index, (edge, points)) in diagram.edges.iter().zip(&routes).enumerate() {
         budget.step()?;
         svg.polyline_rounded(
-            &points,
+            points,
             Paint::default(),
             edge.stroke,
             edge.start_marker,
             edge.end_marker,
         );
         if let Some(label) = &edge.start_label {
-            draw_endpoint_label(&mut svg, &points, label, true);
+            draw_endpoint_label(&mut svg, points, label, true);
         }
         if let Some(label) = &edge.end_label {
-            draw_endpoint_label(&mut svg, &points, label, false);
+            draw_endpoint_label(&mut svg, points, label, false);
         }
         if let Some(label) = &edge.label {
-            labels.push((points, label.as_str()));
+            labels.push(EdgeLabel {
+                route: index,
+                label: label.as_str(),
+            });
         }
     }
 
@@ -830,7 +833,15 @@ fn layout_and_draw(
         budget,
     )?;
 
-    draw_edge_labels(&mut svg, labels, &boxes, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        labels,
+        &boxes,
+        &layout.group_boxes,
+        &routes,
+        diagram.direction,
+        budget,
+    )?;
 
     svg.finish("Class diagram")
 }
