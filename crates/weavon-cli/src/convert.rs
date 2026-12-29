@@ -688,6 +688,7 @@ fn new_context(
     } else {
         Context::new(Box::new(crate::native_host(settings, inputs)))
     };
+    context.set_cancel_token(crate::termination::token());
     if let Some(trusted) = &settings.native.trusted {
         context.set_start_guard(trusted.clone());
     }

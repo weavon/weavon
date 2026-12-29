@@ -547,10 +547,18 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
 }
 
 pub(super) fn start_process(request: &ProcessRequest<'_>) -> io::Result<std::process::Child> {
+    launch(request, false)
+}
+
+fn launch(request: &ProcessRequest<'_>, _own_group: bool) -> io::Result<std::process::Child> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
     let mut command = Command::new(request.program);
+    #[cfg(unix)]
+    if _own_group {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
     command
         .args(request.arguments)
         .stdin(Stdio::piped())
@@ -619,7 +627,8 @@ fn run_process_inner(
         Ok(())
     };
     check_abort(false)?;
-    let mut child = start_process(request)?;
+    let own_group = cancel.is_some() || deadline.is_some();
+    let mut child = launch(request, own_group)?;
     let collector = PipeCollector::new(2);
     spawn_pipe_reader(
         0,
@@ -644,6 +653,11 @@ fn run_process_inner(
         collector.clone(),
     );
     let stop = |child: &mut std::process::Child, error: io::Error| {
+        #[cfg(unix)]
+        if own_group && let Ok(pid) = i32::try_from(child.id()) {
+            use nix::sys::signal::{Signal, killpg};
+            let _ = killpg(nix::unistd::Pid::from_raw(pid), Signal::SIGKILL);
+        }
         let _ = child.kill();
         let _ = child.wait();
         Err(error)

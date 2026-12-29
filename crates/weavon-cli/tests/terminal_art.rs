@@ -221,6 +221,8 @@ impl Screen {
     }
 
     fn feed(&mut self, text: &str) {
+        let mut synchronized = false;
+        let mut progress = false;
         let mut chars = text.chars().peekable();
         while let Some(c) = chars.next() {
             match c {
@@ -228,7 +230,32 @@ impl Screen {
                 '\n' => self.line_feed(),
                 '\u{7}' => {}
                 '\u{1b}' => {
-                    assert_eq!(chars.next(), Some('['), "only CSI sequences: {text:?}");
+                    let kind = chars.next();
+                    if kind == Some(']') {
+                        let command: String = chars.by_ref().take_while(|&c| c != '\x07').collect();
+                        let fields: Vec<_> = command.split(';').collect();
+                        match fields.as_slice() {
+                            ["9", "4", "1", value]
+                                if value.parse::<u8>().is_ok_and(|v| v <= 100) =>
+                            {
+                                progress = true
+                            }
+                            ["9", "4", "3", "0"] => progress = true,
+                            ["9", "4", "0", "0"] if progress => progress = false,
+                            _ => panic!("unexpected OSC {command:?}"),
+                        }
+                        continue;
+                    }
+                    assert_eq!(kind, Some('['), "unexpected escape: {text:?}");
+                    if chars.peek() == Some(&'?') {
+                        let mode = chars.by_ref().take(6).collect::<String>();
+                        match mode.as_str() {
+                            "?2026h" if !synchronized => synchronized = true,
+                            "?2026l" if synchronized => synchronized = false,
+                            _ => panic!("unexpected mode {mode:?}"),
+                        }
+                        continue;
+                    }
                     let mut parameter = String::new();
                     let end = loop {
                         let c = chars.next().unwrap();
@@ -255,6 +282,8 @@ impl Screen {
                 c => self.put(c),
             }
         }
+        assert!(!synchronized, "a synchronized frame stayed open");
+        assert!(!progress, "terminal progress was not cleared");
     }
 
     fn lines(&self) -> Vec<String> {
@@ -709,6 +738,9 @@ fn a_slow_conversion_names_its_stage_and_leaves_one_summary_line() {
         assert!(status.success(), "{text}");
         assert!(text.contains("Running slow.sh"), "{extra:?}: {text:?}");
         assert!(!text.contains("weavon-stage"));
+        assert!(text.contains("\x1b[?2026h"));
+        assert!(text.contains("\x1b]9;4;3;0\x07"));
+        assert!(text.contains("\x1b]9;4;0;0\x07"));
         let screen = screen(&text, (80, 24));
         assert!(!screen.has_art());
         assert_eq!(screen.count("Wrote out.html"), 1, "{:#?}", screen.lines());
@@ -815,6 +847,110 @@ fn a_slow_lua_script_prints_on_a_terminal_with_no_drawing() {
 }
 
 #[test]
+fn an_interrupt_drains_a_parallel_build_before_publication() {
+    let work = Work::new("interrupt-build");
+    std::fs::create_dir_all(work.dir.join("docs")).unwrap();
+    std::fs::create_dir_all(work.dir.join("out")).unwrap();
+    for name in ["a", "b", "c"] {
+        work.write(&format!("docs/{name}.md"), "# New\n");
+        work.write(&format!("out/{name}.html"), "previous");
+    }
+    let filter = work.slow_filter(6.0);
+    let args = [
+        "build",
+        "docs",
+        "--output-dir",
+        "out",
+        "-j",
+        "2",
+        "--force",
+        "--filter",
+        filter.to_str().unwrap(),
+    ];
+    let terminal = Terminal::start(&work, (80, 24), &args, &[]);
+    terminal.wait_for("Building 3 files");
+    terminal.interrupt();
+    let (status, text) = terminal.finish();
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(2)
+    );
+    screen(&text, (80, 24));
+    for name in ["a", "b", "c"] {
+        assert_eq!(
+            std::fs::read_to_string(work.dir.join(format!("out/{name}.html"))).unwrap(),
+            "previous"
+        );
+    }
+    assert!(
+        !std::fs::read_dir(work.dir.join("out"))
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp"))
+    );
+}
+
+#[test]
+fn a_failed_destination_still_ends_the_progress_drawing() {
+    let work = Work::new("full");
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    work.write("in.md", "Hello");
+    let filter = work.slow_filter(0.7);
+    let (status, text) = run(
+        &work,
+        (80, 24),
+        &[
+            "in.md",
+            "-t",
+            "html",
+            "-o",
+            "/dev/full",
+            "--filter",
+            filter.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert!(!status.success());
+    screen(&text, (80, 24));
+    assert!(text.contains("\x1b]9;4;0;0\x07"));
+}
+
+#[test]
+fn an_interrupt_stops_the_filter_and_preserves_the_destination() {
+    let work = Work::new("interrupt-filter");
+    work.write("in.md", "# Hello\n");
+    let output = work.write("out.html", "previous");
+    let filter = work.slow_filter(6.0);
+    for extra in [&[][..], &["--max-memory", "256"][..]] {
+        let mut args = vec![
+            "in.md",
+            "-o",
+            "out.html",
+            "--filter",
+            filter.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        let terminal = Terminal::start(&work, (80, 24), &args, &[]);
+        terminal.wait_for("Running slow.sh");
+        let start = Instant::now();
+        terminal.interrupt();
+        let (status, text) = terminal.finish();
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(2)
+        );
+        assert!(start.elapsed() < Duration::from_secs(3), "{text}");
+        screen(&text, (80, 24));
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "previous");
+    }
+}
+
+#[test]
 fn an_interrupt_ends_watch_as_before_and_leaves_the_terminal_usable() {
     let work = Work::new("interrupt");
     work.write("in.md", "# Hello\n");
@@ -827,11 +963,10 @@ fn an_interrupt_ends_watch_as_before_and_leaves_the_terminal_usable() {
         std::os::unix::process::ExitStatusExt::signal(&status),
         Some(2)
     );
-    // The screen model refuses each sequence that changes a mode of the
-    // terminal, such as a hidden cursor.
     let screen = screen(&text, (80, 24));
     assert_eq!(screen.count("Built out.html"), 1, "{:#?}", screen.lines());
-    assert!(!text.contains("\u{1b}[?"));
+    assert!(text.contains("\x1b[?2026h"));
+    assert!(text.contains("\x1b]9;4;0;0\x07"));
 }
 
 #[test]

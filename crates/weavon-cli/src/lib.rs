@@ -47,6 +47,7 @@ pub mod subcommands;
 pub mod subsystem;
 pub mod template;
 mod terminal;
+mod termination;
 
 use std::io::{IsTerminal, Write};
 
@@ -134,14 +135,38 @@ fn resolve_fast_version_mode(program: &str) -> Option<CompatMode> {
 /// Runs the program with the given arguments and returns the exit code.
 ///
 /// The first argument is the program name.
-pub fn main_with_args(mut args: Vec<String>) -> i32 {
+pub fn main_with_args(args: Vec<String>) -> i32 {
+    main_impl(args, false)
+}
+
+/// Runs the executable once, with process-wide signal and panic handling.
+#[doc(hidden)]
+pub fn main_executable(args: Vec<String>) -> i32 {
+    // The `dist` profile aborts on a panic, so a panic does not reach the
+    // join of the conversion thread. The hook prints the message as the
+    // default hook does and ends the process with 62, the Pandoc exit code
+    // of an internal error. A profile that unwinds keeps the default hook:
+    // the join gives 62, and the server answers 500 and continues.
+    #[cfg(panic = "abort")]
+    {
+        let print = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            termination::cleanup();
+            print(info);
+            std::process::exit(62);
+        }));
+    }
+    main_impl(args, true)
+}
+
+fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
     let program = program_name(&args);
     #[cfg(feature = "server")]
     if let Some((first, arguments)) = args.get(1..).unwrap_or_default().split_first()
         && weavon_server::worker::is_worker_start(first)
     {
         let arguments = arguments.to_vec();
-        return on_conversion_thread(move || memory::serve_child(&arguments));
+        return on_conversion_thread(false, move || memory::serve_child(&arguments));
     }
     if let Some(code) = memory::rts::apply(&program, &mut args) {
         return code;
@@ -162,14 +187,28 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
     if let Some(code) = server::try_run(&program, rest) {
         return code;
     }
-    on_conversion_thread(move || run(&args))
+    on_conversion_thread(process, move || run(&args))
 }
 
-fn on_conversion_thread(work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
+fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
+    if process && let Err(error) = termination::install() {
+        let _ = stderr::text(&format!(
+            "weavon: cannot install the interrupt handler. {error}\n"
+        ));
+        return 62;
+    }
+    let caller = std::thread::current();
     let worker = std::thread::Builder::new()
         .stack_size(CONVERSION_STACK_BYTES)
-        .spawn(work);
+        .spawn(move || {
+            let code = work();
+            if process {
+                termination::complete(caller);
+            }
+            code
+        });
     match worker {
+        Ok(handle) if process => termination::join(handle),
         Ok(handle) => handle.join().unwrap_or(62),
         Err(error) => {
             let _ = stderr::text(&format!(

@@ -352,6 +352,7 @@ fn note_summary(
 
 #[inline(never)]
 fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) -> Result<()> {
+    crate::termination::check()?;
     let ready = Mutex::new(false);
     std::thread::scope(|scope| {
         start_workers(threads, &ready, || {
@@ -380,6 +381,7 @@ fn start_workers(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for _ in 0..threads {
+        crate::termination::check()?;
         spawn().map_err(|error| {
             Error::ShouldNeverHappen(say!("Cannot start a build worker. {}", display: error).into())
         })?;
@@ -500,7 +502,7 @@ fn run_multi_target_book(
 
     let worker = || {
         loop {
-            if stop.load(Ordering::Relaxed) {
+            if crate::termination::interrupted() || stop.load(Ordering::Relaxed) {
                 return;
             }
             let index = next.fetch_add(1, Ordering::Relaxed);
@@ -545,6 +547,7 @@ fn run_multi_target_book(
     };
 
     run_workers(threads, &worker)?;
+    crate::termination::check()?;
     drop(progress);
 
     let mut errors = Vec::new();

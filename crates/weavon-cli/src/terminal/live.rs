@@ -89,6 +89,7 @@ impl Board {
             return;
         };
         let lines = self.compose(seconds, columns, rows);
+        super::canvas::progress(self.status.count);
         self.shown |= canvas.show(&lines, columns).is_ok();
     }
 
@@ -273,6 +274,7 @@ impl Drop for Progress {
         let mut slot = board();
         *slot = None;
         let _ = screen().clear();
+        super::reset_modes();
     }
 }
 

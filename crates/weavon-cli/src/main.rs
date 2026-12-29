@@ -9,24 +9,11 @@ fn main() {
         }
         std::process::exit(code);
     }
-    // The `dist` profile aborts on a panic, so a panic does not reach the
-    // join of the conversion thread. The hook prints the message as the
-    // default hook does and ends the process with 62, the Pandoc exit code
-    // of an internal error. A profile that unwinds keeps the default hook:
-    // the join gives 62, and the server answers 500 and continues.
-    #[cfg(panic = "abort")]
-    {
-        let print = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            print(info);
-            std::process::exit(62);
-        }));
-    }
     let args = weavon_cli::memory::child::enter_os(std::env::args_os().collect());
     if converts_one_document(&args) {
         weavon_alloc::arena::open();
     }
-    std::process::exit(weavon_cli::main_with_args(args));
+    std::process::exit(weavon_cli::main_executable(args));
 }
 
 /// Returns `true` when `args` ask for one conversion, which ends the process.

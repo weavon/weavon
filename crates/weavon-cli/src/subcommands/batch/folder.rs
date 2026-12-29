@@ -108,7 +108,7 @@ pub(super) fn run_conversion_batch_inner(
     );
     let worker = || {
         loop {
-            if stop.load(Ordering::Relaxed) {
+            if crate::termination::interrupted() || stop.load(Ordering::Relaxed) {
                 return;
             }
             let slot = next.fetch_add(1, Ordering::Relaxed);
@@ -153,6 +153,7 @@ pub(super) fn run_conversion_batch_inner(
         }
     };
     run_workers(threads, &worker)?;
+    crate::termination::check()?;
     drop(progress);
     let mut converted = 0;
     let mut failed = 0;

@@ -11,6 +11,40 @@ use crate::lists::{CollectVec as _, PushAll as _};
 /// The start of the name of a temporary file.
 pub(crate) const TEMPORARY: &str = ".weavon-";
 
+static ACTIVE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn register(path: &Path) {
+    ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(path.to_owned());
+}
+
+fn retire(path: &Path) {
+    let mut active = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = active.iter().rposition(|p| p == path) {
+        active.swap_remove(i);
+    }
+}
+
+fn remove(path: &Path) {
+    if path.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+pub(crate) fn cleanup() {
+    if let Ok(mut active) = ACTIVE.try_lock() {
+        for path in active.drain(..) {
+            remove(&path);
+        }
+    }
+}
+
 /// A new file beside its target. [`StagedFile::publish`] moves it to the
 /// target, and a drop before that removes it.
 pub(crate) struct StagedFile {
@@ -27,7 +61,9 @@ impl StagedFile {
         replaced: Option<Permissions>,
     ) -> io::Result<(Self, File)> {
         let temporary = temp_path(prefix, target)?;
+        crate::memory::child::record_output(&temporary);
         let file = create_output(&temporary, replaced)?;
+        register(&temporary);
         let staged = Self {
             temporary,
             target: target.to_path_buf(),
@@ -60,8 +96,10 @@ impl StagedFile {
     }
 
     pub(crate) fn publish(&mut self) -> Result<()> {
+        crate::termination::check()?;
         std::fs::rename(&self.temporary, &self.target)
             .map_err(|error| crate::io_error(&self.target.to_string_lossy(), "withFile", &error))?;
+        retire(&self.temporary);
         self.temporary.clear();
         Ok(())
     }
@@ -70,7 +108,8 @@ impl StagedFile {
 impl Drop for StagedFile {
     fn drop(&mut self) {
         if !self.temporary.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&self.temporary);
+            remove(&self.temporary);
+            retire(&self.temporary);
         }
     }
 }
@@ -146,8 +185,12 @@ pub(crate) fn create_output(path: &Path, replaced: Option<Permissions>) -> io::R
         options.mode(0o600);
     }
     let file = options.open(path)?;
-    if let Some(permissions) = replaced {
-        file.set_permissions(permissions)?;
+    if let Some(permissions) = replaced
+        && let Err(error) = file.set_permissions(permissions)
+    {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
     }
     Ok(file)
 }

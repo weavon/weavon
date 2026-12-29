@@ -668,7 +668,7 @@ fn start(
     context: &mut Context,
 ) -> Result<weavon::ProcessOutput> {
     let label = found.label.as_str();
-    match context.host().run_process(&found.program, args, input) {
+    match run_program(context, &found.program, args, input) {
         // The system does not run a file that is not executable; Pandoc
         // then starts the interpreter of its extension.
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -705,7 +705,32 @@ fn start_script(
     let arguments: Vec<Text> = std::iter::once(text_from(found.program.as_str()))
         .chain(args.iter().cloned())
         .collect_vec();
-    context.host().run_process(program, &arguments, input)
+    run_program(context, program, &arguments, input)
+}
+
+fn run_program(
+    context: &mut Context,
+    program: &str,
+    arguments: &[Text],
+    input: &[u8],
+) -> std::io::Result<weavon::ProcessOutput> {
+    let deadline = context.deadline();
+    let cancel = context.cancel_token().cloned();
+    if cancel.is_none() && deadline.is_none() {
+        return context.host().run_process(program, arguments, input);
+    }
+    let request = weavon::ProcessRequest {
+        program,
+        arguments,
+        input,
+        working_directory: None,
+        environment: &[],
+        max_stdout_bytes: None,
+        max_stderr_bytes: None,
+    };
+    context
+        .host()
+        .run_process_until(&request, deadline, cancel.as_ref())
 }
 
 /// Reports the start or the end of a filter. Pandoc makes these records

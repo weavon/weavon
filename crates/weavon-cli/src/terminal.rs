@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
+pub(crate) use canvas::reset_modes;
 pub(crate) use live::{
     Kind, Progress, Status, draws_stages, install_stream_writer, relay_stage, stage_sink,
     write_stderr,

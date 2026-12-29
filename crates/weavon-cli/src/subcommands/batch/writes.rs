@@ -37,6 +37,7 @@ impl BuildLock {
         let mut is_told = json.enabled();
         let mut ending_builds = 0;
         loop {
+            crate::termination::check()?;
             folders.create(root)?;
             match open_locked(&path) {
                 Ok(Some((file, state))) => {
@@ -62,7 +63,7 @@ impl BuildLock {
                     return Err(crate::io_error(&path.to_string_lossy(), "withFile", &error));
                 }
             }
-            std::thread::sleep(PAUSE);
+            std::thread::park_timeout(PAUSE);
         }
     }
 }
@@ -139,6 +140,7 @@ fn open_locked(path: &Path) -> std::io::Result<Option<(File, LockState)>> {
 /// Writes `bytes` beside the output `path`. The new file gets the access mode of
 /// the output that it replaces.
 pub(in crate::subcommands) fn stage_output(path: &Path, bytes: &[u8]) -> Result<StagedFile> {
+    crate::termination::check()?;
     let replaced = replaced_permissions(path, "An output needs")?;
     StagedFile::write(TEMPORARY, path, replaced, bytes)
 }

@@ -4,6 +4,7 @@
 
 use crate::lists::CollectVec as _;
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::line::visible_columns;
@@ -22,8 +23,60 @@ pub(super) fn screen() -> MutexGuard<'static, Canvas> {
     SCREEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn write(out: &str) -> io::Result<()> {
-    io::stderr().lock().write_all(out.as_bytes())
+static FRAME: AtomicBool = AtomicBool::new(false);
+static PROGRESS: AtomicBool = AtomicBool::new(false);
+
+enum Update<'a> {
+    Frame(&'a str),
+    Progress(Option<(usize, usize)>),
+    Reset,
+}
+
+pub(super) fn progress(count: Option<(usize, usize)>) {
+    let _ = write(Update::Progress(count));
+}
+
+pub(crate) fn reset_modes() {
+    if FRAME.load(Ordering::Acquire) || PROGRESS.load(Ordering::Acquire) {
+        let _ = write(Update::Reset);
+    }
+}
+
+fn write(update: Update<'_>) -> io::Result<()> {
+    let mut stream = io::stderr().lock();
+    match update {
+        Update::Progress(count) => {
+            PROGRESS.store(true, Ordering::Release);
+            if let Some((done, total)) = count
+                && total > 0
+            {
+                let percent = done.min(total).saturating_mul(100) / total;
+                write!(stream, "\x1b]9;4;1;{percent}\x07")
+            } else {
+                stream.write_all(b"\x1b]9;4;3;0\x07")
+            }
+        }
+        Update::Reset => {
+            if FRAME.swap(false, Ordering::AcqRel) {
+                let _ = stream.write_all(b"\x1b[?2026l");
+            }
+            if PROGRESS.swap(false, Ordering::AcqRel) {
+                stream.write_all(b"\x1b[0m\x1b]9;4;0;0\x07")?;
+            }
+            Ok(())
+        }
+        Update::Frame(out) => {
+            FRAME.store(true, Ordering::Release);
+            let result = stream
+                .write_all(b"\x1b[?2026h")
+                .and_then(|()| stream.write_all(out.as_bytes()));
+            let ended = stream.write_all(b"\x1b[?2026l");
+            if ended.is_ok() {
+                FRAME.store(false, Ordering::Release);
+            }
+            result.and(ended)
+        }
+    }
 }
 
 fn columns() -> usize {
@@ -39,7 +92,7 @@ impl Canvas {
     pub(super) fn show(&mut self, rows: &[String], columns: usize) -> io::Result<()> {
         let mut out = String::new();
         self.draw(rows, columns, &mut out);
-        write(&out)
+        write(Update::Frame(&out))
     }
 
     /// Removes the last frame from standard error.
@@ -49,7 +102,7 @@ impl Canvas {
         }
         let mut out = String::new();
         self.erase(columns(), &mut out);
-        write(&out)
+        write(Update::Frame(&out))
     }
 
     /// Leaves the last frame on the terminal as ordinary text.
