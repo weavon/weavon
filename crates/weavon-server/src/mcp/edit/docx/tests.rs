@@ -108,7 +108,7 @@ fn an_edit_across_runs_keeps_the_formatting_and_copies_each_other_entry() {
     let server = writer(&root);
     assert_eq!(
         read(&server, json!({"address": "a.docx#b2"})),
-        "**Clause** *4.2*: Payment is due in 30 days.\n"
+        "Clause 4.2: Payment is due in 30 days."
     );
     let args = json!({"path": "a.docx", "old": "Clause 4.2", "new": "Clause 4.3"});
     let (failed, receipt) = structured(&server, "edit", args);
@@ -130,9 +130,19 @@ fn an_edit_across_runs_keeps_the_formatting_and_copies_each_other_entry() {
     );
     assert_eq!(std::fs::read(root.join("a.docx")).unwrap(), source);
     assert_eq!(changed_entries(&source, &edited), ["word/document.xml"]);
+    let xml = Archive::open(&edited, ArchiveLimits::default())
+        .unwrap()
+        .read("word/document.xml")
+        .unwrap()
+        .unwrap();
+    assert!(
+        String::from_utf8(xml)
+            .unwrap()
+            .contains(r#"<w:b/></w:rPr><w:t xml:space="preserve">Clause 4.3</w:t>"#)
+    );
     assert_eq!(
         read(&server, json!({"path": "a.edited.docx"})),
-        "Terms of sale\n\n**Clause 4.3**: Payment is due in 30 days.\n\nSigned.\n"
+        "Terms of sale\n\nClause 4.3: Payment is due in 30 days.\n\nSigned."
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -179,7 +189,7 @@ fn a_docx_edit_in_place_needs_the_current_sha256_and_a_dry_run_writes_nothing() 
     assert_eq!(changed_entries(&source, &edited), ["word/document.xml"]);
     assert_eq!(
         read(&server, json!({"path": "a.DOCX"})),
-        "**Clause** *4.2*: Payment is due in 45 days.\n"
+        "Clause 4.2: Payment is due in 45 days."
     );
     let (failed, repeated) = structured(&server, "edit", in_place);
     assert!(failed, "{repeated}");
@@ -233,7 +243,7 @@ fn a_docx_edit_refuses_a_missing_or_ambiguous_match_unless_it_replaces_all() {
     );
     assert_eq!(
         read(&server, json!({"path": "a.edited.docx"})),
-        "**Clause** *4.2*: Payment is due in 60 days.\n\nTerms apply.\n\nNotice in 60 days**.**\n"
+        "Clause 4.2: Payment is due in 60 days.\n\nTerms apply.\n\nNotice in 60 days."
     );
     assert_eq!(names(&root), ["a.docx", "a.edited.docx", "broken.docx"]);
     std::fs::remove_dir_all(&root).unwrap();

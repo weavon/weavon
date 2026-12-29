@@ -29,9 +29,11 @@ mod types;
 mod verify;
 pub(crate) mod xlsx;
 
-pub use pptx::{PptxEdit, TextTarget, edit_pptx, fill_pptx};
+pub use pptx::{PptxEdit, TextTarget, edit_pptx, fill_pptx, slide_spans};
 pub use types::{
     CellValue, EditError, EditErrorKind, EditOptions, EditOutcome, FillMode, FillReport,
     SEGMENTATION_VERSION,
 };
-pub use xlsx::{CellTarget, XlsxEdit, calculation, edit_xlsx, edit_xlsx_calculated, fill_xlsx};
+pub use xlsx::{
+    CellTarget, XlsxEdit, calculation, cell_spans, edit_xlsx, edit_xlsx_calculated, fill_xlsx,
+};

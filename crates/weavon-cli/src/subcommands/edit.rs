@@ -96,7 +96,45 @@ pub(super) fn analysis(target: &Path) -> AnalysisInputs {
     }
 }
 
+fn checkout(args: &[String]) -> Result<i32> {
+    let Some((file, rest)) = args.split_first() else {
+        return Err(crate::opt_err(super::Subcommand::Edit.usage()));
+    };
+    let mut at = None;
+    let mut output = None;
+    for pair in rest.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(crate::opt_err(super::Subcommand::Edit.usage()));
+        };
+        match flag.as_str() {
+            "--at" if at.is_none() => at = Some(value.as_str()),
+            "-o" | "--output" if output.is_none() => output = Some(value.as_str()),
+            _ => return Err(crate::opt_err(super::Subcommand::Edit.usage())),
+        }
+    }
+    let path = Path::new(file);
+    let source = read(path, MAX_BYTES)?;
+    let view = weavon::edit::checkout(file, &source, at, args::MAX_SPEC_BYTES)?;
+    if let Some(out) = output.filter(|p| *p != "-") {
+        WORDING.publish(
+            path,
+            &source,
+            view.as_bytes().into(),
+            &Destination::Copy(out.into()),
+            &|_| Ok(()),
+        )?;
+    } else {
+        crate::write_output(view.as_bytes())?;
+    }
+    Ok(0)
+}
+
 pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
+    if let Some((command, rest)) = args.split_first()
+        && command == "checkout"
+    {
+        return checkout(rest);
+    }
     let json = mode == crate::JsonMode::Output;
     if let Some((command, rest)) = args.split_first()
         && command == "undo"
@@ -106,7 +144,21 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let job = args::parse(args)?;
     let path = Path::new(&job.file);
     let format = ops::Format::of(&job.file)?;
-    let (ops, canonical) = ops::parse(&job.spec, format).map_err(|error| crate::opt_err(&error))?;
+    let mut input = None;
+    let (ops, canonical) = if let Some(view) = job.checkout.as_deref() {
+        let bytes = read(path, MAX_BYTES)?;
+        let ops = weavon::edit::commit_ops(
+            &job.file,
+            &bytes,
+            job.selection.as_deref(),
+            view,
+            args::MAX_SPEC_BYTES,
+        )?;
+        input = Some(bytes);
+        (ops, job.spec.clone())
+    } else {
+        ops::parse(&job.spec, format).map_err(|error| crate::opt_err(&error))?
+    };
     let target = match &job.dest {
         Destination::Copy(out) => out.as_path(),
         Destination::Replace(_) => path,
@@ -146,7 +198,10 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
             )
         })
         .transpose()?;
-    let source = read(path, MAX_BYTES)?;
+    let source = match input {
+        Some(bytes) => bytes,
+        None => read(path, MAX_BYTES)?,
+    };
     let before = sha256_hex(&source);
     let original = bound.bind(revision(&job.file, &source));
     let report = |status: &str,
@@ -200,6 +255,9 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     }
     if job.analysis.is_some_and(|id| id != analysis_id(&original)) {
         return Err(error::stale_address().into());
+    }
+    if ops.is_empty() && job.checkout.is_some() {
+        return report("unchanged", &original, "[]", None);
     }
     let mut calculation =
         weavon::edit::calculation::Calculation::new(None, job.require_calculation, 0);

@@ -53,13 +53,13 @@ impl McpServer {
     pub(super) fn edit(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let path = a.need("path")?;
         let operation = a.str("operation").unwrap_or("replace-text");
-        let cell = matches!(operation, "cell" | "set-cell");
-        if !cell && operation != "replace-text" {
+        let office = matches!(operation, "cell" | "set-cell" | "commit");
+        if !office && operation != "replace-text" {
             return Err(ToolError::option("Unknown edit operation."));
         }
-        let (old, new) = if cell {
+        let (old, new) = if office {
             if a.str("old").is_some() || a.str("new").is_some() || a.flag("replace_all") {
-                return Err(ToolError::option("Give a cell address and value."));
+                return Err(ToolError::option("Use value for this operation."));
             }
             ("", "")
         } else {
@@ -76,7 +76,7 @@ impl McpServer {
                 "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write"
             )));
         }
-        if !cell && old.is_empty() {
+        if !office && old.is_empty() {
             return Err(ToolError::option(cold!("argument `old` must not be empty")));
         }
         let expected = match a.str("expect_sha256") {
@@ -115,14 +115,14 @@ impl McpServer {
                 changes_json,
             },
             calculation,
-        ) = if cell {
+        ) = if office {
             #[cfg(feature = "office-edit")]
             {
-                write_cell(path, &bytes, a, cx)?
+                write_office(path, &bytes, a, cx)?
             }
             #[cfg(not(feature = "office-edit"))]
             return Err(ToolError::option(
-                "A cell edit needs the office-edit feature.",
+                "This edit needs the office-edit feature.",
             ));
         } else {
             (replace(path, &bytes, old, new, a, cx)?, None)
@@ -325,7 +325,7 @@ fn replace_if_unchanged(
 
 #[inline(never)]
 #[cfg(feature = "office-edit")]
-fn write_cell(
+fn write_office(
     path: &str,
     bytes: &[u8],
     a: Args<'_>,
@@ -333,30 +333,43 @@ fn write_cell(
 ) -> Result<(Edited, Option<&'static str>), ToolError> {
     use weavon::edit::{self, CellValue, Decision, calculation::Calculation};
     let raw = a.need("value")?;
-    let value = match a.str("type") {
-        Some("text") => CellValue::Text(raw.into()),
-        Some("formula") => CellValue::Formula(raw.into()),
-        Some("number") => CellValue::Number(
-            raw.parse()
-                .map_err(|_| ToolError::option("Invalid number."))?,
-        ),
-        Some("bool") => CellValue::Bool(
-            raw.parse()
-                .map_err(|_| ToolError::option("Invalid boolean."))?,
-        ),
-        Some("empty") if raw.is_empty() => CellValue::Empty,
-        None => raw
-            .parse()
-            .map_or_else(|_| CellValue::Text(raw.into()), CellValue::Number),
-        _ => return Err(ToolError::option("Invalid cell type.")),
+    let ops = if a.str("operation") == Some("commit") {
+        edit::commit_ops(path, bytes, a.str("address"), raw, 16 << 20)?
+    } else {
+        let value = match a.str("type") {
+            Some("text") => CellValue::Text(raw.into()),
+            Some("formula") => CellValue::Formula(raw.into()),
+            Some("number") => CellValue::Number(
+                raw.parse()
+                    .map_err(|_| ToolError::option("Invalid number."))?,
+            ),
+            Some("bool") => CellValue::Bool(
+                raw.parse()
+                    .map_err(|_| ToolError::option("Invalid boolean."))?,
+            ),
+            Some("empty") if raw.is_empty() => CellValue::Empty,
+            None => raw
+                .parse()
+                .map_or_else(|_| CellValue::Text(raw.into()), CellValue::Number),
+            _ => return Err(ToolError::option("Invalid cell type.")),
+        };
+        vec![edit::cell_op(a.need("address")?, value)?]
     };
-    let op = edit::cell_op(a.need("address")?, value)?;
+    if ops.is_empty() {
+        return Err(ToolError::option("The checkout has no changes."));
+    }
     cx.check_deadline()?;
     let mut calc = Calculation::new(None, a.flag("recalculate"), 0);
-    let Decision::Complete(result) =
-        edit::execute_calculated(bytes, path, &[op], &Default::default(), "cell", &mut calc)?
+    let Decision::Complete(result) = edit::execute_calculated(
+        bytes,
+        path,
+        &ops,
+        &Default::default(),
+        a.need("operation")?,
+        &mut calc,
+    )?
     else {
-        return Err(ToolError::option("Ambiguous cell."));
+        return Err(ToolError::option("Ambiguous selection."));
     };
     cx.check_deadline()?;
     if !fits(result.bytes.len(), cx) {
@@ -908,6 +921,43 @@ mod tests {
             shown: shown.to_owned(),
             permissions: std::fs::metadata(file).unwrap().permissions(),
         }
+    }
+
+    #[cfg(feature = "office-edit")]
+    #[test]
+    fn checkout_can_only_commit_to_the_same_selection() {
+        let root = temp_root("edit-commit");
+        let source = include_bytes!(
+            "../../../../conformance/fixtures/reader-baseline/xlsx-inline-cells.xlsx"
+        );
+        std::fs::write(root.join("book.xlsx"), source).unwrap();
+        let server = writer(&root);
+        let (failed, view) = structured(
+            &server,
+            "read",
+            json!({"path":"book.xlsx","checkout":true,"address":"Stock/B2"}),
+        );
+        assert!(!failed, "{view}");
+        let (header, _) = view["text"]
+            .as_str()
+            .unwrap()
+            .split_once("#s01.B2 ")
+            .unwrap();
+        let edited = format!("{header}#s01.B2 number 42\n");
+        let mut args = json!({"path":"book.xlsx","operation":"commit","value":edited,"address":"Stock/A2","output":"changed.xlsx"});
+        assert!(structured(&server, "edit", args.clone()).0);
+        assert!(!root.join("changed.xlsx").exists());
+        args["address"] = json!("Stock/B2");
+        let (failed, receipt) = structured(&server, "edit", args);
+        assert!(!failed, "{receipt}");
+        let (failed, view) = structured(
+            &server,
+            "read",
+            json!({"path":"changed.xlsx","address":"Stock/B2"}),
+        );
+        assert!(!failed, "{view}");
+        assert_eq!(view["text"], "42");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(feature = "office-edit")]

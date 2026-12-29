@@ -50,6 +50,7 @@ weavon-djot = { workspace = true, optional = true }
 weavon-light = { workspace = true, optional = true }
 weavon-tail-writers = { workspace = true, optional = true }
 weavon-office = { workspace = true, optional = true }
+weavon-agent-edit = { workspace = true, optional = true }
 weavon-yaml = { workspace = true, optional = true }
 weavon-pdf = { workspace = true, optional = true }
 
@@ -88,6 +89,7 @@ format-html = [
 ]
 format-latex = ["dep:weavon-latex", "dep:weavon-latex-reader"]
 format-office = [
+    "dep:weavon-agent-edit",
     "dep:weavon-archive",
     "dep:weavon-docx",
     "dep:weavon-odt",

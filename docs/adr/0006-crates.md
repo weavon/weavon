@@ -70,6 +70,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-pptx-scene` | 0 |  |
 | `weavon-scene-docx` | 0 |  |
 | `weavon-xlsx-adapter` | 0 |  |
+| `weavon-agent-edit` | 0 |  |
 | `weavon-opc-kernel` | 0 |  |
 | `weavon-pages` | 0 |  |
 | `weavon-yaml` | 0 |  |

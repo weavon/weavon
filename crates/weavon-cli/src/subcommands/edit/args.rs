@@ -10,7 +10,7 @@ use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
 
 use crate::subcommands::publish::{Destination, read};
 
-const MAX_SPEC_BYTES: usize = 16 << 20;
+pub(super) const MAX_SPEC_BYTES: usize = 16 << 20;
 const FLAGS: [&str; 3] = ["all", "notes", "track-changes"];
 
 enum Field<'a> {
@@ -20,6 +20,8 @@ enum Field<'a> {
 
 pub(super) struct Job<'a> {
     pub(super) file: String,
+    pub(super) checkout: Option<String>,
+    pub(super) selection: Option<String>,
     pub(super) quiet: bool,
     pub(super) dry: bool,
     pub(super) require_calculation: bool,
@@ -100,6 +102,9 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
                     fields.push((name, Field::Flag(enabled)));
                 }
                 Some(name) => fields.push((name, Field::Text(value()?))),
+                None if arg == "-" && matches!(positional.as_slice(), ["commit", _]) => {
+                    positional.push(arg)
+                }
                 None if arg.starts_with('-') => return Err(usage()),
                 None => positional.push(arg),
             },
@@ -123,6 +128,17 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     } else if let ["cell", file] = positional.as_slice() {
         positional = vec!["set-cell", file];
     }
+    let mut selection = None;
+    let mut checkout = None;
+    if let ["commit", file, view] = positional.as_slice() {
+        match fields.as_slice() {
+            [] => {}
+            [("at", Field::Text(at))] => selection = Some((*at).to_owned()),
+            _ => return Err(usage()),
+        }
+        checkout = Some(read_spec(view)?);
+        positional = vec!["commit", file];
+    }
     let raw = match (ops, positional.as_slice()) {
         (Some(_), [file]) if fields.is_empty() => *file,
         (None, [_, file]) => *file,
@@ -136,7 +152,12 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
         }
         fields.push(("at", Field::Text(at)));
     }
-    let spec = if let Some(source) = ops {
+    let spec = if let Some(view) = &checkout {
+        if at.is_some() {
+            return Err(usage());
+        }
+        weavon::shared::sha256_hex(view.as_bytes())
+    } else if let Some(source) = ops {
         read_spec(source)?
     } else {
         fields.sort_cold_by_key(|(key, _)| *key);
@@ -156,6 +177,8 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
         (false, None, _) => Destination::Copy(super::default_output(Path::new(&file))),
     };
     Ok(Job {
+        checkout,
+        selection,
         file,
         dest,
         expected,

@@ -398,7 +398,12 @@ impl AddressedDocument {
         }
     }
 
-    fn part_text(&self, part: &Part, cx: &mut Context) -> Result<String, ExtractError> {
+    fn part_text(
+        &self,
+        part: &Part,
+        envelope: bool,
+        cx: &mut Context,
+    ) -> Result<String, ExtractError> {
         let found = match self.find(part, cx)? {
             Found::Blocks(found) => found,
             Found::Clauses(_, text) | Found::Cells(text) => return Ok(text),
@@ -414,6 +419,9 @@ impl AddressedDocument {
         };
         if let Some(text) = source() {
             return Ok(text.to_owned());
+        }
+        if !envelope {
+            return Ok(selection::block_text(&blocks[found]));
         }
         let blocks = Pandoc {
             blocks: blocks[found].to_vec(),
@@ -562,10 +570,14 @@ impl AddressedDocument {
         let (text, address) = match address {
             Some(address) => {
                 let part = self.part(address)?;
-                (self.part_text(&part, cx)?, self.locator(&part))
+                (self.part_text(&part, envelope, cx)?, self.locator(&part))
             }
             None => match &self.text {
                 Some(text) => (text.clone(), Some(source.to_owned())),
+                None if !envelope => (
+                    selection::block_text(&self.doc.blocks),
+                    Some(source.to_owned()),
+                ),
                 None => (markdown(&self.doc, cx)?, Some(source.to_owned())),
             },
         };

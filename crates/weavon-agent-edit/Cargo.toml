@@ -1,0 +1,17 @@
+[package]
+name = "weavon-agent-edit"
+description = "Revision-bound text and cell selections for document edits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+exclude = ["tests/"]
+
+[dependencies]
+weavon-base = { workspace = true }
+
+[lints]
+workspace = true

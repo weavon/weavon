@@ -1122,6 +1122,24 @@ Each JSON output has the fields `schema` and `schema_version`. The schemas are `
 
 The form of an address depends on the file. A PDF file and a PPTX file have `pN` for page N and `pN/bM` for block M of page N. A PPTX file has one page for each slide. An XLSX or ODS file has `SHEET/CELL:CELL` for a cell range, such as `book.xlsx#Sales/A1:F40`, and `SHEET/CELL` for one cell, such as `book.xlsx#Sales/B2`. A document without pages has `bM` for top-level block M. `weavon read` also takes `hNUMBER` for the section of a numbered heading, such as `contract.pdf#h4.2`. [ADR 0002](adr/0002-locators.md) has the full grammar.
 
+### Check out and commit an Office selection
+
+`weavon edit checkout report.docx --at b2 -o view.txt` saves the text of
+one paragraph. Omit `--at` to select the whole document. Workbooks and
+slide decks use the same commands. Keep both header lines and each
+anchor. Edit the text after the anchor and start each continuation line
+with a space. In a cell, keep the value type or change it to `text`,
+`number`, `bool`, `formula` or `empty`.
+
+`weavon edit commit report.docx view.txt -o revised.docx` checks the file,
+revision and selection before writing a copy. A missing, repeated or
+reordered anchor stops the edit. An unchanged view creates no copy.
+
+In MCP, use `read` with `path`, `checkout` set to true and an optional
+`address`. Pass the edited text as `value` to `edit` with the same `path`
+and `operation` set to `commit`. A regular `read` returns text without
+adding Markdown formatting.
+
 ### Edit a spreadsheet
 
 `weavon edit cell costs.xlsx Costs/B4 90` writes a number to a new copy.

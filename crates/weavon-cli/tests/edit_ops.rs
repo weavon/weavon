@@ -1900,3 +1900,45 @@ fn both_cell_spellings_write_the_same_typed_workbook_and_required_calculation_ro
     assert!(!work.exists("refused.xlsx"));
     assert_eq!(work.read("book.xlsx"), original);
 }
+
+#[test]
+#[cfg(feature = "office-edit")]
+fn checkout_commit_binds_text_to_file_revision_selection_and_order() {
+    let work = Work::with_book("checkout", "Sales");
+    let view = work.ok(&["edit", "checkout", "doc.docx", "--at", "b2"]);
+    assert!(view.contains("the total is due."), "{view}");
+    let changed = view.replace("total is due.", "price is *5* [net]_%.");
+    let args = ["edit", "commit", "doc.docx", "-", "-o", "result.docx"];
+    for bad in [
+        changed.lines().take(2).collect::<Vec<_>>().join("\n") + "\n",
+        changed.replace("selection b2", "selection b1"),
+        format!("{changed}#p0002 extra\n"),
+    ] {
+        work.fails_with(&args, bad.as_bytes());
+        assert!(!work.exists("result.docx"));
+    }
+    work.ok_with(&args, view.as_bytes());
+    assert!(!work.exists("result.docx"));
+    work.ok_with(&args, changed.as_bytes());
+    let exact = work.ok(&["edit", "checkout", "result.docx", "--at", "b2"]);
+    assert!(exact.contains("price is *5* [net]_%."), "{exact}");
+    work.write("doc.docx", &work.read("result.docx"));
+    work.fails_with(
+        &["edit", "commit", "doc.docx", "-", "-o", "stale.docx"],
+        changed.as_bytes(),
+    );
+    assert!(!work.exists("stale.docx"));
+    for (source, out, old, new) in [
+        ("book.xlsx", "sales.xlsx", "number 12", "number 73"),
+        ("deck.pptx", "deck2.pptx", "Costs fell.", "Costs rose."),
+    ] {
+        let input = format!("{source}.txt");
+        work.ok(&["edit", "checkout", source, "-o", &input]);
+        let view = String::from_utf8(work.read(&input)).unwrap();
+        assert!(view.contains(old), "{view}");
+        work.write("view.txt", view.replace(old, new).as_bytes());
+        work.ok(&["edit", "commit", source, "view.txt", "-o", out]);
+        let edited = work.ok(&["edit", "checkout", out]);
+        assert!(edited.contains(new), "{edited}");
+    }
+}
