@@ -45,12 +45,30 @@ impl<'a, 'c> Parser<'a, 'c> {
                 continue;
             }
             scratch.0.clear();
+            let mut window = MAX_FAST_SCAN_TOKENS;
+            if pos < self.text_runs_end && tokens.len().saturating_sub(pos) > window {
+                let mut size = 0;
+                for (index, tok) in tokens.at(pos..).iter().enumerate() {
+                    if self.must_stop_at(index) {
+                        return Err(Stop::Late);
+                    }
+                    size += match tok.tag() {
+                        KindTag::TextRun => tok.raw_payload() as usize * 2 - 1,
+                        KindTag::Space => 1,
+                        _ => break,
+                    };
+                }
+                if size > DEADLINE_STEPS {
+                    scratch.0.reserve(size + 1);
+                    window = crate::tokens::BYTES_PER_DEADLINE_CHECK / crate::tokens::MAX_TEXT_RUN;
+                }
+            }
             let row_done = loop {
                 *steps += 1;
                 if *steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
                     return Err(Stop::Late);
                 }
-                let end = tokens.len().min(pos + MAX_FAST_SCAN_TOKENS);
+                let end = tokens.len().min(pos + window);
                 let (next_pos, added) = plain_scan::scan_plain_inlines(
                     tokens,
                     input,
@@ -147,7 +165,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     _ => return Ok(None),
                 }
             };
-            let trimmed = scratch.drain_trimmed_exact();
+            let trimmed = take_cell(scratch);
             let cell = if trimmed.is_empty() {
                 Cell::default()
             } else {
@@ -181,6 +199,22 @@ impl<'a, 'c> Parser<'a, 'c> {
             pos,
         )))
     }
+}
+
+fn take_cell(scratch: &mut Inlines) -> Vec<Inline> {
+    if scratch.0.len() <= DEADLINE_STEPS {
+        return scratch.drain_trimmed_exact();
+    }
+    let mut items = std::mem::take(&mut scratch.0);
+    while matches!(items.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        items.pop();
+    }
+    let lead = items
+        .iter()
+        .take_while(|i| matches!(i, Inline::Space | Inline::SoftBreak))
+        .count();
+    items.drain(..lead);
+    items
 }
 
 #[inline(never)]
@@ -292,6 +326,18 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use weavon_core::{CancelToken, Context, Extensions};
+
+    #[test]
+    fn a_long_cell_keeps_its_buffer_and_trims_spaces() {
+        let mut scratch = Inlines(vec![Inline::Str("word".into()); DEADLINE_STEPS]);
+        scratch.0.push(Inline::Space);
+        let buffer = scratch.0.as_ptr();
+        let cell = take_cell(&mut scratch);
+        assert_eq!(cell.len(), DEADLINE_STEPS);
+        assert_eq!(cell.last(), Some(&Inline::Str("word".into())));
+        assert_eq!(cell.as_ptr(), buffer);
+        assert!(scratch.0.is_empty());
+    }
 
     fn dummy_hooks() -> &'static ColdHooks {
         fn unimpl_expand(_: &mut Parser<'_, '_>) -> R<()> {

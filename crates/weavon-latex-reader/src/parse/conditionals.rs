@@ -495,6 +495,9 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
         has_all_words && tok.tag() == KindTag::Word || parser.conditional_word(tok).is_some()
     };
     let words = parser.scan_tokens().filter(counts).count();
+    if parser.late.get() {
+        return ConditionalMarks::default();
+    }
     let mut marks = ConditionalMarks::with_capacity(words);
     marks.changes_read = parser.changed_words.len();
     marks.has_all_words = has_all_words;
@@ -537,8 +540,11 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
         };
         scan.add(mark, word, newif_before);
     }
-    scan.marks.finish();
-    scan.marks
+    if scan.marks.finish_with_check(&mut || !parser.is_late()) {
+        scan.marks
+    } else {
+        ConditionalMarks::default()
+    }
 }
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {

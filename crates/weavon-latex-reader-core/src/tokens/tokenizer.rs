@@ -4,7 +4,7 @@ use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
 /// No word of a run of text starts after this number of bytes. The reader does
 /// not check the deadline between the words of a run.
-const MAX_TEXT_RUN: usize = 512;
+pub(crate) const MAX_TEXT_RUN: usize = 512;
 
 const CLS_OTHER: u8 = 0;
 
@@ -229,6 +229,13 @@ impl<'a> Tokenizer<'a, '_> {
         'input: while pos < len {
             if self.must_stop() {
                 break;
+            }
+            if pos == BYTES_PER_DEADLINE_CHECK
+                && !track_groups
+                && out.len() > pos / 2
+                && len <= isize::MAX as usize / size_of::<Tok>()
+            {
+                out.reserve_exact(len - pos);
             }
             let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
             let window = &bytes[..next_check];

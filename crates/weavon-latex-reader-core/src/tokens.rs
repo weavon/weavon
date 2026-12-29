@@ -18,6 +18,7 @@ mod verbatim;
 
 pub use kind::{Kind, KindTag, Tok};
 pub use pool::{SpanLimit, TextPool, TextSpan};
+pub(crate) use tokenizer::MAX_TEXT_RUN;
 use tokenizer::Tokenizer;
 pub use verbatim::listings_language;
 

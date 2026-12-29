@@ -2,6 +2,7 @@
 //! `\newif` changes the count of its own words only, so many flags do not match
 //! the conditionals of the whole input again.
 
+use super::DEADLINE_STEPS;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -99,17 +100,34 @@ struct Tree {
 }
 
 impl Tree {
-    fn new(roles: &[Role]) -> Tree {
+    fn new(roles: &[Role], keep_going: &mut dyn FnMut() -> bool) -> Option<Tree> {
+        if !keep_going() {
+            return None;
+        }
         let leaves = roles.len().next_power_of_two();
-        let mut ranges = vec![Nesting::EMPTY; 2 * leaves];
-        for (range, &role) in ranges.iter_mut().skip(leaves).zip(roles) {
-            *range = Nesting::of(role);
+        let mut ranges = Vec::with_capacity(2 * leaves);
+        for start in (0..2 * leaves).step_by(DEADLINE_STEPS) {
+            if start > 0 && !keep_going() {
+                return None;
+            }
+            let end = (start + DEADLINE_STEPS).min(2 * leaves);
+            ranges.resize(end, Nesting::EMPTY);
+            if end > leaves {
+                let first = start.max(leaves);
+                let words = roles.iter().skip(first - leaves);
+                for (range, &role) in ranges.iter_mut().skip(first).zip(words) {
+                    *range = Nesting::of(role);
+                }
+            }
         }
         let mut tree = Tree { ranges, leaves };
         for node in (1..leaves).rev() {
+            if node.is_multiple_of(DEADLINE_STEPS) && !keep_going() {
+                return None;
+            }
             tree.join(node);
         }
-        tree
+        Some(tree)
     }
 
     fn range(&self, node: usize) -> Nesting {
@@ -290,7 +308,16 @@ impl ConditionalMarks {
     }
 
     pub fn finish(&mut self) {
-        self.tree = Tree::new(&self.roles);
+        self.finish_with_check(&mut || true);
+    }
+
+    /// Builds the index in batches. A stop leaves the previous index untouched.
+    pub fn finish_with_check(&mut self, keep_going: &mut dyn FnMut() -> bool) -> bool {
+        let Some(tree) = Tree::new(&self.roles, keep_going) else {
+            return false;
+        };
+        self.tree = tree;
+        true
     }
 
     pub fn uses_word(&self, word: &str) -> bool {
@@ -385,6 +412,30 @@ impl ConditionalMarks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_during_indexing_leaves_no_partial_matches() {
+        let mut marks = ConditionalMarks::default();
+        for index in 0..DEADLINE_STEPS * 4 {
+            let mark = CondMark {
+                index,
+                verb_tail: None,
+            };
+            marks.push(
+                mark,
+                if index % 2 == 0 {
+                    Role::Starts
+                } else {
+                    Role::Ends
+                },
+            );
+        }
+        let mut first = true;
+        assert!(!marks.finish_with_check(&mut || std::mem::take(&mut first)));
+        assert!(marks.tree.ranges.is_empty());
+        marks.finish();
+        assert_eq!(marks.start_of(1), Some(0));
+    }
 
     fn expected(roles: &[Role]) -> Vec<Option<(Option<usize>, usize)>> {
         let mut found = vec![None; roles.len()];
