@@ -328,27 +328,68 @@ pub fn build_seq_table(exts: weavon_core::Extensions) -> [u8; 256] {
     t
 }
 
-/// Bytes that may start a non-`Str` inline construct in `inline()` / `inline_inner()`.
-/// Non-ASCII bytes (`>= 0x80`) are also marked `true` so fast word scanning stays ASCII-only.
-pub(super) const SEQ_FAST_STOP: [bool; 256] = {
-    let mut t = [false; 256];
-    let mut b = 0x80usize;
-    while b < 256 {
-        t[b] = true;
-        b += 1;
-    }
-    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:{#";
+const RUN: u8 = 1;
+const SEQUENCE: u8 = 2;
+
+const fn stop_bytes() -> [u8; 256] {
+    let mut flags = [0; 256];
+    let shared = b" \t\n\\*_`[]!^~<$&@\"'-.=:";
     let mut i = 0;
-    while i < special.len() {
-        t[special[i] as usize] = true;
+    while i < shared.len() {
+        flags[shared[i] as usize] = RUN | SEQUENCE;
         i += 1;
     }
-    t
-};
+    flags[b';' as usize] = RUN;
+    flags[b'#' as usize] = SEQUENCE;
+    flags[b'{' as usize] = SEQUENCE;
+    i = 128;
+    while i < flags.len() {
+        flags[i] = SEQUENCE;
+        i += 1;
+    }
+    flags
+}
+
+const STOP: [u8; 256] = stop_bytes();
+
+pub(super) const fn stops_run(byte: u8, critic: bool) -> bool {
+    STOP[byte as usize] & RUN != 0 || (critic && byte == b'{')
+}
+
+pub(super) const fn stops_sequence(byte: u8) -> bool {
+    STOP[byte as usize] & SEQUENCE != 0
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_and_sequence_boundaries_cover_every_byte() {
+        for b in 0..=u8::MAX {
+            let run = b" \t\n\\*_`[]!^~<$&@\"'-.=:;".contains(&b);
+            assert_eq!(stops_run(b, false), run, "{b}");
+            assert_eq!(stops_run(b, true), run || b == b'{', "{b}");
+            let sequence = !b.is_ascii() || b" \t\n\\*_`[]!^~<$&@\"'-.=:{#".contains(&b);
+            assert_eq!(stops_sequence(b), sequence, "{b}");
+        }
+    }
+
+    #[test]
+    fn byte_scans_end_on_utf8_boundaries() {
+        let text = "aé字🧵{é;字🧵";
+        for (start, _) in text.char_indices() {
+            let bytes = &text.as_bytes()[start..];
+            for stop in [
+                stops_sequence as fn(u8) -> bool,
+                |b| stops_run(b, true),
+                |b| stops_run(b, false),
+            ] {
+                let end = bytes.iter().copied().position(stop).unwrap_or(bytes.len());
+                assert!(text.is_char_boundary(start + end));
+            }
+        }
+    }
 
     #[test]
     fn searches_in_any_order_give_the_first_match_and_read_the_text_once() {

@@ -3,20 +3,6 @@ use weavon_core::FormatId;
 use weavon_core::shared::PushCold as _;
 use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
-/// Lookup table of ASCII bytes that end a plain `str_run`.
-/// Non-ASCII bytes (`>= 0x80`) are always `false`, so scanning raw bytes never
-/// stops inside a multi-byte UTF-8 sequence.
-pub(super) const SPECIAL_BYTE: [bool; 256] = {
-    let mut table = [false; 256];
-    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:;";
-    let mut i = 0;
-    while i < special.len() {
-        table[special[i] as usize] = true;
-        i += 1;
-    }
-    table
-};
-
 impl Inl<'_, '_> {
     pub fn str_run(&mut self, out: &mut Vec<Inline>) {
         let start = self.i;
@@ -30,13 +16,13 @@ impl Inl<'_, '_> {
             if critic {
                 while i < hi {
                     let b = bytes[i];
-                    if SPECIAL_BYTE[usize::from(b)] || b == b'{' {
+                    if stops_run(b, true) {
                         break;
                     }
                     i += 1;
                 }
             } else {
-                while i < hi && !SPECIAL_BYTE[usize::from(bytes[i])] {
+                while i < hi && !stops_run(bytes[i], false) {
                     i += 1;
                 }
             }
@@ -45,7 +31,7 @@ impl Inl<'_, '_> {
             while i < hi {
                 let b = bytes[i];
                 if b < 0x80 {
-                    if SPECIAL_BYTE[usize::from(b)] || (critic && b == b'{') {
+                    if stops_run(b, critic) {
                         break;
                     }
                     let cur_alnum = b.is_ascii_alphanumeric();

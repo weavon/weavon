@@ -18,15 +18,15 @@ pub use links::{CiteGroup, is_ascii_unicode_whitespace};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
-use text::{SPECIAL_BYTE, drain_merged, join_in_place};
 pub use text::{
     decode_entities, decode_entities_cow, entity_at, is_comment_block, is_one_comment, merge,
     normalize, raw_content, trim_math, unescape_cow,
 };
+use text::{drain_merged, join_in_place};
 use weavon_ast::slicing::SliceExt as _;
 
 pub use lookup::{Index, Tables, TablesCell, build_plain_table, build_seq_table};
-use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP};
+use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, stops_run, stops_sequence};
 pub use slice::Slice;
 
 use crate::block::SPACE;
@@ -770,16 +770,15 @@ impl<'s> Inl<'_, 's> {
         {
             let bytes = self.s.bytes();
             let b = bytes.copy_at(self.i);
-            if !SEQ_FAST_STOP[usize::from(b)] {
+            if !stops_sequence(b) {
                 let start = self.i;
                 let mut k = start + 1;
                 if self.ext(Extension::XCriticmarkup) {
-                    while k < hi && !SPECIAL_BYTE[usize::from(bytes.copy_at(k))] && bytes[k] != b'{'
-                    {
+                    while k < hi && !stops_run(bytes.copy_at(k), true) {
                         k += 1;
                     }
                 } else {
-                    while k < hi && !SPECIAL_BYTE[usize::from(bytes.copy_at(k))] {
+                    while k < hi && !stops_run(bytes.copy_at(k), false) {
                         k += 1;
                     }
                 }
