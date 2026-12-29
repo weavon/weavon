@@ -4,9 +4,10 @@ use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
+use super::blocks::Skip;
 use super::metadata::name_parts;
 use super::{
-    Dialect, Element, Node, Read, append, attr, class, id, limit_error, name, str, text, words,
+    Dialect, Element, Node, Read, attr, class, id, limit_error, name, push_inline, str, text, words,
 };
 
 impl<'a> Read<'a, '_> {
@@ -36,7 +37,7 @@ impl<'a> Read<'a, '_> {
             "title" => Block::header(
                 level,
                 id(el),
-                self.join_inlines(el.children_local("p"), depth)?,
+                self.join_inlines(&el.children, Some("p"), depth)?,
             ),
             "subtitle" => Block::header(
                 level,
@@ -45,16 +46,16 @@ impl<'a> Read<'a, '_> {
             ),
             "p" | "text-author" | "date" => Block::Para(self.inlines(&el.children, depth)?),
             "cite" => {
-                let skip: &[&str] = if self.context.compat_mode().is_compat() {
-                    &["cite", "image"]
+                let skip = if self.context.compat_mode().is_compat() {
+                    Skip::Fb2Cite
                 } else {
-                    &[]
+                    Skip::None
                 };
                 Block::BlockQuote(self.blocks_skipping(&el.children, level, depth, skip)?)
             }
             "epigraph" => Block::div(class("epigraph"), self.blocks(&el.children, level, depth)?),
             "stanza" => {
-                out.extend(self.blocks_skipping(&el.children, level, depth, &["v"])?);
+                out.extend(self.blocks_skipping(&el.children, level, depth, Skip::Fb2Verse)?);
                 let mut lines = Vec::new();
                 for v in el.children_local("v") {
                     lines.push(self.inlines(&v.children, depth)?);
@@ -120,7 +121,7 @@ impl<'a> Read<'a, '_> {
                     } else {
                         words(&name_parts(
                             child,
-                            &["first-name", "middle-name", "last-name", "nickname"],
+                            "first-name middle-name last-name nickname",
                         ))
                     }));
                     continue;
@@ -216,7 +217,7 @@ fn author(el: &Element) -> Vec<Inline> {
         .enumerate()
     {
         if index > 0 {
-            append(&mut result, [Inline::Space]);
+            push_inline(&mut result, Inline::Space);
         }
         text(&mut result, &part.text());
     }

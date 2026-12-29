@@ -96,7 +96,7 @@ impl Write<'_> {
     fn inline(&mut self, inline: &Inline, allow_break: bool) -> Result<()> {
         let docbook = self.dialect.docbook();
         let jats = self.dialect.jats();
-        let (tag, role, content) = match inline {
+        let (style, content) = match inline {
             Inline::Str(_) | Inline::Space | Inline::SoftBreak => return Ok(()),
             Inline::LineBreak => {
                 self.hard_break = true;
@@ -174,46 +174,55 @@ impl Write<'_> {
                 }
                 return self.inlines(content);
             }
-            Inline::Emph(content) => (["emphasis", "italic", "emphasis", "italic"], "", content),
-            Inline::Strong(content) => (["emphasis", "bold", "strong", "bold"], "strong", content),
-            Inline::Strikeout(content) => (
-                ["emphasis", "strike", "strikethrough", "strikethrough"],
-                "strikethrough",
-                content,
-            ),
-            Inline::Underline(content) => (
-                ["emphasis", "underline", "underline", "underline"],
-                "underline",
-                content,
-            ),
-            Inline::Superscript(content) => {
-                (["superscript", "sup", "sup", "superscript"], "", content)
-            }
-            Inline::Subscript(content) => (["subscript", "sub", "sub", "subscript"], "", content),
-            Inline::SmallCaps(content) => {
-                (["emphasis", "sc", "", "smallcaps"], "smallcaps", content)
-            }
+            Inline::Emph(content) => (0u8, content),
+            Inline::Strong(content) => (1, content),
+            Inline::Strikeout(content) => (2, content),
+            Inline::Underline(content) => (3, content),
+            Inline::Superscript(content) => (4, content),
+            Inline::Subscript(content) => (5, content),
+            Inline::SmallCaps(content) => (6, content),
         };
-        if docbook {
+        self.styled_inline(style, content)
+    }
+
+    #[inline(never)]
+    fn styled_inline(&mut self, style: u8, content: &[Inline]) -> Result<()> {
+        const STYLES: &str = "\
+            emphasis|italic|emphasis|italic|\n\
+            emphasis|bold|strong|bold|strong\n\
+            emphasis|strike|strikethrough|strikethrough|strikethrough\n\
+            emphasis|underline|underline|underline|underline\n\
+            superscript|sup|sup|superscript|\n\
+            subscript|sub|sub|subscript|\n\
+            emphasis|sc||smallcaps|smallcaps";
+        let row = STYLES.split('\n').nth(usize::from(style)).unwrap_or("");
+        let mut parts = row.split('|');
+        let (db, jats, fb, tei, role) = (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        );
+        if self.dialect.docbook() {
             let attrs = if role.is_empty() {
                 String::new()
             } else {
                 self.attr("role", role)
             };
-            self.wrapped(tag[0], &attrs, content)
-        } else if jats {
-            self.wrapped(tag[1], "", content)
+            self.wrapped(db, &attrs, content)
+        } else if self.dialect.jats() {
+            self.wrapped(jats, "", content)
         } else if !self.fb() {
-            let attrs = self.attr("rendition", &weavon_data::concat2("simple:", tag[3]));
+            let attrs = self.attr("rendition", &weavon_data::concat2("simple:", tei));
             self.wrapped("hi", &attrs, content)
-        } else if tag[2].is_empty() {
-            // FB2 has no small capitals: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the text in capitals.
+        } else if fb.is_empty() {
             let outer = std::mem::replace(&mut self.fb2_upper, true);
             self.inlines(content)?;
             self.fb2_upper = outer;
             Ok(())
         } else {
-            self.compact_inlines(tag[2], "", content)
+            self.compact_inlines(fb, "", content)
         }
     }
 
@@ -423,17 +432,20 @@ impl Write<'_> {
     fn note(&mut self, blocks: &[Block]) -> Result<()> {
         if self.dialect.docbook() {
             let saved = self.hard_break;
-            self.container("footnote", "", &mut |writer| writer.blocks(blocks, 0))?;
+            let res = container!(self, "footnote", "", self.blocks(blocks, 0));
             self.hard_break = saved;
-            return Ok(());
+            return res;
         }
         if self.dialect == Dialect::Tei {
-            return self.container("note", "", &mut |writer| writer.blocks(blocks, 0));
+            return container!(self, "note", "", self.blocks(blocks, 0));
         }
         if self.dialect == Dialect::ArticleAuthoring {
-            return self.container("fn", "", &mut |writer| {
-                writer.jats_blocks(blocks, 0, jats::is_paragraph)
-            });
+            return container!(
+                self,
+                "fn",
+                "",
+                self.jats_blocks(blocks, 0, jats::is_paragraph)
+            );
         }
         let number = self.notes.len() + 1;
         let digits = weavon_data::usize_str(number);
@@ -506,15 +518,7 @@ impl Write<'_> {
         }
         let text = stringify(alt);
         if self.dialect.docbook() {
-            let mut alt = alt.to_vec();
-            weavon_ast::walk::walk_inlines_mut(&mut alt, |inline| {
-                if matches!(inline, Inline::Note(_)) {
-                    *inline = Inline::Space;
-                }
-            });
-            weavon_ast::walk::query_inlines(&alt, |inline| {
-                self.hard_break |= matches!(inline, Inline::LineBreak);
-            });
+            self.hard_break |= has_line_break_outside_notes(alt);
             let mut attrs = self.attr("fileref", &target.url);
             if !a.id.is_empty() {
                 self.push_attr(&mut attrs, "id", &self.prefixed_id(&a.id));
@@ -522,7 +526,7 @@ impl Write<'_> {
             if !a.classes.is_empty() {
                 self.push_attr(&mut attrs, "role", &a.classes.join(" "));
             }
-            for &(key, db) in &[("width", "width"), ("height", "depth")] {
+            for (key, db) in [("width", "width"), ("height", "depth")] {
                 if let Some(size) = a.get(key).and_then(Dimension::parse_finite) {
                     self.push_attr(&mut attrs, db, &size.css());
                 }
@@ -563,7 +567,7 @@ impl Write<'_> {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes each valid length in CSS form, for example
             // `50.0%` or `7px`, and drops an invalid length. Weavon also
             // drops an infinite length, which Pandoc writes as `Infinity`.
-            for &key in &["width", "height"] {
+            for key in ["width", "height"] {
                 if let Some(value) = a.get(key).and_then(Dimension::parse_finite) {
                     self.push_attr(&mut attrs, key, &value.css());
                 }
@@ -610,4 +614,22 @@ impl Write<'_> {
         self.close_container(tag);
         Ok(())
     }
+}
+
+fn has_line_break_outside_notes(inlines: &[Inline]) -> bool {
+    inlines.iter().any(|inline| match inline {
+        Inline::LineBreak => true,
+        Inline::Emph(xs)
+        | Inline::Underline(xs)
+        | Inline::Strong(xs)
+        | Inline::Strikeout(xs)
+        | Inline::Superscript(xs)
+        | Inline::Subscript(xs)
+        | Inline::SmallCaps(xs)
+        | Inline::Quoted(_, xs) => has_line_break_outside_notes(xs),
+        Inline::Cite(b) => has_line_break_outside_notes(&b.1),
+        Inline::Link(b) | Inline::Image(b) => has_line_break_outside_notes(&b.1),
+        Inline::Span(b) => has_line_break_outside_notes(&b.1),
+        _ => false,
+    })
 }

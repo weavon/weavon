@@ -124,11 +124,13 @@ impl Trace {
 }
 
 impl Read<'_, '_> {
+    #[inline(never)]
     pub(crate) fn mark(&mut self, kind: NodeKind, el: &Element) {
         let span = self.trace.as_ref().and_then(|trace| trace.element(el));
         self.mark_span(kind, span);
     }
 
+    #[inline(never)]
     pub(super) fn mark_open(&mut self, kind: NodeKind, el: &Element) {
         let address = std::ptr::from_ref(el).addr();
         let place = self.trace.as_ref().and_then(|trace| trace.place(address));

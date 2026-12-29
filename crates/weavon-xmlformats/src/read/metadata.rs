@@ -2,7 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap};
 
-use super::{Element, Read, attr, name, words};
+use super::{Element, Read, attr, blocks::Skip, name, words};
 
 impl<'a> Read<'a, '_> {
     /// Reads the fields of `el` and then of each `info` in it, but not of an
@@ -112,10 +112,7 @@ impl<'a> Read<'a, '_> {
                         .child_local("name")
                 });
                 let inlines = if let Some(person) = person {
-                    words(&name_parts(
-                        person,
-                        &["prefix", "given-names", "surname", "suffix"],
-                    ))
+                    words(&name_parts(person, "prefix given-names surname suffix"))
                 } else if self.context.compat_mode().is_native()
                     && let Some(group) = contrib.child_local("collab-name").or_else(|| {
                         contrib
@@ -141,7 +138,7 @@ impl<'a> Read<'a, '_> {
             for note in notes.elements() {
                 match name(note) {
                     "fn" => {
-                        let blocks = self.blocks_skipping(&note.children, 1, depth, &["label"])?;
+                        let blocks = self.blocks_skipping(&note.children, 1, depth, Skip::Label)?;
                         last.push(Inline::Note(blocks));
                     }
                     "corresp" => last.extend(self.inlines(&note.children, depth)?),
@@ -157,7 +154,7 @@ impl<'a> Read<'a, '_> {
                 .insert("institute", MetaValue::MetaList(institutes));
         }
         if let Some(abstract_) = el.child_local("abstract") {
-            let blocks = self.blocks_skipping(&abstract_.children, 1, depth, &["title"])?;
+            let blocks = self.blocks_skipping(&abstract_.children, 1, depth, Skip::Title)?;
             self.meta.insert("abstract", MetaValue::MetaBlocks(blocks));
         }
         if let Some(date) = el.child_local("pub-date") {
@@ -179,11 +176,7 @@ impl<'a> Read<'a, '_> {
             let mut copyright = OrderedMap::new();
             child_texts(
                 permissions,
-                &[
-                    ("copyright-statement", "statement"),
-                    ("copyright-year", "year"),
-                    ("copyright-holder", "holder"),
-                ],
+                "copyright-statement=statement copyright-year=year copyright-holder=holder",
                 &mut copyright,
             );
             if !copyright.is_empty() {
@@ -238,15 +231,7 @@ impl<'a> Read<'a, '_> {
             {
                 child_texts(
                     citation,
-                    &[
-                        ("article-title", "title"),
-                        ("source", "container-title"),
-                        ("volume", "volume"),
-                        ("issue", "issue"),
-                        ("publisher-name", "publisher"),
-                        ("publisher-loc", "publisher-place"),
-                        ("fpage", "page-first"),
-                    ],
+                    "article-title=title source=container-title volume=volume issue=issue publisher-name=publisher publisher-loc=publisher-place fpage=page-first",
                     &mut map,
                 );
                 let typ = attr(citation, "publication-type");
@@ -268,7 +253,9 @@ impl<'a> Read<'a, '_> {
                 if !date.is_empty() {
                     let parts = date
                         .into_iter()
-                        .map(|part| MetaValue::MetaString(part.to_string().into()))
+                        .map(|part| {
+                            MetaValue::MetaString(weavon_data::u64_str(u64::from(part)).into())
+                        })
                         .collect();
                     let mut issued = OrderedMap::new();
                     issued.insert(
@@ -302,11 +289,7 @@ impl<'a> Read<'a, '_> {
                         let mut fields = OrderedMap::new();
                         child_texts(
                             person,
-                            &[
-                                ("surname", "family"),
-                                ("given-names", "given"),
-                                ("suffix", "suffix"),
-                            ],
+                            "surname=family given-names=given suffix=suffix",
                             &mut fields,
                         );
                         authors.push(MetaValue::MetaMap(fields));
@@ -348,9 +331,9 @@ impl<'a> Read<'a, '_> {
     }
 }
 
-pub(super) fn name_parts(el: &Element, fields: &[&str]) -> String {
+pub(super) fn name_parts(el: &Element, fields: &str) -> String {
     let mut out = String::new();
-    for key in fields {
+    for key in fields.split(' ') {
         if let Some(child) = el.child_local(key) {
             let value = child.all_text();
             if !value.trim().is_empty() {
@@ -371,9 +354,11 @@ fn put(map: &mut OrderedMap<MetaValue>, key: &str, value: &str) {
     );
 }
 
-fn child_texts(el: &Element, names: &[(&str, &str)], map: &mut OrderedMap<MetaValue>) {
-    for (tag, key) in names {
-        if let Some(child) = el.child_local(tag) {
+fn child_texts(el: &Element, names: &str, map: &mut OrderedMap<MetaValue>) {
+    for pair in names.split(' ') {
+        if let Some((tag, key)) = pair.split_once('=')
+            && let Some(child) = el.child_local(tag)
+        {
             put(map, key, &child.all_text());
         }
     }
@@ -381,7 +366,7 @@ fn child_texts(el: &Element, names: &[(&str, &str)], map: &mut OrderedMap<MetaVa
 
 fn date_parts(el: &Element) -> Vec<u32> {
     let mut out = Vec::new();
-    for &key in &["year", "month", "day"] {
+    for key in "year month day".split(' ') {
         let Some(part) = el
             .child_local(key)
             .and_then(|part| weavon_data::parse_u32(part.all_text().trim()))

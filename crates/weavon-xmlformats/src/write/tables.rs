@@ -46,16 +46,14 @@ impl Write<'_> {
             if !table.attr.classes.is_empty() {
                 self.push_attr(&mut attrs, "class", &table.attr.classes.join(" "));
             }
-            for &(key, field) in &[("role", "role"), ("custom-style", "tabstyle")] {
+            for (key, field) in [("role", "role"), ("custom-style", "tabstyle")] {
                 if let Some(value) = table.attr.get(key) {
                     self.push_attr(&mut attrs, field, value);
                 }
             }
         }
         if !db && !jats {
-            return self.container("table", &attrs, &mut |writer| {
-                writer.table_parts(table, level)
-            });
+            return container!(self, "table", &attrs, self.table_parts(table, level));
         }
         let long = &table.caption.long;
         let captioned = if db {
@@ -84,9 +82,12 @@ impl Write<'_> {
                 self.caption(long)?;
                 self.close("title");
             } else {
-                self.container("caption", "", &mut |writer| {
-                    writer.jats_blocks(long, level, super::jats::is_paragraph)
-                })?;
+                container!(
+                    self,
+                    "caption",
+                    "",
+                    self.jats_blocks(long, level, super::jats::is_paragraph)
+                )?;
             }
             self.out.cr();
         }
@@ -130,7 +131,7 @@ impl Write<'_> {
                     let width = if db {
                         weavon_ast::join_text!((100.0 * width).trunc(), "*")
                     } else {
-                        format!("{:.0}%", 100.0 * width)
+                        pct_width(100.0 * width)
                     };
                     self.push_attr(&mut attrs, if db { "colwidth" } else { "width" }, &width);
                 }
@@ -166,39 +167,37 @@ impl Write<'_> {
                 if db {
                     self.open_container("tbody", "");
                 }
-                self.rows(&mut grid, &mut rest.iter())?;
+                self.rows(&mut grid, rest)?;
             } else if db {
                 self.open_container("tbody", "");
             }
             for body in &table.bodies {
                 let mut grid = RowSpanGroup::new(table, body.head.len() + body.body.len(), level);
-                self.rows(&mut grid, &mut body.head.iter().chain(&body.body))?;
+                self.rows(&mut grid, &body.head)?;
+                self.rows(&mut grid, &body.body)?;
             }
-            self.rows(
-                &mut RowSpanGroup::new(table, foot.len(), level),
-                &mut foot.iter(),
-            )?;
+            self.rows(&mut RowSpanGroup::new(table, foot.len(), level), foot)?;
             if db {
                 self.close_container("tbody");
             }
             return Ok(());
         }
         if !head.is_empty() && (!jats || cols > 0 && has_cells(head)) {
-            self.row_group("thead", &mut grid, &mut head.iter())?;
+            self.row_group("thead", &mut grid, head, &[])?;
         }
         if jats && has_cells(foot) {
             let mut grid = RowSpanGroup::new(table, foot.len(), level);
-            self.row_group("tfoot", &mut grid, &mut foot.iter())?;
+            self.row_group("tfoot", &mut grid, foot, &[])?;
         }
         for body in &table.bodies {
             let mut grid = RowSpanGroup::new(table, body.head.len() + body.body.len(), level);
             grid.header_rows = body.head.len();
             grid.head_columns = usize::try_from(body.row_head_columns).unwrap_or_default();
-            self.row_group("tbody", &mut grid, &mut body.head.iter().chain(&body.body))?;
+            self.row_group("tbody", &mut grid, &body.head, &body.body)?;
         }
         if !jats && !foot.is_empty() {
             let mut grid = RowSpanGroup::new(table, foot.len(), level);
-            self.row_group("tfoot", &mut grid, &mut foot.iter())?;
+            self.row_group("tfoot", &mut grid, foot, &[])?;
         }
         Ok(())
     }
@@ -225,17 +224,20 @@ impl Write<'_> {
         &mut self,
         tag: &str,
         grid: &mut RowSpanGroup<'_>,
-        rows: &mut dyn Iterator<Item = &Row>,
+        head: &[Row],
+        body: &[Row],
     ) -> Result<()> {
-        if self.dialect.docbook() || self.dialect.jats() {
+        let wrap = self.dialect.docbook() || self.dialect.jats();
+        if wrap {
             self.open_container(tag, "");
-            self.rows(grid, rows)?;
+        }
+        self.rows(grid, head)?;
+        self.rows(grid, body)?;
+        if wrap {
             self.close_container(tag);
             self.out.cr();
-            Ok(())
-        } else {
-            self.rows(grid, rows)
         }
+        Ok(())
     }
 
     fn end_line(&mut self) {
@@ -244,11 +246,7 @@ impl Write<'_> {
         }
     }
 
-    fn rows(
-        &mut self,
-        grid: &mut RowSpanGroup<'_>,
-        rows: &mut dyn Iterator<Item = &Row>,
-    ) -> Result<()> {
+    fn rows(&mut self, grid: &mut RowSpanGroup<'_>, rows: &[Row]) -> Result<()> {
         for row in rows {
             self.row(grid, row)?;
             self.end_line();
@@ -365,9 +363,7 @@ impl Write<'_> {
             "td"
         };
         if fb {
-            return self.compact(tag, &attrs, &mut |writer| {
-                writer.blocks(&cell.content, level)
-            });
+            return compact!(self, tag, &attrs, self.blocks(&cell.content, level));
         }
         if db {
             self.open_container(tag, &attrs);
@@ -456,4 +452,18 @@ fn alignment_or_left(alignment: Alignment) -> &'static str {
     } else {
         align_name(alignment)
     }
+}
+
+fn pct_width(value: f64) -> String {
+    if !value.is_finite() {
+        return weavon_ast::join_text!(value, "%");
+    }
+    let rounded = value.round_ties_even();
+    if rounded.is_sign_negative() && rounded == 0.0 {
+        return "-0%".to_owned();
+    }
+    if rounded.abs() < 1e18 {
+        return weavon_data::wrap_i64("", rounded as i64, "%");
+    }
+    weavon_ast::join_text!(rounded, "%")
 }

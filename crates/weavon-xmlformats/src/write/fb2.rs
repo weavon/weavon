@@ -98,7 +98,8 @@ impl Write<'_> {
             .ok_or_else(|| limit_error("FB2 encoded media size", self.remaining_encoded_media))?;
         self.remaining_media -= bytes.len();
         self.remaining_encoded_media -= encoded_size;
-        let binary_attrs = self.attr("id", &key) + &self.attr("content-type", &mime);
+        let mut binary_attrs = self.attr("id", &key);
+        self.push_attr(&mut binary_attrs, "content-type", &mime);
         self.binaries.push(if bytes.is_empty() {
             weavon_data::concat3("<binary", &binary_attrs, " />")
         } else {
@@ -137,15 +138,16 @@ impl Write<'_> {
     }
 
     fn fb2_image_tag(&mut self, key: &str, target: &Target, alt: &str, block: bool) {
-        let mut attrs = self.attr("l:href", &weavon_data::concat2("#", key))
-            + &self.attr(
-                "l:type",
-                if block {
-                    "imageType"
-                } else {
-                    "inlineImageType"
-                },
-            );
+        let mut attrs = self.attr("l:href", &weavon_data::concat2("#", key));
+        self.push_attr(
+            &mut attrs,
+            "l:type",
+            if block {
+                "imageType"
+            } else {
+                "inlineImageType"
+            },
+        );
         if !alt.is_empty() || self.compat {
             self.push_attr(&mut attrs, "alt", alt);
         }
@@ -172,7 +174,7 @@ impl Write<'_> {
         self.compact_tape("p", "", &title);
         self.close("title");
         if !intro.is_empty() {
-            self.compact("section", "", &mut |writer| writer.blocks(intro, 0))?;
+            compact!(self, "section", "", self.blocks(intro, 0))?;
         }
         self.blocks(sections, 0)?;
         self.close("body");
@@ -236,7 +238,7 @@ impl Write<'_> {
             self.close("book-title");
         }
         if let Some(MetaValue::MetaBlocks(abstract_)) = doc.meta.get("abstract") {
-            self.compact("annotation", "", &mut |writer| writer.blocks(abstract_, 0))?;
+            compact!(self, "annotation", "", self.blocks(abstract_, 0))?;
         }
         // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes no keywords. Native mode writes the items of a
         // list with a comma between them, the usual form in FB2 files.
@@ -264,7 +266,7 @@ impl Write<'_> {
                 self.element("keywords", "", &keywords);
             }
         }
-        for &key in &["date", "lang"] {
+        for key in ["date", "lang"] {
             match doc.meta.get(key).map(stringify_meta) {
                 Some(value) if value.is_empty() => self.empty(key, ""),
                 Some(value) => self.element(key, "", &value),
@@ -323,11 +325,9 @@ impl Write<'_> {
     }
 
     pub(super) fn fb2_table(&mut self, table: &Table, level: usize) -> Result<()> {
-        self.compact("table", "", &mut |writer| writer.table_parts(table, level))?;
+        compact!(self, "table", "", self.table_parts(table, level))?;
         self.open("p", "");
-        self.compact("emphasis", "", &mut |writer| {
-            writer.caption(&table.caption.long)
-        })?;
+        compact!(self, "emphasis", "", self.caption(&table.caption.long))?;
         self.close("p");
         Ok(())
     }
@@ -410,9 +410,12 @@ impl Write<'_> {
                     }
                 }
                 Block::CodeBlock(b) => self.fb2_code(&b.1, prefix)?,
-                Block::BlockQuote(blocks) => self.compact("cite", "", &mut |writer| {
-                    writer.fb2_indented(blocks, INDENT, INDENT, true)
-                })?,
+                Block::BlockQuote(blocks) => compact!(
+                    self,
+                    "cite",
+                    "",
+                    self.fb2_indented(blocks, INDENT, INDENT, true)
+                )?,
                 _ => self.block(block, 0)?,
             }
             if !quote && matches!(block, Block::Para(_)) {

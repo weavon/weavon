@@ -3,6 +3,52 @@ use weavon_ast::source::{NodeKind, SourceSpan};
 
 const XLINK: &str = "http://www.w3.org/1999/xlink";
 
+#[derive(Clone, Copy)]
+pub(super) enum Skip {
+    None,
+    Section,
+    Label,
+    Title,
+    LabelTitle,
+    DispFormula,
+    DocBookRoot,
+    Front,
+    TitleGroup,
+    AttributionTitle,
+    Fb2Cite,
+    Fb2Verse,
+}
+
+impl Skip {
+    fn contains(self, tag: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::Section => weavon_ast::is_name!(
+                tag,
+                "title"
+                    | "titleabbrev"
+                    | "info"
+                    | "label"
+                    | "index-title-group"
+                    | "toc-title-group"
+            ),
+            Self::Label => tag == "label",
+            Self::Title => tag == "title",
+            Self::LabelTitle => matches!(tag, "label" | "title"),
+            Self::DispFormula => matches!(tag, "label" | "tex-math" | "math"),
+            Self::DocBookRoot => weavon_ast::is_name!(
+                tag,
+                "title" | "subtitle" | "info" | "articleinfo" | "bookinfo"
+            ),
+            Self::Front => matches!(tag, "article-meta" | "journal-meta"),
+            Self::TitleGroup => tag == "title-group",
+            Self::AttributionTitle => matches!(tag, "attribution" | "title"),
+            Self::Fb2Cite => matches!(tag, "cite" | "image"),
+            Self::Fb2Verse => tag == "v",
+        }
+    }
+}
+
 impl<'a> Read<'a, '_> {
     pub(crate) fn blocks(
         &mut self,
@@ -10,7 +56,7 @@ impl<'a> Read<'a, '_> {
         level: i64,
         depth: usize,
     ) -> Result<Vec<Block>> {
-        self.blocks_skipping(nodes, level, depth, &[])
+        self.blocks_skipping(nodes, level, depth, Skip::None)
     }
 
     pub(super) fn blocks_skipping(
@@ -18,7 +64,7 @@ impl<'a> Read<'a, '_> {
         nodes: &'a [Node],
         level: i64,
         depth: usize,
-        skip: &[&str],
+        skip: Skip,
     ) -> Result<Vec<Block>> {
         let mut plain = Vec::new();
         let mut plain_span = None;
@@ -39,7 +85,7 @@ impl<'a> Read<'a, '_> {
                 continue;
             };
             let tag = name(el);
-            if skip.contains(&tag) {
+            if skip.contains(tag) {
                 continue;
             }
             let span = plain_span.take();
@@ -51,14 +97,15 @@ impl<'a> Read<'a, '_> {
             if self.dialect == Dialect::Fb2 && tag == "section" {
                 let mut a = id(el);
                 add_class(&mut a, "section");
-                let children = self.blocks_skipping(&el.children, level + 1, next_depth, &[])?;
+                let children =
+                    self.blocks_skipping(&el.children, level + 1, next_depth, Skip::None)?;
                 self.section_base = previous_base;
                 self.mark(NodeKind::Div, el);
                 out.push(Block::div(a, children));
             } else if self.dialect != Dialect::Fb2 && self.is_section(tag) {
                 let (_, inner_level) = self.section_start(el, level, next_depth, &mut out)?;
                 let children =
-                    self.blocks_skipping(&el.children, inner_level, next_depth, SECTION_SKIP)?;
+                    self.blocks_skipping(&el.children, inner_level, next_depth, Skip::Section)?;
                 self.section_base = previous_base;
                 out.extend(children);
             } else {
@@ -120,53 +167,46 @@ impl<'a> Read<'a, '_> {
         {
             return self.split_children(el, level, depth, out, container);
         }
-        // Keep the conversion frame small for elements that contain child blocks.
-        let convert: fn(&mut Self, &'a Element, i64, usize) -> Result<Block> = match tag {
+        let block = match tag {
             "para" | "simpara" | "p" | "bibliomisc" => {
-                |state, el, _, depth| Ok(Block::Para(state.inlines(&el.children, depth)?))
+                Block::Para(self.inlines(&el.children, depth)?)
             }
             "blockquote" | "disp-quote" | "epigraph" => {
                 if !docbook && let Some(title) = el.child_local("title") {
                     self.block(title, level, depth, out)?;
                 }
-                Self::quote
+                self.quote(el, level, depth)?
             }
             "itemizedlist" | "orderedlist" | "list" | "simplelist" | "calloutlist"
-            | "procedure" | "substeps" => Self::list,
-            "abstract" if docbook => |state, el, level, depth| {
-                Ok(Block::BlockQuote(state.blocks(
-                    &el.children,
-                    level,
-                    depth,
-                )?))
-            },
+            | "procedure" | "substeps" => self.list(el, level, depth)?,
+            "abstract" if docbook => Block::BlockQuote(self.blocks(&el.children, level, depth)?),
             "disp-formula" if !docbook => return self.display_formula(el, level, depth, out),
-            "equation" | "informalequation" if docbook => |state, el, _, _| {
-                let equation = Block::Para(state.docbook_equation(el));
-                state.mark(NodeKind::Math, el);
-                Ok(if name(el) == "informalequation" {
-                    state.mark(NodeKind::Para, el);
+            "equation" | "informalequation" if docbook => {
+                let equation = Block::Para(self.docbook_equation(el));
+                self.mark(NodeKind::Math, el);
+                if tag == "informalequation" {
+                    self.mark(NodeKind::Para, el);
                     Block::div(docbook::element_attr(el), vec![equation])
                 } else {
                     equation
-                })
-            },
-            "variablelist" | "def-list" | "glosslist" => Self::definitions,
-            "table" | "informaltable" => {
-                |state, el, level, depth| crate::table::read(state, el, level, depth)
+                }
             }
-            "figure" | "informalfigure" | "fig" => Self::figure,
+            "variablelist" | "def-list" | "glosslist" => self.definitions(el, level, depth)?,
+            "table" | "informaltable" => crate::table::read(self, el, level, depth)?,
+            "figure" | "informalfigure" | "fig" => self.figure(el, level, depth)?,
             "table-wrap" | "caption" | "note" | "tip" | "caution" | "warning" | "important" => {
-                Self::captioned_div
+                self.captioned_div(el, level, depth)?
             }
             "boxed-text"
                 if self.dialect.jats()
                     && self.context.compat_mode().is_native()
                     && !attr(el, "id").is_empty() =>
             {
-                Self::captioned_div
+                self.captioned_div(el, level, depth)?
             }
-            "example" | "informalexample" | "formalpara" | "sidebar" if docbook => Self::titled_div,
+            "example" | "informalexample" | "formalpara" | "sidebar" if docbook => {
+                self.titled_div(el, level, depth)?
+            }
             "question" | "answer" if docbook => return self.question_answer(el, level, depth, out),
             _ => {
                 if self.other_block(el, level, depth, out)? {
@@ -175,7 +215,6 @@ impl<'a> Read<'a, '_> {
                 return self.container_children(el, level, depth, out);
             }
         };
-        let block = convert(self, el, level, depth)?;
         if matches!(&block, Block::Para(content) if content.is_empty()) && tag != "equation" {
             return Ok(());
         }
@@ -215,8 +254,7 @@ impl<'a> Read<'a, '_> {
             out.extend(math);
             return Ok(());
         }
-        let mut content =
-            self.blocks_skipping(&el.children, level, depth, &["label", "tex-math", "math"])?;
+        let mut content = self.blocks_skipping(&el.children, level, depth, Skip::DispFormula)?;
         if math.is_some() {
             self.mark(NodeKind::Math, el);
             self.mark(NodeKind::Para, el);
@@ -243,9 +281,9 @@ impl<'a> Read<'a, '_> {
             if tag == "caption" { 6 } else { level },
             depth,
             if tag == "caption" && !docbook {
-                &["label"]
+                Skip::Label
             } else {
-                &["label", "title"]
+                Skip::LabelTitle
             },
         )?);
         Ok(Block::div(attributes, children))
@@ -274,12 +312,7 @@ impl<'a> Read<'a, '_> {
             let mut children = vec![Block::Para(vec![link])];
             self.mark_open(NodeKind::Link, el);
             self.mark_open(NodeKind::Para, el);
-            children.extend(self.blocks_skipping(
-                &el.children,
-                level,
-                depth,
-                &["label", "title"],
-            )?);
+            children.extend(self.blocks_skipping(&el.children, level, depth, Skip::LabelTitle)?);
             self.mark(NodeKind::Div, el);
             out.push(Block::div(id(el), children));
             return Ok(true);
@@ -370,7 +403,7 @@ impl<'a> Read<'a, '_> {
         let (level, skip) = match name(el) {
             tag if self.is_section(tag) => {
                 let (_, inner_level) = self.section_start(el, level, depth, out)?;
-                (inner_level, SECTION_SKIP)
+                (inner_level, Skip::Section)
             }
             tag @ ("article" | "book") if self.dialect.docbook() => {
                 self.docbook_meta(el, depth)?;
@@ -379,27 +412,24 @@ impl<'a> Read<'a, '_> {
                 } else {
                     level
                 };
-                (
-                    level,
-                    &["title", "subtitle", "info", "articleinfo", "bookinfo"][..],
-                )
+                (level, Skip::DocBookRoot)
             }
             "front" => {
                 if let Some(meta) = el.child_local("article-meta") {
                     self.jats_meta(meta, depth)?;
                 }
-                (level, &["article-meta", "journal-meta"][..])
+                (level, Skip::Front)
             }
-            "book-part" | "front-matter-part" => (level + 1, &[][..]),
+            "book-part" | "front-matter-part" => (level + 1, Skip::None),
             "book-back" if self.dialect.jats() => (
                 level + i64::from(el.child_local("title").is_none()),
-                &["title"][..],
+                Skip::Title,
             ),
             "supplementary-material" | "boxed-text" | "sec-meta" if self.dialect.jats() => {
-                (level, &["label", "title"][..])
+                (level, Skip::LabelTitle)
             }
-            "collection-meta" => (level, &["title-group"][..]),
-            _ => (level, &[][..]),
+            "collection-meta" => (level, Skip::TitleGroup),
+            _ => (level, Skip::None),
         };
         let children = self.blocks_skipping(&el.children, level, depth, skip);
         self.section_base = previous;
@@ -548,16 +578,19 @@ impl<'a> Read<'a, '_> {
     fn quote(&mut self, el: &'a Element, level: i64, depth: usize) -> Result<Block> {
         let docbook = self.dialect.docbook();
         let key = if docbook { "attribution" } else { "attrib" };
-        let skip = [key, "title"];
         let mut blocks = self.blocks_skipping(
             &el.children,
             level,
             depth,
-            if docbook { &skip } else { &skip[1..] },
+            if docbook {
+                Skip::AttributionTitle
+            } else {
+                Skip::Title
+            },
         )?;
         if let Some(attribution) = el.child_local(key) {
             let mut label = vec![str("— ")];
-            append(&mut label, self.inlines(&attribution.children, depth)?);
+            extend_inlines(&mut label, self.inlines(&attribution.children, depth)?);
             self.mark(NodeKind::Para, attribution);
             blocks.push(Block::Para(label));
         }
@@ -584,7 +617,7 @@ impl<'a> Read<'a, '_> {
             )
         }) {
             self.check(depth)?;
-            let mut item = self.blocks_skipping(&child.children, level, depth + 1, &["label"])?;
+            let mut item = self.blocks_skipping(&child.children, level, depth + 1, Skip::Label)?;
             if attr(el, "spacing") == "compact" {
                 for block in &mut item {
                     if let Block::Para(lines) = block {
@@ -650,9 +683,9 @@ impl<'a> Read<'a, '_> {
                 let term = self.inlines(&element.children, depth)?;
                 if self.dialect.docbook() {
                     if !terms.is_empty() {
-                        append(&mut terms, [str("; ")]);
+                        push_inline(&mut terms, str("; "));
                     }
-                    append(&mut terms, term);
+                    extend_inlines(&mut terms, term);
                 } else {
                     if !terms.is_empty() {
                         terms.extend([str(","), Inline::Space]);
@@ -686,7 +719,7 @@ impl<'a> Read<'a, '_> {
             let contents = if docbook {
                 self.inlines(&title.children, depth)?
             } else {
-                self.join_inlines(title.elements(), depth)?
+                self.join_inlines(&title.children, None, depth)?
             };
             caption.long = plain_caption(contents);
             if !caption.long.is_empty() {
@@ -752,40 +785,30 @@ impl<'a> Read<'a, '_> {
         Ok(Block::figure(id(el), caption, body))
     }
 
+    #[inline(never)]
     pub(super) fn join_inlines(
         &mut self,
-        mut elements: impl Iterator<Item = &'a Element>,
-        depth: usize,
-    ) -> Result<Vec<Inline>> {
-        self.join_inlines_dyn(&mut elements, depth)
-    }
-
-    #[inline(never)]
-    fn join_inlines_dyn(
-        &mut self,
-        elements: &mut dyn Iterator<Item = &'a Element>,
+        nodes: &'a [Node],
+        filter_tag: Option<&str>,
         depth: usize,
     ) -> Result<Vec<Inline>> {
         let mut lines = Vec::new();
-        for (index, child) in elements.enumerate() {
-            let line = self.inlines(&child.children, depth)?;
-            if index > 0 {
-                append(&mut lines, [Inline::LineBreak]);
+        let mut any = false;
+        for node in nodes {
+            let Node::Element(child) = node else { continue };
+            if filter_tag.is_some_and(|tag| name(child) != tag) {
+                continue;
             }
-            append(&mut lines, line);
+            let line = self.inlines(&child.children, depth)?;
+            if any {
+                push_inline(&mut lines, Inline::LineBreak);
+            }
+            any = true;
+            extend_inlines(&mut lines, line);
         }
         Ok(lines)
     }
 }
-
-const SECTION_SKIP: &[&str] = &[
-    "title",
-    "titleabbrev",
-    "info",
-    "label",
-    "index-title-group",
-    "toc-title-group",
-];
 
 pub(super) fn code_block(el: &Element) -> Block {
     let mut attributes = id(el);

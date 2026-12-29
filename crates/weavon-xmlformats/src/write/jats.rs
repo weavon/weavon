@@ -119,15 +119,20 @@ impl Write<'_> {
         let start = self.out.mark();
         for block in blocks {
             let bare = bare(block) || self.demote_headers && matches!(block, Block::Header(_));
-            self.line(start, &mut |writer| {
+            line!(
+                self,
+                start,
                 if bare {
-                    writer.block(block, level)
+                    self.block(block, level)
                 } else {
-                    writer.container("p", " specific-use=\"wrapper\"", &mut |writer| {
-                        writer.block(block, level)
-                    })
+                    container!(
+                        self,
+                        "p",
+                        " specific-use=\"wrapper\"",
+                        self.block(block, level)
+                    )
                 }
-            })?;
+            )?;
         }
         Ok(())
     }
@@ -256,7 +261,7 @@ impl Write<'_> {
             "boxed-text"
         };
         let attrs = self.id(&a.id) + &self.language(a);
-        self.container(tag, &attrs, &mut |writer| writer.blocks(children, level))
+        container!(self, tag, &attrs, self.blocks(children, level))
     }
 
     fn citation_field(&mut self, reference: &Fields, key: &str, tag: &str) {
@@ -296,7 +301,7 @@ impl Write<'_> {
         }
         self.citation_field(reference, "volume", "volume");
         self.citation_field(reference, "issue", "issue");
-        for &(key, kind) in &[("DOI", "doi"), ("PMID", "pmid"), ("PMCID", "pmcid")] {
+        for (key, kind) in [("DOI", "doi"), ("PMID", "pmid"), ("PMCID", "pmcid")] {
             if let Some(value) = reference.get(key).or_else(|| reference.get(kind)) {
                 let attrs = self.attr("pub-id-type", kind);
                 self.element("pub-id", &attrs, &stringify_meta(value));
@@ -319,7 +324,7 @@ impl Write<'_> {
 
     fn citation_date(&mut self, parts: &[String]) {
         let attrs = self.attr("iso-8601-date", &parts.join("-"));
-        for (index, (tag, value)) in ["year", "month", "day"].into_iter().zip(parts).enumerate() {
+        for (index, (tag, value)) in "year month day".split(' ').zip(parts).enumerate() {
             self.element(tag, if index == 0 { &attrs } else { "" }, value);
         }
     }
@@ -352,19 +357,25 @@ impl Write<'_> {
             return;
         }
         self.open("name", "");
-        for (tag, keys) in [
-            ("surname", &["non-dropping-particle", "family"][..]),
-            ("given-names", &["given", "dropping-particle"]),
-            ("suffix", &["suffix"]),
-        ] {
-            let parts: Vec<_> = keys
-                .iter()
-                .filter_map(|key| author.get(key))
-                .map(stringify_meta)
-                .filter(|value| !value.is_empty())
-                .collect();
-            if !parts.is_empty() {
-                self.element(tag, "", &parts.join(" "));
+        const PARTS: &str = "surname:non-dropping-particle family|given-names:given dropping-particle|suffix:suffix";
+        for group in PARTS.split('|') {
+            let Some((tag, keys)) = group.split_once(':') else {
+                continue;
+            };
+            let mut joined = String::new();
+            for key in keys.split(' ') {
+                if let Some(value) = author.get(key) {
+                    let value = stringify_meta(value);
+                    if !value.is_empty() {
+                        if !joined.is_empty() {
+                            joined.push(' ');
+                        }
+                        joined.push_str(&value);
+                    }
+                }
+            }
+            if !joined.is_empty() {
+                self.element(tag, "", &joined);
             }
         }
         self.close("name");

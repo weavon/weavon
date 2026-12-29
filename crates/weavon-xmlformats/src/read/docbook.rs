@@ -2,8 +2,10 @@ use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MathType};
 
+use super::blocks::Skip;
 use super::{
-    Element, Node, Read, add_class, append, attr, class, id, name, plain_caption, set, space, str,
+    Element, Node, Read, add_class, attr, class, extend_inlines, id, name, plain_caption,
+    push_inline, set, space, str,
 };
 
 pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
@@ -47,12 +49,12 @@ pub(super) fn layout_text(out: &mut Vec<Inline>, value: &str) {
         if index > 0 {
             out.push(Inline::LineBreak);
         }
-        append(
+        push_inline(
             out,
-            [Inline::Str(weavon_ast::Text::from(
+            Inline::Str(weavon_ast::Text::from(
                 line.replace(' ', "\u{a0}")
                     .replace('\t', "\u{a0}\u{a0}\u{a0}\u{a0}"),
-            ))],
+            )),
         );
     }
 }
@@ -105,7 +107,7 @@ impl<'a> Read<'a, '_> {
         if el.child_local("title").is_some() {
             children.push(self.title_div(el, depth)?);
         }
-        children.extend(self.blocks_skipping(&el.children, level, depth, &["title"])?);
+        children.extend(self.blocks_skipping(&el.children, level, depth, Skip::Title)?);
         Ok(Block::div(attributes, children))
     }
 
@@ -141,7 +143,7 @@ impl<'a> Read<'a, '_> {
         if let Some(Block::Para(first)) = blocks.first_mut() {
             let label = if name(el) == "question" { "Q:" } else { "A:" };
             let mut lines = vec![Inline::Strong(vec![str(label)]), str(" ")];
-            append(&mut lines, std::mem::take(first));
+            extend_inlines(&mut lines, std::mem::take(first));
             self.mark_label(el);
             *first = lines;
         }
