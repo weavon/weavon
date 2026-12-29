@@ -612,3 +612,34 @@ fn structural_changes_without_word_edits_keep_both_versions() {
         assert_eq!(inserted.1, [new]);
     }
 }
+
+#[test]
+fn a_null_column_width_is_unchanged_even_inside_a_quote() {
+    let Block::Table(mut t) = table(&[["Apple", "1"]]) else {
+        unreachable!()
+    };
+    t.col_specs[0].width = crate::ColWidth::ColWidth(f64::NAN);
+    let blocks = vec![Block::BlockQuote(vec![Block::Table(t)])];
+    let (_, counts) = run(blocks.clone(), blocks);
+    assert_eq!(counts, stats(1, 0, 0, 0));
+}
+
+#[test]
+fn a_cell_span_change_keeps_the_old_and_new_rows() {
+    let old = table(&[["Apple", "1"]]);
+    let mut new = old.clone();
+    if let Block::Table(t) = &mut new {
+        t.bodies[0].body[0].cells[0].row_span = 2;
+    }
+    let result = diff_documents(&doc(vec![old]), &doc(vec![new]), &DiffOptions::default());
+    let [Block::Table(t)] = result.document.blocks.as_slice() else {
+        panic!("expected the edits in one table");
+    };
+    let [before, after] = t.bodies[0].body.as_slice() else {
+        panic!("expected two versions of the row");
+    };
+    assert!(before.attr.has_class(DELETION_CLASS));
+    assert!(after.attr.has_class(INSERTION_CLASS));
+    assert_eq!(before.cells[0].row_span, 1);
+    assert_eq!(after.cells[0].row_span, 2);
+}
